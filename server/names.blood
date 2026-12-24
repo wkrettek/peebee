@@ -66,10 +66,13 @@ pub fn episode_numbers(stem: str) -> Option<(i64, i64)> {
 pub fn season_number(folder: str) -> Option<i64> {
     let low = std.text.ascii_lower_str(folder).trim()
     if low == "specials" { return .Some(0) }
-    let from: u64 = if low.starts_with("season ") { 7 } else if low.starts_with("s") { 1 } else { return .None }
     let bs: [u8] = low
+    let from = if low.starts_with("season") || low.starts_with("series") { 6u64 } else if low.starts_with("s") { 1 } else { return .None }
+    // `s` is too short to stand apart from its number.
+    while from >= 6 && from < bs.len && (bs[from] == ' ' || bs[from] == '.' || bs[from] == '-' || bs[from] == '_') { from += 1 }
     let .Some((n, end)) = number_at(bs, from) else { return .None }
-    if end == bs.len { .Some(n) } else { .None }
+    // More may follow, as in `Season 2 (2011)` or `Series 2 - Name`, but `2nd` and `2e1` are no season's number.
+    if end == bs.len || !std.text.is_ascii_alnum(bs[end]) { .Some(n) } else { .None }
 }
 
 /// `name` without its last extension, and that extension in lower case.
@@ -88,6 +91,22 @@ pub fn is_picture(ext: str) -> bool { ext == "jpg" || ext == "jpeg" || ext == "p
 pub fn is_video(ext: str) -> bool {
     for known in ["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv"] {
         if ext == known { return true }
+    }
+    false
+}
+
+/// What the name of a video ends with when it only goes with another one, the same as in Jellyfin.
+priv const EXTRAS: [str; 12] = ["trailer", "sample", "featurette", "behindthescenes", "deleted", "deletedscene", "interview", "scene", "short", "clip", "extra", "other"]
+
+/// Whether a video is a trailer, a sample or the like: `Red Tide-trailer`, `red.tide.sample` or just `sample`.
+pub fn is_extra(stem: str) -> bool {
+    let low = std.text.ascii_lower_str(stem)
+    if low == "trailer" || low == "sample" { return true }
+    for word in EXTRAS {
+        if !low.ends_with(word) || low.len() == word.len() { continue }
+        let before = low.byte(low.len() - word.len() - 1)
+        // The others are common words, so only a dash makes them mean this.
+        if before == '-' || ((word == "trailer" || word == "sample") && (before == '.' || before == '_')) { return true }
     }
     false
 }
@@ -114,4 +133,10 @@ test "season folders" {
     assert season_number("Season 02") == .Some(2)
     assert season_number("Specials") == .Some(0)
     assert season_number("extras") == .None
+    for name in ["Season2", "season 2 (2011)", "Season 02 - Second", "Series 2", "S02", "s2.2011"] { assert season_number(name) == .Some(2) }
+    for name in ["Season", "Sample 2", "Season 2nd", "S2E1", "Seasons"] { assert season_number(name) == .None }
+}
+test "extras" {
+    for name in ["Red Tide (2019)-trailer", "red.tide.sample", "Sample", "trailer", "x-behindthescenes", "x-Deleted"] { assert is_extra(name) }
+    for name in ["Red Tide", "The Interview", "Free Sample", "extra", "Big.Short", "Movie Trailer"] { assert !is_extra(name) }
 }
