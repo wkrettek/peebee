@@ -1,0 +1,451 @@
+/// Watching something: what to ask the server for, where the film is, its subtitles and its controls.
+///
+/// The host plays the picture and sound in the slot [[PICTURE]] and says where it is with
+/// [[Event.Media]]. Time here is the film's own, in seconds, so nothing needs a clock: the controls
+/// hide after three seconds of film, and the server hears the position every ten.
+namespace peebee.app
+
+/// The `v.surface` slot that the picture goes in.
+pub const PICTURE: u32 = 1
+/// How far the skip buttons and arrow keys go.
+const SKIP: f64 = 10.0
+/// How long the controls stay after the pointer or a key was last used.
+const STAY: f64 = 3.0
+/// How often the server hears where the film is.
+const TELL: f64 = 10.0
+
+/// What the host's player is doing.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Playback {
+    Playing
+    Paused
+    /// It should be playing, but has had nothing to show for half a second or more.
+    Waiting
+    Ended
+    /// It can't play what it was given.
+    Failed
+}
+
+@derive(Eq, Show)
+pub struct Cue { pub from: f64, pub to: f64, pub words: str }
+
+/// A subtitle that can be shown.
+@derive(Eq, Show)
+struct Track { index: i64, name: str, url: str }
+
+/// Only means something while `open`, which is while the screen is [[Screen.Player]].
+pub struct Player {
+    pub open: bool = false
+    pub item: str = ""
+    title: str = ""
+    /// Where the film is, or will be once it has started or jumped.
+    pub at: f64 = 0.0
+    length: f64 = 0.0
+    /// Whether it should be moving. What the button offers is the opposite.
+    pub going: bool = true
+    waiting: bool = false
+    pub failed: bool = false
+    /// Whether the host has been given something to play.
+    started: bool = false
+    /// Set when the server was asked not to send the file as it is.
+    converted: bool = false
+    direct: bool = false
+    source: str = ""
+    session: str = ""
+    /// Whether the server knows that this is playing, and the position it last heard.
+    told: bool = false
+    told_at: f64 = 0.0
+    tracks: Vec<Track> = []
+    /// Which of `tracks` is on.
+    track: Option<u64> = .None
+    cues: Vec<Cue> = []
+    /// The subtitle on screen now.
+    pub line: str = ""
+    /// Where the line next changes, as the host was asked to report.
+    alert: f64 = -1.0
+    /// The controls are shown until the film gets here.
+    awake: f64 = 0.0
+    /// Where the slider is being dragged.
+    drag: Option<f64> = .None
+}
+
+fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0).to_i64() }
+
+fn App.play(mut a: App, item: str, from: f64) {
+    let i = a.item(item) ?? Item { id: item.clone(), title: "", kind: "" }
+    a.note = ""
+    a.failed = .None
+    a.screens.push(.Player)
+    a.player = Player { open: true, item: item.clone(), title: i.title.clone(), length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY }
+    a.ask_stream()
+}
+
+/// Asks the server how to play the film on this device.
+fn App.ask_stream(mut a: App) {
+    if !a.player.open { return }
+    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
+    let as_it_is = !a.player.converted
+    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"DeviceProfile\":$can}"
+    let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
+    a.ask(.Stream, "POST", path, body)
+}
+
+/// The server's answer about how to play it.
+fn App.got_stream(mut a: App, v: std.json.Value) {
+    let server = a.me.server.clone()
+    let token = a.me.token.clone()
+    if !a.player.open { return }
+    let list = v.get_view("MediaSources")
+    let .Some(all) = list else { a.cannot_play(); return }
+    let .Some(s) = all.at_view(0) else { a.cannot_play(); return }
+    a.player.source = text(s, "Id")
+    a.player.session = text(v, "PlaySessionId")
+    if number(s, "RunTimeTicks") > 0 { a.player.length = number(s, "RunTimeTicks").to_f64() / 10000000.0 }
+    a.player.direct = !a.player.converted && truth(s, "SupportsDirectPlay")
+    let stream = text(s, "TranscodingUrl")
+    if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
+    let url = if a.player.direct { "$server/Videos/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=$token" } else { "$server$stream" }
+    if a.player.tracks.is_empty() {
+        let usual = if s.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(s, "DefaultSubtitleStreamIndex") } else { -1 }
+        let first: Vec<Track> = []
+        let others: Vec<Track> = []
+        if s.get_view("MediaStreams") is .Some(streams) {
+            for i in 0..streams.len() {
+                let .Some(t) = streams.at_view(i) else { continue }
+                let from = text(t, "DeliveryUrl")
+                if text(t, "Type") != "Subtitle" || from.is_empty() { continue }
+                let track = Track { index: number(t, "Index"), name: text(t, "DisplayTitle"), url: from }
+                // The button turns on the one the film is marked with first, then the others.
+                if track.index == usual { first.push(track) } else { others.push(track) }
+            }
+        }
+        for t in others { first.push(t.clone()) }
+        a.player.tracks = first
+    }
+    a.player.started = true
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going })
+}
+
+fn App.cannot_play(mut a: App) {
+    if !a.player.open { return }
+    a.player.failed = true
+    a.player.going = false
+    a.player.waiting = false
+    a.player.line = ""
+    a.todo.push(.Stop)
+}
+
+/// What the host's player says.
+fn App.media(mut a: App, now: Playback, at: f64) {
+    if !a.player.open { return }
+    if !a.player.started || a.player.failed { return }
+    if now is .Failed {
+        if a.player.direct {
+            // It said it could play this file, and can't. The server can convert it.
+            a.player.converted = true
+            a.player.started = false
+            a.ask_stream()
+        } else { a.cannot_play() }
+        return
+    }
+    if at >= 0.0 { a.player.at = at }
+    a.player.waiting = now is .Waiting
+    match now {
+        .Playing => a.player.going = true
+        .Paused => a.player.going = false
+        .Ended => {
+            if a.player.length > 0.0 { a.player.at = a.player.length }
+            a.stop_playing()
+            return
+        }
+        .Waiting | .Failed => {}
+    }
+    a.show_line()
+    a.tell()
+}
+
+/// Lets the server know that it is playing, paused, or further on.
+fn App.tell(mut a: App) {
+    if !a.player.open { return }
+    if a.player.waiting { return }
+    let path = if !a.player.told {
+        if !a.player.going { return }
+        "/Sessions/Playing"
+    } else if a.player.at - a.player.told_at >= TELL { "/Sessions/Playing/Progress" } else { return }
+    a.player.told = true
+    a.player.told_at = a.player.at
+    let body = a.player.report()
+    a.ask(.Ignored, "POST", path, body)
+}
+
+/// Tells the server now, because the person did something.
+fn App.tell_now(mut a: App) {
+    if !a.player.open { return }
+    if !a.player.told { return }
+    a.player.told_at = a.player.at
+    let body = a.player.report()
+    a.ask(.Ignored, "POST", "/Sessions/Playing/Progress", body)
+}
+
+@derive(std.Json)
+struct Report {
+    @std.Json(rename: "ItemId") item: str
+    @std.Json(rename: "MediaSourceId") source: str
+    @std.Json(rename: "PlaySessionId") session: str
+    @std.Json(rename: "PositionTicks") at: i64
+    @std.Json(rename: "IsPaused") paused: bool
+    @std.Json(rename: "CanSeek") seek: bool
+    @std.Json(rename: "PlayMethod") how: str
+    @std.Json(rename: "SubtitleStreamIndex") subtitle: i64
+}
+
+fn Player.report(p: Player) -> str {
+    let subtitle = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].index } else { -1 }
+    std.json.encode<Report>(Report {
+        item: p.item.clone(), source: p.source.clone(), session: p.session.clone(), at: ticks(p.at)
+        paused: !p.going, seek: true, how: if p.direct { "DirectPlay" } else { "Transcode" }, subtitle
+    })
+}
+
+/// Closes the player. The page below asks for its data again once the server has the position.
+fn App.stop_playing(mut a: App) {
+    if !a.player.open { return }
+    let last = a.player.report()
+    let told = a.player.told
+    a.player = Player {}
+    a.note = ""
+    a.failed = .None
+    if a.screen() is .Player { let _ = try a.screens.pop() }
+    a.waiting.retain({ w => !(w.want is .Stream) && !(w.want is .Cues) })
+    a.todo.push(.Stop)
+    if told { a.ask(.Stopped, "POST", "/Sessions/Playing/Stopped", last) }
+}
+
+/// The window is closing, or the browser is leaving the page. It may come back.
+fn App.closing(mut a: App) {
+    if !a.player.open { return }
+    if !a.player.told { return }
+    a.player.told = false
+    a.player.going = false
+    let body = a.player.report()
+    a.todo.push(.Pause)
+    a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", body)
+}
+
+fn App.toggle(mut a: App) {
+    if !a.player.open { return }
+    if a.player.failed { return }
+    a.player.going = !a.player.going
+    a.player.awake = a.player.at + STAY
+    if a.player.started { a.todo.push(if a.player.going { .Resume } else { .Pause }) }
+    a.tell_now()
+}
+
+fn App.jump(mut a: App, to: f64) {
+    if !a.player.open { return }
+    if a.player.failed { return }
+    // Jumping to the very end would close the player at once.
+    let last = if a.player.length > 1.0 { a.player.length - 1.0 } else { to }
+    a.player.at = if to < 0.0 { 0.0 } else if to > last { last } else { to }
+    a.player.awake = a.player.at + STAY
+    a.player.drag = .None
+    a.player.alert = -1.0
+    if a.player.started { a.todo.push(.Seek { at: a.player.at }) }
+    a.show_line()
+    a.tell_now()
+}
+
+/// Turns on the next subtitle, or none after the last.
+fn App.next_subtitle(mut a: App) {
+    if !a.player.open { return }
+    let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
+    a.player.track = if next < a.player.tracks.len() { .Some(next) } else { .None }
+    a.player.cues = []
+    a.player.line = ""
+    a.player.alert = -1.0
+    a.player.awake = a.player.at + STAY
+    let url = if a.player.track is .Some(i) { a.player.tracks[i].url.clone() } else { "" }
+    a.waiting.retain({ w => !(w.want is .Cues) })
+    if !url.is_empty() { a.ask(.Cues, "GET", url, "") }
+    a.tell_now()
+}
+
+fn App.got_cues(mut a: App, body: str) {
+    if !a.player.open { return }
+    a.player.cues = read_vtt(body)
+    a.show_line()
+}
+
+/// Puts up the line for this moment, and asks to hear when it next changes.
+fn App.show_line(mut a: App) {
+    if !a.player.open { return }
+    let line = ""
+    let next: f64 = -1.0
+    for c in a.player.cues {
+        if c.from <= a.player.at && a.player.at < c.to {
+            line = if line.is_empty() { c.words.clone() } else { "$line\n${c.words}" }
+            if next < 0.0 || c.to < next { next = c.to }
+        } else if c.from > a.player.at && (next < 0.0 || c.from < next) { next = c.from }
+    }
+    a.player.line = line
+    if !a.player.going || a.player.waiting { a.player.alert = -1.0; return }
+    if next >= 0.0 && next != a.player.alert {
+        a.player.alert = next
+        a.todo.push(.Alert { at: next })
+    }
+}
+
+/// The lines of a WebVTT file and when they show. Whatever can't be read is left out.
+pub fn read_vtt(body: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    let from: f64 = 0.0
+    let to: f64 = 0.0
+    let words = ""
+    let inside = false
+    for raw in "$body\n\n".split("\n") {
+        let l = raw.trim()
+        if l.is_empty() {
+            if inside && !words.is_empty() { out.push(Cue { from, to, words: words.clone() }) }
+            inside = false
+        } else if inside {
+            let more = plain(l)
+            if !more.is_empty() { words = if words.is_empty() { more } else { "$words\n$more" } }
+        } else {
+            let sides = l.split("-->")
+            if sides.len() != 2 { continue }
+            // What follows the second time says where to put the line. We always put it at the bottom.
+            let until = sides[1].trim().split(" ")
+            let begin = vtt_time(sides[0].trim()) ?? continue
+            let end = vtt_time(until[0]) ?? continue
+            if end <= begin { continue }
+            from = begin
+            to = end
+            words = ""
+            inside = true
+        }
+    }
+    out
+}
+
+/// "01:02:03.500" or "02:03.500" in seconds.
+fn vtt_time(s: str) -> Option<f64> {
+    let parts = s.split(":")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    let sum: f64 = 0.0
+    for i in 0..parts.len() {
+        let n = std.num.parse_f64(parts[i]) ?? return .None
+        if !(n >= 0.0 && n < 100000.0) { return .None }
+        sum = sum * 60.0 + n
+    }
+    .Some(sum)
+}
+
+/// A line without its tags, such as `<i>`, and with its entities as the letters they mean.
+fn plain(l: str) -> str {
+    let out = ""
+    let parts = l.split("<")
+    for i in 0..parts.len() {
+        let bits = parts[i].split(">")
+        // A "<" that nothing closes is just a character.
+        out = if i == 0 { parts[i].clone() } else if bits.len() < 2 { "$out<${parts[i]}" } else { "$out${parts[i][bits[0].len() + 1..parts[i].len()]}" }
+    }
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&lrm;", "").replace("&rlm;", "").replace("&amp;", "&").trim()
+}
+
+// --- what it looks like -------------------------------------------------------------------------
+
+const SIDE: f32 = 24.0
+
+fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = a.player
+    let shown = p.failed || !p.going || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
+    v.key(.Space, ui.Mods {}, .Toggle)
+    v.key(.Left, ui.Mods {}, .Skip(-SKIP))
+    v.key(.Right, ui.Mods {}, .Skip(SKIP))
+    v.stack("player", ui.Box.fill()) { mut v =>
+        v.surface("picture", PICTURE, .Fill, .Fill)
+        v.col("over", ui.Box { h: .Fill }) { mut v =>
+            v.col("above", ui.Box { style: bar(shown, mut v) }) { mut v => top(a, p.title, mut v) }
+            v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
+                if p.failed {
+                    v.space()
+                    v.text("cannot", "Can't play this", v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
+                    v.space()
+                } else if p.waiting { v.text("wait", "Loading", v.style(ui.Style { color: .Some(t.text) })) }
+                note(a, t, mut v)
+                let lines = p.line.split("\n")
+                if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
+            }
+            if !p.failed { v.col("below", ui.Box { gap: 12.0, style: bar(shown, mut v) }) { mut v => controls(p, t, mut v) } }
+        }
+    }
+}
+
+/// Behind the controls, so they can be read over any picture. Out of the way they are too faint to
+/// see, but not gone: a screen reader and the Tab key still find them.
+fn bar(shown: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }), opacity: if shown { 1.0 } else { 0.004 }, pad: ui.Insets.xy(SIDE, 16.0) })
+}
+
+fn subtitle(mut v: ui.View<Msg>, key: str, words: str) {
+    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }
+    let white = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    v.text(key, words, v.style(ui.Style { font: ui.Font.aligned(24.0, ui.FACE_MEDIUM, .Center), color: .Some(white), bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 4.0) }))
+}
+
+fn controls(p: Player, t: ui.Theme, mut v: ui.View<Msg>) {
+    let at = p.drag ?? p.at
+    v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        time(mut v, "now", clock(ticks(at)), t)
+        slider(p, at, t, mut v)
+        time(mut v, "length", clock(ticks(p.length)), t)
+    }
+    v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        button(mut v, "less", "Back 10 seconds", .Skip(-SKIP))
+        button(mut v, "toggle", if p.going { "Pause" } else { "Play" }, .Toggle)
+        button(mut v, "more", "Forward 10 seconds", .Skip(SKIP))
+        v.space()
+        ui.kit.button(mut v, "subtitles", "Subtitles", ui.kit.ButtonStyle { disabled: p.tracks.is_empty(), kind: if p.track is .Some(_) { .Primary } else { .Secondary } }, .Dark, .Subtitles)
+        if p.track is .Some(i) && i < p.tracks.len() { v.describe(0, p.tracks[i].name) }
+    }
+}
+
+const TIME_WIDTH: f32 = 56.0
+
+fn time(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
+    v.text_box(key, words, .Fixed(TIME_WIDTH), .Fixed(18.0), v.style(ui.Style { color: .Some(t.text), font: ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center) }))
+    v.decorative()
+}
+
+const THUMB: f32 = 14.0
+/// The slider's name, by which [[seen]] tells it from a button.
+pub const POSITION: str = "Position"
+
+/// Where the film is, which can be dragged. The film jumps when the pointer lets go, not before:
+/// each jump can make the server start converting from somewhere else.
+fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let room = v.width() - 2.0 * SIDE - 2.0 * (TIME_WIDTH + 12.0)
+    let width: f32 = if room > THUMB { room } else { THUMB }
+    let part = if p.length > 0.0 { (at / p.length).to_f32() } else { 0.0 }
+    let left = (width - THUMB) * (if part < 0.0 { 0.0 } else if part > 1.0 { 1.0 } else { part })
+    let length = p.length
+    v.stack("slider", ui.Box { w: .Fixed(width), h: .Fixed(24.0) }) { mut v =>
+        let owner = v.scope_id().child("position")
+        v.button_box("position", POSITION, .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(0.0, 0), bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() }), .Skip(SKIP))
+        v.describe(0, clock(ticks(at)))
+        v.on_drag({ e: ui.DragEvent =>
+            let across = e.rect.w - THUMB
+            let r = if across > 0.0 { (e.x - e.rect.x - THUMB / 2.0) / across } else { 0.0 }
+            let to = length * (if r < 0.0 { 0.0 } else if r > 1.0 { 1.0 } else { r }).to_f64()
+            match e.kind { .Start | .Move => .Some(Msg.Drag(to)), .End => .Some(Msg.Jump(to)), .Cancel => .Some(Msg.Undrag) }
+        })
+        v.stack("looks", ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.col("rail", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("all", ui.Box { h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(t.text.with_alpha(0.3)), radius: 2.0 }) }) }
+            v.col("gone", ui.Box { h: .Fill, justify: .Center }) { mut v => v.rect("part", ui.Box { w: .Fixed(left + THUMB / 2.0), h: .Fixed(4.0), style: v.style(ui.Style { bg: .Some(t.text), radius: 2.0 }) }) }
+            v.row("thumbs", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.rect("thumb", ui.Box { w: .Fixed(THUMB), h: .Fixed(THUMB), style: v.style(ui.Style { bg: .Some(t.text), corners: .Circle, focus_for: owner }) })
+            }
+        }
+    }
+}

@@ -188,6 +188,12 @@ for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape'
     near((await api.state(Id)).PlaybackPositionTicks / 1e7, at, 2, 'the server has')
   })
 }
+scenario('APP-25 closing the window keeps your place', async () => {
+  const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
+  for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
+  await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position(); app = await person.reopen()
+  await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
+})
 scenario('APP-26 the end of a film marks it watched', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
@@ -207,6 +213,15 @@ scenario('APP-28 a film that cannot be played says so', async () => {
     await home(); await app.click('Lost', 'button'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
     await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
+})
+scenario('APP-29 the controls get out of the way', async () => {
+  const { height } = await app.size(), f = join(person.home, 'bar.png'), { execFileSync } = await import('node:child_process')
+  // The light words in the bar at the bottom, against a dark blue film.
+  const words = async () => { await app.screenshot(f); return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=iw:120:0:${height - 120},format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 26 }).some(p => p > 150) }
+  await home(); await play('Long Drift'); await shows('Long Drift')
+  await until('the controls to go', async () => !(await words()), 8000); for (const n of ['Pause', 'Position', 'Back']) await app.see(n)
+  await app.key('right'); await until('the controls to return', words, 2000)
+  await until('the controls to go again', async () => !(await words()), 8000)
 })
 
 // --- using it ---------------------------------------------------------------------------------

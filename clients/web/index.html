@@ -8,11 +8,17 @@
   :root { color-scheme: dark; background: #111113; color: #f4f4f5; font: 13px/1.5 system-ui, sans-serif }
   body { margin: 0; height: 100dvh; overflow: hidden }
   #surface { position: relative; height: 100%; user-select: none; touch-action: none }
+  /* It has the focus when no control does. A ring around everything would say nothing. */
+  #surface:focus-visible { outline: none }
+  /* The film, under the canvas that the controls are drawn on. */
+  #picture { position: absolute; background: #000; object-fit: contain }
+  #picture[hidden] { display: none }
   /* What a screen reader needs and the canvas can't say. It sits where the words are drawn. */
   #words { position: absolute; inset: 0; pointer-events: none; overflow: hidden; color: transparent }
   #words > * { position: absolute; margin: 0; overflow: hidden; white-space: nowrap; font: inherit }
   #error { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center }
 </style>
+<video id="picture" playsinline hidden aria-hidden="true"></video>
 <div id="surface" data-height="auto" data-capture-scroll="true" role="application" aria-label="Peebee">
   <canvas id="back" aria-hidden="true"></canvas>
   <canvas id="labels" aria-hidden="true"></canvas>

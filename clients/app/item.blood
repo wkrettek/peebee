@@ -96,7 +96,7 @@ fn App.enter(mut a: App) {
     let user = "userId=${a.me.user}"
     // Answers for a screen that has been left are still kept, but no longer waited for.
     match a.screen() {
-        .SignIn => {}
+        .SignIn | .Player => {}
         .Home => {
             a.shelves.retain { s => !s.key.contains("/") }
             a.ask(.Views, "GET", "/UserViews?$user", "")

@@ -1,0 +1,91 @@
+// Plays films in the <video> element under the canvas, as the app asks, and says where they are.
+const PICTURE = 1 // `PICTURE` in app/player.blood
+
+// What this browser can decode, as Jellyfin's DeviceProfile. It is asked, never guessed from its name.
+export function abilities() {
+  const v = document.createElement('video'), sure = t => v.canPlayType(t) === 'probably'
+  const video = { h264: 'avc1.640028', hevc: 'hvc1.1.6.L120.90', av1: 'av01.0.08M.08', vp9: 'vp09.00.40.08', vp8: 'vp8' }
+  const audio = { aac: 'mp4a.40.2', mp3: 'mp3', ac3: 'ac-3', eac3: 'ec-3', flac: 'flac', opus: 'opus', vorbis: 'vorbis' }
+  // In Matroska, browsers name H.264 as they do in MP4 but accept fewer kinds of sound.
+  const boxes = { 'mp4,m4v,mov': 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' }
+  const can = (type, codecs) => Object.keys(codecs).filter(c => sure(`${type}; codecs="${codecs[c]}"`))
+  const direct = Object.entries(boxes).map(([Container, type]) => ({ Container, Type: 'Video', VideoCodec: can(type, video).join(), AudioCodec: can(type, audio).join() })).filter(p => p.VideoCodec)
+  // More than 8 bits a colour is a different decoder.
+  const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
+  const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
+  const h264 = sure('video/mp4; codecs="avc1.640034"') ? '52' : '41'
+  return {
+    Name: 'Peebee Web', DirectPlayProfiles: direct,
+    TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }],
+    CodecProfiles: [
+      { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false }] },
+      ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
+    ],
+    SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }],
+  }
+}
+
+// `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
+export function player(v, hear) {
+  let on = false, hls = null, turn = 0, late = 0, alarm = 0, alert = -1, start = 0
+  // Until the film is open the element says 0, whatever was asked of it.
+  const at = () => v.readyState ? v.currentTime : start
+  const say = now => { if (on) hear({ Media: { now, at: at() } }) }
+  const state = () => v.ended ? 'Ended' : v.paused ? 'Paused' : late === -1 ? 'Waiting' : 'Playing'
+  const ready = () => { clearTimeout(late); late = 0 }
+  // A short gap, as after a jump, isn't worth a word on the screen.
+  const wait = () => { if (on && !late) late = setTimeout(() => { late = -1; if (!v.paused) say('Waiting') }, 500) }
+  function ring() {
+    clearTimeout(alarm); alarm = 0
+    if (alert < 0 || v.paused || !on) return
+    const left = alert - at()
+    if (left <= 0) { alert = -1; say(state()) } else alarm = setTimeout(ring, left / v.playbackRate * 1000 + 1)
+  }
+  function clear() {
+    on = false; turn++; alert = -1; ready(); clearTimeout(alarm)
+    hls?.destroy(); hls = null
+    v.pause(); v.removeAttribute('src'); v.load()
+  }
+  const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
+  v.addEventListener('playing', () => { ready(); say('Playing'); ring() })
+  v.addEventListener('timeupdate', () => { if (!v.paused && !v.seeking && !v.ended && late !== -1) say('Playing') })
+  v.addEventListener('pause', () => { if (!v.ended) say('Paused') })
+  v.addEventListener('seeked', () => { if (v.paused && !v.ended) say('Paused') })
+  v.addEventListener('waiting', wait)
+  v.addEventListener('ended', () => say('Ended'))
+  v.addEventListener('error', () => { if (v.error) say('Failed') })
+  const jobs = {
+    async Play({ url, hls: list, at, going }) {
+      clear(); on = true; start = at; wait()
+      const mine = turn
+      if (!list || v.canPlayType('application/vnd.apple.mpegurl')) {
+        v.src = url
+        if (at > 0) v.currentTime = at
+      } else {
+        // Only browsers that can't play a playlist themselves, such as Firefox, fetch this.
+        const Hls = await import('./hls.js').then(m => m.default, () => null)
+        if (mine !== turn) return
+        if (!Hls?.isSupported()) return say('Failed')
+        hls = new Hls({ startPosition: start })
+        hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal) say('Failed') })
+        hls.loadSource(url); hls.attachMedia(v)
+      }
+      if (going) go()
+    },
+    Pause() { v.pause() },
+    Resume() { go() },
+    Seek({ at }) { start = at; alert = -1; clearTimeout(alarm); v.currentTime = at },
+    Alert({ at }) { alert = at; ring() },
+    Stop: clear,
+  }
+  /// Puts the picture where the app left room for it.
+  function place(surfaces) {
+    const s = surfaces?.find(s => s.slotId === PICTURE && s.visible)
+    v.hidden = !s
+    if (s) { const [x, y, w, h] = s.rect, css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (v.style.cssText !== css) v.style.cssText = css }
+  }
+  let moved = 0
+  const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
+  addEventListener('pointermove', stir); addEventListener('keydown', stir)
+  return { jobs, place, shown: () => !v.hidden }
+}

@@ -27,7 +27,7 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
         origins.insert(n.id, (x, y))
         let name = part(bytes, n.label_at, n.label_len)
         let value = part(bytes, n.value_at, n.value_len)
-        let role = if n.role == ui.engine.Role.Button.raw() { "button" }
+        let role = if n.role == ui.engine.Role.Button.raw() { if name == POSITION { "slider" } else { "button" } }
             else if n.role == ui.engine.Role.TextField.raw() { "textbox" }
             else if n.role == ui.engine.Role.Switch.raw() { "switch" }
             else if n.role == ui.engine.Role.Label.raw() { if value == HEADING { "heading" } else { "text" } }
