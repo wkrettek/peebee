@@ -6,6 +6,13 @@ b0210ee9d78f7d70 SYS-2 ping is open, full info is not
 eaa779a8432facca SYS-4 an unknown path is 404
 c639a44f4979510b SYS-6 other origins may call the API
 44183d0fe8f4714e SYS-7 / leads to the web client
+47cf2ba1d8b68ff9 APPS-1 what is asked before signing in
+3ab49445f3f3e472 APPS-2 settings are kept for each user and app
+55d67fa11578f1ba APPS-3 the addresses of older apps
+6b8051bb9d46ff7a APPS-4 a speed test
+fad756a6b54dc158 APPS-5 what a film does not have is an empty list
+8a42233c78764e30 APPS-6 what an app can do, and where it is
+b078f911a9dcbe53 APPS-7 counts, years, and what an item is in
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
 e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
@@ -65,6 +72,7 @@ ab697419df8bd382 HLS-8 pieces in any order are the same film
 0541917369811624 DIFF-4 a segment past the end
 19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
 3f13606cc7987654 SUB-2 a subtitle comes with its address
+851918bb448897a1 SUB-3 subtitles as SRT and as a list
 17ca7cc3f2472212 DIFF-3 a subtitle track that does not exist
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes

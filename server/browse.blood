@@ -13,6 +13,7 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
         }
         "GET items/latest" => .Some(latest(a, st)?)
         "GET items/*" => .Some(one(a.ids[0], a.user()?.id, st)?)
+        "GET items/*/ancestors" => .Some(ancestors(a, st)?)
         "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, st)?)
         "GET shows/*/episodes" => .Some(window(a, episodes(a, st)?, st)?)
         "GET items/*/images/primary" => .Some(picture(a, st)?)
@@ -47,6 +48,18 @@ priv fn one(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer f
         return j.reply()
     }
     fail peebee.Refuse { status: 404 }
+}
+
+/// What an item is in, from the nearest out: its season, its show and its library.
+priv fn ancestors(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let j = peebee.J.new()
+    j.open("[")
+    if st.item(a.ids[0]) is .Some(i) {
+        for up in [i.season, i.series] { if up is .Some(id) && st.item(id) is .Some(x) { peebee.dto.item(mut j, x, st, peebee.dto.Detail { user: a.user()?.id }) } }
+        for l in st.libraries { if l.id == i.library { peebee.dto.view(mut j, l, st) } }
+    } else if !st.libraries.any({ l => l.id == a.ids[0] }) { fail peebee.Refuse { status: 404 } }
+    j.close("]")
+    j.reply()
 }
 
 /// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count.

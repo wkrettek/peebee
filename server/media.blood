@@ -26,7 +26,7 @@ pub enum Order {
     Piece { plan: Plan, n: u64 }
     /// One of a film's text subtitles. `all` are the film's text tracks: reading a film takes as
     /// long for one as for all of them. `name` changes with the file.
-    Subtitle { name: peebee.Id, path: str, all: Vec<i64>, index: i64 }
+    Subtitle { name: peebee.Id, path: str, all: Vec<i64>, index: i64, form: peebee.cues.Form }
     /// The viewer is done.
     Stop { user: peebee.Id, session: str }
 }
@@ -87,7 +87,7 @@ priv struct Stream {
 }
 
 /// Subtitles being taken out of a film.
-priv struct Extract { name: peebee.Id, run: u64, pid: u64, all: Vec<i64>, waiting: Vec<(i64, Waiter)> = [] }
+priv struct Extract { name: peebee.Id, run: u64, pid: u64, all: Vec<i64>, waiting: Vec<(i64, peebee.cues.Form, Waiter)> = [] }
 
 priv struct Media {
     data: str, now: u64 = 0, last_run: u64 = 0
@@ -322,9 +322,9 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             m.streams[i].waiting.push(Waiting { n, since: m.now, waiter: move w })
             if !m.want(i, n, launches) { m.give_up(i, 503) }
         }
-        .Subtitle { name, path, all, index } => {
+        .Subtitle { name, path, all, index, form } => {
             let .Some(w) = move waiter else { return }
-            m.subtitle(name, path, move all, index, move w, launches)
+            m.subtitle(name, path, move all, index, form, move w, launches)
         }
         .Stop { user, session } => {
             let i: u64 = 0
@@ -447,23 +447,28 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
         let dir = "${m.data}/subtitles"
         for t in all { if ok { std.sys.Fs.rename("$dir/$run-$t.part", "$dir/${name.hex()}-$t.vtt") ?? () } else { std.sys.Fs.remove("$dir/$run-$t.part") ?? () } }
         for w in move waiting {
-            let (index, waiter) = move w
-            if ok { m.reply(move waiter, subtitle_file(dir, name, index)) } else { m.refuse(move waiter, 500) }
+            let (index, form, waiter) = move w
+            if ok { m.reply(move waiter, subtitle_file(dir, name, index, form)) } else { m.refuse(move waiter, 500) }
         }
         return
     }
 }
 
-priv fn subtitle_file(dir: str, name: peebee.Id, index: i64) -> peebee.Answer {
+priv fn subtitle_file(dir: str, name: peebee.Id, index: i64, form: peebee.cues.Form) -> peebee.Answer needs { std.sys.Fs } {
+    if form != .Vtt {
+        let vtt = std.sys.Fs.read_text("$dir/${name.hex()}-$index.vtt") catch { _ => return peebee.status(503) }
+        let (out, kind) = peebee.cues.turn(vtt, form)
+        return .Reply(http.Response.bytes(200, out.into_vec()).with_content_type(kind).with_header("Cache-Control", "private, no-cache"))
+    }
     .File(peebee.files.Sending { path: "$dir/${name.hex()}-$index.vtt", mime: "text/vtt; charset=utf-8", more: "Cache-Control: private, no-cache\r\n" })
 }
 
-priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, move all: Vec<i64>, index: i64, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, move all: Vec<i64>, index: i64, form: peebee.cues.Form, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let dir = "${m.data}/subtitles"
-    if std.sys.Fs.exists("$dir/${name.hex()}-$index.vtt") ?? false { return m.reply(move w, subtitle_file(dir, name, index)) }
+    if std.sys.Fs.exists("$dir/${name.hex()}-$index.vtt") ?? false { return m.reply(move w, subtitle_file(dir, name, index, form)) }
     for i in 0..m.extracts.len() {
         if m.extracts[i].name != name { continue }
-        m.extracts[i].waiting.push((index, move w))
+        m.extracts[i].waiting.push((index, form, move w))
         return
     }
     if !m.make_room() { return m.refuse(move w, 503) }
@@ -480,7 +485,7 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, move all: Vec<i
         std.sys.Stdio.eprintln("peebee: could not start ffmpeg: $what: $kind")
         return m.refuse(move w, 503)
     } }
-    m.extracts.push(Extract { name, run, pid, all: move all, waiting: [(index, move w)] })
+    m.extracts.push(Extract { name, run, pid, all: move all, waiting: [(index, form, move w)] })
 }
 
 priv fn Media.give_up(mut m: Media, i: u64, code: u16) {

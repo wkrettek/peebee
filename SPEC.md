@@ -87,6 +87,20 @@ way to make a library public.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 
+### What existing apps ask for
+
+Found by running real apps against Peebee: `e2e/apps/`.
+
+| ID | Behaviour |
+|---|---|
+| APPS-1 | Before anyone signs in, an app may ask whether Quick Connect is on and how the sign-in page should look. Neither says anything about the server's users or films. |
+| APPS-2 | Each app can keep its settings (`/DisplayPreferences`). They are separate for each user and each app, and survive a restart. Before that, usual values are sent. |
+| APPS-3 | The addresses of older apps, such as `/Users/ID/Items`, give the same answers as today's `/Items`. |
+| APPS-4 | A speed test sends as many bytes as were asked for, up to 10 MB, and needs a sign-in. Jellyfin rounds the number up. |
+| APPS-5 | What Peebee doesn't have, such as extras, trailers, theme songs, people, studios and live TV, is an empty list, not an error. |
+| APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
+| APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
+
 ### Signing in
 
 | ID | Behaviour |
@@ -210,6 +224,7 @@ way to make a library public.
 | ID | Behaviour |
 |---|---|
 | SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
+| SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
 
 ### Watch state
@@ -333,7 +348,7 @@ client, and never includes a password.
 - **Sound.** Tests check that the audio track is sent, not that it is heard.
 - **Real graphics cards, Wayland, and hardware video decoding.** These need a real machine.
 - **Browsers other than Chrome.**
-- **Existing Jellyfin apps.** They should work, but none is driven by these tests yet.
+- **Existing Jellyfin apps.** `node e2e/apps/web.mjs` drives Jellyfin's own web client. It isn't run with every change.
 
 ## Not specified yet
 

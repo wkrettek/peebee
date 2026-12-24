@@ -7,7 +7,6 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "GET items/*/playbackinfo" | "POST items/*/playbackinfo" => return .Some(info(a, req, mut st)?)
         "GET videos/*/master.m3u8" => return .Some(master(a, st)?)
         "GET videos/*/main.m3u8" => return .Some(.Later(.Playlist(plan_of(a, st)?)))
-        "GET videos/*/*/subtitles/#/#/stream.vtt" | "GET videos/*/*/subtitles/#/stream.vtt" => return .Some(subtitle(a, st)?)
         "DELETE videos/activeencodings" => {
             let session = a.q("playSessionId") ?? fail peebee.Refuse { status: 400 }
             st.orders.push(.Stop { user: a.user()?.id, session })
@@ -22,6 +21,10 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             return .None
         }
         _ => {}
+    }
+    // The second number is where to start, which apps always leave at 0.
+    for start in ["GET videos/*/*/subtitles/#/#/stream.", "GET videos/*/*/subtitles/#/stream."] {
+        if a.route.starts_with(start) && peebee.cues.Form.named(a.route[start.len()..a.route.len()]) is .Some(form) { return .Some(subtitle(a, form, st)?) }
     }
     let name = a.route.strip_prefix("GET videos/*/hls1/main/") ?? return .None
     let number = name.strip_suffix(".ts") ?? return .None
@@ -91,9 +94,9 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     j.open("[")
     for t in i.media.tracks {
         peebee.tracks.begin(mut j, t)
-        if peebee.tracks.is_text(t) && profile is .Some(p) && takes_vtt(p) {
+        if peebee.tracks.is_text(t) && profile is .Some(p) && subtitle_form(p) is .Some(form) {
             j.s("DeliveryMethod", "External")
-            j.s("DeliveryUrl", "/Videos/${i.id.hex()}/${i.id.hex()}/Subtitles/${t.index}/0/Stream.vtt?ApiKey=${me.token.hex()}")
+            j.s("DeliveryUrl", "/Videos/${i.id.hex()}/${i.id.hex()}/Subtitles/${t.index}/0/Stream.$form?ApiKey=${me.token.hex()}")
             j.b("IsExternalUrl", false)
         }
         j.close("}")
@@ -106,15 +109,20 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     j.reply()
 }
 
-/// Whether a device can load WebVTT, the one kind we send, from an address of its own.
-priv fn takes_vtt(p: std.json.Value) -> bool {
-    let .Some(list) = p.get_view("SubtitleProfiles") else { return false }
+/// The first kind of text subtitle that the device can load from an address of its own and we can send.
+priv fn subtitle_form(p: std.json.Value) -> Option<str> {
+    let .Some(list) = p.get_view("SubtitleProfiles") else { return .None }
+    let srt = false
     for n in 0..list.len() {
         let .Some(s) = list.at_view(n) else { continue }
-        let format = std.text.ascii_lower_str(peebee.field(s, "Format"))
-        if peebee.field(s, "Method") == "External" && (format == "vtt" || format == "webvtt") { return true }
+        if peebee.field(s, "Method") != "External" { continue }
+        match peebee.cues.Form.named(std.text.ascii_lower_str(peebee.field(s, "Format"))) {
+            .Some(.Vtt) => return .Some("vtt")
+            .Some(.Srt) => srt = true
+            _ => {}
+        }
     }
-    false
+    if srt { .Some("srt") } else { .None }
 }
 
 priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, session: str, me: peebee.Me, st: peebee.State) -> peebee.media.Plan {
@@ -166,11 +174,11 @@ priv fn master(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
     .Reply(http.Response.text(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size\nmain.m3u8?${p.query}\n").with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
 }
 
-priv fn subtitle(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let i = film(a, st)?
     let index = a.numbers[0].to_i64()
     let all: Vec<i64> = []
     for t in i.media.tracks { if peebee.tracks.is_text(t) { all.push(t.index) } }
     if !all.contains(index) { fail peebee.Refuse { status: 404 } }
-    .Later(.Subtitle { name: st.secret.id("Subtitles", "${i.path} ${i.size} ${i.modified}"), path: i.path.clone(), all, index })
+    .Later(.Subtitle { name: st.secret.id("Subtitles", "${i.path} ${i.size} ${i.modified}"), path: i.path.clone(), all, index, form })
 }
