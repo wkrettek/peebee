@@ -139,9 +139,11 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>) -> Haul needs { std.sys.Fs, s
             let inside = listing(root, mut out)
             // A drive that isn't mounted leaves an empty folder.
             if inside.is_empty() { out.unread.push(root.clone()) }
+            let top: Vec<std.sys.Stat> = []
+            if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))) is .Ok(st) { top.push(st) }
             for e in inside {
                 if bell.is_closed() { return out }
-                if l.kind == "tvshows" { show(l.id, root, e, job, bell, mut out) } else { film(l.id, root, e, job, bell, mut out) }
+                if l.kind == "tvshows" { show(l.id, root, e, job, bell, mut out) } else { let _ = film(l.id, root, e, top, job, bell, mut out) }
             }
         }
     }
@@ -233,28 +235,95 @@ priv fn padded(n: i64) -> str {
     out
 }
 
-/// A film is a folder with a video in it, or a video on its own.
-priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+/// No sensible library is deeper than this.
+priv const DEEPEST: u64 = 16
+
+/// A film is a folder with a video in it, or a video on its own. A folder without a video of its own, or
+/// with several films side by side, is a box set, a letter or the like, so what is inside it counts too.
+/// `above` says which folders this one is in. Gives back whether it found anything.
+priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let path = std.path.join(root, e.name)
-    let name = e.name.clone()
     // A film in a folder of its own is known by the folder, so a better copy with another name is the
     // same film (DIFF-19).
     let id = job.secret.id("Movie", path)
-    let poster = ""
-    let poster_modified: i64 = 0
-    if e.kind is .Dir {
-        let inside = listing(path, mut out)
-        let beside = picture_in(job, path, inside)
-        poster = beside.0.clone()
-        poster_modified = beside.1
-        let .Some(at) = film_in(inside) else { return }
-        path = std.path.join(path, inside[at].name)
-    } else if is_film(e) {
-        name = peebee.names.split_ext(e.name).0
-    } else {
-        return
+    if !(e.kind is .Dir) {
+        if !is_film(e) { return false }
+        add_film(library, id, peebee.names.split_ext(e.name).0, path, ("", 0), job, bell, mut out)
+        return true
     }
-    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name, path, poster, poster_modified }, job, bell, mut out)
+    let inside = listing(path, mut out)
+    if inside.is_empty() {
+        // Perhaps a drive that isn't mounted, if there were films in folders of their own here.
+        if held_folders(job, path) { out.unread.push(path) }
+        return false
+    }
+    let beside = picture_in(job, path, inside)
+    let films = side_by_side(e.name, inside)
+    if films.is_empty() && inside.any({ f => is_film(f) && !is_aside(f) }) {
+        let .Some(at) = film_in(inside) else { return false }
+        add_film(library, id, e.name, std.path.join(path, inside[at].name), beside, job, bell, mut out)
+        return true
+    }
+    for at in films {
+        let stem = peebee.names.split_ext(inside[at].name).0
+        let file = std.path.join(path, inside[at].name)
+        // The one that the folder is named after stays the folder's when others join it.
+        let own = stem == e.name
+        add_film(library, if own { id } else { job.secret.id("Movie", file) }, stem, file, if own { beside } else { ("", 0) }, job, bell, mut out)
+    }
+    let any = !films.is_empty()
+    if above.len() < DEEPEST && inside.any({ f => f.kind is .Dir }) {
+        let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => {
+            out.unread.push(path)
+            return any
+        } }
+        // A link may lead back to a folder that this one is in.
+        if above.any({ a => a.dev == here.dev && a.inode == here.inode }) { return any }
+        let chain = above.clone()
+        chain.push(here)
+        for f in inside {
+            if bell.is_closed() { return any }
+            if f.kind is .Dir && !peebee.names.is_extras_folder(f.name) && film(library, path, f, chain, job, bell, mut out) { any = true }
+        }
+    }
+    if any { return true }
+    // Only a trailer, and no film that it goes with.
+    let .Some(at) = film_in(inside) else { return false }
+    add_film(library, id, e.name, std.path.join(path, inside[at].name), beside, job, bell, mut out)
+    true
+}
+
+priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, picture: (str, i64), job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name: name.clone(), path: path.clone(), poster: picture.0.clone(), poster_modified: picture.1 }, job, bell, mut out)
+}
+
+/// Whether the last scan found something in a folder within this one.
+priv fn held_folders(job: Job, dir: str) -> bool {
+    job.known.keys_view().any({ k => k.starts_with(dir) && k.len() > dir.len() + 1 && k.byte(dir.len()) == '/' && k[dir.len() + 1..].contains("/") })
+}
+
+/// Whether a video only goes with another one, by its name.
+priv fn is_aside(f: std.sys.DirEntry) -> bool {
+    let stem = peebee.names.split_ext(f.name).0
+    peebee.names.is_extra(stem) || std.text.ascii_lower_str(stem).ends_with(" sample")
+}
+
+/// The films that lie loose together in a folder: every video has a title and a year of its own, and
+/// they differ, or the folder itself has no year. Versions and parts of one film don't look like that.
+priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let titles: Vec<str> = []
+    for n in 0..files.len() {
+        if !is_film(files[n]) || is_aside(files[n]) { continue }
+        let stem = peebee.names.split_ext(files[n].name).0
+        if peebee.names.split_year(stem).1 is .None { return [] }
+        let title = peebee.names.fold(stem)
+        // The same film in another format.
+        if titles.contains(title) { continue }
+        titles.push(title)
+        out.push(n)
+    }
+    if out.len() == 1 && peebee.names.split_year(folder).1 is .Some(_) { [] } else { out }
 }
 
 /// A show is a folder of season folders, or of episodes, or of both.
@@ -306,4 +375,18 @@ priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
 test "only pictures are pictures" {
     assert looks_like_picture(b"\xff\xd8\xff\xe0aaaaaaaaaaaa") && looks_like_picture(b"\x89PNG\r\n\x1a\naaaaaaaa")
     assert !looks_like_picture(b"root:x:0:0:root:/root") && !looks_like_picture(b"\xff\xd8\xff")
+}
+
+/// A file or a folder for a test.
+priv fn entry(name: str, kind: std.sys.FileKind) -> std.sys.DirEntry { std.sys.DirEntry { name: name.clone(), kind } }
+
+test "films side by side, and versions and parts that are one film" {
+    assert side_by_side("A", [entry("Alpha (1981).mp4", .File), entry("Atlas (1982).mkv", .File), entry("notes.txt", .File)]) == [0, 1]
+    assert side_by_side("B", [entry("Beta (1983).mp4", .File)]) == [0]
+    assert side_by_side("Pair (2001)", [entry("First (2001).mp4", .File), entry("Second (2002).mp4", .File)]) == [0, 1]
+    assert side_by_side("Red (2019)", [entry("Red (2019).mp4", .File), entry("Red (2019).mkv", .File)]).is_empty()
+    assert side_by_side("Red (2019)", [entry("Red (2019).mp4", .File), entry("Red (2019)-trailer.mp4", .File)]).is_empty()
+    assert side_by_side("Red (2019)", [entry("Red (2019) - 1080p.mp4", .File), entry("Red (2019) - 720p.mp4", .File)]).is_empty()
+    assert side_by_side("Long (2001)", [entry("Long (2001) cd1.mp4", .File), entry("Long (2001) cd2.mp4", .File)]).is_empty()
+    assert side_by_side("C", [entry("abc.mp4", .File)]).is_empty()
 }
