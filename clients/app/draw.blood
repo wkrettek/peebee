@@ -17,6 +17,8 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
 
 /// What [[seen]] looks for to tell a heading from other text.
 pub const HEADING: str = "heading"
+/// The same for the name of a picture.
+pub const PICTURE: str = "picture"
 
 pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
     v.text(key, words, v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))

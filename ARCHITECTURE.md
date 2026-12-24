@@ -87,13 +87,15 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `draw.blood` | the page around every screen, the sign-in screen and home |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
-| `browse.blood` | library, search, film and show screens (issue 9) |
+| `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
+| `browse.blood` | library, search, film and show screens, and posters |
 | `player.blood` | the player (issue 10) |
 
 | File in `clients/native/` | Owns |
 |---|---|
 | `main.blood` | the options, the window and its loop |
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in |
+| `poster.blood` | fetching pictures and making them the right size |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 
 The window's loop sleeps until something happens. Wake it as `net.blood` does and don't poll.
@@ -108,7 +110,12 @@ that from 1:40"). The hosts do them and send back what happened. It never touche
 clock or a file, so both clients behave the same and it can be tested without a window.
 
 Video goes in a `v.surface` slot. The web host puts a `<video>` element there, and the native host
-uploads frames from ffmpeg to the external texture. Posters use the same slots.
+draws frames from ffmpeg as an image it replaces each time (`Window.replace_image`).
+
+A picture is a `Do.Picture`, and the host answers with a number for it. In the browser that is a slot,
+and `peebee.js` lays an `<img>` over the canvas there. The native host decodes it on a request thread
+and gives `ui` the points. `App.follow` asks only for posters near the window, and drops old ones.
+Draw them with `poster()` in `browse.blood`.
 
 **Clients don't have to wait for the server.** Real Jellyfin can serve the web client and answer the
 native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
@@ -134,8 +141,10 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 - `ui` draws an empty text box's name inside the box, in the text's colour. `field()` in `draw.blood`
   hides it, because the name is above the box already.
 - The tests read names and places, not looks. Look at a picture of every new screen as well.
-- `Window.upload_external` takes BGRA frames. The browser host draws nothing for a surface: it only
-  tells the page where it is.
+- **`Window.upload_external` does nothing on Linux:** the function behind it is empty in 0.0.22, and it
+  returns false. `Window.upload_image` and `replace_image` work, and take RGBA. There is room for 256.
+- The browser host draws nothing for a surface: it only tells the page where it is. A clip of 0 by 0
+  means that nothing is cut off.
 
 The branch `wip-server-draft` holds a server written before the spec. It doesn't compile and gets some
 behaviour wrong. Its name parsing and probe reading are in `server/` now. What is still worth reading

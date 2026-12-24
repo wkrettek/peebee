@@ -39,6 +39,33 @@ const jobs = {
   },
   Save({ text }) { write('peebee.saved', text) },
   Forget() { write('peebee.saved', null) },
+  Picture({ url }) {
+    const img = new Image(); img.alt = ''; img.decoding = 'async'
+    img.onload = () => { const id = ++lastPicture; pictures.set(id, img); hear({ Picture: { url, id } }) }
+    img.onerror = () => hear({ Picture: { url, id: 0 } })
+    img.src = url
+  },
+  Drop({ id }) { pictures.delete(id) },
+}
+
+// Pictures lie over the canvas, in the places the app keeps free for them. A film can be in two rows
+// at once, so each place has an element of its own.
+const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map()
+let lastPicture = 0
+function hang(places) {
+  const left = new Set(hung.keys()), count = new Map()
+  for (const { slotId, visible, rect: [x, y, w, h], clip: [cx, cy, cw, ch], radii } of places) {
+    const picture = pictures.get(slotId)
+    if (!picture || !visible) continue
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`
+    count.set(slotId, n + 1); left.delete(key)
+    let img = hung.get(key)
+    if (!img) { img = picture.cloneNode(); hung.set(key, img); frames.append(img) }
+    // No clip at all is written as an empty one.
+    const cut = !cw && !ch ? '0' : [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map(n => `${Math.max(0, n)}px`).join(' ')
+    img.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;clip-path:inset(${cut} round ${radii[0]}px)`
+  }
+  for (const key of left) { hung.get(key).remove(); hung.delete(key) }
 }
 
 // The browser host makes elements for buttons and boxes. Headings, text and pictures are added here.
@@ -69,8 +96,9 @@ function guard() {
   }
 }
 let due = 0
-function onFrame() {
+function onFrame(frame) {
   if (!ui) return
+  if (frame?.surfaces) hang(frame.surfaces)
   for (const job of take('app_todo') ?? []) {
     // One variant of the app's `Do`: {"Fetch":{...}}, or just "Forget" when it carries nothing.
     const [name, data] = typeof job === 'string' ? [job, {}] : Object.entries(job)[0]
@@ -90,7 +118,7 @@ const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//
 try {
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send } = app)
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved') })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true })
   send()
   // Boxes keep their keys to themselves. These two belong to the app.
   for (const box of [access, document.getElementById('access-overlay')]) {
