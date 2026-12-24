@@ -137,6 +137,10 @@ way to make a library public.
 | BROWSE-11 | Search ignores accents, and finds `ß` by `ss`. Names in any script are found. |
 | BROWSE-12 | Names sort the way people read them: "Film 2" before "Film 10", and "É" with "E". |
 | BROWSE-10 | "Latest" lists films and whole shows, never single episodes, and respects `limit`. |
+| BROWSE-13 | Without a sort, a search gives names that start with the text first. |
+| BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
+| BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
+| BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. |
 
 ### Shows
 
@@ -153,6 +157,7 @@ way to make a library public.
 | ID | Behaviour |
 |---|---|
 | IMG-1 | `poster.jpg` beside a film is its primary image. It needs no sign-in, because apps load it with plain image tags. |
+| IMG-3 | A show's folder may have a picture too. It may also be called `folder.jpg` or `cover.jpg`, or be a PNG. |
 | IMG-2 | An image that doesn't exist, or an unknown item, is 404. |
 
 ### Playing the original file

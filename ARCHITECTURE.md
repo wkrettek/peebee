@@ -20,10 +20,12 @@ e2e/  perf/        tests and measurements
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
-| `scan.blood`, `probe.blood`, `names.blood` | finding files, reading their headers, names and numbers |
+| `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
+| `tracks.blood` | the JSON for a file and its tracks |
 | `hls.blood` | choosing how to play, transcoding, subtitles |
 | `watch.blood` | watched, favourites, resume points, next up |
 
@@ -65,6 +67,9 @@ setting `scan_wanted`.
   Without that, 50 viewers get half the speed. `package.blood` names it, and Blood refuses any other.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
+- **What a list needs is worked out when a scan is saved:** names folded for search and sorting, and how
+  many episodes a show has. If you change the `items` table, raise `SHAPE` in `store.blood`. The table is
+  then emptied and scanned again at the next start.
 - **One writer.** Blood's `sql.Db` can't be shared between threads. Background work hands its results
   to the thread that owns it. DIFF-12 depends on this.
 - **ffmpeg does the media work, as a separate program.** Starting it costs about 100 ms, so don't

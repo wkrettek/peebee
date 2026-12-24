@@ -4,6 +4,10 @@
 /// leave what they made in `State.late` and wake the server, which saves it through [[State.settle]].
 namespace peebee
 
+/// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
+/// everything in it comes from the files.
+priv const SHAPE: str = "2"
+
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);
@@ -13,7 +17,7 @@ CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
   path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
-  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL);
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL);
 """
 
 /// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
@@ -42,6 +46,13 @@ pub fn Id.hex(id: Id) -> str {
     out.push_u64_be(id.hi)
     out.push_u64_be(id.lo)
     std.enc.hex_str(out)
+}
+
+/// A number that puts IDs in a different order for each `seed`.
+@overflow(wrap)
+pub fn Id.shuffled(id: Id, seed: u64) -> u64 {
+    let x = (id.lo ^ seed) * 0x9e3779b97f4a7c15
+    x ^ (x >> 29)
 }
 
 priv fn Id.of_bytes(b: [u8]) -> Id {
@@ -87,6 +98,8 @@ pub struct Track {
     pub lang: str = "", pub title: str = "", pub profile: str = "", pub pixels: str = ""
     pub width: i64 = 0, pub height: i64 = 0, pub fps: f64 = 0.0, pub level: i64 = 0, pub bits: i64 = 0
     pub channels: i64 = 0, pub rate: i64 = 0, pub bitrate: i64 = 0, pub default: bool = false, pub forced: bool = false
+    /// How bright pictures are stored: `SDR`, `HDR10` or `HLG`.
+    pub range: str = "SDR"
 }
 
 /// What a file's header says. `ticks` is the running time in tenths of a microsecond, or 0 if the file can't be read.
@@ -99,9 +112,14 @@ pub struct Item {
     pub id: Id, pub kind: Kind, pub library: Id, pub parent: Id, pub name: str
     /// What the name sorts by, from `names.sort_name`.
     pub sort: str
+    /// What the name is searched by, from `names.fold`.
+    pub search: str
     pub year: Option<i64> = .None, pub number: Option<i64> = .None, pub season_number: Option<i64> = .None
     pub series: Option<Id> = .None, pub season: Option<Id> = .None
+    /// `added` is when the file came to this disk. For a show it is when its newest episode did.
     pub path: str, pub size: i64 = 0, pub modified: i64 = 0, pub added: i64 = 0
+    /// The picture beside it, if there is one, and when that was last changed.
+    pub poster: str = "", pub poster_modified: i64 = 0
     pub media: Media = Media {}
 }
 
@@ -129,6 +147,10 @@ pub struct State {
     /// Every item, always in name order, so a list by name needs no sorting.
     pub items: Vec<Item> = []
     priv places: Map<Id, u64> = Map.new()
+    /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
+    priv children: Map<Id, i64> = Map.new()
+    /// How many episodes a show or a season has.
+    priv episodes: Map<Id, i64> = Map.new()
     pub late: Vec<Late> = []
     /// Set to ask for a scan. The scanner clears it when it starts.
     pub scan_wanted: bool = false, pub scanning: bool = false
@@ -145,7 +167,7 @@ priv struct LibraryRow { id: str, name: str, kind: str, folders: str }
 @derive(sql.Row)
 priv struct ItemRow {
     id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
-    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, poster: str, poster_modified: i64
 }
 
 /// An ID we wrote ourselves.
@@ -156,6 +178,13 @@ priv fn hex_opt(id: Option<Id>) -> Option<str> { if id is .Some(i) { .Some(i.hex
 /// Opens what the last run left, or starts afresh.
 pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     sql.exec_script(SCHEMA)?
+    let shape = sql"SELECT value FROM settings WHERE name = 'shape'".scalar_opt<str>()?
+    let reshaped = shape != .Some(SHAPE)
+    if reshaped {
+        sql.exec_script("DROP TABLE items")?
+        sql.exec_script(SCHEMA)?
+        let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('shape', $SHAPE)".exec()?
+    }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
@@ -170,16 +199,17 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT id, name, kind, folders FROM libraries ORDER BY name".query_as<LibraryRow>()? {
         st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind })
     }
-    for r in move sql"SELECT id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks FROM items".query_as<ItemRow>()? {
+    for r in move sql"SELECT id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified FROM items".query_as<ItemRow>()? {
         st.items.push(Item {
             id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
             year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
             size: r.size, modified: r.modified, added: r.added
             media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
-            name: r.name, sort: r.sort, path: r.path
+            search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified
         })
     }
     st.arrange()
+    st.scan_wanted = reshaped && !st.libraries.is_empty()
     st
 }
 
@@ -191,12 +221,37 @@ priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } 
     fresh
 }
 
-/// Puts the items back in name order after a change.
+/// Puts the items back in name order after a change, and counts them.
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
-    for i in 0..st.items.len() { st.places.insert(st.items[i].id, i) }
+    st.children = Map.new()
+    st.episodes = Map.new()
+    let newest: Map<Id, i64> = Map.new()
+    for i in 0..st.items.len() {
+        let it = st.items[i]
+        st.places.insert(it.id, i)
+        add_one(mut st.children, it.parent)
+        if !(it.kind is .Episode) { continue }
+        if it.season is .Some(s) { add_one(mut st.episodes, s) }
+        if it.series is .Some(s) {
+            add_one(mut st.episodes, s)
+            if it.added > (newest.get_cloned(s) ?? 0) { newest.insert(s, it.added) }
+        }
+    }
+    for i in mut st.items { if newest.get_cloned(i.id) is .Some(at) { i.added = at } }
 }
+priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
+    let n = counts.get_cloned(id) ?? 0
+    counts.insert(id, n + 1)
+}
+
+/// How many things are directly in a library, a show or a season.
+pub fn State.children_of(st: State, id: Id) -> i64 { st.children.get_cloned(id) ?? 0 }
+/// How many episodes a show or a season has.
+pub fn State.episodes_of(st: State, id: Id) -> i64 { st.episodes.get_cloned(id) ?? 0 }
+/// Where an item is in `items`.
+pub fn State.place(st: State, id: Id) -> Option<u64> { st.places.get_cloned(id) }
 
 pub fn State.item(st: State, id: Id) -> Option<view Item> from { st } {
     let .Some(i) = st.places.get_view(id) else { return .None }
@@ -318,7 +373,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         let Found { item, same } = move f
         // A folder linked into a library twice is still one item.
         if !kept.insert(item.id) { continue }
-        item.added = now
+        if item.added == 0 || item.added > now { item.added = now }
         if st.item(item.id) is .Some(old) {
             item.added = old.added
             if same { item.media = old.media.clone() }
@@ -332,7 +387,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     sql.tx_write { mut tx =>
         for id in gone { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? }
         for i in changed {
-            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)})")?
+            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${i.poster}, ${i.poster_modified})")?
         }
     }?
     for i in changed { gone.push(i.id) }
@@ -379,7 +434,7 @@ test "users come, change and go" {
 priv fn made(text: str) -> Id { Secret { key: [1] }.id("test", text) }
 
 priv fn film(library: Id, name: str, size: i64) -> Found {
-    Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
+    Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), search: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
 }
 
 test "ids stay the same on one server and differ between two" {
