@@ -27,6 +27,10 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let h = s.surface.step_with(mut s.app, now_ns, kind, mods, a, b, peebee.app.draw, peebee.app.on)
+    if s.app.follow(s.surface.win) {
+        s.surface.win.invalidate()
+        h = s.surface.step_with(mut s.app, now_ns, ui.engine.EV_TICK, 0, 0, 0, peebee.app.draw, peebee.app.on)
+    }
     ui.web.write_header(h, mut header)
 }
 

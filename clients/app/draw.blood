@@ -6,7 +6,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
-        .Library { id: _, name } => library(a, name, t, page, mut v)
+        .Library { id, name } => library(a, id, name, t, page, mut v)
+        .Page { id } => page_of(a, id, t, page, mut v)
     }
 }
 
@@ -21,6 +22,39 @@ pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
     v.text(key, words, v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
     // Read by `seen`: this version of `ui` has no way to mark a heading.
     v.describe(0, HEADING)
+}
+
+/// Breaks `words` into lines no wider than `room`, because `ui` squeezes a long line instead. Breaks at
+/// spaces, or inside a word that is too long by itself. What doesn't fit in `most` lines ends in "…".
+pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.measure_text(words, font) <= room {
+        out.push(words.clone())
+        return out
+    }
+    let from: u64 = 0
+    while from < words.len() {
+        let end = from
+        // Where the last space was, so the line can end there.
+        let space: u64 = 0
+        while end < words.len() {
+            let next = end + 1
+            while !words.is_char_boundary(next) { next += 1 }
+            if words.byte(end) == ' ' { space = end }
+            if end > from && v.measure_text(words[from..next], font) > room { break }
+            end = next
+        }
+        let stop = if end < words.len() && space > from { space } else { end }
+        if out.len() + 1 == most && stop < words.len() {
+            while end > from && v.measure_text("${words[from..end]}…", font) > room { end = words.floor_char_boundary(end - 1) }
+            out.push("${words[from..end].trim()}…")
+            return out
+        }
+        out.push(words[from..stop].trim())
+        from = stop
+        while from < words.len() && words.byte(from) == ' ' { from += 1 }
+    }
+    out
 }
 
 /// What went wrong, if anything, with a way to try again when that could help.
@@ -74,7 +108,21 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             v.key(.Escape, ui.Mods {}, .Back)
             button(mut v, "back", "Back", .Back)
         }
-        heading(mut v, "title", title)
+        // Beside "Back".
+        let font = ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
+        let lines = wrap(mut v, title, font, std.num.max(v.width() - 130.0, 120.0), 5)
+        if lines.len() == 1 { heading(mut v, "title", title) } else {
+            v.col("title", ui.Box { w: .Hug }) { mut v =>
+                // The whole of it is the heading, and the lines are only how it looks.
+                v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+                v.describe(0, HEADING)
+                let look = v.style(ui.Style { font })
+                for n in 0..lines.len() {
+                    v.text("line-$n", lines[n], look)
+                    v.decorative()
+                }
+            }
+        }
         v.space()
         if a.screens.len() == 1 { button(mut v, "out", "Sign out", .SignOut) }
     }
@@ -87,5 +135,7 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.row("views", ui.Box { gap: 12.0 }) { mut v =>
             for i in 0..a.views.len() { button(mut v, a.views[i].id, a.views[i].name, .Open(i)) }
         }
+        search_box(a, t, mut v)
+        rows(a, t, mut v)
     }
 }
