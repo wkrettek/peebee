@@ -1,0 +1,536 @@
+/// Runs ffmpeg: makes streams in pieces, and takes subtitles out of films.
+///
+/// One thread, `run`, decides everything. It sleeps until a request, a finished piece or a deadline
+/// arrives, all through one channel. ffmpeg says on its output when a piece is finished, and a
+/// `listen` thread for each running ffmpeg passes that on. Nothing here looks to see whether a file
+/// is there yet.
+namespace peebee.media
+
+/// A stream for one viewer.
+pub struct Plan {
+    /// Names the stream and its folder. Different for each session, film and recipe.
+    pub key: peebee.Id
+    pub user: peebee.Id, pub session: str
+    pub path: str
+    /// The running time in tenths of a microsecond.
+    pub ticks: i64
+    pub recipe: peebee.pick.Recipe
+    /// What the addresses in a playlist end with.
+    pub query: str
+}
+
+pub enum Order {
+    /// The app is about to play from `at`, in microseconds. Starting now saves it a wait.
+    Prepare { plan: Plan, at: i64 }
+    Playlist(Plan)
+    Piece { plan: Plan, n: u64 }
+    /// One of a film's text subtitles. `all` are the film's text tracks: reading a film takes as
+    /// long for one as for all of them. `name` changes with the file.
+    Subtitle { name: peebee.Id, path: str, all: Vec<i64>, index: i64 }
+    /// The viewer is done.
+    Stop { user: peebee.Id, session: str }
+}
+
+/// Who waits for an answer.
+pub struct Waiter { pub line: u64, pub req: http.Request }
+
+pub enum Event {
+    Asked { order: Order, waiter: Option<Waiter> }
+    /// ffmpeg number `run` finished piece `n`.
+    Made { run: u64, n: u64 }
+    Ended { run: u64, ok: bool }
+}
+
+/// A running ffmpeg, on its way to a thread that listens to it.
+pub linear struct Launch { run: u64, kid: std.sys.IoChild }
+
+/// How many ffmpegs may run at once, and how many threads listen to them.
+pub const RUNS: u64 = 6
+
+/// The usual length of a piece, in microseconds.
+priv const PIECE: i64 = 3000000
+/// Copied video can only be cut where the film allows. With gaps longer than this it is encoded instead.
+priv const LONGEST: i64 = 30000000
+/// How many pieces ffmpeg may be ahead of the viewer before it is paused.
+priv const AHEAD: u64 = 20
+/// The same before the viewer has asked for any.
+priv const AHEAD_UNASKED: u64 = 2
+/// Waiting for a piece this far ahead of ffmpeg is quicker than starting another at that place.
+priv const REACH: u64 = 4
+/// How many pieces behind the viewer are kept.
+priv const BEHIND: u64 = 40
+/// How many pieces one ffmpeg is told about. The command line has a limit.
+priv const BATCH: u64 = 2000
+
+// In milliseconds.
+/// A stream nobody asked about for this long is thrown away. It starts again if the viewer comes back.
+priv const IDLE: u64 = 90000
+priv const IDLE_UNASKED: u64 = 20000
+/// The longest anyone waits for a piece.
+priv const PATIENCE: u64 = 60000
+
+@derive(Copy)
+priv struct Run { id: u64, pid: u64, from: u64, next: u64, paused: bool = false }
+priv struct Waiting { n: u64, since: u64, waiter: Waiter }
+
+priv struct Stream {
+    plan: Plan, dir: str
+    /// Where each piece begins, in microseconds of the film. The film's own clock is `zero` ahead.
+    cuts: Vec<i64>, end: i64, zero: i64
+    copy: bool
+    made: Vec<bool>
+    run: Option<Run> = .None
+    /// The piece asked for last.
+    asked: Option<u64> = .None
+    touched: u64
+    waiting: Vec<Waiting> = []
+}
+
+/// Subtitles being taken out of a film.
+priv struct Extract { name: peebee.Id, run: u64, pid: u64, all: Vec<i64>, waiting: Vec<(i64, Waiter)> = [] }
+
+priv struct Media {
+    data: str, now: u64 = 0, last_run: u64 = 0
+    streams: Vec<Stream> = [], extracts: Vec<Extract> = []
+    /// ffmpegs that haven't ended, wanted or not.
+    running: u64 = 0
+    done: Vec<peebee.serve.Done> = []
+}
+
+pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channel<Launch>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, waker: std.sys.Waker)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+{
+    let m = Media { data: data.clone() }
+    // Left by a server that was killed.
+    std.sys.Fs.remove_tree("$data/transcodes") ?? ()
+    loop {
+        let due = m.next_due()
+        let got: Option<Event> = if due == std.u64.MAX {
+            match try events.recv() { .Ok(e) => .Some(e), .Err(_) => break }
+        } else {
+            let r = events.recv_timeout((due - std.num.min(due, m.now)) * 1000000)
+            if r is .Err(.Closed) { break }
+            Result.ok(move r)
+        }
+        m.now = std.sys.Clock.now() / 1000000
+        if move got is .Some(e) {
+            match move e {
+                .Asked { order, waiter } => m.asked(move order, move waiter, launches)
+                .Made { run, n } => m.made(run, n)
+                .Ended { run, ok } => m.ended(run, ok, launches)
+            }
+        }
+        m.sweep()
+        if !m.done.is_empty() {
+            let done = std.mem.take(mut m.done)
+            std.sync.Shared.with_mutex(desk) { mut d => d.done.append_move(std.mem.take(mut done)) }
+            waker.wake()
+        }
+    }
+    for s in m.streams { if s.run is .Some(r) { kill(r.pid) } }
+    for x in m.extracts { kill(x.pid) }
+    launches.close()
+    std.sys.Fs.remove_tree("$data/transcodes") ?? ()
+}
+
+/// Passes on what one ffmpeg after another says, until there are no more.
+pub fn listen(launches: std.sync.Channel<Launch>, events: std.sync.Channel<Event>) needs { std.sys.Process } {
+    while (try launches.recv()) is .Ok(l) {
+        let Launch { run, kid } = move l
+        let text = std.bytes.Bytes.new()
+        while (try kid.read_stdout_some(mut text)) is .Ok(n) && n > 0 {
+            loop {
+                let at = std.bytes.find_byte(text, 0, text.len(), '\n')
+                if at >= text.len() { break }
+                if piece_number(text.view_of()[0..at]) is .Some(n) { let _ = events.send(.Made { run, n }) }
+                text.consume(at + 1)
+            }
+        }
+        let ok = (try kid.wait()) is .Ok(.Code(0))
+        let _ = events.send(.Ended { run, ok })
+    }
+}
+
+/// Ends an ffmpeg that no thread listened to any more.
+pub fn drop_launch(move l: Launch) needs { std.sys.Process } {
+    let Launch { run: _, kid } = move l
+    kid.abort()
+}
+
+/// `7-12.part,33.000000,36.000000` says that piece 12 is finished.
+priv fn piece_number(line: [u8]) -> Option<u64> {
+    let text = std.bytes.to_str(line) ?? return .None
+    let name = text.split(",")[0].clone()
+    let from = name.find("-") ?? return .None
+    let to = name.find(".part") ?? return .None
+    if to <= from { return .None }
+    try { .Some(std.num.parse_u64(name[from + 1..to])?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+priv fn kill(pid: u64) needs { std.sys.Process } { std.sys.Process.kill(pid, std.sys.SIGKILL) ?? () }
+
+/// Where to cut a film that is encoded: a short piece first, so that the picture is there sooner.
+priv fn even_cuts(end: i64) -> Vec<i64> {
+    let out: Vec<i64> = [0]
+    if end > 1000000 { out.push(1000000) }
+    let at = PIECE
+    while at < end {
+        out.push(at)
+        at += PIECE
+    }
+    tidy(mut out, end)
+    out
+}
+/// Where to cut one that is copied: at a keyframe, once a piece is long enough. Nothing if that leaves too long a piece.
+priv fn key_cuts(keys: Vec<i64>, end: i64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for k in keys {
+        let at = k - keys[0]
+        if at >= end { break }
+        if out.is_empty() || at - out[out.len() - 1] >= PIECE { out.push(at) }
+    }
+    tidy(mut out, end)
+    for i in 0..out.len() { if (if i + 1 < out.len() { out[i + 1] } else { end }) - out[i] > LONGEST { return [] } }
+    out
+}
+/// A last piece too short to hold a picture would never be made.
+priv fn tidy(mut cuts: Vec<i64>, end: i64) { if cuts.len() > 1 && end - cuts[cuts.len() - 1] < 500000 { cuts.truncate(cuts.len() - 1) } }
+
+/// Microseconds as seconds, as ffmpeg and playlists write them.
+priv fn seconds(us: i64) -> str {
+    let n = if us < 0 { -us } else { us }
+    let rest = "${n % 1000000}"
+    while rest.len() < 6 { rest = "0$rest" }
+    "${if us < 0 { "-" } else { "" }}${n / 1000000}.$rest"
+}
+
+priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.sys.Fs } {
+    let end = std.num.max(plan.ticks / 10, 1)
+    let keys: Vec<i64> = if plan.recipe.copy_video { peebee.keys.read(plan.path) } else { [] }
+    let cuts = key_cuts(keys, end)
+    let copy = !cuts.is_empty()
+    if !copy { cuts = even_cuts(end) }
+    let made = Vec.filled(cuts.len(), false)
+    Stream { plan: move plan, dir: dir.clone(), cuts, end, zero: if copy { keys[0] } else { 0 }, copy, made, touched: now }
+}
+
+priv fn Stream.playlist(s: Stream) -> http.Response {
+    let longest: i64 = 0
+    let list = ""
+    for i in 0..s.cuts.len() {
+        let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
+        longest = std.num.max(longest, lasts)
+        list.push("#EXTINF:${seconds(lasts)},\nhls1/main/$i.ts?${s.plan.query}\n")
+    }
+    let text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${list}#EXT-X-ENDLIST\n"
+    http.Response.text(200, text).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store")
+}
+
+/// The ffmpeg that makes pieces from `n` on. Each piece lands at its own place in the film however
+/// many ffmpegs made the ones before it: times count from the piece it starts with, and are then
+/// moved by where that piece belongs, plus a second so that none is below zero.
+priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
+    let r = s.plan.recipe
+    let from = s.cuts[n]
+    let last = std.num.min(n + BATCH, s.cuts.len())
+    let times = ""
+    for i in n + 1..last {
+        if i > n + 1 { times.push(",") }
+        times.push(seconds(s.cuts[i] - from))
+    }
+    let a: Vec<str> = ["-nostdin", "-v", "error", "-y"]
+    let cmd = std.sys.command("ffmpeg")
+    cmd.cwd = s.dir.clone()
+    if s.copy { add(mut a, ["-seek_timestamp", "1"]) }
+    add(mut a, ["-ss", seconds(s.zero + from)])
+    if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from)]) }
+    add(mut a, ["-i", "file:${s.plan.path}", "-map", "0:${r.video}"])
+    if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
+    // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
+    add(mut a, ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-copypriorss", "0"])
+    if s.copy {
+        add(mut a, ["-c:v", "copy"])
+    } else {
+        let height = if r.height > 0 { "min(trunc(ih/2)*2,${r.height})" } else { "trunc(ih/2)*2" }
+        add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0", "-vf", "scale=w=-2:h='$height'"])
+        if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
+        if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
+    }
+    if r.copy_audio { add(mut a, ["-c:a", "copy"]) } else { add(mut a, ["-c:a", "aac", "-ac", "${r.channels}", "-b:a", "${std.num.min(r.channels * 64000, 384000)}"]) }
+    // Keyframes in encoded video are only where we put them, so there a cut may be off by a picture or two.
+    add(mut a, ["-avoid_negative_ts", "disabled", "-output_ts_offset", seconds(from + 1000000), "-max_muxing_queue_size", "4096",
+        "-f", "segment", "-segment_format", "mpegts", "-segment_times", if times.is_empty() { "1000000" } else { times }, "-segment_time_delta", if s.copy { "0.005" } else { "0.5" },
+        "-segment_start_number", "$n", "-segment_list", "pipe:1", "-segment_list_type", "csv", "$run-%d.part"])
+    cmd.args = a
+    cmd
+}
+priv fn add(mut to: Vec<str>, xs: [str]) { for x in xs { to.push(x.clone()) } }
+
+priv fn Media.reply(mut m: Media, move w: Waiter, move a: peebee.Answer) {
+    let Waiter { line, req } = move w
+    m.done.push(peebee.serve.Done { line, answer: move a, req: .Some(req) })
+}
+priv fn Media.refuse(mut m: Media, move w: Waiter, code: u16) { m.reply(move w, peebee.status(code)) }
+
+/// The stream for `plan`, opened if need be.
+priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Fs } {
+    for i in 0..m.streams.len() {
+        if m.streams[i].plan.key == plan.key {
+            m.streams[i].touched = m.now
+            return i
+        }
+    }
+    let dir = "${m.data}/transcodes/${plan.key.hex()}"
+    m.streams.push(Stream.open(move plan, dir, m.now))
+    m.streams.len() - 1
+}
+
+priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    match move order {
+        .Prepare { plan, at } => {
+            let i = m.stream(move plan)
+            let n: u64 = 0
+            while n + 1 < m.streams[i].cuts.len() && m.streams[i].cuts[n + 1] <= at { n += 1 }
+            let _ = m.want(i, n, launches)
+        }
+        .Playlist(plan) => {
+            let i = m.stream(move plan)
+            if move waiter is .Some(w) { m.reply(move w, .Reply(m.streams[i].playlist())) }
+        }
+        .Piece { plan, n } => {
+            let i = m.stream(move plan)
+            let .Some(w) = move waiter else { return }
+            if n >= m.streams[i].cuts.len() { return m.refuse(move w, 404) }
+            m.streams[i].asked = .Some(n)
+            m.trim(i)
+            if m.streams[i].made[n] {
+                m.reply(move w, piece(m.streams[i], n))
+                // The viewer moved on, so the ffmpeg may too. If there is none, what comes next is still needed.
+                m.pace(i)
+                let next = n + 1
+                while next < m.streams[i].cuts.len() && next < n + REACH && m.streams[i].made[next] { next += 1 }
+                if m.streams[i].run is .None && next < m.streams[i].cuts.len() && next < n + REACH { let _ = m.want(i, next, launches) }
+                return
+            }
+            m.streams[i].waiting.push(Waiting { n, since: m.now, waiter: move w })
+            if !m.want(i, n, launches) { m.give_up(i, 503) }
+        }
+        .Subtitle { name, path, all, index } => {
+            let .Some(w) = move waiter else { return }
+            m.subtitle(name, path, move all, index, move w, launches)
+        }
+        .Stop { user, session } => {
+            let i: u64 = 0
+            while i < m.streams.len() { if m.streams[i].plan.user == user && m.streams[i].plan.session == session { m.close(i) } else { i += 1 } }
+        }
+    }
+}
+
+priv fn piece(s: Stream, n: u64) -> peebee.Answer { .File(peebee.files.Sending { path: "${s.dir}/$n.ts", mime: "video/mp2t", more: "Cache-Control: no-store\r\n" }) }
+
+/// Has piece `n` on its way. False if there is no room for another ffmpeg.
+priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Launch>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if m.streams[i].made[n] { return true }
+    if m.streams[i].run is .Some(r) {
+        if n >= r.from && n < r.next + REACH {
+            m.pace(i)
+            return true
+        }
+        kill(r.pid)
+        m.streams[i].run = .None
+    }
+    if !m.make_room() { return false }
+    m.last_run += 1
+    let id = m.last_run
+    try {
+        std.sys.Fs.make_dir_all(m.streams[i].dir)?
+        let pid = m.launch(id, m.streams[i].command(id, n), launches)?
+        m.streams[i].run = .Some(Run { id, pid, from: n, next: n })
+        true
+    } catch { std.sys.IoError { path, kind } => {
+        std.sys.Stdio.eprintln("peebee: could not start ffmpeg: $path: $kind")
+        false
+    } }
+}
+
+priv fn Media.launch(mut m: Media, run: u64, cmd: std.sys.Command, launches: std.sync.Channel<Launch>) -> u64 needs { std.sys.Process } fails { std.sys.IoError } {
+    let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Inherit, own_group: true, reset_sigpipe: true })?
+    let pid = kid.pid().to_u64()
+    m.running += 1
+    if move launches.send(Launch { run, kid: move kid }) is .Err(e) {
+        // The server is stopping.
+        match move e { .Full { item } | .Closed { item } => {
+            let Launch { run: _, kid } = move item
+            kid.abort()
+        } }
+    }
+    pid
+}
+
+/// Ends the ffmpeg that is needed least, if there are too many.
+priv fn Media.make_room(mut m: Media) -> bool needs { std.sys.Process } {
+    if m.running < RUNS { return true }
+    let least: Option<u64> = .None
+    for i in 0..m.streams.len() {
+        if m.streams[i].run is .None || !m.streams[i].waiting.is_empty() { continue }
+        if least is .None || m.streams[i].touched < m.streams[least ?? i].touched { least = .Some(i) }
+    }
+    let .Some(i) = least else { return false }
+    if m.streams[i].run is .Some(r) { kill(r.pid) }
+    m.streams[i].run = .None
+    true
+}
+
+/// Pauses an ffmpeg that is far ahead of its viewer, and wakes it when the viewer comes near.
+priv fn Media.pace(mut m: Media, i: u64) needs { std.sys.Process } {
+    let .Some(r) = m.streams[i].run else { return }
+    let limit = if m.streams[i].asked is .Some(n) { std.num.max(n, r.from) + AHEAD } else { r.from + AHEAD_UNASKED }
+    let hold = if r.paused { r.next + AHEAD / 4 > limit } else { r.next >= limit }
+    if hold == r.paused { return }
+    std.sys.Process.kill(r.pid, if hold { std.os.SIGSTOP } else { std.os.SIGCONT }) ?? ()
+    m.streams[i].run = .Some(Run { paused: hold, ..r })
+}
+
+/// Deletes the pieces that are nowhere near the viewer.
+priv fn Media.trim(mut m: Media, i: u64) needs { std.sys.Fs } {
+    let at = m.streams[i].asked ?? 0
+    for n in 0..m.streams[i].made.len() {
+        if !m.streams[i].made[n] || (n + BEHIND >= at && n <= at + AHEAD * 2) { continue }
+        std.sys.Fs.remove("${m.streams[i].dir}/$n.ts") ?? ()
+        m.streams[i].made[n] = false
+    }
+}
+
+priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.Process } {
+    for i in 0..m.streams.len() {
+        let .Some(r) = m.streams[i].run else { continue }
+        if r.id != run || n >= m.streams[i].made.len() { continue }
+        let dir = m.streams[i].dir.clone()
+        if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.ts")).is_ok() { m.streams[i].made[n] = true }
+        m.streams[i].run = .Some(Run { next: n + 1, ..r })
+        for w in move std.mem.take(mut m.streams[i].waiting) {
+            if m.streams[i].made[w.n] {
+                let Waiting { n: which, since: _, waiter } = move w
+                m.reply(move waiter, piece(m.streams[i], which))
+            } else { m.streams[i].waiting.push(move w) }
+        }
+        m.pace(i)
+        return
+    }
+}
+
+priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    m.running -= 1
+    for i in 0..m.streams.len() {
+        let .Some(r) = m.streams[i].run else { continue }
+        if r.id != run { continue }
+        m.streams[i].run = .None
+        if m.streams[i].waiting.is_empty() { return }
+        // One ffmpeg makes only so many pieces, so the next one may still be wanted.
+        let n = m.streams[i].waiting[0].n
+        if ok && n >= r.from + BATCH && m.want(i, n, launches) { return }
+        // The film ended before its header said it would, or it can't be read.
+        m.give_up(i, if ok { 404 } else { 500 })
+        return
+    }
+    for i in 0..m.extracts.len() {
+        if m.extracts[i].run != run { continue }
+        let x = m.extracts.swap_remove(i) ?? return
+        let Extract { name, run: _, pid: _, all, waiting } = move x
+        let dir = "${m.data}/subtitles"
+        for t in all { if ok { std.sys.Fs.rename("$dir/$run-$t.part", "$dir/${name.hex()}-$t.vtt") ?? () } else { std.sys.Fs.remove("$dir/$run-$t.part") ?? () } }
+        for w in move waiting {
+            let (index, waiter) = move w
+            if ok { m.reply(move waiter, subtitle_file(dir, name, index)) } else { m.refuse(move waiter, 500) }
+        }
+        return
+    }
+}
+
+priv fn subtitle_file(dir: str, name: peebee.Id, index: i64) -> peebee.Answer {
+    .File(peebee.files.Sending { path: "$dir/${name.hex()}-$index.vtt", mime: "text/vtt; charset=utf-8", more: "Cache-Control: private, no-cache\r\n" })
+}
+
+priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, move all: Vec<i64>, index: i64, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let dir = "${m.data}/subtitles"
+    if std.sys.Fs.exists("$dir/${name.hex()}-$index.vtt") ?? false { return m.reply(move w, subtitle_file(dir, name, index)) }
+    for i in 0..m.extracts.len() {
+        if m.extracts[i].name != name { continue }
+        m.extracts[i].waiting.push((index, move w))
+        return
+    }
+    if !m.make_room() { return m.refuse(move w, 503) }
+    m.last_run += 1
+    let run = m.last_run
+    let cmd = std.sys.command("ffmpeg")
+    cmd.cwd = dir.clone()
+    add(mut cmd.args, ["-nostdin", "-v", "error", "-y", "-i", "file:$path"])
+    for t in all { add(mut cmd.args, ["-map", "0:$t", "-f", "webvtt", "$run-$t.part"]) }
+    let pid = try {
+        std.sys.Fs.make_dir_all(dir)?
+        m.launch(run, cmd, launches)?
+    } catch { std.sys.IoError { path: what, kind } => {
+        std.sys.Stdio.eprintln("peebee: could not start ffmpeg: $what: $kind")
+        return m.refuse(move w, 503)
+    } }
+    m.extracts.push(Extract { name, run, pid, all: move all, waiting: [(index, move w)] })
+}
+
+priv fn Media.give_up(mut m: Media, i: u64, code: u16) {
+    for w in move std.mem.take(mut m.streams[i].waiting) {
+        let Waiting { n: _, since: _, waiter } = move w
+        m.refuse(move waiter, code)
+    }
+}
+
+priv fn Media.close(mut m: Media, i: u64) needs { std.sys.Fs, std.sys.Process } {
+    if m.streams[i].run is .Some(r) { kill(r.pid) }
+    m.give_up(i, 404)
+    std.sys.Fs.remove_tree(m.streams[i].dir) ?? ()
+    let _ = try m.streams.swap_remove(i)
+}
+
+/// When something has to be thrown away, if nothing else happens first.
+priv fn Media.next_due(m: Media) -> u64 {
+    let due = std.u64.MAX
+    for s in m.streams {
+        due = std.num.min(due, s.touched + (if s.asked is .None { IDLE_UNASKED } else { IDLE }))
+        for w in s.waiting { due = std.num.min(due, w.since + PATIENCE) }
+    }
+    due
+}
+
+priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process } {
+    let i: u64 = 0
+    while i < m.streams.len() {
+        let idle = if m.streams[i].asked is .None { IDLE_UNASKED } else { IDLE }
+        if m.streams[i].waiting.is_empty() {
+            if m.now >= m.streams[i].touched + idle {
+                m.close(i)
+                continue
+            }
+        } else if m.now >= m.streams[i].waiting[0].since + PATIENCE {
+            if m.streams[i].run is .Some(r) { kill(r.pid) }
+            m.streams[i].run = .None
+            m.give_up(i, 504)
+        }
+        i += 1
+    }
+}
+
+test "cuts of an encoded film" {
+    assert even_cuts(14000000) == [0, 1000000, 3000000, 6000000, 9000000, 12000000]
+    assert even_cuts(12200000).len() == 5
+    assert even_cuts(300000) == [0]
+}
+test "cuts of a copied film" {
+    assert key_cuts([1400000, 3611000, 5321000, 10326000], 12000000) == [0, 3921000, 8926000]
+    assert key_cuts([], 5000000).is_empty()
+    assert key_cuts([0], 31000000).is_empty()
+    assert key_cuts([0, 20000000, 45000000], 60000000) == [0, 20000000, 45000000]
+}
+test "times and reports" {
+    assert seconds(3000000) == "3.000000" && seconds(12) == "0.000012" && seconds(-1500000) == "-1.500000"
+    assert piece_number(b"7-12.part,33.000000,36.000000") == .Some(12)
+    assert piece_number(b"nonsense") is .None && piece_number(b"-.part") is .None
+}
