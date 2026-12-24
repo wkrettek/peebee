@@ -117,6 +117,12 @@ describe('existing apps', { concurrency: false }, () => {
     assert.deepEqual([await above(film), await above(episode.Id), await above(movies)], [['Movies'], ['Season 1', 'Fin Tales', 'Shows'], []])
     assert.equal((await api.get(`/Items/${NOWHERE}/Ancestors`)).status, 404)
   })
+  test('APPS-8 fields that strict apps need', async () => {
+    const [{ LibraryOptions: o }] = (await api.get('/Library/VirtualFolders')).json
+    for (const [k, type] of [['Enabled', 'boolean'], ['EnableRealtimeMonitor', 'boolean'], ['AutomaticRefreshIntervalDays', 'number'], ['SeasonZeroDisplayName', 'string'], ['AllowEmbeddedSubtitles', 'string'], ['SubtitleFetcherOrder', 'object']]) assert.equal(typeof o[k], type, k)
+    assert.equal((await api.get('/System/Info')).json.WebSocketPortNumber, +new URL(server.url).port)
+    const s = await api.get(`/UserItems/${film}/UserData`); assert.deepEqual([s.status, s.json.Played, s.json.ItemId], [200, false, film])
+  })
 })
 
 describe('signing in', { concurrency: false }, () => {

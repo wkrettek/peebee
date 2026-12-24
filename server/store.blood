@@ -193,6 +193,7 @@ pub struct State {
     pub scan_wanted: bool = false, pub scanning: bool = false
     /// The folder the web client is in, or nothing.
     pub web: str = ""
+    pub port: u16 = 0
 }
 
 @derive(sql.Row)

@@ -30,6 +30,8 @@ e2e/  perf/        tests and measurements
 | `hls.blood` | what apps ask about playing: the choice, playlists, pieces, subtitles |
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
 | `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
+| `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
+| `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
 | `watch.blood` | watched, favourites, resume points, next up |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two

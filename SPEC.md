@@ -100,6 +100,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-5 | What Peebee doesn't have, such as extras, trailers, theme songs, people, studios and live TV, is an empty list, not an error. |
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
+| APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
 
 ### Signing in
 

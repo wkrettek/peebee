@@ -454,9 +454,12 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
     }
 }
 
-priv fn subtitle_file(dir: str, name: peebee.Id, index: i64, form: peebee.cues.Form) -> peebee.Answer needs { std.sys.Fs } {
+priv fn subtitle_file(dir: str, name: peebee.Id, index: i64, form: peebee.cues.Form) -> peebee.Answer needs { std.sys.Fs, std.sys.Stdio } {
     if form != .Vtt {
-        let vtt = std.sys.Fs.read_text("$dir/${name.hex()}-$index.vtt") catch { _ => return peebee.status(503) }
+        let vtt = std.sys.Fs.read_text("$dir/${name.hex()}-$index.vtt") catch { e => {
+            std.sys.Stdio.eprintln("peebee: could not read subtitles: $e")
+            return peebee.status(503)
+        } }
         let (out, kind) = peebee.cues.turn(vtt, form)
         return .Reply(http.Response.bytes(200, out.into_vec()).with_content_type(kind).with_header("Cache-Control", "private, no-cache"))
     }

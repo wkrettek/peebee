@@ -86,6 +86,7 @@ priv fn run(o: Options) needs { serve.Kernel, std.sys.Fs, std.sys.Process, std.s
     provide { sql.sqlite.Open("${o.data}/peebee.db", .{}) } {
         let loaded = State.load()?
         loaded.web = o.web.clone()
+        loaded.port = o.port
         let state = std.sync.Shared.new_mutex(move loaded)
         defer std.sync.Shared.release_mutex(move state)
         let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
