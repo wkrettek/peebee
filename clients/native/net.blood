@@ -1,0 +1,27 @@
+/// Making the app's requests.
+namespace peebee.native
+
+/// Takes requests from `line` until it closes, and leaves each answer on the desk.
+fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    // The server is usually on the home network, without HTTPS.
+    let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { http.DnsLookup, http.ClientFetch(config) } {
+        while (try line.recv()) is .Ok(d) {
+            if d is .Fetch { id, method, url, auth, body } {
+                let (status, text) = fetch(method, url, auth, body) catch { _ => (0u64, "") }
+                std.sync.Shared.with_mutex(desk, { mut k => k.answers.push(.Reply { id, status, body: text.clone() }) })
+                // A full socket means the window has plenty of wake-ups waiting already.
+                let _ = try std.sys.Net.send(ring, b"!")
+            }
+        }
+    }
+}
+
+priv fn fetch(method: str, url: str, auth: str, body: str) -> (u64, str) needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+    let r = if method == "POST" { http.ClientRequest.post(url) } else if method == "DELETE" { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
+    if !body.is_empty() { r = r.with_json_body(body) }
+    let answer = http.Client.execute(r.with_header("Authorization", auth)?)?
+    (answer.status.to_u64(), std.text.from_utf8_lossy(answer.body.view_of()))
+}

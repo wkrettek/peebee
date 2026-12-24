@@ -77,6 +77,14 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `browse.blood` | library, search, film and show screens (issue 9) |
 | `player.blood` | the player (issue 10) |
 
+| File in `clients/native/` | Owns |
+|---|---|
+| `main.blood` | the options, the window and its loop |
+| `net.blood` | requests, made on four other threads that wake the window when an answer is in |
+| `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
+
+The window's loop sleeps until something happens. Wake it as `net.blood` does and don't poll.
+
 To add something: a `Msg` for what the person does, a `Want` for the request it makes, and a branch in
 `App.reply` for the answer. Test it in `app_tests.blood`, where no window or server is needed.
 `heading()` marks a heading, and `v.decorative()` hides what a screen reader shouldn't repeat.
@@ -114,6 +122,9 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
   headers must be in `/usr/local`: Blood refuses a downloaded package any others.
 - Read the source of the version we use, not the newest: `git clone --branch v0.0.22` of Blood's
   repository. The newest has functions 0.0.22 lacks.
+- `ui` draws an empty text box's name inside the box, in the text's colour. `field()` in `draw.blood`
+  hides it, because the name is above the box already.
+- The tests read names and places, not looks. Look at a picture of every new screen as well.
 - `Window.upload_external` takes BGRA frames. The browser host draws nothing for a surface: it only
   tells the page where it is.
 

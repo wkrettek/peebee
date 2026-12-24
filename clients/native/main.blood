@@ -1,0 +1,157 @@
+/// The native client's window, and the loop that feeds it.
+///
+/// One thread owns the window and the app. Requests run on others, which leave their answers in
+/// [[Desk]] and wake the window through a socket. With nothing to do, the loop sleeps.
+namespace peebee.native
+
+priv struct Options { width: f32 = 1100.0, height: f32 = 700.0, tree: str = "" }
+priv struct BadOption { text: str }
+
+priv const USAGE: str = """
+usage: peebee-native [--size WIDTHxHEIGHT] [--a11y-file FILE]
+  --size       the window's first size, in points
+  --a11y-file  keep FILE up to date with the names, roles and places of what is on the screen,
+               for tests. Passwords are never in it.
+"""
+
+priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        let value = if i + 1 < args.len() { args[i + 1].clone() } else { fail BadOption { text: "$name is unknown or needs a value" } }
+        match name {
+            "--a11y-file" => o.tree = value
+            "--size" => {
+                let parts = value.split("x")
+                let w = if parts.len() == 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
+                let h = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+                if w < 200 || h < 200 || w > 16000 || h > 16000 { fail BadOption { text: "--size needs something like 1280x720" } }
+                o.width = w.to_f32()
+                o.height = h.to_f32()
+            }
+            _ => fail BadOption { text: "unknown option $name" }
+        }
+        i += 2
+    }
+    o
+}
+
+/// Where the request threads and the window meet.
+struct Desk { answers: Vec<peebee.app.Event> }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
+        let o = read_options(std.os.args()) catch { BadOption { text } => {
+            std.sys.Stdio.eprintln("peebee: $text\n$USAGE")
+            return 2
+        } }
+        try { run(o)? } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("peebee: $path: $kind")
+                1
+            }
+            std.os.Errno { code } => {
+                std.sys.Stdio.eprintln("peebee: system error $code")
+                1
+            }
+        }
+    }
+}
+
+priv fn run(o: Options) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+    fails { std.sys.IoError, std.os.Errno }
+{
+    let keep = Keep.open()?
+    let window = ui.Window.open(o.width, o.height, "Peebee", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !window.is_open() {
+        std.sys.Stdio.eprintln("peebee: could not open a window. It needs a display and a Vulkan driver.")
+        return 1
+    }
+    let _ = window.set_min_size(480.0, 480.0)
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved() })
+    let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
+    defer std.sync.Shared.release_mutex(move desk)
+    let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
+    defer std.sync.Channel.release(move line)
+    let (hear, ring) = std.sys.Unix.pair_nonblocking()?
+    defer std.sys.Net.close_quiet(move hear)
+    defer std.sys.Net.close_quiet(move ring)
+    scope {
+        let a = fork { answer_requests(line, desk, ring) }
+        let b = fork { answer_requests(line, desk, ring) }
+        let c = fork { answer_requests(line, desk, ring) }
+        let d = fork { answer_requests(line, desk, ring) }
+        show(mut window, mut app, o, keep, line, desk, hear)
+        line.close()
+        // Nobody is left to hear an answer that is still on its way.
+        std.tasks.Task.cancel(move a)
+        std.tasks.Task.cancel(move b)
+        std.tasks.Task.cancel(move c)
+        std.tasks.Task.cancel(move d)
+    }
+    window.close()
+    0
+}
+
+/// Draws and listens until the window is closed.
+priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, ui.WindowHost }
+{
+    let scene = ui.Scene.open<peebee.app.Msg>(256, o.width, o.height)
+    let events: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(16, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let text = ui.OutlineText { advance: 8.5 }
+    let bell = window.watch_fd(hear.borrow().raw_fd())
+    let seen = ""
+    scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
+    loop {
+        // What the app wants done.
+        for d in app.take() {
+            match d {
+                .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
+                .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
+                .Forget => keep.forget()
+            }
+        }
+        let kind = scene.step_with(app, mut window, text, peebee.app.draw)
+        if !(kind is .Idle) { let _ = window.present(mut scene, kind, scene.wants_frame()) }
+        if !o.tree.is_empty() {
+            let now = std.json.encode<Vec<peebee.app.Seen>>(peebee.app.seen(scene))
+            if now != seen {
+                seen = now
+                write_whole(o.tree, seen) ?? ()
+            }
+        }
+        let wait: u64 = if scene.wants_frame_now() { 8 } else if scene.next_deadline_ns() is .Some(at) {
+            let t = std.sys.Clock.now()
+            if at > t { (at - t) / 1000000 + 1 } else { 0 }
+        } else { 60000 }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
+        if !window.poll_inputs_with(wait, mut into, mut scene, mut app, text, peebee.app.draw, peebee.app.on) { break }
+        // Answers that came in.
+        let answers = std.sync.Shared.with_mutex(desk, { mut d => std.mem.take(mut d.answers) })
+        if !answers.is_empty() {
+            let bin = std.bytes.Bytes.new()
+            while (std.sys.Net.recv_upto(hear, mut bin, 64) ?? 0) == 64 {}
+            if bell is .Some(b) { let _ = b.rearm() }
+            for a in move answers { app.hear(move a) }
+            scene.invalidate()
+        }
+    }
+    if bell is .Some(b) { b.close() }
+}
+
+/// Replaces `path` in one step, so a reader never finds half of it.
+priv fn write_whole(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$path.new", text)?
+    std.sys.Fs.rename("$path.new", path)?
+}
+
+test "options" {
+    let o = read_options(["--size", "1280x720", "--a11y-file", "/t"])?
+    assert o.width == 1280.0 && o.height == 720.0 && o.tree == "/t"
+    assert (try read_options(["--size", "big"])).is_err()
+    assert (try read_options(["--size"])).is_err()
+    assert (try read_options(["--nope", "1"])).is_err()
+}
