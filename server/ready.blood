@@ -2,7 +2,7 @@
 /// item's JSON. All of it follows from `State.items`, so it starts afresh whenever they change.
 namespace peebee.ready
 
-/// How much JSON is kept. A library of 2,000 films needs about 2 MB for each way an app asks for lists.
+/// How much JSON is kept. For 2,000 films a plain list needs 1 MB, and one with every track and path 7 MB.
 priv const LIMIT: u64 = 8_388_608
 /// What the table costs for each item, made or not.
 priv const EACH: u64 = 4
