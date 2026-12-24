@@ -1,9 +1,7 @@
 # Builds the iPhone app and opens it in a simulator. Only when asked for, because a minute on a Mac
 # costs ten of the minutes we have: gh workflow run ios
 name: ios
-on:
-  workflow_dispatch: {}
-  push: { branches: [ios-signs-in] }
+on: { workflow_dispatch: {} }
 permissions: { contents: read }
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
