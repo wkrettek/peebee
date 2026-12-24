@@ -145,6 +145,7 @@ way to make a library public.
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
 | BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. |
+| BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
 
 ### Shows
 
