@@ -143,6 +143,12 @@ pub struct App {
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
     pub player: Player = Player {}
+    /// The control that has the focus from the keyboard, and how far down its list it is.
+    focus: ui.Id = ui.Id.none(), focus_y: f32 = 0.0
+    /// Where the person was on each screen behind the current one.
+    behind: Vec<Place> = []
+    /// What should have the focus after going back.
+    refocus: ui.Id = ui.Id.none()
     /// Each poster that was asked for, by its path.
     pictures: Map<str, Picture> = Map.new()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
@@ -205,6 +211,7 @@ fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
 
 fn App.go_home(mut a: App) {
     a.screens = [.Home]
+    a.behind = []
     a.enter()
 }
 
@@ -223,6 +230,7 @@ fn App.leave(mut a: App, note: str) {
     a.failed = .None
     a.pass.set("")
     a.screens = [.SignIn]
+    a.behind = []
     a.note = note.clone()
     a.todo.push(.Forget)
 }
@@ -315,8 +323,26 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
 /// A string in a JSON object, or empty.
 pub fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
 
+/// What [[App.come_back]] needs of a screen.
+@derive(Copy)
+struct Place { focus: ui.Id, y: f32, from: u64, upto: u64 }
+
+/// Notes where the person is, before another screen is put in front.
+fn App.leave_place(mut a: App) { a.behind.push(Place { focus: a.focus, y: a.focus_y, from: a.from, upto: a.upto }) }
+
+/// Goes back to where the person was. The lines they saw must be drawn at once, or there is nothing to focus.
+fn App.come_back(mut a: App) {
+    let was = (try a.behind.pop()).ok() ?? return
+    a.from = was.from
+    a.upto = was.upto
+    a.refocus = was.focus
+    a.focus = was.focus
+    a.focus_y = was.y
+}
+
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
+    a.refocus = ui.Id.none()
     match move msg {
         .Server(c) => { let _ = a.server.apply_change(c) }
         .Name(c) => { let _ = a.name.apply_change(c) }
@@ -348,6 +374,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.screens.len() > 1 {
                 a.note = ""
                 let _ = try a.screens.pop()
+                a.come_back()
                 // What was watched or marked since may have changed what belongs here.
                 a.enter()
             }
@@ -367,5 +394,6 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Undrag => a.player.drag = .None
         .Subtitles => a.next_subtitle()
     }
+    if !a.refocus.is_none() { cmds.focus(a.refocus) }
     move cmds
 }

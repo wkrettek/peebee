@@ -9,7 +9,7 @@ const write = (key, text) => { try { text === null ? localStorage.removeItem(key
 const encoder = new TextEncoder(), decoder = new TextDecoder()
 const words = document.getElementById('words'), access = document.getElementById('access')
 
-let ui, send
+let ui, send, announce = () => {}
 // Hands JSON to one of the app's functions.
 function give(fn, value) {
   const bytes = encoder.encode(JSON.stringify(value)), at = ui.exports.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0
@@ -86,7 +86,8 @@ function hang(places) {
 }
 
 // The browser host makes elements for buttons and boxes. Headings, text and pictures are added here.
-const TAGS = { heading: 'h2', text: 'p', img: 'span' }, shown = new Map()
+const TAGS = { heading: 'h2', text: 'p', img: 'span', alert: 'p', status: 'p' }, shown = new Map()
+let screen = null
 function mirror(all) {
   const left = new Set(shown.keys()), count = new Map()
   for (const s of all) {
@@ -96,13 +97,19 @@ function mirror(all) {
     let e = shown.get(key)
     if (!e) {
       e = document.createElement(TAGS[s.role]); shown.set(key, e)
-      if (s.role === 'text') { e.setAttribute('role', 'paragraph'); e.textContent = s.name } else if (s.role === 'img') { e.setAttribute('role', 'img'); e.setAttribute('aria-label', s.name) } else e.textContent = s.name
+      if (s.role === 'text') { e.setAttribute('role', 'paragraph'); e.textContent = s.name }
+      // An alert is read out by itself. For the other, the host has a place whose changes are read out.
+      else if (s.role === 'alert' || s.role === 'status') { e.setAttribute('role', s.role); e.textContent = s.name; if (s.role === 'status') announce(s.name) }
+      else if (s.role === 'img') { e.setAttribute('role', 'img'); e.setAttribute('aria-label', s.name) } else e.textContent = s.name
     }
     if (s.value) e.setAttribute('aria-valuetext', s.value); else e.removeAttribute('aria-valuetext')
     e.style.cssText = `left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px`
     if (e.parentNode !== words) words.append(e)
   }
   for (const key of left) { shown.get(key).remove(); shown.delete(key) }
+  // The page never loads again, so nothing else says that this is another screen.
+  const title = all.find(s => s.role === 'heading')?.name ?? ''
+  if (title && title !== screen) { document.title = title === 'Peebee' ? title : `${title} - Peebee`; if (screen !== null) announce(title); screen = title }
 }
 // The app already sends dots, never the password. This makes the browser treat the box as one.
 function guard() {
@@ -142,7 +149,7 @@ const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//
 
 try {
   const app = await start({ captureScroll: true, onFrame })
-  ;({ ui, send } = app)
+  ;({ ui, send, announce } = app)
   give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true, can: JSON.stringify(abilities()) })
   send()
   // The host keeps arrow keys for moving between controls. In the player they move the film. These are

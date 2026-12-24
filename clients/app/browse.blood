@@ -25,19 +25,59 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
 /// each move of the wheel takes too long. Hosts call this with each frame, and draw again if it says so.
 ///
 /// It also asks for the posters that are needed, so call it before taking what the app wants done.
-pub fn App.follow(mut a: App, scene: ui.Scene<Msg>) -> bool {
+pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let scrolled = a.keep_in_view(mut scene)
     let at: f32 = if a.screen() is .Library { id, name: _ } { scene.scroll_of(ui.key("library").child(id)) } else { 0.0 }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     let upto = line + (scene.vp().h / (LINE_H + GAP)).to_u64() + 6
     let same = from == a.from && upto == a.upto
-    if same && !a.moved { return false }
+    if same && !a.moved { return scrolled }
     a.moved = false
     a.from = from
     a.upto = upto
     a.want_posters(across(scene.vp().w))
-    !same
+    !same || scrolled
+}
+
+/// How much of a list shows past the control that has the focus: enough for the next one to show too,
+/// across the heading between two rows, because the Tab key only goes to what is in the window.
+const PEEK: f32 = 110.0
+
+/// Moves the list along when the keyboard moves the focus. It leaves the wheel alone.
+fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let now = if scene.focus_visible() { scene.focused() } else { ui.Id.none() }
+    if now == a.focus { return false }
+    let list = match a.screen() {
+        .Home => ui.key("home").child("rows")
+        .Library { id, name: _ } => ui.key("library").child(id)
+        .Page { .. } => ui.key("page").child("episodes")
+        .SignIn | .Player => ui.Id.none()
+    }
+    let was = a.focus_y
+    a.focus = now
+    a.focus_y = 0.0
+    let .Some(it) = scene.rect_of(now) else { return false }
+    let .Some(area) = scene.rect_of(list) else { return false }
+    // Above the list, so not in it.
+    if it.y + it.h <= area.y { return false }
+    let y = it.y - area.y + scene.scroll_of(list)
+    a.focus_y = y
+    let over = area.y - it.y
+    let under = it.y + it.h - area.y - area.h
+    // The way that the person is going comes first, if both don't fit.
+    let spare = std.num.min(std.num.max((area.h - it.h) / 2.0, 0.0), PEEK)
+    let by = if y < was {
+        if over + PEEK > 0.0 { -(over + PEEK) } else if under + spare > 0.0 { under + spare } else { 0.0 }
+    } else {
+        if under + PEEK > 0.0 { under + PEEK } else if over + spare > 0.0 { -(over + spare) } else { 0.0 }
+    }
+    if by == 0.0 { return false }
+    let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
+    if !scene.eph.scroll_by(list, by, range.most, scene.now_ns) { return false }
+    scene.scroll_moved = true
+    true
 }
 
 /// How many cards fit side by side.
@@ -118,7 +158,10 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         if !a.search.value.trim().is_empty() {
             if a.shelf("found") is .Some(s) {
                 if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, t, mut v) }
-                else if a.found_for == a.search.value.trim() { quiet(mut v, "none", "Nothing found", t) }
+                else if a.found_for == a.search.value.trim() {
+                    quiet(mut v, "none", "Nothing found", t)
+                    v.describe(0, STATUS)
+                }
             }
         } else {
             row_of(a, "resume", "Continue watching", t, mut v)
@@ -253,11 +296,32 @@ fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 fn actions(i: Item, mut v: ui.View<Msg>) {
-    v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
-        if i.position > 0 { button(mut v, "resume", "Resume from ${clock(i.position)}", .Play { id: i.id.clone(), from: i.position }) }
-        button(mut v, "play", "Play", .Play { id: i.id.clone(), from: 0 })
-        button(mut v, "played", if i.played { "Mark unwatched" } else { "Mark watched" }, .Flip { id: i.id.clone(), what: .Played })
-        button(mut v, "favourite", if i.favourite { "Unfavourite" } else { "Favourite" }, .Flip { id: i.id.clone(), what: .Favourite })
+    let keys: Vec<str> = []
+    let labels: Vec<str> = []
+    if i.position > 0 {
+        keys.push("resume")
+        labels.push("Resume from ${clock(i.position)}")
+    }
+    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" })] {
+        keys.push(key.clone())
+        labels.push(label.clone())
+    }
+    // Beside the poster in a wide window, and under it in a narrow one.
+    let wide = v.width() >= 720.0
+    let lines = on_lines(mut v, labels, v.width() - 2.0 * EDGE - (if wide { CARD_W + 24.0 } else { 0.0 }))
+    v.col("actions", ui.Box { gap: 8.0 }) { mut v =>
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
+                for b in lines[n].0..lines[n].1 {
+                    button(mut v, keys[b], labels[b], match keys[b] {
+                        "resume" => .Play { id: i.id.clone(), from: i.position }
+                        "play" => .Play { id: i.id.clone(), from: 0 }
+                        "played" => .Flip { id: i.id.clone(), what: .Played }
+                        _ => .Flip { id: i.id.clone(), what: .Favourite }
+                    })
+                }
+            }
+        }
     }
 }
 
@@ -273,7 +337,7 @@ fn show(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
                 heading(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
             }
             v.row(e.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                button(mut v, "open", e.title, .Show(e.id.clone()))
+                named_button(mut v, "open", e.title, v.width() - 2.0 * EDGE - 80.0, t, .Show(e.id.clone()))
                 if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
             }
         }
