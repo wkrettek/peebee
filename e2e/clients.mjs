@@ -64,7 +64,7 @@ class Web extends Client {
   }
   clickAt(x, y) { return this.page.mouse.click(x, y) }
   type(text) { return this.page.keyboard.type(text) }
-  key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
+  key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
   screenshot(path) { return this.page.screenshot({ path }) }
   async resize(width, height) { await this.page.setViewportSize({ width, height }); await sleep(500) }
   async size() { return this.page.viewportSize() }
@@ -95,7 +95,7 @@ class Native extends Client {
   async controls() { return existsSync(this.tree) ? JSON.parse(readFileSync(this.tree, 'utf8')) : [] }
   async clickAt(x, y) { this.x11('mousemove', Math.round(x), Math.round(y)); this.x11('click', 1) }
   async type(text) { this.x11('type', '--delay', '15', text) }
-  async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', escape: 'Escape', enter: 'Return', tab: 'Tab' }[k] ?? k) }
+  async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', escape: 'Escape', enter: 'Return', tab: 'Tab', 'shift+tab': 'shift+Tab' }[k] ?? k) }
   async screenshot(path) { const { width, height } = await this.size(); execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`, '-i', `${this.display}.0+0,0`, '-frames:v', '1', path], { env: this.env }) }
   async resize(width, height) { this.x11('windowsize', '--sync', this.win, width, height); await sleep(500) }
   async size() {

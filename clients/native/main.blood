@@ -106,7 +106,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     let seen = ""
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {
-        if app.follow(scene) { scene.invalidate() }
+        if app.follow(mut scene) { scene.invalidate() }
         // What the app wants done.
         for d in app.take() {
             match d {
@@ -120,7 +120,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Pause | .Resume | .Seek { .. } | .Alert { .. } | .Stop => {}
             }
         }
-        if app.follow(scene) { scene.invalidate() }
+        if app.follow(mut scene) { scene.invalidate() }
         let kind = scene.step_with(app, mut window, text, peebee.app.draw)
         if !(kind is .Idle) { let _ = window.present(mut scene, kind, scene.wants_frame()) }
         if !o.tree.is_empty() {

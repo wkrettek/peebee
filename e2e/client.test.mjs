@@ -2,7 +2,8 @@
 import { test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, request } from 'node:http'
-import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
@@ -262,4 +263,38 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Position'], 'player') }
+})
+
+// --- a library of many films, on a server of its own --------------------------------------------
+const LONG = 'The Extraordinarily Long And Winding Name That Nobody Could Ever Fit On One Line Of Any Window At All'
+const manyFilms = fn => async () => {
+  const own = await readyServer(), dir = mkdtempSync(join(tmpdir(), 'big-')), one = join(MEDIA, 'movies/Red Tide (2019)')
+  try {
+    for (let i = 1; i <= 45; i++) { mkdirSync(join(dir, `Film ${i}`)); copyFileSync(join(MEDIA, 'movies/A Green Sea (2005)/A Green Sea (2005).mp4'), join(dir, `Film ${i}/x.mp4`)) }
+    for (const [name, at] of [['Documentaries', dir], ['Films For Children', one], ['Concerts And Music', one], [LONG, one]]) assert.equal((await addLibrary(own.admin, name, 'movies', at)).status, 204)
+    await scan(own.admin, 'the films', async () => (await own.admin.movies()).Items.filter(i => /^Film \d/.test(i.Name) && i.RunTimeTicks > 0).length === 45)
+    await person.leave(); person = new Person(own.server.url); app = await person.open()
+    await signIn(); await app.see('Documentaries', { role: 'button' }); await fn()
+  } finally { await own.server.close(); rmSync(dir, { recursive: true, force: true }) }
+}
+const focused = async () => (await app.controls()).find(c => c.focused && c.role !== 'application')
+scenario('APP-33 the Tab key reaches all of a long list, and Back returns to where you were', manyFilms(async () => {
+  await library('Documentaries'); await tabTo('Film 1')
+  for (let i = 2; i <= 45; i++) {
+    await app.key('tab'); const c = await until(`the focus on Film ${i}`, async () => { const c = await focused(); return c?.name === `Film ${i}` && c }, 3000), { height } = await app.size()
+    assert.ok(c.y + c.h / 2 > 0 && c.y + c.h / 2 < height, `Film ${i} is at ${c.y}, in a window ${height} high`)
+  }
+  await app.key('enter'); await app.see('Play', { role: 'button' }); await app.key('escape')
+  await until('the focus back on Film 45', async () => (await focused())?.name === 'Film 45', 5000)
+  // Back up again, past what was let go of on the way down.
+  for (let i = 44; i >= 1; i--) { await app.key('shift+tab'); await until(`the focus on Film ${i}`, async () => (await focused())?.name === `Film ${i}`, 3000) }
+}), 180000)
+scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
+  await app.resize(480, 640); const { width } = await app.size()
+  for (const n of ['Documentaries', 'Films For Children', 'Concerts And Music']) { const c = await app.see(n, { role: 'button' }); assert.ok(c.w > 6 * n.length && c.x + c.w <= width, `"${n}" is ${c.w} wide, at ${c.x}`) }
+  const c = await app.see(LONG, { role: 'button' }); assert.ok(c.x >= 0 && c.x + c.w <= width, `the long name is ${c.w} wide, at ${c.x}`)
+}), 180000)
+scenario('APP-35 a screen reader hears what went wrong', async () => {
+  await signIn(USER, 'wrong'); await app.see('Wrong name or password', { role: 'alert' })
+  await home(); await app.fill('Search', 'zzzz'); await app.see('Nothing found', { role: 'status' })
 })

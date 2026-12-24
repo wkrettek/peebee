@@ -30,12 +30,12 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
         let role = if n.role == ui.engine.Role.Button.raw() { if name == POSITION { "slider" } else { "button" } }
             else if n.role == ui.engine.Role.TextField.raw() { "textbox" }
             else if n.role == ui.engine.Role.Switch.raw() { "switch" }
-            else if n.role == ui.engine.Role.Label.raw() { if value == HEADING { "heading" } else if value == PICTURE { "img" } else { "text" } }
+            else if n.role == ui.engine.Role.Label.raw() { part_said(value) }
             else if n.role == ui.engine.Role.Embed.raw() { "img" }
             else { continue }
         if name.is_empty() { continue }
         let secret = role == "textbox" && name == "Password"
-        let said = if role == "heading" || role == "img" { "" } else { value }
+        let said = if role == "heading" || role == "img" || role == "alert" || role == "status" { "" } else { value }
         out.push(Seen {
             role, name, value: said, secret
             disabled: (n.flags & ui.DISABLED) != 0, focused: scene.focused().bits == n.id
@@ -43,6 +43,14 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
         })
     }
     out
+}
+
+/// What a piece of text is, from what the drawing code said about it.
+fn part_said(value: str) -> str {
+    if value == HEADING { return "heading" }
+    if value == PICTURE { return "img" }
+    if value == ALERT || value == STATUS { return value.clone() }
+    "text"
 }
 
 fn part(bytes: Vec<u8>, at: u32, len: u32) -> str {
