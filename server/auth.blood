@@ -85,11 +85,10 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
     .Some(peebee.status(204))
 }
 
-/// The requests that need a password's hash. Runs without holding the state, except where it says so.
-pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
+/// Signs a device in. Runs without holding the state, except where it says so.
+pub fn sign_in(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
     needs { std.sys.Random, std.sys.Clock } fails { peebee.Refuse, std.os.Errno }
 {
-    if a.route == "POST startup/user" { return first_user(req, state)? }
     let body = peebee.body_of(req)?
     if a.caller.device_id.is_empty() || a.caller.client.is_empty() { fail peebee.Refuse { status: 400 } }
     let name = peebee.field(body, "Username")
@@ -118,7 +117,8 @@ pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mu
     }
 }
 
-priv fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
+/// Names the first user, while setup is open.
+pub fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
     needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
 {
     if std.sync.Shared.with_mutex(state, { mut st => st.ready }) { fail peebee.Refuse { status: 401 } }

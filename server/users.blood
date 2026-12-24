@@ -1,10 +1,100 @@
 /// Users and what they may do.
 namespace peebee.users
 
-pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
-    if a.route != "GET users/me" { return .None }
-    let .Some(u) = st.user(a.user()?.id) else { fail peebee.Refuse { status: 401 } }
+pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "GET users/me" => .Some(one(st, a.user()?.id)?)
+        // Apps ask for this to offer names on the sign-in screen. A stranger is told none.
+        "GET users/public" => {
+            let j = peebee.J.new()
+            j.open("[")
+            j.close("]")
+            .Some(j.reply())
+        }
+        "GET users" => {
+            let _ = a.admin()?
+            let j = peebee.J.new()
+            j.open("[")
+            for u in st.users { peebee.dto.user(mut j, u, st.server) }
+            j.close("]")
+            .Some(j.reply())
+        }
+        "GET users/*" => {
+            if a.ids[0] != a.user()?.id { let _ = a.admin()? }
+            .Some(one(st, a.ids[0])?)
+        }
+        "DELETE users/*" => {
+            let _ = a.admin()?
+            let .Some(u) = st.user(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+            // Without an administrator, nobody could look after the server again.
+            if u.admin && !st.users.any({ o => o.admin && o.id != a.ids[0] }) { fail peebee.Refuse { status: 400 } }
+            st.remove_user(a.ids[0])?
+            .Some(peebee.status(204))
+        }
+        _ => .None
+    }
+}
+
+priv fn one(st: peebee.State, id: peebee.Id) -> peebee.Answer fails { peebee.Refuse } {
+    let .Some(u) = st.user(id) else { fail peebee.Refuse { status: 404 } }
     let j = peebee.J.new()
     peebee.dto.user(mut j, u, st.server)
-    .Some(j.reply())
+    j.reply()
+}
+
+/// The requests that need a password's hash. Runs without holding the state, except where it says so.
+pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
+    needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
+{
+    if a.route == "POST users/new" { add(a, req, state)? } else { change_password(a, req, state)? }
+}
+
+/// Whether apps can show `name` on one line, and put it in an address.
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || name.trim() != name { return false }
+    for c in name.chars() { if c < 32 || c == 127 || c == 47 || c == 60 || c == 62 { return false } } // / < >
+    true
+}
+
+priv fn add(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
+    needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
+{
+    let _ = a.admin()?
+    let body = peebee.body_of(req)?
+    let name = peebee.field(body, "Name")
+    let password = peebee.field(body, "Password")
+    if !is_name(name) || password.is_empty() { fail peebee.Refuse { status: 400 } }
+    let u = peebee.User { id: peebee.Id.random()?, name, hash: peebee.auth.hash_password(password)?, admin: false }
+    std.sync.Shared.with_mutex(state) { mut st =>
+        if !st.add_user(u.clone()) { fail peebee.Refuse { status: 400 } }
+        one(st, u.id)?
+    }
+}
+
+/// Your own password needs the old one, and leaves you signed in here. An administrator can replace
+/// someone else's without it.
+priv fn change_password(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
+    needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
+{
+    let me = a.user()?
+    let whose = if a.ids.is_empty() { a.q_id("userId")? ?? me.id } else { a.ids[0] }
+    let own = whose == me.id
+    if !own { let _ = a.admin()? }
+    let body = peebee.body_of(req)?
+    let password = peebee.field(body, "NewPw")
+    let old = std.sync.Shared.with_mutex(state) { mut st => if st.user(whose) is .Some(u) { u.hash.clone() } else { fail peebee.Refuse { status: 404 } } }
+    if own && !peebee.auth.check_password(peebee.field(body, "CurrentPw"), old) { fail peebee.Refuse { status: 403 } }
+    if password.is_empty() { fail peebee.Refuse { status: 400 } }
+    let hash = peebee.auth.hash_password(password)?
+    std.sync.Shared.with_mutex(state) { mut st =>
+        // Someone else may have changed it while the hashes were being worked out.
+        if own && st.user(whose) is .Some(u) && u.hash != old { fail peebee.Refuse { status: 403 } }
+        if !st.set_password(whose, hash.clone(), if own { .Some(me.token) } else { .None }) { fail peebee.Refuse { status: 404 } }
+    }
+    peebee.status(204)
+}
+
+test "names an app can show" {
+    for good in ["guppy", "Åsa", "東京", "o'neil +1"] { assert is_name(good) }
+    for bad in ["", " ", " guppy", "guppy ", "a/b", "a\nb", "<b>"] { assert !is_name(bad) }
 }

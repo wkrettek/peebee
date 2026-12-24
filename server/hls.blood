@@ -1,4 +1,176 @@
-/// Chooses how to play, transcodes, and serves subtitles.
+/// Tells a device how to play a film, and gives it the playlists, the pieces and the subtitles.
+/// The work itself is done in `media.blood`.
 namespace peebee.hls
 
-pub fn route(_a: peebee.Ask, _req: http.Request, _st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } { .None }
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
+    match a.route {
+        "GET items/*/playbackinfo" | "POST items/*/playbackinfo" => return .Some(info(a, req, mut st)?)
+        "GET videos/*/master.m3u8" => return .Some(master(a, st)?)
+        "GET videos/*/main.m3u8" => return .Some(.Later(.Playlist(plan_of(a, st)?)))
+        "GET videos/*/*/subtitles/#/#/stream.vtt" | "GET videos/*/*/subtitles/#/stream.vtt" => return .Some(subtitle(a, st)?)
+        "DELETE videos/activeencodings" => {
+            let session = a.q("playSessionId") ?? fail peebee.Refuse { status: 400 }
+            st.orders.push(.Stop { user: a.user()?.id, session })
+            return .Some(peebee.status(204))
+        }
+        "POST sessions/playing/stopped" => {
+            // The watch state is another area's. This only hears that the viewer is done.
+            if (try std.json.Value.parse_bytes(req.body_bytes())) is .Ok(body) {
+                let session = peebee.field(body, "PlaySessionId")
+                if !session.is_empty() { st.orders.push(.Stop { user: a.user()?.id, session }) }
+            }
+            return .None
+        }
+        _ => {}
+    }
+    let name = a.route.strip_prefix("GET videos/*/hls1/main/") ?? return .None
+    let number = name.strip_suffix(".ts") ?? return .None
+    let n = std.num.parse_u64(number) catch { _ => fail peebee.Refuse { status: 400 } }
+    .Some(.Later(.Piece { plan: plan_of(a, st)?, n }))
+}
+
+/// The film or episode a request is about.
+priv fn film(a: peebee.Ask, st: peebee.State) -> view peebee.Item from { st } fails { peebee.Refuse } {
+    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    if !i.kind.plays() { fail peebee.Refuse { status: 400 } }
+    i
+}
+
+/// A number or a choice that an app may put in the body or in the address.
+priv fn asked_number(a: peebee.Ask, body: std.json.Value, name: str) -> Option<i64> fails { peebee.Refuse } {
+    if body.get_view(name) is .Some(v) && v.as_i64() is .Some(n) { return .Some(n) }
+    a.q_int(name)?
+}
+priv fn asked_flag(a: peebee.Ask, body: std.json.Value, name: str) -> bool {
+    if body.get_view(name) is .Some(v) && v.as_bool() is .Some(on) { return on }
+    !a.q_is(name, "false")
+}
+
+/// Says how to play a film, and has a stream started if it needs one.
+priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
+    let i: peebee.Item = film(a, st)?.to_owned()
+    let me = a.user()?
+    // An app may leave the body out. An empty object says the same.
+    let body = if req.body_bytes().len() > 0 { peebee.body_of(req)? } else { std.json.Value.parse("{}") ?? fail peebee.Refuse { status: 500 } }
+    let profile = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { body.get_view("DeviceProfile") } else { Option<view std.json.Value>.None }
+    let rate = asked_number(a, body, "MaxStreamingBitrate")?
+    if rate is .None && profile is .Some(p) && p.get_view("MaxStreamingBitrate") is .Some(v) { rate = v.as_i64() }
+    let w = peebee.pick.Wish {
+        audio: asked_number(a, body, "AudioStreamIndex")?, rate: std.num.max(rate ?? 0, 0)
+        direct: asked_flag(a, body, "EnableDirectPlay"), stream: asked_flag(a, body, "EnableTranscoding")
+        copy_video: asked_flag(a, body, "AllowVideoStreamCopy"), copy_audio: asked_flag(a, body, "AllowAudioStreamCopy")
+    }
+    let way = peebee.pick.choose(i, profile, w)
+    let session = peebee.Id.random()?.hex()
+
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("MediaSources")
+    j.open("[")
+    peebee.tracks.begin_source(mut j, i)
+    match way {
+        .Direct => {
+            j.all(["SupportsDirectPlay", "SupportsDirectStream", "SupportsTranscoding"], true)
+            j.s("TranscodingSubProtocol", "http")
+        }
+        .Nothing => {
+            j.all(["SupportsDirectPlay", "SupportsDirectStream", "SupportsTranscoding"], false)
+            j.s("TranscodingSubProtocol", "http")
+        }
+        .Stream(recipe) => {
+            let plan = make_plan(i, recipe, session, me, st)
+            j.all(["SupportsDirectPlay", "SupportsDirectStream"], false)
+            j.b("SupportsTranscoding", true)
+            j.s("TranscodingUrl", "/videos/${i.id.hex()}/master.m3u8?${plan.query}")
+            j.s("TranscodingSubProtocol", "hls")
+            j.s("TranscodingContainer", "ts")
+            st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 })
+        }
+    }
+    j.key("MediaStreams")
+    j.open("[")
+    for t in i.media.tracks {
+        peebee.tracks.begin(mut j, t)
+        if peebee.tracks.is_text(t) && profile is .Some(p) && takes_vtt(p) {
+            j.s("DeliveryMethod", "External")
+            j.s("DeliveryUrl", "/Videos/${i.id.hex()}/${i.id.hex()}/Subtitles/${t.index}/0/Stream.vtt?ApiKey=${me.token.hex()}")
+            j.b("IsExternalUrl", false)
+        }
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    j.close("]")
+    j.s("PlaySessionId", session)
+    j.close("}")
+    j.reply()
+}
+
+/// Whether a device can load WebVTT, the one kind we send, from an address of its own.
+priv fn takes_vtt(p: std.json.Value) -> bool {
+    let .Some(list) = p.get_view("SubtitleProfiles") else { return false }
+    for n in 0..list.len() {
+        let .Some(s) = list.at_view(n) else { continue }
+        let format = std.text.ascii_lower_str(peebee.field(s, "Format"))
+        if peebee.field(s, "Method") == "External" && (format == "vtt" || format == "webvtt") { return true }
+    }
+    false
+}
+
+priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, session: str, me: peebee.Me, st: peebee.State) -> peebee.media.Plan {
+    let safe = ""
+    std.url.encode_component(mut safe, session)
+    let query = "PlaySessionId=$safe&VideoStreamIndex=${r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${r.audio ?? -1}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}&ApiKey=${me.token.hex()}"
+    peebee.media.Plan {
+        key: st.secret.id("Stream", "${me.id.hex()} ${i.id.hex()} ${i.modified} $query"), user: me.id, session: session.clone()
+        path: i.path.clone(), ticks: i.media.ticks, recipe: r, query
+    }
+}
+
+/// Reads a stream's recipe back from its address, so that a stream outlives a restart of the server.
+priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { peebee.Refuse } {
+    let i = film(a, st)?
+    let video = a.q_int("VideoStreamIndex")? ?? first(i, "Video") ?? fail peebee.Refuse { status: 400 }
+    let audio = a.q_int("AudioStreamIndex")? ?? first(i, "Audio") ?? -1
+    let .Some(v) = find(i, "Video", video) else { fail peebee.Refuse { status: 400 } }
+    let sound = find(i, "Audio", audio)
+    if audio >= 0 && sound is .None { fail peebee.Refuse { status: 400 } }
+    let r = peebee.pick.Recipe {
+        video, audio: if audio >= 0 { .Some(audio) } else { .None }
+        copy_video: a.q_is("VideoCodec", "copy") && v.codec == "h264", copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && peebee.pick.stream_carries(s.codec)
+        video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, 200000000), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, 8)
+    }
+    make_plan(i, r, a.q("PlaySessionId") ?? "", a.user()?, st)
+}
+priv fn between(n: i64, low: i64, high: i64) -> i64 { std.num.max(low, std.num.min(n, high)) }
+priv fn find(i: peebee.Item, kind: str, index: i64) -> Option<view peebee.Track> from { i } {
+    for n in 0..i.media.tracks.len() { if i.media.tracks[n].kind == kind && i.media.tracks[n].index == index { return i.media.tracks.get_view(n) } }
+    .None
+}
+priv fn first(i: peebee.Item, kind: str) -> Option<i64> {
+    for t in i.media.tracks { if t.kind == kind { return .Some(t.index) } }
+    .None
+}
+
+/// There is one quality, so this only points on.
+priv fn master(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let p = plan_of(a, st)?
+    let i = film(a, st)?
+    let r = p.recipe
+    let size = ""
+    if find(i, "Video", r.video) is .Some(v) && v.width > 0 && v.height > 0 {
+        let height = if r.height > 0 { std.num.min(r.height, v.height) } else { v.height }
+        size = ",RESOLUTION=${v.width * height / v.height / 2 * 2}x${height / 2 * 2}"
+    }
+    let rate = if r.video_rate > 0 { r.video_rate + peebee.pick.SOUND_RATE } else if i.media.bitrate > 0 { i.media.bitrate } else { 8000000 }
+    .Reply(http.Response.text(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size\nmain.m3u8?${p.query}\n").with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
+}
+
+priv fn subtitle(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let i = film(a, st)?
+    let index = a.numbers[0].to_i64()
+    let all: Vec<i64> = []
+    for t in i.media.tracks { if peebee.tracks.is_text(t) { all.push(t.index) } }
+    if !all.contains(index) { fail peebee.Refuse { status: 404 } }
+    .Later(.Subtitle { name: st.secret.id("Subtitles", "${i.path} ${i.size} ${i.modified}"), path: i.path.clone(), all, index })
+}

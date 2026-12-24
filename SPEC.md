@@ -39,7 +39,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-4 | An HLS segment past the end | 200 | 404 | Same |
 | DIFF-5 | Seeking straight into the last 5 s of a transcode | sends video from up to 3 s too early | exact | The picture should match the time shown |
 | DIFF-6 | Signing in with an unknown name | answers about 100 times faster than for a real name | takes as long | The difference tells a stranger which names exist |
-| DIFF-7 | A user who isn't an administrator lists users | sees everyone, who is an administrator, and when they last signed in | 403 | That is only an administrator's business |
+| DIFF-7 | A user who isn't an administrator lists users, or looks up another | sees everyone, who is an administrator, and when they last signed in | 403 | That is only an administrator's business |
 | DIFF-8 | A user who isn't an administrator reads system info | sees the server's folder paths | paths are left out | Same |
 | DIFF-9 | Searching for a symbol, such as `%` | lists everything | finds names with that symbol | A search shouldn't return what doesn't match |
 | DIFF-10 | Stopping a video under 5 minutes part-way | marks it watched | watched only after 90%, as for longer ones | Ten seconds of a short isn't having seen it |
@@ -48,6 +48,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-13 | An item's ID | the same on every server with the same file path, so it can be worked out | can't be worked out from the path | Posters load without a sign-in, so a guessable ID would tell a stranger which films you have |
 | DIFF-14 | A progress report from before the start, such as -5 s | keeps -5 s as the resume point | 400, nothing changes | No player can resume there |
 | DIFF-15 | Stopping without saying where | marks it watched, and counts the play a second time | marks it watched | It was started once |
+| DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
+| DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
 
 DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 
@@ -105,6 +107,8 @@ way to make a library public.
 | USER-4 | Watch state and favourites belong to one user. Reading or changing another user's is 403. |
 | USER-5 | Changing your password needs the current one (403 if wrong). The old password then stops working, and your other devices are signed out. |
 | USER-6 | Deleting a user ends their sign-ins. |
+| USER-7 | `/Users/Public`, which apps ask for before anyone signs in, answers with an empty list. It never names anyone. |
+| USER-8 | An administrator can set another user's password without knowing the old one. That user is then signed out everywhere. |
 
 ### Libraries
 
@@ -179,6 +183,7 @@ way to make a library public.
 | PICK-3 | A file above the device's bitrate limit is transcoded. |
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
+| PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
 
 ### Transcoding (HLS)
 
@@ -190,11 +195,14 @@ way to make a library public.
 | HLS-4 | Two viewers can transcode the same film at different places without disturbing each other. |
 | HLS-5 | When a viewer stops, their temporary files are gone within 15 s. |
 | HLS-6 | The playlist needs a sign-in. |
+| HLS-7 | A picture that the device can decode is copied into the stream, not encoded again. |
+| HLS-8 | Going back to an earlier place works, and so does asking for pieces in any order. |
 
 ### Subtitles
 
 | ID | Behaviour |
 |---|---|
+| SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
 
 ### Watch state

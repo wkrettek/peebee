@@ -19,16 +19,9 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     }
 }
 
-/// Whose watch state a request is about, which can only be the user's own.
-priv fn whose(a: peebee.Ask) -> peebee.Id fails { peebee.Refuse } {
-    let me = a.user()?.id
-    if a.q_id("userId")? is .Some(u) && u != me { fail peebee.Refuse { status: 403 } }
-    me
-}
-
 /// Marks an item, or every episode of a show or a season, and forgets the resume points.
 priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
-    let user = whose(a)?
+    let user = a.user()?.id
     let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
     let when = std.sys.Clock.wall().ns
     if a.q("datePlayed") is .Some(text) { when = (std.time.parse_rfc3339(text) catch { _ => fail peebee.Refuse { status: 400 } }).ns }
@@ -42,7 +35,7 @@ priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer nee
 }
 
 priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db } fails { peebee.Refuse, sql.Error } {
-    let user = whose(a)?
+    let user = a.user()?.id
     let id = a.ids[0]
     if st.item(id) is .None { fail peebee.Refuse { status: 404 } }
     st.set_watches(user, [(id, peebee.Watch { favourite: on, ..st.watch(user, id) })])?
@@ -195,7 +188,7 @@ pub fn Wanted.has(want: Wanted, i: peebee.Item, user: peebee.Id, st: peebee.Stat
 
 /// "Continue watching": what has a resume point, most recent first.
 priv fn resume(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let user = whose(a)?
+    let user = a.user()?.id
     let found: Vec<(peebee.Id, i64)> = []
     let media = a.q_all("mediaTypes")
     if media.is_empty() || media.any({ m => m.eq_ignore_ascii_case("Video") }) {
@@ -207,7 +200,7 @@ priv fn resume(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
 /// The episode after the last one watched of each show that is under way, the most recently watched show first.
 /// Specials (season 0) are outside the story, so they are neither the last nor the next.
 priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let user = whose(a)?
+    let user = a.user()?.id
     let only = a.q_id("seriesId")?
     let found: Vec<(peebee.Id, i64)> = []
     for show in st.shows_with_episodes() {
