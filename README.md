@@ -24,3 +24,7 @@ test films.
 | `JELLYFIN_FFMPEG` | An `ffmpeg` with `ffprobe` beside it, if Jellyfin can't find one |
 | `PLAYWRIGHT` | Path of the Playwright package, if `playwright` isn't installed here |
 | `MEDIA` | Where the test films go (default `/tmp/bloodfin-media`) |
+
+## Licence
+
+[GPL-3.0](LICENSE).
