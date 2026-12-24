@@ -37,16 +37,14 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("sign-in", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
         v.col("form", ui.Box { w: .Fill, max_w: 340.0, gap: 8.0 }) { mut v =>
             heading(mut v, "title", "Peebee")
-            let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), radius: 8.0, pad: ui.Insets.xy(12.0, 0.0) })
-            let spec = ui.FieldSpec { h: .Fixed { pt: 40.0 }, style: box }
             if a.asks_server() {
                 caption(mut v, "server-is", "Server", t)
-                v.text_field("server", "Server", a.server, spec, { move c => .Server(move c) })
+                v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
             }
             caption(mut v, "name-is", "Name", t)
-            v.text_field("name", "Name", a.name, spec, { move c => .Name(move c) })
+            v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
             caption(mut v, "password-is", "Password", t)
-            v.text_field("password", "Password", mask(a.pass), spec, { move c => .Pass(move c) })
+            v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
             v.space()
             button(mut v, "go", "Sign in", .SignIn)
             note(a, t, mut v)
@@ -54,9 +52,18 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     }
 }
 
+/// How a box to type in looks.
+fn field(f: ui.TextField, t: ui.Theme, mut v: ui.View<Msg>) -> ui.FieldSpec {
+    // `ui` draws an empty box's name inside it, in the text's colour, as if it had been typed. The
+    // name is already above the box, so that one is drawn in the box's own colour.
+    let ink = if f.value.is_empty() { t.surface } else { t.text }
+    ui.FieldSpec { h: .Fixed { pt: 40.0 }, style: v.style(ui.Style { bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text), border: .Some(t.border), radius: 8.0, pad: ui.Insets.xy(12.0, 11.0) }) }
+}
+
 /// A box's name, for people who can see it. Screen readers get it from the box itself.
 fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
-    v.text(key, words, v.style(ui.Style { color: .Some(t.muted) }))
+    // As wide as the form: at its own width, rounding can cut the last letters off.
+    v.text_box(key, words, .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(t.muted) }))
     v.decorative()
 }
 
