@@ -182,6 +182,8 @@ pub struct State {
     priv watches: Map<Seen, Watch> = Map.new()
     /// Resume points that are only in memory, and when the first of them came.
     priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: i64 = 0
+    /// Lists and JSON made from `items`.
+    pub made: ready.Ready = ready.Ready.new()
     pub late: Vec<Late> = []
     /// What `media.blood` should do. The serving thread passes it on after each request.
     pub orders: Vec<media.Order> = []
@@ -292,6 +294,7 @@ priv fn State.arrange(mut st: State) {
         st.order.append_copy(its)
         st.shows.insert(show, (from, st.order.len()))
     }
+    st.made = ready.Ready.of(st.items)
 }
 priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
     let n = counts.get_cloned(id) ?? 0

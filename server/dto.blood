@@ -55,7 +55,9 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-pub struct Detail { pub user: peebee.Id, pub full: bool = false, pub fields: Vec<str> = [] }
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [] }
+/// Two with the same name say the same about every item.
+pub fn Detail.name(d: Detail) -> str { if d.full { "*" } else { std.text.ascii_lower_str(std.text.join(d.fields, ",")) } }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -116,7 +118,19 @@ priv fn unknown(mut j: peebee.J, id: peebee.Id) {
     j.id("DisplayPreferencesId", id)
 }
 
-pub fn item(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
+/// Writes the item at `n`. Only what the user has done with it is worked out each time.
+pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detail, mut made: peebee.ready.Pieces) {
+    if made.at(n) is .None { made.put(n, make(st.items[n], st, d)) }
+    let .Some(one) = made.at(n) else { return }
+    let all = one.json.view_of()
+    j.put(all[..one.cut])
+    peebee.watch.fields(mut j, n, one.id, one.plays, user, st)
+    j.rest(all[one.cut..])
+}
+
+/// What is the same for every user. It must depend on nothing but `State.items` and the server's ID.
+priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece {
+    let j = peebee.J.new()
     let plays = i.kind.plays()
     j.open("{")
     j.s("Name", i.name)
@@ -165,7 +179,12 @@ pub fn item(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
         if d.has("RecursiveItemCount") { j.n("RecursiveItemCount", st.episodes_of(i.id)) }
         if d.has("CanDownload") { j.b("CanDownload", false) }
     }
-    peebee.watch.write(mut j, i, d.user, st)
+    j.key("UserData")
+    j.open("{")
+    j.id("Key", i.id)
+    j.id("ItemId", i.id)
+    let cut = j.len()
+    j.close("}")
     if i.poster.is_empty() { j.raw("ImageTags", "{}") } else {
         j.key("ImageTags")
         j.open("{")
@@ -190,4 +209,5 @@ pub fn item(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
         for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
     }
     j.close("}")
+    peebee.ready.Piece { id: i.id, plays, json: j.bytes(), cut }
 }
