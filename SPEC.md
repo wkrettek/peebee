@@ -50,6 +50,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-15 | Stopping without saying where | marks it watched, and counts the play a second time | marks it watched | It was started once |
 | DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
 | DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
+| DIFF-18 | A linked folder that leads nowhere, such as to a drive that isn't there | removes its films | keeps them | A drive that is unplugged for a day shouldn't empty the library. LIB-9 says the same of a whole library |
 
 DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 
@@ -122,6 +123,7 @@ way to make a library public.
 | LIB-6 | A file that isn't really a video doesn't stop the scan. It is listed without a running time, so its owner can see that something is wrong. |
 | LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
+| LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 
 ### Browsing
 

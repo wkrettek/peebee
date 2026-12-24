@@ -103,5 +103,6 @@ ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 50be9e7aef679f28 SYS-5 everything survives a restart
+8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
 48343991c5742552 LIB-8 removing a library leaves the files alone
 645588fd33b40eaf IMG-3 pictures of shows, and by other names
