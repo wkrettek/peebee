@@ -1,0 +1,18 @@
+// Fails unless every behaviour in SPEC.md has a test, and every test cites a behaviour that exists.
+import { readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+const here = dirname(fileURLToPath(import.meta.url)), ID = /\b[A-Z]+-\d+\b/g
+const spec = [...readFileSync(join(here, '../SPEC.md'), 'utf8').matchAll(/^\| ([A-Z]+-\d+) \|/gm)].map(m => m[1])
+const bad = spec.filter((id, i) => spec.indexOf(id) !== i).map(id => `${id} is in SPEC.md twice`)
+const tested = new Set()
+for (const f of readdirSync(here).filter(f => f.endsWith('.test.mjs'))) {
+  for (const [, , title] of readFileSync(join(here, f), 'utf8').matchAll(/^\s*(?:test|T|scenario)\((['"`])((?:\\.|(?!\1).)*)\1/gm)) {
+    const ids = title.match(ID) ?? []
+    if (!ids.length) bad.push(`${f}: "${title}" cites no behaviour`)
+    for (const id of ids) { tested.add(id); if (!spec.includes(id)) bad.push(`${f}: ${id} is not in SPEC.md`) }
+  }
+}
+for (const id of spec) if (!tested.has(id)) bad.push(`${id} has no test`)
+if (bad.length) { console.error(bad.join('\n')); process.exit(1) }
+console.log(`${spec.length} behaviours, all tested`)

@@ -1,0 +1,248 @@
+// The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
+import { test, before, after, afterEach } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer, request } from 'node:http'
+import { readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
+import { CLIENT, Person } from './clients.mjs'
+
+let server, api, door, person, app
+/// A proxy between client and server, so tests can cut the connection or see what passes.
+class Door {
+  static async open(target) {
+    const d = new Door(); d.shut = false; d.log = []; d.sockets = new Set()
+    d.http = createServer((req, res) => {
+      if (d.shut) return req.socket.destroy()
+      d.log.push(`${req.method} ${req.url}`)
+      const u = new URL(target)
+      const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+      up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
+    })
+    d.http.on('connection', s => { d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
+    await new Promise(r => d.http.listen(0, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
+    return d
+  }
+  cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
+  mend() { this.shut = false }
+  close() { this.cut(); return new Promise(r => this.http.close(r)) }
+}
+
+before(async () => { ({ server, admin: api } = await readyServer()); door = await Door.open(server.url) }, { timeout: 120000 })
+after(async () => { await door?.close(); await server?.close() })
+afterEach(async () => { await person?.leave(); person = app = null; door.mend() })
+
+/// One behaviour, with a new person who has never used the client and nothing watched yet.
+const scenario = (title, fn, ms = 60000) => test(`${title} [${CLIENT}]`, { timeout: ms }, async () => {
+  for (const i of (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items) { await api.watched(i.Id, false); await api.favourite(i.Id, false) }
+  person = new Person(door.url); app = await person.open()
+  try { await fn(); await app.check() } catch (e) {
+    const f = join(process.env.E2E_SHOTS ?? '/tmp', `${CLIENT}-${title.split(' ')[0]}.png`)
+    await app?.screenshot(f).then(() => { e.message += `\n(screen: ${f})` }).catch(() => {})
+    throw e
+  }
+})
+const signIn = async (name = USER, pass = PASS) => { await app.fill('Name', name); await app.fill('Password', pass); await app.click('Sign in', 'button') }
+const home = async () => { await signIn(); await app.see('Movies', { role: 'button' }) }
+/// Opens a film's page from its library.
+const film = async name => { await app.click('Movies', 'button'); await app.click(name, 'button'); await app.see('Play', { role: 'button' }) }
+const play = async (name, button = 'Play') => { await film(name); await app.click(button, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
+const movie = name => api.movie(name)
+
+const COLOURS = { 'Red Tide': c => c.r > 150 && c.g < 90 && c.b < 90, 'Blue Reef': c => c.b > 150 && c.r < 90 && c.g < 90, 'Deep Trench': c => c.r > 150 && c.b > 150 && c.g < 90, 'Long Drift': c => c.b > 70 && c.r < 60 && c.g < 60 }
+const shows = (name, ms = 20000) => until(`the picture of ${name}`, async () => COLOURS[name](await app.picture()), ms)
+const moves = async () => { const a = await app.position(); await until('the time to move', async () => (await app.position()) > a, 8000) }
+const near = (a, b, by, what) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a}, not within ${by} of ${b}`)
+
+// --- starting and signing in ------------------------------------------------------------------
+scenario('APP-1 the first screen asks who you are', async () => {
+  for (const n of ['Name', 'Password']) await app.see(n, { role: 'textbox' })
+  await app.see('Sign in', { role: 'button' })
+  assert.equal(!!(await app.find('Server', 'textbox')), CLIENT === 'native')
+})
+scenario('APP-2 the password is never shown', async () => {
+  await app.fill('Name', USER); await app.fill('Password', PASS)
+  assert.equal((await app.find('Name')).value, USER)
+  const box = await app.find('Password'); assert.equal(box.secret, true); assert.ok(!JSON.stringify(await app.controls()).includes(PASS))
+})
+scenario('APP-3 a wrong password says so and keeps the name', async () => {
+  await signIn(USER, 'wrong'); await app.see('Wrong name or password')
+  assert.equal((await app.find('Name', 'textbox')).value, USER)
+  await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
+})
+scenario('APP-4 a server that cannot be reached can be tried again', async () => {
+  await app.fill('Name', USER); await app.fill('Password', PASS); door.cut()
+  await app.click('Sign in', 'button'); await app.see("Can't reach the server"); await app.check()
+  door.mend(); await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
+})
+scenario('APP-5 the client remembers you', async () => {
+  await home(); app = await person.reopen()
+  await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Password'), undefined)
+})
+scenario('APP-6 signing out is complete', async () => {
+  await home(); const used = [...door.log]; await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
+  await until('the server to be told', () => door.log.slice(used.length).some(l => /^POST \/Sessions\/Logout/i.test(l)), 5000)
+  app = await person.reopen(); await app.see('Sign in', { role: 'button' })
+})
+scenario('APP-7 an ended sign-in asks you to sign in again', async () => {
+  const pass = 'Guppy-Pass', made = await api.post('/Users/New', { Name: 'guppy', Password: pass }); assert.equal(made.status, 200)
+  try {
+    await signIn('guppy', pass); await app.see('Movies', { role: 'button' })
+  } finally { await api.del(`/Users/${made.json.Id}`) }
+  await app.click('Movies', 'button'); await app.see('Please sign in again'); await app.see('Sign in', { role: 'button' })
+})
+
+// --- finding something to watch ---------------------------------------------------------------
+scenario('APP-10 home shows only rows that have something', async () => {
+  await home(); await app.see('Recently added', { role: 'heading' })
+  assert.equal(await app.find('Continue watching'), undefined); assert.equal(await app.find('Next up'), undefined)
+  await app.see('Shows', { role: 'button' })
+  await api.watchTo((await movie('Long Drift')).Id, 100); await api.watched((await api.episodes())[0].Id)
+  app = await person.reopen()
+  const rows = []; for (const n of ['Continue watching', 'Next up', 'Recently added']) rows.push((await app.see(n, { role: 'heading' })).y)
+  assert.deepEqual(rows, rows.toSorted((a, b) => a - b))
+})
+const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tide']
+scenario('APP-11 a library lists its films by name', async () => {
+  await home(); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
+  await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
+})
+scenario('APP-12 titles leave out the year', async () => {
+  await home(); await film('Red Tide')
+  await app.see('Red Tide', { role: 'heading' }); const all = (await app.text()).join('\n')
+  assert.ok(!all.includes('(2019)'), all); assert.match(all, /\b2019\b/)
+})
+scenario('APP-13 search as you type', async () => {
+  await home(); await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
+  await until('only the match', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === 'Deep Trench')
+  await app.type('zzz'); await app.see('Nothing found')
+})
+scenario('APP-14 a film page has its facts and actions', async () => {
+  const { Id } = await movie('Long Drift'); await home(); await film('Long Drift')
+  for (const b of ['Play', 'Mark watched', 'Favourite', 'Back']) await app.see(b, { role: 'button' })
+  assert.match((await app.text()).join('\n'), /\b2010\b[\s\S]*\b7 min\b/)
+  assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
+  await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); await app.see('Resume from 1:40', { role: 'button' })
+})
+scenario('APP-15 watched and favourite change at once', async () => {
+  const { Id } = await movie('Blue Reef'); await home(); await film('Blue Reef')
+  for (const [on, off, key] of [['Mark watched', 'Mark unwatched', 'Played'], ['Favourite', 'Unfavourite', 'IsFavorite']]) {
+    await app.click(on, 'button'); await app.see(off, { role: 'button', ms: 1500 }); await until(`${key} on the server`, async () => (await api.state(Id))[key] === true, 5000)
+    await app.click(off, 'button'); await app.see(on, { role: 'button', ms: 1500 }); await until(`${key} cleared`, async () => (await api.state(Id))[key] === false, 5000)
+  }
+})
+scenario('APP-16 a show lists its seasons and episodes', async () => {
+  await home(); await app.click('Shows', 'button'); await app.click('Fin Tales', 'button')
+  const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
+  assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
+  await app.click('Fin Tales S01E02', 'button'); await app.see('Play', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+})
+scenario('APP-17 a poster is shown when there is one', async () => {
+  await home(); await film('Red Tide')
+  const poster = await app.see('Poster of Red Tide', { role: 'img' }); const f = join(person.home, 'poster.png'); await app.screenshot(f)
+  const { execFileSync } = await import('node:child_process')
+  const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(poster.w / 2)}:${Math.floor(poster.h / 2)}:${Math.floor(poster.x + poster.w / 4)}:${Math.floor(poster.y + poster.h / 4)},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
+  assert.ok(r > 150 && g < 90 && b < 90, `the poster is red, the screen has ${r},${g},${b}`)
+  await app.click('Back', 'button'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' }); assert.equal(await app.find('Poster of Blue Reef'), undefined)
+})
+scenario('APP-18 Back and Escape return to the previous screen', async () => {
+  await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
+  await app.click('Deep Trench', 'button'); await app.see('Play', { role: 'button' }); await app.key('escape'); await app.see('Red Tide', { role: 'button' })
+  await app.key('escape'); await app.see('Shows', { role: 'button' })
+})
+
+// --- playing ----------------------------------------------------------------------------------
+scenario('APP-20 Play shows the film and the time moves', async () => {
+  await home(); await play('Red Tide'); await shows('Red Tide'); await moves()
+})
+scenario('APP-21 a file the client cannot decode still plays', async () => {
+  // The web client has to ask for a transcode. The native one may decode HEVC itself.
+  const from = door.log.length; await home(); await play('Deep Trench'); await shows('Deep Trench'); await moves()
+  if (CLIENT === 'web') assert.ok(door.log.slice(from).some(l => /\.m3u8/.test(l)), 'expected an HLS request')
+})
+scenario('APP-22 pausing holds the picture and the time', async () => {
+  await home(); await play('Long Drift'); await shows('Long Drift'); await moves()
+  for (const toggle of [() => app.click('Pause', 'button'), () => app.key('space')]) {
+    await toggle(); await app.see('Play', { role: 'button' }); await sleep(300)
+    const at = await app.position(); await sleep(2500); assert.equal(await app.position(), at)
+    if (await app.find('Play')) await app.key('space'); await app.see('Pause', { role: 'button' }); near(await app.position(), at, 1, 'continues from'); await moves()
+  }
+})
+scenario('APP-23 skipping forward and back', async () => {
+  await home(); await play('Long Drift'); await moves()
+  const jump = async (act, by) => { const a = await app.position(); await act(); await until(`a jump of ${by} s`, async () => Math.abs((await app.position()) - a - by) <= 2, 6000) }
+  await jump(() => app.click('Forward 10 seconds', 'button'), 10); await jump(() => app.key('right'), 10); await jump(() => app.click('Back 10 seconds', 'button'), -10); await jump(() => app.key('left'), -10)
+  await moves(); await shows('Long Drift')
+})
+scenario('APP-24 resuming starts in the right place', async () => {
+  await api.watchTo((await movie('Long Drift')).Id, 100); await home(); await play('Long Drift', 'Resume from 1:40')
+  near(await app.position(), 100, 2, 'starts at'); await shows('Long Drift'); await moves()
+})
+for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape', () => app.key('escape')]]) {
+  scenario(`APP-25 leaving with ${how} keeps your place`, async () => {
+    const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
+    for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
+    await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position(); await act()
+    const back = await until('the resume button', async () => (await app.buttons()).find(b => /^Resume from \d+:\d\d$/.test(b)))
+    const [m, s] = back.match(/\d+/g).map(Number); near(m * 60 + s, at, 2, 'the button says')
+    near((await api.state(Id)).PlaybackPositionTicks / 1e7, at, 2, 'the server has')
+  })
+}
+scenario('APP-26 the end of a film marks it watched', async () => {
+  const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
+  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
+})
+scenario('APP-27 subtitles can be turned on and off', async () => {
+  await home(); await play('Deep Trench'); await app.click('Subtitles', 'button')
+  await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
+  await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
+  await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
+})
+scenario('APP-28 a film that cannot be played says so', async () => {
+  const dir = join(person.home, 'broken'), name = 'Lost Reel (1999)'; mkdirSync(join(dir, name), { recursive: true })
+  const f = join(dir, name, `${name}.mp4`); writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`))
+  assert.equal((await addLibrary(api, 'Lost', 'movies', dir)).status, 204)
+  try {
+    await scan(api, 'Lost Reel', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Lost Reel' && i.RunTimeTicks > 0)); rmSync(f)
+    await home(); await app.click('Lost', 'button'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
+    await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
+  } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
+})
+
+// --- using it ---------------------------------------------------------------------------------
+/// Tabs until `name` has the focus.
+const tabTo = async name => {
+  for (let i = 0; i < 60; i++) {
+    const c = (await app.controls()).find(c => c.focused)
+    if (c?.name === name) return c
+    await app.key('tab'); await sleep(60)
+  }
+  assert.fail(`60 presses of Tab never reached "${name}"`)
+}
+scenario('APP-30 the keyboard is enough', async () => {
+  await tabTo('Name'); await app.type(USER); await tabTo('Password'); await app.type(PASS); await app.key('enter')
+  await app.see('Movies', { role: 'button' }); const c = await tabTo('Movies'), a = join(person.home, 'focus.png'), b = join(person.home, 'moved.png')
+  await app.screenshot(a); await app.key('tab'); await sleep(300); await app.screenshot(b)
+  const { execFileSync } = await import('node:child_process'), pad = 6
+  const crop = f => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(c.w + 2 * pad)}:${Math.floor(c.h + 2 * pad)}:${Math.max(0, Math.floor(c.x - pad))}:${Math.max(0, Math.floor(c.y - pad))},format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
+  assert.ok(!crop(a).equals(crop(b)), 'a focused button looks the same as any other')
+  await tabTo('Movies'); await app.key('enter'); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
+  await app.see('Play', { role: 'button' }); await tabTo('Play'); await app.key('enter'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
+})
+scenario('APP-31 every control has a name and a role', async () => {
+  const check = async where => { const all = await app.controls(); assert.ok(all.length > 0, where); for (const c of all) assert.ok(c.role && c.name, `${where}: ${JSON.stringify(c)}`) }
+  await app.see('Name'); await check('sign-in'); await home(); await app.see('Recently added'); await check('home')
+  await film('Red Tide'); await check('film'); await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 }); await check('player')
+})
+scenario('APP-32 nothing is out of reach at any size', async () => {
+  const check = async (names, where) => {
+    const { width, height } = await app.size()
+    for (const n of names) { const c = await app.see(n); assert.ok(c.x >= 0 && c.y >= 0 && c.x + c.w <= width + 1 && c.y + c.h <= height + 1, `${where}, ${width}x${height}: "${n}" is at ${c.x},${c.y} and ${c.w}x${c.h}`) }
+  }
+  const sizes = [[480, 640], [800, 600], [1920, 1080]]
+  for (const s of sizes) { await app.resize(...s); await check(['Name', 'Password', 'Sign in'], 'sign-in') }
+  await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Sign out'], 'home') }
+  await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
+  await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Position'], 'player') }
+})

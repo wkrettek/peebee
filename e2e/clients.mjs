@@ -1,0 +1,115 @@
+// Drives the web and native clients the way a person would: real pointer, real keys, and what is on
+// screen. Both drivers offer the same few verbs, so client.test.mjs has one set of steps.
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { sleep, until } from './lib.mjs'
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)))
+export const CLIENT = process.env.CLIENT ?? 'web'
+if (!['web', 'native'].includes(CLIENT)) throw Error(`CLIENT must be web or native, not ${CLIENT}`)
+export const SIZE = { width: 1280, height: 720 }
+
+/// What both clients can do. `controls()` gives [{ role, name, value, disabled, focused, x, y, w, h }].
+class Client {
+  async find(name, role) {
+    const all = await this.controls()
+    return all.find(c => c.name === name && (!role || c.role === role) && c.w > 0 && c.h > 0)
+  }
+  see(name, { role, ms = 10000 } = {}) { return until(`"${name}"${role ? ` (${role})` : ''} to appear`, () => this.find(name, role), ms) }
+  gone(name, ms = 10000) { return until(`"${name}" to go`, async () => !(await this.find(name)), ms) }
+  async click(name, role) { const c = await this.see(name, { role }); await this.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
+  async fill(name, text) { await this.click(name, 'textbox'); await this.key('ctrl+a'); await this.type(text) }
+  /// Names of buttons, in the order they are on screen.
+  async buttons() { return (await this.controls()).filter(c => c.role === 'button').map(c => c.name) }
+  async text() { return (await this.controls()).map(c => c.name) }
+  /// The player's position in seconds, from its "Position" control ("1:40").
+  async position() {
+    const c = await this.find('Position'); if (!c) throw Error('no "Position" on screen')
+    return c.value.split(':').reduce((a, x) => a * 60 + +x, 0)
+  }
+  /// The average colour of a box in the middle of the window, away from any controls.
+  async picture() {
+    const f = join(this.dir, 'shot.png'); await this.screenshot(f)
+    const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'crop=iw/8:ih/8,scale=1:1:flags=area,format=rgb24', '-frames:v', '1', '-f', 'rawvideo', '-'])
+    return { r, g, b }
+  }
+}
+
+class Web extends Client {
+  static async open(url, home) {
+    const c = new Web(); c.dir = home
+    const require = createRequire(import.meta.url)
+    const { chromium } = require(process.env.PLAYWRIGHT ?? 'playwright')
+    c.ctx = await chromium.launchPersistentContext(join(home, 'profile'), { channel: process.env.CHROME_CHANNEL ?? 'chrome', headless: true, viewport: SIZE, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
+    c.page = c.ctx.pages()[0] ?? await c.ctx.newPage()
+    c.errors = []; c.page.on('pageerror', e => c.errors.push(e.message))
+    await c.page.goto(`${url}/web/index.html`)
+    return c
+  }
+  async controls() {
+    return this.page.evaluate(() => {
+      const roles = { BUTTON: 'button', INPUT: 'textbox', H1: 'heading', H2: 'heading', IMG: 'img' }, out = []
+      for (const e of document.querySelectorAll('button, input, h1, h2, img, [role]')) {
+        if (e.closest('[aria-hidden="true"], [inert]')) continue
+        const r = e.getBoundingClientRect(), role = e.getAttribute('role') ?? roles[e.tagName]
+        out.push({ role, name: (e.getAttribute('aria-label') ?? e.alt ?? e.textContent ?? '').trim(), value: e.type === 'password' ? '' : e.getAttribute('aria-valuetext') ?? e.value ?? '',
+          secret: e.type === 'password', disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true', focused: document.activeElement === e, x: r.x, y: r.y, w: r.width, h: r.height })
+      }
+      return out
+    })
+  }
+  clickAt(x, y) { return this.page.mouse.click(x, y) }
+  type(text) { return this.page.keyboard.type(text) }
+  key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
+  screenshot(path) { return this.page.screenshot({ path }) }
+  async resize(width, height) { await this.page.setViewportSize({ width, height }); await sleep(500) }
+  async size() { return this.page.viewportSize() }
+  async check() { if (this.errors.length) throw Error(`the page reported: ${this.errors.join('; ')}`) }
+  close() { return this.ctx.close() }
+}
+
+let display = Number(process.env.E2E_DISPLAY ?? 80)
+class Native extends Client {
+  static async open(url, home) {
+    const bin = process.env.BLOODFIN_NATIVE ?? join(root, 'build/bloodfin-native')
+    if (!existsSync(bin)) throw Error(`no native client at ${bin}: build it first, or set BLOODFIN_NATIVE`)
+    const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(home, 'a11y.json'); rmSync(c.tree, { force: true })
+    c.x = spawn('Xvfb', [c.display, '-screen', '0', '1920x1080x24', '-nolisten', 'tcp'], { stdio: 'ignore' })
+    c.env = { ...process.env, DISPLAY: c.display, WAYLAND_DISPLAY: '', HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+    await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000)
+    c.log = ''
+    c.proc = spawn(bin, ['--size', `${SIZE.width}x${SIZE.height}`, '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    for (const p of [c.proc.stdout, c.proc.stderr]) p.on('data', d => { c.log = (c.log + d).slice(-10000) })
+    await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000)
+    c.win = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', `${c.proc.pid}`], { env: c.env }).toString().trim().split('\n').at(-1)
+    c.x11('windowmove', c.win, '0', '0'); c.x11('windowfocus', c.win)
+    // A window has no saved server on its first start, so the tests give it one, as a person would.
+    if (await c.find('Server', 'textbox')) await c.fill('Server', url)
+    return c
+  }
+  x11(...args) { execFileSync('xdotool', args.map(String), { env: this.env, stdio: 'ignore' }) }
+  async controls() { return existsSync(this.tree) ? JSON.parse(readFileSync(this.tree, 'utf8')) : [] }
+  async clickAt(x, y) { this.x11('mousemove', Math.round(x), Math.round(y)); this.x11('click', 1) }
+  async type(text) { this.x11('type', '--delay', '15', text) }
+  async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', escape: 'Escape', enter: 'Return', tab: 'Tab' }[k] ?? k) }
+  async screenshot(path) { const { width, height } = await this.size(); execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`, '-i', `${this.display}.0+0,0`, '-frames:v', '1', path], { env: this.env }) }
+  async resize(width, height) { this.x11('windowsize', '--sync', this.win, width, height); await sleep(500) }
+  async size() {
+    const g = Object.fromEntries(execFileSync('xdotool', ['getwindowgeometry', '--shell', this.win], { env: this.env }).toString().trim().split('\n').map(l => l.split('=')))
+    return { width: +g.WIDTH, height: +g.HEIGHT }
+  }
+  async check() { if (this.proc.exitCode !== null || this.proc.signalCode) throw Error(`the client closed (${this.proc.exitCode ?? this.proc.signalCode}):\n${this.log}`) }
+  async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.x.kill() }
+}
+
+/// A person at a computer: their saved settings live as long as this does, across restarts.
+export class Person {
+  constructor(url) { this.url = url; this.home = mkdtempSync(join(tmpdir(), `${CLIENT}-`)) }
+  async open() { this.app = await (CLIENT === 'web' ? Web : Native).open(this.url, this.home); return this.app }
+  async reopen() { await this.app.close(); return this.open() }
+  async leave() { await this.app?.close().catch(() => {}); rmSync(this.home, { recursive: true, force: true }) }
+}
