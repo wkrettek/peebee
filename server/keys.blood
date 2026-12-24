@@ -5,6 +5,9 @@ namespace peebee.keys
 /// An index bigger than this belongs to no film.
 priv const INDEX_MAX: u64 = 134217728
 
+/// No film has more keyframes than this.
+priv const KEYS_MAX: u64 = 1000000
+
 /// When each keyframe of the first video track is shown, in microseconds of the file's own clock and
 /// in order. Nothing for other kinds of file, or for one without an index.
 pub fn read(path: str) -> Vec<i64> needs { std.sys.Fs } {
@@ -149,7 +152,8 @@ priv fn track(trak: [u8], mdia: [u8], film_clock: u64) -> Vec<i64> fails { Broke
                 if ticks >= 0 { out.push(ticks * 1000000 / clock.to_i64() + pause) }
             }
             next += 1
-            if out.len() > 1000000 { fail Broken {} }
+            // Counts those that are left out too, or a file could keep us here for hours.
+            if next > KEYS_MAX { fail Broken {} }
         }
         sample += count
         time = sane(time + count.to_i64() * each)?
@@ -314,6 +318,13 @@ test "keyframes of an MP4, with pictures out of order and an edit list" {
     // 0.5 s of pause, then 0 s, 2.4 s + 0.08 s and 4 s + 1.6 s + 0.08 s.
     assert movie(moov)? == [500000, 2980000, 6180000]
     assert (try movie(moov.view_of()[0..60])).is_err()
+}
+
+test "a file that claims billions of pictures is refused" {
+    // Each of them comes before the film begins, so none would be kept.
+    let mdia = boxed("mdia", [boxed("mdhd", [words([0, 0, 0, 12800, 0])]), boxed("minf", [boxed("stbl", [boxed("stts", [words([0, 1, 0xffff_ffff, 0])])])])])
+    let trak = boxed("trak", [boxed("edts", [boxed("elst", [words([0, 1, 1000, 1024, 0x10000])])]), mdia.clone()])
+    assert (try track(trak.view_of()[8..], mdia.view_of()[8..], 1000)).is_err()
 }
 
 test "numbers in Matroska" {
