@@ -123,7 +123,7 @@ priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, session: str, me: peebe
     let query = "PlaySessionId=$safe&VideoStreamIndex=${r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${r.audio ?? -1}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}&ApiKey=${me.token.hex()}"
     peebee.media.Plan {
         key: st.secret.id("Stream", "${me.id.hex()} ${i.id.hex()} ${i.modified} $query"), user: me.id, session: session.clone()
-        path: i.path.clone(), ticks: i.media.ticks, recipe: r.clone(), query
+        path: i.path.clone(), ticks: i.media.ticks, recipe: r, query
     }
 }
 
