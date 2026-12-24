@@ -41,11 +41,24 @@ pub struct Host {
 }
 
 @derive(Eq, Show)
-pub enum Screen { SignIn, Home, Library { id: str, name: str } }
+pub enum Screen {
+    SignIn, Home
+    Library { id: str, name: str }
+    /// The page of a film, a show or an episode.
+    Page { id: str }
+}
 
 /// What an answer is for.
-@derive(Copy, Eq)
-enum Want { SignIn, Views, Library, Ignored }
+@derive(Eq)
+enum Want {
+    SignIn, Views, Ignored
+    /// A list of items, kept on the shelf `key`.
+    Shelf { key: str }
+    /// What was found for `term`.
+    Found { term: str }
+    /// A change to an item, which is on the screen already.
+    Mark { id: str, what: Flag, to: bool }
+}
 struct Waiting { id: u64, want: Want, ask: Do }
 
 @derive(Eq, Show)
@@ -60,6 +73,15 @@ pub enum Msg {
     Retry
     Open(u64)
     Back
+    Search(ui.FieldChange)
+    /// Empties the search box.
+    StopSearching
+    /// Opens the page of an item.
+    Show(str)
+    /// Turns a flag of an item over.
+    Flip { id: str, what: Flag }
+    /// Plays an item from this many ticks on.
+    Play { id: str, from: i64 }
 }
 
 pub struct App {
@@ -75,6 +97,13 @@ pub struct App {
     failed: Option<Waiting> = .None
     pub me: Saved = Saved { server: "", token: "", user: "", name: "" }
     pub views: Vec<View> = []
+    pub search: ui.TextField = ui.TextField {}
+    /// What the results on the shelf `found` are for.
+    pub found_for: str = ""
+    pub shelves: Vec<Shelf> = []
+    changes: Vec<Change> = []
+    /// The lines of a library that are drawn: see [[App.follow]].
+    from: u64 = 0, upto: u64 = 8
     waiting: Vec<Waiting> = []
     last_id: u64 = 0
     todo: Vec<Do> = []
@@ -114,7 +143,7 @@ pub fn tidy_server(typed: str) -> str {
     if s.is_empty() || s.starts_with("http://") || s.starts_with("https://") { s } else { "http://$s" }
 }
 
-fn App.ask(mut a: App, want: Want, method: str, path: str, body: str) {
+fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     a.last_id += 1
     let h = a.host
     let token = if a.me.token.is_empty() { "" } else { ", Token=\"${a.me.token}\"" }
@@ -126,13 +155,17 @@ fn App.ask(mut a: App, want: Want, method: str, path: str, body: str) {
 
 fn App.go_home(mut a: App) {
     a.screens = [.Home]
-    a.ask(.Views, "GET", "/UserViews?userId=${a.me.user}", "")
+    a.enter()
 }
 
 fn App.leave(mut a: App, note: str) {
     a.me.token = ""
     a.me.user = ""
     a.views = []
+    a.shelves = []
+    a.changes = []
+    a.search.set("")
+    a.found_for = ""
     a.waiting = []
     a.failed = .None
     a.pass.set("")
@@ -166,6 +199,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let at = a.waiting.find_index({ w => w.id == id }) ?? return
     let w = a.waiting.remove(at) ?? return
     if w.want is .Ignored { return }
+    if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed = .Some(w)
@@ -205,7 +239,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                     if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
             }
-            .Library | .Ignored => {}
+            .Shelf { key } => a.stock(key, items_in(v), id)
+            .Found { term } => a.found(term, items_in(v), id)
+            .Mark { id: item, what, to: _ } => a.marked(item, what, v)
+            .Ignored => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -238,17 +275,25 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
-                a.note = ""
-                a.screens.push(.Library { id: v.id.clone(), name: v.name.clone() })
-                a.ask(.Library, "GET", "/Items?userId=${a.me.user}&parentId=${v.id}&sortBy=SortName", "")
+                a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
         .Back => {
             if a.screens.len() > 1 {
                 a.note = ""
                 let _ = try a.screens.pop()
+                // What was watched or marked since may have changed what belongs here.
+                a.enter()
             }
         }
+        .Search(c) => {
+            let _ = a.search.apply_change(c)
+            a.look()
+        }
+        .StopSearching => a.search.set("")
+        .Show(id) => a.go(.Page { id })
+        .Flip { id, what } => a.flip(id, what)
+        .Play { id: _, from: _ } => a.note = "Playing isn't ready yet"
     }
     move cmds
 }
