@@ -107,7 +107,10 @@ priv fn run(o: Options) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.
             ended
         }
         // Something may have finished after the last request.
-        std.sync.Shared.with_mutex(state) { mut st => st.settle() }
+        std.sync.Shared.with_mutex(state) { mut st =>
+            st.settle()
+            st.save_positions()
+        }
         if served is .Some(e) { fail e }
     }
 }

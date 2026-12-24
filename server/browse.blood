@@ -8,17 +8,18 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<http.Outcome> fails { pe
         "GET items/*" => {
             let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
             let j = peebee.J.new()
-            write(mut j, i, st)
+            write(mut j, i, a.user()?.id, st)
             .Some(j.reply())
         }
         _ => .None
     }
 }
 
-priv fn write(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
+/// One item, with what `user` has done with it.
+pub fn write(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State) {
     let series = if i.series is .Some(id) { st.item(id) } else { Option<view peebee.Item>.None }
     let season = if i.season is .Some(id) { st.item(id) } else { Option<view peebee.Item>.None }
-    peebee.dto.item(mut j, i, series, season, st.server)
+    peebee.dto.item(mut j, i, series, season, st.server) { mut j => peebee.watch.write(mut j, i, user, st) }
 }
 
 priv fn views(st: peebee.State) -> http.Outcome {
@@ -44,6 +45,8 @@ priv fn list(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.Ref
     let parent = a.q_id("parentId")?
     let kinds = (a.q("includeItemTypes") ?? "").split(",")
     kinds.retain { k => !k.is_empty() }
+    let user = a.user()?.id
+    let wanted = peebee.watch.Wanted.of(a)
     let backwards = a.q_is("sortOrder", "Descending")
     let start = (std.num.max(a.q_int("startIndex")? ?? 0, 0)).to_u64()
     let limit = (std.num.max(a.q_int("limit")? ?? std.i64.MAX, 0)).to_u64()
@@ -63,7 +66,8 @@ priv fn list(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.Ref
         }
         // Without a parent, only a deep list has anything in it: the libraries themselves aren't items.
         if parent is .None && !deep { continue }
-        if total >= start && total - start < limit { write(mut j, i, st) }
+        if !wanted.has(i, user, st) { continue }
+        if total >= start && total - start < limit { write(mut j, i, user, st) }
         total += 1
     }
     j.close("]")

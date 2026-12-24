@@ -72,8 +72,8 @@ pub fn view(mut j: peebee.J, l: peebee.Library, server: peebee.Id, children: i64
     j.close("}")
 }
 
-/// `series` and `season` are the ones an episode or a season belongs to.
-pub fn item(mut j: peebee.J, i: peebee.Item, series: Option<view peebee.Item>, season: Option<view peebee.Item>, server: peebee.Id) {
+/// `series` and `season` are the ones an episode or a season belongs to. `more` adds fields of its own.
+pub fn item(mut j: peebee.J, i: peebee.Item, series: Option<view peebee.Item>, season: Option<view peebee.Item>, server: peebee.Id, more: (mut peebee.J) -> ()) {
     let plays = i.kind.plays()
     j.open("{")
     j.s("Name", i.name)
@@ -100,6 +100,7 @@ pub fn item(mut j: peebee.J, i: peebee.Item, series: Option<view peebee.Item>, s
         j.s("Container", i.media.container)
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
     }
+    more(mut j)
     j.raw("ImageTags", "{}")
     j.raw("ImageBlurHashes", "{}")
     j.lists(["BackdropImageTags"])
