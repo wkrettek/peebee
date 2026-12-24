@@ -1,0 +1,75 @@
+namespace peebee
+
+/// Writes JSON straight into the answer. Jellyfin's objects are mostly fixed values that no struct needs.
+pub struct J { priv out: std.bytes.Bytes = std.bytes.Bytes.new(), priv comma: bool = false }
+
+priv fn J.sep(mut j: J) {
+    if j.comma { j.out.push_byte(',') }
+    j.comma = false
+}
+pub fn J.open(mut j: J, bracket: str) {
+    j.sep()
+    j.out.push_str(bracket)
+}
+pub fn J.close(mut j: J, bracket: str) {
+    j.out.push_str(bracket)
+    j.comma = true
+}
+pub fn J.key(mut j: J, name: str) {
+    j.sep()
+    j.out.push_byte('"')
+    j.out.push_str(name)
+    j.out.push_str("\":")
+}
+/// A value that is JSON already.
+pub fn J.raw(mut j: J, name: str, json: str) {
+    j.key(name)
+    j.out.push_str(json)
+    j.comma = true
+}
+/// A text value on its own, as in a list.
+pub fn J.text(mut j: J, text: str) {
+    j.sep()
+    std.json.push_str(mut j.out, text)
+    j.comma = true
+}
+pub fn J.s(mut j: J, name: str, text: str) {
+    j.key(name)
+    j.text(text)
+}
+pub fn J.id(mut j: J, name: str, id: Id) { j.s(name, id.hex()) }
+pub fn J.n(mut j: J, name: str, n: i64) {
+    j.key(name)
+    j.out.push_i64(n)
+    j.comma = true
+}
+/// Leaves the field out when there is no value.
+pub fn J.n_opt(mut j: J, name: str, n: Option<i64>) { if n is .Some(x) { j.n(name, x) } }
+pub fn J.b(mut j: J, name: str, on: bool) { j.raw(name, if on { "true" } else { "false" }) }
+/// The same answer for each of `names`.
+pub fn J.all(mut j: J, names: [str], on: bool) { for name in names { j.b(name, on) } }
+/// Empty lists, one per name: apps reject an object when a list they expect is missing.
+pub fn J.lists(mut j: J, names: [str]) { for name in names { j.raw(name, "[]") } }
+
+pub fn J.new() -> J { J {} }
+
+/// The finished JSON, as an answer.
+pub fn J.reply(move j: J) -> http.Outcome {
+    .Reply(http.Response.bytes(200, j.out.into_vec()).with_content_type("application/json; charset=utf-8"))
+}
+
+test "objects, lists and text" {
+    let j = J {}
+    j.open("{")
+    j.s("a", "x\"y\n")
+    j.lists(["b", "c"])
+    j.key("d")
+    j.open("[")
+    j.text("1")
+    j.text("2")
+    j.close("]")
+    j.n("e", -3)
+    j.b("f", true)
+    j.close("}")
+    assert j.out.to_str()? == r#"{"a":"x\"y\n","b":[],"c":[],"d":["1","2"],"e":-3,"f":true}"#
+}

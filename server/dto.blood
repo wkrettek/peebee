@@ -1,0 +1,107 @@
+/// The JSON that apps expect for each kind of thing.
+namespace peebee.dto
+
+pub fn user(mut j: peebee.J, u: peebee.User, server: peebee.Id) {
+    j.open("{")
+    j.s("Name", u.name)
+    j.id("ServerId", server)
+    j.id("Id", u.id)
+    j.all(["HasPassword", "HasConfiguredPassword"], true)
+    j.all(["HasConfiguredEasyPassword", "EnableAutoLogin"], false)
+    j.key("Configuration")
+    j.open("{")
+    j.s("SubtitleLanguagePreference", "")
+    j.s("SubtitleMode", "Default")
+    j.all(["PlayDefaultAudioTrack", "HidePlayedInLatest", "RememberAudioSelections", "RememberSubtitleSelections", "EnableNextEpisodeAutoPlay"], true)
+    j.all(["DisplayMissingEpisodes", "DisplayCollectionsView", "EnableLocalPassword"], false)
+    j.lists(["GroupedFolders", "OrderedViews", "LatestItemsExcludes", "MyMediaExcludes"])
+    j.close("}")
+    j.key("Policy")
+    j.open("{")
+    j.b("IsAdministrator", u.admin)
+    j.all(["EnableUserPreferenceAccess", "EnableRemoteAccess", "EnableMediaPlayback", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableContentDownloading", "EnableAllDevices", "EnableAllChannels", "EnableAllFolders"], true)
+    j.all(["IsHidden", "IsDisabled", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
+    j.lists(["BlockedTags", "AllowedTags", "AccessSchedules", "BlockUnratedItems", "EnableContentDeletionFromFolders", "EnabledDevices", "EnabledChannels", "EnabledFolders", "BlockedMediaFolders", "BlockedChannels"])
+    j.n("InvalidLoginAttemptCount", 0)
+    j.n("LoginAttemptsBeforeLockout", -1)
+    j.n("MaxActiveSessions", 0)
+    j.n("RemoteClientBitrateLimit", 0)
+    j.s("AuthenticationProviderId", "Peebee")
+    j.s("PasswordResetProviderId", "Peebee")
+    j.s("SyncPlayAccess", "None")
+    j.close("}")
+    j.close("}")
+}
+
+/// `id` names the device's session, and `now` is when it was last heard from.
+pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session, server: peebee.Id, now: str) {
+    j.open("{")
+    j.id("Id", id)
+    j.id("ServerId", server)
+    j.id("UserId", u.id)
+    j.s("UserName", u.name)
+    j.s("Client", s.client)
+    j.s("ApplicationVersion", s.version)
+    j.s("DeviceId", s.device_id)
+    j.s("DeviceName", s.device)
+    j.s("LastActivityDate", now)
+    j.s("LastPlaybackCheckIn", "0001-01-01T00:00:00.0000000Z")
+    j.b("IsActive", true)
+    j.all(["SupportsMediaControl", "SupportsRemoteControl", "HasCustomDeviceName"], false)
+    j.raw("PlayState", r#"{"CanSeek":false,"IsPaused":false,"IsMuted":false,"RepeatMode":"RepeatNone","PlaybackOrder":"Default"}"#)
+    j.raw("Capabilities", r#"{"PlayableMediaTypes":[],"SupportedCommands":[],"SupportsMediaControl":false,"SupportsPersistentIdentifier":true}"#)
+    j.lists(["AdditionalUsers", "PlayableMediaTypes", "NowPlayingQueue", "SupportedCommands"])
+    j.close("}")
+}
+
+/// A library, as an entry on the home screen. `children` counts its films or shows.
+pub fn view(mut j: peebee.J, l: peebee.Library, server: peebee.Id, children: i64) {
+    j.open("{")
+    j.s("Name", l.name)
+    j.id("ServerId", server)
+    j.id("Id", l.id)
+    j.s("Type", "CollectionFolder")
+    j.s("CollectionType", l.kind)
+    j.b("IsFolder", true)
+    j.s("MediaType", "Unknown")
+    j.s("LocationType", "FileSystem")
+    j.n("ChildCount", children)
+    j.raw("ImageTags", "{}")
+    j.raw("ImageBlurHashes", "{}")
+    j.lists(["BackdropImageTags"])
+    j.close("}")
+}
+
+/// `series` and `season` are the ones an episode or a season belongs to.
+pub fn item(mut j: peebee.J, i: peebee.Item, series: Option<view peebee.Item>, season: Option<view peebee.Item>, server: peebee.Id) {
+    let plays = i.kind.plays()
+    j.open("{")
+    j.s("Name", i.name)
+    j.id("ServerId", server)
+    j.id("Id", i.id)
+    j.id("ParentId", i.parent)
+    j.s("Type", i.kind.name())
+    j.b("IsFolder", !plays)
+    j.s("MediaType", if plays { "Video" } else { "Unknown" })
+    j.s("LocationType", "FileSystem")
+    j.n_opt("ProductionYear", i.year)
+    j.n_opt("IndexNumber", i.number)
+    j.n_opt("ParentIndexNumber", i.season_number)
+    if series is .Some(s) {
+        j.id("SeriesId", s.id)
+        j.s("SeriesName", s.name)
+    }
+    if season is .Some(s) {
+        j.id("SeasonId", s.id)
+        j.s("SeasonName", s.name)
+    }
+    if plays {
+        j.s("VideoType", "VideoFile")
+        j.s("Container", i.media.container)
+        if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
+    }
+    j.raw("ImageTags", "{}")
+    j.raw("ImageBlurHashes", "{}")
+    j.lists(["BackdropImageTags"])
+    j.close("}")
+}

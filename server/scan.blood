@@ -1,0 +1,198 @@
+/// Libraries, and finding the files in them.
+namespace peebee.scan
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<http.Outcome>
+    needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error }
+{
+    match a.route {
+        "GET library/virtualfolders" => {
+            let _ = a.admin()?
+            .Some(folders(st))
+        }
+        "POST library/virtualfolders" => {
+            let _ = a.admin()?
+            .Some(add_library(a, req, mut st)?)
+        }
+        "POST library/refresh" => {
+            let _ = a.admin()?
+            st.scan_wanted = true
+            .Some(peebee.status(204))
+        }
+        _ => .None
+    }
+}
+
+priv fn folders(st: peebee.State) -> http.Outcome {
+    let j = peebee.J.new()
+    j.open("[")
+    for l in st.libraries {
+        j.open("{")
+        j.s("Name", l.name)
+        j.key("Locations")
+        j.open("[")
+        for f in l.folders { j.text(f) }
+        j.close("]")
+        j.s("CollectionType", l.kind)
+        j.id("ItemId", l.id)
+        j.key("LibraryOptions")
+        j.open("{")
+        j.b("Enabled", true)
+        j.key("PathInfos")
+        j.open("[")
+        for f in l.folders {
+            j.open("{")
+            j.s("Path", f)
+            j.close("}")
+        }
+        j.close("]")
+        j.lists(["TypeOptions"])
+        j.close("}")
+        j.s("RefreshStatus", if st.scanning { "Active" } else { "Idle" })
+        j.close("}")
+    }
+    j.close("]")
+    j.reply()
+}
+
+/// The folders come from `paths` in the address, from the body, or from both.
+priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> http.Outcome needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
+    let name = (a.q("name") ?? "").trim()
+    let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
+    if name.is_empty() || (kind != "movies" && kind != "tvshows") { fail peebee.Refuse { status: 400 } }
+    if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
+    let folders: Vec<str> = []
+    for (k, v) in a.query { if k.eq_ignore_ascii_case("paths") { folders.push(v.clone()) } }
+    if req.body_bytes().len() > 0 {
+        let body = peebee.body_of(req)?
+        if body.get_view("LibraryOptions") is .Some(o) && o.get_view("PathInfos") is .Some(list) {
+            for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } }
+        }
+    }
+    for f in folders { if !(kind_of(f) is .Dir) { fail peebee.Refuse { status: 400 } } }
+    st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders })?
+    if a.q_is("refreshLibrary", "true") { st.scan_wanted = true }
+    peebee.status(204)
+}
+
+/// What `path` is, once links are followed.
+priv fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind } catch { std.sys.IoError { .. } => .Other }
+}
+
+/// What a scan needs to know, copied so that it can run while requests are answered.
+struct Job {
+    secret: peebee.Secret
+    libraries: Vec<peebee.Library>
+    /// The size and time of each file when its header was last read.
+    known: Map<str, (i64, i64)>
+}
+
+/// Scans whenever `bell` rings, until it is closed.
+pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, server: http.ServerHandle) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    while (try bell.recv()).is_ok() {
+        let job = std.sync.Shared.with_mutex(state) { mut st => begin(mut st) }
+        let ids: Vec<peebee.Id> = []
+        for l in job.libraries { ids.push(l.id) }
+        let found = walk(job, bell)
+        // The server is stopping, so what was found is not the whole of it.
+        if bell.is_closed() { return }
+        std.sync.Shared.with_mutex(state) { mut st =>
+            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut found) })
+            st.scanning = false
+        }
+        server.wake()
+    }
+}
+
+priv fn begin(mut st: peebee.State) -> Job {
+    st.scanning = true
+    let known: Map<str, (i64, i64)> = Map.new()
+    // A file that couldn't be read is tried again.
+    for i in st.items { if i.media.ticks > 0 { known.insert(i.path.clone(), (i.size, i.modified)) } }
+    Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known }
+}
+
+priv fn walk(job: Job, bell: std.sync.Channel<()>) -> Vec<peebee.Found> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let out: Vec<peebee.Found> = []
+    for l in job.libraries {
+        for root in l.folders {
+            for e in listing(root) {
+                if bell.is_closed() { return out }
+                if l.kind == "tvshows" { show(l.id, root, e, job, bell, mut out) } else { film(l.id, root, e, job, bell, mut out) }
+            }
+        }
+    }
+    out
+}
+
+/// What a folder holds in name order, without hidden files. An unreadable folder counts as empty.
+priv fn listing(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    all.retain { e => !e.name.starts_with(".") }
+    for e in mut all { if e.kind is .Symlink { e.kind = kind_of(std.path.join(dir, e.name)) } }
+    all
+}
+
+priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) }
+
+/// Adds a file with what its header says, which is only read if the file has changed.
+priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: Vec<peebee.Found>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { .. } => return }
+    i.size = st.len.to_i64()
+    i.modified = st.modified.ns
+    let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified
+    if !same { i.media = peebee.probe.read(i.path, bell) ?? peebee.Media {} }
+    out.push(peebee.Found { item: move i, same })
+}
+
+/// A film is a folder with a video in it, or a video on its own.
+priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Vec<peebee.Found>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let path = std.path.join(root, e.name)
+    let name = e.name.clone()
+    if e.kind is .Dir {
+        let inside = listing(path)
+        let .Some(at) = inside.find_index({ f => is_film(f) }) else { return }
+        path = std.path.join(path, inside[at].name)
+    } else if is_film(e) {
+        name = peebee.names.split_ext(e.name).0
+    } else {
+        return
+    }
+    add(peebee.Item { id: job.secret.id("Movie", path), kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), year: peebee.names.split_year(name).1, name, path }, job, bell, mut out)
+}
+
+/// A show is a folder of season folders, or of episodes, or of both.
+priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Vec<peebee.Found>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if !(e.kind is .Dir) { return }
+    let at = std.path.join(root, e.name)
+    let (name, year) = peebee.names.split_year(e.name)
+    let series = job.secret.id("Series", at)
+    let seasons: Vec<i64> = []
+    for part in listing(at) {
+        let files: Vec<std.sys.DirEntry> = [part.clone()]
+        let dir = at.clone()
+        let folder: Option<i64> = .None
+        if part.kind is .Dir {
+            folder = peebee.names.season_number(part.name)
+            if folder is .None { continue }
+            dir = std.path.join(at, part.name)
+            files = listing(dir)
+        }
+        for f in files {
+            if !is_film(f) { continue }
+            let stem = peebee.names.split_ext(f.name).0
+            let .Some((in_name, number)) = peebee.names.episode_numbers(stem) else { continue }
+            let n = folder ?? in_name
+            let season = job.secret.id("Season", "$at#$n")
+            if !seasons.contains(n) { seasons.push(n) }
+            let path = std.path.join(dir, f.name)
+            add(peebee.Item { id: job.secret.id("Episode", path), kind: .Episode, library, parent: season, sort: peebee.names.sort_name(stem), name: stem, number: .Some(number), season_number: .Some(n), series: .Some(series), season: .Some(season), path }, job, bell, mut out)
+        }
+    }
+    if seasons.is_empty() { return }
+    out.push(peebee.Found { item: peebee.Item { id: series, kind: .Series, library, parent: library, sort: peebee.names.sort_name(name), name, year, path: at.clone() } })
+    for n in seasons {
+        let title = if n == 0 { "Specials" } else { "Season $n" }
+        out.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: peebee.names.sort_name(title), name: title, number: .Some(n), series: .Some(series), path: at.clone() } })
+    }
+}

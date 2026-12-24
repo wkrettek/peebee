@@ -1,0 +1,374 @@
+/// The library, users and sign-ins. Every answer comes from memory, and SQLite records each change.
+///
+/// Only the thread that serves requests may write here, because it owns the database. Other threads
+/// leave what they made in `State.late` and wake the server, which saves it through [[State.settle]].
+namespace peebee
+
+priv const SCHEMA: str = """
+CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS items(
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
+  year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
+  path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL);
+"""
+
+/// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
+@derive(Copy, Eq, Hash, Show)
+pub struct Id { priv hi: u64, priv lo: u64 }
+
+/// Reads an ID with or without dashes, in any case.
+pub fn Id.parse(text: str) -> Option<Id> {
+    let hi: u64 = 0
+    let lo: u64 = 0
+    let digits: u64 = 0
+    let bytes: [u8] = text
+    for b in bytes {
+        if b == '-' { continue }
+        let n = std.enc.hex_nibble(b)?
+        if digits == 32 { return .None }
+        hi = (hi << 4) | (lo >> 60)
+        lo = (lo << 4) | n.to_u64()
+        digits += 1
+    }
+    if digits == 32 { .Some(Id { hi, lo }) } else { .None }
+}
+
+pub fn Id.hex(id: Id) -> str {
+    let out = std.bytes.Bytes.with_capacity(32)
+    out.push_u64_be(id.hi)
+    out.push_u64_be(id.lo)
+    std.enc.hex_str(out)
+}
+
+priv fn Id.of_bytes(b: [u8]) -> Id {
+    let hi: u64 = 0
+    let lo: u64 = 0
+    for i in 0..8 {
+        hi = (hi << 8) | b[i].to_u64()
+        lo = (lo << 8) | b[i + 8].to_u64()
+    }
+    Id { hi, lo }
+}
+
+pub fn Id.random() -> Id needs { std.sys.Random } fails { std.os.Errno } { Id.of_bytes(std.sys.Random.bytes(16)?) }
+
+/// What this server's IDs are made with. Posters need no sign-in, so an ID that could be worked out from
+/// a file's path would tell a stranger which films are here. Never send it, log it or show it.
+pub struct Secret { priv key: Vec<u8> }
+
+/// The same `kind` and `text` always give the same ID here, so links survive a rescan, and never on another server.
+pub fn Secret.id(s: Secret, kind: str, text: str) -> Id { Id.of_bytes(std.crypto.hmac_sha256(s.key, "$kind:$text")) }
+
+pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool }
+
+/// One device, signed in.
+pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
+
+/// `kind` is `movies` or `tvshows`.
+pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str> }
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Movie, Series, Season, Episode }
+
+/// The name Jellyfin's API gives a kind.
+pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode" } }
+priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, _ => .Episode } }
+/// Whether the item is a file to play, and not a folder of others.
+pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode }
+
+/// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
+@derive(std.Json, Eq)
+pub struct Track {
+    pub index: i64, pub kind: str, pub codec: str
+    pub lang: str = "", pub title: str = "", pub profile: str = "", pub pixels: str = ""
+    pub width: i64 = 0, pub height: i64 = 0, pub fps: f64 = 0.0, pub level: i64 = 0, pub bits: i64 = 0
+    pub channels: i64 = 0, pub rate: i64 = 0, pub bitrate: i64 = 0, pub default: bool = false, pub forced: bool = false
+}
+
+/// What a file's header says. `ticks` is the running time in tenths of a microsecond, or 0 if the file can't be read.
+@derive(Eq)
+pub struct Media { pub ticks: i64 = 0, pub container: str = "", pub bitrate: i64 = 0, pub tracks: Vec<Track> = [] }
+
+/// A film, show, season or episode. `number` is a season's or an episode's own number.
+@derive(Eq)
+pub struct Item {
+    pub id: Id, pub kind: Kind, pub library: Id, pub parent: Id, pub name: str
+    /// What the name sorts by, from `names.sort_name`.
+    pub sort: str
+    pub year: Option<i64> = .None, pub number: Option<i64> = .None, pub season_number: Option<i64> = .None
+    pub series: Option<Id> = .None, pub season: Option<Id> = .None
+    pub path: str, pub size: i64 = 0, pub modified: i64 = 0, pub added: i64 = 0
+    pub media: Media = Media {}
+}
+
+/// Something a scan found. `same` means the file is as it was, so its header wasn't read again.
+pub struct Found { pub item: Item, pub same: bool = false }
+
+/// What another thread made, for the serving thread to save.
+pub enum Late {
+    SignedIn(Session)
+    FirstUser(User)
+    Scanned { libraries: Vec<Id>, found: Vec<Found> }
+}
+
+pub struct State {
+    /// This server's own ID, which anyone may ask for.
+    pub server: Id
+    pub secret: Secret
+    /// Whether setup is finished.
+    pub ready: bool = false
+    pub users: Vec<User> = [], pub libraries: Vec<Library> = []
+    pub sessions: Map<Id, Session> = Map.new()
+    /// Every item, always in name order, so a list by name needs no sorting.
+    pub items: Vec<Item> = []
+    priv places: Map<Id, u64> = Map.new()
+    pub late: Vec<Late> = []
+    /// Set to ask for a scan. The scanner clears it when it starts.
+    pub scan_wanted: bool = false, pub scanning: bool = false
+}
+
+@derive(sql.Row)
+priv struct UserRow { id: str, name: str, hash: str, admin: i64 }
+@derive(sql.Row)
+priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str }
+@derive(sql.Row)
+priv struct LibraryRow { id: str, name: str, kind: str, folders: str }
+@derive(sql.Row)
+priv struct ItemRow {
+    id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str
+}
+
+/// An ID we wrote ourselves.
+priv fn stored(text: str) -> Id fails { sql.Error } { Id.parse(text) ?? fail sql.Error.Decode }
+priv fn stored_opt(text: Option<str>) -> Option<Id> { if text is .Some(t) { Id.parse(t) } else { .None } }
+priv fn hex_opt(id: Option<Id>) -> Option<str> { if id is .Some(i) { .Some(i.hex()) } else { .None } }
+
+/// Opens what the last run left, or starts afresh.
+pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.exec_script(SCHEMA)?
+    let server = stored(made_once("server", 16)?)?
+    let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
+    let st = State { server, secret }
+    st.ready = sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .Some(_)
+    for r in move sql"SELECT id, name, hash, admin FROM users".query_as<UserRow>()? {
+        st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0 })
+    }
+    for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
+        let token = stored(r.token)?
+        st.sessions.insert(token, Session { token, user: stored(r.user)?, device_id: r.device_id, device: r.device, client: r.client, version: r.version })
+    }
+    for r in move sql"SELECT id, name, kind, folders FROM libraries ORDER BY name".query_as<LibraryRow>()? {
+        st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind })
+    }
+    for r in move sql"SELECT id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks FROM items".query_as<ItemRow>()? {
+        st.items.push(Item {
+            id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
+            year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
+            size: r.size, modified: r.modified, added: r.added
+            media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
+            name: r.name, sort: r.sort, path: r.path
+        })
+    }
+    st.arrange()
+    st
+}
+
+/// The setting `name`: `size` random bytes in hex, made the first time the server starts and kept from then on.
+priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    if sql"SELECT value FROM settings WHERE name = $name".scalar_opt<str>()? is .Some(v) { return v }
+    let fresh = std.enc.hex_str(std.sys.Random.bytes(size)?)
+    let _ = sql"INSERT INTO settings(name, value) VALUES($name, $fresh)".exec()?
+    fresh
+}
+
+/// Puts the items back in name order after a change.
+priv fn State.arrange(mut st: State) {
+    st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
+    st.places = Map.new()
+    for i in 0..st.items.len() { st.places.insert(st.items[i].id, i) }
+}
+
+pub fn State.item(st: State, id: Id) -> Option<view Item> from { st } {
+    let .Some(i) = st.places.get_view(id) else { return .None }
+    st.items.get_view(i)
+}
+
+pub fn State.user(st: State, id: Id) -> Option<view User> from { st } {
+    for i in 0..st.users.len() { if st.users[i].id == id { return st.users.get_view(i) } }
+    .None
+}
+
+/// Finds a user by name, in any case.
+pub fn State.user_named(st: State, name: str) -> Option<view User> from { st } {
+    let low = std.text.lower(name)
+    for i in 0..st.users.len() { if std.text.lower(st.users[i].name) == low { return st.users.get_view(i) } }
+    .None
+}
+
+/// Saves what other threads have finished. Runs before each request, so a change that was announced
+/// is never overtaken by one that came after it.
+///
+/// A failure is reported here, because the request that happens to come next has nothing to do with it.
+pub fn State.settle(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    if st.late.is_empty() { return }
+    for l in move std.mem.take(mut st.late) { st.save_late(move l) catch { e => std.sys.Stdio.eprintln("peebee: could not save: $e") } }
+}
+
+priv fn State.save_late(mut st: State, move l: Late) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    match move l {
+        .SignedIn(s) => save_session(s)?
+        .FirstUser(u) => {
+            sql.tx_write { mut tx =>
+                let _ = tx.exec(sql"DELETE FROM users")?
+                let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, 1)")?
+            }?
+        }
+        .Scanned { libraries, found } => st.save_scan(libraries, move found)?
+    }
+}
+
+priv fn save_session(s: Session) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${s.user.hex()} AND device_id = ${s.device_id}")?
+        let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version})")?
+    }?
+}
+
+/// Signs a device in, and ends the same user's older sign-in on it. Safe to call from any thread.
+pub fn State.sign_in(mut st: State, move s: Session) {
+    st.sessions.retain { _, old => old.user != s.user || old.device_id != s.device_id }
+    st.sessions.insert(s.token, s.clone())
+    st.late.push(.SignedIn(move s))
+}
+
+/// Names the first user, or renames them while setup is open. Safe to call from any thread.
+pub fn State.name_first_user(mut st: State, move u: User) {
+    st.users = [u.clone()]
+    st.late.push(.FirstUser(move u))
+}
+
+pub fn State.sign_out(mut st: State, token: Id) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM sessions WHERE token = ${token.hex()}".exec()?
+    let _ = st.sessions.remove(token)
+}
+
+pub fn State.finish_setup(mut st: State) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO settings(name, value) VALUES('ready', '1')".exec()?
+    st.ready = true
+}
+
+pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO libraries(id, name, kind, folders) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)})".exec()?
+    st.libraries.push(move l)
+    st.libraries.sort_by { a, b => a.name.cmp(b.name) }
+}
+
+/// Makes `libraries` hold exactly what was found, writing only the items that changed.
+priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    // A library may have been removed while it was being scanned.
+    found.retain { f => st.libraries.any({ l => l.id == f.item.library }) }
+    let now = std.sys.Clock.wall().ns
+    let kept: Set<Id> = Set.new()
+    let changed: Vec<Item> = []
+    for f in move found {
+        let Found { item, same } = move f
+        // A folder linked into a library twice is still one item.
+        if !kept.insert(item.id) { continue }
+        item.added = now
+        if st.item(item.id) is .Some(old) {
+            item.added = old.added
+            if same { item.media = old.media.clone() }
+            if item == old { continue }
+        }
+        changed.push(move item)
+    }
+    let gone: Vec<Id> = []
+    for it in st.items { if libraries.contains(it.library) && !kept.contains(it.id) { gone.push(it.id) } }
+    if gone.is_empty() && changed.is_empty() { return }
+    sql.tx_write { mut tx =>
+        for id in gone { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? }
+        for i in changed {
+            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)})")?
+        }
+    }?
+    for i in changed { gone.push(i.id) }
+    let old: Set<Id> = Set.new()
+    for id in gone { let _ = old.insert(id) }
+    st.items.retain { i => !old.contains(i.id) }
+    st.items.append_move(move changed)
+    st.arrange()
+}
+
+test "ids read back in any form" {
+    let id = Id { hi: 0x0123456789abcdef, lo: 7 }
+    assert id.hex() == "0123456789abcdef0000000000000007"
+    assert Id.parse(id.hex()) == .Some(id)
+    assert Id.parse("00112233-4455-6677-8899-AABBCCDDEEFF").unwrap_or(id).hex() == "00112233445566778899aabbccddeeff"
+    assert Id.parse("not-an-id") is .None
+    assert Id.parse("${id.hex()}0") is .None
+    assert Id.parse("") is .None
+}
+
+/// An ID for a test.
+priv fn made(text: str) -> Id { Secret { key: [1] }.id("test", text) }
+
+priv fn film(library: Id, name: str, size: i64) -> Found {
+    Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
+}
+
+test "ids stay the same on one server and differ between two" {
+    let a = Secret { key: [1, 2, 3] }
+    let b = Secret { key: [1, 2, 4] }
+    assert a.id("Movie", "/a.mp4") == a.id("Movie", "/a.mp4")
+    assert a.id("Movie", "/a.mp4") != b.id("Movie", "/a.mp4")
+    assert a.id("Movie", "/a.mp4") != a.id("Episode", "/a.mp4")
+}
+
+test "what is saved is what is loaded" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/a b", "/c"] })?
+        st.name_first_user(User { id: Id.random()?, name: "Åsa", hash: "h", admin: true })
+        st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "1" })
+        st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "2" })
+        st.finish_setup()?
+        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "b", 1), film(lib, "a", 2), film(lib, "a", 2)] })
+        st.settle()
+        let back = State.load()?
+        assert back.server == st.server && back.ready
+        assert back.secret.id("a", "b") == st.secret.id("a", "b")
+        assert back.user_named("åSA") is .Some(_)
+        assert back.sessions.len() == 1
+        assert back.libraries[0].folders == ["/a b", "/c"]
+        assert back.items.len() == 2 && back.items == st.items
+        assert back.items[0].name == "a"
+    }
+}
+
+test "a rescan keeps, changes and removes" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
+        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "a", 1), film(lib, "b", 1), film(lib, "c", 1)] })
+        st.settle()
+        let same = film(lib, "a", 1)
+        same.same = true
+        same.item.media = Media {}
+        let gone = made("Gone")
+        st.late.push(.Scanned { libraries: [lib, gone], found: [move same, film(lib, "b", 9), film(gone, "x", 1)] })
+        let added = st.items[1].added
+        st.settle()
+        assert st.items.len() == 2
+        assert st.items[0].media.ticks == 1
+        assert st.items[1].media.ticks == 9 && st.items[1].added == added
+        assert st.item(made("c")) is .None
+        assert State.load()?.items == st.items
+    }
+}

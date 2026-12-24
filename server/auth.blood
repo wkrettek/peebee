@@ -1,0 +1,158 @@
+/// Setup, signing in and signing out.
+namespace peebee.auth
+
+/// Who a request says it is from. Nothing here is trusted until its token is found.
+pub struct Caller { pub token: Option<peebee.Id> = .None, pub device_id: str = "", pub device: str = "", pub client: str = "", pub version: str = "" }
+
+/// Reads `MediaBrowser Client="...", Device="...", ...`, and the token from there or from `ApiKey`.
+pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
+    let c = Caller {}
+    let rest: view str = header
+    // Past the scheme, which is one word.
+    let scheme = rest.find(" ") catch { std.NotFound { .. } => rest.len() - std.num.min(rest.len(), 1) }
+    if !rest.is_empty() { rest = rest[scheme + 1..] }
+    loop {
+        let eq = rest.find("=\"") catch { std.NotFound { .. } => break }
+        let name = rest[..eq].trim()
+        let from = eq + 2
+        let end = rest.find_from("\"", from) catch { std.NotFound { .. } => break }
+        let raw = rest[from..end].clone()
+        let value = ""
+        std.url.decode_component(raw, mut value) catch { std.Malformed { .. } => value = raw }
+        match std.text.ascii_lower_str(name) {
+            "token" => c.token = peebee.Id.parse(value)
+            "deviceid" => c.device_id = value
+            "device" => c.device = value
+            "client" => c.client = value
+            "version" => c.version = value
+            _ => {}
+        }
+        rest = rest[end + 1..]
+        if rest.starts_with(",") { rest = rest[1..] }
+    }
+    if c.token is .None && peebee.param(query, "ApiKey") is .Some(t) { c.token = peebee.Id.parse(t) }
+    c
+}
+
+/// Rounds of PBKDF2 with SHA-512, as OWASP advises.
+priv const ROUNDS: u32 = 210000
+/// Checked when the name is unknown, so that takes as long as a wrong password does.
+priv const NOBODY: str = "210000.00000000000000000000000000000000.00"
+
+pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let salt = std.sys.Random.bytes(16)?
+    "$ROUNDS.${std.enc.hex_str(salt)}.${std.enc.hex_str(stretch(password, salt, ROUNDS))}"
+}
+priv fn stretch(password: str, salt: [u8], rounds: u32) -> Vec<u8> { std.crypto.pbkdf2_hmac_sha512(password, salt, rounds, 64) ?? [] }
+
+pub fn check_password(password: str, hash: str) -> bool {
+    let parts = hash.split(".")
+    if parts.len() != 3 { return false }
+    try {
+        let rounds = std.num.parse_u64(parts[0])?.to_u32()
+        let salt = std.enc.hex_decode_vec(parts[1])?
+        let want = std.enc.hex_decode_vec(parts[2])?
+        let got = stretch(password, salt, rounds)
+        !got.is_empty() && std.crypto.ct_eq(got, want)
+    } catch { std.Malformed { .. } | std.Overflow { .. } => false }
+}
+
+/// Setup's calls, which are open to anyone until it is finished and closed to everyone afterwards.
+pub fn setup(a: peebee.Ask, mut st: peebee.State) -> Option<http.Outcome> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    let .Some(first) = a.parts.get_view(0) else { return .None }
+    if !first.eq_ignore_ascii_case("startup") { return .None }
+    if st.ready { fail peebee.Refuse { status: 401 } }
+    match a.route {
+        "GET startup/user" => {
+            let j = peebee.J.new()
+            j.open("{")
+            j.s("Name", if st.users.is_empty() { "" } else { st.users[0].name })
+            j.close("}")
+            .Some(j.reply())
+        }
+        "POST startup/complete" => {
+            if st.users.is_empty() { fail peebee.Refuse { status: 400 } }
+            st.finish_setup()?
+            .Some(peebee.status(204))
+        }
+        _ => fail peebee.Refuse { status: 404 }
+    }
+}
+
+pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<http.Outcome> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    if a.route != "POST sessions/logout" { return .None }
+    st.sign_out(a.user()?.token)?
+    .Some(peebee.status(204))
+}
+
+/// The requests that need a password's hash. Runs without holding the state, except where it says so.
+pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> http.Outcome
+    needs { std.sys.Random, std.sys.Clock } fails { peebee.Refuse, std.os.Errno }
+{
+    if a.route == "POST startup/user" { return first_user(req, state)? }
+    let body = peebee.body_of(req)?
+    if a.caller.device_id.is_empty() || a.caller.client.is_empty() { fail peebee.Refuse { status: 400 } }
+    let name = peebee.field(body, "Username")
+    let hash = std.sync.Shared.with_mutex(state) { mut st => if st.user_named(name) is .Some(u) { u.hash.clone() } else { NOBODY.clone() } }
+    if !check_password(peebee.field(body, "Pw"), hash) { fail peebee.Refuse { status: 401 } }
+    let token = peebee.Id.random()?
+    let now = std.time.format_rfc3339(std.sys.Clock.wall())
+    std.sync.Shared.with_mutex(state) { mut st =>
+        // The user may have been deleted, or their password changed, while the hash was being worked out.
+        let .Some(found) = st.user_named(name) else { fail peebee.Refuse { status: 401 } }
+        if found.hash != hash { fail peebee.Refuse { status: 401 } }
+        let u = found.clone()
+        let c = a.caller
+        let s = peebee.Session { token, user: u.id, device_id: c.device_id.clone(), device: c.device.clone(), client: c.client.clone(), version: c.version.clone() }
+        let j = peebee.J.new()
+        j.open("{")
+        j.key("User")
+        peebee.dto.user(mut j, u, st.server)
+        j.key("SessionInfo")
+        peebee.dto.session(mut j, st.secret.id("Session", "${u.id.hex()}/${s.device_id}"), u, s, st.server, now)
+        j.id("AccessToken", token)
+        j.id("ServerId", st.server)
+        j.close("}")
+        st.sign_in(move s)
+        j.reply()
+    }
+}
+
+priv fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> http.Outcome
+    needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
+{
+    if std.sync.Shared.with_mutex(state, { mut st => st.ready }) { fail peebee.Refuse { status: 401 } }
+    let body = peebee.body_of(req)?
+    let name = peebee.field(body, "Name").trim()
+    let password = peebee.field(body, "Password")
+    if name.is_empty() || password.is_empty() { fail peebee.Refuse { status: 400 } }
+    let u = peebee.User { id: peebee.Id.random()?, name, hash: hash_password(password)?, admin: true }
+    std.sync.Shared.with_mutex(state) { mut st =>
+        // Setup may have been finished by someone else in the meantime.
+        if st.ready { fail peebee.Refuse { status: 401 } }
+        st.name_first_user(u.clone())
+    }
+    peebee.status(204)
+}
+
+test "the header is read apart" {
+    let token = "00112233445566778899aabbccddeeff"
+    let c = read_caller("MediaBrowser Client=\"web, really\", Device=\"My%20Box\", DeviceId=\"d1\", Version=\"1\", Token=\"$token\"", [])
+    assert c.client == "web, really" && c.device == "My Box" && c.device_id == "d1" && c.version == "1"
+    assert c.token == peebee.Id.parse(token)
+    // A device can't smuggle in another field.
+    assert read_caller("MediaBrowser Device=\"a Token=$token\"", []).token is .None
+    assert read_caller("MediaBrowser Token=\"$token", []).token is .None
+    assert read_caller("", [("apikey", token)]).token is .Some(_)
+}
+
+test "a password only matches its own hash" {
+    provide { std.sys.Random.Live } {
+        let h = hash_password("correct horse")?
+        assert check_password("correct horse", h)
+        assert !check_password("correct hors", h)
+        assert !check_password("", h)
+        assert !check_password("x", "garbage")
+        assert !check_password("x", NOBODY)
+    }
+}
