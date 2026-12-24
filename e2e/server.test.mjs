@@ -1,6 +1,7 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -184,6 +185,21 @@ describe('libraries and browsing', { concurrency: false }, () => {
     assert.deepEqual(all.map(i => plain(i.Name)).sort(), [...byName, 'Fin Tales'].sort())
     assert.deepEqual([...new Set(all.map(i => i.Type))].sort(), ['Movie', 'Series'])
     assert.equal((await api.get(`/Items/Latest?userId=${api.userId}&limit=2`)).json.length, 2)
+  })
+  test('BROWSE-13 a search puts names that start with the text first', async () => {
+    assert.deepEqual(names(await api.items('recursive=true&includeItemTypes=Movie&searchTerm=re')), ['Red Tide', 'Blue Reef', 'Deep Trench', 'A Green Sea'])
+  })
+  test('BROWSE-14 items by ID, and repeated parameters', async () => {
+    const id = async n => (await api.movie(n)).Id, [red, deep] = [await id('Red Tide'), await id('Deep Trench')]
+    for (const q of [`ids=${red},${deep}`, `ids=${red}&ids=${deep}`]) assert.deepEqual(names(await api.items(q)), ['Red Tide', 'Deep Trench'], q)
+    for (const q of ['includeItemTypes=Movie,Series', 'includeItemTypes=Movie&includeItemTypes=Series']) assert.equal((await api.items(`recursive=true&${q}`)).TotalRecordCount, 6, q)
+  })
+  test('BROWSE-15 the top of everything is the libraries', async () => {
+    const all = (await api.items('')).Items.filter(i => i.Type === 'CollectionFolder'); assert.deepEqual(names({ Items: all }), ['Movies', 'Shows'])
+  })
+  test('BROWSE-16 a list says more only when asked', async () => {
+    const short = (await api.movies()).Items[0], long = (await api.movies('fields=MediaSources,Path')).Items[0]
+    assert.deepEqual([short.MediaSources, short.Path], [undefined, undefined]); assert.equal(long.MediaSources.length, 1); assert.match(long.Path, /Blue Reef/)
   })
   test('SHOW-1 seasons and episodes are in order', async () => {
     const seasons = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items
@@ -509,13 +525,15 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
   before(filled)
   const dir = join(tmp, 'extra'), put = (name, from = 'A Green Sea (2005)') => { mkdirSync(join(dir, name), { recursive: true }); copyFileSync(file(from), join(dir, name, `${name}.mp4`)) }
   const has = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0)
+  const extra = once(async () => { put('Extra One (2001)'); assert.equal((await addLibrary(api, 'Extra', 'movies', dir)).status, 204) })
+  const extraOne = once(async () => { await extra(); if (!(await has('Extra One'))) await scan(api, 'Extra One', () => has('Extra One')) })
   test('LIB-3 a scan answers at once and finishes later', async () => {
-    put('Extra One (2001)'); assert.equal((await addLibrary(api, 'Extra', 'movies', dir)).status, 204)
+    await extra()
     const t = Date.now(); assert.equal((await api.post('/Library/Refresh')).status, 204); assert.ok(Date.now() - t < 1000)
     await until('Extra One', () => has('Extra One'))
   })
   test('BROWSE-11 BROWSE-12 DIFF-9 names in every script', async () => {
-    const odd = ['Élan Vital (2002)', 'Straße (2003)', '東京 (2006)', '100% Wolf (2004)', 'Film 2 (2001)', 'Film 10 (2001)', 'Eagle (2001)', 'Ezra (2001)']
+    await extraOne(); const odd = ['Élan Vital (2002)', 'Straße (2003)', '東京 (2006)', '100% Wolf (2004)', 'Film 2 (2001)', 'Film 10 (2001)', 'Eagle (2001)', 'Ezra (2001)']
     for (const n of odd) put(n); await scan(api, 'the odd names', async () => { const all = await api.movies(); return odd.every(n => all.Items.some(i => i.Name === n && i.RunTimeTicks > 0)) })
     const find = async q => names(await api.movies(`searchTerm=${encodeURIComponent(q)}`))
     for (const [q, name] of [['elan', 'Élan Vital'], ['ÉLAN', 'Élan Vital'], ['strasse', 'Straße'], ['東京', '東京'], ['100%', '100% Wolf']]) assert.deepEqual(await find(q), [name], q)
@@ -530,19 +548,19 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     if (TARGET === 'jellyfin') assert.equal((await api.del('/Library/VirtualFolders?name=Movies2')).status, 204)
   })
   test('LIB-4 LIB-5 a rescan adds, removes and keeps', async () => {
-    const one = (await has('Extra One')).Id; await api.watched(one); await api.favourite(one)
+    await extraOne(); const one = (await has('Extra One')).Id; await api.watched(one); await api.favourite(one)
     put('Extra Two (2002)'); await scan(api, 'Extra Two', () => has('Extra Two'))
     const s = await api.state(one); assert.deepEqual([s.Played, s.IsFavorite], [true, true])
     rmSync(join(dir, 'Extra Two (2002)'), { recursive: true }); await scan(api, 'Extra Two to go', async () => !(await has('Extra Two')))
     assert.equal((await has('Extra One')).Id, one)
   })
   test('LIB-6 a file that is not a video does not stop the scan', async () => {
-    mkdirSync(join(dir, 'Broken (2000)'), { recursive: true }); writeFileSync(join(dir, 'Broken (2000)/Broken (2000).mp4'), 'this is not a video')
+    await extraOne(); mkdirSync(join(dir, 'Broken (2000)'), { recursive: true }); writeFileSync(join(dir, 'Broken (2000)/Broken (2000).mp4'), 'this is not a video')
     put('Extra Three (2003)'); await scan(api, 'Extra Three', () => has('Extra Three')); assert.ok(server.running)
     const broken = (await api.movies()).Items.find(i => plain(i.Name) === 'Broken'); assert.ok(broken && !broken.RunTimeTicks)
   })
   test('SYS-5 everything survives a restart', async () => {
-    const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
+    await extraOne(); const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
     const earlier = await look(); await server.restart(); assert.deepEqual(await look(), earlier)
   })
   test('LIB-9 DIFF-16 a drive that is not there', async () => {
@@ -566,8 +584,22 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await scan(api, 'the markers to go', async () => !(await has('Marker 1')))
   })
   test('LIB-8 removing a library leaves the files alone', async () => {
-    assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
+    await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))
     assert.ok(existsSync(join(dir, 'Extra One (2001)/Extra One (2001).mp4'))); assert.equal((await api.movies()).TotalRecordCount, 5)
+  })
+  // Last, because its libraries stay.
+  test('IMG-3 pictures of shows, and by other names', async () => {
+    const poster = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`, png = join(tmp, 'p.png')
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', poster, png])
+    const root = mkdtempSync(join(tmp, 'pictured-')), at = (...p) => { const d = join(root, ...p); mkdirSync(d, { recursive: true }); return d }
+    for (const [n, from, as] of [['Pic One (2001)', poster, 'folder.jpg'], ['Pic Two (2001)', poster, 'cover.jpg'], ['Pic Three (2001)', png, 'poster.png']]) {
+      copyFileSync(file('A Green Sea (2005)'), join(at('films', n), `${n}.mp4`)); copyFileSync(from, join(at('films', n), as))
+    }
+    copyFileSync(file('A Green Sea (2005)'), join(at('shows', 'Pic Show (2001)', 'Season 01'), 'Pic Show S01E01.mp4')); copyFileSync(poster, join(at('shows', 'Pic Show (2001)'), 'poster.jpg'))
+    assert.equal((await addLibrary(api, 'Pictured films', 'movies', at('films'))).status, 204); assert.equal((await addLibrary(api, 'Pictured shows', 'tvshows', at('shows'))).status, 204)
+    const pictured = async () => (await api.items('recursive=true&includeItemTypes=Movie,Series&searchTerm=pic')).Items
+    await scan(api, 'the pictures', async () => (await pictured()).filter(i => i.ImageTags.Primary).length === 4)
+    for (const i of await pictured()) { const r = await api.anon().get(`/Items/${i.Id}/Images/Primary`, { anonymous: true }); assert.equal(r.status, 200, i.Name); assert.match(r.type, i.Name.includes('Three') ? /png/ : /jpeg/, i.Name) }
   })
 })

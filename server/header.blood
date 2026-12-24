@@ -1,0 +1,569 @@
+/// Reads what a video file holds from its own header, for the two containers most films are in.
+///
+/// Starting ffprobe costs about 50 ms a file, and this costs well under one. It gives an answer only
+/// when the header says everything ffprobe would. For anything unusual it says `.None`, and the
+/// caller asks ffprobe.
+///
+/// Files come from anywhere, so nothing here trusts a length or a count: every read is checked, and
+/// what doesn't fit is `.None`.
+namespace peebee.header
+
+/// How much of a file is read first. Most headers fit in it.
+priv const FIRST: u64 = 16384
+/// No header that we read is larger.
+priv const LARGEST: u64 = 67_108_864
+priv const MP4: str = "mov,mp4,m4a,3gp,3g2,mj2"
+priv const MATROSKA: str = "matroska,webm"
+
+/// A part of a header: what it's called, and where its content is.
+@derive(Copy)
+priv struct Part { name: u64, from: u64, to: u64 }
+
+/// What `path` holds, or `.None` if ffprobe should say.
+pub fn read(path: str, size: u64) -> Option<peebee.Media> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let start = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, 0, FIRST, mut start)?
+        let found = if number(start, 0, 4) == .Some(0x1a45dfa3) { matroska(fd, start, size)? } else if named(start, 4, "ftyp") { mp4(fd, start, size)? } else { Option<peebee.Media>.None }
+        if found is .Some(m) {
+            // Only a file with a picture and a length is a video.
+            if m.ticks <= 0 || !m.tracks.any({ t => t.kind == "Video" }) { return .None }
+            m.bitrate = rate(size, m.ticks)
+            return .Some(m)
+        }
+        .None
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// The bytes from `from` to `to`, out of `start` if they're in it.
+priv fn piece(fd: std.os.Fd, start: [u8], from: u64, to: u64) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if to < from || to - from > LARGEST { return .None }
+    let out = std.bytes.Bytes.new()
+    if to <= start.len() {
+        out.push_bytes(start[from..to])
+        return .Some(out)
+    }
+    while out.len() < to - from {
+        if std.sys.Fs.read_at(fd, from + out.len(), to - from - out.len(), mut out)? == 0 { return .None }
+    }
+    .Some(out)
+}
+
+/// The whole number in the `count` bytes at `at`, the largest first.
+priv fn number(b: [u8], at: u64, count: u64) -> Option<u64> {
+    if count > 8 || at > b.len() || count > b.len() - at { return .None }
+    let n: u64 = 0
+    for i in at..at + count { n = (n << 8) | b[i].to_u64() }
+    .Some(n)
+}
+priv fn named(b: [u8], at: u64, name: str) -> bool { at <= b.len() && name.len() <= b.len() - at && b[at..at + name.len()] == std.bytes.of_str(name) }
+
+/// Bits a second for `bytes` that last `ticks`.
+priv fn rate(bytes: u64, ticks: i64) -> i64 {
+    let r = bytes.to_f64() * 80_000_000.0 / ticks.to_f64()
+    if r < 1.0e15 { r.to_i64() } else { 0 }
+}
+
+/// `count` things of `each` a second, as ticks.
+priv fn ticks(count: u64, each: u64) -> Option<i64> {
+    if each == 0 { return .None }
+    let t = count.to_f64() / each.to_f64() * 10_000_000.0
+    // Longer than a year is damage.
+    if t > 315_360_000_000_000.0 { .None } else { .Some((t + 0.5).to_i64()) }
+}
+
+// --- Codecs, which both containers describe alike -----------------------------------------------
+
+/// Colour transfer curves by number. `.None` means that the header doesn't say.
+priv fn range_of(transfer: Option<u64>) -> Option<str> {
+    match transfer { .Some(16) => .Some("HDR10"), .Some(18) => .Some("HLG"), .None | .Some(0) | .Some(2) => .None, _ => .Some("SDR") }
+}
+
+/// Fills in what a video track's own setup data says. False if ffprobe should look.
+priv fn video(mut t: peebee.Track, setup: [u8], transfer: Option<u64>) -> bool {
+    match t.codec {
+        "h264" => {
+            let (Some(profile), Some(limits), Some(level)) = (number(setup, 1, 1), number(setup, 2, 1), number(setup, 3, 1)) else { return false }
+            let constrained = limits & 0x40 != 0
+            t.profile = match profile { 66 => if constrained { "Constrained Baseline" } else { "Baseline" }, 77 => "Main", 100 => "High", _ => return false }
+            // Level 1b is written in its own way.
+            if level == 11 && limits & 0x10 != 0 { return false }
+            t.level = level.to_i64()
+            t.pixels = "yuv420p"
+            t.bits = 8
+        }
+        "hevc" => {
+            let (Some(first), Some(level), Some(colours), Some(depth)) = (number(setup, 1, 1), number(setup, 12, 1), number(setup, 16, 1), number(setup, 17, 1)) else { return false }
+            if colours & 3 != 1 { return false }
+            t.profile = match first & 31 { 1 => "Main", 2 => "Main 10", _ => return false }
+            t.level = level.to_i64()
+            match depth & 7 {
+                0 => {
+                    t.pixels = "yuv420p"
+                    t.bits = 8
+                }
+                2 => {
+                    t.pixels = "yuv420p10le"
+                    t.bits = 10
+                }
+                _ => return false
+            }
+        }
+        "av1" => {
+            let (Some(first), Some(rest)) = (number(setup, 1, 1), number(setup, 2, 1)) else { return false }
+            // Profile Main, in colour, with half the colour detail each way.
+            if first >> 5 != 0 || rest & 0x3c != 0x0c { return false }
+            t.profile = "Main"
+            t.level = (first & 31).to_i64()
+            t.bits = if rest & 0x40 != 0 { 10 } else { 8 }
+            t.pixels = if t.bits == 10 { "yuv420p10le" } else { "yuv420p" }
+        }
+        _ => return false
+    }
+    // Film with 8 bits a colour is never HDR in practice. With 10 it may be, and then the header has to say.
+    let range = range_of(transfer)
+    if range is .None && t.bits > 8 { return false }
+    t.range = range ?? "SDR"
+    t.width > 0 && t.height > 0 && t.fps > 0.0
+}
+
+priv const RATES: [i64; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
+
+/// The same for AAC, whose setup says how many channels there really are.
+priv fn aac(mut t: peebee.Track, setup: [u8]) -> bool {
+    let .Some(n) = number(setup, 0, 2) else { return false }
+    let rate = (n >> 7) & 15
+    let channels = (n >> 3) & 15
+    if n >> 11 != 2 || rate > 12 || channels == 0 || channels > 7 { return false }
+    t.rate = RATES[rate]
+    // A low rate may hide a second layer that only the sound itself shows.
+    if t.rate <= 24000 { return false }
+    t.profile = "LC"
+    t.channels = if channels == 7 { 8 } else { channels.to_i64() }
+    true
+}
+
+// --- MP4 ----------------------------------------------------------------------------------------
+
+/// The box at `at`, or `.None` past the last one or if it's damaged. `size` is where the file or the box around it ends.
+priv fn box_at(b: [u8], at: u64, size: u64) -> Option<Part> {
+    let length = number(b, at, 4)?
+    let name = number(b, at + 4, 4)?
+    let head: u64 = 8
+    if length == 1 {
+        length = number(b, at + 8, 8)?
+        head = 16
+    } else if length == 0 {
+        length = size - std.num.min(size, at)
+    }
+    if length < head || at > size || length > size - at { return .None }
+    .Some(Part { name, from: at + head, to: at + length })
+}
+
+/// The first box called `name` inside `p`.
+priv fn inside(b: [u8], p: Part, name: str) -> Option<Part> {
+    let want = number(std.bytes.of_str(name), 0, 4)?
+    let at = p.from
+    while at < p.to {
+        let x = box_at(b, at, p.to)?
+        if x.name == want { return .Some(x) }
+        at = x.to
+    }
+    .None
+}
+
+priv fn mp4(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at: u64 = 0
+    // The header is at the start or, if nobody moved it there, past the film itself.
+    for _ in 0..32 {
+        if at >= size { return .None }
+        let .Some(head) = piece(fd, start, at, std.num.min(at + 16, size))? else { return .None }
+        let .Some(x) = box_at(head, 0, size - at) else { return .None }
+        if named(head, 4, "moof") { return .None }
+        if named(head, 4, "moov") {
+            let .Some(b) = piece(fd, start, at + x.from, at + x.to)? else { return .None }
+            return movie(b)
+        }
+        at += x.to
+    }
+    .None
+}
+
+/// Reads `moov`, which describes the whole film.
+priv fn movie(b: [u8]) -> Option<peebee.Media> {
+    let out = peebee.Media { container: MP4 }
+    let all = Part { name: 0, from: 0, to: b.len() }
+    // In fragments: the lengths here are not the whole of it.
+    if inside(b, all, "mvex") is .Some(_) { return .None }
+    let trak = number(b"trak", 0, 4)?
+    let at: u64 = 0
+    let index: i64 = 0
+    while at < b.len() {
+        let x = box_at(b, at, b.len())?
+        at = x.to
+        if x.name != trak { continue }
+        let (t, length) = mp4_track(b, x, index)?
+        index += 1
+        out.ticks = std.num.max(out.ticks, length)
+        out.tracks.push(move t)
+    }
+    .Some(out)
+}
+
+/// One track, and how long it is.
+priv fn mp4_track(b: [u8], trak: Part, index: i64) -> Option<(peebee.Track, i64)> {
+    let tkhd = inside(b, trak, "tkhd")?
+    let mdia = inside(b, trak, "mdia")?
+    let mdhd = inside(b, mdia, "mdhd")?
+    let hdlr = inside(b, mdia, "hdlr")?
+    let stbl = inside(b, inside(b, mdia, "minf")?, "stbl")?
+    let stsd = inside(b, stbl, "stsd")?
+    // An edit may cut or delay the track. The usual one skips the encoder's own start.
+    if inside(b, trak, "edts") is .Some(e) && !plain_edit(b, e) { return .None }
+    let long = number(b, mdhd.from, 1)? == 1
+    let (scale, length) = if long { (number(b, mdhd.from + 20, 4)?, number(b, mdhd.from + 24, 8)?) } else { (number(b, mdhd.from + 12, 4)?, number(b, mdhd.from + 16, 4)?) }
+    let time = ticks(length, scale)?
+    let code = number(b, mdhd.from + (if long { 32 } else { 20 }), 2)?
+    // One description, or the track changes on the way.
+    if number(b, stsd.from + 4, 4)? != 1 { return .None }
+    let entry = box_at(b, stsd.from + 8, stsd.to)?
+    let kind = if named(b, hdlr.from + 8, "vide") { "Video" } else if named(b, hdlr.from + 8, "soun") { "Audio" } else if named(b, hdlr.from + 8, "sbtl") { "Subtitle" } else { return .None }
+    let t = peebee.Track { index, kind, codec: "", bits: 8, lang: letters(code)?, default: number(b, tkhd.from, 4)? & 1 != 0 }
+    let (frames, bytes) = samples(b, inside(b, stbl, "stsz")?)?
+    if time > 0 { t.bitrate = rate(bytes, time) }
+    match t.kind {
+        "Video" => {
+            t.codec = if named(b, entry.from - 4, "avc1") { "h264" } else if named(b, entry.from - 4, "hvc1") || named(b, entry.from - 4, "hev1") { "hevc" } else if named(b, entry.from - 4, "av01") { "av1" } else { return .None }
+            t.width = number(b, entry.from + 24, 2)?.to_i64()
+            t.height = number(b, entry.from + 26, 2)?.to_i64()
+            t.fps = if time > 0 { tidy(frames.to_f64() * 10_000_000.0 / time.to_f64()) } else { 0.0 }
+            let more = Part { name: 0, from: entry.from + 78, to: entry.to }
+            let setup = inside(b, more, match t.codec { "h264" => "avcC", "hevc" => "hvcC", _ => "av1C" })?
+            let transfer: Option<u64> = .None
+            if inside(b, more, "colr") is .Some(c) && (named(b, c.from, "nclx") || named(b, c.from, "nclc")) { transfer = .Some(number(b, c.from + 6, 2)?) }
+            if !video(mut t, b[setup.from..setup.to], transfer) { return .None }
+        }
+        "Audio" => {
+            // Newer layouts of this entry are QuickTime's.
+            if number(b, entry.from + 8, 2)? != 0 { return .None }
+            t.channels = number(b, entry.from + 16, 2)?.to_i64()
+            t.rate = number(b, entry.from + 24, 2)?.to_i64()
+            let more = Part { name: 0, from: entry.from + 28, to: entry.to }
+            if !named(b, entry.from - 4, "mp4a") { return .None }
+            let esds = inside(b, more, "esds")?
+            t.codec = "aac"
+            if !aac(mut t, aac_setup(b[esds.from..esds.to])?) { return .None }
+        }
+        _ => {
+            if !named(b, entry.from - 4, "tx3g") { return .None }
+            t.codec = "mov_text"
+        }
+    }
+    // A name of its own is rare, and written in more than one way.
+    if inside(b, trak, "udta") is .Some(_) || inside(b, trak, "meta") is .Some(_) { return .None }
+    .Some((t, time))
+}
+
+/// Whether an edit list is a single one that starts at most a second in and plays at normal speed.
+priv fn plain_edit(b: [u8], edts: Part) -> bool {
+    let .Some(e) = inside(b, edts, "elst") else { return true }
+    number(b, e.from, 1) == .Some(0) && number(b, e.from + 4, 4) == .Some(1) && (number(b, e.from + 12, 4) ?? std.u64.MAX) <= 65536 && number(b, e.from + 16, 4) == .Some(0x10000)
+}
+
+/// Three letters in 15 bits. Smaller numbers are the Macintosh's own codes.
+priv fn letters(code: u64) -> Option<str> {
+    if code < 0x400 { return .None }
+    let out = std.bytes.Bytes.new()
+    for shift in [10u64, 5, 0] {
+        let n = (code >> shift) & 31
+        if n == 0 || n > 26 { return .None }
+        out.push_byte((n + 96).to_u8())
+    }
+    (try out.to_str()).ok()
+}
+
+/// How many samples a track has, and how many bytes they are together.
+priv fn samples(b: [u8], stsz: Part) -> Option<(u64, u64)> {
+    let each = number(b, stsz.from + 4, 4)?
+    let count = number(b, stsz.from + 8, 4)?
+    if each > 0 { return .Some((count, count * each)) }
+    if count > (stsz.to - stsz.from) / 4 || stsz.from + 12 + count * 4 > stsz.to { return .None }
+    let sum: u64 = 0
+    let table = b[stsz.from + 12..stsz.from + 12 + count * 4]
+    for i in 0..count { sum += std.bytes.load_u32_be(table, i * 4).to_u64() }
+    .Some((count, sum))
+}
+
+/// Finds AAC's setup in an `esds` box, which is descriptors inside each other.
+priv fn aac_setup(b: [u8]) -> Option<[u8]> from { b } {
+    let at: u64 = 4
+    let (id, from, _) = descriptor(b, at)?
+    if id != 3 { return .None }
+    let flags = number(b, from + 2, 1)?
+    // Nobody uses the optional fields.
+    if flags & 0xe0 != 0 { return .None }
+    let (config, inner, _) = descriptor(b, from + 3)?
+    if config != 4 || number(b, inner, 1)? != 0x40 { return .None }
+    let (last, setup, end) = descriptor(b, inner + 13)?
+    if last != 5 || end > b.len() || setup > end { return .None }
+    .Some(b[setup..end])
+}
+/// A descriptor's number, and where its content starts and ends.
+priv fn descriptor(b: [u8], at: u64) -> Option<(u64, u64, u64)> {
+    let id = number(b, at, 1)?
+    let length: u64 = 0
+    for i in 1..5u64 {
+        let n = number(b, at + i, 1)?
+        length = (length << 7) | (n & 127)
+        if n & 128 == 0 { return .Some((id, at + i + 1, at + i + 1 + length)) }
+    }
+    .None
+}
+
+/// A frame rate without the error of a rounded running time.
+priv fn tidy(fps: f64) -> f64 {
+    for known in [24000.0f64 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0] {
+        if fps > known * 0.9998 && fps < known * 1.0002 { return known }
+    }
+    fps
+}
+
+// --- Matroska and WebM --------------------------------------------------------------------------
+
+/// The element at `at`, which may end past `b`. One whose length isn't known has no end.
+priv fn element_at(b: [u8], at: u64) -> Option<Part> {
+    let first = number(b, at, 1)?
+    let width = if first >= 0x80 { 1u64 } else if first >= 0x40 { 2 } else if first >= 0x20 { 3 } else if first >= 0x10 { 4 } else { return .None }
+    let name = number(b, at, width)?
+    let lead = number(b, at + width, 1)?
+    let bytes: u64 = 1
+    while bytes <= 8 && lead & (0x100 >> bytes) == 0 { bytes += 1 }
+    if bytes > 8 { return .None }
+    let mask = (1u64 << (7 * bytes)) - 1
+    let length = number(b, at + width, bytes)? & mask
+    let from = at + width + bytes
+    .Some(Part { name, from, to: if length == mask { std.u64.MAX } else { from + length } })
+}
+
+/// The elements inside `b`, or `.None` if they don't fit it exactly.
+priv fn elements(b: [u8]) -> Option<Vec<Part>> {
+    let out: Vec<Part> = []
+    let at: u64 = 0
+    while at < b.len() {
+        let e = element_at(b, at)?
+        if e.to > b.len() || out.len() > 10000 { return .None }
+        out.push(e)
+        at = e.to
+    }
+    .Some(out)
+}
+priv fn whole(b: [u8], e: Part) -> Option<u64> { number(b, e.from, e.to - e.from) }
+priv fn real(b: [u8], e: Part) -> Option<f64> {
+    let n = whole(b, e)?
+    match e.to - e.from { 8 => .Some(std.f64.from_bits(n)), 4 => .Some(std.f32.from_bits(n.to_u32()).to_f64()), 0 => .Some(0.0), _ => .None }
+}
+priv fn words(b: [u8], e: Part) -> Option<str> {
+    let end = b.find_byte(e.from, e.to, 0)
+    (try std.bytes.to_str(b[e.from..end])).ok()
+}
+
+priv const SEGMENT: u64 = 0x18538067
+priv const SEEK_HEAD: u64 = 0x114d9b74
+priv const INFO: u64 = 0x1549a966
+priv const TRACKS: u64 = 0x1654ae6b
+priv const CLUSTER: u64 = 0x1f43b675
+
+priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(head) = element_at(start, 0) else { return .None }
+    let .Some(segment) = element_at(start, head.to) else { return .None }
+    if segment.name != SEGMENT { return .None }
+    let info: Option<Part> = .None
+    let tracks: Option<Part> = .None
+    let sought: Vec<(u64, u64)> = []
+    let at = segment.from
+    // What comes before the film itself.
+    for _ in 0..32 {
+        if info is .Some(_) && tracks is .Some(_) { break }
+        if at >= size { break }
+        let .Some(b) = piece(fd, start, at, std.num.min(at + 12, size))? else { return .None }
+        let .Some(e) = element_at(b, 0) else { return .None }
+        if e.name == CLUSTER || e.to > size - at { break }
+        let e = Part { name: e.name, from: at + e.from, to: at + e.to }
+        if e.name == INFO { info = .Some(e) }
+        if e.name == TRACKS { tracks = .Some(e) }
+        if e.name == SEEK_HEAD {
+            let .Some(s) = piece(fd, start, e.from, e.to)? else { return .None }
+            sought = seeks(s) ?? []
+        }
+        at = e.to
+    }
+    // An index may say that they are elsewhere.
+    for (name, offset) in sought {
+        if !(name == INFO && info is .None) && !(name == TRACKS && tracks is .None) { continue }
+        if offset > size || segment.from + offset >= size { return .None }
+        let place = segment.from + offset
+        let .Some(b) = piece(fd, start, place, std.num.min(place + 12, size))? else { return .None }
+        let .Some(e) = element_at(b, 0) else { return .None }
+        if e.name != name || e.to > size - place { return .None }
+        let e = Part { name, from: place + e.from, to: place + e.to }
+        if name == INFO { info = .Some(e) } else { tracks = .Some(e) }
+    }
+    let (Some(i), Some(t)) = (info, tracks) else { return .None }
+    let .Some(about) = piece(fd, start, i.from, i.to)? else { return .None }
+    let .Some(list) = piece(fd, start, t.from, t.to)? else { return .None }
+    matroska_media(about, list)
+}
+
+/// What an index says is where, counted from the start of the segment's content.
+priv fn seeks(b: [u8]) -> Option<Vec<(u64, u64)>> {
+    let out: Vec<(u64, u64)> = []
+    for s in elements(b)? {
+        if s.name != 0x4dbb { continue }
+        let one = b[s.from..s.to]
+        let (name, place) = (0u64, 0u64)
+        for e in elements(one)? {
+            if e.name == 0x53ab { name = whole(one, e)? }
+            if e.name == 0x53ac { place = whole(one, e)? }
+        }
+        out.push((name, place))
+    }
+    .Some(out)
+}
+
+priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<peebee.Media> {
+    let out = peebee.Media { container: MATROSKA }
+    let scale: u64 = 1_000_000
+    let length = 0.0
+    for e in elements(info)? {
+        if e.name == 0x2ad7b1 { scale = whole(info, e)? }
+        if e.name == 0x4489 { length = real(info, e)? }
+    }
+    let t = length * scale.to_f64() / 100.0
+    // Also refuses what isn't a number.
+    if !(t > 0.0 && t < 315_360_000_000_000.0) { return .None }
+    out.ticks = (t + 0.5).to_i64()
+    for e in elements(tracks)? {
+        if e.name != 0xae { continue }
+        let t = matroska_track(tracks[e.from..e.to], out.tracks.len().to_i64())?
+        out.tracks.push(move t)
+    }
+    .Some(out)
+}
+
+priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
+    let t = peebee.Track { index, kind: "", codec: "", bits: 8, lang: "eng", default: true }
+    let id = ""
+    let setup: Option<Part> = .None
+    let transfer: Option<u64> = .None
+    let frame: u64 = 0
+    for e in elements(b)? {
+        match e.name {
+            0x83 => t.kind = match whole(b, e)? { 1 => "Video", 2 => "Audio", 17 => "Subtitle", _ => return .None }
+            0x86 => id = words(b, e)?
+            0x63a2 => setup = .Some(e)
+            0x22b59c => t.lang = words(b, e)?
+            0x536e => t.title = words(b, e)?
+            0x88 => t.default = whole(b, e)? != 0
+            0x55aa => t.forced = whole(b, e)? != 0
+            0x23e383 => frame = whole(b, e)?
+            // The setup data may be packed.
+            0x6d80 => return .None
+            0xe0 => {
+                let v = b[e.from..e.to]
+                for x in elements(v)? {
+                    match x.name {
+                        0xb0 => t.width = small(whole(v, x)?)?
+                        0xba => t.height = small(whole(v, x)?)?
+                        0x55b0 => {
+                            let c = v[x.from..x.to]
+                            for y in elements(c)? { if y.name == 0x55ba { transfer = .Some(whole(c, y)?) } }
+                        }
+                        // Parts of the picture that shouldn't be shown.
+                        0x54aa | 0x54bb | 0x54cc | 0x54dd => if whole(v, x)? != 0 { return .None }
+                        _ => {}
+                    }
+                }
+            }
+            0xe1 => {
+                let a = b[e.from..e.to]
+                // What the format says when a file doesn't.
+                t.channels = 1
+                t.rate = 8000
+                for x in elements(a)? {
+                    if x.name == 0x9f { t.channels = small(whole(a, x)?)? }
+                    if x.name == 0xb5 {
+                        let r = real(a, x)?
+                        if !(r >= 1000.0 && r <= 768_000.0) { return .None }
+                        t.rate = r.to_i64()
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // ffprobe leaves out a language that nobody knows.
+    if t.lang == "und" { t.lang = "" }
+    let data = if setup is .Some(s) { b[s.from..s.to] } else { b[0..0] }
+    match t.kind {
+        "Video" => {
+            t.codec = match id { "V_MPEG4/ISO/AVC" => "h264", "V_MPEGH/ISO/HEVC" => "hevc", "V_AV1" => "av1", _ => return .None }
+            if frame == 0 { return .None }
+            t.fps = tidy(1_000_000_000.0 / frame.to_f64())
+            if !video(mut t, data, transfer) { return .None }
+        }
+        "Audio" => {
+            t.codec = match id { "A_AAC" => "aac", "A_AC3" => "ac3", "A_FLAC" => "flac", "A_OPUS" => "opus", "A_VORBIS" => "vorbis", "A_MPEG/L3" => "mp3", _ => return .None }
+            if t.codec == "aac" && !aac(mut t, data) { return .None }
+            // Opus always plays at this rate, whatever the file says it was made from.
+            if t.codec == "opus" { t.rate = 48000 }
+        }
+        "Subtitle" => t.codec = match id { "S_TEXT/UTF8" => "subrip", "S_TEXT/ASS" | "S_TEXT/SSA" | "S_ASS" | "S_SSA" => "ass", "S_TEXT/WEBVTT" => "webvtt", "S_HDMV/PGS" => "hdmv_pgs_subtitle", "S_VOBSUB" => "dvd_subtitle", _ => return .None }
+        _ => return .None
+    }
+    .Some(t)
+}
+/// A width, a height or a count of channels.
+priv fn small(n: u64) -> Option<i64> { if n > 65535 { .None } else { .Some(n.to_i64()) } }
+
+test "boxes that lie about their length are refused" {
+    let b = b"\x00\x00\x00\x10moov\x00\x00\x00\x08free"
+    assert box_at(b, 0, 16) is .Some(p) && p.from == 8 && p.to == 16
+    assert inside(b, Part { name: 0, from: 8, to: 16 }, "free") is .Some(_)
+    assert inside(b, Part { name: 0, from: 8, to: 16 }, "trak") is .None
+    // Longer than what is around it, shorter than its own head, and cut off.
+    assert box_at(b, 0, 15) is .None
+    assert box_at(b"\x00\x00\x00\x04moov", 0, 8) is .None
+    assert box_at(b"\x00\x00\x00", 0, 3) is .None
+    assert box_at(b"\x00\x00\x00\x01moov\xff\xff\xff\xff\xff\xff\xff\xff", 0, 16) is .None
+}
+
+test "elements that lie about their length are refused" {
+    // An 0xa3 of two bytes, and an 0x4dbb with nothing in it.
+    let b = b"\xa3\x82\x01\x02\x4d\xbb\x80"
+    let .Some(all) = elements(b) else { fail std.NotFound {} }
+    assert all.len() == 2 && whole(b, all[0]) == .Some(0x0102) && all[1].name == 0x4dbb
+    assert elements(b"\xa3\x83\x01\x02") is .None
+    assert elements(b"\x00\x81\x01") is .None
+    // One that doesn't know its length reaches past everything.
+    assert element_at(b"\xa3\xff", 0) is .Some(p) && p.to == std.u64.MAX
+    assert element_at(b"\xa3\x00", 0) is .None
+}
+
+test "sound that hides something is left to ffprobe" {
+    let t = peebee.Track { index: 0, kind: "Audio", codec: "aac" }
+    // LC at 48,000 with 6 channels.
+    assert aac(mut t, b"\x11\xb0") && t.rate == 48000 && t.channels == 6 && t.profile == "LC"
+    // The same at 22,050, one that says HE-AAC, and one cut short.
+    assert !aac(mut t, b"\x13\x90")
+    assert !aac(mut t, b"\x2b\x11")
+    assert !aac(mut t, b"\x11")
+}
+
+test "colours, languages and frame rates" {
+    assert range_of(.Some(16)) == .Some("HDR10") && range_of(.Some(1)) == .Some("SDR") && range_of(.Some(2)) is .None
+    assert letters(0x15c7) == .Some("eng") && letters(0x55c4) == .Some("und") && letters(0) is .None
+    assert tidy(23.976) == 24000.0 / 1001.0 && tidy(24.001) == 24.0 && tidy(12.5) == 12.5
+    assert ticks(20, 1) == .Some(200_000_000) && ticks(1, 0) is .None && ticks(std.u64.MAX, 1) is .None
+}
