@@ -91,7 +91,7 @@ struct Job {
     secret: peebee.Secret
     libraries: Vec<peebee.Library>
     /// The size and time of each file when its header was last read.
-    known: Map<str, (i64, i64)>
+    known: Map<str, (i64, i64, peebee.Id)>
     /// When each picture was last changed.
     pictures: Map<str, i64>
 }
@@ -118,9 +118,9 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
 
 priv fn begin(mut st: peebee.State) -> Job {
     st.scanning = true
-    let known: Map<str, (i64, i64)> = Map.new()
+    let known: Map<str, (i64, i64, peebee.Id)> = Map.new()
     // A file that couldn't be read is tried again.
-    for i in st.items { if i.media.ticks > 0 { known.insert(i.path.clone(), (i.size, i.modified)) } }
+    for i in st.items { if i.media.ticks > 0 { known.insert(i.path.clone(), (i.size, i.modified, i.id)) } }
     let pictures: Map<str, i64> = Map.new()
     for i in st.items { if !i.poster.is_empty() { pictures.insert(i.poster.clone(), i.poster_modified) } }
     Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, pictures }
@@ -161,6 +161,16 @@ priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { std.sy
 
 priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) }
 
+/// The film among `files`, which are in its folder. A trailer or a sample is only taken if there is nothing else.
+priv fn film_in(files: Vec<std.sys.DirEntry>) -> Option<u64> {
+    let only = files.find_index({ f =>
+        let stem = peebee.names.split_ext(f.name).0
+        is_film(f) && !peebee.names.is_extra(stem) && !std.text.ascii_lower_str(stem).ends_with(" sample")
+    })
+    if only is .Some(_) { return only }
+    files.find_index({ f => is_film(f) })
+}
+
 /// Adds a file with what its header says, which is only read if the file has changed.
 priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { .. } => {
@@ -171,7 +181,7 @@ priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: 
     i.modified = st.modified.ns
     // When this copy of the file came here. Its own date may be years older.
     i.added = std.num.max(st.changed.ns, st.modified.ns)
-    let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified
+    let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
     if !same { i.media = peebee.header.read(i.path, st.len) ?? (peebee.probe.read(i.path, bell) ?? peebee.Media {}) }
     out.found.push(peebee.Found { item: move i, same })
 }
@@ -221,6 +231,9 @@ priv fn padded(n: i64) -> str {
 priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let path = std.path.join(root, e.name)
     let name = e.name.clone()
+    // A film in a folder of its own is known by the folder, so a better copy with another name is the
+    // same film (DIFF-19).
+    let id = job.secret.id("Movie", path)
     let poster = ""
     let poster_modified: i64 = 0
     if e.kind is .Dir {
@@ -228,14 +241,14 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
         let beside = picture_in(job, path, inside)
         poster = beside.0.clone()
         poster_modified = beside.1
-        let .Some(at) = inside.find_index({ f => is_film(f) }) else { return }
+        let .Some(at) = film_in(inside) else { return }
         path = std.path.join(path, inside[at].name)
     } else if is_film(e) {
         name = peebee.names.split_ext(e.name).0
     } else {
         return
     }
-    add(peebee.Item { id: job.secret.id("Movie", path), kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name, path, poster, poster_modified }, job, bell, mut out)
+    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name, path, poster, poster_modified }, job, bell, mut out)
 }
 
 /// A show is a folder of season folders, or of episodes, or of both.
@@ -245,6 +258,8 @@ priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
     let (name, year) = peebee.names.split_year(e.name)
     let series = job.secret.id("Series", at)
     let seasons: Vec<i64> = []
+    let taken: Set<peebee.Id> = Set.new()
+    let title = peebee.names.fold(name)
     let inside = listing(at, mut out)
     let (poster, poster_modified) = picture_in(job, at, inside)
     for part in inside {
@@ -258,14 +273,20 @@ priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
             files = listing(dir, mut out)
         }
         for f in files {
-            if !is_film(f) { continue }
+            if !is_film(f) || peebee.names.is_extra(peebee.names.split_ext(f.name).0) { continue }
             let stem = peebee.names.split_ext(f.name).0
-            let .Some((in_name, number)) = peebee.names.episode_numbers(stem) else { continue }
-            let n = folder ?? in_name
+            let (in_name, number) = peebee.names.episode_numbers(stem, title)
+            // Beside the seasons, a video without a number is more likely a trailer than an episode.
+            if folder is .None && number is .None { continue }
+            let n = folder ?? in_name ?? 1
             let season = job.secret.id("Season", "$at#$n")
             if !seasons.contains(n) { seasons.push(n) }
             let path = std.path.join(dir, f.name)
-            add(peebee.Item { id: job.secret.id("Episode", path), kind: .Episode, library, parent: season, sort: "${padded(n)} ${padded(number)} ${peebee.names.sort_name(stem)}", search: peebee.names.fold(stem), name: stem, number: .Some(number), season_number: .Some(n), series: .Some(series), season: .Some(season), path }, job, bell, mut out)
+            // Known by its number, so a better copy is the same episode (DIFF-20). A second file with the
+            // same number, or one without, is known by its path.
+            let id = if number is .Some(e) { job.secret.id("Episode", "$at#$n#$e") } else { job.secret.id("Episode", path) }
+            if !taken.insert(id) { id = job.secret.id("Episode", path) }
+            add(peebee.Item { id, kind: .Episode, library, parent: season, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(stem)}", search: peebee.names.fold(stem), name: stem, number, season_number: .Some(n), series: .Some(series), season: .Some(season), path }, job, bell, mut out)
         }
     }
     if seasons.is_empty() { return }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Server } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
@@ -628,6 +628,29 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await extraOne(); mkdirSync(join(dir, 'Broken (2000)'), { recursive: true }); writeFileSync(join(dir, 'Broken (2000)/Broken (2000).mp4'), 'this is not a video')
     put('Extra Three (2003)'); await scan(api, 'Extra Three', () => has('Extra Three')); assert.ok(server.running)
     const broken = (await api.movies()).Items.find(i => plain(i.Name) === 'Broken'); assert.ok(broken && !broken.RunTimeTicks)
+  })
+  test('DIFF-19 a film replaced by a better copy', async () => {
+    put('Swap (2004)'); await scan(api, 'Swap', () => has('Swap')); const { Id } = await has('Swap'); await api.watched(Id); await api.favourite(Id)
+    renameSync(join(dir, 'Swap (2004)/Swap (2004).mp4'), join(dir, 'Swap (2004)/Swap (2004) 4K.mp4'))
+    const now = async () => { const m = await has('Swap'); return m && (await api.item(m.Id)).MediaSources[0].Path.endsWith('4K.mp4') && m }
+    await scan(api, 'the new copy', now); const m = await now(), s = await api.state(m.Id)
+    assert.deepEqual([m.Id === Id, s.Played, s.IsFavorite], differs({ jellyfin: [false, false, false], peebee: [true, true, true] }))
+  })
+  test('SHOW-6 SHOW-7 DIFF-20 episodes named in other ways', async () => {
+    const shows = join(tmp, 'other-shows'), clip = file('A Green Sea (2005)'), at = n => join(shows, n), add = n => { mkdirSync(dirname(at(n)), { recursive: true }); copyFileSync(clip, at(n)) }
+    const named = ['1x02', 'Kilo - 1x03 - Name', 'Kilo S01.E04', 'S01 E05', 'Episode 6', 'Episode 07 - Name', 'Ep 8', 'E09', '10 - Name', '11', '12. Name', 'Kilo 13', 'season 1 episode 14', 'Kilo S01E15-E16']
+    for (const n of named) add(`Kilo/Season 1/${n}.mp4`); add('Kilo/Season 1/Behind the Camera.mp4'); add('Lima/Lima 1x01.mp4'); add('Lima/Lima 02.mp4')
+    assert.equal((await addLibrary(api, 'Other shows', 'tvshows', shows)).status, 204)
+    try {
+      const episodes = async name => { const s = (await api.items('recursive=true&includeItemTypes=Series')).Items.find(s => s.Name === name); return s ? (await api.get(`/Shows/${s.Id}/Episodes?userId=${api.userId}`)).json.Items : [] }
+      await scan(api, 'the other shows', async () => { const k = await episodes('Kilo'), l = await episodes('Lima'); return k.length === named.length + 1 && l.length === 2 && [...k, ...l].every(e => e.RunTimeTicks > 0) })
+      const kilo = await episodes('Kilo'); assert.deepEqual(kilo.filter(e => e.IndexNumber).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), named.map((n, i) => [1, i + 2, n]))
+      assert.equal(kilo.filter(e => !e.IndexNumber).length, 1); if (TARGET === 'peebee') assert.ok(!kilo.at(-1).IndexNumber)
+      assert.deepEqual((await episodes('Lima')).map(e => e.IndexNumber).sort(), [1, 2])
+      const two = kilo[0].Id; await api.watched(two); await api.favourite(two); renameSync(at('Kilo/Season 1/1x02.mp4'), at('Kilo/Season 1/1x02 better copy.mp4'))
+      const now = async () => (await episodes('Kilo')).find(e => e.IndexNumber === 2 && e.RunTimeTicks > 0 && e.Name !== '1x02')
+      await scan(api, 'the new copy', now); const e = await now(), s = await api.state(e.Id); if (TARGET === 'peebee') assert.deepEqual([e.Id === two, s.Played, s.IsFavorite], [true, true, true])
+    } finally { await api.del('/Library/VirtualFolders?name=Other%20shows&refreshLibrary=true') }
   })
   test('SYS-5 everything survives a restart', async () => {
     await extraOne(); const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
