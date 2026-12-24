@@ -178,18 +178,38 @@ priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<S
 }
 
 /// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
-pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, waker: std.sys.Waker)
+pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (try jobs.recv()) is .Ok(j) {
         let a = answer_slowly(j.req, state)
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
-        waker.wake()
+        finished(errands, 1, waker)
     }
 }
 
-/// `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>): serve.Answers
+/// Counts one more thing for another thread to do. It comes before the thread is told, so that the count never runs short.
+priv fn started(errands: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = std.sync.Shared.with(errands) { n => n.fetch_add(1, .AcqRel) } }
+priv fn dropped(errands: std.sync.Shared<std.sync.Atomic<u64>>, many: u64) { let _ = std.sync.Shared.with(errands) { n => n.fetch_sub(many, .AcqRel) } }
+/// Another thread has left what it made where the server will look, so `many` things are done. Wakes the server.
+pub fn finished(errands: std.sync.Shared<std.sync.Atomic<u64>>, many: u64, waker: std.sys.Waker) {
+    dropped(errands, many)
+    waker.wake()
+}
+
+/// Asks for a scan. A full bell means that one is already waiting to start, and it will see this change.
+pub fn ring(bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>) {
+    started(errands)
+    if !bell.try_send(()).is_ok() { dropped(errands, 1) }
+}
+
+priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>, move order: peebee.media.Order, move waiter: Option<peebee.media.Waiter>) {
+    started(errands)
+    let _ = media.send(.Asked { order: move order, waiter: move waiter })
+}
+
+/// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>): serve.Answers
     needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request) -> Option<Answer> {
@@ -197,18 +217,20 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         try {
             let a = take_apart(req)?
             if listed(SLOW, a.route) {
-                return if jobs.try_send(serve.Job { line, req: req.clone() }).is_ok() { .None } else { .Some(status(503)) }
+                started(errands)
+                if jobs.try_send(serve.Job { line, req: req.clone() }).is_ok() { return .None }
+                dropped(errands, 1)
+                return .Some(status(503))
             }
             let (out, scan, orders) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
                 (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders))
             }
-            // A full bell means a scan is already waiting to start, and it will see this change.
-            if scan { let _ = bell.try_send(()) }
-            for o in move orders { let _ = media.send(.Asked { order: move o, waiter: .None }) }
+            if scan { ring(bell, errands) }
+            for o in move orders { ask_media(media, errands, move o, .None) }
             match move out {
                 .Later(order) => {
-                    let _ = media.send(.Asked { order: move order, waiter: .Some(peebee.media.Waiter { line, req: req.clone() }) })
+                    ask_media(media, errands, move order, .Some(peebee.media.Waiter { line, req: req.clone() }))
                     .None
                 }
                 now => .Some(move now)
@@ -234,6 +256,8 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         std.sync.Shared.with_mutex(state) { mut st => st.settle() }
         std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
     }
+
+    fn busy() -> bool { std.sync.Shared.with(errands) { n => n.load(.Acquire) > 0 } }
 }
 
 /// What a browser asks before a web page from elsewhere may call us. `*` doesn't cover `Authorization`.
