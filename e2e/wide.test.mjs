@@ -1,0 +1,105 @@
+// Hard days: what is too slow or too rough for every change. Runs nightly, and with e2e/run.sh wide.
+// Only against Peebee: these say how it should hold up, not how Jellyfin does.
+import { test, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import net from 'node:net'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
+
+const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
+const withServer = async f => { const s = await readyServer(); try { await f(s.admin, s.server) } finally { if (s.server.running) await s.server.close() } }
+const ticks = pid => { const f = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return +f[11] + +f[12] }
+const memory = pid => +readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
+const ms = async f => { const t = performance.now(); await f(); return performance.now() - t }
+/// The same "random" numbers for the same seed, so that a failure can be repeated: SEED=123 e2e/run.sh wide HARD-1
+const random = seed => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
+
+describe('hard days', { concurrency: false, timeout: 600000 }, () => {
+  test('HARD-1 malformed requests', () => withServer(async (api, server) => {
+    const seed = +(process.env.SEED ?? Date.now() % 1e9), next = random(seed), below = n => Math.floor(next() * n), pick = a => a[below(a.length)]
+    const paths = ['/', '/web/', '/Items', `/Items/${'f'.repeat(32)}`, '/Users/Me', '/Startup/Complete', '/System/Info', '/%00', '/%ff%fe', '/%', '/a/../../etc/passwd', '//', '/Items/-', `/Items/${'-'.repeat(40)}`, '/UserViews', '/Library/VirtualFolders', `/Items/${'9'.repeat(40)}`, `/${'é'.repeat(9)}`, '/Shows/x/Episodes', '/Videos/1/stream.mp4', '/socket', '/DisplayPreferences/x', '/Playback/BitrateTest']
+    const queries = ['', '?', '?a', '?=', '?ApiKey=', `?ApiKey=${api.token}`, `?ApiKey=${api.token}&limit=-1&startIndex=9223372036854775807`, `?ApiKey=${api.token}&searchTerm=%ff`, `?ApiKey=${api.token}&ids=,,,`, `?ApiKey=${api.token}&recursive=true&sortBy=,,,&limit=-9223372036854775808`, `?ApiKey=${api.token}&size=-1`, `?${'a=1&'.repeat(300)}`]
+    const bodies = ['', '{', '{}', '[]', 'null', '"x"', '{"Username":1,"Pw":[]}', '['.repeat(5000), '{"Username":"\\ud800","Pw":""}', '\0', '1e999']
+    const lengths = b => below(12) ? `Content-Length: ${Buffer.byteLength(b)}` : pick(['Content-Length: -1', 'Content-Length: 99999999999999999999', 'Transfer-Encoding: chunked', 'Content-Length: 1\r\nContent-Length: 2', 'Expect: 100-continue'])
+    const one = () => new Promise(done => {
+      const body = pick(bodies), raw = `${pick(['GET', 'POST', 'DELETE', 'HEAD', 'OPTIONS', 'PUT', 'BREW'])} ${pick(paths)}${pick(queries)} HTTP/1.1\r\nHost: x\r\nAuthorization: ${pick(['', 'MediaBrowser', 'MediaBrowser Token="', 'MediaBrowser =""', `MediaBrowser ${'x="y",'.repeat(200)}`])}\r\nRange: ${pick(['', 'bytes=0-', 'bytes=-', 'bytes=9223372036854775807-', 'bytes=5-1'])}\r\n${lengths(body)}\r\nConnection: ${pick(['close', 'keep-alive', 'Upgrade'])}\r\n\r\n${body}`
+      const s = net.connect(server.port, '127.0.0.1', () => { s.write(below(20) ? raw : raw.slice(0, below(raw.length))); if (!below(25)) s.end() })
+      s.setTimeout(300, () => s.destroy()); s.on('data', () => {}); s.on('error', () => {}); s.on('close', done)
+    })
+    const end = Date.now() + 20000; let n = 0
+    await Promise.all(Array.from({ length: 24 }, async () => { while (Date.now() < end && server.running) { await one(); n++ } }))
+    assert.ok(server.running, `it stopped after ${n} requests with SEED=${seed}:\n${server.log}`)
+    assert.equal((await api.get('/Users/Me')).status, 200, `SEED=${seed}`)
+  }))
+
+  test('HARD-2 viewers who stop reading, and callers who never finish', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-')), film = join(dir, 'Big (2020)'); mkdirSync(film); copyFileSync(clip, join(film, 'Big (2020).mp4')); truncateSync(join(film, 'Big (2020).mp4'), 300 << 20)
+    try {
+      await addLibrary(api, 'Big', 'movies', dir); await api.post('/Library/Refresh'); await until('the film', async () => (await api.items('recursive=true&searchTerm=Big')).TotalRecordCount === 1)
+      const { Id } = (await api.items('recursive=true&searchTerm=Big')).Items[0], path = `/Videos/${Id}/stream.mp4?static=true&ApiKey=${api.token}`
+      const stuck = await Promise.all(Array.from({ length: 300 }, (_, i) => new Promise((ok, no) => { const s = net.connect(server.port, '127.0.0.1', () => { s.write(i % 2 ? 'GET /System/Pi' : `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`); s.pause(); ok(s) }); s.on('error', no) })))
+      await sleep(1000); const before = ticks(server.proc.pid); await sleep(3000)
+      assert.ok(ticks(server.proc.pid) - before <= 5, 'it is busy while everyone is stuck')
+      assert.ok(await ms(() => api.get('/System/Ping')) < 200, 'others wait')
+      const got = await api.get(path); assert.equal(got.buf.length, 300 << 20)
+      assert.ok(memory(server.proc.pid) < 60, `${memory(server.proc.pid)} MB`)
+      for (const s of stuck) s.destroy()
+      await until('it to let go of them', () => readdirSync(`/proc/${server.proc.pid}/fd`).length < 60, 10000)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
+
+  test('HARD-3 killed while it is saving', () => withServer(async (api, server) => {
+    const films = (await api.items('recursive=true&includeItemTypes=Movie')).Items.map(i => i.Id)
+    for (let round = 0; round < 8; round++) {
+      const kept = new Map(), saving = films.map(async (id, i) => { for (let n = 0; n < 200; n++) { const on = (n + i) % 2 === 0; try { if ((await api.favourite(id, on)).status === 200) kept.set(id, on) } catch { return } } })
+      await sleep(50 + round * 40); server.proc.kill('SIGKILL'); await server.exited; await Promise.all(saving)
+      await server.start()
+      for (const i of (await api.items('recursive=true&includeItemTypes=Movie&enableUserData=true')).Items) assert.equal(typeof i.UserData.IsFavorite, 'boolean')
+      assert.equal((await api.get('/Users/Me')).status, 200, 'the sign-in is gone')
+      assert.ok(kept.size > 0)
+    }
+  }))
+
+  test('HARD-4 ffmpeg stops in the middle', () => withServer(async (api, server) => {
+    const { Id } = await api.movie('Deep Trench'), device = { MaxStreamingBitrate: 8000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
+    for (let i = 0; i < 3; i++) {
+      const info = (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json, url = info.MediaSources[0].TranscodingUrl
+      const list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`), first = (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/m)[0], piece = new URL(first, main)
+      try { execFileSync('pkill', ['-9', '-P', `${server.proc.pid}`, 'ffmpeg']) } catch { /* It had finished already. */ }
+      await until('the first piece after all', async () => (await api.get(piece.pathname + piece.search)).status === 200, 30000)
+    }
+    assert.ok(server.running)
+  }))
+
+  test('HARD-5 a library of 5,000 films', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-')), words = ['Amber', 'Basalt', 'Cobalt', 'Delta', 'Ember', 'Fjord', 'Garnet', 'Harbor', 'Indigo', 'Jasper']
+    try {
+      const seed = join(dir, 'clip.mp4'), lib = join(dir, 'films'); copyFileSync(clip, seed); mkdirSync(lib)
+      for (let i = 0; i < 5000; i++) { const n = `${words[i % 10]} ${words[i / 10 % 10 | 0]} ${i} (${1950 + i % 75})`; mkdirSync(join(lib, n)); linkSync(seed, join(lib, n, `${n}.mp4`)) }
+      await addLibrary(api, 'Many', 'movies', lib); await api.post('/Library/Refresh')
+      await until('the scan', async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Amber&limit=0')).TotalRecordCount === 950 /* as a first or second word */, 120000)
+      const seen = new Set()
+      for (let at = 0; at < 5100; at += 100) for (const i of (await api.items(`recursive=true&includeItemTypes=Movie&sortBy=SortName&startIndex=${at}&limit=100`)).Items) { assert.ok(!seen.has(i.Id), 'listed twice'); seen.add(i.Id) }
+      assert.ok(seen.size >= 5000)
+      assert.ok(await ms(() => server.restart()) < 5000, 'slow to start')
+      assert.ok(memory(server.proc.pid) < 80, `${memory(server.proc.pid)} MB`)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
+
+  test('HARD-6 a damaged film among good ones', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-')), whole = readFileSync(clip), next = random(+(process.env.SEED ?? 7))
+    try {
+      for (let i = 0; i < 200; i++) {
+        const d = join(dir, `Broken ${i} (2000)`), b = Buffer.from(whole); mkdirSync(d)
+        for (let k = 0; k < 1 + i % 30; k++) b[Math.floor(next() * (i % 2 ? 4000 : b.length))] = Math.floor(next() * 256)
+        appendFileSync(join(d, 'film.mp4'), i % 5 ? b : b.subarray(0, Math.floor(next() * b.length)))
+      }
+      await addLibrary(api, 'Broken', 'movies', dir); await api.post('/Library/Refresh')
+      await until('the scan', async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Broken&limit=0')).TotalRecordCount === 200, 120000)
+      assert.ok(server.running); assert.equal((await api.signIn(USER, PASS)).status, 200)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
+})

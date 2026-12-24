@@ -37,5 +37,7 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 - `e2e/run.sh peebee AUTH` runs one area.
 - Changed a test? `e2e/run.sh jellyfin` runs just its group on real Jellyfin and records it in
   `e2e/jellyfin-passed`. Commit that too. Use `--all` if you changed a helper the tests share.
+- **Keep the regular tests tight:** the server's run in under a minute, and no single one takes over 5 s.
+  What is slower or rougher goes in `e2e/wide.test.mjs`, which runs every night (`e2e/run.sh wide`).
 - `blood build --dev` is four times faster than a release build.
 - Jellyfin's speed is already recorded. Measure one stage at a time, with nothing else running.
