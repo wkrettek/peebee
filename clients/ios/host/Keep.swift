@@ -32,6 +32,7 @@ enum Keep {
         var q = query(name)
         q[kSecValueData] = Data(text.utf8)
         q[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        let result = SecItemAdd(q as CFDictionary, nil)
+        if result != errSecSuccess { NSLog("Peebee: could not remember the \(name): error \(result)") }
     }
 }

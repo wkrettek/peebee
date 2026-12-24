@@ -43,7 +43,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
             ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
         }
         s.surface.frame_with(s.app, handle, peebee.app.draw)
-        if s.app.follow(s.surface.window) {
+        if s.app.follow(mut s.surface.window) {
             s.surface.window.invalidate()
             s.surface.frame_with(s.app, handle, peebee.app.draw)
         }
@@ -123,13 +123,15 @@ pub fn places(handle: u64) -> u32 {
     s.out.len().to_u32()
 }
 
-/// Whether what is being typed is a password, so that the keyboard mustn't learn it.
-@export("app_secret")
-pub fn secret(handle: u64) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+/// Readies the box that is being typed in, as a JSON list of one [[peebee.app.Seen]] or none, and gives its length.
+@export("app_typing")
+pub fn typing(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    for x in peebee.app.seen(s.surface.window) { if x.focused && x.secret { return true } }
-    false
+    let one: Vec<peebee.app.Seen> = []
+    for x in peebee.app.seen(s.surface.window) { if x.focused && x.role == "textbox" { one.push(x.clone()) } }
+    s.out = std.json.encode<Vec<peebee.app.Seen>>(one)
+    s.out.len().to_u32()
 }
 
 /// Copies out what the last of the calls above readied.
