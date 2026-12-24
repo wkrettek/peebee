@@ -1,7 +1,7 @@
 /// Users and what they may do.
 namespace peebee.users
 
-pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<http.Outcome> fails { peebee.Refuse } {
+pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
     if a.route != "GET users/me" { return .None }
     let .Some(u) = st.user(a.user()?.id) else { fail peebee.Refuse { status: 401 } }
     let j = peebee.J.new()

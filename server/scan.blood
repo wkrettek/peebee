@@ -1,7 +1,7 @@
 /// Libraries, and finding the files in them.
 namespace peebee.scan
 
-pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<http.Outcome>
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
     needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error }
 {
     match a.route {
@@ -22,7 +22,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<h
     }
 }
 
-priv fn folders(st: peebee.State) -> http.Outcome {
+priv fn folders(st: peebee.State) -> peebee.Answer {
     let j = peebee.J.new()
     j.open("[")
     for l in st.libraries {
@@ -55,7 +55,7 @@ priv fn folders(st: peebee.State) -> http.Outcome {
 }
 
 /// The folders come from `paths` in the address, from the body, or from both.
-priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> http.Outcome needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
+priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
     if name.is_empty() || (kind != "movies" && kind != "tvshows") { fail peebee.Refuse { status: 400 } }
@@ -88,7 +88,7 @@ struct Job {
 }
 
 /// Scans whenever `bell` rings, until it is closed.
-pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, server: http.ServerHandle) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, waker: std.sys.Waker) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     while (try bell.recv()).is_ok() {
         let job = std.sync.Shared.with_mutex(state) { mut st => begin(mut st) }
         let ids: Vec<peebee.Id> = []
@@ -100,7 +100,7 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
             st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut found) })
             st.scanning = false
         }
-        server.wake()
+        waker.wake()
     }
 }
 

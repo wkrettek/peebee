@@ -58,7 +58,7 @@ pub fn check_password(password: str, hash: str) -> bool {
 }
 
 /// Setup's calls, which are open to anyone until it is finished and closed to everyone afterwards.
-pub fn setup(a: peebee.Ask, mut st: peebee.State) -> Option<http.Outcome> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+pub fn setup(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     let .Some(first) = a.parts.get_view(0) else { return .None }
     if !first.eq_ignore_ascii_case("startup") { return .None }
     if st.ready { fail peebee.Refuse { status: 401 } }
@@ -79,14 +79,14 @@ pub fn setup(a: peebee.Ask, mut st: peebee.State) -> Option<http.Outcome> needs 
     }
 }
 
-pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<http.Outcome> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     if a.route != "POST sessions/logout" { return .None }
     st.sign_out(a.user()?.token)?
     .Some(peebee.status(204))
 }
 
 /// The requests that need a password's hash. Runs without holding the state, except where it says so.
-pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> http.Outcome
+pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
     needs { std.sys.Random, std.sys.Clock } fails { peebee.Refuse, std.os.Errno }
 {
     if a.route == "POST startup/user" { return first_user(req, state)? }
@@ -118,7 +118,7 @@ pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mu
     }
 }
 
-priv fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> http.Outcome
+priv fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer
     needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
 {
     if std.sync.Shared.with_mutex(state, { mut st => st.ready }) { fail peebee.Refuse { status: 401 } }

@@ -14,6 +14,8 @@ for what in "$@"; do
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
       cp web/index.html web/peebee.js "$out/web.new/"
       cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"
+      # Browsers that take gzip get these, a third of the size.
+      gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
     native) if [ -d native ]; then blood build peebee.native.main -o "$out/peebee-native"; fi ;;
     *) echo "clients: unknown part $what" >&2; exit 2 ;;

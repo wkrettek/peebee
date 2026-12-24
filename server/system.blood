@@ -6,7 +6,7 @@ priv const VERSION: str = "12.4.0"
 /// Apps refuse a server that gives any other name.
 priv const PRODUCT: str = "Jellyfin Server"
 
-pub fn route(a: peebee.Ask, st: peebee.State) -> Option<http.Outcome> fails { peebee.Refuse } {
+pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
     match a.route {
         "GET " | "GET web" => .Some(.Reply(http.Response.empty(302).with_header("Location", "/web/")))
         "GET system/ping" | "POST system/ping" => {

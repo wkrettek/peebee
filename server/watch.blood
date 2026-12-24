@@ -1,4 +1,4 @@
 /// Watched, favourites, resume points and next up.
 namespace peebee.watch
 
-pub fn route(_a: peebee.Ask, _req: http.Request, mut _st: peebee.State) -> Option<http.Outcome> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } { .None }
+pub fn route(_a: peebee.Ask, _req: http.Request, mut _st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } { .None }
