@@ -14,10 +14,12 @@ e2e/  perf/        tests and measurements
 
 | File | Owns |
 |---|---|
-| `main.blood` | options, starting and stopping |
+| `main.blood` | options, threads, starting and stopping |
 | `api.blood` | taking requests apart, sign-in checks, handing each to its area |
-| `store.blood` | the database, and the copy of it in memory |
-| `auth.blood`, `users.blood` | sign-in, sessions, users, permissions |
+| `store.blood` | the database, the copy of it in memory, and the types both use |
+| `json.blood` | writing JSON |
+| `system.blood` | what the server says about itself |
+| `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood`, `names.blood` | finding files, reading their headers, names and numbers |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `files.blood` | sending files and byte ranges |
@@ -25,13 +27,36 @@ e2e/  perf/        tests and measurements
 | `watch.blood` | watched, favourites, resume points, next up |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
-people can work in two areas without touching the same file.
+people can work in two areas without touching the same file. Each also has its own namespace, such as
+`peebee.scan`, so two areas can use the same name for a helper. What they share is in `peebee`.
+
+**A request** arrives as an `Ask`. Its `route` is the method and path in lower case, with `*` for each
+ID and `#` for each number, so an area matches `"GET items/*"` and finds the ID in `a.ids[0]`.
+
+**A `route`** is given the `Ask`, the raw request if it needs the body, and `State`. It returns the
+answer, `.None` for "not mine", or fails `Refuse { status }`. `J` writes the JSON.
+
+**To read,** use `State`: `st.items`, `st.item(id)`, `st.user(id)`. Never query the database for an answer.
+**To change something,** add a function to `State` in `store.blood` that writes to the database first and
+to memory second, so a failed write changes neither. On another thread, push to `State.late` instead.
+
+**IDs** come from `State.secret`, so nobody can work one out from a path (DIFF-13). There is no other way
+to derive one.
+
+**Nothing is open by accident.** `api.blood` refuses a request without a sign-in before any area sees
+it, unless its route is in `OPEN`. Add a route there only if SPEC.md says it needs no sign-in.
+
+**Threads.** One thread answers requests and owns both the database and the changes to `State`. A
+second works out password hashes, which take 0.1 s, and a third scans. They hold `State` only for
+moments, leave what they made in `State.late`, and wake the first, which saves it. Ask for a scan by
+setting `scan_wanted`.
 
 **Decisions**
 
 - **Reads come from memory, and SQLite is the record of changes.** A database query for every answer
   can't reach half the floor. Loading at the start must stay inside PERF-1.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
+- **`State.items` is always in name order.** A list by name is a walk, not a sort.
 - **One writer.** Blood's `sql.Db` can't be shared between threads. Background work hands its results
   to the thread that owns it. DIFF-12 depends on this.
 - **ffmpeg does the media work, as a separate program.** Starting it costs about 100 ms, so don't
@@ -70,6 +95,15 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 ## What we learned about Blood 0.0.22
 
 - `http.Exchange` with a `/*rest` route lets us match paths in any case, as Jellyfin does.
+- An exact path in the router hides `/*rest` for every method, not only its own. Paths on the slow
+  thread (`SLOW` in `api.blood`) are exact, so they are registered for the other methods too.
+- `Shared.with_mutex(s) { mut x => ... }` passes failures on by itself. A `?` after it is an error.
+- `Task.cancel` doesn't end a `Process.run` that is waiting. Use `spawn_io` and look up now and then,
+  as `probe.blood` does.
+- A poller inside a task scope wakes every second, whatever its timeout (`CANCEL_POLL_BACKSTOP_NS`
+  in `std`). An idle server therefore wakes once a second. PERF-4 has to get round that.
+- `blood build --dev` takes 25 s where a release build takes 100 s. Run the tests on it with
+  `PEEBEE=path e2e/run.sh peebee`.
 - `Outcome.Reply` sends a length. `Outcome.Pull` streams in chunks without one, and closes the
   connection. PLAY-1 needs the length.
 - `pull` that returns `Wait` runs again only on the next turn of the loop. Use `ServerHandle.wake`
@@ -84,5 +118,5 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
   tells the page where it is.
 
 The branch `wip-server-draft` holds a server written before the spec. It doesn't compile and gets some
-behaviour wrong, but its name parsing, database layer and probe reading passed their unit tests and
-are worth taking.
+behaviour wrong. Its name parsing and probe reading are in `server/` now. What is still worth reading
+there is the JSON for tracks and media sources, playback decisions, and the HLS commands.

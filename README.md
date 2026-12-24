@@ -2,13 +2,15 @@
 
 A media server and clients in [Blood](https://github.com/anomalyco/blood) that speak Jellyfin's API.
 
-**Status:** specified and tested, not implemented. [SPEC.md](SPEC.md) says what it must do, and
-`e2e/` checks it. Not affiliated with the Jellyfin project.
+**Status:** the server can be set up, signed in to and scanned, and lists what it found. It can't play
+anything yet, and there are no clients. [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 
 ## Working on it
 
 [AGENTS.md](AGENTS.md) explains setup, how to take an issue, and the rules.
 [ARCHITECTURE.md](ARCHITECTURE.md) says where things go.
+
+`./build.sh` builds the server. `build/peebee --help` says how to run it.
 
 | Command | Checks |
 |---|---|

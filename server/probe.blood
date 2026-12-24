@@ -1,0 +1,118 @@
+/// Reads what a video file holds, by asking ffprobe.
+namespace peebee.probe
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+/// ffprobe writes some numbers as text, so both forms count.
+priv fn num_at(v: std.json.Value, key: str) -> f64 {
+    if v.get_view(key) is .Some(x) {
+        if x.as_f64() is .Some(n) { return n }
+        if x.as_str() is .Some(s) { return std.num.parse_f64(s) ?? 0.0 }
+    }
+    0.0
+}
+priv fn int_at(v: std.json.Value, key: str) -> i64 { num_at(v, key).to_i64() }
+
+/// `24000/1001` as a number.
+priv fn ratio(s: str) -> f64 {
+    let parts = s.split("/")
+    if parts.len() != 2 { return 0.0 }
+    let a = std.num.parse_f64(parts[0]) ?? 0.0
+    let b = std.num.parse_f64(parts[1]) ?? 0.0
+    if b == 0.0 { 0.0 } else { a / b }
+}
+
+/// Reads ffprobe's JSON.
+priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
+    let v = std.json.Value.parse(text)?
+    let out = peebee.Media {}
+    if v.get_view("format") is .Some(f) {
+        out.ticks = (num_at(f, "duration") * 10000000.0).to_i64()
+        out.container = text_at(f, "format_name")
+        out.bitrate = int_at(f, "bit_rate")
+    }
+    let .Some(streams) = v.get_view("streams") else { return out }
+    for i in 0..streams.len() {
+        let .Some(s) = streams.at_view(i) else { continue }
+        let kind = match text_at(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
+        let t = peebee.Track { index: int_at(s, "index"), kind, codec: text_at(s, "codec_name") }
+        t.profile = text_at(s, "profile")
+        t.pixels = text_at(s, "pix_fmt")
+        t.width = int_at(s, "width")
+        t.height = int_at(s, "height")
+        t.fps = ratio(text_at(s, "avg_frame_rate"))
+        t.level = int_at(s, "level")
+        t.channels = int_at(s, "channels")
+        t.rate = int_at(s, "sample_rate")
+        t.bitrate = int_at(s, "bit_rate")
+        t.bits = if t.pixels.contains("10") { 10 } else if t.pixels.contains("12") { 12 } else { 8 }
+        if s.get_view("tags") is .Some(tags) {
+            t.lang = text_at(tags, "language")
+            t.title = text_at(tags, "title")
+        }
+        if s.get_view("disposition") is .Some(d) {
+            // Cover art is a "video" stream of one picture.
+            if int_at(d, "attached_pic") == 1 { continue }
+            t.default = int_at(d, "default") == 1
+            t.forced = int_at(d, "forced") == 1
+        }
+        out.tracks.push(move t)
+    }
+    out
+}
+
+/// How long a file may keep ffprobe waiting, in seconds. A drive may have to wake up first.
+priv const PATIENCE: u64 = 30
+
+/// What `path` holds, or `.None` if it isn't a video that can be read. Gives up when `bell` closes.
+pub fn read(path: str, bell: std.sync.Channel<()>) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.command("ffprobe")
+    // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
+    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-i", "file:$path"]
+    try {
+        let m = parse(output(cmd, bell)?.to_str()?)?
+        if m.ticks > 0 { .Some(m) } else { .None }
+    } catch {
+        std.sys.IoError { path: what, kind } => {
+            std.sys.Stdio.eprintln("peebee: could not read $path: $what: $kind")
+            .None
+        }
+        // ffprobe says nothing of use: it isn't a video.
+        std.Malformed { .. } | std.json.Bad { .. } => .None
+    }
+}
+
+/// Runs `cmd` and gives what it wrote. It looks up every second, so a file on a drive that no longer
+/// answers can't keep the server from stopping.
+priv fn output(cmd: std.sys.Command, bell: std.sync.Channel<()>) -> std.bytes.Bytes needs { std.sys.Process } fails { std.sys.IoError } {
+    let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let out = std.bytes.Bytes.new()
+    let waited: u64 = 0
+    let failed: Option<std.sys.IoError> = .None
+    loop {
+        match (try kid.read_stdout_within(mut out, 1000000000)) {
+            .Ok(0) => break
+            .Ok(_) => {}
+            .Err(e) => {
+                waited += 1
+                if !(e.kind is .TimedOut) || waited >= PATIENCE || bell.is_closed() {
+                    failed = .Some(e.clone())
+                    break
+                }
+            }
+        }
+    }
+    // Ends ffprobe if it's still there.
+    kid.abort()
+    if failed is .Some(e) { fail e }
+    out
+}
+
+test "ffprobe output becomes tracks, without cover art" {
+    let p = parse(r#"{"format":{"duration":"14.0","format_name":"matroska,webm","bit_rate":"900"},"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":320,"height":180,"avg_frame_rate":"24000/1001","pix_fmt":"yuv420p10le"},{"index":1,"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}},{"index":2,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"eng"}}]}"#)?
+    assert p.ticks == 140000000
+    assert p.tracks.len() == 2
+    assert p.tracks[0].bits == 10 && p.tracks[0].codec == "hevc"
+    assert p.tracks[1].lang == "eng" && p.tracks[1].codec == "subrip"
+}
