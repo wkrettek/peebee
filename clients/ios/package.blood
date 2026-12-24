@@ -1,0 +1,10 @@
+/// Runs `peebee.app` on an iPhone or iPad. Everything here is called by `host/`, which is Swift.
+Package {
+    name: "peebee.ios"
+    version: "0.1.0"
+    ffi: .Some { value: Ffi { symbols: ["blood_ios_*", "app_*"] } }
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "peebee.app" }
+    ]
+}
