@@ -13,8 +13,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "POST sessions/playing" => .Some(report(a, req, .Start, mut st)?)
         "POST sessions/playing/progress" => .Some(report(a, req, .Progress, mut st)?)
         "POST sessions/playing/stopped" => .Some(report(a, req, .Stop, mut st)?)
-        "GET useritems/resume" => .Some(resume(a, st)?)
-        "GET shows/nextup" => .Some(next_up(a, st)?)
+        "GET useritems/resume" => .Some(resume(a, mut st)?)
+        "GET shows/nextup" => .Some(next_up(a, mut st)?)
         _ => .None
     }
 }
@@ -113,18 +113,24 @@ priv fn left(i: peebee.Item, user: peebee.Id, st: peebee.State) -> (i64, i64) {
     (all, unwatched)
 }
 
-/// The fields of `UserData`, which every item has.
-priv fn fields(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State) {
-    let w = st.watch(user, i.id)
-    j.open("{")
-    if i.kind.plays() {
-        if w.position > 0 && i.media.ticks > 0 { j.n("PlayedPercentage", w.position / std.num.max(i.media.ticks / 100, 1)) }
+/// The fields of `UserData` that depend on the user.
+/// `n` is the item's place, which is only looked at if they have done something.
+pub fn fields(mut j: peebee.J, n: u64, id: peebee.Id, plays: bool, user: peebee.Id, st: peebee.State) {
+    let w = st.watch(user, id)
+    if plays {
+        // Most items, for most people.
+        if w == (peebee.Watch {}) {
+            j.put(b"\"Played\":false,\"PlayCount\":0,\"PlaybackPositionTicks\":0,\"IsFavorite\":false")
+            return
+        }
+        let ticks = st.items[n].media.ticks
+        if w.position > 0 && ticks > 0 { j.n("PlayedPercentage", w.position / std.num.max(ticks / 100, 1)) }
         j.b("Played", w.played)
         j.n("PlayCount", w.plays)
         // Jellyfin's own dates have seven digits after the second, and some apps read no more.
         if w.last > 0 { j.s("LastPlayedDate", std.time.format_rfc3339(std.time.Timestamp { ns: w.last - w.last % 100 })) }
     } else {
-        let (all, unwatched) = left(i, user, st)
+        let (all, unwatched) = left(st.items[n], user, st)
         j.n("PlayedPercentage", if all == 0 { 0 } else { (all - unwatched) * 100 / all })
         j.n("UnplayedItemCount", unwatched)
         j.b("Played", all > 0 && unwatched == 0)
@@ -132,21 +138,16 @@ priv fn fields(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.Stat
     }
     j.n("PlaybackPositionTicks", w.position)
     j.b("IsFavorite", w.favourite)
-    j.id("Key", i.id)
-    j.id("ItemId", i.id)
-    j.close("}")
-}
-
-/// Adds `UserData` to an item's JSON.
-pub fn write(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State) {
-    j.key("UserData")
-    fields(mut j, i, user, st)
 }
 
 priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let .Some(i) = st.item(id) else { fail peebee.Refuse { status: 404 } }
+    let .Some(n) = st.place(id) else { fail peebee.Refuse { status: 404 } }
     let j = peebee.J.new()
-    fields(mut j, i, user, st)
+    j.open("{")
+    j.id("Key", id)
+    j.id("ItemId", id)
+    fields(mut j, n, id, st.items[n].kind.plays(), user, st)
+    j.close("}")
     j.reply()
 }
 
@@ -173,8 +174,9 @@ priv fn yes_or_no(a: peebee.Ask, name: str) -> Option<bool> {
     if a.q_is(name, "true") { .Some(true) } else if a.q_is(name, "false") { .Some(false) } else { .None }
 }
 
+/// Whether the query says anything about watch state.
+pub fn Wanted.any(want: Wanted) -> bool { !(want.played is .None && want.favourite is .None && want.resumable is .None) }
 pub fn Wanted.has(want: Wanted, i: peebee.Item, user: peebee.Id, st: peebee.State) -> bool {
-    if want.played is .None && want.favourite is .None && want.resumable is .None { return true }
     let w = st.watch(user, i.id)
     let played = w.played
     let begun = w.position > 0
@@ -187,19 +189,19 @@ pub fn Wanted.has(want: Wanted, i: peebee.Item, user: peebee.Id, st: peebee.Stat
 }
 
 /// "Continue watching": what has a resume point, most recent first.
-priv fn resume(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn resume(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     let found: Vec<(peebee.Id, i64)> = []
     let media = a.q_all("mediaTypes")
     if media.is_empty() || media.any({ m => m.eq_ignore_ascii_case("Video") }) {
         for (id, w) in st.watched_by(user) { if w.position > 0 { found.push((id, w.last)) } }
     }
-    page(a, mut found, st)?
+    page(a, mut found, mut st)?
 }
 
 /// The episode after the last one watched of each show that is under way, the most recently watched show first.
 /// Specials (season 0) are outside the story, so they are neither the last nor the next.
-priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     let only = a.q_id("seriesId")?
     let found: Vec<(peebee.Id, i64)> = []
@@ -218,7 +220,7 @@ priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
             next = .Some(e.id)
         }
     }
-    page(a, mut found, st)?
+    page(a, mut found, mut st)?
 }
 
 /// Whether `p` is the library, show or season that `i` is in.
@@ -226,7 +228,7 @@ priv fn inside(i: peebee.Item, p: peebee.Id) -> bool { i.library == p || i.paren
 priv fn lists(kinds: Vec<str>, k: peebee.Kind) -> bool { kinds.any({ n => n.eq_ignore_ascii_case(k.name()) }) }
 
 /// The items in `found`, latest first, as the window the request asks for.
-priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     found.sort_by { x, y => y.1.cmp(x.1) }
     let parent = a.q_id("parentId")?
     let only = a.q_all("includeItemTypes")
@@ -239,7 +241,7 @@ priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, st: peebee.State) 
         if !only.is_empty() && !lists(only, i.kind) || lists(but, i.kind) { continue }
         places.push(n)
     }
-    peebee.browse.window(a, places, st)?
+    peebee.browse.window(a, places, mut st)?
 }
 
 test "where something is stopped decides what is kept" {

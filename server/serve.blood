@@ -42,6 +42,9 @@ priv const READ: u64 = 16384
 priv const SMALL: u64 = 16384
 /// What one viewer may be sent before the others get a turn.
 priv const TURN: u64 = 4194304
+/// How many connections' answers are worked out before any is sent. Sending wakes the other side, so
+/// answers that leave together cost far less than the same ones sent in turn.
+priv const TOGETHER: u64 = 16
 /// Unanswered requests wait while this much is still to be sent.
 priv const BACKLOG: u64 = 262144
 
@@ -131,6 +134,8 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
 {
     let events: Vec<std.sys.PollEvent> = []
     let done: Vec<Done> = []
+    // Connections whose answers are ready to be sent.
+    let ready: Vec<u64> = []
     while !s.over() && Answers.busy() == busy {
         let wait: Option<u64> = if s.next_due == std.u64.MAX { .None } else { .Some((s.next_due - std.num.min(s.now, s.next_due)) * 1000000) }
         let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
@@ -146,11 +151,15 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
                 token => if s.find(token) is .Some(i) {
                     if e.error || (e.hangup && !e.readable) { s.close(i) } else {
                         if e.writable { s.push(i) }
-                        if e.readable && s.lines[i].fd >= 0 && s.lines[i].watch == .Read { s.read(i) }
+                        if e.readable && s.lines[i].fd >= 0 && s.lines[i].watch == .Read && s.read(i) {
+                            ready.push(token)
+                            if ready.len() >= TOGETHER { s.send_all(mut ready) }
+                        }
                     }
                 }
             }
         }
+        s.send_all(mut ready)
         if s.now >= s.next_due { s.sweep() }
     }
 }
@@ -292,15 +301,29 @@ priv fn Loop.stop(mut s: Loop) needs { std.sys.Net, std.sys.Fs, std.sys.Poll } {
     }
 }
 
-priv fn Loop.read(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+/// Sends what the connections with these tokens have, unless they have gone since.
+priv fn Loop.send_all(mut s: Loop, mut tokens: Vec<u64>) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    for t in tokens { if s.find(t) is .Some(i) { s.push(i) } }
+    tokens.clear()
+}
+
+/// Takes what has arrived and works out the answers. Says whether the connection needs [[Loop.push]].
+priv fn Loop.read(mut s: Loop, i: u64) -> bool needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
     let room = READ
     if s.lines[i].input.len() >= READ { room = s.lines[i].input.len() }
     let got = lend(s.lines[i].fd) { fd => try std.sys.Net.recv_upto(fd, mut s.lines[i].input, room) }
     match got {
         .Ok(0) => s.close(i)
-        .Ok(_) => if s.lines[i].lingering { s.lines[i].input.clear() } else { s.push(i) }
+        .Ok(_) => {
+            if !s.lines[i].lingering {
+                if s.lines[i].file < 0 && s.lines[i].keep && !s.lines[i].busy { s.take(i) }
+                return true
+            }
+            s.lines[i].input.clear()
+        }
         .Err(e) => if !(e.kind is .WouldBlock) { s.close(i) }
     }
+    false
 }
 
 /// Another thread's answer, unless that connection is gone.
