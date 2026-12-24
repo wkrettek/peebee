@@ -201,6 +201,17 @@ describe('libraries and browsing', { concurrency: false }, () => {
     const short = (await api.movies()).Items[0], long = (await api.movies('fields=MediaSources,Path')).Items[0]
     assert.deepEqual([short.MediaSources, short.Path], [undefined, undefined]); assert.equal(long.MediaSources.length, 1); assert.match(long.Path, /Blue Reef/)
   })
+  test('SHOW-8 episodes from a given one, or beside it', async () => {
+    const e = await api.episodes(), find = async q => (await api.episodes(q)).map(x => [x.ParentIndexNumber, x.IndexNumber])
+    assert.deepEqual(await find(`startItemId=${e[1].Id}`), [[1, 2], [2, 1]]); assert.deepEqual(await find(`startItemId=${e[1].Id}&startIndex=1`), [[2, 1]]); assert.deepEqual(await find(`startItemId=${NOWHERE}`), [])
+    assert.deepEqual(await find(`adjacentTo=${e[0].Id}`), [[1, 1], [1, 2]]); assert.deepEqual(await find(`adjacentTo=${e[1].Id}`), [[1, 1], [1, 2], [2, 1]])
+    assert.deepEqual(await find('isMissing=true'), []); assert.equal((await find('isMissing=false')).length, 3)
+  })
+  test('DIFF-21 DIFF-22 kinds left out, and accented first letters', async () => {
+    const all = names(await api.movies())
+    assert.deepEqual(names(await api.movies('excludeItemTypes=Movie')), differs({ jellyfin: all, peebee: [] }))
+    assert.deepEqual(names(await api.movies(`nameStartsWith=${encodeURIComponent('Ŕ')}`)), differs({ jellyfin: [], peebee: ['Red Tide'] }))
+  })
   test('BROWSE-17 lists narrowed by year, letter and kind', async () => {
     const red = (await api.movie('Red Tide')).Id, find = async q => names(await api.movies(`sortBy=SortName&${q}`))
     for (const [q, want] of [['years=2019,2021', ['Blue Reef', 'Red Tide']], ['nameStartsWith=r', ['Red Tide']], ['nameStartsWithOrGreater=L', ['Long Drift', 'Red Tide']], ['nameLessThan=D', ['Blue Reef']],
@@ -452,6 +463,17 @@ describe('watch state', { concurrency: false }, () => {
     assert.equal((await api.report('/Progress', long, -5)).status, differs({ jellyfin: 204, peebee: 400 }))
     assert.equal((await api.state(long)).PlaybackPositionTicks / 1e7, differs({ jellyfin: -5, peebee: 100 }))
     await api.report('/Stopped', long, 0)
+  })
+  T('BROWSE-18 sorting by what was played', async () => {
+    const blue = (await api.movie('Blue Reef')).Id, sorted = async q => names(await api.items(`recursive=true&includeItemTypes=Movie&${q}`)), rest = ['Deep Trench', 'A Green Sea']
+    for (const m of (await api.movies()).Items) await api.watched(m.Id, false)
+    // Stopped so early that it isn't watched, on either server.
+    await api.watchTo(blue, 0.3); await api.watchTo(blue, 0.3); await sleep(1100); await api.watchTo(long, 100); await sleep(1100); await api.watchTo(red, 19)
+    assert.deepEqual(await sorted('sortBy=PlayCount&sortOrder=Descending'), ['Blue Reef', 'Long Drift', 'Red Tide', ...rest])
+    assert.deepEqual(await sorted('sortBy=DatePlayed&sortOrder=Descending'), ['Red Tide', 'Long Drift', 'Blue Reef', ...rest])
+    assert.deepEqual(await sorted('sortBy=DatePlayed'), [...rest, 'Blue Reef', 'Long Drift', 'Red Tide'])
+    assert.deepEqual((await sorted('sortBy=IsPlayed&sortOrder=Descending'))[0], 'Red Tide'); assert.deepEqual((await sorted('sortBy=IsUnplayed&sortOrder=Ascending'))[0], 'Red Tide')
+    await api.watched(blue, false)
   })
   T('DIFF-15 stopping without a position', async () => {
     await api.report('', long, 0)

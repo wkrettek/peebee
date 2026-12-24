@@ -34,6 +34,8 @@ cccb781255ed54a8 BROWSE-10 latest has films and shows, not episodes
 1a77690181125a68 BROWSE-14 items by ID, and repeated parameters
 95335cd36f967dc2 BROWSE-15 the top of everything is the libraries
 01ed812f389e4ece BROWSE-16 a list says more only when asked
+949c701329543a0f SHOW-8 episodes from a given one, or beside it
+4a93d2e58efe2bee DIFF-21 DIFF-22 kinds left out, and accented first letters
 fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
 facf94b303cb4729 SHOW-1 seasons and episodes are in order
 4809f364b800b631 SHOW-2 episodes of one season
@@ -74,6 +76,7 @@ dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way
 9301579ba8390700 DIFF-14 progress from before the start
+8560a49f8402a39d BROWSE-18 sorting by what was played
 3b3ff571907feae8 DIFF-15 stopping without a position
 65c199c295230f29 DIFF-12 changes made at the same moment are all kept
 1822319642daa1fe WATCH-5 progress is saved while playing
