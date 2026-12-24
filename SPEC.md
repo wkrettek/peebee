@@ -55,7 +55,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
 | DIFF-21 | A list told both which kinds to include and which to leave out | ignores the ones to leave out | follows both | Leaving something out should leave it out |
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
-| DIFF-23 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
+| DIFF-25 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 

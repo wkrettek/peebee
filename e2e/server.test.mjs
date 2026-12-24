@@ -626,7 +626,7 @@ describe('live updates', { concurrency: false, timeout: 60000 }, () => {
     await phone.watched(e.Id, true); await hears('the season', e.SeasonId, d => d.UnplayedItemCount === 1); await phone.watched(e.Id, false)
     await sleep(800); assert.equal(theirs.heard.filter(m => m.MessageType === 'UserDataChanged').length, 0)
   })
-  test('DIFF-23 a show hears that its episode was watched', async () => {
+  test('DIFF-25 a show hears that its episode was watched', async () => {
     const w = await listen(api), [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
     await api.watched(e.Id, true); await until('the season', () => news(w, e.SeasonId).length); await sleep(300)
     assert.deepEqual(news(w, e.SeriesId).map(d => d.UnplayedItemCount), differs({ jellyfin: [], peebee: [2] })); await api.watched(e.Id, false)
