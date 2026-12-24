@@ -1,0 +1,11 @@
+/// The Peebee server: Jellyfin's API over an in-memory library, with SQLite keeping the changes.
+Package {
+    name: "peebee"
+    version: "0.1.0"
+    entry: "peebee.main"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+}

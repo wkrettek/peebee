@@ -53,6 +53,12 @@ describe('system', { concurrency: false }, () => {
   test('SYS-4 an unknown path is 404', async () => assert.equal((await api.get('/No/Such/Thing')).status, 404))
   test('SYS-6 other origins may call the API', async () => {
     assert.equal((await api.get('/System/Info/Public', { headers: { Origin: 'http://elsewhere.test' } })).headers.get('access-control-allow-origin'), '*')
+    // A browser asks first when a request carries `Authorization`, and signing in must pass too.
+    for (const path of ['/Items', '/Users/AuthenticateByName']) {
+      const r = await api.call('OPTIONS', path, undefined, { anonymous: true, headers: { Origin: 'http://elsewhere.test', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type' } })
+      assert.equal(r.status, 204, path); assert.equal(r.headers.get('access-control-allow-origin'), '*', path)
+      assert.match(r.headers.get('access-control-allow-headers'), /authorization/i, path)
+    }
   })
   test('SYS-7 / leads to the web client', async () => {
     const r = await api.get('/')

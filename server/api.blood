@@ -1,0 +1,216 @@
+/// Takes requests apart, checks who is asking, and hands each to the area that answers it.
+namespace peebee
+
+/// Answers the request at once with `status` and no body.
+@derive(Copy)
+pub struct Refuse { pub status: u16 }
+
+/// Who is asking, once their token has been found.
+@derive(Copy)
+pub struct Me { pub id: Id, pub admin: bool, pub token: Id }
+
+/// One request, taken apart.
+pub struct Ask {
+    /// The method and path in lower case, with `*` for each ID and `#` for each number:
+    /// `GET items/*/images/primary/#`. `HEAD` counts as `GET`, and the server leaves the body out.
+    pub route: str
+    /// The path's parts as they were sent.
+    pub parts: Vec<str>
+    pub ids: Vec<Id>, pub numbers: Vec<u64>
+    pub query: Vec<(str, str)>
+    pub caller: auth.Caller
+    pub me: Option<Me> = .None
+}
+
+/// What anyone may ask without signing in. Everything else is refused before any area sees it.
+priv const OPEN: [str; 6] = ["GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname"]
+
+/// These work out a password's hash, which takes a tenth of a second, so they run on another thread.
+/// The router only knows them as they are spelled here. Any other spelling gets the same answer on
+/// the serving thread.
+priv const SLOW: [str; 4] = ["/Users/AuthenticateByName", "/users/authenticatebyname", "/Startup/User", "/startup/user"]
+
+/// A query parameter, whatever the case of its name.
+pub fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
+pub fn param(query: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in query { if k.eq_ignore_ascii_case(name) { return .Some(v.clone()) } }
+    .None
+}
+/// A whole number from the query. Anything else is a bad request.
+pub fn Ask.q_int(a: Ask, name: str) -> Option<i64> fails { Refuse } {
+    let .Some(v) = a.q(name) else { return .None }
+    .Some(std.num.parse_i64(v) catch { _ => fail Refuse { status: 400 } })
+}
+pub fn Ask.q_id(a: Ask, name: str) -> Option<Id> fails { Refuse } {
+    let .Some(v) = a.q(name) else { return .None }
+    .Some(Id.parse(v) ?? fail Refuse { status: 400 })
+}
+pub fn Ask.q_is(a: Ask, name: str, value: str) -> bool { if a.q(name) is .Some(v) { v.eq_ignore_ascii_case(value) } else { false } }
+/// Whoever is asking. Areas past the sign-in check can rely on there being someone.
+pub fn Ask.user(a: Ask) -> Me fails { Refuse } { a.me ?? fail Refuse { status: 401 } }
+pub fn Ask.admin(a: Ask) -> Me fails { Refuse } {
+    let me = a.user()?
+    if !me.admin { fail Refuse { status: 403 } }
+    me
+}
+
+pub fn status(code: u16) -> http.Outcome { .Reply(http.Response.empty(code)) }
+
+/// The body as JSON, or 400.
+pub fn body_of(req: http.Request) -> std.json.Value fails { Refuse } {
+    std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail Refuse { status: 400 } }
+}
+/// A text field of `v`, or nothing.
+pub fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+priv fn take_apart(req: http.Request) -> Ask fails { Refuse } {
+    let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? fail Refuse { status: 400 }) catch { _ => fail Refuse { status: 400 } }
+    let path = std.bytes.to_str(req.path()) ?? fail Refuse { status: 400 }
+    let route = match req.method() { .Get | .Head => "GET ", .Post => "POST ", .Delete => "DELETE ", _ => "OTHER " }
+    let a = Ask { route: "", parts: [], ids: [], numbers: [], caller: auth.read_caller(req.header("Authorization") ?? "", query), query }
+    for raw in path.split("/") {
+        if raw.is_empty() { continue }
+        let part = ""
+        std.url.decode_segment(raw, mut part) catch { _ => fail Refuse { status: 400 } }
+        if !a.parts.is_empty() { route.push("/") }
+        if Id.parse(part) is .Some(id) {
+            a.ids.push(id)
+            route.push("*")
+        } else if digits(part) is .Some(n) {
+            a.numbers.push(n)
+            route.push("#")
+        } else {
+            route.push(std.text.ascii_lower_str(part))
+        }
+        a.parts.push(part)
+    }
+    a.route = route
+    a
+}
+
+priv fn listed(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+priv fn digits(text: str) -> Option<u64> {
+    let bytes: [u8] = text
+    for b in bytes { if !std.text.is_ascii_digit(b) { return .None } }
+    // A number too long to be one is only text.
+    try { .Some(std.num.parse_u64(text)?) } catch { std.Malformed { .. } | std.Overflow { .. } => .None }
+}
+
+/// The API's collections: what follows one of these names is an ID, unless an area says otherwise.
+priv const COLLECTIONS: [str; 7] = ["items", "videos", "shows", "users", "useritems", "userplayeditems", "userfavoriteitems"]
+
+/// Answers one request. Each area says `.None` to a request that isn't its own.
+priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> http.Outcome
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { Refuse, sql.Error, std.sys.IoError }
+{
+    st.settle()
+    if a.caller.token is .Some(t) && st.sessions.get_view(t) is .Some(s) && st.user(s.user) is .Some(u) {
+        a.me = .Some(Me { id: u.id, admin: u.admin, token: t })
+    }
+    if auth.setup(a, mut st)? is .Some(o) { return o }
+    if a.me is .None && !listed(OPEN, a.route) { fail Refuse { status: 401 } }
+    if system.route(a, st)? is .Some(o) { return o }
+    if auth.route(a, mut st)? is .Some(o) { return o }
+    if users.route(a, req, mut st)? is .Some(o) { return o }
+    if browse.route(a, st)? is .Some(o) { return o }
+    if watch.route(a, req, mut st)? is .Some(o) { return o }
+    if scan.route(a, req, mut st)? is .Some(o) { return o }
+    if files.route(a, req, st)? is .Some(o) { return o }
+    if hls.route(a, req, st)? is .Some(o) { return o }
+    let broken_id = a.parts.len() == 2 && a.ids.is_empty() && listed(COLLECTIONS, std.text.ascii_lower_str(a.parts[0]))
+    status(if broken_id { 400 } else { 404 })
+}
+
+/// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
+priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<State>>) -> http.Outcome needs { std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    try { auth.slow(take_apart(req)?, req, state)? } catch {
+        Refuse { status: code } => status(code)
+        _ => {
+            std.sys.Stdio.eprintln("peebee: the system gave no random bytes")
+            status(500)
+        }
+    }
+}
+
+pub layer Slow(state: std.sync.Shared<std.sync.Mutex<State>>): http.WorkerHandler needs { std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { answer_slowly(req, state) }
+}
+
+/// `bell` wakes the scanner.
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>): http.Exchange
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let id: u32 = 1
+        for path in SLOW {
+            b.add_with_plan(.Post, path, id, .Worker {})?
+            // A path named here is no longer covered by `/*rest`, whatever the method.
+            for m in [http.Method.Get, .Delete, .Options] {
+                id += 1
+                b.add(m, path, id)?
+            }
+            id += 1
+        }
+        for m in [http.Method.Get, .Post, .Delete, .Options] {
+            b.add(m, "/", id)?
+            b.add(m, "/*rest", id + 1)?
+            id += 2
+        }
+    }
+
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(r) { return .Reply(r) }
+        if req.method() == .Options { return preflight() }
+        try {
+            let a = take_apart(req)?
+            if a.route == "POST users/authenticatebyname" || a.route == "POST startup/user" { return answer_slowly(req, state) }
+            let (out, scan) = std.sync.Shared.with_mutex(state) { mut st =>
+                let out = answer(mut a, req, mut st)?
+                (out, std.mem.take(mut st.scan_wanted))
+            }
+            // A full bell means a scan is already waiting to start, and it will see this change.
+            if scan { let _ = bell.try_send(()) }
+            out
+        } catch {
+            Refuse { status: code } => status(code)
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("peebee: $path: $kind")
+                status(500)
+            }
+            e => {
+                std.sys.Stdio.eprintln("peebee: database: $e")
+                status(500)
+            }
+        }
+    }
+
+    /// Any web page may call the API. That is safe because a token is never sent by itself, as a cookie would be.
+    fn on_send(_meta: http.RequestMeta, mut head: http.ResponseHead) { head.headers.set("Access-Control-Allow-Origin", "*") ?? () }
+}
+
+/// What a browser asks before a web page from elsewhere may call us. `*` doesn't cover `Authorization`.
+priv fn preflight() -> http.Outcome {
+    .Reply(http.Response.empty(204)
+        .with_header("Access-Control-Allow-Methods", "GET, POST, DELETE")
+        .with_header("Access-Control-Allow-Headers", "*, Authorization")
+        .with_header("Access-Control-Max-Age", "86400"))
+}
+
+/// Saves what other threads made as soon as they wake the server.
+pub layer SaveLate(state: std.sync.Shared<std.sync.Mutex<State>>): http.Ticker needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        std.sync.Shared.with_mutex(state) { mut st => st.settle() }
+        .Continue
+    }
+}
+
+test "numbers in a path" {
+    assert digits("12") == .Some(12)
+    assert digits("1x") is .None
+    assert digits("99999999999999999999999") is .None
+}

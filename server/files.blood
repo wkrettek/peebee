@@ -1,0 +1,4 @@
+/// Sends files and byte ranges.
+namespace peebee.files
+
+pub fn route(_a: peebee.Ask, _req: http.Request, _st: peebee.State) -> Option<http.Outcome> needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } { .None }
