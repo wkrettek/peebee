@@ -647,6 +647,13 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     for (let i = 1; i <= n; i++) rmSync(join(dir, `Marker ${i} (2001)`), { recursive: true })
     await scan(api, 'the markers to go', async () => !(await has('Marker 1')))
   })
+  test('LIB-10 films in folders within folders', async () => {
+    await extraOne(); const deep = [['Box Set (1999)', 'Deep One (2004)'], ['Letters', 'D', 'Deep Two (2005)']]
+    for (const p of deep) { const d = join(dir, ...p); mkdirSync(d, { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(d, `${p.at(-1)}.mp4`)) }
+    // It is found by the same scan, so there is no need to wait long for the others.
+    put('Extra Four (2004)'); await scan(api, 'Extra Four', () => has('Extra Four')); await sleep(TARGET === 'jellyfin' ? 3000 : 0)
+    assert.deepEqual(names(await api.movies()).filter(n => /^(Deep (One|Two)|Box|Letters|D$)/.test(n)), ['Deep One', 'Deep Two'])
+  })
   test('LIB-8 removing a library leaves the files alone', async () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))
