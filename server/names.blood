@@ -156,6 +156,21 @@ pub fn is_extra(stem: str) -> bool {
     false
 }
 
+/// Folders that only go with a film. A Blu-ray's or a DVD's own folders aren't films by themselves either.
+priv const EXTRAS_FOLDERS: [str; 17] = ["extras", "extra", "trailers", "trailer", "samples", "sample", "featurettes", "behind the scenes", "deleted scenes", "interviews", "scenes", "shorts", "clips", "other", "subs", "bdmv", "video_ts"]
+
+/// Whether a folder inside another holds a film's extras, and no films.
+pub fn is_extras_folder(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name).trim()
+    for known in EXTRAS_FOLDERS { if low == known { return true } }
+    false
+}
+
+test "extras folders" {
+    assert is_extras_folder("Extras") && is_extras_folder("Behind The Scenes") && is_extras_folder("BDMV")
+    assert !is_extras_folder("Extra Ordinary (2019)") && !is_extras_folder("A")
+}
+
 test "titles split into name and year" {
     assert split_year("Red Tide (2019)") == ("Red Tide", .Some(2019))
     assert split_year("Red Tide") == ("Red Tide", .None)

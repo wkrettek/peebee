@@ -53,6 +53,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-18 | A linked folder that leads nowhere, such as to a drive that isn't there | removes its films | keeps them | A drive that is unplugged for a day shouldn't empty the library. LIB-9 says the same of a whole library |
 | DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state | A better copy is still the same film |
 | DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
+| DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
+| DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -127,6 +129,7 @@ way to make a library public.
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
+| LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 
 ### Browsing
 

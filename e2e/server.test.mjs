@@ -677,6 +677,16 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     put('Extra Four (2004)'); await scan(api, 'Extra Four', () => has('Extra Four')); await sleep(TARGET === 'jellyfin' ? 3000 : 0)
     assert.deepEqual(names(await api.movies()).filter(n => /^(Deep (One|Two)|Box|Letters|D$)/.test(n)), ['Deep One', 'Deep Two'])
   })
+  test('LIB-11 DIFF-23 films together in one folder', async () => {
+    await extraOne(); const all = ['Loose/A/Alpha (1981).mp4', 'Loose/A/Atlas (1982).mp4', 'Loose/B/Beta (1983).mp4', 'Loose/Mixed/Gamma (1984).mp4', 'Loose/Mixed/Delta (1985)/x.mp4', 'Loose/Extras/bonus.mp4',
+      'Omega (1986)/Omega (1986) - 1080p.mp4', 'Omega (1986)/Omega (1986) - 720p.mp4', 'Sigma (1987)/Sigma (1987) cd1.mp4', 'Sigma (1987)/Sigma (1987) cd2.mp4', 'Kappa (1988)/Extras/bonus.mp4']
+    for (const f of all) { mkdirSync(join(dir, f, '..'), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(dir, f)) }
+    put('Extra Five (2006)'); await scan(api, 'Extra Five', () => has('Extra Five')); await sleep(TARGET === 'jellyfin' ? 3000 : 0)
+    const found = (await api.movies()).Items.filter(i => (i.ProductionYear >= 1981 && i.ProductionYear <= 1988) || /^(B|bonus|Loose|Extras|Kappa|x)\b/.test(i.Name)).map(i => `${plain(i.Name)} ${i.ProductionYear}`)
+    assert.deepEqual(found, ['Alpha 1981', 'Atlas 1982', differs({ jellyfin: 'B 1983', peebee: 'Beta 1983' }), 'Delta 1985', 'Gamma 1984', 'Omega 1986', 'Sigma 1987'])
+    for (const d of ['Loose', 'Omega (1986)', 'Sigma (1987)', 'Kappa (1988)', 'Extra Five (2006)']) rmSync(join(dir, d), { recursive: true })
+    await scan(api, 'them to go', async () => !(await has('Extra Five')))
+  })
   test('LIB-8 removing a library leaves the files alone', async () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))
@@ -695,5 +705,20 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     const pictured = async () => (await api.items('recursive=true&includeItemTypes=Movie,Series&searchTerm=pic')).Items
     await scan(api, 'the pictures', async () => (await pictured()).filter(i => i.ImageTags.Primary).length === 4)
     for (const i of await pictured()) { const r = await api.anon().get(`/Items/${i.Id}/Images/Primary`, { anonymous: true }); assert.equal(r.status, 200, i.Name); assert.match(r.type, i.Name.includes('Three') ? /png/ : /jpeg/, i.Name) }
+  })
+})
+
+// On a server of its own, because Jellyfin's never finishes its scan.
+describe('links that lead back', { concurrency: false, timeout: 180000 }, () => {
+  test('DIFF-24 a link to a folder that it is in', async () => {
+    const { server: own, admin } = await readyServer(), dir = join(tmp, 'round'), add = n => { mkdirSync(join(dir, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(dir, n, 'x.mp4')) }
+    try {
+      add('Set/Round One (2001)'); add('Round Two (2002)'); symlinkSync('..', join(dir, 'Set/back'))
+      const found = async () => names(await admin.movies()).filter(n => /^Round/.test(n))
+      assert.equal((await addLibrary(admin, 'Round', 'movies', dir)).status, 204); await admin.post('/Library/Refresh'); await sleep(TARGET === 'jellyfin' ? 10000 : 1000)
+      add('Round Three (2003)'); await admin.post('/Library/Refresh'); await sleep(TARGET === 'jellyfin' ? 10000 : 1000)
+      if (TARGET === 'jellyfin') assert.ok(!(await found()).includes('Round Three'))
+      else assert.deepEqual(await found(), ['Round One', 'Round Three', 'Round Two'])
+    } finally { await own.close() }
   })
 })
