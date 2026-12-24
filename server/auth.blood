@@ -1,0 +1,48 @@
+namespace bloodfin
+
+/// Who a request says it is from. Nothing here is trusted until its token is found in the database.
+pub struct Caller { pub token: str = "", pub device_id: str = "", pub device: str = "", pub client: str = "", pub version: str = "" }
+
+/// `Name="value"` from an `Authorization: MediaBrowser ...` header.
+priv fn part(header: str, name: str) -> str {
+    let mark = "$name=\""
+    let from: u64 = 0
+    loop {
+        let at = header.find_from(mark, from) catch { _ => return "" }
+        let start = at + mark.len()
+        let bs: [u8] = header
+        // `Device` must not match inside another name.
+        if at > 0 && bs[at - 1] != ' ' && bs[at - 1] != ',' {
+            from = start
+            continue
+        }
+        let end = header.find_from("\"", start) catch { _ => return "" }
+        let raw = header[start..end].clone()
+        let out = ""
+        std.url.decode_component(raw, mut out) catch { _ => return raw }
+        return out
+    }
+}
+
+pub fn read_caller(req: http.Request, query: Vec<(str, str)>) -> Caller {
+    let h = req.header("Authorization") ?? (req.header("X-Emby-Authorization") ?? "")
+    let c = Caller { token: part(h, "Token"), device_id: part(h, "DeviceId"), device: part(h, "Device"), client: part(h, "Client"), version: part(h, "Version") }
+    if c.token.is_empty() { c.token = req.header("X-Emby-Token") ?? (req.header("X-MediaBrowser-Token") ?? "") }
+    if c.token.is_empty() { c.token = param(query, "apikey") ?? (param(query, "api_key") ?? "") }
+    c
+}
+
+/// A query parameter, whatever the case of its name.
+pub fn param(query: Vec<(str, str)>, name: str) -> Option<str> {
+    for (k, v) in query { if std.text.ascii_lower_str(k) == name { return .Some(v.clone()) } }
+    .None
+}
+
+test "the header's parts are read apart" {
+    let h = "MediaBrowser Client=\"web\", Device=\"My%20Box\", DeviceId=\"d1\", Version=\"1\", Token=\"abc\""
+    assert part(h, "Device") == "My Box"
+    assert part(h, "DeviceId") == "d1"
+    assert part(h, "Token") == "abc"
+    assert part(h, "Nope") == ""
+    assert part("Token=\"abc", "Token") == ""
+}

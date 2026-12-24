@@ -1,0 +1,340 @@
+namespace bloodfin
+
+/// Seconds of video in one HLS segment.
+pub const SEGMENT_S: u64 = 3
+/// A transcode nobody has asked about for this long is stopped and deleted.
+const IDLE_NS: u64 = 60000000000
+/// How far ahead of the encoder a request may be before restarting there beats waiting.
+const AHEAD: u64 = 12
+
+/// A file or folder the scanner found.
+pub struct Found {
+    pub id: str, pub kind: str, pub library: str, pub parent: str, pub name: str
+    pub year: Option<i64> = .None, pub idx: Option<i64> = .None, pub pidx: Option<i64> = .None
+    pub series: Option<str> = .None, pub season: Option<str> = .None
+    pub path: str, pub size: i64 = 0, pub mtime: i64 = 0, pub poster: str = ""
+    /// `.None` when the file has not changed since it was last probed.
+    pub probe: Option<Probe> = .None
+}
+
+pub struct Probe { pub ticks: i64, pub container: str, pub bitrate: i64, pub tracks: Vec<Track> }
+
+/// What the last scan knew about a file, to skip probing it again.
+pub struct Known { pub path: str, pub size: i64, pub mtime: i64 }
+
+pub struct ScanJob { pub libraries: Vec<Library>, pub known: Vec<Known> }
+
+pub enum MediaCmd {
+    /// Have segment `n` of `src` on its way into `dir`.
+    Segment { dir: str, src: str, n: u64, audio: i64, copy_video: bool }
+    /// Write subtitle track `index` of `src` to `out` as WebVTT.
+    Subtitle { src: str, index: i64, out: str }
+    /// The viewer is done with `dir`.
+    Stop { dir: str }
+}
+
+/// What the request loop and the background tasks hand each other.
+pub struct Work {
+    pub scan: Option<ScanJob> = .None
+    pub scanning: bool = false
+    pub scanned: Option<Vec<Found>> = .None
+    pub cmds: Vec<MediaCmd> = []
+}
+
+priv fn text_at(v: std.json.Value, key: str) -> str {
+    if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" }
+}
+/// ffprobe writes some numbers as text, so both forms count.
+priv fn num_at(v: std.json.Value, key: str) -> f64 {
+    if v.get_view(key) is .Some(x) {
+        if x.as_f64() is .Some(n) { return n }
+        if x.as_str() is .Some(s) { return std.num.parse_f64(s) ?? 0.0 }
+    }
+    0.0
+}
+priv fn int_at(v: std.json.Value, key: str) -> i64 { num_at(v, key).to_i64() }
+
+/// `24000/1001` as a number.
+priv fn ratio(s: str) -> f64 {
+    let parts = s.split("/")
+    if parts.len() != 2 { return 0.0 }
+    let a = std.num.parse_f64(parts[0]) ?? 0.0
+    let b = std.num.parse_f64(parts[1]) ?? 0.0
+    if b == 0.0 { 0.0 } else { a / b }
+}
+
+pub fn read_probe(text: str) -> Probe fails { std.json.Bad } {
+    let v = std.json.Value.parse(text)?
+    let out = Probe { ticks: 0, container: "", bitrate: 0, tracks: [] }
+    if v.get_view("format") is .Some(f) {
+        out.ticks = (num_at(f, "duration") * 10000000.0).to_i64()
+        out.container = text_at(f, "format_name")
+        out.bitrate = int_at(f, "bit_rate")
+    }
+    let .Some(streams) = v.get_view("streams") else { return out }
+    for i in 0..streams.len() {
+        let .Some(s) = streams.at_view(i) else { continue }
+        let kind = match text_at(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
+        let t = Track { index: int_at(s, "index"), kind, codec: text_at(s, "codec_name") }
+        t.profile = text_at(s, "profile")
+        t.pixels = text_at(s, "pix_fmt")
+        t.width = int_at(s, "width")
+        t.height = int_at(s, "height")
+        t.fps = ratio(text_at(s, "avg_frame_rate"))
+        t.level = int_at(s, "level")
+        t.channels = int_at(s, "channels")
+        t.rate = int_at(s, "sample_rate")
+        t.bitrate = int_at(s, "bit_rate")
+        t.bits = if t.pixels.contains("10") { 10 } else if t.pixels.contains("12") { 12 } else { 8 }
+        if s.get_view("tags") is .Some(tags) {
+            t.lang = text_at(tags, "language")
+            t.title = text_at(tags, "title")
+        }
+        if s.get_view("disposition") is .Some(d) {
+            // Cover art is a "video" stream of one picture.
+            if int_at(d, "attached_pic") == 1 { continue }
+            t.default = int_at(d, "default") == 1
+            t.forced = int_at(d, "forced") == 1
+        }
+        out.tracks.push(move t)
+    }
+    out
+}
+
+fn probe_file(path: str) -> Option<Probe> needs { std.sys.Process } {
+    let cmd = std.sys.command("ffprobe")
+    for a in ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-i"] { cmd.args.push(a.clone()) }
+    cmd.args.push("file:$path")
+    cmd.timeout_ns = 60000000000
+    try { .Some(read_probe(std.sys.Process.run(cmd)?.stdout)?) } catch { _ => .None }
+}
+
+/// The entries of `dir` in name order, without hidden ones. An unreadable folder counts as empty.
+fn listing(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    all.retain { e => !e.name.starts_with(".") }
+    all.sort_by { a, b => a.name.cmp(b.name) }
+    all
+}
+
+fn poster_in(dir: str) -> str needs { std.sys.Fs } {
+    for name in ["poster.jpg", "poster.png", "folder.jpg", "cover.jpg"] {
+        let path = std.path.join(dir, name)
+        if std.sys.Fs.exists(path) ?? false { return path }
+    }
+    ""
+}
+
+/// Fills in size and time, and probes the file unless it's as the last scan left it.
+fn inspect(mut f: Found, known: Map<str, (i64, i64)>) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let st = std.sys.Fs.stat(f.path) catch { _ => return false }
+    f.size = st.len.to_i64()
+    f.mtime = st.modified.ns
+    if known.get_view(f.path) is .Some(k) && k.0 == f.size && k.1 == f.mtime { return true }
+    f.probe = probe_file(f.path)
+    f.probe is .Some(_)
+}
+
+fn scan_movies(lib: str, root: str, known: Map<str, (i64, i64)>, mut out: Vec<Found>) needs { std.sys.Fs, std.sys.Process } {
+    for e in listing(root) {
+        let at = std.path.join(root, e.name)
+        let name = ""
+        let file = ""
+        let poster = ""
+        if e.kind is .Dir {
+            for inner in listing(at) {
+                if inner.kind is .Dir || !is_video(split_ext(inner.name).1) { continue }
+                file = std.path.join(at, inner.name)
+                break
+            }
+            if file.is_empty() { continue }
+            name = e.name.clone()
+            poster = poster_in(at)
+        } else {
+            let (stem, ext) = split_ext(e.name)
+            if !is_video(ext) { continue }
+            name = move stem
+            file = move at
+        }
+        let year = split_year(name).1
+        let f = Found { id: stable_id("Movie", file), kind: "Movie", library: lib.clone(), parent: lib.clone(), name, year, path: file, poster }
+        if inspect(mut f, known) { out.push(move f) }
+    }
+}
+
+fn scan_shows(lib: str, root: str, known: Map<str, (i64, i64)>, mut out: Vec<Found>) needs { std.sys.Fs, std.sys.Process } {
+    for show in listing(root) {
+        if !(show.kind is .Dir) { continue }
+        let at = std.path.join(root, show.name)
+        let (title, year) = split_year(show.name)
+        let series = stable_id("Series", at)
+        let episodes: Vec<Found> = []
+        let seasons: Vec<i64> = []
+        for part in listing(at) {
+            let inside = std.path.join(at, part.name)
+            let files: Vec<str> = []
+            let folder: Option<i64> = .None
+            if part.kind is .Dir {
+                folder = season_number(part.name)
+                if folder is .None { continue }
+                for f in listing(inside) { if !(f.kind is .Dir) { files.push(std.path.join(inside, f.name)) } }
+            } else {
+                files.push(move inside)
+            }
+            for file in files {
+                let (stem, ext) = split_ext(std.path.file_name(file) ?? "")
+                if !is_video(ext) { continue }
+                let .Some((s, e)) = episode_numbers(stem) else { continue }
+                let n = folder ?? s
+                let season = stable_id("Season", "$at#$n")
+                let f = Found { id: stable_id("Episode", file), kind: "Episode", library: lib.clone(), parent: season.clone(), name: stem, idx: .Some(e), pidx: .Some(n), series: .Some(series.clone()), season: .Some(season), path: file.clone() }
+                if !inspect(mut f, known) { continue }
+                if !seasons.contains(n) { seasons.push(n) }
+                episodes.push(move f)
+            }
+        }
+        if episodes.is_empty() { continue }
+        out.push(Found { id: series.clone(), kind: "Series", library: lib.clone(), parent: lib.clone(), name: title, year, path: at.clone(), poster: poster_in(at) })
+        for n in seasons {
+            let name = if n == 0 { "Specials" } else { "Season $n" }
+            out.push(Found { id: stable_id("Season", "$at#$n"), kind: "Season", library: lib.clone(), parent: series.clone(), name, idx: .Some(n), series: .Some(series.clone()), path: at.clone() })
+        }
+        out.append_move(move episodes)
+    }
+}
+
+/// Walks every library. Files that can't be read or probed are left out.
+pub fn scan(job: ScanJob) -> Vec<Found> needs { std.sys.Fs, std.sys.Process } {
+    let known: Map<str, (i64, i64)> = Map.new()
+    for k in job.known { known.insert(k.path.clone(), (k.size, k.mtime)) }
+    let out: Vec<Found> = []
+    for lib in job.libraries {
+        let paths = std.json.decode<Vec<str>>(lib.paths) ?? []
+        for root in paths {
+            if lib.kind == "tvshows" { scan_shows(lib.id, root, known, mut out) } else { scan_movies(lib.id, root, known, mut out) }
+        }
+    }
+    out
+}
+
+pub fn scan_loop(work: std.sync.Shared<std.sync.Mutex<Work>>, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    while !stop.load(.Acquire) {
+        let job = std.sync.Shared.with_mutex(work, { mut w => std.mem.take(mut w.scan) })
+        if job is .Some(j) {
+            let found = scan(j)
+            std.sync.Shared.with_mutex(work, { mut w => w.scanned = .Some(move found) })
+        }
+        std.tasks.sleep(std.time.millis(100)) ?? ()
+    }
+}
+
+pub fn segment_path(dir: str, n: u64) -> str { "$dir/$n.ts" }
+
+/// The ffmpeg call that writes `src` from segment `n` on as H.264 and AAC.
+///
+/// Each segment starts on a forced keyframe, so the playlist's lengths are exact and a restart at
+/// any segment lines up with the ones before it.
+pub fn segment_command(dir: str, src: str, n: u64, audio: i64, copy_video: bool) -> std.sys.Command {
+    let cmd = std.sys.command("ffmpeg")
+    let at = "${n * SEGMENT_S}"
+    for a in ["-nostdin", "-v", "error", "-y", "-ss", at.clone(), "-i", "file:$src", "-map", "0:v:0", "-map", if audio >= 0 { "0:$audio" } else { "0:a:0?" }, "-sn", "-dn"] { cmd.args.push(a.clone()) }
+    if copy_video {
+        for a in ["-c:v", "copy"] { cmd.args.push(a.clone()) }
+    } else {
+        for a in ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0", "-force_key_frames", "expr:gte(t,n_forced*$SEGMENT_S)"] { cmd.args.push(a.clone()) }
+    }
+    for a in ["-c:a", "aac", "-ac", "2", "-b:a", "192k", "-output_ts_offset", at, "-f", "hls", "-hls_time", "$SEGMENT_S", "-hls_list_size", "0", "-hls_segment_type", "mpegts", "-hls_flags", "temp_file", "-start_number", "$n", "-hls_segment_filename", "$dir/%d.ts", "$dir/ffmpeg.m3u8"] { cmd.args.push(a.clone()) }
+    cmd
+}
+
+priv struct Job { dir: str, start: u64, next: u64, touched: u64, running: bool }
+
+/// Forgets a job's process, killing it if it still runs.
+priv fn reap(move kid: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    if move kid is .Some(k) { k.abort() }
+}
+
+priv fn quiet() -> std.sys.SpawnOptions {
+    std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Inherit, own_group: true, reset_sigpipe: true }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Owns every ffmpeg process: starts, moves and ends transcodes, and extracts subtitles.
+pub fn media_loop(work: std.sync.Shared<std.sync.Mutex<Work>>, stop: std.sync.Atomic<bool>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let jobs: Vec<Job> = []
+    let kids = Vec.new_linear<Option<std.sys.IoChild>>()
+    defer { Vec.drain_with<Option<std.sys.IoChild>>(move kids) { move k => reap(move k) } }
+    while !stop.load(.Acquire) {
+        let cmds = std.sync.Shared.with_mutex(work, { mut w => std.mem.take(mut w.cmds) })
+        let now = std.sys.Clock.now()
+        for cmd in cmds {
+            match cmd {
+                .Segment { dir, src, n, audio, copy_video } => {
+                    let at = jobs.len()
+                    for i in 0..jobs.len() { if jobs[i].dir == dir { at = i } }
+                    if at == jobs.len() {
+                        std.sys.Fs.make_dir_all(dir) ?? ()
+                        jobs.push(Job { dir: dir.clone(), start: n, next: n, touched: now, running: false })
+                        kids.push_linear(.None)
+                    }
+                    jobs[at].touched = now
+                    if exists(segment_path(dir, n)) { continue }
+                    while exists(segment_path(dir, jobs[at].next)) { jobs[at].next += 1 }
+                    if jobs[at].running && n >= jobs[at].start && n <= jobs[at].next + AHEAD { continue }
+                    reap(std.mem.replace<Option<std.sys.IoChild>>(mut kids[at], .None))
+                    std.sys.Fs.remove("$dir/failed") ?? ()
+                    jobs[at].start = n
+                    jobs[at].next = n
+                    match (try std.sys.spawn_io(segment_command(dir, src, n, audio, copy_video), quiet())) {
+                        .Ok(k) => {
+                            reap(std.mem.replace<Option<std.sys.IoChild>>(mut kids[at], .Some(move k)))
+                            jobs[at].running = true
+                        }
+                        .Err(_) => std.sys.write_text("$dir/failed", "ffmpeg did not start") ?? ()
+                    }
+                }
+                .Subtitle { src, index, out } => {
+                    if exists(out) { continue }
+                    let c = std.sys.command("ffmpeg")
+                    for a in ["-nostdin", "-v", "error", "-y", "-i", "file:$src", "-map", "0:$index", "-f", "webvtt", "$out.part"] { c.args.push(a.clone()) }
+                    try {
+                        let _ = std.sys.Process.run(c)?
+                        std.sys.Fs.rename("$out.part", out)?
+                    } catch { _ => std.sys.write_text("$out.failed", "no such subtitle") ?? () }
+                }
+                .Stop { dir } => { for i in 0..jobs.len() { if jobs[i].dir == dir { jobs[i].touched = 0 } } }
+            }
+        }
+        for i in 0..jobs.len() {
+            if jobs[i].running {
+                let kid = std.mem.replace<Option<std.sys.IoChild>>(mut kids[i], .None)
+                if move kid is .Some(k) {
+                    match (try k.try_wait()) {
+                        .Ok(.None) => reap(std.mem.replace<Option<std.sys.IoChild>>(mut kids[i], .Some(move k)))
+                        ended => {
+                            k.abort()
+                            jobs[i].running = false
+                            if !(ended is .Ok(.Some(.Code(0)))) { std.sys.write_text("${jobs[i].dir}/failed", "ffmpeg failed") ?? () }
+                        }
+                    }
+                }
+            }
+            if !jobs[i].dir.is_empty() && now - jobs[i].touched > IDLE_NS && jobs[i].touched < now {
+                reap(std.mem.replace<Option<std.sys.IoChild>>(mut kids[i], .None))
+                std.sys.Fs.remove_tree(jobs[i].dir) ?? ()
+                jobs[i].dir = ""
+                jobs[i].running = false
+            }
+        }
+        std.tasks.sleep(std.time.millis(15)) ?? ()
+    }
+}
+
+test "ffprobe output becomes tracks, without cover art" {
+    let p = read_probe(r#"{"format":{"duration":"14.0","format_name":"matroska,webm","bit_rate":"900"},"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":320,"height":180,"avg_frame_rate":"24000/1001","pix_fmt":"yuv420p10le"},{"index":1,"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}},{"index":2,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"eng"}}]}"#)?
+    assert p.ticks == 140000000
+    assert p.tracks.len() == 2
+    assert p.tracks[0].bits == 10 && p.tracks[0].codec == "hevc"
+    assert p.tracks[1].lang == "eng" && p.tracks[1].is_text()
+}

@@ -1,0 +1,4 @@
+.blood/
+*.log
+node_modules/
+bloodfin-data/

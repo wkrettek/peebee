@@ -1,0 +1,38 @@
+namespace bloodfin
+
+/// Writes JSON by hand, because Jellyfin's objects are mostly fixed values that no struct needs.
+pub struct J { out: str = "", comma: bool = false }
+
+priv fn J.sep(mut j: J) {
+    if j.comma { j.out.push(",") }
+    j.comma = false
+}
+pub fn J.open(mut j: J, bracket: str) {
+    j.sep()
+    j.out.push(bracket)
+    j.comma = false
+}
+pub fn J.close(mut j: J, bracket: str) {
+    j.out.push(bracket)
+    j.comma = true
+}
+pub fn J.key(mut j: J, name: str) {
+    j.sep()
+    j.out.push("\"")
+    j.out.push(name)
+    j.out.push("\":")
+}
+pub fn J.value(mut j: J, raw: str) {
+    j.sep()
+    j.out.push(raw)
+    j.comma = true
+}
+pub fn J.raw(mut j: J, name: str, raw: str) {
+    j.key(name)
+    j.value(raw)
+}
+pub fn J.s(mut j: J, name: str, text: str) { j.raw(name, std.json.encode<str>(text)) }
+pub fn J.n(mut j: J, name: str, n: i64) { j.raw(name, "$n") }
+pub fn J.b(mut j: J, name: str, on: bool) { j.raw(name, if on { "true" } else { "false" }) }
+/// Empty lists, one per name: clients reject the object when a list they expect is missing.
+pub fn J.lists(mut j: J, names: [str]) { for name in names { j.raw(name, "[]") } }

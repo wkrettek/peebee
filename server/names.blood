@@ -1,0 +1,113 @@
+namespace bloodfin
+
+/// `Red Tide (2019)` as its title and year.
+pub fn split_year(name: str) -> (str, Option<i64>) {
+    let bs: [u8] = name
+    let n = bs.len
+    if n < 8 || bs[n - 1] != ')' || bs[n - 6] != '(' { return (name.clone(), .None) }
+    let year = std.num.parse_i64(name[n - 5..n - 1]) ?? 0
+    if year < 1800 || year > 2999 { return (name.clone(), .None) }
+    (name[0..n - 6].trim(), .Some(year))
+}
+
+/// What `name` sorts by: lower case, no leading article, numbers padded so 2 comes before 10.
+pub fn sort_name(name: str) -> str {
+    let low = std.text.ascii_lower_str(name).trim()
+    for article in ["the ", "a ", "an "] {
+        if low.starts_with(article) {
+            low = low[article.len()..low.len()].trim()
+            break
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    let bs: [u8] = low
+    let i: u64 = 0
+    while i < bs.len {
+        let from = i
+        while i < bs.len && std.text.is_ascii_digit(bs[i]) { i += 1 }
+        if i > from {
+            for _ in (i - from)..10 { out.push_byte('0') }
+            out.push_bytes(bs[from..i])
+        } else {
+            out.push_byte(bs[i])
+            i += 1
+        }
+    }
+    out.to_str() ?? low
+}
+
+/// The number that starts at `at` in `bs`, and where it ends.
+priv fn number_at(bs: [u8], at: u64) -> Option<(i64, u64)> {
+    let i = at
+    let n: i64 = 0
+    while i < bs.len && i < at + 6 && std.text.is_ascii_digit(bs[i]) {
+        n = n * 10 + (bs[i] - '0').to_i64()
+        i += 1
+    }
+    if i == at { .None } else { .Some((n, i)) }
+}
+
+/// Season and episode from a file name such as `Fin Tales S01E02 Title`.
+pub fn episode_numbers(stem: str) -> Option<(i64, i64)> {
+    let low = std.text.ascii_lower_str(stem)
+    let bs: [u8] = low
+    for i in 0..bs.len {
+        if bs[i] != 's' { continue }
+        if i > 0 && std.text.is_ascii_alnum(bs[i - 1]) { continue }
+        let .Some((season, e)) = number_at(bs, i + 1) else { continue }
+        if e >= bs.len || bs[e] != 'e' { continue }
+        let .Some((episode, _)) = number_at(bs, e + 1) else { continue }
+        return .Some((season, episode))
+    }
+    .None
+}
+
+/// The season a folder holds: `Season 01`, `S1` or `Specials`.
+pub fn season_number(folder: str) -> Option<i64> {
+    let low = std.text.ascii_lower_str(folder).trim()
+    if low == "specials" { return .Some(0) }
+    let from: u64 = if low.starts_with("season ") { 7 } else if low.starts_with("s") { 1 } else { return .None }
+    let bs: [u8] = low
+    let .Some((n, end)) = number_at(bs, from) else { return .None }
+    if end == bs.len { .Some(n) } else { .None }
+}
+
+/// `name` without its last extension, and that extension in lower case.
+pub fn split_ext(name: str) -> (str, str) {
+    let bs: [u8] = name
+    let i = bs.len
+    while i > 1 {
+        i -= 1
+        if bs[i] == '.' { return (name[0..i].clone(), std.text.ascii_lower_str(name[i + 1..bs.len].clone())) }
+    }
+    (name.clone(), "")
+}
+
+pub fn is_video(ext: str) -> bool {
+    for known in ["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv"] {
+        if ext == known { return true }
+    }
+    false
+}
+
+test "titles split into name and year" {
+    assert split_year("Red Tide (2019)") == ("Red Tide", .Some(2019))
+    assert split_year("Red Tide") == ("Red Tide", .None)
+    assert split_year("Area (51x1)") == ("Area (51x1)", .None)
+}
+test "sort names drop articles and pad numbers" {
+    assert sort_name("The Sea") == "sea"
+    assert sort_name("A Green Sea (2005)") == "green sea (0000002005)"
+    assert sort_name("Theory") == "theory"
+}
+test "episode numbers are found in file names" {
+    assert episode_numbers("Fin Tales S01E02") == .Some((1, 2))
+    assert episode_numbers("show.s10e113.web") == .Some((10, 113))
+    assert episode_numbers("Yes1e2") == .None
+    assert episode_numbers("plain") == .None
+}
+test "season folders" {
+    assert season_number("Season 02") == .Some(2)
+    assert season_number("Specials") == .Some(0)
+    assert season_number("extras") == .None
+}

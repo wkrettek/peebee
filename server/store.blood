@@ -1,0 +1,113 @@
+namespace bloodfin
+
+pub const SCHEMA: str = """
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE, hash TEXT NOT NULL, admin INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, user_id TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, paths TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS items(
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL,
+  name TEXT NOT NULL, sort_name TEXT NOT NULL, search TEXT NOT NULL,
+  year INTEGER, idx INTEGER, pidx INTEGER, series TEXT, season TEXT,
+  path TEXT NOT NULL, size INTEGER NOT NULL, mtime INTEGER NOT NULL, ticks INTEGER NOT NULL,
+  container TEXT NOT NULL, bitrate INTEGER NOT NULL, streams TEXT NOT NULL, poster TEXT NOT NULL,
+  added INTEGER NOT NULL, seen INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS items_parent ON items(parent);
+CREATE INDEX IF NOT EXISTS items_series ON items(series);
+CREATE TABLE IF NOT EXISTS user_data(
+  user_id TEXT NOT NULL, item_id TEXT NOT NULL, played INTEGER NOT NULL DEFAULT 0, plays INTEGER NOT NULL DEFAULT 0,
+  pos INTEGER NOT NULL DEFAULT 0, fav INTEGER NOT NULL DEFAULT 0, last INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, item_id));
+"""
+
+@derive(sql.Row)
+pub struct User { pub id: str, pub name: str, pub hash: str, pub admin: i64 }
+
+@derive(sql.Row)
+pub struct Library { pub id: str, pub name: str, pub kind: str, pub paths: str }
+
+@derive(sql.Row)
+pub struct Item {
+    pub id: str, pub kind: str, pub library: str, pub parent: str, pub name: str, pub sort_name: str
+    pub year: Option<i64>, pub idx: Option<i64>, pub pidx: Option<i64>, pub series: Option<str>, pub season: Option<str>
+    pub path: str, pub size: i64, pub ticks: i64, pub container: str, pub bitrate: i64, pub streams: str, pub poster: str, pub added: i64
+    pub series_name: Option<str>, pub season_name: Option<str>
+    pub played: i64, pub plays: i64, pub pos: i64, pub fav: i64, pub last: i64
+}
+
+/// One media stream as ffprobe reported it.
+@derive(std.Json, Eq)
+pub struct Track {
+    pub index: i64, pub kind: str, pub codec: str
+    pub lang: str = "", pub title: str = "", pub profile: str = "", pub pixels: str = ""
+    pub width: i64 = 0, pub height: i64 = 0, pub fps: f64 = 0.0, pub level: i64 = 0, pub bits: i64 = 0
+    pub channels: i64 = 0, pub rate: i64 = 0, pub bitrate: i64 = 0, pub default: bool = false, pub forced: bool = false
+}
+
+pub fn Track.is_text(t: Track) -> bool {
+    t.codec == "subrip" || t.codec == "ass" || t.codec == "ssa" || t.codec == "webvtt" || t.codec == "mov_text"
+}
+
+/// The columns of [[Item]], with `user`'s watch state joined on.
+pub fn items_from(user: str) -> sql.Query {
+    sql"SELECT i.id, i.kind, i.library, i.parent, i.name, i.sort_name, i.year, i.idx, i.pidx, i.series, i.season, i.path, i.size, i.ticks, i.container, i.bitrate, i.streams, i.poster, i.added, s.name AS series_name, n.name AS season_name, COALESCE(d.played, 0) AS played, COALESCE(d.plays, 0) AS plays, COALESCE(d.pos, 0) AS pos, COALESCE(d.fav, 0) AS fav, COALESCE(d.last, 0) AS last FROM items i LEFT JOIN items s ON s.id = i.series LEFT JOIN items n ON n.id = i.season LEFT JOIN user_data d ON d.item_id = i.id AND d.user_id = $user"
+}
+
+pub fn item_by_id(user: str, id: str) -> Option<Item> needs { sql.Db } fails { sql.Error } {
+    sql"${items_from(user)} WHERE i.id = $id".query_opt<Item>()?
+}
+
+pub fn kv_get(key: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT v FROM kv WHERE k = $key".scalar_opt<str>()?
+}
+pub fn kv_set(key: str, value: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO kv(k, v) VALUES($key, $value) ON CONFLICT(k) DO UPDATE SET v = excluded.v".exec()?
+}
+
+pub fn random_id() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    std.enc.hex_str(std.sys.Random.bytes(16)?)
+}
+
+/// The same path always gets the same id, so rescans and rebuilt databases keep links working.
+pub fn stable_id(kind: str, path: str) -> str {
+    let sum = std.crypto.md5("$kind:$path")
+    std.enc.hex_str(sum)
+}
+
+const ROUNDS: u32 = 210000
+
+pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno, std.crypto.Pbkdf2Error } {
+    let salt = std.sys.Random.bytes(16)?
+    let key = std.crypto.pbkdf2_hmac_sha512(password, salt, ROUNDS, 64)?
+    "$ROUNDS.${std.enc.hex_str(salt)}.${std.enc.hex_str(key)}"
+}
+
+pub fn check_password(password: str, hash: str) -> bool {
+    let parts = hash.split(".")
+    if parts.len() != 3 { return false }
+    try {
+        let rounds = std.num.parse_u64(parts[0])?.to_u32()
+        let salt = std.enc.hex_decode_vec(parts[1])?
+        let want = std.enc.hex_decode_vec(parts[2])?
+        std.crypto.ct_eq(std.crypto.pbkdf2_hmac_sha512(password, salt, rounds, 64)?, want)
+    } catch { _ => false }
+}
+
+test "a password only matches its own hash" {
+    provide { std.sys.Random.Live } {
+        let h = hash_password("correct horse")?
+        assert check_password("correct horse", h)
+        assert !check_password("correct hors", h)
+        assert !check_password("", h)
+        assert !check_password("x", "garbage")
+    }
+}
+test "the schema loads and watch state joins" {
+    provide { std.sys.Clock.Live, sql.sqlite.Memory } {
+        sql.exec_script(SCHEMA)?
+        kv_set("a", "1")?
+        kv_set("a", "2")?
+        assert kv_get("a")? == .Some("2")
+        assert item_by_id("u", "none")? is .None
+    }
+}

@@ -1,0 +1,259 @@
+namespace bloodfin
+
+pub const VERSION: str = "12.4.0"
+
+pub fn user_json(mut j: J, u: User, server: str) {
+    let admin = u.admin != 0
+    j.open("{")
+    j.s("Name", u.name)
+    j.s("ServerId", server)
+    j.s("Id", u.id)
+    j.b("HasPassword", true)
+    j.b("HasConfiguredPassword", true)
+    j.b("HasConfiguredEasyPassword", false)
+    j.b("EnableAutoLogin", false)
+    j.key("Configuration")
+    j.open("{")
+    j.b("PlayDefaultAudioTrack", true)
+    j.s("SubtitleLanguagePreference", "")
+    j.b("DisplayMissingEpisodes", false)
+    j.s("SubtitleMode", "Default")
+    j.b("DisplayCollectionsView", false)
+    j.b("EnableLocalPassword", false)
+    j.b("HidePlayedInLatest", true)
+    j.b("RememberAudioSelections", true)
+    j.b("RememberSubtitleSelections", true)
+    j.b("EnableNextEpisodeAutoPlay", true)
+    j.lists(["GroupedFolders", "OrderedViews", "LatestItemsExcludes", "MyMediaExcludes"])
+    j.close("}")
+    j.key("Policy")
+    j.open("{")
+    j.b("IsAdministrator", admin)
+    for name in ["IsHidden", "EnableUserPreferenceAccess", "EnableRemoteAccess", "EnableMediaPlayback", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableContentDownloading", "EnableAllDevices", "EnableAllChannels", "EnableAllFolders"] { j.b(name, true) }
+    for name in ["IsDisabled", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"] { j.b(name, false) }
+    j.lists(["BlockedTags", "AllowedTags", "AccessSchedules", "BlockUnratedItems", "EnableContentDeletionFromFolders", "EnabledDevices", "EnabledChannels", "EnabledFolders", "BlockedMediaFolders", "BlockedChannels"])
+    j.n("InvalidLoginAttemptCount", 0)
+    j.n("LoginAttemptsBeforeLockout", -1)
+    j.n("MaxActiveSessions", 0)
+    j.n("RemoteClientBitrateLimit", 0)
+    j.s("AuthenticationProviderId", "Bloodfin")
+    j.s("PasswordResetProviderId", "Bloodfin")
+    j.s("SyncPlayAccess", "None")
+    j.close("}")
+    j.close("}")
+}
+
+pub fn session_json(mut j: J, u: User, who: Caller, server: str, now: str) {
+    j.open("{")
+    j.raw("PlayState", r#"{"CanSeek":false,"IsPaused":false,"IsMuted":false,"RepeatMode":"RepeatNone","PlaybackOrder":"Default"}"#)
+    j.raw("Capabilities", r#"{"PlayableMediaTypes":[],"SupportedCommands":[],"SupportsMediaControl":false,"SupportsPersistentIdentifier":true}"#)
+    j.lists(["AdditionalUsers", "PlayableMediaTypes", "NowPlayingQueue", "SupportedCommands"])
+    j.s("Id", stable_id("session", "${u.id}/${who.device_id}"))
+    j.s("UserId", u.id)
+    j.s("UserName", u.name)
+    j.s("Client", who.client)
+    j.s("LastActivityDate", now)
+    j.s("LastPlaybackCheckIn", "0001-01-01T00:00:00.0000000Z")
+    j.s("DeviceName", who.device)
+    j.s("DeviceId", who.device_id)
+    j.s("ApplicationVersion", who.version)
+    j.b("IsActive", true)
+    j.b("SupportsMediaControl", false)
+    j.b("SupportsRemoteControl", false)
+    j.b("HasCustomDeviceName", false)
+    j.s("ServerId", server)
+    j.close("}")
+}
+
+pub fn view_json(mut j: J, lib: Library, server: str, children: i64) {
+    j.open("{")
+    j.s("Name", lib.name)
+    j.s("ServerId", server)
+    j.s("Id", lib.id)
+    j.s("SortName", std.text.ascii_lower_str(lib.name))
+    j.s("Type", "CollectionFolder")
+    j.s("CollectionType", lib.kind)
+    j.b("IsFolder", true)
+    j.s("MediaType", "Unknown")
+    j.s("LocationType", "FileSystem")
+    j.n("ChildCount", children)
+    j.raw("UserData", r#"{"PlaybackPositionTicks":0,"PlayCount":0,"IsFavorite":false,"Played":false,"Key":"${lib.id}","ItemId":"${lib.id}"}"#)
+    j.raw("ImageTags", "{}")
+    j.raw("ImageBlurHashes", "{}")
+    j.lists(["BackdropImageTags"])
+    j.close("}")
+}
+
+/// `unplayed` counts a series' or season's episodes that are left; pass 0 for anything else.
+pub fn user_data_json(mut j: J, it: Item, unplayed: i64) {
+    let folder = it.kind != "Movie" && it.kind != "Episode"
+    j.open("{")
+    if it.pos > 0 && it.ticks > 0 { j.raw("PlayedPercentage", "${it.pos.to_f64() * 100.0 / it.ticks.to_f64()}") }
+    if folder { j.n("UnplayedItemCount", unplayed) }
+    j.n("PlaybackPositionTicks", it.pos)
+    j.n("PlayCount", it.plays)
+    j.b("IsFavorite", it.fav != 0)
+    j.b("Played", if folder { unplayed == 0 } else { it.played != 0 })
+    if it.last > 0 { j.s("LastPlayedDate", std.time.format_rfc3339(std.time.Timestamp { ns: it.last })) }
+    j.s("Key", it.id)
+    j.s("ItemId", it.id)
+    j.close("}")
+}
+
+priv fn track_title(t: Track) -> str {
+    match t.kind {
+        "Video" => "${t.height}p ${std.text.ascii_upper_str(t.codec)}"
+        "Audio" => {
+            let ch = match t.channels { 1 => "Mono", 2 => "Stereo", 6 => "5.1", 8 => "7.1", n => "$n ch" }
+            if t.lang.is_empty() { "${std.text.ascii_upper_str(t.codec)} - $ch" } else { "${t.lang} - ${std.text.ascii_upper_str(t.codec)} - $ch" }
+        }
+        _ => if !t.title.is_empty() { t.title.clone() } else if t.lang.is_empty() { "Undefined - ${std.text.ascii_upper_str(t.codec)}" } else { "${t.lang} - ${std.text.ascii_upper_str(t.codec)}" }
+    }
+}
+
+pub fn tracks_of(it: Item) -> Vec<Track> { std.json.decode<Vec<Track>>(it.streams) ?? [] }
+
+/// `subs` is the start of an address that serves this item's subtitles, or empty to leave them out.
+priv fn tracks_json(mut j: J, tracks: Vec<Track>, subs: str, token: str) {
+    j.open("[")
+    for t in tracks {
+        j.open("{")
+        j.s("Codec", t.codec)
+        if !t.lang.is_empty() { j.s("Language", t.lang) }
+        if !t.title.is_empty() { j.s("Title", t.title) }
+        j.s("DisplayTitle", track_title(t))
+        j.s("Type", t.kind)
+        j.n("Index", t.index)
+        j.s("VideoRange", if t.kind == "Video" { "SDR" } else { "Unknown" })
+        j.s("VideoRangeType", if t.kind == "Video" { "SDR" } else { "Unknown" })
+        j.s("AudioSpatialFormat", "None")
+        j.b("IsDefault", t.default)
+        j.b("IsForced", t.forced)
+        for name in ["IsInterlaced", "IsHearingImpaired", "IsOriginal", "IsExternal"] { j.b(name, false) }
+        if t.bitrate > 0 { j.n("BitRate", t.bitrate) }
+        if !t.profile.is_empty() { j.s("Profile", t.profile) }
+        if t.kind == "Video" {
+            j.n("Width", t.width)
+            j.n("Height", t.height)
+            j.n("BitDepth", t.bits)
+            j.n("Level", t.level)
+            j.s("PixelFormat", t.pixels)
+            j.raw("AverageFrameRate", "${t.fps}")
+            j.raw("RealFrameRate", "${t.fps}")
+        }
+        if t.kind == "Audio" {
+            j.n("Channels", t.channels)
+            j.n("SampleRate", t.rate)
+        }
+        let text = t.kind == "Subtitle" && t.is_text()
+        j.b("IsTextSubtitleStream", text)
+        j.b("SupportsExternalStream", text)
+        if text && !subs.is_empty() {
+            j.s("DeliveryMethod", "External")
+            j.s("DeliveryUrl", "$subs/${t.index}/0/Stream.vtt?ApiKey=$token")
+            j.b("IsExternalUrl", false)
+        }
+        j.close("}")
+    }
+    j.close("]")
+}
+
+/// How a client may play an item: the file as it is, or HLS from `url`.
+pub enum Delivery { Direct, Hls(str) }
+
+pub fn source_json(mut j: J, it: Item, tracks: Vec<Track>, how: Delivery, subs: str, token: str) {
+    let direct = how is .Direct
+    j.open("{")
+    j.s("Protocol", "File")
+    j.s("Id", it.id)
+    j.s("Path", it.path)
+    j.s("Type", "Default")
+    j.s("Container", it.container)
+    j.n("Size", it.size)
+    j.s("Name", it.name)
+    j.s("ETag", stable_id("etag", "${it.path}/${it.size}"))
+    j.n("RunTimeTicks", it.ticks)
+    j.n("Bitrate", it.bitrate)
+    for name in ["IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream", "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping", "HasSegments"] { j.b(name, false) }
+    j.b("SupportsTranscoding", true)
+    j.b("SupportsDirectStream", direct)
+    j.b("SupportsDirectPlay", direct)
+    j.b("SupportsProbing", true)
+    j.s("VideoType", "VideoFile")
+    j.lists(["MediaAttachments", "Formats"])
+    j.raw("RequiredHttpHeaders", "{}")
+    match how {
+        .Direct => j.s("TranscodingSubProtocol", "http")
+        .Hls(url) => {
+            j.s("TranscodingUrl", url)
+            j.s("TranscodingSubProtocol", "hls")
+            j.s("TranscodingContainer", "ts")
+        }
+    }
+    for t in tracks {
+        if t.kind == "Audio" {
+            j.n("DefaultAudioStreamIndex", t.index)
+            break
+        }
+    }
+    j.key("MediaStreams")
+    tracks_json(mut j, tracks, subs, token)
+    j.close("}")
+}
+
+pub fn item_json(mut j: J, it: Item, server: str, unplayed: i64, full: bool) {
+    let folder = it.kind != "Movie" && it.kind != "Episode"
+    j.open("{")
+    j.s("Name", it.name)
+    j.s("ServerId", server)
+    j.s("Id", it.id)
+    j.s("Type", it.kind)
+    j.b("IsFolder", folder)
+    j.s("MediaType", if folder { "Unknown" } else { "Video" })
+    j.s("LocationType", "FileSystem")
+    if it.year is .Some(y) { j.n("ProductionYear", y) }
+    if it.idx is .Some(n) { j.n("IndexNumber", n) }
+    if it.pidx is .Some(n) { j.n("ParentIndexNumber", n) }
+    if it.series is .Some(id) {
+        j.s("SeriesId", id)
+        j.s("SeriesName", it.series_name ?? "")
+    }
+    if it.season is .Some(id) {
+        j.s("SeasonId", id)
+        j.s("SeasonName", it.season_name ?? "")
+    }
+    j.key("UserData")
+    user_data_json(mut j, it, unplayed)
+    if it.poster.is_empty() { j.raw("ImageTags", "{}") } else { j.raw("ImageTags", "{\"Primary\":\"${stable_id("image", it.poster)}\"}") }
+    j.raw("ImageBlurHashes", "{}")
+    j.lists(["BackdropImageTags"])
+    if !folder {
+        let tracks = tracks_of(it)
+        j.s("Container", it.container)
+        j.n("RunTimeTicks", it.ticks)
+        j.s("VideoType", "VideoFile")
+        j.b("HasSubtitles", tracks.any({ t => t.kind == "Subtitle" }))
+        if full {
+            j.key("MediaSources")
+            j.open("[")
+            source_json(mut j, it, tracks, .Direct, "", "")
+            j.close("]")
+            j.key("MediaStreams")
+            tracks_json(mut j, tracks, "", "")
+        }
+    }
+    if full {
+        j.s("SortName", it.sort_name)
+        j.s("Path", it.path)
+        j.s("ParentId", it.parent)
+        j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: it.added }))
+        j.s("PlayAccess", "Full")
+        j.b("CanDelete", false)
+        j.b("CanDownload", true)
+        j.b("EnableMediaSourceDisplay", true)
+        j.b("LockData", false)
+        j.raw("ProviderIds", "{}")
+        j.lists(["ExternalUrls", "Taglines", "Genres", "RemoteTrailers", "People", "Studios", "GenreItems", "Tags", "Chapters", "LockedFields", "ProductionLocations"])
+    }
+    j.close("}")
+}

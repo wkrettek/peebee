@@ -1,0 +1,743 @@
+namespace bloodfin
+
+/// Files up to this size are sent whole; longer ones are streamed.
+const WHOLE: u64 = 4194304
+const CHUNK: u64 = 262144
+/// How long a request waits for ffmpeg to write what it asked for.
+const PATIENCE_NS: u64 = 30000000000
+
+/// Answers the request early with `status`.
+struct Refuse { status: u16 }
+
+/// A body being sent in pieces: `path[at..end]`, once `path` exists.
+pub struct Flight { path: str, at: u64 = 0, end: Option<u64> = .None, deadline: u64, failed: str = "" }
+
+/// State only the request loop touches.
+pub struct Hall { pub flights: Map<u64, Flight>, pub server: str, pub data: str, pub web: str }
+
+/// One request, taken apart.
+struct Ask { method: str, raw: Vec<str>, low: Vec<str>, query: Vec<(str, str)>, who: Caller, user: Option<User>, id: u64 }
+
+priv fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
+priv fn Ask.q_int(a: Ask, name: str) -> Option<i64> {
+    if a.q(name) is .Some(v) { try { .Some(std.num.parse_i64(v)?) } catch { _ => .None } } else { .None }
+}
+priv fn Ask.q_is(a: Ask, name: str, value: str) -> bool {
+    if a.q(name) is .Some(v) { std.text.ascii_lower_str(v) == value } else { false }
+}
+/// Whether the request is `method` on `pattern`, where `*` stands for any one part.
+priv fn Ask.is(a: Ask, method: str, pattern: str) -> bool {
+    if a.method != method && !(method == "GET" && a.method == "HEAD") { return false }
+    let parts = pattern.split("/")
+    if parts.len() != a.low.len() { return false }
+    for i in 0..parts.len() { if parts[i] != "*" && parts[i] != a.low[i] { return false } }
+    true
+}
+priv fn Ask.user(a: Ask) -> User fails { Refuse } {
+    if a.user is .Some(u) { u.clone() } else { fail Refuse { status: 401 } }
+}
+priv fn Ask.admin(a: Ask) -> User fails { Refuse } {
+    let u = a.user()?
+    if u.admin == 0 { fail Refuse { status: 403 } }
+    u
+}
+/// Path part `i` as an item id: 32 hex digits, with or without dashes.
+priv fn Ask.id_at(a: Ask, i: u64) -> str fails { Refuse } { clean_id(a.low[i])? }
+
+priv fn clean_id(raw: str) -> str fails { Refuse } {
+    let id = std.text.ascii_lower_str(raw).replace("-", "")
+    let bs: [u8] = id
+    if bs.len != 32 { fail Refuse { status: 400 } }
+    for b in bs { if !std.text.is_ascii_hexdigit(b) { fail Refuse { status: 400 } } }
+    id
+}
+
+priv fn reply(r: http.Response) -> http.Outcome { .Reply(r.clone()) }
+priv fn json(text: str) -> http.Outcome { .Reply(http.Response.text(200, text.clone()).with_content_type("application/json; charset=utf-8")) }
+priv fn status(code: u16) -> http.Outcome { .Reply(http.Response.empty(code)) }
+priv fn head(code: u16, kind: str) -> http.ResponseHead { http.ResponseHead.new(code).with_header("Content-Type", kind) ?? http.ResponseHead.new(500) }
+
+priv fn items_json(items: Vec<Item>, user: str, server: str, total: i64, start: i64) -> http.Outcome needs { sql.Db } fails { sql.Error } {
+    let j = J {}
+    j.open("{")
+    j.key("Items")
+    j.open("[")
+    for it in items { item_json(mut j, it, server, left_in(user, it)?, false) }
+    j.close("]")
+    j.n("TotalRecordCount", total)
+    j.n("StartIndex", start)
+    j.close("}")
+    json(j.out)
+}
+
+/// How many episodes of a series or season `user` has not finished.
+priv fn left_in(user: str, it: Item) -> i64 needs { sql.Db } fails { sql.Error } {
+    if it.kind == "Series" {
+        sql"SELECT COUNT(*) FROM items i LEFT JOIN user_data d ON d.item_id = i.id AND d.user_id = $user WHERE i.kind = 'Episode' AND i.series = ${it.id} AND COALESCE(d.played, 0) = 0".scalar<i64>()?
+    } else if it.kind == "Season" {
+        sql"SELECT COUNT(*) FROM items i LEFT JOIN user_data d ON d.item_id = i.id AND d.user_id = $user WHERE i.kind = 'Episode' AND i.season = ${it.id} AND COALESCE(d.played, 0) = 0".scalar<i64>()?
+    } else { 0 }
+}
+
+priv fn find_item(user: str, id: str) -> Item needs { sql.Db } fails { sql.Error, Refuse } {
+    item_by_id(user, id)? ?? fail Refuse { status: 404 }
+}
+
+priv fn libraries() -> Vec<Library> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, kind, paths FROM libraries ORDER BY name".query_as<Library>()?
+}
+
+/// `text` for use inside LIKE, where `%`, `_` and `\` would otherwise be special.
+priv fn like_text(text: str) -> str {
+    let t = std.text.ascii_lower_str(text).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    "%$t%"
+}
+
+priv fn list_items(a: Ask, server: str) -> http.Outcome needs { sql.Db } fails { sql.Error, Refuse } {
+    let user = a.user()?
+    let cond = sql.QueryBuilder.new()
+    cond.lit(" WHERE 1 = 1")
+    let deep = a.q_is("recursive", "true") || a.q("searchterm") is .Some(_)
+    if a.q("ids") is .Some(ids) {
+        let list: Vec<str> = []
+        for raw in ids.split(",") { list.push(clean_id(raw)?) }
+        cond.push_query(sql" AND i.id IN ${sql.list(list)}")
+    } else if a.q("parentid") is .Some(raw) {
+        let p = clean_id(raw)?
+        cond.push_query(if deep { sql" AND (i.library = $p OR i.series = $p OR i.season = $p)" } else { sql" AND i.parent = $p" })
+    }
+    if a.q("includeitemtypes") is .Some(kinds) {
+        cond.push_query(sql" AND i.kind IN ${sql.list(kinds.split(","))}")
+    }
+    if a.q("searchterm") is .Some(term) { cond.push_query(sql" AND i.search LIKE ${like_text(term)} ESCAPE '\\'") }
+    for f in (a.q("filters") ?? "").split(",") {
+        match std.text.ascii_lower_str(f) {
+            "isplayed" => cond.lit(" AND COALESCE(d.played, 0) = 1")
+            "isunplayed" => cond.lit(" AND COALESCE(d.played, 0) = 0")
+            "isfavorite" => cond.lit(" AND COALESCE(d.fav, 0) = 1")
+            "isresumable" => cond.lit(" AND COALESCE(d.pos, 0) > 0")
+            _ => {}
+        }
+    }
+    if a.q_is("isfavorite", "true") { cond.lit(" AND COALESCE(d.fav, 0) = 1") }
+    let where_clause = cond.finish()
+    let total = sql"SELECT COUNT(*) FROM items i LEFT JOIN user_data d ON d.item_id = i.id AND d.user_id = ${user.id} $where_clause".scalar<i64>()?
+
+    let order = sql.QueryBuilder.new()
+    order.lit(" ORDER BY ")
+    let down = a.q("sortorder") is .Some(o) && std.text.ascii_lower_str(o).starts_with("desc")
+    for by in (a.q("sortby") ?? "").split(",") {
+        let col = match std.text.ascii_lower_str(by) {
+            "sortname" | "name" => "i.sort_name"
+            "productionyear" | "premieredate" => "i.year"
+            "datecreated" => "i.added"
+            "dateplayed" => "d.last"
+            "runtime" => "i.ticks"
+            "random" => "RANDOM()"
+            "indexnumber" => "i.idx"
+            _ => continue
+        }
+        order.lit(col)
+        order.lit(if down { " DESC, " } else { ", " })
+    }
+    order.lit("i.pidx, i.idx, i.sort_name, i.id")
+    let start = std.num.max(a.q_int("startindex") ?? 0, 0)
+    let limit = a.q_int("limit") ?? -1
+    let items = sql"${items_from(user.id)} $where_clause ${order.finish()} LIMIT $limit OFFSET $start".query_as<Item>()?
+    items_json(items, user.id, server, total, start)?
+}
+
+priv fn next_up(a: Ask, server: str) -> http.Outcome needs { sql.Db } fails { sql.Error, Refuse } {
+    let user = a.user()?
+    let all = sql"${items_from(user.id)} WHERE i.kind = 'Episode' ORDER BY i.series, i.pidx, i.idx".query_as<Item>()?
+    let out: Vec<Item> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let series = all[i].series ?? ""
+        let end = i
+        let last: Option<u64> = .None
+        while end < all.len() && (all[end].series ?? "") == series {
+            if all[end].played != 0 { last = .Some(end) }
+            end += 1
+        }
+        if last is .Some(at) && at + 1 < end { out.push(all[at + 1].clone()) }
+        i = end
+    }
+    out.sort_by { x, y => y.last.cmp(x.last) }
+    let total = out.len().to_i64()
+    items_json(out, user.id, server, total, 0)?
+}
+
+priv fn save_state(user: str, item: str, set: sql.Query) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO user_data(user_id, item_id) VALUES($user, $item) ON CONFLICT(user_id, item_id) DO NOTHING".exec()?
+    let _ = sql"UPDATE user_data SET $set WHERE user_id = $user AND item_id = $item".exec()?
+}
+
+/// Marks an item, or every episode in a series or season.
+priv fn mark(user: str, it: Item, played: bool) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let ids: Vec<str> = [it.id.clone()]
+    if it.kind == "Series" || it.kind == "Season" {
+        for e in sql"${items_from(user)} WHERE i.kind = 'Episode' AND (i.series = ${it.id} OR i.season = ${it.id})".query_as<Item>()? { ids.push(e.id.clone()) }
+    }
+    let now = std.sys.Clock.wall().ns
+    for id in ids {
+        save_state(user, id, if played { sql"played = 1, pos = 0, plays = MAX(plays, 1), last = $now" } else { sql"played = 0, pos = 0, plays = 0" })?
+    }
+}
+
+priv fn state_reply(user: str, id: str) -> http.Outcome needs { sql.Db } fails { sql.Error, Refuse } {
+    let it = find_item(user, id)?
+    let j = J {}
+    user_data_json(mut j, it, left_in(user, it)?)
+    json(j.out)
+}
+
+priv fn body_of(req: http.Request) -> std.json.Value fails { Refuse } {
+    try { std.json.Value.parse_bytes(req.body_bytes())? } catch { _ => fail Refuse { status: 400 } }
+}
+priv fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// Where a play session's segments live. Both names are made of hex, so they can't leave the folder.
+priv fn session_dir(data: str, item: str, session: str) -> str { "$data/transcodes/${stable_id("play", "$item/$session")}" }
+
+/// A viewer's position report. Like Jellyfin, the first 5% doesn't count, the last 10% finishes
+/// the item, and items under five minutes have no resume point.
+priv fn report(a: Ask, body: std.json.Value, stopped: bool, work: std.sync.Shared<std.sync.Mutex<Work>>, data: str) needs { sql.Db, std.sys.Clock } fails { sql.Error, Refuse } {
+    let user = a.user()?
+    let it = find_item(user.id, clean_id(field(body, "ItemId"))?)?
+    let pos: i64 = if body.get_view("PositionTicks") is .Some(p) { p.as_i64() ?? 0 } else { 0 }
+    let now = std.sys.Clock.wall().ns
+    if stopped {
+        let dir = session_dir(data, it.id, field(body, "PlaySessionId"))
+        std.sync.Shared.with_mutex(work, { mut w => w.cmds.push(MediaCmd.Stop { dir: dir.clone() }) })
+    }
+    if it.ticks > 0 && pos >= it.ticks / 10 * 9 {
+        if stopped { save_state(user.id, it.id, sql"played = 1, pos = 0, plays = plays + 1, last = $now")? }
+    } else {
+        let keep = if pos < it.ticks / 20 || it.ticks < 3000000000 || pos < 0 { 0 } else { pos }
+        save_state(user.id, it.id, sql"pos = $keep, last = $now")?
+    }
+}
+
+priv fn listed(list: str, name: str) -> bool {
+    for x in std.text.ascii_lower_str(list).split(",") { if x.trim() == name { return true } }
+    false
+}
+
+/// Whether the device described by `profile` can play the file as it is.
+priv fn plays_directly(profile: std.json.Value, it: Item, tracks: Vec<Track>) -> bool {
+    if profile.get_view("MaxStreamingBitrate") is .Some(m) && it.bitrate > (m.as_i64() ?? std.i64.MAX) { return false }
+    let video = ""
+    let audio = ""
+    for t in tracks {
+        if t.kind == "Video" && video.is_empty() {
+            video = t.codec.clone()
+            // Hardly any browser decodes 10-bit H.264.
+            if t.codec == "h264" && t.bits > 8 { return false }
+        }
+        if t.kind == "Audio" && audio.is_empty() { audio = t.codec.clone() }
+    }
+    let .Some(list) = profile.get_view("DirectPlayProfiles") else { return false }
+    for i in 0..list.len() {
+        let .Some(p) = list.at_view(i) else { continue }
+        if field(p, "Type") != "Video" { continue }
+        let boxes = field(p, "Container")
+        let v = field(p, "VideoCodec")
+        let s = field(p, "AudioCodec")
+        let fits = boxes.is_empty()
+        for c in it.container.split(",") { if listed(boxes, c) || (c == "matroska" && listed(boxes, "mkv")) { fits = true } }
+        if fits && (v.is_empty() || listed(v, video)) && (s.is_empty() || audio.is_empty() || listed(s, audio)) { return true }
+    }
+    false
+}
+
+priv fn playback_info(a: Ask, req: http.Request) -> http.Outcome needs { sql.Db, std.sys.Random } fails { sql.Error, Refuse, std.os.Errno } {
+    let user = a.user()?
+    let it = find_item(user.id, a.id_at(1)?)?
+    if it.kind != "Movie" && it.kind != "Episode" { fail Refuse { status: 400 } }
+    let tracks = tracks_of(it)
+    let session = random_id()?
+    let how: Delivery = .Direct
+    if a.method == "POST" && req.body_bytes().len > 0 {
+        let body = body_of(req)?
+        let allowed = if body.get_view("EnableDirectPlay") is .Some(b) { b.as_bool() ?? true } else { true }
+        let fits = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { plays_directly(p, it, tracks) } else { true }
+        if !allowed || !fits {
+            let audio = if body.get_view("AudioStreamIndex") is .Some(n) { n.as_i64() ?? -1 } else { -1 }
+            how = .Hls("/videos/${it.id}/master.m3u8?MediaSourceId=${it.id}&PlaySessionId=$session&AudioStreamIndex=$audio&ApiKey=${a.who.token}")
+        }
+    }
+    let j = J {}
+    j.open("{")
+    j.key("MediaSources")
+    j.open("[")
+    source_json(mut j, it, tracks, how, "/Videos/${it.id}/${it.id}/Subtitles", a.who.token)
+    j.close("]")
+    j.s("PlaySessionId", session)
+    j.close("}")
+    json(j.out)
+}
+
+/// The query a playlist passes on to the addresses inside it.
+priv fn passed_on(a: Ask) -> str {
+    let session = std.text.ascii_lower_str(a.q("playsessionid") ?? "").replace("-", "")
+    let safe = clean_id(session) catch { _ => "0" }
+    "PlaySessionId=$safe&AudioStreamIndex=${a.q_int("audiostreamindex") ?? -1}&ApiKey=${a.who.token}"
+}
+
+priv fn playlist(text: str) -> http.Outcome { .Reply(http.Response.text(200, text.clone()).with_content_type("application/vnd.apple.mpegurl")) }
+
+/// Seconds, with the six digits HLS players expect.
+priv fn seconds(ticks: i64) -> str {
+    let frac = "${ticks % 10000000 / 10}"
+    while frac.len() < 6 { frac = "0$frac" }
+    "${ticks / 10000000}.$frac"
+}
+
+priv fn media_playlist(it: Item, pass: str) -> str {
+    let out = "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:$SEGMENT_S\n#EXT-X-MEDIA-SEQUENCE:0\n"
+    let step = SEGMENT_S.to_i64() * 10000000
+    let n: i64 = 0
+    // A sliver under a tenth of a second would never get its own file from ffmpeg.
+    while n * step + 1000000 < it.ticks {
+        let left = it.ticks - n * step
+        let len = if left < step + 1000000 { left } else { step }
+        out.push("#EXTINF:${seconds(len)}, nodesc\nhls1/main/$n.ts?$pass\n")
+        n += 1
+    }
+    out.push("#EXT-X-ENDLIST\n")
+    out
+}
+
+/// The type a file is served as, by its extension.
+priv fn mime(path: str) -> str {
+    match split_ext(path).1 {
+        "mp4" | "m4v" => "video/mp4", "mkv" => "video/x-matroska", "webm" => "video/webm", "mov" => "video/quicktime", "ts" => "video/mp2t"
+        "jpg" | "jpeg" => "image/jpeg", "png" => "image/png", "vtt" => "text/vtt; charset=utf-8"
+        "html" => "text/html; charset=utf-8", "js" => "text/javascript; charset=utf-8", "wasm" => "application/wasm", "css" => "text/css; charset=utf-8"
+        _ => "application/octet-stream"
+    }
+}
+
+/// `path`, or the byte range of it that was asked for.
+priv fn send_file(a: Ask, req: http.Request, path: str, mut hall: Hall) -> http.Outcome needs { std.sys.Fs, std.sys.Clock } fails { Refuse } {
+    let size = (std.sys.Fs.stat(path) catch { _ => fail Refuse { status: 404 } }).len
+    let from: u64 = 0
+    let to = size
+    let code: u16 = 200
+    if req.header("Range") is .Some(r) {
+        match http.parse_byte_range(r, size) {
+            .Satisfied(x) => {
+                from = x.start
+                to = x.end
+                code = 206
+            }
+            .Unsatisfiable => return .Reply(http.Response.empty(416).with_header("Content-Range", "bytes */$size"))
+            _ => {}
+        }
+    }
+    if a.method == "HEAD" {
+        return .Reply(http.Response { status: 200, content_type: mime(path), headers: "Accept-Ranges: bytes\r\n", body: .SizedEmpty(size) })
+    }
+    if to - from <= WHOLE {
+        let bytes = std.bytes.Bytes.with_capacity(to - from)
+        read_span(path, from, to, mut bytes) catch { _ => fail Refuse { status: 500 } }
+        let r = http.Response.bytes(code, bytes.into_vec()).with_content_type(mime(path)).with_header("Accept-Ranges", "bytes")
+        return .Reply(if code == 206 { r.with_header("Content-Range", "bytes $from-${to - 1}/$size") } else { r })
+    }
+    let h = head(code, mime(path)).with_header("Accept-Ranges", "bytes") ?? head(500, "")
+    if code == 206 { h = h.with_header("Content-Range", "bytes $from-${to - 1}/$size") ?? head(500, "") }
+    hall.flights.insert(a.id, Flight { path: path.clone(), at: from, end: .Some(to), deadline: 0 })
+    .Pull { head: h, flight: http.FlightId.new(a.id) }
+}
+
+/// Appends `path[from..to]` to `out`.
+priv fn read_span(path: str, from: u64, to: u64, mut out: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close(move fd) ?? ()
+    let at = from
+    while at < to {
+        let n = std.sys.Fs.read_at(fd, at, to - at, mut out)?
+        if n == 0 { fail std.sys.io(std.sys.IoKind.NotFound, path) }
+        at += n
+    }
+}
+
+/// Sends `path` as soon as ffmpeg has finished writing it.
+priv fn send_when_ready(a: Ask, req: http.Request, path: str, failed: str, mut hall: Hall) -> http.Outcome needs { std.sys.Fs, std.sys.Clock } fails { Refuse } {
+    if std.sys.Fs.exists(path) ?? false { return send_file(a, req, path, mut hall)? }
+    hall.flights.insert(a.id, Flight { path: path.clone(), deadline: std.sys.Clock.now() + PATIENCE_NS, failed: failed.clone() })
+    .Pull { head: head(200, mime(path)), flight: http.FlightId.new(a.id) }
+}
+
+priv fn segment(a: Ask, req: http.Request, work: std.sync.Shared<std.sync.Mutex<Work>>, mut hall: Hall) -> http.Outcome needs { sql.Db, std.sys.Fs, std.sys.Clock } fails { sql.Error, Refuse } {
+    let user = a.user()?
+    let it = find_item(user.id, a.id_at(1)?)?
+    let n = std.num.parse_u64(split_ext(a.low[4]).0) catch { _ => fail Refuse { status: 400 } }
+    if n.to_i64() * SEGMENT_S.to_i64() * 10000000 >= it.ticks { fail Refuse { status: 404 } }
+    let session = clean_id(a.q("playsessionid") ?? "") catch { _ => "0" }
+    let dir = session_dir(hall.data, it.id, session)
+    std.sync.Shared.with_mutex(work, { mut w => w.cmds.push(MediaCmd.Segment { dir: dir.clone(), src: it.path.clone(), n, audio: a.q_int("audiostreamindex") ?? -1, copy_video: false }) })
+    send_when_ready(a, req, segment_path(dir, n), "$dir/failed", mut hall)?
+}
+
+priv fn subtitle(a: Ask, req: http.Request, work: std.sync.Shared<std.sync.Mutex<Work>>, mut hall: Hall) -> http.Outcome needs { sql.Db, std.sys.Fs, std.sys.Clock } fails { sql.Error, Refuse } {
+    let user = a.user()?
+    let it = find_item(user.id, a.id_at(1)?)?
+    let index = std.num.parse_i64(a.low[4]) catch { _ => fail Refuse { status: 400 } }
+    if !tracks_of(it).any({ t => t.index == index && t.kind == "Subtitle" && t.is_text() }) { fail Refuse { status: 404 } }
+    let out = "${hall.data}/subtitles/${stable_id("subtitle", "${it.path}/${it.size}/$index")}.vtt"
+    std.sync.Shared.with_mutex(work, { mut w => w.cmds.push(MediaCmd.Subtitle { src: it.path.clone(), index, out: out.clone() }) })
+    send_when_ready(a, req, out, "$out.failed", mut hall)?
+}
+
+priv fn sign_in(a: Ask, req: http.Request, server: str) -> http.Outcome needs { sql.Db, std.sys.Random, std.sys.Clock } fails { sql.Error, Refuse, std.os.Errno } {
+    let body = body_of(req)?
+    if a.who.device_id.is_empty() || a.who.client.is_empty() { fail Refuse { status: 400 } }
+    let key = std.text.ascii_lower_str(field(body, "Username"))
+    let found = sql"SELECT id, name, hash, admin FROM users WHERE name_key = $key".query_opt<User>()?
+    // An unknown name takes as long as a wrong password, so names can't be guessed by timing.
+    let hash = if found is .Some(u) { u.hash.clone() } else { "210000.00000000000000000000000000000000.00" }
+    let right = check_password(field(body, "Pw"), hash)
+    let .Some(user) = found else { fail Refuse { status: 401 } }
+    if !right { fail Refuse { status: 401 } }
+    let token = random_id()?
+    let _ = sql"DELETE FROM tokens WHERE user_id = ${user.id} AND device_id = ${a.who.device_id}".exec()?
+    let _ = sql"INSERT INTO tokens(token, user_id, device_id, device, client, version) VALUES($token, ${user.id}, ${a.who.device_id}, ${a.who.device}, ${a.who.client}, ${a.who.version})".exec()?
+    let j = J {}
+    j.open("{")
+    j.key("User")
+    user_json(mut j, user, server)
+    j.key("SessionInfo")
+    session_json(mut j, user, a.who, server, std.time.format_rfc3339(std.sys.Clock.wall()))
+    j.s("AccessToken", token)
+    j.s("ServerId", server)
+    j.close("}")
+    json(j.out)
+}
+
+priv fn set_up() -> bool needs { sql.Db } fails { sql.Error } { kv_get("setup")? is .Some(_) }
+
+priv fn public_info(server: str) -> http.Outcome needs { sql.Db } fails { sql.Error } {
+    let j = J {}
+    j.open("{")
+    j.s("LocalAddress", "")
+    j.s("ServerName", "Bloodfin")
+    j.s("Version", VERSION)
+    // Clients refuse servers that don't give this exact name.
+    j.s("ProductName", "Jellyfin Server")
+    j.s("OperatingSystem", "")
+    j.s("Id", server)
+    j.b("StartupWizardCompleted", set_up()?)
+    j.close("}")
+    json(j.out)
+}
+
+priv fn start_scan(work: std.sync.Shared<std.sync.Mutex<Work>>) needs { sql.Db } fails { sql.Error } {
+    let libs = libraries()?
+    let known: Vec<Known> = []
+    for k in sql"SELECT path, size, mtime FROM items WHERE kind IN ('Movie', 'Episode')".query_as<KnownRow>()? { known.push(Known { path: k.path.clone(), size: k.size, mtime: k.mtime }) }
+    std.sync.Shared.with_mutex(work, { mut w =>
+        w.scan = .Some(ScanJob { libraries: libs.clone(), known: known.clone() })
+        w.scanning = true
+    })
+}
+@derive(sql.Row)
+struct KnownRow { path: str, size: i64, mtime: i64 }
+
+/// Writes a finished scan to the database, and drops what is no longer on disk.
+pub fn store_scan(found: Vec<Found>, now: i64) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        for f in found {
+            let sort = sort_name(f.name)
+            let search = std.text.ascii_lower_str(f.name)
+            let _ = tx.exec(sql"INSERT INTO items(id, kind, library, parent, name, sort_name, search, year, idx, pidx, series, season, path, size, mtime, ticks, container, bitrate, streams, poster, added, seen) VALUES(${f.id}, ${f.kind}, ${f.library}, ${f.parent}, ${f.name}, $sort, $search, ${f.year}, ${f.idx}, ${f.pidx}, ${f.series}, ${f.season}, ${f.path}, ${f.size}, ${f.mtime}, 0, '', 0, '[]', ${f.poster}, $now, $now) ON CONFLICT(id) DO UPDATE SET library = excluded.library, parent = excluded.parent, name = excluded.name, sort_name = excluded.sort_name, search = excluded.search, year = excluded.year, idx = excluded.idx, pidx = excluded.pidx, size = excluded.size, mtime = excluded.mtime, poster = excluded.poster, seen = excluded.seen")?
+            if f.probe is .Some(p) {
+                let _ = tx.exec(sql"UPDATE items SET ticks = ${p.ticks}, container = ${p.container}, bitrate = ${p.bitrate}, streams = ${std.json.encode<Vec<Track>>(p.tracks)} WHERE id = ${f.id}")?
+            }
+        }
+        let _ = tx.exec(sql"DELETE FROM items WHERE seen <> $now")?
+    }?
+}
+
+priv fn add_library(a: Ask, req: http.Request, work: std.sync.Shared<std.sync.Mutex<Work>>) -> http.Outcome needs { sql.Db, std.sys.Fs } fails { sql.Error, Refuse } {
+    let _ = a.admin()?
+    let name = (a.q("name") ?? "").trim()
+    if name.is_empty() { fail Refuse { status: 400 } }
+    let paths: Vec<str> = []
+    for (k, v) in a.query { if std.text.ascii_lower_str(k) == "paths" { paths.push(v.clone()) } }
+    if req.body_bytes().len > 0 {
+        let body = body_of(req)?
+        if body.get_view("LibraryOptions") is .Some(o) && o.get_view("PathInfos") is .Some(list) {
+            for i in 0..list.len() { if list.at_view(i) is .Some(p) { paths.push(field(p, "Path")) } }
+        }
+    }
+    for p in paths { if !(std.sys.Fs.exists(p) ?? false) { fail Refuse { status: 404 } } }
+    let kind = std.text.ascii_lower_str(a.q("collectiontype") ?? "movies")
+    let _ = sql"INSERT INTO libraries(id, name, kind, paths) VALUES(${stable_id("library", name)}, $name, $kind, ${std.json.encode<Vec<str>>(paths)}) ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, paths = excluded.paths".exec()?
+    if a.q_is("refreshlibrary", "true") { start_scan(work)? }
+    status(204)
+}
+
+priv fn virtual_folders(a: Ask, work: std.sync.Shared<std.sync.Mutex<Work>>) -> http.Outcome needs { sql.Db } fails { sql.Error, Refuse } {
+    let _ = a.admin()?
+    let busy = std.sync.Shared.with_mutex(work, { w => w.scanning })
+    let j = J {}
+    j.open("[")
+    for lib in libraries()? {
+        j.open("{")
+        j.s("Name", lib.name)
+        j.raw("Locations", lib.paths)
+        j.s("CollectionType", lib.kind)
+        j.s("ItemId", lib.id)
+        j.raw("LibraryOptions", r#"{"Enabled":true,"PathInfos":[],"TypeOptions":[]}"#)
+        j.s("RefreshStatus", if busy { "Active" } else { "Idle" })
+        j.close("}")
+    }
+    j.close("]")
+    json(j.out)
+}
+
+priv fn views(a: Ask, server: str) -> http.Outcome needs { sql.Db } fails { sql.Error, Refuse } {
+    let _ = a.user()?
+    let libs = libraries()?
+    let j = J {}
+    j.open("{")
+    j.key("Items")
+    j.open("[")
+    for lib in libs { view_json(mut j, lib, server, sql"SELECT COUNT(*) FROM items WHERE parent = ${lib.id}".scalar<i64>()?) }
+    j.close("]")
+    j.n("TotalRecordCount", libs.len().to_i64())
+    j.n("StartIndex", 0)
+    j.close("}")
+    json(j.out)
+}
+
+/// The web client's files: one flat folder, so a name with a slash or a leading dot isn't one.
+priv fn web_file(a: Ask, req: http.Request, name: str, mut hall: Hall) -> http.Outcome needs { std.sys.Fs, std.sys.Clock } fails { Refuse } {
+    if hall.web.is_empty() || name.starts_with(".") || name.contains("/") || name.contains("\\") { fail Refuse { status: 404 } }
+    send_file(a, req, "${hall.web}/$name", mut hall)?
+}
+
+priv fn route(a: Ask, req: http.Request, work: std.sync.Shared<std.sync.Mutex<Work>>, mut hall: Hall) -> http.Outcome
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random }
+    fails { sql.Error, Refuse, std.os.Errno, std.crypto.Pbkdf2Error }
+{
+    let server = hall.server.clone()
+    if a.is("GET", "") || a.is("GET", "web") { return .Reply(http.Response.empty(302).with_header("Location", "/web/index.html")) }
+    if a.is("GET", "web/*") { return web_file(a, req, a.raw[1], mut hall)? }
+    if a.is("GET", "health") { return .Reply(http.Response.text(200, "Healthy")) }
+    if a.is("GET", "system/info/public") { return public_info(server)? }
+    if a.is("GET", "system/ping") || a.is("POST", "system/ping") { return json("\"Jellyfin Server\"") }
+
+    // Setup, open only until it is finished.
+    if a.low.len() > 0 && a.low[0] == "startup" {
+        if set_up()? { fail Refuse { status: 401 } }
+        if a.is("GET", "startup/user") || a.is("GET", "startup/firstuser") { return json(r#"{"Name":"","Password":null}"#) }
+        if a.is("GET", "startup/configuration") { return json(r#"{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}"#) }
+        if a.is("POST", "startup/configuration") || a.is("POST", "startup/remoteaccess") { return status(204) }
+        if a.is("POST", "startup/user") {
+            let body = body_of(req)?
+            let name = field(body, "Name").trim()
+            if name.is_empty() || field(body, "Password").is_empty() { fail Refuse { status: 400 } }
+            let _ = sql"DELETE FROM users".exec()?
+            let _ = sql"INSERT INTO users(id, name, name_key, hash, admin) VALUES(${random_id()?}, $name, ${std.text.ascii_lower_str(name)}, ${hash_password(field(body, "Password"))?}, 1)".exec()?
+            return status(204)
+        }
+        if a.is("POST", "startup/complete") {
+            if sql"SELECT COUNT(*) FROM users".scalar<i64>()? == 0 { fail Refuse { status: 400 } }
+            kv_set("setup", "done")?
+            return status(204)
+        }
+        fail Refuse { status: 404 }
+    }
+    if a.is("GET", "users/public") { return json("[]") }
+    if a.is("GET", "branding/configuration") { return json(r#"{"LoginDisclaimer":null,"CustomCss":null,"SplashscreenEnabled":false}"#) }
+    if a.is("GET", "quickconnect/enabled") { return json("false") }
+    if a.is("POST", "users/authenticatebyname") { return sign_in(a, req, server)? }
+    if a.is("GET", "items/*/images/*") || a.is("GET", "items/*/images/*/*") {
+        let it = find_item("", a.id_at(1)?)?
+        if a.low[3] != "primary" || it.poster.is_empty() { fail Refuse { status: 404 } }
+        return send_file(a, req, it.poster, mut hall)?
+    }
+
+    let known = known_path(a)
+    if a.user is .None { fail Refuse { status: if known { 401 } else { 404 } } }
+    let user = a.user()?
+    if a.is("GET", "system/info") {
+        let j = J {}
+        j.open("{")
+        j.s("ServerName", "Bloodfin")
+        j.s("Version", VERSION)
+        j.s("ProductName", "Jellyfin Server")
+        j.s("Id", server)
+        j.b("StartupWizardCompleted", true)
+        for name in ["HasPendingRestart", "IsShuttingDown", "SupportsLibraryMonitor", "CanSelfRestart", "CanLaunchWebBrowser", "HasUpdateAvailable"] { j.b(name, false) }
+        j.lists(["CompletedInstallations", "CastReceiverApplications"])
+        j.close("}")
+        return json(j.out)
+    }
+    if a.is("GET", "users/me") || (a.is("GET", "users/*") && a.id_at(1)? == user.id) {
+        let j = J {}
+        user_json(mut j, user, server)
+        return json(j.out)
+    }
+    if a.is("POST", "sessions/logout") {
+        let _ = sql"DELETE FROM tokens WHERE token = ${a.who.token}".exec()?
+        return status(204)
+    }
+    if a.is("POST", "sessions/capabilities") || a.is("POST", "sessions/capabilities/full") { return status(204) }
+    if a.is("POST", "sessions/playing") || a.is("POST", "sessions/playing/progress") {
+        report(a, body_of(req)?, false, work, hall.data)?
+        return status(204)
+    }
+    if a.is("POST", "sessions/playing/stopped") {
+        report(a, body_of(req)?, true, work, hall.data)?
+        return status(204)
+    }
+    if a.is("POST", "sessions/playing/ping") || a.is("DELETE", "videos/activeencodings") { return status(204) }
+
+    if a.is("GET", "library/virtualfolders") { return virtual_folders(a, work)? }
+    if a.is("POST", "library/virtualfolders") { return add_library(a, req, work)? }
+    if a.is("POST", "library/refresh") {
+        let _ = a.admin()?
+        start_scan(work)?
+        return status(204)
+    }
+    if a.is("GET", "userviews") { return views(a, server)? }
+    if a.is("GET", "items") { return list_items(a, server)? }
+    if a.is("GET", "items/latest") {
+        let limit = a.q_int("limit") ?? 20
+        let within = if a.q("parentid") is .Some(p) { sql"AND i.library = ${clean_id(p)?}" } else { sql"" }
+        let items = sql"${items_from(user.id)} WHERE i.kind IN ('Movie', 'Series') $within ORDER BY i.added DESC, i.sort_name LIMIT $limit".query_as<Item>()?
+        let j = J {}
+        j.open("[")
+        for it in items { item_json(mut j, it, server, left_in(user.id, it)?, false) }
+        j.close("]")
+        return json(j.out)
+    }
+    if a.is("GET", "useritems/resume") {
+        let items = sql"${items_from(user.id)} WHERE COALESCE(d.pos, 0) > 0 ORDER BY d.last DESC LIMIT ${a.q_int("limit") ?? 20}".query_as<Item>()?
+        let n = items.len().to_i64()
+        return items_json(items, user.id, server, n, 0)?
+    }
+    if a.is("GET", "items/*") {
+        let it = find_item(user.id, a.id_at(1)?)?
+        let j = J {}
+        item_json(mut j, it, server, left_in(user.id, it)?, true)
+        return json(j.out)
+    }
+    if a.is("GET", "items/*/playbackinfo") || a.is("POST", "items/*/playbackinfo") { return playback_info(a, req)? }
+    if a.is("GET", "shows/nextup") { return next_up(a, server)? }
+    if a.is("GET", "shows/*/seasons") {
+        let show = find_item(user.id, a.id_at(1)?)?
+        let items = sql"${items_from(user.id)} WHERE i.kind = 'Season' AND i.series = ${show.id} ORDER BY i.idx".query_as<Item>()?
+        let n = items.len().to_i64()
+        return items_json(items, user.id, server, n, 0)?
+    }
+    if a.is("GET", "shows/*/episodes") {
+        let show = find_item(user.id, a.id_at(1)?)?
+        let only = if a.q("seasonid") is .Some(s) { sql"AND i.season = ${clean_id(s)?}" } else if a.q_int("season") is .Some(n) { sql"AND i.pidx = $n" } else { sql"" }
+        let items = sql"${items_from(user.id)} WHERE i.kind = 'Episode' AND i.series = ${show.id} $only ORDER BY i.pidx, i.idx".query_as<Item>()?
+        let n = items.len().to_i64()
+        return items_json(items, user.id, server, n, 0)?
+    }
+    if a.is("POST", "userplayeditems/*") || a.is("DELETE", "userplayeditems/*") {
+        let it = find_item(user.id, a.id_at(1)?)?
+        mark(user.id, it, a.method == "POST")?
+        return state_reply(user.id, it.id)?
+    }
+    if a.is("POST", "userfavoriteitems/*") || a.is("DELETE", "userfavoriteitems/*") {
+        let it = find_item(user.id, a.id_at(1)?)?
+        let on: i64 = if a.method == "POST" { 1 } else { 0 }
+        save_state(user.id, it.id, sql"fav = $on")?
+        return state_reply(user.id, it.id)?
+    }
+    if a.low.len() == 3 && a.low[0] == "videos" && (a.low[2] == "stream" || a.low[2].starts_with("stream.")) && (a.method == "GET" || a.method == "HEAD") {
+        let it = find_item(user.id, a.id_at(1)?)?
+        if it.kind != "Movie" && it.kind != "Episode" { fail Refuse { status: 404 } }
+        return send_file(a, req, it.path, mut hall)?
+    }
+    if a.is("GET", "videos/*/master.m3u8") {
+        let it = find_item(user.id, a.id_at(1)?)?
+        let size = ""
+        for t in tracks_of(it) { if t.kind == "Video" { size = ",RESOLUTION=${t.width}x${t.height}" } }
+        return playlist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=${std.num.max(it.bitrate, 1000000)}$size\nmain.m3u8?${passed_on(a)}\n")
+    }
+    if a.is("GET", "videos/*/main.m3u8") { return playlist(media_playlist(find_item(user.id, a.id_at(1)?)?, passed_on(a))) }
+    if a.is("GET", "videos/*/hls1/*/*") { return segment(a, req, work, mut hall)? }
+    if a.is("GET", "videos/*/*/subtitles/*/*/stream.vtt") { return subtitle(a, req, work, mut hall)? }
+    fail Refuse { status: 404 }
+}
+
+/// Whether a path belongs to the API, so a request without a token is told to sign in.
+priv fn known_path(a: Ask) -> bool {
+    if a.low.is_empty() { return false }
+    for top in ["system", "users", "sessions", "library", "userviews", "items", "useritems", "shows", "userplayeditems", "userfavoriteitems", "videos"] { if a.low[0] == top { return true } }
+    false
+}
+
+priv fn take_apart(meta: http.RequestMeta, req: http.Request) -> Ask needs { sql.Db } fails { sql.Error, Refuse } {
+    let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? "") catch { _ => fail Refuse { status: 400 } }
+    let path = ""
+    std.url.decode_component((std.bytes.to_str(req.path()) ?? "").replace("+", "%2B"), mut path) catch { _ => fail Refuse { status: 400 } }
+    let raw: Vec<str> = []
+    for p in path.split("/") { if !p.is_empty() { raw.push(p.clone()) } }
+    let low: Vec<str> = []
+    for p in raw { low.push(std.text.ascii_lower_str(p)) }
+    let who = read_caller(req, query)
+    let user: Option<User> = if who.token.is_empty() { .None } else {
+        sql"SELECT u.id, u.name, u.hash, u.admin FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.token = ${who.token}".query_opt<User>()?
+    }
+    let method = match req.method() { .Get => "GET", .Head => "HEAD", .Post => "POST", .Delete => "DELETE", _ => "OTHER" }
+    Ask { method, raw, low, query, who, user, id: meta.request_id }
+}
+
+pub layer Api(work: view std.sync.Shared<std.sync.Mutex<Work>>, hall: view std.sync.Shared<std.sync.Mutex<Hall>>): http.Exchange
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+{
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 1)?
+        b.add(.Get, "/*rest", 2)?
+        b.add(.Post, "/*rest", 3)?
+        b.add(.Delete, "/*rest", 4)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        try {
+            let a = take_apart(meta, req)?
+            std.sync.Shared.with_mutex(hall, { mut h => route(a, req, work, mut h)? })
+        } catch {
+            Refuse { status: code } => status(code)
+            sql.Error e => {
+                std.sys.Stdio.eprintln("bloodfin: database: $e")
+                status(500)
+            }
+            _ => status(500)
+        }
+    }
+
+    fn pull(_meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        std.sync.Shared.with_mutex(hall, { mut h =>
+            let .Some(f) = h.flights.remove(flight.raw()) else { return .Abort }
+            if f.end is .None {
+                if std.sys.Fs.stat(f.path) is .Ok(st) { f.end = .Some(st.len) } else {
+                    if (std.sys.Fs.exists(f.failed) ?? false) || std.sys.Clock.now() > f.deadline { return .Abort }
+                    h.flights.insert(flight.raw(), move f)
+                    return .Wait
+                }
+            }
+            let end = f.end ?? 0
+            let to = std.num.min(end, f.at + CHUNK)
+            read_span(f.path, f.at, to, mut out) catch { _ => return .Abort }
+            if to >= end { return .Done }
+            f.at = to
+            h.flights.insert(flight.raw(), move f)
+            .More
+        })
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        std.sync.Shared.with_mutex(hall, { mut h => { let _ = h.flights.remove(meta.request_id) } })
+    }
+}
