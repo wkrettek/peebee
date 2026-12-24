@@ -53,6 +53,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-18 | A linked folder that leads nowhere, such as to a drive that isn't there | removes its films | keeps them | A drive that is unplugged for a day shouldn't empty the library. LIB-9 says the same of a whole library |
 | DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state | A better copy is still the same film |
 | DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
+| DIFF-21 | A list told both which kinds to include and which to leave out | ignores the ones to leave out | follows both | Leaving something out should leave it out |
+| DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
 | DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
 | DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
 
@@ -88,6 +90,21 @@ way to make a library public.
 | SYS-5 | After a restart, the server ID, sign-ins, libraries, item IDs and watch state are unchanged. |
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
+
+### What existing apps ask for
+
+Found by running real apps against Peebee: `e2e/apps/`.
+
+| ID | Behaviour |
+|---|---|
+| APPS-1 | Before anyone signs in, an app may ask whether Quick Connect is on and how the sign-in page should look. Neither says anything about the server's users or films. |
+| APPS-2 | Each app can keep its settings (`/DisplayPreferences`). They are separate for each user and each app, and survive a restart. Before that, usual values are sent. |
+| APPS-3 | The addresses of older apps, such as `/Users/ID/Items`, give the same answers as today's `/Items`. |
+| APPS-4 | A speed test sends as many bytes as were asked for, up to 10 MB, and needs a sign-in. Jellyfin rounds the number up. |
+| APPS-5 | What Peebee doesn't have, such as extras, trailers, theme songs, people, studios and live TV, is an empty list, not an error. |
+| APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
+| APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
+| APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
 
 ### Signing in
 
@@ -151,6 +168,8 @@ way to make a library public.
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
 | BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. |
+| BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
+| BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
 
 ### Shows
 
@@ -163,6 +182,7 @@ way to make a library public.
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. |
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
+| SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
 
 ### Images
 
@@ -213,6 +233,7 @@ way to make a library public.
 | ID | Behaviour |
 |---|---|
 | SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
+| SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
 
 ### Watch state
@@ -337,7 +358,7 @@ client, and never includes a password.
 - **Sound.** Tests check that the audio track is sent, not that it is heard.
 - **Real graphics cards, Wayland, and hardware video decoding.** These need a real machine.
 - **Browsers other than Chrome.**
-- **Existing Jellyfin apps.** They should work, but none is driven by these tests yet.
+- **Existing Jellyfin apps.** `node e2e/apps/web.mjs` drives Jellyfin's own web client. It isn't run with every change.
 
 ## Not specified yet
 

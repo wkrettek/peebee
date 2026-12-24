@@ -1,0 +1,111 @@
+/// Subtitles in the forms that apps ask for. ffmpeg takes them out of a film as WebVTT, and the other
+/// forms are made from that.
+namespace peebee.cues
+
+@derive(Copy, Eq, Show)
+pub enum Form {
+    Vtt
+    Srt
+    /// Jellyfin's own list of lines, which its web client draws itself.
+    Json
+}
+
+/// The form that the end of an address asks for.
+pub fn Form.named(end: str) -> Option<Form> {
+    match end { "vtt" | "webvtt" => .Some(.Vtt), "srt" | "subrip" => .Some(.Srt), "js" | "json" => .Some(.Json), _ => .None }
+}
+
+/// One line and when it shows, in milliseconds.
+@derive(Eq, Show)
+priv struct Cue { from: i64, to: i64, words: str }
+
+/// `vtt` in another form, with what to call it.
+pub fn turn(vtt: str, form: Form) -> (std.bytes.Bytes, str) {
+    let out = std.bytes.Bytes.new()
+    match form {
+        .Vtt => {
+            out.push_str(vtt)
+            (out, "text/vtt; charset=utf-8")
+        }
+        .Srt => {
+            let n: u64 = 0
+            for c in read(vtt) {
+                n += 1
+                out.push_str("$n\n${stamp(c.from)} --> ${stamp(c.to)}\n${c.words}\n\n")
+            }
+            (out, "application/x-subrip; charset=utf-8")
+        }
+        .Json => {
+            out.push_str("{\"TrackEvents\":[")
+            let n: u64 = 0
+            for c in read(vtt) {
+                if n > 0 { out.push_str(",") }
+                n += 1
+                out.push_str("{\"Id\":\"$n\",\"Text\":")
+                std.json.push_str(mut out, c.words)
+                out.push_str(",\"StartPositionTicks\":${c.from * 10000},\"EndPositionTicks\":${c.to * 10000}}")
+            }
+            out.push_str("]}")
+            (out, "application/json; charset=utf-8")
+        }
+    }
+}
+
+priv fn pad(n: i64, width: u64) -> str {
+    let s = "$n"
+    while s.len() < width { s = "0$s" }
+    s
+}
+priv fn stamp(ms: i64) -> str { "${pad(ms / 3600000, 2)}:${pad(ms / 60000 % 60, 2)}:${pad(ms / 1000 % 60, 2)},${pad(ms % 1000, 3)}" }
+
+priv fn read(vtt: str) -> Vec<Cue> {
+    let out: Vec<Cue> = []
+    let from: i64 = 0
+    let to: i64 = 0
+    let words = ""
+    let inside = false
+    for raw in "$vtt\n\n".split("\n") {
+        let l = raw.trim_end()
+        if l.is_empty() {
+            if inside && !words.is_empty() { out.push(Cue { from, to, words: words.clone() }) }
+            inside = false
+        } else if inside {
+            let plain = l.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&")
+            words = if words.is_empty() { plain } else { "$words\n$plain" }
+        } else {
+            let sides = l.split(" --> ")
+            if sides.len() != 2 { continue }
+            from = time(sides[0].trim()) ?? continue
+            to = time(sides[1].trim().split(" ")[0]) ?? continue
+            words = ""
+            inside = true
+        }
+    }
+    out
+}
+
+/// "01:02:03.500" or "02:03.500" in milliseconds.
+priv fn time(s: str) -> Option<i64> {
+    let halves = s.split(".")
+    if halves.len() != 2 || halves[1].len() != 3 { return .None }
+    let sum: i64 = 0
+    for part in halves[0].split(":") {
+        let n = std.num.parse_i64(part) ?? return .None
+        if n < 0 || n > 99999 || sum > 99999999 { return .None }
+        sum = sum * 60 + n
+    }
+    let ms = std.num.parse_i64(halves[1]) ?? return .None
+    if ms < 0 { .None } else { .Some(sum * 1000 + ms) }
+}
+
+test "WebVTT as SRT and as a list" {
+    let vtt = "WEBVTT\n\n00:01.006 --> 00:03.006\nHello &amp; <i>you</i>\n\n01:00:05.000 --> 01:00:07.250 align:start\r\ntwo\r\n\"lines\"\r\n"
+    let (srt, _) = turn(vtt, .Srt)
+    assert srt.to_str()? == "1\n00:00:01,006 --> 00:00:03,006\nHello & <i>you</i>\n\n2\n01:00:05,000 --> 01:00:07,250\ntwo\n\"lines\"\n\n"
+    let (list, _) = turn(vtt, .Json)
+    assert list.to_str()? == r#"{"TrackEvents":[{"Id":"1","Text":"Hello & <i>you</i>","StartPositionTicks":10060000,"EndPositionTicks":30060000},{"Id":"2","Text":"two\n\"lines\"","StartPositionTicks":36050000000,"EndPositionTicks":36072500000}]}"#
+}
+
+test "damaged subtitles give what can be read" {
+    for bad in ["", "WEBVTT", " --> ", "a --> b\nx", "99999999999999999999:00.000 --> 1:00.000\nx", "00:-1.000 --> 00:01.000\nx", "00:01.000 --> 00:02.000"] { assert read(bad).is_empty() }
+}

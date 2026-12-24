@@ -25,7 +25,7 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 9] = ["GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
+priv const OPEN: [str; 11] = ["GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, so they run on another thread.
 priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
@@ -150,6 +150,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if files.web(a, req, st.web) is .Some(o) { return o }
     if auth.setup(a, mut st)? is .Some(o) { return o }
     admit(mut a, st)?
+    apps.update(mut a)
     if system.route(a, st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
@@ -158,6 +159,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if watch.route(a, req, mut st)? is .Some(o) { return o }
     if scan.route(a, req, mut st)? is .Some(o) { return o }
     if files.route(a, req, st)? is .Some(o) { return o }
+    if apps.route(a, req, st)? is .Some(o) { return o }
     let broken_id = a.parts.len() == 2 && a.ids.is_empty() && listed(COLLECTIONS, std.text.ascii_lower_str(a.parts[0]))
     status(if broken_id { 400 } else { 404 })
 }

@@ -1,0 +1,176 @@
+/// What existing Jellyfin apps ask for besides the films: their settings, a speed test, and extras
+/// that nothing here has. It also turns the addresses of older apps into today's.
+namespace peebee.apps
+
+/// The most a speed test may ask for. It is held in memory while it is sent.
+priv const MOST_TEST: i64 = 10_000_000
+/// The most that one app may keep as its settings.
+priv const MOST_SETTINGS: u64 = 65536
+
+priv const NONE: str = r#"{"Items":[],"TotalRecordCount":0,"StartIndex":0}"#
+
+/// `/Users/ID/Items/...` and the like, from before 10.9, as the calls that replaced them. Most apps
+/// still use them. `admit` has already seen that the ID is of whoever is asking.
+pub fn update(mut a: peebee.Ask) {
+    let .Some(rest) = after_user(a.route) else { return }
+    let method = a.route.split(" ")[0]
+    let new = match rest {
+        "items/resume" => "useritems/resume"
+        "views" => "userviews"
+        "playeditems/*" => "userplayeditems/*"
+        "favoriteitems/*" => "userfavoriteitems/*"
+        _ => if rest == "items" || rest.starts_with("items/") { rest } else { return }
+    }
+    a.route = "$method $new"
+    a.ids = a.ids[1..a.ids.len()].to_vec()
+    a.parts = a.parts[2..a.parts.len()].to_vec()
+}
+
+priv fn after_user(route: str) -> Option<str> {
+    for method in ["GET", "POST", "DELETE"] {
+        let start = "$method users/*/"
+        if route.starts_with(start) { return .Some(route[start.len()..route.len()].clone()) }
+    }
+    .None
+}
+
+pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno } {
+    match a.route {
+        "GET quickconnect/enabled" => .Some(json("false"))
+        "GET branding/configuration" => .Some(json(r#"{"SplashscreenEnabled":false}"#))
+        // Whether the app is at home decides how fast it thinks the line is. We can't tell, because
+        // everyone looks local behind a proxy. So it is told to measure, which is right in both places.
+        "GET system/endpoint" => .Some(json(r#"{"IsLocal":false,"IsInNetwork":false}"#))
+        "GET playback/bitratetest" => .Some(speed_test(a.q_int("size")? ?? 102400)?)
+        // What an app can be told to do by others. Nothing here does that yet.
+        "POST sessions/capabilities" | "POST sessions/capabilities/full" => .Some(peebee.status(204))
+        "GET items/*/similar" | "GET items/*/intros" | "GET items/*/collections" | "GET mediasegments/*" => .Some(nothing(a, true, st)?)
+        "GET items/*/specialfeatures" | "GET items/*/localtrailers" => .Some(nothing(a, false, st)?)
+        "GET items/*/thememedia" => .Some(theme(a, st)?)
+        // Kinds of thing that Peebee doesn't have.
+        "GET artists" | "GET persons" | "GET studios" | "GET genres" | "GET livetv/programs" => .Some(json(NONE))
+        // An app looking for others it could control. None can be, yet.
+        "GET sessions" => if a.q("controllableByUserId") is .Some(_) { .Some(json("[]")) } else { .None }
+        "GET syncplay/list" => .Some(json("[]"))
+        "GET items/counts" => .Some(counts(st))
+        "GET items/filters" => .Some(filters(a, true, st)?)
+        "GET items/filters2" => .Some(filters(a, false, st)?)
+        _ => if a.parts.len() == 2 && a.parts[0].eq_ignore_ascii_case("displaypreferences") { settings(a, req, st)? } else { .None }
+    }
+}
+
+priv fn json(text: str) -> peebee.Answer {
+    let out = std.bytes.Bytes.new()
+    out.push_str(text)
+    .Reply(http.Response.bytes(200, out.into_vec()).with_content_type("application/json; charset=utf-8"))
+}
+
+priv fn known(id: peebee.Id, st: peebee.State) fails { peebee.Refuse } {
+    if st.item(id) is .None && !st.libraries.any({ l => l.id == id }) { fail peebee.Refuse { status: 404 } }
+}
+
+priv fn theme(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    known(a.ids[0], st)?
+    let j = peebee.J.new()
+    j.open("{")
+    for name in ["ThemeVideosResult", "ThemeSongsResult", "SoundtrackSongsResult"] { j.raw(name, "{\"OwnerId\":\"${a.ids[0].hex()}\",\"Items\":[],\"TotalRecordCount\":0,\"StartIndex\":0}") }
+    j.close("}")
+    j.reply()
+}
+
+priv fn counts(st: peebee.State) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    for (name, kind) in [("MovieCount", peebee.Kind.Movie), ("SeriesCount", peebee.Kind.Series), ("EpisodeCount", peebee.Kind.Episode)] {
+        let n: i64 = 0
+        for i in st.items { if i.kind == kind { n += 1 } }
+        j.n(name, n)
+    }
+    for name in ["ArtistCount", "ProgramCount", "TrailerCount", "SongCount", "AlbumCount", "MusicVideoCount", "BoxSetCount", "BookCount"] { j.n(name, 0) }
+    j.n("ItemCount", (st.items.len() + st.libraries.len()).to_i64())
+    j.close("}")
+    j.reply()
+}
+
+/// What a list can be narrowed by. We know the years, and only the first of the two calls wants them.
+priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let parent = a.q_id("parentId")?
+    let j = peebee.J.new()
+    j.open("{")
+    j.lists(["Genres", "Tags"])
+    if first {
+        let years: Vec<i64> = []
+        for i in st.items { if (parent is .None || parent == .Some(i.library)) && i.year is .Some(y) && !years.contains(y) { years.push(y) } }
+        years.sort_by { x, y => x.cmp(y) }
+        j.lists(["OfficialRatings"])
+        j.raw("Years", std.json.encode<Vec<i64>>(years))
+    } else { j.lists(["AudioLanguages", "SubtitleLanguages"]) }
+    j.close("}")
+    j.reply()
+}
+
+/// The extras of an item that has none.
+priv fn nothing(a: peebee.Ask, counted: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    known(a.ids[0], st)?
+    json(if counted { NONE } else { "[]" })
+}
+
+/// Bytes that can't be made smaller on the way, or the app would measure too much.
+priv fn speed_test(size: i64) -> peebee.Answer needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
+    if size < 1 || size > MOST_TEST { fail peebee.Refuse { status: 400 } }
+    // Compression only looks back 32 KB, so a longer block can be repeated.
+    let block = std.sys.Random.bytes(65536)?
+    let out = std.bytes.Bytes.new()
+    let left = size.to_u64()
+    while left > 0 {
+        let n = std.num.min(left, block.len())
+        out.push_bytes(block.view_of()[0..n])
+        left -= n
+    }
+    .Reply(http.Response.bytes(200, out.into_vec()).with_content_type("application/octet-stream").with_header("Cache-Control", "no-store"))
+}
+
+/// How an app wants its screens to look. Each user has their own for each app, kept as it was sent.
+priv fn settings(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    let me = a.user()?.id
+    let client = a.q("client") ?? fail peebee.Refuse { status: 400 }
+    let name = std.text.ascii_lower_str(a.parts[1])
+    if client.len() + name.len() > 200 { fail peebee.Refuse { status: 400 } }
+    if a.route.starts_with("POST ") {
+        if req.body_bytes().len() > MOST_SETTINGS { fail peebee.Refuse { status: 413 } }
+        let v = peebee.body_of(req)?
+        if v.get_view("CustomPrefs") is .Some(c) && !c.is_object() && !c.is_null() { fail peebee.Refuse { status: 400 } }
+        if !v.is_object() { fail peebee.Refuse { status: 400 } }
+        st.keep_settings(me, client, name, v.encode())?
+        return .Some(peebee.status(204))
+    }
+    if !a.route.starts_with("GET ") { return .None }
+    let kept = std.json.Value.parse(st.settings_of(me, client, name)? ?? "{}") catch { _ => fail peebee.Refuse { status: 500 } }
+    let j = peebee.J.new()
+    j.open("{")
+    j.id("Id", st.secret.id("Settings", name))
+    for (key, usual) in [("SortBy", "\"SortName\""), ("RememberIndexing", "false"), ("PrimaryImageHeight", "250"), ("PrimaryImageWidth", "250"), ("CustomPrefs", "{}"), ("ScrollDirection", "\"Horizontal\""), ("ShowBackdrop", "true"), ("RememberSorting", "false"), ("SortOrder", "\"Ascending\""), ("ShowSidebar", "false")] {
+        j.raw(key, if kept.get_view(key) is .Some(x) && !x.is_null() { x.encode() } else { usual })
+    }
+    if kept.get_view("IndexBy") is .Some(x) && !x.is_null() { j.raw("IndexBy", x.encode()) }
+    j.s("Client", client)
+    j.close("}")
+    .Some(j.reply())
+}
+
+priv fn updated(route: str) -> str {
+    let id = peebee.Id.parse("00000000000000000000000000000001") ?? return ""
+    let a = peebee.Ask { route: route.clone(), parts: ["Users", "1", "Items", "2"], ids: [id, id], numbers: [], query: [], caller: peebee.auth.read_caller("", []) }
+    update(mut a)
+    "${a.route} ${a.ids.len()} ${a.parts.len()}"
+}
+
+test "older addresses become today's, and nothing else changes" {
+    assert updated("GET users/*/items") == "GET items 1 2"
+    assert updated("GET users/*/items/*") == "GET items/* 1 2"
+    assert updated("GET users/*/items/resume") == "GET useritems/resume 1 2"
+    assert updated("GET users/*/items/latest") == "GET items/latest 1 2"
+    assert updated("GET users/*/views") == "GET userviews 1 2"
+    assert updated("DELETE users/*/playeditems/*") == "DELETE userplayeditems/* 1 2"
+    for same in ["GET users/*", "POST users/*/password", "GET users/*/itemsandmore", "GET items/*"] { assert updated(same) == "$same 2 4" }
+}

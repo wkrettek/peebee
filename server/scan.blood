@@ -52,7 +52,13 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
             j.close("}")
         }
         j.close("]")
-        j.lists(["TypeOptions"])
+        // Peebee has none of these choices. Apps with strict types still need each one.
+        j.all(["EnableAutomaticSeriesGrouping"], true)
+        j.all(["EnablePhotos", "EnableRealtimeMonitor", "EnableLUFSScan", "EnableChapterImageExtraction", "ExtractChapterImagesDuringLibraryScan", "EnableTrickplayImageExtraction", "ExtractTrickplayImagesDuringLibraryScan", "SaveLocalMetadata", "EnableEmbeddedTitles", "EnableEmbeddedExtrasTitles", "EnableEmbeddedEpisodeInfos", "SkipSubtitlesIfEmbeddedSubtitlesPresent", "SkipSubtitlesIfAudioTrackMatches", "RequirePerfectSubtitleMatch", "SaveSubtitlesWithMedia", "SaveLyricsWithMedia", "SaveTrickplayWithMedia", "PreferNonstandardArtistsTag", "UseCustomTagDelimiters", "AutomaticallyAddToCollection"], false)
+        j.n("AutomaticRefreshIntervalDays", 0)
+        j.s("SeasonZeroDisplayName", "Specials")
+        j.s("AllowEmbeddedSubtitles", "AllowAll")
+        j.lists(["TypeOptions", "DisabledLocalMetadataReaders", "DisabledSubtitleFetchers", "SubtitleFetcherOrder", "DisabledMediaSegmentProviders", "MediaSegmentProviderOrder", "DisabledLyricFetchers", "LyricFetcherOrder", "CustomTagDelimiters", "DelimiterWhitelist"])
         j.close("}")
         j.s("RefreshStatus", if st.scanning { "Active" } else { "Idle" })
         j.close("}")
