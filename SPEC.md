@@ -39,13 +39,15 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-4 | An HLS segment past the end | 200 | 404 | Same |
 | DIFF-5 | Seeking straight into the last 5 s of a transcode | sends video from up to 3 s too early | exact | The picture should match the time shown |
 | DIFF-6 | Signing in with an unknown name | answers about 100 times faster than for a real name | takes as long | The difference tells a stranger which names exist |
-| DIFF-7 | A user who isn't an administrator lists users | sees everyone, who is an administrator, and when they last signed in | 403 | That is only an administrator's business |
+| DIFF-7 | A user who isn't an administrator lists users, or looks up another | sees everyone, who is an administrator, and when they last signed in | 403 | That is only an administrator's business |
 | DIFF-8 | A user who isn't an administrator reads system info | sees the server's folder paths | paths are left out | Same |
 | DIFF-9 | Searching for a symbol, such as `%` | lists everything | finds names with that symbol | A search shouldn't return what doesn't match |
 | DIFF-10 | Stopping a video under 5 minutes part-way | marks it watched | watched only after 90%, as for longer ones | Ten seconds of a short isn't having seen it |
 | DIFF-11 | Adding a library with a name already in use | silently adds "Movies2" | 400 | Nobody asked for a second library |
 | DIFF-12 | Marking an item watched and favourite at the same moment | sometimes loses one or fails (2 of 20 tries) | both are always kept | Two apps, or two quick taps, do this |
 | DIFF-13 | An item's ID | the same on every server with the same file path, so it can be worked out | can't be worked out from the path | Posters load without a sign-in, so a guessable ID would tell a stranger which films you have |
+| DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
+| DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
 
 DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 
@@ -103,6 +105,8 @@ way to make a library public.
 | USER-4 | Watch state and favourites belong to one user. Reading or changing another user's is 403. |
 | USER-5 | Changing your password needs the current one (403 if wrong). The old password then stops working, and your other devices are signed out. |
 | USER-6 | Deleting a user ends their sign-ins. |
+| USER-7 | `/Users/Public`, which apps ask for before anyone signs in, answers with an empty list. It never names anyone. |
+| USER-8 | An administrator can set another user's password without knowing the old one. That user is then signed out everywhere. |
 
 ### Libraries
 

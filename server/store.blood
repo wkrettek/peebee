@@ -130,6 +130,9 @@ pub struct Found { pub item: Item, pub same: bool = false }
 pub enum Late {
     SignedIn(Session)
     FirstUser(User)
+    UserAdded(User)
+    /// Every sign-in of the user has ended but `keep`.
+    PasswordSet { user: Id, hash: str, keep: Option<Id> }
     Scanned { libraries: Vec<Id>, found: Vec<Found> }
 }
 
@@ -285,6 +288,13 @@ priv fn State.save_late(mut st: State, move l: Late) needs { sql.Db, std.sys.Clo
                 let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, 1)")?
             }?
         }
+        .UserAdded(u) => { let _ = sql"INSERT INTO users(id, name, hash, admin) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, 0)".exec()? }
+        .PasswordSet { user, hash, keep } => {
+            sql.tx_write { mut tx =>
+                let _ = tx.exec(sql"UPDATE users SET hash = $hash WHERE id = ${user.hex()}")?
+                let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${user.hex()} AND token <> ${hex_opt(keep) ?? ""}")?
+            }?
+        }
         .Scanned { libraries, found } => st.save_scan(libraries, move found)?
     }
 }
@@ -307,6 +317,33 @@ pub fn State.sign_in(mut st: State, move s: Session) {
 pub fn State.name_first_user(mut st: State, move u: User) {
     st.users = [u.clone()]
     st.late.push(.FirstUser(move u))
+}
+
+/// Adds a user who is not an administrator, unless the name is taken. Safe to call from any thread.
+pub fn State.add_user(mut st: State, move u: User) -> bool {
+    if st.user_named(u.name) is .Some(_) { return false }
+    st.users.push(u.clone())
+    st.late.push(.UserAdded(move u))
+    true
+}
+
+/// Gives a user a new password, and ends all their sign-ins but `keep`. Says whether there is such a
+/// user. Safe to call from any thread.
+pub fn State.set_password(mut st: State, user: Id, move hash: str, keep: Option<Id>) -> bool {
+    let .Some(at) = st.users.find_index({ u => u.id == user }) else { return false }
+    st.users[at].hash = hash.clone()
+    st.sessions.retain { token, s => s.user != user || keep == .Some(token) }
+    st.late.push(.PasswordSet { user, hash, keep })
+    true
+}
+
+pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
+    }?
+    st.sessions.retain { _, s => s.user != id }
+    st.users.retain { u => u.id != id }
 }
 
 pub fn State.sign_out(mut st: State, token: Id) needs { sql.Db } fails { sql.Error } {
@@ -369,6 +406,28 @@ test "ids read back in any form" {
     assert Id.parse("not-an-id") is .None
     assert Id.parse("${id.hex()}0") is .None
     assert Id.parse("") is .None
+}
+
+test "users come, change and go" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let user = Id.random()?
+        assert st.add_user(User { id: user, name: "Guppy", hash: "old", admin: false })
+        assert !st.add_user(User { id: Id.random()?, name: "gUPPY", hash: "x", admin: false })
+        let phone = Id.random()?
+        for (token, device) in [(phone, "phone"), (Id.random()?, "tablet")] {
+            st.sign_in(Session { token, user, device_id: device.clone(), device: "", client: "c", version: "1" })
+        }
+        assert st.set_password(user, "new", .Some(phone))
+        assert !st.set_password(Id.random()?, "new", .None)
+        st.settle()
+        let back = State.load()?
+        assert back.users.len() == 1 && back.users[0].hash == "new" && !back.users[0].admin
+        assert back.sessions.len() == 1 && back.sessions.contains(phone) && st.sessions.len() == 1
+        st.remove_user(user)?
+        assert st.users.is_empty() && st.sessions.is_empty()
+        assert State.load()?.users.is_empty() && State.load()?.sessions.is_empty()
+    }
 }
 
 /// An ID for a test.
