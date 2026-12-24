@@ -14,6 +14,7 @@ e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
 dc739a4ab44eec89 AUTH-5 calls that need a user refuse missing and made-up tokens
 41bad804f6f08b38 AUTH-6 the token may be in the header or the address
 c7adbaed380a8aa3 AUTH-7 signing out ends the token
+fc819f3b6ff395dd AUTH-8 a new sign-in replaces only its own device's token
 af60337e5b5e7ed0 LIB-1 added libraries are listed with their kind and folders
 026cf121b7bb1529 LIB-2 a folder that does not exist is refused
 269225a2ffbb1cac LIB-7 names and years come from the folders
@@ -79,11 +80,16 @@ dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 40c11f832a4ad613 USER-1 an administrator adds a user who is not one
 f73a36156f9939a8 USER-2 empty and taken names are refused
 acbc2a5d2ac68137 USER-3 others cannot administer
-495239e6aaa02759 DIFF-7 others listing the users
+138dabc969d31075 DIFF-7 others listing the users
+f01b83f634c58ace USER-7 strangers learn no names
 b9bb8e77a91f5426 DIFF-8 others reading system info
 cd92113fef6f5fb4 USER-4 watch state is private
+c675f733c2857cc7 USER-4 another user is refused however they are named
+2c8ab37ff6de5271 DIFF-16 an administrator asking for the watch state of another
 da3444ae08d44b44 USER-5 changing a password needs the current one
-cadb80058d4e5076 USER-6 deleting a user ends their sign-ins
+310173708ed5c4ef USER-8 an administrator sets a password for someone
+cd63e3a7b8be6c91 DIFF-17 a user with no password
+b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
