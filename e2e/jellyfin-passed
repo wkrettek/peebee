@@ -51,6 +51,7 @@ bc109b8a4b101b18 PICK-1 a playable file is played directly
 65904fc489eed9c8 PICK-2 an unplayable file gets HLS
 36318c43fe891258 PICK-3 too high a bitrate is transcoded
 b2018dd061e08464 PICK-4 a device can insist on transcoding
+75c8cf206a92ad61 PICK-6 rules for a codec are kept
 771504cb597f8a8a PICK-5 a device that accepts nothing is told so
 9179457bc14f81a7 HLS-1 the stream is H.264 and AAC for the whole film
 e12c3f7d55d678df HLS-2 the playlist is complete from the start
@@ -59,8 +60,11 @@ a5df0bba40027377 DIFF-5 seeking straight to the last segment
 46abd50f0f9ce951 HLS-4 two viewers do not disturb each other
 f91c43a989be8370 HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
+6e123dd444cac314 HLS-7 a picture that fits is copied
+ab697419df8bd382 HLS-8 pieces in any order are the same film
 0541917369811624 DIFF-4 a segment past the end
 19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
+3f13606cc7987654 SUB-2 a subtitle comes with its address
 17ca7cc3f2472212 DIFF-3 a subtitle track that does not exist
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
