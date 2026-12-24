@@ -23,8 +23,7 @@ for what in "$@"; do
     ios)
       for one in iphoneos:ios-arm64 iphonesimulator:ios-sim-arm64; do
         mkdir -p "ios/lib/${one%:*}"
-        blood build peebee.ios --emit staticlib --target "${one#*:}" -o "ios/lib/${one%:*}/libpeebee.a"
-        for h in ios/lib/"${one%:*}"/*.h; do [ "$h" = "ios/lib/${one%:*}/BloodApp.h" ] || mv "$h" "ios/lib/${one%:*}/BloodApp.h"; done
+        blood build peebee.ios --emit staticlib --target "${one#*:}" --emit-header "ios/lib/${one%:*}/BloodApp.h" -o "ios/lib/${one%:*}/libpeebee.a"
       done
       (cd ios && xcodegen generate) ;;
     *) echo "clients: unknown part $what" >&2; exit 2 ;;
