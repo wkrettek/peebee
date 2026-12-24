@@ -1,0 +1,95 @@
+3e02d225b047e5f8 SETUP-1 a new server says it is not set up
+021afe54c37c0082 SETUP-2 the first user is named without signing in, and is an administrator
+132d43a45e52e204 SETUP-3 setup is closed afterwards
+0cfa334d3adf3f59 SYS-1 public info has what apps look for
+b0210ee9d78f7d70 SYS-2 ping is open, full info is not
+eaa779a8432facca SYS-4 an unknown path is 404
+c639a44f4979510b SYS-6 other origins may call the API
+44183d0fe8f4714e SYS-7 / leads to the web client
+647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
+661479ede6531e3e AUTH-2 names ignore case and passwords do not
+e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
+70e8f9c49edc2c8d DIFF-6 how long a refused sign-in takes
+8ebcc40cabac0691 AUTH-4 broken sign-in requests are 400
+dc739a4ab44eec89 AUTH-5 calls that need a user refuse missing and made-up tokens
+41bad804f6f08b38 AUTH-6 the token may be in the header or the address
+c7adbaed380a8aa3 AUTH-7 signing out ends the token
+af60337e5b5e7ed0 LIB-1 added libraries are listed with their kind and folders
+026cf121b7bb1529 LIB-2 a folder that does not exist is refused
+269225a2ffbb1cac LIB-7 names and years come from the folders
+d078c29301828c83 SYS-3 paths ignore case and IDs may have dashes
+5c5d5c4694d44b49 SYS-4 a malformed ID is 400
+6d9ef7917326a2f9 BROWSE-1 libraries appear as views
+830ec64b41fbfeac BROWSE-2 a library lists its own children
+73f165e4c5cf3879 BROWSE-3 sorting by name skips the leading article
+2e1a77bd28ab80b6 BROWSE-4 sorting by year
+350a7ac8ebfc66ae BROWSE-5 a window of a list keeps the full total
+9eb5ac23b5d7cdd7 BROWSE-6 search finds part of a name
+52e885b884513985 BROWSE-7 a search is never run as a query
+c7012395e061cca9 BROWSE-8 an item describes its file and tracks
+cd3e051fec6a4ca6 BROWSE-9 an unknown item is 404
+cccb781255ed54a8 BROWSE-10 latest has films and shows, not episodes
+2ad7bc0e50d0140b BROWSE-13 a search puts names that start with the text first
+1a77690181125a68 BROWSE-14 items by ID, and repeated parameters
+95335cd36f967dc2 BROWSE-15 the top of everything is the libraries
+01ed812f389e4ece BROWSE-16 a list says more only when asked
+facf94b303cb4729 SHOW-1 seasons and episodes are in order
+4809f364b800b631 SHOW-2 episodes of one season
+6124478920e27e59 IMG-1 a poster beside the film is its image, with no sign-in
+fc53f83dba6413d5 DIFF-13 item IDs on another server with the same files
+fc60589c1b804dcf IMG-2 a missing image is 404
+3804f2cee622d0f4 PLAY-1 the file arrives unchanged
+d9857e07f5fd96a6 PLAY-2 byte ranges are exact
+0480fdd6298f58e9 PLAY-3 a range past the end is 416
+3164d51e4ccceec2 PLAY-4 HEAD gives the length only
+96ceffe82aeae77a PLAY-5 an unknown item is 404
+24204babd68086aa PLAY-7 clients can check whether the file changed
+3c0632c750842bd4 PLAY-6 many viewers read one file at once
+ec145905e3bc82ce DIFF-1 films and subtitles without a token
+bc109b8a4b101b18 PICK-1 a playable file is played directly
+65904fc489eed9c8 PICK-2 an unplayable file gets HLS
+36318c43fe891258 PICK-3 too high a bitrate is transcoded
+b2018dd061e08464 PICK-4 a device can insist on transcoding
+771504cb597f8a8a PICK-5 a device that accepts nothing is told so
+9179457bc14f81a7 HLS-1 the stream is H.264 and AAC for the whole film
+e12c3f7d55d678df HLS-2 the playlist is complete from the start
+d1ba27df3bd21792 HLS-3 a late segment can be asked for first
+a5df0bba40027377 DIFF-5 seeking straight to the last segment
+46abd50f0f9ce951 HLS-4 two viewers do not disturb each other
+f91c43a989be8370 HLS-5 stopping clears the temporary files
+31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
+0541917369811624 DIFF-4 a segment past the end
+19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
+17ca7cc3f2472212 DIFF-3 a subtitle track that does not exist
+295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
+dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
+2cddecd46b0ea215 WATCH-2 favourites
+986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
+982278beab30c0a5 WATCH-4 short videos have no resume point
+99d9449827742356 DIFF-10 stopping a short video part-way
+65c199c295230f29 DIFF-12 changes made at the same moment are all kept
+1822319642daa1fe WATCH-5 progress is saved while playing
+7d2f0c0d0d5dc2f5 WATCH-6 continue watching lists what can be resumed
+172b6cfdd1ca003d WATCH-7 each play counts once
+2f4186c255f8788d WATCH-8 rewatching keeps it watched
+79289bc622ff6e04 WATCH-9 reports need a sign-in
+af92c82dbba72b22 SHOW-3 shows count what is left to watch
+dace9f37d7debec2 SHOW-4 next up follows the last episode watched
+2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
+40c11f832a4ad613 USER-1 an administrator adds a user who is not one
+f73a36156f9939a8 USER-2 empty and taken names are refused
+acbc2a5d2ac68137 USER-3 others cannot administer
+495239e6aaa02759 DIFF-7 others listing the users
+b9bb8e77a91f5426 DIFF-8 others reading system info
+cd92113fef6f5fb4 USER-4 watch state is private
+da3444ae08d44b44 USER-5 changing a password needs the current one
+cadb80058d4e5076 USER-6 deleting a user ends their sign-ins
+49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
+fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
+ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
+32ea491f3e992f7d DIFF-11 a library name that is taken
+f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
+2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
+50be9e7aef679f28 SYS-5 everything survives a restart
+48343991c5742552 LIB-8 removing a library leaves the files alone
+645588fd33b40eaf IMG-3 pictures of shows, and by other names
