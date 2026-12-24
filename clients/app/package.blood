@@ -1,0 +1,6 @@
+/// Both clients' screens and logic. It has no input or output of its own: see ARCHITECTURE.md.
+Package {
+    name: "peebee.app"
+    caps: []
+    deps: [Dep { name: "ui" }]
+}

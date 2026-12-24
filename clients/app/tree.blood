@@ -1,0 +1,69 @@
+/// What is on the screen, for screen readers in the browser and for the tests.
+///
+/// `ui` tells the system about its controls on macOS only, and its browser host exposes buttons and
+/// boxes but no headings or text. This gives the whole of it, the same way in both clients.
+namespace peebee.app
+
+@derive(std.Json, Eq)
+pub struct Seen {
+    pub role: str, pub name: str, pub value: str
+    pub secret: bool, pub disabled: bool, pub focused: bool
+    pub x: f32, pub y: f32, pub w: f32, pub h: f32
+}
+
+/// Everything with a name, in the order it is on the screen.
+pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
+    let nodes: Vec<ui.engine.A11yNode> = []
+    let bytes: Vec<u8> = []
+    let removed: Vec<u64> = []
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    let out: Vec<Seen> = []
+    // Each node is placed from its parent, and parents come first.
+    let origins: Map<u64, (f32, f32)> = Map.new()
+    for n in nodes {
+        let (px, py) = origins.get_cloned(n.parent) ?? (0.0, 0.0)
+        let x = px + n.x
+        let y = py + n.y
+        origins.insert(n.id, (x, y))
+        let name = part(bytes, n.label_at, n.label_len)
+        let value = part(bytes, n.value_at, n.value_len)
+        let role = if n.role == ui.engine.Role.Button.raw() { "button" }
+            else if n.role == ui.engine.Role.TextField.raw() { "textbox" }
+            else if n.role == ui.engine.Role.Switch.raw() { "switch" }
+            else if n.role == ui.engine.Role.Label.raw() { if value == HEADING { "heading" } else { "text" } }
+            else if n.role == ui.engine.Role.Embed.raw() { "img" }
+            else { continue }
+        if name.is_empty() { continue }
+        let secret = role == "textbox" && name == "Password"
+        let said = if role == "heading" { "" } else { value }
+        out.push(Seen {
+            role, name, value: said, secret
+            disabled: (n.flags & ui.DISABLED) != 0, focused: scene.focused().bits == n.id
+            x, y, w: n.w, h: n.h
+        })
+    }
+    out
+}
+
+fn part(bytes: Vec<u8>, at: u32, len: u32) -> str {
+    let from = at.to_u64()
+    let to = from + len.to_u64()
+    if to > bytes.len() { return "" }
+    std.text.from_utf8_slice(bytes.view_of()[from..to]) ?? ""
+}
+
+test "the sign-in screen reads out its boxes and never the password" {
+    let a = App.start(Host { server: "", client: "", device: "", device_id: "", version: "", saved: "" })
+    a.pass.set("hunter2")
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let all = seen(w)
+    let names: Vec<str> = []
+    for s in all { if s.role == "textbox" || s.role == "button" { names.push(s.name.clone()) } }
+    assert names == ["Server", "Name", "Password", "Sign in"]
+    assert all.any({ s => s.role == "heading" && s.name == "Peebee" })
+    let text = std.json.encode<Vec<Seen>>(all)
+    assert !text.contains("hunter2") && text.contains("•••••••")
+    for s in all { assert s.w > 0.0 && s.h > 0.0 && s.x >= 0.0 && s.y >= 0.0 }
+}

@@ -1,0 +1,84 @@
+namespace peebee.app
+
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    match a.screen() {
+        .SignIn => sign_in(a, t, page, mut v)
+        .Home => home(a, t, page, mut v)
+        .Library { id: _, name } => library(a, name, t, page, mut v)
+    }
+}
+
+fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle {}, .Dark, move msg)
+}
+
+/// What [[seen]] looks for to tell a heading from other text.
+pub const HEADING: str = "heading"
+
+pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
+    v.text(key, words, v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
+    // Read by `seen`: this version of `ui` has no way to mark a heading.
+    v.describe(0, HEADING)
+}
+
+/// What went wrong, if anything, with a way to try again when that could help.
+pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    if a.note.is_empty() { return }
+    v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        v.text("words", a.note, v.style(ui.Style { color: .Some(t.text) }))
+        if a.failed is .Some(_) { button(mut v, "again", "Try again", .Retry) }
+    }
+}
+
+fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.key(.Enter, ui.Mods {}, .SignIn)
+    v.col("sign-in", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
+        v.col("form", ui.Box { w: .Fill, max_w: 340.0, gap: 8.0 }) { mut v =>
+            heading(mut v, "title", "Peebee")
+            let box = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), radius: 8.0, pad: ui.Insets.xy(12.0, 0.0) })
+            let spec = ui.FieldSpec { h: .Fixed { pt: 40.0 }, style: box }
+            if a.asks_server() {
+                caption(mut v, "server-is", "Server", t)
+                v.text_field("server", "Server", a.server, spec, { move c => .Server(move c) })
+            }
+            caption(mut v, "name-is", "Name", t)
+            v.text_field("name", "Name", a.name, spec, { move c => .Name(move c) })
+            caption(mut v, "password-is", "Password", t)
+            v.text_field("password", "Password", mask(a.pass), spec, { move c => .Pass(move c) })
+            v.space()
+            button(mut v, "go", "Sign in", .SignIn)
+            note(a, t, mut v)
+        }
+    }
+}
+
+/// A box's name, for people who can see it. Screen readers get it from the box itself.
+fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
+    v.text(key, words, v.style(ui.Style { color: .Some(t.muted) }))
+    v.decorative()
+}
+
+/// The line across the top of every screen after signing in.
+pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        if a.screens.len() > 1 {
+            v.key(.Escape, ui.Mods {}, .Back)
+            button(mut v, "back", "Back", .Back)
+        }
+        heading(mut v, "title", title)
+        v.space()
+        if a.screens.len() == 1 { button(mut v, "out", "Sign out", .SignOut) }
+    }
+}
+
+fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("home", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+        top(a, "Home", mut v)
+        note(a, t, mut v)
+        v.row("views", ui.Box { gap: 12.0 }) { mut v =>
+            for i in 0..a.views.len() { button(mut v, a.views[i].id, a.views[i].name, .Open(i)) }
+        }
+    }
+}

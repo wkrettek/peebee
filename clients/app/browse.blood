@@ -1,0 +1,9 @@
+/// Everything between home and the player: libraries, search, and the pages of films and shows.
+namespace peebee.app
+
+fn library(a: App, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+        top(a, name, mut v)
+        note(a, t, mut v)
+    }
+}
