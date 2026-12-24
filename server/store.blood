@@ -15,6 +15,7 @@ priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
@@ -194,6 +195,7 @@ pub struct State {
     pub scan_wanted: bool = false, pub scanning: bool = false
     /// The folder the web client is in, or nothing.
     pub web: str = ""
+    pub port: u16 = 0
 }
 
 @derive(sql.Row)
@@ -466,11 +468,25 @@ pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Err
     sql.tx_write { mut tx =>
         let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM watches WHERE user = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM app_settings WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
     }?
     st.sessions.retain { _, s => s.user != id }
     st.watches.retain { k, _ => k.user != id }
     st.users.retain { u => u.id != id }
+}
+
+@derive(sql.Row)
+priv struct SettingsRow { json: str }
+
+/// What an app last kept under `name`. Apps ask once when they start, so it isn't held in memory.
+pub fn State.settings_of(_st: State, user: Id, client: str, name: str) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    let rows = sql"SELECT json FROM app_settings WHERE user = ${user.hex()} AND client = $client AND name = $name".query_as<SettingsRow>()?
+    if rows.is_empty() { .None } else { .Some(rows[0].json.clone()) }
+}
+
+pub fn State.keep_settings(_st: State, user: Id, client: str, name: str, json: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO app_settings(user, client, name, json) VALUES(${user.hex()}, $client, $name, $json) ON CONFLICT(user, client, name) DO UPDATE SET json = excluded.json".exec()?
 }
 
 pub fn State.sign_out(mut st: State, token: Id) needs { sql.Db } fails { sql.Error } {

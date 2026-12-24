@@ -13,6 +13,7 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
         }
         "GET items/latest" => .Some(latest(a, mut st)?)
         "GET items/*" => .Some(one(a.ids[0], a.user()?.id, mut st)?)
+        "GET items/*/ancestors" => .Some(ancestors(a, mut st)?)
         "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, mut st)?)
         "GET shows/*/episodes" => .Some(window(a, episodes(a, st)?, mut st)?)
         "GET items/*/images/primary" => .Some(picture(a, st)?)
@@ -47,6 +48,23 @@ priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answ
         return j.reply()
     }
     fail peebee.Refuse { status: 404 }
+}
+
+/// What an item is in, from the nearest out: its season, its show and its library.
+priv fn ancestors(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    let above: Vec<u64> = []
+    let library = a.ids[0]
+    let j = peebee.J.new()
+    j.open("[")
+    if st.item(a.ids[0]) is .Some(i) {
+        library = i.library
+        for up in [i.season, i.series] { if up is .Some(id) && st.place(id) is .Some(n) { above.push(n) } }
+    } else if !st.libraries.any({ l => l.id == library }) { fail peebee.Refuse { status: 404 } }
+    items(mut j, above, user, mut st, peebee.dto.Detail {})
+    if library != a.ids[0] { for l in st.libraries { if l.id == library { peebee.dto.view(mut j, l, st) } } }
+    j.close("]")
+    j.reply()
 }
 
 /// Writes the items at `places`, one after another.
