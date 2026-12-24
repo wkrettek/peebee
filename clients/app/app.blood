@@ -13,6 +13,10 @@ pub enum Do {
     Save { text: str }
     /// Forget what was saved.
     Forget
+    /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
+    Picture { url: str }
+    /// The picture that was given this number isn't needed any more.
+    Drop { id: u32 }
 }
 
 /// Something the host tells the app.
@@ -20,6 +24,8 @@ pub enum Do {
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
+    /// `id` is the host's number for the picture, or 0 if there is none to be had.
+    Picture { url: str, id: u32 }
 }
 
 /// What is remembered between starts. Never the password.
@@ -38,6 +44,9 @@ pub struct Host {
     pub version: str
     /// What [[Do.Save]] last stored, or empty.
     pub saved: str
+    /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
+    /// a picture's number is one `ui` can draw.
+    pub overlays: bool = false
 }
 
 @derive(Eq, Show)
@@ -104,6 +113,10 @@ pub struct App {
     changes: Vec<Change> = []
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
+    /// Each poster that was asked for, by its path.
+    pictures: Map<str, Picture> = Map.new()
+    /// Whether something happened since [[App.follow]] last looked at which posters are needed.
+    moved: bool = true
     waiting: Vec<Waiting> = []
     last_id: u64 = 0
     todo: Vec<Do> = []
@@ -133,7 +146,11 @@ pub fn App.screen(a: App) -> Screen { a.screens.get(a.screens.len() - 1) ?? .Sig
 pub fn App.asks_server(a: App) -> bool { a.host.server.is_empty() }
 
 pub fn App.hear(mut a: App, move e: Event) {
-    match e { .Reply { id, status, body } => a.reply(id, status, body) }
+    a.moved = true
+    match e {
+        .Reply { id, status, body } => a.reply(id, status, body)
+        .Picture { url, id } => a.framed(url, id)
+    }
 }
 
 /// The server's address as typed, with what people leave out filled in.
@@ -164,6 +181,7 @@ fn App.leave(mut a: App, note: str) {
     a.views = []
     a.shelves = []
     a.changes = []
+    a.keep_pictures([])
     a.search.set("")
     a.found_for = ""
     a.waiting = []
@@ -251,6 +269,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
 pub fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    a.moved = true
     match move msg {
         .Server(c) => { let _ = a.server.apply_change(c) }
         .Name(c) => { let _ = a.name.apply_change(c) }
