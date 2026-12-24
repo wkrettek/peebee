@@ -1,0 +1,324 @@
+/// Finds the pictures in a film that stand on their own. A film can only be cut there, unless it is
+/// encoded again. Reads the index that MP4 and Matroska files keep, and never the film itself.
+namespace peebee.keys
+
+/// An index bigger than this belongs to no film.
+priv const INDEX_MAX: u64 = 134217728
+
+/// When each keyframe of the first video track is shown, in microseconds of the file's own clock and
+/// in order. Nothing for other kinds of file, or for one without an index.
+pub fn read(path: str) -> Vec<i64> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.stat_fd(fd)?.len
+        let start = piece(fd, 0, 12)?
+        let found = if start.len() < 12 { [] } else if start.view_of()[0..4] == b"\x1a\x45\xdf\xa3" { matroska(fd, size)? } else if start.view_of()[4..8] == b"ftyp" { mp4(fd, size)? } else { [] }
+        found.sort()
+        found
+    } catch { std.sys.IoError { .. } | Broken { .. } => [] }
+}
+
+/// The file says something that can't be true.
+@derive(Copy)
+priv struct Broken {}
+
+/// No time or place in a real film is bigger than this. Numbers below it can be multiplied without
+/// overflowing, which would stop the server.
+priv const HUGE: i64 = 4398046511104
+
+priv fn sane(n: i64) -> i64 fails { Broken } { if n > -HUGE && n < HUGE { n } else { fail Broken {} } }
+
+/// Up to `n` bytes from `at` on.
+priv fn piece(fd: std.os.Fd, at: u64, n: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = std.bytes.Bytes.with_capacity(n)
+    while out.len() < n { if std.sys.Fs.read_at(fd, at + out.len(), n - out.len(), mut out)? == 0 { break } }
+    out
+}
+
+/// A big-endian number.
+priv fn number(b: [u8], at: u64, n: u64) -> u64 fails { Broken } {
+    if at > b.len() || b.len() - at < n { fail Broken {} }
+    let out: u64 = 0
+    for i in at..at + n { out = (out << 8) | b[i].to_u64() }
+    out
+}
+priv fn signed32(b: [u8], at: u64) -> i64 fails { Broken } { number(b, at, 4)?.to_u32().to_i32().to_i64() }
+
+// --- MP4 -----------------------------------------------------------------------------------------
+
+priv fn mp4(fd: std.os.Fd, size: u64) -> Vec<i64> needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    let at: u64 = 0
+    while at + 8 <= size {
+        let head = piece(fd, at, 16)?
+        let len = number(head, 0, 4)?
+        let skip: u64 = 8
+        if len == 1 {
+            len = number(head, 8, 8)?
+            skip = 16
+        }
+        if len == 0 { len = size - at }
+        if len < skip || len > size - at { fail Broken {} }
+        if head.view_of()[4..8] == b"moov" {
+            if len > INDEX_MAX { fail Broken {} }
+            return movie(piece(fd, at + skip, len - skip)?)?
+        }
+        at += len
+    }
+    []
+}
+
+/// The contents of the first box called `name` directly inside `b`, or nothing.
+priv fn inside(b: [u8], name: [u8]) -> [u8] from { b } fails { Broken } {
+    let at: u64 = 0
+    while at + 8 <= b.len() {
+        let len = number(b, at, 4)?
+        if len < 8 || len > b.len() - at { fail Broken {} }
+        if b[at + 4..at + 8] == name { return b[at + 8..at + len] }
+        at += len
+    }
+    b[0..0]
+}
+
+priv fn movie(moov: [u8]) -> Vec<i64> fails { Broken } {
+    let mvhd = inside(moov, b"mvhd")?
+    if mvhd.is_empty() { fail Broken {} }
+    let film_clock = number(mvhd, if mvhd[0] == 1 { 20 } else { 12 }, 4)?
+    let at: u64 = 0
+    while at + 8 <= moov.len() {
+        let len = number(moov, at, 4)?
+        if len < 8 || len > moov.len() - at { fail Broken {} }
+        if moov[at + 4..at + 8] == b"trak" {
+            let trak = moov[at + 8..at + len]
+            let mdia = inside(trak, b"mdia")?
+            let hdlr = inside(mdia, b"hdlr")?
+            if hdlr.len() >= 12 && hdlr[8..12] == b"vide" {
+                let found = track(trak, mdia, film_clock)?
+                if !found.is_empty() { return found }
+            }
+        }
+        at += len
+    }
+    []
+}
+
+priv fn track(trak: [u8], mdia: [u8], film_clock: u64) -> Vec<i64> fails { Broken } {
+    let mdhd = inside(mdia, b"mdhd")?
+    if mdhd.is_empty() { fail Broken {} }
+    let clock = number(mdhd, if mdhd[0] == 1 { 20 } else { 12 }, 4)?
+    if clock == 0 || film_clock == 0 { fail Broken {} }
+    let stbl = inside(inside(mdia, b"minf")?, b"stbl")?
+    let stts = inside(stbl, b"stts")?
+    if stts.is_empty() { return [] }
+    let ctts = inside(stbl, b"ctts")?
+    let stss = inside(stbl, b"stss")?
+    // How the track's own time is moved to the film's: a pause before it, and a start that is left out.
+    let elst = inside(inside(trak, b"edts")?, b"elst")?
+    let pause: i64 = 0
+    let left_out: i64 = 0
+    if !elst.is_empty() {
+        let wide = elst[0] == 1
+        let each: u64 = if wide { 20 } else { 12 }
+        for i in 0..number(elst, 4, 4)? {
+            let from = 8 + i * each
+            let lasts = sane(number(elst, from, if wide { 8 } else { 4 })?.to_i64())?
+            let media = sane(if wide { number(elst, from + 8, 8)?.to_i64() } else { signed32(elst, from + 4)? })?
+            if media >= 0 {
+                left_out = media
+                break
+            }
+            pause = sane(pause + lasts * 1000000 / film_clock.to_i64())?
+        }
+    }
+    let shown = Shown { ctts: ctts.to_vec(), signed: !ctts.is_empty() && ctts[0] == 1 }
+    let out: Vec<i64> = []
+    let sample: u64 = 0
+    let time: i64 = 0
+    let next: u64 = 0
+    let keys = if stss.is_empty() { 0 } else { number(stss, 4, 4)? }
+    for run in 0..number(stts, 4, 4)? {
+        let count = number(stts, 8 + run * 8, 4)?
+        let each = number(stts, 12 + run * 8, 4)?.to_i64()
+        // The most this run can add. Pictures number less than 2^32, and so does each one's length.
+        if count > 16777216 && each > 16777216 { fail Broken {} }
+        // Without a list, every picture is a keyframe. Such films are rare, and small steps are of no use.
+        while if stss.is_empty() { next < sample + count } else { next < keys && number(stss, 8 + next * 4, 4)? <= sample + count } {
+            let k = if stss.is_empty() { next } else { std.num.max(number(stss, 8 + next * 4, 4)?, 1) - 1 }
+            if k >= sample {
+                let ticks = sane(time + (k - sample).to_i64() * each + shown.delay(k)? - left_out)?
+                if ticks >= 0 { out.push(ticks * 1000000 / clock.to_i64() + pause) }
+            }
+            next += 1
+            if out.len() > 1000000 { fail Broken {} }
+        }
+        sample += count
+        time = sane(time + count.to_i64() * each)?
+    }
+    out
+}
+
+/// How long after it is decoded each picture is shown. Asked in order.
+priv struct Shown { ctts: Vec<u8>, signed: bool, run: u64 = 0, first: u64 = 0 }
+priv fn Shown.delay(mut s: Shown, k: u64) -> i64 fails { Broken } {
+    if s.ctts.is_empty() { return 0 }
+    let runs = number(s.ctts, 4, 4)?
+    while s.run < runs {
+        let count = number(s.ctts, 8 + s.run * 8, 4)?
+        if k < s.first + count { return if s.signed { signed32(s.ctts, 12 + s.run * 8)? } else { number(s.ctts, 12 + s.run * 8, 4)?.to_i64() } }
+        s.first += count
+        s.run += 1
+    }
+    0
+}
+
+// --- Matroska ------------------------------------------------------------------------------------
+
+/// An element's name and length, and how many bytes they took.
+@derive(Copy)
+priv struct Tag { id: u64, len: u64, took: u64 }
+
+priv const UNKNOWN: u64 = 0xffff_ffff_ffff_ffff
+
+priv fn tag(b: [u8], at: u64) -> Tag fails { Broken } {
+    let n = width(b, at)?
+    let id = number(b, at, n)?
+    let m = width(b, at + n)?
+    let one: u64 = 1
+    let most = (one << (7 * m)) - 1
+    let len = number(b, at + n, m)? & most
+    Tag { id, len: if len == most { UNKNOWN } else { len }, took: n + m }
+}
+/// How many bytes a number takes, which its first bits say.
+priv fn width(b: [u8], at: u64) -> u64 fails { Broken } {
+    let first = number(b, at, 1)?
+    let n: u64 = 1
+    let bit: u64 = 128
+    while n <= 8 {
+        if first & bit != 0 { return n }
+        bit = bit >> 1
+        n += 1
+    }
+    fail Broken {}
+}
+
+/// The contents of the next element called `id` in `b` from `at` on, and where it ends.
+priv fn find(b: [u8], from: u64, id: u64) -> Option<([u8], u64)> from { b } fails { Broken } {
+    let at = from
+    while at + 2 <= b.len() {
+        let t = tag(b, at)?
+        let start = at + t.took
+        if t.len == UNKNOWN || t.len > b.len() - start { fail Broken {} }
+        if t.id == id { return .Some((b[start..start + t.len], start + t.len)) }
+        at = start + t.len
+    }
+    .None
+}
+priv fn value(b: [u8], id: u64) -> Option<u64> fails { Broken } {
+    if find(b, 0, id)? is .Some((v, _)) { .Some(number(v, 0, std.num.min(v.len(), 8))?) } else { .None }
+}
+
+/// The element at `at` in the file, if it is called `id`.
+priv fn whole(fd: std.os.Fd, at: u64, id: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    let t = tag(piece(fd, at, 16)?, 0)?
+    if t.id != id || t.len > INDEX_MAX { fail Broken {} }
+    piece(fd, at + t.took, t.len)?
+}
+
+priv fn matroska(fd: std.os.Fd, size: u64) -> Vec<i64> needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    let first = tag(piece(fd, 0, 16)?, 0)?
+    if first.len > 4096 { fail Broken {} }
+    let at = first.took + first.len
+    let segment = tag(piece(fd, at, 16)?, 0)?
+    if segment.id != 0x18538067 { fail Broken {} }
+    let base = at + segment.took
+    at = base
+    // How many nanoseconds one step of the file's clock is.
+    let step: u64 = 1000000
+    let video: u64 = 0
+    let cues_at: u64 = 0
+    // The film itself comes after all we need, except the index, and `SeekHead` says where that is.
+    while at + 2 <= size {
+        let t = tag(piece(fd, at, 16)?, 0)?
+        match t.id {
+            0x114d9b74 => {
+                let seeks = whole(fd, at, t.id)?
+                let next: u64 = 0
+                while find(seeks, next, 0x4dbb)? is .Some((entry, end)) {
+                    if value(entry, 0x53ab)? == .Some(0x1c53bb6b) && value(entry, 0x53ac)? is .Some(p) && p < size { cues_at = base + p }
+                    next = end
+                }
+            }
+            0x1549a966 => step = value(whole(fd, at, t.id)?, 0x2ad7b1)? ?? step
+            0x1654ae6b => {
+                let tracks = whole(fd, at, t.id)?
+                let next: u64 = 0
+                while find(tracks, next, 0xae)? is .Some((entry, end)) {
+                    if video == 0 && value(entry, 0x83)? == .Some(1) { video = value(entry, 0xd7)? ?? 0 }
+                    next = end
+                }
+            }
+            0x1c53bb6b => cues_at = at
+            0x1f43b675 => break
+            _ => {}
+        }
+        if t.len == UNKNOWN || t.len > size { break }
+        at += t.took + t.len
+    }
+    if cues_at == 0 || video == 0 || cues_at >= size { return [] }
+    let cues = whole(fd, cues_at, 0x1c53bb6b)?
+    let out: Vec<i64> = []
+    let next: u64 = 0
+    while find(cues, next, 0xbb)? is .Some((point, end)) {
+        next = end
+        let mine = false
+        let from: u64 = 0
+        while find(point, from, 0xb7)? is .Some((place, after)) {
+            if value(place, 0xf7)? == .Some(video) { mine = true }
+            from = after
+        }
+        if mine && value(point, 0xb3)? is .Some(time) {
+            if step == 0 || step > 1000000000 || time > 1000000000000000000 / step { fail Broken {} }
+            out.push((time * step / 1000).to_i64())
+        }
+    }
+    out
+}
+
+/// A box with a name and contents.
+priv fn boxed(name: str, parts: [std.bytes.Bytes]) -> std.bytes.Bytes {
+    let body = std.bytes.Bytes.new()
+    for p in parts { body.push_bytes(p) }
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be((body.len() + 8).to_u32())
+    out.push_str(name)
+    out.push_bytes(body)
+    out
+}
+priv fn words(ns: [u32]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for n in ns { out.push_u32_be(n) }
+    out
+}
+
+test "keyframes of an MP4, with pictures out of order and an edit list" {
+    let stbl = boxed("stbl", [
+        boxed("stts", [words([0, 2, 100, 512, 50, 1024])]),
+        boxed("ctts", [words([0, 2, 60, 1024, 90, 2048])]),
+        boxed("stss", [words([0, 3, 1, 61, 121])]),
+    ])
+    let mdia = boxed("mdia", [boxed("mdhd", [words([0, 0, 0, 12800, 0])]), boxed("hdlr", [words([0, 0]), std.bytes.Bytes.from_vec(b"vide")]), boxed("minf", [stbl])])
+    let trak = boxed("trak", [boxed("edts", [boxed("elst", [words([0, 2, 500, 0xffff_ffff, 0x10000, 1000, 1024, 0x10000])])]), mdia])
+    let moov = std.bytes.Bytes.new()
+    moov.push_bytes(boxed("mvhd", [words([0, 0, 0, 1000, 0])]))
+    moov.push_bytes(trak)
+    // 0.5 s of pause, then 0 s, 2.4 s + 0.08 s and 4 s + 1.6 s + 0.08 s.
+    assert movie(moov)? == [500000, 2980000, 6180000]
+    assert (try movie(moov.view_of()[0..60])).is_err()
+}
+
+test "numbers in Matroska" {
+    let t = tag(b"\x1c\x53\xbb\x6b\x40\x02ab", 0)?
+    assert t.id == 0x1c53bb6b && t.len == 2 && t.took == 6
+    assert tag(b"\xbb\xff", 0)?.len == UNKNOWN
+    assert (try tag(b"\x00\x00", 0)).is_err()
+}

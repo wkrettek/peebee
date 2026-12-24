@@ -70,7 +70,12 @@ pub fn Ask.admin(a: Ask) -> Me fails { Refuse } {
 }
 
 /// What an area answers.
-pub enum Answer { Reply(http.Response), File(files.Sending) }
+pub enum Answer {
+    Reply(http.Response)
+    File(files.Sending)
+    /// `media.blood` will answer.
+    Later(media.Order)
+}
 
 pub fn status(code: u16) -> Answer { .Reply(http.Response.empty(code)) }
 
@@ -137,8 +142,8 @@ priv fn admit(mut a: Ask, st: State) fails { Refuse } {
 
 /// Answers one request. Each area says `.None` to a request that isn't its own.
 priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
-    fails { Refuse, sql.Error, std.sys.IoError }
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { Refuse, sql.Error, std.sys.IoError, std.os.Errno }
 {
     st.settle()
     if files.web(a, req, st.web) is .Some(o) { return o }
@@ -148,10 +153,10 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, st)? is .Some(o) { return o }
+    if hls.route(a, req, mut st)? is .Some(o) { return o }
     if watch.route(a, req, mut st)? is .Some(o) { return o }
     if scan.route(a, req, mut st)? is .Some(o) { return o }
     if files.route(a, req, st)? is .Some(o) { return o }
-    if hls.route(a, req, st)? is .Some(o) { return o }
     let broken_id = a.parts.len() == 2 && a.ids.is_empty() && listed(COLLECTIONS, std.text.ascii_lower_str(a.parts[0]))
     status(if broken_id { 400 } else { 404 })
 }
@@ -178,14 +183,14 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
 {
     while (try jobs.recv()) is .Ok(j) {
         let a = answer_slowly(j.req, state)
-        std.sync.Shared.with_mutex(desk) { mut d => d.done.push((j.line, std.mem.replace(mut a, status(500)))) }
+        std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
         waker.wake()
     }
 }
 
 /// `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>): serve.Answers
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>): serve.Answers
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request) -> Option<Answer> {
         if req.method() == .Options { return .Some(preflight()) }
@@ -194,17 +199,28 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             if listed(SLOW, a.route) {
                 return if jobs.try_send(serve.Job { line, req: req.clone() }).is_ok() { .None } else { .Some(status(503)) }
             }
-            let (out, scan) = std.sync.Shared.with_mutex(state) { mut st =>
+            let (out, scan, orders) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
-                (out, std.mem.take(mut st.scan_wanted))
+                (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders))
             }
             // A full bell means a scan is already waiting to start, and it will see this change.
             if scan { let _ = bell.try_send(()) }
-            .Some(out)
+            for o in move orders { let _ = media.send(.Asked { order: move o, waiter: .None }) }
+            match move out {
+                .Later(order) => {
+                    let _ = media.send(.Asked { order: move order, waiter: .Some(peebee.media.Waiter { line, req: req.clone() }) })
+                    .None
+                }
+                now => .Some(move now)
+            }
         } catch {
             Refuse { status: code } => .Some(status(code))
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln("peebee: $path: $kind")
+                .Some(status(500))
+            }
+            std.os.Errno { code } => {
+                std.sys.Stdio.eprintln("peebee: system error $code")
                 .Some(status(500))
             }
             e => {
@@ -214,7 +230,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         }
     }
 
-    fn woken(mut out: Vec<(u64, Answer)>) {
+    fn woken(mut out: Vec<serve.Done>) {
         std.sync.Shared.with_mutex(state) { mut st => st.settle() }
         std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
     }

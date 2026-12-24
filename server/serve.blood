@@ -11,13 +11,15 @@ namespace peebee.serve
 /// A request that another thread answers. `line` says where the answer goes.
 pub struct Job { pub line: u64, pub req: http.Request }
 /// Answers from other threads.
-pub struct Desk { pub done: Vec<(u64, peebee.Answer)> }
+pub struct Desk { pub done: Vec<Done> }
+/// One of them. A file needs its request, which says what part to send.
+pub struct Done { pub line: u64, pub answer: peebee.Answer, pub req: Option<http.Request> = .None }
 
 /// Answers one request, or says that another thread will.
 pub service Answers {
     fn answer(line: u64, req: http.Request) -> Option<peebee.Answer>
     /// Another thread woke the server. Answers it finished are moved into `out`.
-    fn woken(mut out: Vec<(u64, peebee.Answer)>)
+    fn woken(mut out: Vec<Done>)
 }
 
 /// The one C function we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
@@ -111,7 +113,7 @@ pub fn run(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.Sign
     std.sys.Poll.register(mut s.poll, s.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     if std.sys.Signals.poll_fd(signals) is .Some(f) { std.sys.Poll.register(mut s.poll, f.raw_fd(), std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
     let events: Vec<std.sys.PollEvent> = []
-    let done: Vec<(u64, peebee.Answer)> = []
+    let done: Vec<Done> = []
     s.tell_time()
     loop {
         let wait: Option<u64> = if s.next_due == std.u64.MAX { .None } else { .Some((s.next_due - std.num.min(s.now, s.next_due)) * 1000000) }
@@ -123,7 +125,7 @@ pub fn run(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.Sign
                 SIGNAL => if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { s.stop() }
                 WAKE => {
                     Answers.woken(mut done)
-                    for (line, a) in move std.mem.take(mut done) { s.answered(line, move a) }
+                    for d in move std.mem.take(mut done) { s.answered(move d) }
                 }
                 token => if s.find(token) is .Some(i) {
                     if e.error || (e.hangup && !e.readable) { s.close(i) } else {
@@ -287,12 +289,13 @@ priv fn Loop.read(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std
     }
 }
 
-/// Another thread's answer for `token`, unless that connection is gone.
-priv fn Loop.answered(mut s: Loop, token: u64, move a: peebee.Answer) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
-    let .Some(i) = s.find(token) else { return }
+/// Another thread's answer, unless that connection is gone.
+priv fn Loop.answered(mut s: Loop, move d: Done) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    let Done { line, answer, req } = move d
+    let .Some(i) = s.find(line) else { return }
     if !s.lines[i].busy { return }
     s.lines[i].busy = false
-    s.say(i, move a, .None)
+    s.say(i, move answer, req)
     s.push(i)
 }
 
@@ -473,6 +476,8 @@ priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Re
     if s.stopping { s.lines[i].keep = false }
     let l_keep = s.lines[i].keep
     match move a {
+        // `api.blood` has already passed this on.
+        .Later(_) => s.refuse(i, 500)
         .Reply(r) => {
             // Any web page may call the API. That is safe because a token is never sent by itself, as a cookie would be.
             r.headers.push("Access-Control-Allow-Origin: *\r\n")

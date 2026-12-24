@@ -181,6 +181,7 @@ way to make a library public.
 | PICK-3 | A file above the device's bitrate limit is transcoded. |
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
+| PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
 
 ### Transcoding (HLS)
 
@@ -192,11 +193,14 @@ way to make a library public.
 | HLS-4 | Two viewers can transcode the same film at different places without disturbing each other. |
 | HLS-5 | When a viewer stops, their temporary files are gone within 15 s. |
 | HLS-6 | The playlist needs a sign-in. |
+| HLS-7 | A picture that the device can decode is copied into the stream, not encoded again. |
+| HLS-8 | Going back to an earlier place works, and so does asking for pieces in any order. |
 
 ### Subtitles
 
 | ID | Behaviour |
 |---|---|
+| SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
 
 ### Watch state

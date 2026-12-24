@@ -306,6 +306,12 @@ describe('choosing how to play', { concurrency: false }, () => {
     const s = await pick(api, (await api.movie('Red Tide')).Id, BROWSER, { EnableDirectPlay: false, EnableDirectStream: false })
     assert.equal(s.SupportsDirectPlay, false); assert.ok(s.TranscodingUrl)
   })
+  test('PICK-6 rules for a codec are kept', async () => {
+    const rule = Value => ({ ...BROWSER, CodecProfiles: [{ Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value, IsRequired: false }] }] })
+    const id = (await api.movie('Red Tide')).Id
+    assert.equal((await pick(api, id, rule('41'))).SupportsDirectPlay, true)
+    const s = await pick(api, id, rule('10')); assert.equal(s.SupportsDirectPlay, false); assert.ok(s.TranscodingUrl)
+  })
   test('PICK-5 a device that accepts nothing is told so', async () => {
     const s = await pick(api, (await api.movie('Deep Trench')).Id, { DirectPlayProfiles: [], TranscodingProfiles: [] })
     assert.deepEqual([s.SupportsDirectPlay, s.SupportsTranscoding], [false, false])
@@ -355,6 +361,18 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
   test('HLS-6 the playlist needs a sign-in', async () => {
     assert.equal((await api.get(`/Videos/${deep.Id}/main.m3u8?MediaSourceId=${deep.Id}&PlaySessionId=x`, { anonymous: true })).status, 401)
   })
+  test('HLS-7 a picture that fits is copied', async () => {
+    const long = await api.movie('Long Drift'), p = await open(api, (await pick(api, long.Id, { ...BROWSER, DirectPlayProfiles: [] })).TranscodingUrl)
+    const look = f => { const { profile, level, bits_per_raw_sample } = f.streams.find(s => s.codec_type === 'video'); return { profile, level, bits_per_raw_sample } }
+    assert.deepEqual(look(measure('copied.ts', await segment(api, p.segments[1]))), look(probe(file('Long Drift (2010)'))))
+  })
+  test('HLS-8 pieces in any order are the same film', async () => {
+    const p = await open(api, (await pick(api, deep.Id)).TranscodingUrl), parts = [], n = p.segments.length
+    for (const i of [...Array(n).keys()].sort((a, b) => (a * 3) % n - (b * 3) % n || b - a)) parts[i] = await segment(api, p.segments[i])
+    const f = join(tmp, 'any.ts'); writeFileSync(f, Buffer.concat(parts))
+    const pictures = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'json', f])).streams[0].nb_read_frames
+    assert.ok(Math.abs(pictures - 14 * 24) <= 2, `${pictures} pictures`)
+  })
   test('DIFF-4 a segment past the end', async () => {
     const p = await open(api, (await pick(api, deep.Id)).TranscodingUrl)
     const past = p.segments[0].replace(/\/0\.ts/, '/99.ts'); assert.notEqual(past, p.segments[0])
@@ -373,6 +391,11 @@ describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
     const want = [[1, 3, 'Hello from the trench'], [5, 7, 'Still going down']]
     assert.equal(cues.length, want.length, r.text)
     want.forEach(([from, to, text], i) => { assert.equal(cues[i][2], text); assert.ok(Math.abs(cues[i][0] - from) < 0.1 && Math.abs(cues[i][1] - to) < 0.1, `${cues[i]}`) })
+  })
+  test('SUB-2 a subtitle comes with its address', async () => {
+    const s = await pick(api, (await api.movie('Deep Trench')).Id), t = s.MediaStreams.find(x => x.Type === 'Subtitle')
+    assert.equal(t.DeliveryMethod, 'External'); const r = await api.get(t.DeliveryUrl, { anonymous: true })
+    assert.equal(r.status, 200); assert.match(r.text, /Hello from the trench/)
   })
   test('DIFF-3 a subtitle track that does not exist', async () => {
     assert.equal((await vtt((await api.movie('Deep Trench')).Id, 9)).status, differs({ jellyfin: 500, peebee: 404 }))
