@@ -304,10 +304,11 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. |
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
-| APP-25 | Leaving the player with "Back" or Escape saves the place. The film's page then offers to resume. |
+| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
+| APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
 
 ### Using it
 
@@ -343,8 +344,7 @@ client, and never includes a password.
 ## Not specified yet
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
-online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality; hiding the player's controls
-while a film plays;
+online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; live updates over WebSocket; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.

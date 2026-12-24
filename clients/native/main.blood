@@ -115,6 +115,9 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
                 .Forget => keep.forget()
+                // Issue 11 plays it. Until then the app says that it can't.
+                .Play { .. } => app.hear(.Media { now: .Failed, at: -1.0 })
+                .Pause | .Resume | .Seek { .. } | .Alert { .. } | .Stop => {}
             }
         }
         if app.follow(scene) { scene.invalidate() }

@@ -54,7 +54,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn => {}
+        .SignIn | .Player => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {

@@ -13,6 +13,17 @@ pub enum Do {
     Save { text: str }
     /// Forget what was saved.
     Forget
+    /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
+    /// tells a playlist from a file. Answer with [[Event.Media]] from now on.
+    Play { url: str, hls: bool, at: f64, going: bool }
+    Pause
+    Resume
+    /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
+    Seek { at: f64 }
+    /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
+    Alert { at: f64 }
+    /// Stop playing and let go of it.
+    Stop
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     Picture { url: str }
     /// The picture that was given this number isn't needed any more.
@@ -24,6 +35,13 @@ pub enum Do {
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
+    /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
+    /// about four times a second while it plays. `at` is below 0 when it isn't known.
+    Media { now: Playback, at: f64 }
+    /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
+    Moved
+    /// The window is closing. Do what [[App.take]] then gives before it does.
+    Closing
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
 }
@@ -44,6 +62,8 @@ pub struct Host {
     pub version: str
     /// What [[Do.Save]] last stored, or empty.
     pub saved: str
+    /// What this device can play, as the JSON of Jellyfin's `DeviceProfile`.
+    pub can: str = ""
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
     /// a picture's number is one `ui` can draw.
     pub overlays: bool = false
@@ -51,7 +71,7 @@ pub struct Host {
 
 @derive(Eq, Show)
 pub enum Screen {
-    SignIn, Home
+    SignIn, Home, Player
     Library { id: str, name: str }
     /// The page of a film, a show or an episode.
     Page { id: str }
@@ -61,6 +81,8 @@ pub enum Screen {
 @derive(Eq)
 enum Want {
     SignIn, Views, Ignored
+    /// How to play an item, its subtitles, and the server knowing where it was stopped.
+    Stream, Cues, Stopped
     /// A list of items, kept on the shelf `key`.
     Shelf { key: str }
     /// What was found for `term`.
@@ -91,6 +113,13 @@ pub enum Msg {
     Flip { id: str, what: Flag }
     /// Plays an item from this many ticks on.
     Play { id: str, from: i64 }
+    Toggle
+    Skip(f64)
+    Jump(f64)
+    /// The slider is held at this place.
+    Drag(f64)
+    Undrag
+    Subtitles
 }
 
 pub struct App {
@@ -113,6 +142,7 @@ pub struct App {
     changes: Vec<Change> = []
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
+    pub player: Player = Player {}
     /// Each poster that was asked for, by its path.
     pictures: Map<str, Picture> = Map.new()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
@@ -150,6 +180,9 @@ pub fn App.hear(mut a: App, move e: Event) {
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Picture { url, id } => a.framed(url, id)
+        .Media { now, at } => a.media(now, at)
+        .Moved => a.player.awake = a.player.at + STAY
+        .Closing => a.closing()
     }
 }
 
@@ -176,6 +209,8 @@ fn App.go_home(mut a: App) {
 }
 
 fn App.leave(mut a: App, note: str) {
+    if a.player.open { a.todo.push(.Stop) }
+    a.player = Player {}
     a.me.token = ""
     a.me.user = ""
     a.views = []
@@ -218,6 +253,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let w = a.waiting.remove(at) ?? return
     if w.want is .Ignored { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
+    if w.want is .Stopped {
+        // What was watched may have changed what belongs on this screen.
+        a.enter()
+        return
+    }
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed = .Some(w)
@@ -231,6 +271,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         if w.want is .SignIn && status == 401 {
             a.note = "Wrong name or password"
             a.pass.set("")
+        } else if w.want is .Stream {
+            a.cannot_play()
         } else {
             a.note = "The server answered with an error ($status)"
             a.failed = .Some(w)
@@ -238,6 +280,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         return
     }
     a.note = ""
+    if w.want is .Cues {
+        a.got_cues(body)
+        return
+    }
     try {
         let v = std.json.Value.parse(body)?
         match w.want {
@@ -260,7 +306,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to: _ } => a.marked(item, what, v)
-            .Ignored => {}
+            .Stream => a.got_stream(v)
+            .Cues | .Stopped | .Ignored => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -297,7 +344,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
-        .Back => {
+        .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.note = ""
                 let _ = try a.screens.pop()
@@ -312,7 +359,13 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .StopSearching => a.search.set("")
         .Show(id) => a.go(.Page { id })
         .Flip { id, what } => a.flip(id, what)
-        .Play { id: _, from: _ } => a.note = "Playing isn't ready yet"
+        .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
+        .Toggle => a.toggle()
+        .Skip(by) => a.jump(a.player.at + by)
+        .Jump(to) => a.jump(to)
+        .Drag(to) => a.player.drag = .Some(to)
+        .Undrag => a.player.drag = .None
+        .Subtitles => a.next_subtitle()
     }
     move cmds
 }

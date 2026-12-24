@@ -1,0 +1,172 @@
+namespace peebee.app
+
+/// Starts "Red Tide" at `from` and gives the app `answer` to its question of how to play it.
+fn watching(from: f64, answer: str) -> App {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.can = r#"{"Name":"x"}"#
+    press(mut a, .Play { id: "f1", from: ticks(from) })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: answer.clone() })
+    a
+}
+
+const FILE: str = r#"{"PlaySessionId":"p1","MediaSources":[{"Id":"f1","RunTimeTicks":4000000000,"SupportsDirectPlay":true,"DefaultSubtitleStreamIndex":3,"MediaStreams":[{"Type":"Video","Index":0},{"Type":"Subtitle","Index":2,"DisplayTitle":"French","DeliveryUrl":"/fr.vtt"},{"Type":"Subtitle","Index":3,"DisplayTitle":"English","DeliveryUrl":"/en.vtt"},{"Type":"Subtitle","Index":4,"DisplayTitle":"Pictures"}]}]}"#
+const STREAM: str = r#"{"PlaySessionId":"p2","MediaSources":[{"Id":"f1","RunTimeTicks":4000000000,"SupportsDirectPlay":false,"TranscodingUrl":"/videos/f1/master.m3u8?x=1"}]}"#
+
+/// What the app asks of the host's player, and what it tells the server, in a few words each.
+fn wishes(mut a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in a.take() {
+        match d {
+            .Play { url, hls, at, going } => out.push("play $url $hls $at $going")
+            .Pause => out.push("pause")
+            .Resume => out.push("resume")
+            .Seek { at } => out.push("seek $at")
+            .Alert { at } => out.push("alert $at")
+            .Stop => out.push("stop")
+            .Fetch { url, body, .. } => {
+                let v = std.json.Value.parse(body) catch { _ => { out.push(url.clone()); continue } }
+                out.push("$url ${number(v, "PositionTicks")}")
+            }
+            .Save { .. } | .Forget | .Picture { .. } | .Drop { .. } => {}
+        }
+    }
+    out
+}
+
+test "playing asks with what the device can do, then plays the file itself" {
+    let a = signed_in()
+    let _ = a.take()
+    a.host.can = r#"{"Name":"x"}"#
+    press(mut a, .Play { id: "f1", from: 1000000000 })
+    assert a.screen() == .Player
+    let (id, method, url, _, body) = request(mut a)
+    assert method == "POST" && url == "http://s/Items/f1/PlaybackInfo?userId=u1"
+    assert body.contains("\"StartTimeTicks\":1000000000,") && body.contains(r#""DeviceProfile":{"Name":"x"}"#)
+    a.hear(.Reply { id, status: 200, body: FILE })
+    assert wishes(mut a) == ["play http://s/Videos/f1/stream?static=true&mediaSourceId=f1&ApiKey=tok false 100.0 true"]
+}
+
+test "what it cannot play itself comes as a stream" {
+    let a = watching(0.0, STREAM)
+    assert wishes(mut a) == ["play http://s/videos/f1/master.m3u8?x=1 true 0.0 true"]
+}
+
+test "a file that will not play after all is converted, once" {
+    let a = watching(5.0, FILE)
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (id, _, url, _, body) = request(mut a)
+    assert url.contains("PlaybackInfo") && body.contains("\"EnableDirectPlay\":false") && body.contains("\"StartTimeTicks\":50000000,")
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert wishes(mut a) == ["play http://s/videos/f1/master.m3u8?x=1 true 5.0 true"]
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    assert a.player.failed && wishes(mut a) == ["stop"]
+    press(mut a, .Back)
+    assert a.screen() == .Home && !a.player.open
+}
+
+test "the server hears of the start, every ten seconds, each pause and jump, and the end" {
+    let a = watching(0.0, FILE)
+    let _ = a.take()
+    a.hear(.Media { now: .Playing, at: 0.0 })
+    assert wishes(mut a) == ["http://s/Sessions/Playing 0"]
+    a.hear(.Media { now: .Playing, at: 9.9 })
+    assert wishes(mut a).is_empty()
+    a.hear(.Media { now: .Playing, at: 10.0 })
+    assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 100000000"]
+    press(mut a, .Toggle)
+    assert wishes(mut a) == ["pause", "http://s/Sessions/Playing/Progress 100000000"]
+    press(mut a, .Toggle)
+    let _ = a.take()
+    press(mut a, .Skip(10.0))
+    press(mut a, .Skip(10.0))
+    assert a.player.at == 30.0
+    assert wishes(mut a) == ["seek 20.0", "http://s/Sessions/Playing/Progress 200000000", "seek 30.0", "http://s/Sessions/Playing/Progress 300000000"]
+    a.hear(.Media { now: .Ended, at: 399.9 })
+    assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
+}
+
+test "jumps stay inside the film" {
+    let a = watching(3.0, FILE)
+    press(mut a, .Skip(-10.0))
+    assert a.player.at == 0.0
+    press(mut a, .Jump(900.0))
+    assert a.player.at == 399.0
+}
+
+test "a jump before the film has opened counts" {
+    let a = signed_in()
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    press(mut a, .Skip(10.0))
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert wishes(mut a) == ["play http://s/videos/f1/master.m3u8?x=1 true 10.0 true"]
+}
+
+test "leaving before the answer plays nothing" {
+    let a = signed_in()
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    press(mut a, .Back)
+    assert wishes(mut a) == ["stop"]
+    a.hear(.Reply { id, status: 200, body: FILE })
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    assert wishes(mut a).is_empty() && a.screen() == .Home
+}
+
+test "closing the window keeps the place, and coming back starts again" {
+    let a = watching(0.0, FILE)
+    a.hear(.Media { now: .Playing, at: 42.0 })
+    let _ = a.take()
+    a.hear(.Closing)
+    assert wishes(mut a) == ["pause", "http://s/Sessions/Playing/Stopped 420000000"]
+    a.hear(.Media { now: .Paused, at: 42.0 })
+    assert wishes(mut a).is_empty()
+    press(mut a, .Toggle)
+    a.hear(.Media { now: .Playing, at: 42.0 })
+    assert wishes(mut a) == ["resume", "http://s/Sessions/Playing 420000000"]
+}
+
+test "subtitles start with the usual one, show on time, and turn off after the last" {
+    let a = watching(0.0, FILE)
+    a.hear(.Media { now: .Playing, at: 0.5 })
+    let _ = a.take()
+    press(mut a, .Subtitles)
+    let (id, _, url, _, _) = request(mut a)
+    assert url == "http://s/en.vtt"
+    a.hear(.Reply { id, status: 200, body: "WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000 line:90%\n<i>Hello</i>\nyou &amp; me\n\n00:05.500 --> 00:06.000\nBye" })
+    assert a.player.line == "" && wishes(mut a) == ["alert 1.0"]
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    assert a.player.line == "Hello\nyou & me" && wishes(mut a) == ["alert 3.0"]
+    a.hear(.Media { now: .Playing, at: 3.0 })
+    assert a.player.line == "" && wishes(mut a) == ["alert 5.5"]
+    press(mut a, .Subtitles)
+    let (_, _, second, _, _) = request(mut a)
+    assert second == "http://s/fr.vtt"
+    press(mut a, .Subtitles)
+    assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 30000000"]
+}
+
+test "a damaged subtitle file gives the lines that can be read" {
+    assert read_vtt("").is_empty() && read_vtt("-->\n\n--> -->\nx\n\nnan:nan --> 1:2\nx").is_empty()
+    assert read_vtt("99:99:99999999999 --> 1:00\nx\n\n00:02.0 --> 00:01.0\nback\n\n00:01.0 --> 00:02.0\r\na < b\r\n") == [Cue { from: 1.0, to: 2.0, words: "a < b" }]
+}
+
+test "the controls get out of the way but can still be found" {
+    let a = watching(0.0, FILE)
+    a.hear(.Media { now: .Playing, at: 200.0 })
+    let w = ui.Scene.open<Msg>(64, 480.0, 640.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let names: Vec<str> = []
+    for s in seen(w) {
+        if s.role == "button" || s.role == "slider" { names.push(s.name.clone()) }
+        if s.role == "slider" { assert s.value == "3:20" }
+        assert s.x >= 0.0 && s.x + s.w <= 480.5 && s.y >= 0.0 && s.y + s.h <= 640.5
+    }
+    assert names == ["Back", "Position", "Back 10 seconds", "Pause", "Forward 10 seconds", "Subtitles"]
+}
