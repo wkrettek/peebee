@@ -70,8 +70,9 @@ pub fn open(f: Sending, req: http.Request, date: [u8], keep: bool, mut out: std.
                 fail std.sys.io(.NotFound, f.path)
             }
         }
-    } catch { std.sys.IoError { .. } => {
-        http.write_response(mut out, http.Response.empty(404), date, !keep, mode)
+    } catch { std.sys.IoError { kind, .. } => {
+        // Anything but "not there" may pass, such as too many open files or a disk that is away.
+        http.write_response(mut out, http.Response.empty(if kind is .NotFound | .NotDir { 404 } else { 503 }), date, !keep, mode)
         return .None
     } }
     let stamp = http.format_date(changed)
