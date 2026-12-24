@@ -94,15 +94,18 @@ priv struct Media {
     streams: Vec<Stream> = [], extracts: Vec<Extract> = []
     /// ffmpegs that haven't ended, wanted or not.
     running: u64 = 0
+    /// Orders taken since there was last nothing to look after. The server keeps this thread until they are handed back.
+    held: u64 = 0
     done: Vec<peebee.serve.Done> = []
 }
 
-pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channel<Launch>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, waker: std.sys.Waker)
+/// Deletes what a server that was killed left behind.
+pub fn tidy_up(data: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree("$data/transcodes") ?? () }
+
+pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channel<Launch>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
 {
     let m = Media { data: data.clone() }
-    // Left by a server that was killed.
-    std.sys.Fs.remove_tree("$data/transcodes") ?? ()
     loop {
         let due = m.next_due()
         let got: Option<Event> = if due == std.u64.MAX {
@@ -115,7 +118,10 @@ pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channe
         m.now = std.sys.Clock.now() / 1000000
         if move got is .Some(e) {
             match move e {
-                .Asked { order, waiter } => m.asked(move order, move waiter, launches)
+                .Asked { order, waiter } => {
+                    m.held += 1
+                    m.asked(move order, move waiter, launches)
+                }
                 .Made { run, n } => m.made(run, n)
                 .Ended { run, ok } => m.ended(run, ok, launches)
             }
@@ -126,11 +132,12 @@ pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channe
             std.sync.Shared.with_mutex(desk) { mut d => d.done.append_move(std.mem.take(mut done)) }
             waker.wake()
         }
+        if m.held > 0 && m.running == 0 && m.streams.is_empty() && m.extracts.is_empty() { peebee.finished(errands, std.mem.take(mut m.held), waker) }
     }
     for s in m.streams { if s.run is .Some(r) { kill(r.pid) } }
     for x in m.extracts { kill(x.pid) }
     launches.close()
-    std.sys.Fs.remove_tree("$data/transcodes") ?? ()
+    tidy_up(data)
 }
 
 /// Passes on what one ffmpeg after another says, until there are no more.

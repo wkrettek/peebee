@@ -124,6 +124,7 @@ way to make a library public.
 | LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
+| LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 
 ### Browsing
 

@@ -8,6 +8,9 @@ namespace peebee
 /// everything in it comes from the files.
 priv const SHAPE: str = "2"
 
+/// How many items are read from the database at once.
+priv const PAGE: i64 = 128
+
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);
@@ -201,7 +204,7 @@ priv struct SessionRow { token: str, user: str, device_id: str, device: str, cli
 priv struct LibraryRow { id: str, name: str, kind: str, folders: str }
 @derive(sql.Row)
 priv struct ItemRow {
-    id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
+    place: i64, id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
     series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, poster: str, poster_modified: i64
 }
 
@@ -237,14 +240,22 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT id, name, kind, folders FROM libraries ORDER BY name".query_as<LibraryRow>()? {
         st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind })
     }
-    for r in move sql"SELECT id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified FROM items".query_as<ItemRow>()? {
-        st.items.push(Item {
-            id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
-            year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
-            size: r.size, modified: r.modified, added: r.added
-            media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
-            search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified
-        })
+    // A page at a time: every row at once would take as much memory as the items do, and it stays with us afterwards.
+    st.items.reserve((sql"SELECT count(*) FROM items".scalar<i64>()?).to_u64())
+    let last: i64 = std.i64.MIN
+    loop {
+        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
+        if page.is_empty() { break }
+        last = page[page.len() - 1].place
+        for r in move page {
+            st.items.push(Item {
+                id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
+                year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
+                size: r.size, modified: r.modified, added: r.added
+                media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
+                search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified
+            })
+        }
     }
     for r in move sql"SELECT user, item, played, position, plays, favourite, last FROM watches".query_as<WatchRow>()? {
         let w = Watch { played: r.played != 0, position: r.position, plays: r.plays, favourite: r.favourite != 0, last: r.last }
@@ -607,6 +618,21 @@ test "what is saved is what is loaded" {
         assert back.libraries[0].folders == ["/a b", "/c"]
         assert back.items.len() == 2 && back.items == st.items
         assert back.items[0].name == "a"
+    }
+}
+
+test "every page is loaded" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
+        for many in [PAGE, PAGE * 2 + 1] {
+            let found: Vec<Found> = []
+            for i in 0..many { found.push(film(lib, "film $i", 1)) }
+            st.late.push(.Scanned { libraries: [lib], found })
+            st.settle()
+            assert State.load()?.items == st.items && st.items.len().to_i64() == many
+        }
     }
 }
 
