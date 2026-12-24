@@ -563,7 +563,7 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await extraOne(); const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
     const earlier = await look(); await server.restart(); assert.deepEqual(await look(), earlier)
   })
-  test('LIB-9 DIFF-16 a drive that is not there', async () => {
+  test('LIB-9 DIFF-18 a drive that is not there', async () => {
     const drive = join(tmp, 'drive'), other = join(tmp, 'other'), lib = join(tmp, 'linking'), film = 'Far Shore (2008)', linked = 'Near Shore (2009)'
     for (const [d, n] of [[drive, film], [other, linked]]) { mkdirSync(join(d, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(d, n, `${n}.mp4`)) }
     mkdirSync(lib); symlinkSync(join(other, linked), join(lib, linked)); mkdirSync(join(lib, 'Shore Leave (2010)')); copyFileSync(file('A Green Sea (2005)'), join(lib, 'Shore Leave (2010)/Shore Leave (2010).mp4'))
