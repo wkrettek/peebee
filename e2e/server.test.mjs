@@ -1,7 +1,7 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Server } from './server.mjs'
@@ -544,6 +544,26 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
   test('SYS-5 everything survives a restart', async () => {
     const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
     const earlier = await look(); await server.restart(); assert.deepEqual(await look(), earlier)
+  })
+  test('LIB-9 DIFF-16 a drive that is not there', async () => {
+    const drive = join(tmp, 'drive'), other = join(tmp, 'other'), lib = join(tmp, 'linking'), film = 'Far Shore (2008)', linked = 'Near Shore (2009)'
+    for (const [d, n] of [[drive, film], [other, linked]]) { mkdirSync(join(d, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(d, n, `${n}.mp4`)) }
+    mkdirSync(lib); symlinkSync(join(other, linked), join(lib, linked)); mkdirSync(join(lib, 'Shore Leave (2010)')); copyFileSync(file('A Green Sea (2005)'), join(lib, 'Shore Leave (2010)/Shore Leave (2010).mp4'))
+    for (const [n, d] of [['Drive', drive], ['Linking', lib]]) assert.equal((await addLibrary(api, n, 'movies', d)).status, 204)
+    const all = ['Far Shore', 'Near Shore', 'Shore Leave'], here = async () => names(await api.movies()).filter(n => all.includes(n))
+    await scan(api, 'the shores', async () => (await here()).length === 3)
+    // Each scan also finds a new film, which shows that it has finished.
+    let n = 0
+    const rescan = async () => { const name = `Marker ${++n} (2001)`; put(name); await scan(api, name, () => has(`Marker ${n}`)); await sleep(TARGET === 'jellyfin' ? 3000 : 0) }
+    renameSync(drive, `${drive}-away`); await rescan(); assert.deepEqual(await here(), all, 'the folder is missing')
+    mkdirSync(drive); await rescan(); assert.deepEqual(await here(), all, 'the folder is empty')
+    renameSync(other, `${other}-away`); await rescan(); assert.deepEqual(await here(), differs({ jellyfin: ['Far Shore', 'Shore Leave'], peebee: all }), 'the link leads nowhere')
+    // A film that is really gone still goes.
+    rmSync(join(lib, linked)); await rescan(); assert.deepEqual(await here(), ['Far Shore', 'Shore Leave'])
+    for (const l of ['Drive', 'Linking']) assert.equal((await api.del(`/Library/VirtualFolders?name=${l}&refreshLibrary=true`)).status, 204)
+    await until('the shores to go', async () => (await here()).length === 0)
+    for (let i = 1; i <= n; i++) rmSync(join(dir, `Marker ${i} (2001)`), { recursive: true })
+    await scan(api, 'the markers to go', async () => !(await has('Marker 1')))
   })
   test('LIB-8 removing a library leaves the files alone', async () => {
     assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)

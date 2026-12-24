@@ -112,7 +112,8 @@ pub struct Found { pub item: Item, pub same: bool = false }
 pub enum Late {
     SignedIn(Session)
     FirstUser(User)
-    Scanned { libraries: Vec<Id>, found: Vec<Found> }
+    /// `unread` are the files and folders that couldn't be read, so nobody knows whether what was in them is still there.
+    Scanned { libraries: Vec<Id>, found: Vec<Found>, unread: Vec<str> = [] }
 }
 
 pub struct State {
@@ -230,7 +231,7 @@ priv fn State.save_late(mut st: State, move l: Late) needs { sql.Db, std.sys.Clo
                 let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, 1)")?
             }?
         }
-        .Scanned { libraries, found } => st.save_scan(libraries, move found)?
+        .Scanned { libraries, found, unread } => st.save_scan(libraries, move found, unread)?
     }
 }
 
@@ -270,8 +271,26 @@ pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails 
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
 }
 
-/// Makes `libraries` hold exactly what was found, writing only the items that changed.
-priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// Forgets a library and its items. The files stay, and so do their IDs if it's added again.
+pub fn State.remove_library(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM items WHERE library = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM libraries WHERE id = ${id.hex()}")?
+    }?
+    st.libraries.retain { l => l.id != id }
+    st.items.retain { i => i.library != id }
+    st.arrange()
+}
+
+/// Whether `path` is one of `places`, or inside one.
+priv fn within(path: str, places: Vec<str>) -> bool {
+    for p in places { if path == p || (path.starts_with(p) && (p.ends_with("/") || path.byte(p.len()) == '/')) { return true } }
+    false
+}
+
+/// Makes `libraries` hold exactly what was found, and what was in the places that couldn't be read.
+/// Writes only the items that changed.
+priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, unread: Vec<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
     // A library may have been removed while it was being scanned.
     found.retain { f => st.libraries.any({ l => l.id == f.item.library }) }
     let now = std.sys.Clock.wall().ns
@@ -288,6 +307,15 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
             if item == old { continue }
         }
         changed.push(move item)
+    }
+    if !unread.is_empty() {
+        for it in st.items {
+            if kept.contains(it.id) || !it.kind.plays() || !within(it.path, unread) { continue }
+            let _ = kept.insert(it.id)
+            // An episode needs its season and its show.
+            if it.season is .Some(s) { let _ = kept.insert(s) }
+            if it.series is .Some(s) { let _ = kept.insert(s) }
+        }
     }
     let gone: Vec<Id> = []
     for it in st.items { if libraries.contains(it.library) && !kept.contains(it.id) { gone.push(it.id) } }
@@ -373,4 +401,38 @@ test "a rescan keeps, changes and removes" {
         assert st.item(made("c")) is .None
         assert State.load()?.items == st.items
     }
+}
+
+test "what can't be read is kept, and a removed library goes" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let lib = made("Shows")
+        st.add_library(Library { id: lib, name: "Shows", kind: "tvshows", folders: [] })?
+        let (show, season) = (made("show"), made("season"))
+        let folder = film(lib, "show", 0)
+        folder.item.kind = .Series
+        let part = film(lib, "season", 0)
+        part.item.kind = .Season
+        let episode = film(lib, "/d/s1/e1", 1)
+        episode.item.kind = .Episode
+        episode.item.series = .Some(show)
+        episode.item.season = .Some(season)
+        st.late.push(.Scanned { libraries: [lib], found: [move folder, move part, move episode, film(lib, "/d/s10/e1", 1)] })
+        st.settle()
+        assert st.items.len() == 4
+        st.late.push(.Scanned { libraries: [lib], found: [], unread: ["/d/s1"] })
+        st.settle()
+        assert st.items.len() == 3
+        assert st.item(made("/d/s10/e1")) is .None && st.item(show) is .Some(_) && st.item(season) is .Some(_)
+        assert State.load()?.items == st.items
+        st.remove_library(lib)?
+        assert st.items.is_empty() && st.libraries.is_empty()
+        let back = State.load()?
+        assert back.items.is_empty() && back.libraries.is_empty()
+    }
+}
+
+test "inside a place" {
+    assert within("/a/b", ["/a"]) && within("/a", ["/a"]) && within("/a", ["/"])
+    assert !within("/ab", ["/a"]) && !within("/a", ["/a/b"]) && !within("/a", [])
 }
