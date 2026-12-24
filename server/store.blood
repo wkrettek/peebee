@@ -159,6 +159,8 @@ pub struct State {
     pub late: Vec<Late> = []
     /// Set to ask for a scan. The scanner clears it when it starts.
     pub scan_wanted: bool = false, pub scanning: bool = false
+    /// The folder the web client is in, or nothing.
+    pub web: str = ""
 }
 
 @derive(sql.Row)

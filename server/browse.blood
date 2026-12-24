@@ -1,7 +1,7 @@
 /// Lists, single items, search, shows and images.
 namespace peebee.browse
 
-pub fn route(a: peebee.Ask, st: peebee.State) -> Option<http.Outcome> fails { peebee.Refuse } {
+pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
     match a.route {
         "GET userviews" => .Some(views(st))
         "GET items" => .Some(list(a, st)?)
@@ -22,7 +22,7 @@ pub fn write(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State)
     peebee.dto.item(mut j, i, series, season, st.server) { mut j => peebee.watch.write(mut j, i, user, st) }
 }
 
-priv fn views(st: peebee.State) -> http.Outcome {
+priv fn views(st: peebee.State) -> peebee.Answer {
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
@@ -40,7 +40,7 @@ priv fn views(st: peebee.State) -> http.Outcome {
 }
 
 /// Lists items in name order, which is the order they are kept in.
-priv fn list(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.Refuse } {
+priv fn list(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let deep = a.q_is("recursive", "true")
     let parent = a.q_id("parentId")?
     let kinds = (a.q("includeItemTypes") ?? "").split(",")

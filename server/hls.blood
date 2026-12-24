@@ -1,4 +1,4 @@
 /// Chooses how to play, transcodes, and serves subtitles.
 namespace peebee.hls
 
-pub fn route(_a: peebee.Ask, _req: http.Request, _st: peebee.State) -> Option<http.Outcome> needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } { .None }
+pub fn route(_a: peebee.Ask, _req: http.Request, _st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } { .None }

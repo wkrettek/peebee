@@ -49,7 +49,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel } {
         let o = read_options(std.os.args()) catch { BadOption { text } => {
             std.sys.Stdio.eprintln("peebee: $text\n$USAGE")
             return 2
@@ -64,7 +64,6 @@ pub fn main() -> u8 {
         } catch {
             std.sys.IoError { path, kind } => "$path: $kind"
             std.os.Errno { code } => "system error $code"
-            http.WorkerLimitExceeded { .. } => "no threads to run on"
             e => "database: $e"
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
@@ -73,8 +72,8 @@ pub fn main() -> u8 {
 }
 
 /// Serves until the process is asked to stop.
-priv fn run(o: Options) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
-    fails { std.sys.IoError, sql.Error, std.os.Errno, http.WorkerLimitExceeded }
+priv fn run(o: Options) needs { serve.Kernel, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+    fails { std.sys.IoError, sql.Error, std.os.Errno }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -85,23 +84,28 @@ priv fn run(o: Options) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.
         std.sys.Fs.create_dir_mode(o.data, 448)?
     }
     provide { sql.sqlite.Open("${o.data}/peebee.db", .{}) } {
-        let state = std.sync.Shared.new_mutex(State.load()?)
+        let loaded = State.load()?
+        loaded.web = o.web.clone()
+        let state = std.sync.Shared.new_mutex(move loaded)
         defer std.sync.Shared.release_mutex(move state)
         let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
         defer std.sync.Channel.release(move bell)
-        let pool = http.WorkerPool.new(http.WorkerConfig { workers: 1, offload: http.OffloadOptions { max_in_flight: 32 } })?
-        defer pool.release()
-        let (server, handle) = http.BoundServer.bind(http.ServerConfig { addr: if o.public { http.ANY_ADDR } else { http.LOOPBACK }, port: o.port })?
-        defer handle.release()
+        let jobs: std.sync.Channel<serve.Job> = std.sync.Channel.new(32)
+        defer std.sync.Channel.release(move jobs)
+        let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
+        defer std.sync.Shared.release_mutex(move desk)
+        let listener = http.listen_on(if o.public { http.ANY_ADDR } else { http.LOOPBACK }, o.port)?
+        defer std.sys.Net.close_quiet(move listener)
+        let poll = std.sys.Poll.open()?
+        let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
+        defer waker.release()
         std.sys.Stdio.eprintln("peebee: http://localhost:${o.port}")
         let served = scope {
-            let hashing = fork { hash_passwords(state, pool) }
-            let scanning = fork { scan.run(state, bell, handle) }
-            let ended = provide { Api(state, bell), SaveLate(state), http.SseHub.None, http.WorkerLane.FromPool(pool), http.PipeLane.None } {
-                serve(move server, signals)
-            }
+            let hashing = fork { answer_slow_ones(state, jobs, desk, waker) }
+            let scanning = fork { scan.run(state, bell, waker) }
+            let ended = try { provide { Api(state, bell, jobs, desk) } { serve.run(listener, move poll, signals)? } }
             bell.close()
-            pool.close()
+            jobs.close()
             std.tasks.Task.join_ok(move hashing)
             std.tasks.Task.join_ok(move scanning)
             ended
@@ -111,26 +115,8 @@ priv fn run(o: Options) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.
             st.settle()
             st.save_positions()
         }
-        if served is .Some(e) { fail e }
+        served?
     }
-}
-
-/// Answers requests until a signal arrives. Gives back what went wrong, if anything did.
-priv fn serve(move server: http.BoundServer, signals: std.sys.SignalWatcher) -> Option<std.sys.IoError>
-    needs { http.Exchange, http.Ticker, http.SseHub, http.WorkerLane, http.PipeLane, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals }
-{
-    try {
-        server.run_on_signals(signals)?
-        .None
-    } catch {
-        std.sys.IoError { path, kind } => .Some(std.sys.IoError { path, kind })
-        _ => .Some(std.sys.io(.Invalid, "the server's own routes"))
-    }
-}
-
-/// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
-priv fn hash_passwords(state: std.sync.Shared<std.sync.Mutex<State>>, pool: http.WorkerPool) needs { std.sys.Random, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks } {
-    provide { Slow(state), http.SseHub.None } { pool.run() }
 }
 
 test "options" {

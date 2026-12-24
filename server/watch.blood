@@ -4,7 +4,7 @@ namespace peebee.watch
 /// Nothing shorter than this has a resume point.
 priv const SHORT_TICKS: i64 = 3_000_000_000
 
-pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<http.Outcome> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
     match a.route {
         "POST userplayeditems/*" => .Some(mark(a, true, mut st)?)
         "DELETE userplayeditems/*" => .Some(mark(a, false, mut st)?)
@@ -27,7 +27,7 @@ priv fn whose(a: peebee.Ask) -> peebee.Id fails { peebee.Refuse } {
 }
 
 /// Marks an item, or every episode of a show or a season, and forgets the resume points.
-priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> http.Outcome needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
     let user = whose(a)?
     let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
     let when = std.sys.Clock.wall().ns
@@ -41,7 +41,7 @@ priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> http.Outcome need
     state_of(a.ids[0], user, st)?
 }
 
-priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> http.Outcome needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     let user = whose(a)?
     let id = a.ids[0]
     if st.item(id) is .None { fail peebee.Refuse { status: 404 } }
@@ -62,7 +62,7 @@ priv fn played_in(i: peebee.Item, st: peebee.State) -> Vec<peebee.Id> {
 priv enum Moment { Start, Progress, Stop }
 
 /// A player says where it is. One about something we don't have is ignored, because the file may have gone while it played.
-priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.State) -> http.Outcome needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
     let user = a.user()?.id
     let body = peebee.body_of(req)?
     let at = position(body)?
@@ -150,7 +150,7 @@ pub fn write(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State)
     fields(mut j, i, user, st)
 }
 
-priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> http.Outcome fails { peebee.Refuse } {
+priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let .Some(i) = st.item(id) else { fail peebee.Refuse { status: 404 } }
     let j = peebee.J.new()
     fields(mut j, i, user, st)
@@ -194,7 +194,7 @@ pub fn Wanted.has(want: Wanted, i: peebee.Item, user: peebee.Id, st: peebee.Stat
 }
 
 /// "Continue watching": what has a resume point, most recent first.
-priv fn resume(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.Refuse } {
+priv fn resume(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = whose(a)?
     let found: Vec<(peebee.Id, i64)> = []
     if a.q("mediaTypes") is .None || a.q_is("mediaTypes", "Video") {
@@ -205,7 +205,7 @@ priv fn resume(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.R
 
 /// The episode after the last one watched of each show that is under way, the most recently watched show first.
 /// Specials (season 0) are outside the story, so they are neither the last nor the next.
-priv fn next_up(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.Refuse } {
+priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = whose(a)?
     let only = a.q_id("seriesId")?
     let found: Vec<(peebee.Id, i64)> = []
@@ -228,7 +228,7 @@ priv fn next_up(a: peebee.Ask, st: peebee.State) -> http.Outcome fails { peebee.
 }
 
 /// The items in `found`, latest first, as the window the request asks for.
-priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, user: peebee.Id, st: peebee.State) -> http.Outcome fails { peebee.Refuse } {
+priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
     let limit = std.num.max(a.q_int("limit")? ?? std.i64.MAX, 0).to_u64()
     found.sort_by { x, y => y.1.cmp(x.1) }

@@ -54,7 +54,7 @@ pub fn J.lists(mut j: J, names: [str]) { for name in names { j.raw(name, "[]") }
 pub fn J.new() -> J { J {} }
 
 /// The finished JSON, as an answer.
-pub fn J.reply(move j: J) -> http.Outcome {
+pub fn J.reply(move j: J) -> peebee.Answer {
     .Reply(http.Response.bytes(200, j.out.into_vec()).with_content_type("application/json; charset=utf-8"))
 }
 
