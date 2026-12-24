@@ -294,6 +294,21 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   for (const n of ['Documentaries', 'Films For Children', 'Concerts And Music']) { const c = await app.see(n, { role: 'button' }); assert.ok(c.w > 6 * n.length && c.x + c.w <= width, `"${n}" is ${c.w} wide, at ${c.x}`) }
   const c = await app.see(LONG, { role: 'button' }); assert.ok(c.x >= 0 && c.x + c.w <= width, `the long name is ${c.w} wide, at ${c.x}`)
 }), 180000)
+scenario('APP-36 the arrow keys, End and Home move through a list', manyFilms(async () => {
+  const on = async (key, name) => {
+    await app.key(key); const c = await until(`the focus on ${name} after ${key}`, async () => { const c = await focused(); return c?.name === name && c }, 5000), { height } = await app.size()
+    assert.ok(c.y + c.h / 2 > 0 && c.y + c.h / 2 < height, `${name} is at ${c.y}, in a window ${height} high`)
+  }
+  await library('Documentaries'); await tabTo('Film 1')
+  const at = (await app.controls()).filter(c => /^Film \d/.test(c.name) && c.role === 'button'), across = at.filter(c => Math.abs(c.y - at[0].y) < 5).length
+  assert.ok(across > 1 && across < 23, `${across} beside each other`)
+  await on('right', 'Film 2'); await on('down', `Film ${2 + across}`); await on('down', `Film ${2 + 2 * across}`); await on('up', `Film ${2 + across}`); await on('left', `Film ${1 + across}`)
+  await on('end', 'Film 45'); await on('down', 'Film 45'); await on('home', 'Film 1'); await on('up', 'Film 1')
+  await app.key('escape'); await app.fill('Search', 'ilm 4'); await app.see('Film 45', { role: 'button' })
+  // In a text box they still move the caret.
+  await app.key('home'); await app.type('F'); await app.key('end'); await app.type('5')
+  await until('"Film 45" in the search box', async () => (await app.find('Search', 'textbox'))?.value === 'Film 45', 5000)
+}), 180000)
 scenario('APP-35 a screen reader hears what went wrong', async () => {
   await signIn(USER, 'wrong'); await app.see('Wrong name or password', { role: 'alert' })
   await home(); await app.fill('Search', 'zzzz'); await app.see('Nothing found', { role: 'status' })

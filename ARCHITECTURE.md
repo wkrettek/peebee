@@ -136,7 +136,8 @@ To add something: a `Msg` for what the person does, a `Want` for the request it 
 `v.describe(0, ALERT)` or `STATUS` after a text has it read out as soon as it shows. Put buttons side by side with
 `on_lines`, and use `named_button` for names from outside, because `ui` squeezes words that don't fit.
 The Tab key only goes to what is in the window. `App.keep_in_view` moves a list along so that there is always
-more to go to, so a new screen with a list has to be named there.
+more to go to. The arrow keys go to the places that `App.lines` gives. A new screen with a list has to be
+named in `App.list` and in `App.lines`.
 
 
 `app/` turns a state and an event into a new state and a list of things to do ("fetch this", "play

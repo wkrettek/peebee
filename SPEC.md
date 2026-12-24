@@ -339,6 +339,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-33 | However long a list is, the Tab key reaches all of it, and the list moves along so that the focused control is in view. "Back" returns the focus to the control that was used to leave. |
 | APP-34 | Words on controls are never squeezed. Controls that don't fit beside each other go on another line, and a name too long for the window ends in "…", but not for a screen reader. |
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
+| APP-36 | In a list, Up and Down move the focus by a line, across the headings between rows, and End and Home go to the last and the first. Beside each other, Left and Right move it too. The keys keep their own meaning in the search box. |
 
 ---
 

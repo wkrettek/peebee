@@ -3,6 +3,7 @@ namespace peebee.app
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    list_keys(a, mut v)
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
@@ -50,9 +51,12 @@ pub fn on_lines(mut v: ui.View<Msg>, labels: Vec<str>, room: f32) -> Vec<(u64, u
 
 /// A button named by something from outside, which can be any length. `ui` squeezes words that don't
 /// fit, so then they are cut short, but a screen reader still gets all of them.
+/// The button is `open` inside `key`.
 fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, t: ui.Theme, move msg: Msg) {
     if button_width(mut v, label) <= room {
-        button(mut v, key, label, move msg)
+        v.row(key, ui.Box { w: .Hug }) { mut v =>
+            button(mut v, "open", label, move msg)
+        }
         return
     }
     let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
