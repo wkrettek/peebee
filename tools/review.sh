@@ -23,7 +23,16 @@ bad=0
 step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; tail -40 "$tools/review.log"; return; }; grep -E '^ℹ (tests|pass|fail)|behaviours|not good' "$tools/review.log" || echo ok; }
 step e2e/run.sh spec
 [ -x build.sh ] && step ./build.sh
-[ -x build/peebee ] && step e2e/run.sh peebee
+# Areas nobody has written yet fail, so what counts is that nothing which passed on main stops passing.
+if [ -x build/peebee ]; then
+  echo "== e2e/run.sh peebee"
+  e2e/run.sh peebee > "$tools/review.log" 2>&1 || true
+  sed -n 's/^ *✔ \([A-Z]*-[0-9].*\) (.*/\1/p' "$tools/review.log" | sort -u > "$tools/passes"
+  grep -E '^ℹ (tests|pass|fail)' "$tools/review.log" || bad=1
+  touch "$tools/main-passes"
+  lost=$(comm -23 "$tools/main-passes" "$tools/passes"); [ -z "$lost" ] || { bad=1; echo "STOPPED PASSING:"; echo "$lost"; }
+  echo "newly passing:"; comm -13 "$tools/main-passes" "$tools/passes" | sed 's/^/  /'
+fi
 [ -x build.sh ] || { [ -x clients/build.sh ] && step clients/build.sh; }
 # Until our server exists, real Jellyfin stands in for it.
 [ -x build/peebee ] || export TARGET=jellyfin
@@ -32,4 +41,5 @@ if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'
   [ -x build/peebee-native ] && step e2e/run.sh native
 fi
 echo "== $([ $bad = 0 ] && echo 'all passed' || echo 'NOT READY')"
+# After merging:  cp ~/.peebee/passes ~/.peebee/main-passes
 exit $bad
