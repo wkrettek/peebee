@@ -56,26 +56,24 @@ final class Host {
         (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 
-    private func give(_ call: (UInt64, UnsafeRawPointer?, UInt64) -> Bool, _ value: Any) {
-        guard let data = try? JSONSerialization.data(withJSONObject: value) else { return }
-        _ = data.withUnsafeBytes { call(handle, $0.baseAddress, UInt64($0.count)) }
+    private func give(_ call: (UInt64, UnsafePointer<UInt8>?, Int) -> Bool, _ value: Any) {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed) else { return }
+        let bytes = [UInt8](data)
+        _ = bytes.withUnsafeBufferPointer { call(handle, $0.baseAddress, $0.count) }
     }
 
     private func take(_ call: (UInt64) -> UInt32) -> [Any] {
         let size = call(handle)
         guard size > 0 else { return [] }
-        var data = Data(count: Int(size))
-        let got = data.withUnsafeMutableBytes { app_read(handle, $0.baseAddress, UInt64(size)) }
-        return got == size ? (try? JSONSerialization.jsonObject(with: data)) as? [Any] ?? [] : []
+        var bytes = [UInt8](repeating: 0, count: Int(size))
+        let got = bytes.withUnsafeMutableBufferPointer { app_read(handle, $0.baseAddress, $0.count) }
+        return got == size ? (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [Any] ?? [] : []
     }
 
     /// Tells the app something, and has it draw once soon after, however many things come together.
     private func hear(_ event: Any) {
         guard handle != 0 else { return }
-        if let word = event as? String {
-            let data = Data("\"\(word)\"".utf8)
-            _ = data.withUnsafeBytes { app_hear(handle, $0.baseAddress, UInt64($0.count)) }
-        } else { give(app_hear, event) }
+        give(app_hear, event)
         guard !waking else { return }
         waking = true
         DispatchQueue.main.async { [self] in
