@@ -55,7 +55,7 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [] }
+pub struct Detail { pub user: peebee.Id, pub full: bool = false, pub fields: Vec<str> = [] }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -77,7 +77,7 @@ pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {
     j.s("MediaType", "Unknown")
     j.s("LocationType", "FileSystem")
     j.n("ChildCount", st.children_of(l.id))
-    user_data(mut j, l.id, .None)
+    user_data(mut j, l.id)
     j.raw("ImageTags", "{}")
     nothing(mut j)
     j.all(["CanDelete", "CanDownload"], false)
@@ -85,14 +85,10 @@ pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {
     j.close("}")
 }
 
-/// What one user has done with an item. `episodes` counts those in a show or a season.
-priv fn user_data(mut j: peebee.J, id: peebee.Id, episodes: Option<i64>) {
+/// A library has no watch state of its own, but apps expect to find some.
+priv fn user_data(mut j: peebee.J, id: peebee.Id) {
     j.key("UserData")
     j.open("{")
-    if episodes is .Some(n) {
-        j.n("PlayedPercentage", 0)
-        j.n("UnplayedItemCount", n)
-    }
     j.n("PlaybackPositionTicks", 0)
     j.n("PlayCount", 0)
     j.all(["IsFavorite", "Played"], false)
@@ -169,7 +165,7 @@ pub fn item(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
         if d.has("RecursiveItemCount") { j.n("RecursiveItemCount", st.episodes_of(i.id)) }
         if d.has("CanDownload") { j.b("CanDownload", false) }
     }
-    user_data(mut j, i.id, if plays { .None } else { .Some(st.episodes_of(i.id)) })
+    peebee.watch.write(mut j, i, d.user, st)
     if i.poster.is_empty() { j.raw("ImageTags", "{}") } else {
         j.key("ImageTags")
         j.open("{")
