@@ -161,6 +161,16 @@ priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { std.sy
 
 priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) }
 
+/// The film among `files`, which are in its folder. A trailer or a sample is only taken if there is nothing else.
+priv fn film_in(files: Vec<std.sys.DirEntry>) -> Option<u64> {
+    let only = files.find_index({ f =>
+        let stem = peebee.names.split_ext(f.name).0
+        is_film(f) && !peebee.names.is_extra(stem) && !std.text.ascii_lower_str(stem).ends_with(" sample")
+    })
+    if only is .Some(_) { return only }
+    files.find_index({ f => is_film(f) })
+}
+
 /// Adds a file with what its header says, which is only read if the file has changed.
 priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { .. } => {
@@ -228,7 +238,7 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
         let beside = picture_in(job, path, inside)
         poster = beside.0.clone()
         poster_modified = beside.1
-        let .Some(at) = inside.find_index({ f => is_film(f) }) else { return }
+        let .Some(at) = film_in(inside) else { return }
         path = std.path.join(path, inside[at].name)
     } else if is_film(e) {
         name = peebee.names.split_ext(e.name).0
@@ -258,7 +268,7 @@ priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
             files = listing(dir, mut out)
         }
         for f in files {
-            if !is_film(f) { continue }
+            if !is_film(f) || peebee.names.is_extra(peebee.names.split_ext(f.name).0) { continue }
             let stem = peebee.names.split_ext(f.name).0
             let .Some((in_name, number)) = peebee.names.episode_numbers(stem) else { continue }
             let n = folder ?? in_name
