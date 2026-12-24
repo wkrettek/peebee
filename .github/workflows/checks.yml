@@ -1,0 +1,55 @@
+# Checks every pull request, and main after each merge.
+#
+# This repository is private, so minutes are limited. GitHub rounds each job up to a whole minute, so
+# there is one job, and it does only what the change can affect. Speed is never measured here: shared
+# machines are too noisy.
+name: checks
+on:
+  pull_request:
+  push:
+    # Pull requests can use what main has cached, but not what each other has.
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # This repository has SHA-256 object names. Checkout before 6.0.3 can't fetch them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every behaviour has a test
+        run: e2e/run.sh spec
+
+      # Real Jellyfin runs only for tests it hasn't passed yet. The key covers all that decides the
+      # result, so finding it means there is nothing to run, or even to download.
+      - name: Has Jellyfin passed these tests?
+        id: reference
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.peebee/jellyfin-passed
+          key: jellyfin-passed-${{ hashFiles('e2e/server.test.mjs', 'e2e/lib.mjs', 'e2e/server.mjs', 'e2e/fixtures.sh', 'tools/setup.sh') }}
+
+      - name: Set up the tools and Jellyfin
+        if: steps.reference.outputs.cache-hit != 'true'
+        run: tools/setup.sh reference
+
+      - name: Jellyfin passes the tests
+        if: steps.reference.outputs.cache-hit != 'true'
+        run: |
+          . ~/.peebee/env
+          e2e/run.sh jellyfin
+
+      - name: Remember that it passed
+        if: steps.reference.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.peebee/jellyfin-passed
+          key: ${{ steps.reference.outputs.cache-primary-key }}
