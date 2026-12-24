@@ -54,32 +54,78 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
     j.close("}")
 }
 
-/// A library, as an entry on the home screen. `children` counts its films or shows.
-pub fn view(mut j: peebee.J, l: peebee.Library, server: peebee.Id, children: i64) {
+/// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [] }
+priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
+
+/// Changes whenever the file or its picture does.
+pub fn etag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5("${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified}")) }
+
+/// Names the picture as it is now, so that apps can keep it until it changes.
+pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5("${i.id.hex()} ${i.poster_modified}")) }
+
+/// A library, as an entry on the home screen.
+pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {
     j.open("{")
     j.s("Name", l.name)
-    j.id("ServerId", server)
+    j.id("ServerId", st.server)
     j.id("Id", l.id)
     j.s("Type", "CollectionFolder")
     j.s("CollectionType", l.kind)
+    j.s("SortName", peebee.names.sort_name(l.name))
     j.b("IsFolder", true)
     j.s("MediaType", "Unknown")
     j.s("LocationType", "FileSystem")
-    j.n("ChildCount", children)
+    j.n("ChildCount", st.children_of(l.id))
+    user_data(mut j, l.id, .None)
     j.raw("ImageTags", "{}")
-    j.raw("ImageBlurHashes", "{}")
-    j.lists(["BackdropImageTags"])
+    nothing(mut j)
+    j.all(["CanDelete", "CanDownload"], false)
+    unknown(mut j, l.id)
     j.close("}")
 }
 
-/// `series` and `season` are the ones an episode or a season belongs to.
-pub fn item(mut j: peebee.J, i: peebee.Item, series: Option<view peebee.Item>, season: Option<view peebee.Item>, server: peebee.Id) {
+/// What one user has done with an item. `episodes` counts those in a show or a season.
+priv fn user_data(mut j: peebee.J, id: peebee.Id, episodes: Option<i64>) {
+    j.key("UserData")
+    j.open("{")
+    if episodes is .Some(n) {
+        j.n("PlayedPercentage", 0)
+        j.n("UnplayedItemCount", n)
+    }
+    j.n("PlaybackPositionTicks", 0)
+    j.n("PlayCount", 0)
+    j.all(["IsFavorite", "Played"], false)
+    j.id("Key", id)
+    j.id("ItemId", id)
+    j.close("}")
+}
+
+/// What apps expect on every item, though we have none of it.
+priv fn nothing(mut j: peebee.J) {
+    j.raw("ChannelId", "null")
+    j.raw("ImageBlurHashes", "{}")
+    j.lists(["BackdropImageTags"])
+}
+
+/// The same for what apps expect only when they ask for one item.
+priv fn unknown(mut j: peebee.J, id: peebee.Id) {
+    j.lists(["Genres", "GenreItems", "Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters", "LockedFields"])
+    j.raw("ProviderIds", "{}")
+    j.b("LockData", false)
+    j.b("EnableMediaSourceDisplay", true)
+    j.s("PlayAccess", "Full")
+    j.n("LocalTrailerCount", 0)
+    j.n("SpecialFeatureCount", 0)
+    j.id("DisplayPreferencesId", id)
+}
+
+pub fn item(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
     let plays = i.kind.plays()
     j.open("{")
     j.s("Name", i.name)
-    j.id("ServerId", server)
+    j.id("ServerId", st.server)
     j.id("Id", i.id)
-    j.id("ParentId", i.parent)
     j.s("Type", i.kind.name())
     j.b("IsFolder", !plays)
     j.s("MediaType", if plays { "Video" } else { "Unknown" })
@@ -87,21 +133,65 @@ pub fn item(mut j: peebee.J, i: peebee.Item, series: Option<view peebee.Item>, s
     j.n_opt("ProductionYear", i.year)
     j.n_opt("IndexNumber", i.number)
     j.n_opt("ParentIndexNumber", i.season_number)
-    if series is .Some(s) {
-        j.id("SeriesId", s.id)
+    if i.series is .Some(id) && st.item(id) is .Some(s) {
+        j.id("SeriesId", id)
         j.s("SeriesName", s.name)
     }
-    if season is .Some(s) {
-        j.id("SeasonId", s.id)
+    if i.season is .Some(id) && st.item(id) is .Some(s) {
+        j.id("SeasonId", id)
         j.s("SeasonName", s.name)
     }
     if plays {
         j.s("VideoType", "VideoFile")
-        j.s("Container", i.media.container)
+        j.s("Container", peebee.tracks.container(i))
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
+        j.b("HasSubtitles", i.media.tracks.any({ t => t.kind == "Subtitle" }))
+        if d.has("MediaSources") {
+            j.key("MediaSources")
+            peebee.tracks.sources(mut j, i)
+        }
+        if d.has("MediaStreams") {
+            j.key("MediaStreams")
+            peebee.tracks.list(mut j, i.media.tracks)
+        }
+        if d.has("Width") || d.has("Height") {
+            for t in i.media.tracks {
+                if t.kind != "Video" { continue }
+                j.n("Width", t.width)
+                j.n("Height", t.height)
+                break
+            }
+        }
+        if d.has("CanDownload") { j.b("CanDownload", true) }
+        if d.has("MediaSourceCount") { j.n("MediaSourceCount", 1) }
+    } else {
+        if d.has("ChildCount") { j.n("ChildCount", st.children_of(i.id)) }
+        if d.has("RecursiveItemCount") { j.n("RecursiveItemCount", st.episodes_of(i.id)) }
+        if d.has("CanDownload") { j.b("CanDownload", false) }
     }
-    j.raw("ImageTags", "{}")
-    j.raw("ImageBlurHashes", "{}")
-    j.lists(["BackdropImageTags"])
+    user_data(mut j, i.id, if plays { .None } else { .Some(st.episodes_of(i.id)) })
+    if i.poster.is_empty() { j.raw("ImageTags", "{}") } else {
+        j.key("ImageTags")
+        j.open("{")
+        j.s("Primary", picture_tag(i))
+        j.close("}")
+    }
+    nothing(mut j)
+    if i.kind is .Series { j.lists(["AirDays"]) }
+    if d.has("ParentId") { j.id("ParentId", i.parent) }
+    if d.has("Path") { j.s("Path", i.path) }
+    if d.has("SortName") { j.s("SortName", i.sort) }
+    if d.has("DateCreated") { j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
+    if d.has("Etag") { j.s("Etag", etag(i)) }
+    if d.has("CanDelete") { j.b("CanDelete", false) }
+    if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
+    if d.full {
+        unknown(mut j, i.id)
+        if plays { j.raw("Trickplay", "{}") }
+    } else {
+        if d.has("ProviderIds") { j.raw("ProviderIds", "{}") }
+        if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
+        for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
+    }
     j.close("}")
 }

@@ -23,7 +23,9 @@ pub struct Ask {
 }
 
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
-priv const OPEN: [str; 6] = ["GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname"]
+///
+/// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
+priv const OPEN: [str; 8] = ["GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname"]
 
 /// These work out a password's hash, which takes a tenth of a second, so they run on another thread.
 priv const SLOW: [str; 2] = ["POST users/authenticatebyname", "POST startup/user"]
@@ -33,6 +35,15 @@ pub fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
 pub fn param(query: Vec<(str, str)>, name: str) -> Option<str> {
     for (k, v) in query { if k.eq_ignore_ascii_case(name) { return .Some(v.clone()) } }
     .None
+}
+/// Every value given for `name`: apps either repeat it or put commas between values.
+pub fn Ask.q_all(a: Ask, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (k, v) in a.query {
+        if !k.eq_ignore_ascii_case(name) { continue }
+        for part in v.split(",") { if !part.trim_view().is_empty() { out.push(part.trim()) } }
+    }
+    out
 }
 /// A whole number from the query. Anything else is a bad request.
 pub fn Ask.q_int(a: Ask, name: str) -> Option<i64> fails { Refuse } {

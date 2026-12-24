@@ -10,9 +10,9 @@ pub fn split_year(name: str) -> (str, Option<i64>) {
     (name[0..n - 6].trim(), .Some(year))
 }
 
-/// What `name` sorts by: lower case, no leading article, numbers padded so 2 comes before 10.
+/// What `name` sorts by: folded, no leading article, numbers padded so 2 comes before 10.
 pub fn sort_name(name: str) -> str {
-    let low = std.text.ascii_lower_str(name).trim()
+    let low = fold(name)
     for article in ["the ", "a ", "an "] {
         if low.starts_with(article) {
             low = low[article.len()..low.len()].trim()
@@ -83,6 +83,8 @@ pub fn split_ext(name: str) -> (str, str) {
     (name.clone(), "")
 }
 
+pub fn is_picture(ext: str) -> bool { ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "webp" }
+
 pub fn is_video(ext: str) -> bool {
     for known in ["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv"] {
         if ext == known { return true }
@@ -99,6 +101,8 @@ test "sort names drop articles and pad numbers" {
     assert sort_name("The Sea") == "sea"
     assert sort_name("A Green Sea (2005)") == "green sea (0000002005)"
     assert sort_name("Theory") == "theory"
+    assert sort_name("Élan") < sort_name("Ezra") && sort_name("Eagle") < sort_name("Élan")
+    assert sort_name("Film 2") < sort_name("Film 10")
 }
 test "episode numbers are found in file names" {
     assert episode_numbers("Fin Tales S01E02") == .Some((1, 2))
