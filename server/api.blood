@@ -23,16 +23,31 @@ pub struct Ask {
 }
 
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
-priv const OPEN: [str; 6] = ["GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname"]
+///
+/// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
+priv const OPEN: [str; 9] = ["GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, so they run on another thread.
-priv const SLOW: [str; 2] = ["POST users/authenticatebyname", "POST startup/user"]
+priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
+
+/// Calls about an account, which `users` checks for itself. Any other call that names a user is refused
+/// unless that is who is asking, so an area never has to look.
+priv const ACCOUNTS: [str; 4] = ["GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password"]
 
 /// A query parameter, whatever the case of its name.
 pub fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
 pub fn param(query: Vec<(str, str)>, name: str) -> Option<str> {
     for (k, v) in query { if k.eq_ignore_ascii_case(name) { return .Some(v.clone()) } }
     .None
+}
+/// Every value given for `name`: apps either repeat it or put commas between values.
+pub fn Ask.q_all(a: Ask, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for (k, v) in a.query {
+        if !k.eq_ignore_ascii_case(name) { continue }
+        for part in v.split(",") { if !part.trim_view().is_empty() { out.push(part.trim()) } }
+    }
+    out
 }
 /// A whole number from the query. Anything else is a bad request.
 pub fn Ask.q_int(a: Ask, name: str) -> Option<i64> fails { Refuse } {
@@ -41,6 +56,8 @@ pub fn Ask.q_int(a: Ask, name: str) -> Option<i64> fails { Refuse } {
 }
 pub fn Ask.q_id(a: Ask, name: str) -> Option<Id> fails { Refuse } {
     let .Some(v) = a.q(name) else { return .None }
+    // Apps send a name with nothing after it when they have no value.
+    if v.is_empty() { return .None }
     .Some(Id.parse(v) ?? fail Refuse { status: 400 })
 }
 pub fn Ask.q_is(a: Ask, name: str, value: str) -> bool { if a.q(name) is .Some(v) { v.eq_ignore_ascii_case(value) } else { false } }
@@ -53,7 +70,12 @@ pub fn Ask.admin(a: Ask) -> Me fails { Refuse } {
 }
 
 /// What an area answers.
-pub enum Answer { Reply(http.Response), File(files.Sending) }
+pub enum Answer {
+    Reply(http.Response)
+    File(files.Sending)
+    /// `media.blood` will answer.
+    Later(media.Order)
+}
 
 pub fn status(code: u16) -> Answer { .Reply(http.Response.empty(code)) }
 
@@ -104,33 +126,49 @@ priv fn digits(text: str) -> Option<u64> {
 /// The API's collections: what follows one of these names is an ID, unless an area says otherwise.
 priv const COLLECTIONS: [str; 7] = ["items", "videos", "shows", "users", "useritems", "userplayeditems", "userfavoriteitems"]
 
-/// Answers one request. Each area says `.None` to a request that isn't its own.
-priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
-    fails { Refuse, sql.Error, std.sys.IoError }
-{
-    st.settle()
+/// Finds out who is asking, and refuses them if they may not. Fills in `a.me`.
+priv fn admit(mut a: Ask, st: State) fails { Refuse } {
     if a.caller.token is .Some(t) && st.sessions.get_view(t) is .Some(s) && st.user(s.user) is .Some(u) {
         a.me = .Some(Me { id: u.id, admin: u.admin, token: t })
     }
+    let .Some(me) = a.me else {
+        if listed(OPEN, a.route) { return }
+        fail Refuse { status: 401 }
+    }
+    if listed(ACCOUNTS, a.route) { return }
+    if a.q_id("userId")? is .Some(id) && id != me.id { fail Refuse { status: 403 } }
+    if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
+}
+
+/// Answers one request. Each area says `.None` to a request that isn't its own.
+priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    fails { Refuse, sql.Error, std.sys.IoError, std.os.Errno }
+{
+    st.settle()
     if files.web(a, req, st.web) is .Some(o) { return o }
     if auth.setup(a, mut st)? is .Some(o) { return o }
-    if a.me is .None && !listed(OPEN, a.route) { fail Refuse { status: 401 } }
+    admit(mut a, st)?
     if system.route(a, st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, st)? is .Some(o) { return o }
+    if hls.route(a, req, mut st)? is .Some(o) { return o }
     if watch.route(a, req, mut st)? is .Some(o) { return o }
     if scan.route(a, req, mut st)? is .Some(o) { return o }
     if files.route(a, req, st)? is .Some(o) { return o }
-    if hls.route(a, req, st)? is .Some(o) { return o }
     let broken_id = a.parts.len() == 2 && a.ids.is_empty() && listed(COLLECTIONS, std.text.ascii_lower_str(a.parts[0]))
     status(if broken_id { 400 } else { 404 })
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
 priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<State>>) -> Answer needs { std.sys.Random, std.sys.Clock, std.sys.Stdio } {
-    try { auth.slow(take_apart(req)?, req, state)? } catch {
+    try {
+        let a = take_apart(req)?
+        if a.route == "POST startup/user" { return auth.first_user(req, state)? }
+        std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
+        if a.route == "POST users/authenticatebyname" { auth.sign_in(a, req, state)? } else { users.slow(a, req, state)? }
+    } catch {
         Refuse { status: code } => status(code)
         _ => {
             std.sys.Stdio.eprintln("peebee: the system gave no random bytes")
@@ -145,14 +183,14 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
 {
     while (try jobs.recv()) is .Ok(j) {
         let a = answer_slowly(j.req, state)
-        std.sync.Shared.with_mutex(desk) { mut d => d.done.push((j.line, std.mem.replace(mut a, status(500)))) }
+        std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
         waker.wake()
     }
 }
 
 /// `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>): serve.Answers
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>): serve.Answers
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request) -> Option<Answer> {
         if req.method() == .Options { return .Some(preflight()) }
@@ -161,17 +199,28 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             if listed(SLOW, a.route) {
                 return if jobs.try_send(serve.Job { line, req: req.clone() }).is_ok() { .None } else { .Some(status(503)) }
             }
-            let (out, scan) = std.sync.Shared.with_mutex(state) { mut st =>
+            let (out, scan, orders) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
-                (out, std.mem.take(mut st.scan_wanted))
+                (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders))
             }
             // A full bell means a scan is already waiting to start, and it will see this change.
             if scan { let _ = bell.try_send(()) }
-            .Some(out)
+            for o in move orders { let _ = media.send(.Asked { order: move o, waiter: .None }) }
+            match move out {
+                .Later(order) => {
+                    let _ = media.send(.Asked { order: move order, waiter: .Some(peebee.media.Waiter { line, req: req.clone() }) })
+                    .None
+                }
+                now => .Some(move now)
+            }
         } catch {
             Refuse { status: code } => .Some(status(code))
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln("peebee: $path: $kind")
+                .Some(status(500))
+            }
+            std.os.Errno { code } => {
+                std.sys.Stdio.eprintln("peebee: system error $code")
                 .Some(status(500))
             }
             e => {
@@ -181,7 +230,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         }
     }
 
-    fn woken(mut out: Vec<(u64, Answer)>) {
+    fn woken(mut out: Vec<serve.Done>) {
         std.sync.Shared.with_mutex(state) { mut st => st.settle() }
         std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
     }

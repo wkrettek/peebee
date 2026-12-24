@@ -92,6 +92,10 @@ priv fn run(o: Options) needs { serve.Kernel, std.sys.Fs, std.sys.Process, std.s
         defer std.sync.Channel.release(move bell)
         let jobs: std.sync.Channel<serve.Job> = std.sync.Channel.new(32)
         defer std.sync.Channel.release(move jobs)
+        let events: std.sync.Channel<media.Event> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move events)
+        let launches: std.sync.Channel<media.Launch> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
         let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
         defer std.sync.Shared.release_mutex(move desk)
         let listener = http.listen_on(if o.public { http.ANY_ADDR } else { http.LOOPBACK }, o.port)?
@@ -99,19 +103,30 @@ priv fn run(o: Options) needs { serve.Kernel, std.sys.Fs, std.sys.Process, std.s
         let poll = std.sys.Poll.open()?
         let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
         defer waker.release()
+        // An older version's items have to be read again.
+        if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { let _ = bell.try_send(()) }
         std.sys.Stdio.eprintln("peebee: http://localhost:${o.port}")
         let served = scope {
             let hashing = fork { answer_slow_ones(state, jobs, desk, waker) }
             let scanning = fork { scan.run(state, bell, waker) }
-            let ended = try { provide { Api(state, bell, jobs, desk) } { serve.run(listener, move poll, signals)? } }
+            let transcoding = fork { media.run(o.data, events, launches, desk, waker) }
+            let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
+            let ended = try { provide { Api(state, bell, jobs, desk, events) } { serve.run(listener, move poll, signals)? } }
             bell.close()
             jobs.close()
+            events.close()
             std.tasks.Task.join_ok(move hashing)
+            std.tasks.Task.join_ok(move transcoding)
+            Vec.drain_with(move listening) { move t => std.tasks.Task.join_ok(move t) }
             std.tasks.Task.join_ok(move scanning)
             ended
         }
         // Something may have finished after the last request.
-        std.sync.Shared.with_mutex(state) { mut st => st.settle() }
+        std.sync.Shared.with_mutex(state) { mut st =>
+            st.settle()
+            st.save_positions()
+        }
         served?
     }
 }

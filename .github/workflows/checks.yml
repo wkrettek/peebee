@@ -24,32 +24,82 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2 # a pull request's first parent is main
 
       - name: Every behaviour has a test
         run: e2e/run.sh spec
 
-      # Real Jellyfin runs only for tests it hasn't passed yet. The key covers all that decides the
-      # result, so finding it means there is nothing to run, or even to download.
+      # The hash of everything that decides how our server does, now and on main.
+      - name: Has the server changed?
+        id: server
+        run: |
+          inputs() { git ls-tree "$1" -- server e2e tools/setup.sh build.sh workspace.blood package.lock .github/workflows/checks.yml | sha256sum | cut -d' ' -f1; }
+          now=$(inputs HEAD) main=$(inputs "${{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}")
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "run=${{ github.event_name == 'push' && 'true' || '' }}" >> "$GITHUB_OUTPUT"
+          if [ "$now" != "$main" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+
+      # Jellyfin's behaviour is in the tests, and e2e/jellyfin-passed says which it has passed. It only
+      # runs here if someone changed a test and didn't run it on Jellyfin.
       - name: Has Jellyfin passed these tests?
-        id: reference
+        run: e2e/run.sh jellyfin --list || { tools/setup.sh reference && . ~/.peebee/env && e2e/run.sh jellyfin; }
+
+      - name: Set up the tools
+        if: steps.server.outputs.run == 'true'
+        run: tools/setup.sh
+
+      # What Blood compiled for main, so that only the change is compiled here.
+      - name: Fetch what main compiled
+        if: steps.server.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.peebee/jellyfin-passed
-          key: jellyfin-passed-${{ hashFiles('e2e/server.test.mjs', 'e2e/lib.mjs', 'e2e/server.mjs', 'e2e/fixtures.sh', 'tools/setup.sh') }}
+          path: .blood
+          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-${{ steps.server.outputs.main }}
+          restore-keys: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-
 
-      - name: Set up the tools and Jellyfin
-        if: steps.reference.outputs.cache-hit != 'true'
-        run: tools/setup.sh reference
-
-      - name: Jellyfin passes the tests
-        if: steps.reference.outputs.cache-hit != 'true'
+      - name: Build, check and lint the server
+        if: steps.server.outputs.run == 'true'
         run: |
           . ~/.peebee/env
-          e2e/run.sh jellyfin
+          blood pkg fetch
+          mkdir -p build
+          blood build peebee.main --dev -o build/peebee # four times quicker than a release
+          # The pull request has already passed these when this is main.
+          [ "$GITHUB_EVENT_NAME" = push ] || { blood check && blood lint && blood test --all-reaching; }
 
-      - name: Remember that it passed
-        if: steps.reference.outputs.cache-hit != 'true'
+      - name: Fetch what passes on main
+        if: steps.server.outputs.run == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: main-passes
+          key: main-passes-${{ steps.server.outputs.main }}
+          restore-keys: main-passes-
+
+      # What nobody has written yet fails, so what counts is that nothing which passes on main stops
+      # passing. tools/review.sh does the same.
+      - name: Nothing that passes on main stops passing
+        if: steps.server.outputs.run == 'true'
+        run: |
+          . ~/.peebee/env
+          e2e/run.sh peebee > tests.log 2>&1 || true
+          sed -n 's/^ *✔ \([A-Z]*-[0-9].*\) (.*/\1/p' tests.log | sort -u > passes
+          grep -E '^ℹ (tests|pass|fail) ' tests.log || { cat tests.log; exit 1; }
+          [ -s passes ] || { cat tests.log; echo '::error::No test passes'; exit 1; }
+          [ -f main-passes ] || { echo '::warning::Nothing is known about main yet, so nothing was compared'; exit 0; }
+          echo 'Newly passing:'; comm -13 main-passes passes
+          lost=$(comm -23 main-passes passes)
+          [ -z "$lost" ] || { cat tests.log; echo "$lost" | sed 's/^/::error::Passes on main, but not here: /'; exit 1; }
+
+      - name: Keep what passes on main
+        if: github.event_name == 'push'
+        run: mv passes main-passes
+      - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.peebee/jellyfin-passed
-          key: ${{ steps.reference.outputs.cache-primary-key }}
+          path: main-passes
+          key: main-passes-${{ steps.server.outputs.main }}
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .blood
+          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-${{ steps.server.outputs.main }}

@@ -1,9 +1,180 @@
 /// Everything between home and the player: libraries, search, and the pages of films and shows.
 namespace peebee.app
 
-fn library(a: App, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+const CARD_W: f32 = 150.0
+const CARD_H: f32 = 225.0
+const GAP: f32 = 16.0
+/// A card with the line under it.
+const LINE_H: f32 = 247.0
+/// What the page keeps free on each side.
+const EDGE: f32 = 24.0
+
+fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
         top(a, name, mut v)
         note(a, t, mut v)
+        v.scroll(id, ui.Box { h: .Fill }) { mut v =>
+            if a.shelf("library/$id") is .Some(s) {
+                if s.items.is_empty() { quiet(mut v, "none", "Nothing here yet", t) } else { cards("films", s.items, a.from, a.upto, t, mut v) }
+            }
+        }
+    }
+}
+
+/// Notes which lines of a library are in or near the window, because drawing thousands of films for
+/// each move of the wheel takes too long. Hosts call this with each frame, and draw again if it says so.
+pub fn App.follow(mut a: App, scene: ui.Scene<Msg>) -> bool {
+    let at: f32 = if a.screen() is .Library { id, name: _ } { scene.scroll_of(ui.key("library").child(id)) } else { 0.0 }
+    // In steps of two lines, with two to spare at each end, so most moves change nothing.
+    let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
+    let from = line - std.num.min(line, 2)
+    let upto = line + (scene.vp().h / (LINE_H + GAP)).to_u64() + 6
+    if from == a.from && upto == a.upto { return false }
+    a.from = from
+    a.upto = upto
+    true
+}
+
+fn search_box(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.col("search-box", ui.Box { max_w: 340.0, gap: 6.0 }) { mut v =>
+        caption(mut v, "search-is", "Search", t)
+        v.text_field("search", "Search", a.search, field(a.search, t, mut v), { move c => .Search(move c) })
+    }
+    if !a.search.value.is_empty() { v.key(.Escape, ui.Mods {}, .StopSearching) }
+}
+
+/// What home has below the search box: what was found, or the rows that have something in them.
+fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.scroll("rows", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        if !a.search.value.trim().is_empty() {
+            if a.shelf("found") is .Some(s) {
+                if !s.items.is_empty() { cards("found", s.items, 0, std.u64.MAX, t, mut v) }
+                else if a.found_for == a.search.value.trim() { quiet(mut v, "none", "Nothing found", t) }
+            }
+        } else {
+            row_of(a, "resume", "Continue watching", t, mut v)
+            row_of(a, "next", "Next up", t, mut v)
+            row_of(a, "latest", "Recently added", t, mut v)
+        }
+    }
+}
+
+fn row_of(a: App, key: str, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf(key) else { return }
+    if s.items.is_empty() { return }
+    v.col(key, ui.Box { gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0, specified: true } }) { mut v =>
+        heading(mut v, "title", words)
+        cards("cards", s.items, 0, std.u64.MAX, t, mut v)
+    }
+}
+
+/// A line that isn't a control or a heading.
+fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { v.text(key, words, v.style(ui.Style { color: .Some(t.muted) })) }
+
+/// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn.
+fn cards(key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let room = std.num.max(v.width() - 2.0 * EDGE, CARD_W)
+    let across = std.num.max(((room + GAP) / (CARD_W + GAP)).to_u64(), 1)
+    let lines = (items.len() + across - 1) / across
+    let last = std.num.min(upto, lines)
+    let first = std.num.min(from, last)
+    // A button's own words don't wrap, so they are left clear and the title is drawn over it.
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
+    let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
+    let title = v.style(ui.Style { color: .Some(t.text), font })
+    let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    v.col(key, ui.Box { gap: GAP }) { mut v =>
+        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (LINE_H + GAP) - GAP)) }
+        for line in first..last {
+            v.row_ix(line, ui.Box { h: .Fixed(LINE_H), gap: GAP }) { mut v =>
+                for n in line * across..std.num.min((line + 1) * across, items.len()) {
+                    let i = items[n]
+                    v.col(i.id, ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
+                        v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
+                            v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
+                            v.col("title", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(10.0) }) { mut v =>
+                                let words = wrap(mut v, i.title, font, CARD_W - 24.0, 8)
+                                for w in 0..words.len() {
+                                    v.text_box("words-$w", words[w], .Fill, .Hug, title)
+                                    v.decorative()
+                                }
+                            }
+                        }
+                        let under = below(i)
+                        if !under.is_empty() { v.text("below", under, small) }
+                    }
+                }
+            }
+        }
+        if last < lines { v.spacer("below", .Fill, .Fixed((lines - last).to_f32() * (LINE_H + GAP) - GAP)) }
+    }
+}
+
+/// The small line under a card.
+fn below(i: Item) -> str {
+    let parts: Vec<str> = []
+    if !i.series.is_empty() { parts.push(i.series.clone()) } else if i.year is .Some(y) { parts.push("$y") }
+    if i.played { parts.push("Watched") } else if i.position > 0 { parts.push(clock(i.position)) }
+    std.text.join(parts, " · ")
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Ticks as `1:40` or `1:02:05`.
+pub fn clock(ticks: i64) -> str {
+    let s = std.num.max(ticks, 0) / 10000000
+    if s >= 3600 { "${s / 3600}:${two(s / 60 % 60)}:${two(s % 60)}" } else { "${s / 60}:${two(s % 60)}" }
+}
+
+/// A running time as people say it: `7 min` or `1 h 42 min`.
+pub fn length(ticks: i64) -> str {
+    let min = std.num.max((ticks + 300000000) / 600000000, 1)
+    if min < 60 { "$min min" } else if min % 60 == 0 { "${min / 60} h" } else { "${min / 60} h ${min % 60} min" }
+}
+
+fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+        let .Some(i) = a.item(id) else {
+            top(a, "", mut v)
+            note(a, t, mut v)
+            return
+        }
+        top(a, i.title, mut v)
+        note(a, t, mut v)
+        let facts: Vec<str> = []
+        if !i.series.is_empty() { facts.push(i.series.clone()) }
+        if !i.season.is_empty() { facts.push(i.season.clone()) }
+        if i.year is .Some(y) { facts.push("$y") }
+        if i.ticks > 0 { facts.push(length(i.ticks)) }
+        if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
+        if i.kind == "Series" { show(a, id, t, mut v) } else { actions(i, mut v) }
+    }
+}
+
+fn actions(i: Item, mut v: ui.View<Msg>) {
+    v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
+        if i.position > 0 { button(mut v, "resume", "Resume from ${clock(i.position)}", .Play { id: i.id.clone(), from: i.position }) }
+        button(mut v, "play", "Play", .Play { id: i.id.clone(), from: 0 })
+        button(mut v, "played", if i.played { "Mark unwatched" } else { "Mark watched" }, .Flip { id: i.id.clone(), what: .Played })
+        button(mut v, "favourite", if i.favourite { "Unfavourite" } else { "Favourite" }, .Flip { id: i.id.clone(), what: .Favourite })
+    }
+}
+
+/// A show's episodes, under their seasons. The server sends them in order.
+fn show(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("show/$id") else { return }
+    v.scroll("episodes", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        let season = ""
+        for n in 0..s.items.len() {
+            let e = s.items[n]
+            if n == 0 || e.season != season {
+                season = e.season.clone()
+                heading(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
+            }
+            v.row(e.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                button(mut v, "open", e.title, .Show(e.id.clone()))
+                if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
+            }
+        }
     }
 }

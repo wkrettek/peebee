@@ -1,0 +1,256 @@
+/// Decides how a device plays a file: as it is, copied into a stream it can take, or encoded again.
+///
+/// Copying costs next to nothing and loses nothing, so a track is only encoded when it must be.
+namespace peebee.pick
+
+/// How to play a file.
+pub enum Way {
+    /// The device can play the file itself.
+    Direct
+    /// It needs a stream.
+    Stream(Recipe)
+    /// Neither.
+    Nothing
+}
+
+/// What a stream is made of.
+@derive(Copy, Eq, Show)
+pub struct Recipe {
+    /// The numbers of the tracks in the file.
+    pub video: i64, pub audio: Option<i64>
+    /// Whether each is copied as it is.
+    pub copy_video: bool, pub copy_audio: bool
+    /// The most bits a second the picture may take, and how high it may be. 0 means no limit.
+    pub video_rate: i64 = 0, pub height: i64 = 0
+    pub channels: i64 = 2
+}
+
+/// What an app asks for, apart from what its device can do.
+@derive(Copy)
+pub struct Wish {
+    pub audio: Option<i64> = .None
+    /// The most bits a second the connection can carry. 0 means no limit.
+    pub rate: i64 = 0
+    pub direct: bool = true, pub stream: bool = true
+    pub copy_video: bool = true, pub copy_audio: bool = true
+}
+
+/// Whether `list`, which is `a,b,c`, has `name`. An empty list has everything, and `-a,b` has all but those.
+priv fn has(list: str, name: str) -> bool {
+    let all = list.trim()
+    if all.is_empty() { return true }
+    let except = all.starts_with("-")
+    if except { all = all[1..].clone() }
+    for one in all.split(",") { if one.trim().eq_ignore_ascii_case(name) { return !except } }
+    except
+}
+
+/// The tracks a player starts with: the first picture, and the sound asked for, or else the default one.
+priv fn tracks_of(i: peebee.Item, wanted: Option<i64>) -> (Option<view peebee.Track>, Option<view peebee.Track>) from { i } {
+    let video: Option<u64> = .None
+    let audio: Option<u64> = .None
+    let chosen = false
+    for n in 0..i.media.tracks.len() {
+        let t = i.media.tracks[n]
+        if t.kind == "Video" && video is .None { video = .Some(n) }
+        if t.kind != "Audio" || chosen { continue }
+        if wanted == .Some(t.index) {
+            audio = .Some(n)
+            chosen = true
+        } else if audio is .None || (t.default && !i.media.tracks[audio ?? n].default) { audio = .Some(n) }
+    }
+    (if video is .Some(n) { i.media.tracks.get_view(n) } else { Option<view peebee.Track>.None }, if audio is .Some(n) { i.media.tracks.get_view(n) } else { Option<view peebee.Track>.None })
+}
+
+/// The value a device's condition is about, or nothing if we don't know it.
+priv fn property(name: str, t: peebee.Track) -> Option<str> {
+    let number = match std.text.ascii_lower_str(name) {
+        "width" => t.width, "height" => t.height, "videobitdepth" => t.bits, "videolevel" => t.level
+        "videobitrate" | "audiobitrate" => t.bitrate, "audiochannels" => t.channels, "audiosamplerate" => t.rate
+        "videoframerate" => t.fps.ceil().to_i64()
+        "videoprofile" | "audioprofile" => return if t.profile.is_empty() { .None } else { .Some(t.profile.clone()) }
+        "videorangetype" => return .Some(t.range.clone())
+        "isanamorphic" | "isinterlaced" | "issecondaryaudio" => return .Some("false")
+        _ => 0
+    }
+    if number > 0 { .Some("$number") } else { .None }
+}
+
+/// Whether `t` meets one condition, such as `VideoLevel LessThanEqual 41`.
+priv fn meets(c: std.json.Value, t: peebee.Track) -> bool {
+    let want = said(c, "Value")
+    let .Some(is) = property(peebee.field(c, "Property"), t) else {
+        // Unknown is good enough, unless the device insists.
+        return !flag(c, "IsRequired", false)
+    }
+    match std.text.ascii_lower_str(peebee.field(c, "Condition")) {
+        "equals" => is.eq_ignore_ascii_case(want)
+        "notequals" => !is.eq_ignore_ascii_case(want)
+        "equalsany" => {
+            for one in want.split("|") { if one.trim().eq_ignore_ascii_case(is) { return true } }
+            false
+        }
+        "lessthanequal" => (std.num.parse_f64(is) ?? 0.0) <= (std.num.parse_f64(want) ?? 1e18)
+        "greaterthanequal" => (std.num.parse_f64(is) ?? 0.0) >= (std.num.parse_f64(want) ?? 0.0)
+        _ => true
+    }
+}
+/// A condition's value, which some apps write as a number.
+priv fn said(v: std.json.Value, key: str) -> str {
+    let .Some(x) = v.get_view(key) else { return "" }
+    if x.as_str() is .Some(s) { return s }
+    if x.as_bool() is .Some(b) { return if b { "true" } else { "false" } }
+    if x.as_f64() is .Some(n) { "$n" } else { "" }
+}
+pub fn flag(v: std.json.Value, key: str, otherwise: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? otherwise } else { otherwise } }
+
+priv fn all_met(v: std.json.Value, key: str, t: peebee.Track) -> bool {
+    let .Some(list) = v.get_view(key) else { return true }
+    for n in 0..list.len() { if list.at_view(n) is .Some(c) && !meets(c, t) { return false } }
+    true
+}
+
+/// Whether the device's rules for this codec allow this track. `kind` is `Video` or `VideoAudio`.
+priv fn allowed(profile: std.json.Value, kind: str, container: str, t: peebee.Track) -> bool {
+    let .Some(list) = profile.get_view("CodecProfiles") else { return true }
+    for n in 0..list.len() {
+        let .Some(rule) = list.at_view(n) else { continue }
+        if peebee.field(rule, "Type") != kind || !has(peebee.field(rule, "Codec"), t.codec) || !has(peebee.field(rule, "Container"), container) { continue }
+        if !all_met(rule, "ApplyConditions", t) { continue }
+        if !all_met(rule, "Conditions", t) { return false }
+    }
+    true
+}
+
+/// The most a device takes for a picture this high, so that a low limit gives a small clear picture
+/// and not a large smeared one.
+priv const SIZES: [(i64, i64); 5] = [(400000, 240), (900000, 360), (1800000, 480), (4500000, 720), (12000000, 1080)]
+
+priv fn height_for(rate: i64) -> i64 {
+    if rate <= 0 { return 0 }
+    for (most, height) in SIZES { if rate <= most { return height } }
+    0
+}
+
+/// What the sound may take of a limited connection.
+pub const SOUND_RATE: i64 = 128000
+
+/// Chooses for a device that described itself in `profile`. One that didn't gets the file.
+pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> Way {
+    let .Some(p) = profile else { return if w.direct { .Direct } else { plain(i, w) } }
+    let (video, audio) = tracks_of(i, w.audio)
+    let .Some(v) = video else { return if w.direct { .Direct } else { .Nothing } }
+    let container = peebee.tracks.container(i)
+    let too_much = w.rate > 0 && i.media.bitrate > w.rate
+    if w.direct && !too_much && plays(p, container, v, audio) { return .Direct }
+    if !w.stream { return .Nothing }
+    let .Some(list) = p.get_view("TranscodingProfiles") else { return .Nothing }
+    for n in 0..list.len() {
+        let .Some(t) = list.at_view(n) else { continue }
+        // Our streams are HLS with H.264 and AAC, or with the file's own tracks where those fit.
+        if peebee.field(t, "Type") != "Video" || !peebee.field(t, "Protocol").eq_ignore_ascii_case("hls") { continue }
+        let videos = peebee.field(t, "VideoCodec")
+        let sounds = peebee.field(t, "AudioCodec")
+        if !has(videos, "h264") || !has(sounds, "aac") { continue }
+        let most = std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2
+        let r = plan(v, audio, w, too_much, std.num.max(most, 1))
+        if r.copy_video && !allowed(p, "Video", "ts", v) {
+            r.copy_video = false
+            r.height = height_for(r.video_rate)
+        }
+        if audio is .Some(a) && r.copy_audio && (!has(sounds, a.codec) || !allowed(p, "VideoAudio", "ts", a)) { r.copy_audio = false }
+        return .Stream(r)
+    }
+    .Nothing
+}
+
+/// A stream for a device that said nothing about itself but doesn't want the file.
+priv fn plain(i: peebee.Item, w: Wish) -> Way {
+    let (video, audio) = tracks_of(i, w.audio)
+    let .Some(v) = video else { return .Nothing }
+    if !w.stream { return .Nothing }
+    .Stream(plan(v, audio, w, w.rate > 0 && i.media.bitrate > w.rate, 2))
+}
+
+/// Whether a stream can carry this sound as it is.
+pub fn stream_carries(codec: str) -> bool { match codec { "aac" | "ac3" | "eac3" | "mp3" => true, _ => false } }
+
+priv fn plan(v: peebee.Track, audio: Option<view peebee.Track>, w: Wish, too_much: bool, channels: i64) -> Recipe {
+    let rate = if w.rate > 0 { std.num.max(w.rate - SOUND_RATE, 64000) } else { 0 }
+    // Hardly anything but a computer's own player takes H.264 with more than 8 bits.
+    let copy_video = w.copy_video && !too_much && v.codec == "h264" && v.bits <= 8 && v.range == "SDR"
+    let r = Recipe { video: v.index, audio: .None, copy_video, copy_audio: false, video_rate: rate, height: if copy_video { 0 } else { height_for(rate) }, channels }
+    if audio is .Some(a) {
+        r.audio = .Some(a.index)
+        // What a stream can carry, and only as many speakers as the device has.
+        r.copy_audio = w.copy_audio && stream_carries(a.codec) && a.channels <= channels && !too_much
+        if a.channels > 0 { r.channels = std.num.min(a.channels, channels) }
+    }
+    r
+}
+
+/// Whether the device can play the file as it is.
+priv fn plays(p: std.json.Value, container: str, v: peebee.Track, audio: Option<view peebee.Track>) -> bool {
+    let .Some(list) = p.get_view("DirectPlayProfiles") else { return false }
+    for n in 0..list.len() {
+        let .Some(d) = list.at_view(n) else { continue }
+        if peebee.field(d, "Type") != "Video" || !fits_container(peebee.field(d, "Container"), container) || !has(peebee.field(d, "VideoCodec"), v.codec) { continue }
+        if audio is .Some(a) && !has(peebee.field(d, "AudioCodec"), a.codec) { continue }
+        if !allowed(p, "Video", container, v) { return false }
+        if audio is .Some(a) && !allowed(p, "VideoAudio", container, a) { return false }
+        return true
+    }
+    false
+}
+/// Apps know Matroska by two names.
+priv fn fits_container(list: str, container: str) -> bool { has(list, container) || (container == "mkv" && !list.trim().starts_with("-") && has(list, "matroska")) }
+
+priv fn film(video: str, audio: str, path: str) -> peebee.Item fails { std.NotFound } {
+    let id = peebee.Id.parse("00000000000000000000000000000001") ?? fail std.NotFound {}
+    peebee.Item {
+        id, kind: .Movie, library: id, parent: id, name: "f", sort: "f", search: "f", path: path.clone()
+        media: peebee.Media { ticks: 1, container: if path.ends_with("mkv") { "matroska,webm" } else { "mov,mp4,m4a" }, bitrate: 5000000, tracks: [
+            peebee.Track { index: 0, kind: "Video", codec: video.clone(), width: 1920, height: 1080, bits: 8, level: 41, profile: "High" }
+            peebee.Track { index: 1, kind: "Audio", codec: "ac3", channels: 6, lang: "jpn" }
+            peebee.Track { index: 2, kind: "Audio", codec: audio.clone(), channels: 2, default: true }
+        ] }
+    }
+}
+priv const BROWSER: str = r#"{"DirectPlayProfiles":[{"Container":"mp4,m4v","Type":"Video","VideoCodec":"h264","AudioCodec":"aac,mp3"}],
+"TranscodingProfiles":[{"Container":"ts","Type":"Audio","AudioCodec":"aac","Protocol":"hls"},{"Container":"ts","Type":"Video","VideoCodec":"h264","AudioCodec":"aac,mp3","Protocol":"hls","MaxAudioChannels":"2"}],
+"CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main"},{"Condition":"LessThanEqual","Property":"VideoLevel","Value":"42"}]}]}"#
+
+priv fn way(i: peebee.Item, w: Wish) -> str fails { std.json.Bad } {
+    let p = std.json.Value.parse(BROWSER)?
+    match choose(i, .Some(p), w) {
+        .Direct => "direct"
+        .Nothing => "nothing"
+        .Stream(r) => "${if r.copy_video { "copy" } else { "encode" }} ${r.video} ${r.height}, ${if r.copy_audio { "copy" } else { "encode" }} ${r.audio ?? -1} ${r.channels}"
+    }
+}
+
+test "a browser's choices" {
+    assert way(film("h264", "aac", "/a.mp4"), Wish {})? == "direct"
+    assert way(film("h264", "aac", "/a.mkv"), Wish {})? == "copy 0 0, copy 2 2"
+    assert way(film("h264", "dts", "/a.mkv"), Wish {})? == "copy 0 0, encode 2 2"
+    assert way(film("hevc", "aac", "/a.mkv"), Wish {})? == "encode 0 0, copy 2 2"
+    // Another sound track, with more speakers than the device has.
+    assert way(film("h264", "aac", "/a.mp4"), Wish { audio: .Some(1) })? == "copy 0 0, encode 1 2"
+    // Limits and wishes.
+    assert way(film("h264", "aac", "/a.mp4"), Wish { rate: 2000000 })? == "encode 0 720, encode 2 2"
+    assert way(film("h264", "aac", "/a.mp4"), Wish { rate: 8000000 })? == "direct"
+    assert way(film("h264", "aac", "/a.mp4"), Wish { direct: false })? == "copy 0 0, copy 2 2"
+    assert way(film("h264", "aac", "/a.mp4"), Wish { direct: false, copy_video: false })? == "encode 0 0, copy 2 2"
+    assert way(film("hevc", "aac", "/a.mkv"), Wish { stream: false })? == "nothing"
+}
+test "a codec's rules" {
+    let i = film("h264", "aac", "/a.mp4")?
+    i.media.tracks[0].level = 51
+    assert way(i, Wish {})? == "encode 0 0, copy 2 2"
+    i.media.tracks[0].level = 0
+    assert way(i, Wish {})? == "direct"
+    i.media.tracks[0].profile = "High 10"
+    i.media.tracks[0].bits = 10
+    assert way(i, Wish {})? == "encode 0 0, copy 2 2"
+}
+test "lists" { assert has("", "x") && has("a, B", "b") && !has("a", "b") && !has("-a,b", "b") && has("-a", "c") }

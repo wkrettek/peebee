@@ -92,6 +92,8 @@ struct Job {
     libraries: Vec<peebee.Library>
     /// The size and time of each file when its header was last read.
     known: Map<str, (i64, i64)>
+    /// When each picture was last changed.
+    pictures: Map<str, i64>
 }
 
 /// What a scan brings back. `unread` is in [[peebee.Late]].
@@ -119,7 +121,9 @@ priv fn begin(mut st: peebee.State) -> Job {
     let known: Map<str, (i64, i64)> = Map.new()
     // A file that couldn't be read is tried again.
     for i in st.items { if i.media.ticks > 0 { known.insert(i.path.clone(), (i.size, i.modified)) } }
-    Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known }
+    let pictures: Map<str, i64> = Map.new()
+    for i in st.items { if !i.poster.is_empty() { pictures.insert(i.poster.clone(), i.poster_modified) } }
+    Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, pictures }
 }
 
 priv fn walk(job: Job, bell: std.sync.Channel<()>) -> Haul needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -165,17 +169,65 @@ priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: 
     } }
     i.size = st.len.to_i64()
     i.modified = st.modified.ns
+    // When this copy of the file came here. Its own date may be years older.
+    i.added = std.num.max(st.changed.ns, st.modified.ns)
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified
     if !same { i.media = peebee.probe.read(i.path, bell) ?? peebee.Media {} }
     out.found.push(peebee.Found { item: move i, same })
+}
+
+/// The names a film's or a show's own picture may have, best first.
+priv const PICTURES: [str; 3] = ["poster", "folder", "cover"]
+
+/// The picture among `files`, which are in `dir`, and when it was last changed.
+priv fn picture_in(job: Job, dir: str, files: Vec<std.sys.DirEntry>) -> (str, i64) needs { std.sys.Fs } {
+    for wanted in PICTURES {
+        for f in files {
+            let (stem, ext) = peebee.names.split_ext(f.name)
+            if !(f.kind is .File) || !stem.eq_ignore_ascii_case(wanted) || !peebee.names.is_picture(ext) { continue }
+            let path = std.path.join(dir, f.name)
+            let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => continue }
+            let known = job.pictures.get_cloned(path) == .Some(st.modified.ns)
+            if known || is_picture(path) { return (path, st.modified.ns) }
+        }
+    }
+    ("", 0)
+}
+
+/// Whether a file is what its name says, by its first bytes. Pictures need no sign-in, so a link to
+/// something else must not pass for one.
+priv fn is_picture(path: str) -> bool needs { std.sys.Fs } {
+    let start = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.read_at(fd, 0, 12, mut start)?
+    } catch { std.sys.IoError { .. } => return false }
+    looks_like_picture(start)
+}
+priv fn looks_like_picture(b: [u8]) -> bool {
+    if b.len() < 12 { return false }
+    (b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) || b[0..4] == b"\x89PNG" || (b[0..4] == b"RIFF" && b[8..12] == b"WEBP")
+}
+
+/// A season's or an episode's number, so that they sort by it.
+priv fn padded(n: i64) -> str {
+    let out = "$n"
+    while out.len() < 5 { out = "0$out" }
+    out
 }
 
 /// A film is a folder with a video in it, or a video on its own.
 priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let path = std.path.join(root, e.name)
     let name = e.name.clone()
+    let poster = ""
+    let poster_modified: i64 = 0
     if e.kind is .Dir {
         let inside = listing(path, mut out)
+        let beside = picture_in(job, path, inside)
+        poster = beside.0.clone()
+        poster_modified = beside.1
         let .Some(at) = inside.find_index({ f => is_film(f) }) else { return }
         path = std.path.join(path, inside[at].name)
     } else if is_film(e) {
@@ -183,7 +235,7 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
     } else {
         return
     }
-    add(peebee.Item { id: job.secret.id("Movie", path), kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), year: peebee.names.split_year(name).1, name, path }, job, bell, mut out)
+    add(peebee.Item { id: job.secret.id("Movie", path), kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name, path, poster, poster_modified }, job, bell, mut out)
 }
 
 /// A show is a folder of season folders, or of episodes, or of both.
@@ -193,7 +245,9 @@ priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
     let (name, year) = peebee.names.split_year(e.name)
     let series = job.secret.id("Series", at)
     let seasons: Vec<i64> = []
-    for part in listing(at, mut out) {
+    let inside = listing(at, mut out)
+    let (poster, poster_modified) = picture_in(job, at, inside)
+    for part in inside {
         let files: Vec<std.sys.DirEntry> = [part.clone()]
         let dir = at.clone()
         let folder: Option<i64> = .None
@@ -211,13 +265,18 @@ priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell:
             let season = job.secret.id("Season", "$at#$n")
             if !seasons.contains(n) { seasons.push(n) }
             let path = std.path.join(dir, f.name)
-            add(peebee.Item { id: job.secret.id("Episode", path), kind: .Episode, library, parent: season, sort: peebee.names.sort_name(stem), name: stem, number: .Some(number), season_number: .Some(n), series: .Some(series), season: .Some(season), path }, job, bell, mut out)
+            add(peebee.Item { id: job.secret.id("Episode", path), kind: .Episode, library, parent: season, sort: "${padded(n)} ${padded(number)} ${peebee.names.sort_name(stem)}", search: peebee.names.fold(stem), name: stem, number: .Some(number), season_number: .Some(n), series: .Some(series), season: .Some(season), path }, job, bell, mut out)
         }
     }
     if seasons.is_empty() { return }
-    out.found.push(peebee.Found { item: peebee.Item { id: series, kind: .Series, library, parent: library, sort: peebee.names.sort_name(name), name, year, path: at.clone() } })
+    out.found.push(peebee.Found { item: peebee.Item { id: series, kind: .Series, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), name, year, path: at.clone(), poster, poster_modified } })
     for n in seasons {
         let title = if n == 0 { "Specials" } else { "Season $n" }
-        out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: peebee.names.sort_name(title), name: title, number: .Some(n), series: .Some(series), path: at.clone() } })
+        out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: padded(n), search: peebee.names.fold(title), name: title, number: .Some(n), series: .Some(series), path: at.clone() } })
     }
+}
+
+test "only pictures are pictures" {
+    assert looks_like_picture(b"\xff\xd8\xff\xe0aaaaaaaaaaaa") && looks_like_picture(b"\x89PNG\r\n\x1a\naaaaaaaa")
+    assert !looks_like_picture(b"root:x:0:0:root:/root") && !looks_like_picture(b"\xff\xd8\xff")
 }

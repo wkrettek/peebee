@@ -20,11 +20,16 @@ e2e/  perf/        tests and measurements
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
-| `scan.blood`, `probe.blood`, `names.blood` | finding files, reading their headers, names and numbers |
+| `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
-| `hls.blood` | choosing how to play, transcoding, subtitles |
+| `tracks.blood` | the JSON for a file and its tracks |
+| `pick.blood` | choosing how a device plays a file |
+| `hls.blood` | what apps ask about playing: the choice, playlists, pieces, subtitles |
+| `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
+| `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
 | `watch.blood` | watched, favourites, resume points, next up |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
@@ -43,6 +48,8 @@ answer, `.None` for "not mine", or fails `Refuse { status }`. `J` writes the JSO
 **To read,** use `State`: `st.items`, `st.item(id)`, `st.user(id)`. Never query the database for an answer.
 **To change something,** add a function to `State` in `store.blood` that writes to the database first and
 to memory second, so a failed write changes neither. On another thread, push to `State.late` instead.
+The one exception is a resume point while something plays: `move_position` keeps it in memory for up to
+30 s, so that players reporting every few seconds don't mean a disk write each time.
 
 **IDs** come from `State.secret`, so nobody can work one out from a path (DIFF-13). There is no other way
 to derive one.
@@ -55,6 +62,18 @@ second works out password hashes, which take 0.1 s, and a third scans. They hold
 moments, leave what they made in `State.late`, and wake the first, which saves it. Ask for a scan by
 setting `scan_wanted`.
 
+**Streams.** `hls.blood` turns a request into an `Order`, and `media.blood` answers it with
+`Answer.Later`. That thread sleeps on one channel. ffmpeg says on its output when a piece is finished,
+and one of six `listen` threads passes that on, so nobody looks to see whether a file is there yet.
+
+- **Copy first.** A picture is encoded only if the device can't decode it, it is over the limit, or the
+  file has no index to say where it can be cut.
+- **A piece is always at the same place,** whichever ffmpeg made it. Each one starts counting at its own
+  first piece, and `-output_ts_offset` moves it to where that belongs. So a seek just starts another.
+- **ffmpeg starts when an app asks how to play,** which hides most of its start. It is paused two pieces
+  in until the app asks for one, and 20 pieces ahead of the viewer after that.
+- **A stream's address says all about it.** After a restart, or a long pause, it is made again.
+
 **Decisions**
 
 - **Reads come from memory, and SQLite is the record of changes.** A database query for every answer
@@ -65,6 +84,9 @@ setting `scan_wanted`.
   Without that, 50 viewers get half the speed. `package.blood` names it, and Blood refuses any other.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
+- **What a list needs is worked out when a scan is saved:** names folded for search and sorting, and how
+  many episodes a show has. If you change the `items` table, raise `SHAPE` in `store.blood`. The table is
+  then emptied and scanned again at the next start.
 - **One writer.** Blood's `sql.Db` can't be shared between threads. Background work hands its results
   to the thread that owns it. DIFF-12 depends on this.
 - **ffmpeg does the media work, as a separate program.** Starting it costs about 100 ms, so don't
@@ -110,6 +132,9 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 
 ## What we learned about Blood 0.0.22
 
+- A trap, such as an overflow or an index out of range, ends the whole server. Check every number that
+  comes from a file or a request before calculating with it. `keys.blood` was tried on 12,000 broken files.
+- `Vec.new_linear` holds running tasks. Blood runs as many blocked threads as you ask for, even on one core.
 - `Shared.with_mutex(s) { mut x => ... }` passes failures on by itself. A `?` after it is an error.
 - `Task.cancel` doesn't end a `Process.run` that is waiting. Use `spawn_io` and look up now and then,
   as `probe.blood` does.

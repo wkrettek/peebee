@@ -4,6 +4,10 @@
 /// leave what they made in `State.late` and wake the server, which saves it through [[State.settle]].
 namespace peebee
 
+/// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
+/// everything in it comes from the files.
+priv const SHAPE: str = "2"
+
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);
@@ -13,7 +17,10 @@ CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
   path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
-  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL);
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS watches(
+  user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
+  PRIMARY KEY(user, item)) WITHOUT ROWID;
 """
 
 /// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
@@ -42,6 +49,13 @@ pub fn Id.hex(id: Id) -> str {
     out.push_u64_be(id.hi)
     out.push_u64_be(id.lo)
     std.enc.hex_str(out)
+}
+
+/// A number that puts IDs in a different order for each `seed`.
+@overflow(wrap)
+pub fn Id.shuffled(id: Id, seed: u64) -> u64 {
+    let x = (id.lo ^ seed) * 0x9e3779b97f4a7c15
+    x ^ (x >> 29)
 }
 
 priv fn Id.of_bytes(b: [u8]) -> Id {
@@ -87,6 +101,8 @@ pub struct Track {
     pub lang: str = "", pub title: str = "", pub profile: str = "", pub pixels: str = ""
     pub width: i64 = 0, pub height: i64 = 0, pub fps: f64 = 0.0, pub level: i64 = 0, pub bits: i64 = 0
     pub channels: i64 = 0, pub rate: i64 = 0, pub bitrate: i64 = 0, pub default: bool = false, pub forced: bool = false
+    /// How bright pictures are stored: `SDR`, `HDR10` or `HLG`.
+    pub range: str = "SDR"
 }
 
 /// What a file's header says. `ticks` is the running time in tenths of a microsecond, or 0 if the file can't be read.
@@ -99,11 +115,36 @@ pub struct Item {
     pub id: Id, pub kind: Kind, pub library: Id, pub parent: Id, pub name: str
     /// What the name sorts by, from `names.sort_name`.
     pub sort: str
+    /// What the name is searched by, from `names.fold`.
+    pub search: str
     pub year: Option<i64> = .None, pub number: Option<i64> = .None, pub season_number: Option<i64> = .None
     pub series: Option<Id> = .None, pub season: Option<Id> = .None
+    /// `added` is when the file came to this disk. For a show it is when its newest episode did.
     pub path: str, pub size: i64 = 0, pub modified: i64 = 0, pub added: i64 = 0
+    /// The picture beside it, if there is one, and when that was last changed.
+    pub poster: str = "", pub poster_modified: i64 = 0
     pub media: Media = Media {}
 }
+
+/// What one user has done with one item. It stays when the item goes, because a file that comes back has the same ID.
+@derive(Copy, Eq, Show)
+pub struct Watch {
+    pub played: bool = false
+    /// Where to resume, in ticks, or 0.
+    pub position: i64 = 0
+    /// How many times it was started.
+    pub plays: i64 = 0
+    pub favourite: bool = false
+    /// When it was last played or marked watched, in nanoseconds since 1970, or 0.
+    pub last: i64 = 0
+}
+
+@derive(Copy, Eq, Hash)
+priv struct Seen { user: Id, item: Id }
+
+/// A resume point waits up to this long to be written, so that a report every few seconds isn't a write each time.
+/// It is also the most that a crash can lose.
+priv const POSITION_WAIT_NS: i64 = 30_000_000_000
 
 /// Something a scan found. `same` means the file is as it was, so its header wasn't read again.
 pub struct Found { pub item: Item, pub same: bool = false }
@@ -112,6 +153,9 @@ pub struct Found { pub item: Item, pub same: bool = false }
 pub enum Late {
     SignedIn(Session)
     FirstUser(User)
+    UserAdded(User)
+    /// Every sign-in of the user has ended but `keep`.
+    PasswordSet { user: Id, hash: str, keep: Option<Id> }
     /// `unread` are the files and folders that couldn't be read, so nobody knows whether what was in them is still there.
     Scanned { libraries: Vec<Id>, found: Vec<Found>, unread: Vec<str> = [] }
 }
@@ -127,7 +171,20 @@ pub struct State {
     /// Every item, always in name order, so a list by name needs no sorting.
     pub items: Vec<Item> = []
     priv places: Map<Id, u64> = Map.new()
+    /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
+    priv children: Map<Id, i64> = Map.new()
+    /// How many episodes a show or a season has.
+    priv episodes: Map<Id, i64> = Map.new()
+    /// Where every episode is in `items`, one show after another, in the order to watch them.
+    priv order: Vec<u64> = []
+    /// The part of `order` that is each show's.
+    priv shows: Map<Id, (u64, u64)> = Map.new()
+    priv watches: Map<Seen, Watch> = Map.new()
+    /// Resume points that are only in memory, and when the first of them came.
+    priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: i64 = 0
     pub late: Vec<Late> = []
+    /// What `media.blood` should do. The serving thread passes it on after each request.
+    pub orders: Vec<media.Order> = []
     /// Set to ask for a scan. The scanner clears it when it starts.
     pub scan_wanted: bool = false, pub scanning: bool = false
     /// The folder the web client is in, or nothing.
@@ -143,8 +200,11 @@ priv struct LibraryRow { id: str, name: str, kind: str, folders: str }
 @derive(sql.Row)
 priv struct ItemRow {
     id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
-    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, poster: str, poster_modified: i64
 }
+
+@derive(sql.Row)
+priv struct WatchRow { user: str, item: str, played: i64, position: i64, plays: i64, favourite: i64, last: i64 }
 
 /// An ID we wrote ourselves.
 priv fn stored(text: str) -> Id fails { sql.Error } { Id.parse(text) ?? fail sql.Error.Decode }
@@ -154,6 +214,13 @@ priv fn hex_opt(id: Option<Id>) -> Option<str> { if id is .Some(i) { .Some(i.hex
 /// Opens what the last run left, or starts afresh.
 pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     sql.exec_script(SCHEMA)?
+    let shape = sql"SELECT value FROM settings WHERE name = 'shape'".scalar_opt<str>()?
+    let reshaped = shape != .Some(SHAPE)
+    if reshaped {
+        sql.exec_script("DROP TABLE items")?
+        sql.exec_script(SCHEMA)?
+        let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('shape', $SHAPE)".exec()?
+    }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
@@ -168,16 +235,21 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT id, name, kind, folders FROM libraries ORDER BY name".query_as<LibraryRow>()? {
         st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind })
     }
-    for r in move sql"SELECT id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks FROM items".query_as<ItemRow>()? {
+    for r in move sql"SELECT id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified FROM items".query_as<ItemRow>()? {
         st.items.push(Item {
             id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
             year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
             size: r.size, modified: r.modified, added: r.added
             media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
-            name: r.name, sort: r.sort, path: r.path
+            search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified
         })
     }
+    for r in move sql"SELECT user, item, played, position, plays, favourite, last FROM watches".query_as<WatchRow>()? {
+        let w = Watch { played: r.played != 0, position: r.position, plays: r.plays, favourite: r.favourite != 0, last: r.last }
+        st.watches.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, w)
+    }
     st.arrange()
+    st.scan_wanted = reshaped && !st.libraries.is_empty()
     st
 }
 
@@ -189,12 +261,64 @@ priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } 
     fresh
 }
 
-/// Puts the items back in name order after a change.
+/// Puts the items back in name order after a change, and counts them.
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
-    for i in 0..st.items.len() { st.places.insert(st.items[i].id, i) }
+    st.children = Map.new()
+    st.episodes = Map.new()
+    let order: Vec<u64> = []
+    let newest: Map<Id, i64> = Map.new()
+    for i in 0..st.items.len() {
+        let it = st.items[i]
+        st.places.insert(it.id, i)
+        add_one(mut st.children, it.parent)
+        if !(it.kind is .Episode) { continue }
+        order.push(i)
+        if it.season is .Some(s) { add_one(mut st.episodes, s) }
+        if it.series is .Some(s) {
+            add_one(mut st.episodes, s)
+            if it.added > (newest.get_cloned(s) ?? 0) { newest.insert(s, it.added) }
+        }
+    }
+    for i in mut st.items { if newest.get_cloned(i.id) is .Some(at) { i.added = at } }
+    order.sort_by { a, b => later(st.items[a], st.items[b]).then_with({ => a.cmp(b) }) }
+    let by_show: Map<Id, Vec<u64>> = Map.new()
+    for i in order { if st.items[i].series is .Some(s) { by_show.push_entry(s, i) } }
+    st.order = []
+    st.shows = Map.new()
+    for (show, its) in move by_show.into_entries() {
+        let from = st.order.len()
+        st.order.append_copy(its)
+        st.shows.insert(show, (from, st.order.len()))
+    }
 }
+priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
+    let n = counts.get_cloned(id) ?? 0
+    counts.insert(id, n + 1)
+}
+
+/// How many things are directly in a library, a show or a season.
+pub fn State.children_of(st: State, id: Id) -> i64 { st.children.get_cloned(id) ?? 0 }
+/// How many episodes a show or a season has.
+pub fn State.episodes_of(st: State, id: Id) -> i64 { st.episodes.get_cloned(id) ?? 0 }
+/// Where an item is in `items`.
+pub fn State.place(st: State, id: Id) -> Option<u64> { st.places.get_cloned(id) }
+
+/// Compares two episodes by season and number. One without a number comes last.
+priv fn later(a: Item, b: Item) -> Ordering {
+    let last = std.i64.MAX
+    (a.season_number ?? last).cmp(b.season_number ?? last).then_with { => (a.number ?? last).cmp(b.number ?? last) }
+}
+
+/// Where a show's episodes are in `items`, in the order to watch them.
+pub fn State.watch_order(st: State, series: Id) -> [u64] from { st } {
+    let (from, to) = st.shows.get_cloned(series) ?? (0, 0)
+    st.order[from..to]
+}
+
+/// Every show that has episodes.
+pub fn State.shows_with_episodes(st: State) -> [Id] from { st } { st.shows.keys_view() }
 
 pub fn State.item(st: State, id: Id) -> Option<view Item> from { st } {
     let .Some(i) = st.places.get_view(id) else { return .None }
@@ -218,8 +342,47 @@ pub fn State.user_named(st: State, name: str) -> Option<view User> from { st } {
 ///
 /// A failure is reported here, because the request that happens to come next has nothing to do with it.
 pub fn State.settle(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
-    if st.late.is_empty() { return }
     for l in move std.mem.take(mut st.late) { st.save_late(move l) catch { e => std.sys.Stdio.eprintln("peebee: could not save: $e") } }
+    if !st.unsaved.is_empty() && std.sys.Clock.wall().ns - st.unsaved_since >= POSITION_WAIT_NS { st.save_positions() }
+}
+
+/// Writes the resume points that are only in memory. Call it before stopping.
+pub fn State.save_positions(mut st: State) needs { sql.Db, std.sys.Stdio } {
+    let keys = std.mem.take(mut st.unsaved)
+    if keys.is_empty() { return }
+    try {
+        sql.tx_write { mut tx =>
+            for k in keys.items_view() { if st.watches.get_view(k) is .Some(w) { let _ = tx.exec(watch_row(k, w))? } }
+        }?
+    } catch { e => std.sys.Stdio.eprintln("peebee: could not save resume points: $e") }
+}
+
+/// What `user` has done with `item`. For a show or a season, only `favourite` means anything.
+pub fn State.watch(st: State, user: Id, item: Id) -> Watch { if st.watches.get_view(Seen { user, item }) is .Some(w) { w.to_owned() } else { Watch {} } }
+
+/// Everything `user` has done something with, in no order.
+pub fn State.watched_by(st: State, user: Id) -> Vec<(Id, Watch)> {
+    let out: Vec<(Id, Watch)> = []
+    let keys = st.watches.keys_view()
+    let values = st.watches.values_view()
+    for i in 0..keys.len() { if keys[i].user == user { out.push((keys[i].item, values[i])) } }
+    out
+}
+
+/// Records what `user` did. Give the whole of each `Watch`, starting from what [[State.watch]] says.
+pub fn State.set_watches(mut st: State, user: Id, changes: Vec<(Id, Watch)>) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx => for (item, w) in changes { let _ = tx.exec(watch_row(Seen { user, item }, w))? } }?
+    for (item, w) in changes {
+        st.watches.insert(Seen { user, item }, w)
+        let _ = st.unsaved.remove(Seen { user, item })
+    }
+}
+
+/// Moves a resume point while something plays. This is the one change that memory has before the database.
+pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { std.sys.Clock } {
+    if st.unsaved.is_empty() { st.unsaved_since = std.sys.Clock.wall().ns }
+    let _ = st.unsaved.insert(Seen { user, item })
+    st.watches.insert(Seen { user, item }, w)
 }
 
 priv fn State.save_late(mut st: State, move l: Late) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
@@ -231,8 +394,20 @@ priv fn State.save_late(mut st: State, move l: Late) needs { sql.Db, std.sys.Clo
                 let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, 1)")?
             }?
         }
+        .UserAdded(u) => { let _ = sql"INSERT INTO users(id, name, hash, admin) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, 0)".exec()? }
+        .PasswordSet { user, hash, keep } => {
+            sql.tx_write { mut tx =>
+                let _ = tx.exec(sql"UPDATE users SET hash = $hash WHERE id = ${user.hex()}")?
+                let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${user.hex()} AND token <> ${hex_opt(keep) ?? ""}")?
+            }?
+        }
         .Scanned { libraries, found, unread } => st.save_scan(libraries, move found, unread)?
     }
+}
+
+priv fn bit(on: bool) -> i64 { if on { 1 } else { 0 } }
+priv fn watch_row(k: Seen, w: Watch) -> sql.Query {
+    sql"INSERT OR REPLACE INTO watches(user, item, played, position, plays, favourite, last) VALUES(${k.user.hex()}, ${k.item.hex()}, ${bit(w.played)}, ${w.position}, ${w.plays}, ${bit(w.favourite)}, ${w.last})"
 }
 
 priv fn save_session(s: Session) needs { sql.Db } fails { sql.Error } {
@@ -253,6 +428,35 @@ pub fn State.sign_in(mut st: State, move s: Session) {
 pub fn State.name_first_user(mut st: State, move u: User) {
     st.users = [u.clone()]
     st.late.push(.FirstUser(move u))
+}
+
+/// Adds a user who is not an administrator, unless the name is taken. Safe to call from any thread.
+pub fn State.add_user(mut st: State, move u: User) -> bool {
+    if st.user_named(u.name) is .Some(_) { return false }
+    st.users.push(u.clone())
+    st.late.push(.UserAdded(move u))
+    true
+}
+
+/// Gives a user a new password, and ends all their sign-ins but `keep`. Says whether there is such a
+/// user. Safe to call from any thread.
+pub fn State.set_password(mut st: State, user: Id, move hash: str, keep: Option<Id>) -> bool {
+    let .Some(at) = st.users.find_index({ u => u.id == user }) else { return false }
+    st.users[at].hash = hash.clone()
+    st.sessions.retain { token, s => s.user != user || keep == .Some(token) }
+    st.late.push(.PasswordSet { user, hash, keep })
+    true
+}
+
+pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM watches WHERE user = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
+    }?
+    st.sessions.retain { _, s => s.user != id }
+    st.watches.retain { k, _ => k.user != id }
+    st.users.retain { u => u.id != id }
 }
 
 pub fn State.sign_out(mut st: State, token: Id) needs { sql.Db } fails { sql.Error } {
@@ -300,7 +504,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         let Found { item, same } = move f
         // A folder linked into a library twice is still one item.
         if !kept.insert(item.id) { continue }
-        item.added = now
+        if item.added == 0 || item.added > now { item.added = now }
         if st.item(item.id) is .Some(old) {
             item.added = old.added
             if same { item.media = old.media.clone() }
@@ -323,7 +527,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     sql.tx_write { mut tx =>
         for id in gone { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? }
         for i in changed {
-            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)})")?
+            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${i.poster}, ${i.poster_modified})")?
         }
     }?
     for i in changed { gone.push(i.id) }
@@ -344,11 +548,33 @@ test "ids read back in any form" {
     assert Id.parse("") is .None
 }
 
+test "users come, change and go" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let user = Id.random()?
+        assert st.add_user(User { id: user, name: "Guppy", hash: "old", admin: false })
+        assert !st.add_user(User { id: Id.random()?, name: "gUPPY", hash: "x", admin: false })
+        let phone = Id.random()?
+        for (token, device) in [(phone, "phone"), (Id.random()?, "tablet")] {
+            st.sign_in(Session { token, user, device_id: device.clone(), device: "", client: "c", version: "1" })
+        }
+        assert st.set_password(user, "new", .Some(phone))
+        assert !st.set_password(Id.random()?, "new", .None)
+        st.settle()
+        let back = State.load()?
+        assert back.users.len() == 1 && back.users[0].hash == "new" && !back.users[0].admin
+        assert back.sessions.len() == 1 && back.sessions.contains(phone) && st.sessions.len() == 1
+        st.remove_user(user)?
+        assert st.users.is_empty() && st.sessions.is_empty()
+        assert State.load()?.users.is_empty() && State.load()?.sessions.is_empty()
+    }
+}
+
 /// An ID for a test.
 priv fn made(text: str) -> Id { Secret { key: [1] }.id("test", text) }
 
 priv fn film(library: Id, name: str, size: i64) -> Found {
-    Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
+    Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), search: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
 }
 
 test "ids stay the same on one server and differ between two" {
@@ -435,4 +661,64 @@ test "what can't be read is kept, and a removed library goes" {
 test "inside a place" {
     assert within("/a/b", ["/a"]) && within("/a", ["/a"]) && within("/a", ["/"])
     assert !within("/ab", ["/a"]) && !within("/a", ["/a/b"]) && !within("/a", [])
+}
+
+test "watch state is saved, and outlives the item" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let (me, you, film, other) = (made("me"), made("you"), made("film"), made("other"))
+        let w = Watch { played: true, position: 7, plays: 2, favourite: true, last: 9 }
+        st.set_watches(me, [(film, w), (other, Watch { plays: 1 })])?
+        let back = State.load()?
+        assert back.watch(me, film) == w
+        assert back.watch(you, film) == Watch {}
+        assert back.watched_by(me).len() == 2 && back.watched_by(you).is_empty()
+        assert back.item(film) is .None
+        back.set_watches(you, [(film, w)])?
+        back.remove_user(me)?
+        assert back.watched_by(me).is_empty() && back.watch(you, film) == w
+        let after = State.load()?
+        assert after.watched_by(me).is_empty() && after.watch(you, film) == w
+    }
+}
+
+test "a resume point waits in memory until it is saved" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let (me, film) = (made("me"), made("film"))
+        st.move_position(me, film, Watch { position: 5 })
+        st.settle()
+        assert st.watch(me, film).position == 5
+        assert State.load()?.watch(me, film).position == 0
+        // Long enough ago.
+        st.unsaved_since -= POSITION_WAIT_NS
+        st.settle()
+        assert State.load()?.watch(me, film).position == 5
+        st.move_position(me, film, Watch { position: 6 })
+        st.save_positions()
+        assert State.load()?.watch(me, film).position == 6
+    }
+}
+
+test "episodes are in the order to watch them" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let (lib, show) = (made("Shows"), made("Show"))
+        st.add_library(Library { id: lib, name: "Shows", kind: "tvshows", folders: [] })?
+        let found: Vec<Found> = []
+        for (name, season, number) in [("a", 2i64, 1i64), ("b", 1, 10), ("c", 1, 2)] {
+            let f = film(lib, name, 1)
+            f.item.kind = .Episode
+            f.item.series = .Some(show)
+            f.item.season_number = .Some(season)
+            f.item.number = .Some(number)
+            found.push(move f)
+        }
+        st.late.push(.Scanned { libraries: [lib], found })
+        st.settle()
+        let names = ""
+        for p in st.watch_order(show) { names.push(st.items[p].name) }
+        assert names == "cba"
+        assert st.shows_with_episodes().len() == 1
+    }
 }
