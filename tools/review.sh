@@ -39,7 +39,7 @@ export TARGET=jellyfin
 # A client test for a missing screen waits 10 s for it, so only run what passed before and what you name.
 if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'; then
   for c in web native; do
-    ids=$( (grep -oE '^APP-[0-9]+' "$tools/main-passes-$c" 2>/dev/null; [ $# -eq 0 ] || printf '%s\n' "$@") | sort -u)
+    ids=$( (grep -oE '^APP-[0-9]+' "$tools/main-passes-$c" 2>/dev/null || true; [ $# -eq 0 ] || printf '%s\n' "$@") | sort -u)
     { [ "$c" = web ] && [ ! -d build/web ]; } || { [ "$c" = native ] && [ ! -x build/peebee-native ]; } || [ -z "$ids" ] && continue
     # shellcheck disable=SC2086
     suite "$c" $ids
