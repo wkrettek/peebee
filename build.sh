@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds what exists into build/: the server now, and the clients once they are there.
+# Builds everything into build/. Skips the clients on a machine that isn't set up for them.
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build
 blood build peebee.main -o build/peebee
+if [ -f clients/pkg/.commit ]; then clients/build.sh; else echo 'build: no clients (tools/setup.sh clients)'; fi

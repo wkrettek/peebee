@@ -33,9 +33,8 @@ if [ -x build/peebee ]; then
   lost=$(comm -23 "$tools/main-passes" "$tools/passes"); [ -z "$lost" ] || { bad=1; echo "STOPPED PASSING:"; echo "$lost"; }
   echo "newly passing:"; comm -13 "$tools/main-passes" "$tools/passes" | sed 's/^/  /'
 fi
-[ -x build.sh ] || { [ -x clients/build.sh ] && step clients/build.sh; }
-# Until our server exists, real Jellyfin stands in for it.
-[ -x build/peebee ] || export TARGET=jellyfin
+# Our server doesn't serve the web client yet (issue 5), so real Jellyfin stands in for it here.
+export TARGET=jellyfin
 if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'; then
   [ -d build/web ] && step e2e/run.sh web
   [ -x build/peebee-native ] && step e2e/run.sh native
