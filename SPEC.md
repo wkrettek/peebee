@@ -51,8 +51,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
 | DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
 | DIFF-18 | A linked folder that leads nowhere, such as to a drive that isn't there | removes its films | keeps them | A drive that is unplugged for a day shouldn't empty the library. LIB-9 says the same of a whole library |
+| DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state | A better copy is still the same film |
+| DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
 
-DIFF-12 is down to timing, so its test only insists on Peebee's answer.
+DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
 ---
 
@@ -156,6 +158,8 @@ way to make a library public.
 | SHOW-3 | A show and a season count their unwatched episodes, and are watched when that reaches 0. |
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. |
+| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
+| SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 
 ### Images
 
