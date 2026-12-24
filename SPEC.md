@@ -46,8 +46,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-11 | Adding a library with a name already in use | silently adds "Movies2" | 400 | Nobody asked for a second library |
 | DIFF-12 | Marking an item watched and favourite at the same moment | sometimes loses one or fails (2 of 20 tries) | both are always kept | Two apps, or two quick taps, do this |
 | DIFF-13 | An item's ID | the same on every server with the same file path, so it can be worked out | can't be worked out from the path | Posters load without a sign-in, so a guessable ID would tell a stranger which films you have |
-| DIFF-14 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
-| DIFF-15 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
+| DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
+| DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
 
 DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 

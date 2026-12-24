@@ -496,7 +496,7 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await guest.get('/UserViews?userId=not-an-id')).status, 400)
     assert.equal((await guest.get('/UserViews?userId=')).status, 200)
   })
-  test('DIFF-14 an administrator asking for the watch state of another', async () => {
+  test('DIFF-16 an administrator asking for the watch state of another', async () => {
     const r = await api.get(`/UserViews?userId=${id}`); assert.equal(r.status, differs({ jellyfin: 200, peebee: 403 }))
     const w = await api.post(`/UserFavoriteItems/${(await api.movie('Red Tide')).Id}?userId=${id}`); assert.equal(w.status, differs({ jellyfin: 200, peebee: 403 }))
   })
@@ -514,7 +514,7 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await guest.get('/Users/Me')).status, 401); assert.equal((await api.get('/Users/Me')).status, 200)
     guest = await api.as('guest', 'guppy', 'third-Pass')
   })
-  test('DIFF-15 a user with no password', async () => {
+  test('DIFF-17 a user with no password', async () => {
     const r = await add('nopass', ''); assert.equal(r.status, differs({ jellyfin: 200, peebee: 400 }))
     if (TARGET === 'jellyfin') { assert.equal((await new Api(server.url, 'open').signIn('nopass', '')).status, 200); await api.del(`/Users/${r.json.Id}`) }
     assert.equal((await guest.post('/Users/Password', { CurrentPw: 'third-Pass', NewPw: '' })).status, differs({ jellyfin: 204, peebee: 400 }))
