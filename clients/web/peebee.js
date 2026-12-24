@@ -100,7 +100,8 @@ try {
     })
   }
 } catch (err) {
-  const e = document.getElementById('error')
-  e.hidden = false; e.textContent = `Peebee could not start: ${err.message}`
+  const e = document.createElement('p')
+  e.id = 'error'; e.setAttribute('role', 'alert'); e.textContent = `Peebee could not start: ${err.message}`
+  document.body.append(e)
   throw err
 }

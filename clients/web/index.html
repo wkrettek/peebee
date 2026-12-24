@@ -12,7 +12,6 @@
   #words { position: absolute; inset: 0; pointer-events: none; overflow: hidden; color: transparent }
   #words > * { position: absolute; margin: 0; overflow: hidden; white-space: nowrap; font: inherit }
   #error { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center }
-  #error[hidden] { display: none }
 </style>
 <div id="surface" data-height="auto" data-capture-scroll="true" role="application" aria-label="Peebee">
   <canvas id="back" aria-hidden="true"></canvas>
@@ -20,7 +19,6 @@
   <div id="access"></div>
 </div>
 <div id="words"></div>
-<p id="error" role="alert" hidden></p>
 <noscript>Peebee needs JavaScript.</noscript>
 <script type="module" src="peebee.js"></script>
 </html>
