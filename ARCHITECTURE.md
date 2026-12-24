@@ -48,6 +48,8 @@ answer, `.None` for "not mine", or fails `Refuse { status }`. `J` writes the JSO
 **To read,** use `State`: `st.items`, `st.item(id)`, `st.user(id)`. Never query the database for an answer.
 **To change something,** add a function to `State` in `store.blood` that writes to the database first and
 to memory second, so a failed write changes neither. On another thread, push to `State.late` instead.
+The one exception is a resume point while something plays: `move_position` keeps it in memory for up to
+30 s, so that players reporting every few seconds don't mean a disk write each time.
 
 **IDs** come from `State.secret`, so nobody can work one out from a path (DIFF-13). There is no other way
 to derive one.

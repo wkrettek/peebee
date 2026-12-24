@@ -72,6 +72,8 @@ dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way
+9301579ba8390700 DIFF-14 progress from before the start
+3b3ff571907feae8 DIFF-15 stopping without a position
 65c199c295230f29 DIFF-12 changes made at the same moment are all kept
 1822319642daa1fe WATCH-5 progress is saved while playing
 7d2f0c0d0d5dc2f5 WATCH-6 continue watching lists what can be resumed

@@ -12,7 +12,7 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
             .Some(if top { views(st) } else { window(a, select(a, st)?, st)? })
         }
         "GET items/latest" => .Some(latest(a, st)?)
-        "GET items/*" => .Some(one(a.ids[0], st)?)
+        "GET items/*" => .Some(one(a.ids[0], a.user()?.id, st)?)
         "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, st)?)
         "GET shows/*/episodes" => .Some(window(a, episodes(a, st)?, st)?)
         "GET items/*/images/primary" => .Some(picture(a, st)?)
@@ -35,10 +35,10 @@ priv fn views(st: peebee.State) -> peebee.Answer {
     j.reply()
 }
 
-priv fn one(id: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn one(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let j = peebee.J.new()
     if st.item(id) is .Some(i) {
-        peebee.dto.item(mut j, i, st, peebee.dto.Detail { full: true })
+        peebee.dto.item(mut j, i, st, peebee.dto.Detail { user, full: true })
         return j.reply()
     }
     for l in st.libraries {
@@ -50,13 +50,13 @@ priv fn one(id: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Ref
 }
 
 /// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count.
-priv fn window(a: peebee.Ask, found: Vec<u64>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+pub fn window(a: peebee.Ask, found: Vec<u64>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let total = found.len()
     let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
     let limit = a.q_int("limit")? ?? -1
     let from = std.num.min(start, total)
     let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
-    let d = peebee.dto.Detail { fields: a.q_all("fields") }
+    let d = peebee.dto.Detail { user: a.user()?.id, fields: a.q_all("fields") }
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
@@ -99,11 +99,14 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     if parent is .Some(p) && st.item(p) is .None && !st.libraries.any({ l => l.id == p }) { fail peebee.Refuse { status: 400 } }
     let term = term(a)
     let deep = a.q_is("recursive", "true") || !term.is_empty()
+    let user = a.user()?.id
+    let state = peebee.watch.Wanted.of(a)
     for n in 0..st.items.len() {
         let i = st.items[n]
         if !wanted(kinds, i.kind) { continue }
         if parent is .Some(p) && i.parent != p && !(deep && (i.library == p || i.series == .Some(p))) { continue }
         if !term.is_empty() && !i.search.contains(term) { continue }
+        if !state.has(i, user, st) { continue }
         out.push(n)
     }
     sort(a, mut out, term, st)
@@ -189,7 +192,7 @@ priv fn latest(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
     }
     found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added).then(x.cmp(y)) }
     found.truncate(std.num.min(limit, found.len()))
-    let d = peebee.dto.Detail { fields: a.q_all("fields") }
+    let d = peebee.dto.Detail { user: a.user()?.id, fields: a.q_all("fields") }
     let j = peebee.J.new()
     j.open("[")
     for n in found { peebee.dto.item(mut j, st.items[n], st, d) }

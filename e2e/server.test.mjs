@@ -441,6 +441,18 @@ describe('watch state', { concurrency: false }, () => {
   T('DIFF-10 stopping a short video part-way', async () => {
     const s = await api.watchTo(red, 10); assert.deepEqual([s.PlaybackPositionTicks, s.Played], [0, differs({ jellyfin: true, peebee: false })])
   })
+  T('DIFF-14 progress from before the start', async () => {
+    await api.report('', long, 0); await api.report('/Progress', long, 100)
+    assert.equal((await api.report('/Progress', long, -5)).status, differs({ jellyfin: 204, peebee: 400 }))
+    assert.equal((await api.state(long)).PlaybackPositionTicks / 1e7, differs({ jellyfin: -5, peebee: 100 }))
+    await api.report('/Stopped', long, 0)
+  })
+  T('DIFF-15 stopping without a position', async () => {
+    await api.report('', long, 0)
+    assert.equal((await api.post('/Sessions/Playing/Stopped', { ItemId: long, MediaSourceId: long, PlaySessionId: 'e2e' })).status, 204)
+    await sleep(300); const s = await api.state(long)
+    assert.deepEqual([s.Played, s.PlaybackPositionTicks, s.PlayCount], [true, 0, differs({ jellyfin: 2, peebee: 1 })])
+  })
   T('DIFF-12 changes made at the same moment are all kept', async () => {
     let lost = 0
     for (let i = 0; i < 100; i++) {

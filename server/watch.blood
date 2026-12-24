@@ -1,4 +1,256 @@
 /// Watched, favourites, resume points and next up.
 namespace peebee.watch
 
-pub fn route(_a: peebee.Ask, _req: http.Request, mut _st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } { .None }
+/// Nothing shorter than this has a resume point.
+priv const SHORT_TICKS: i64 = 3_000_000_000
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "POST userplayeditems/*" => .Some(mark(a, true, mut st)?)
+        "DELETE userplayeditems/*" => .Some(mark(a, false, mut st)?)
+        "POST userfavoriteitems/*" => .Some(favour(a, true, mut st)?)
+        "DELETE userfavoriteitems/*" => .Some(favour(a, false, mut st)?)
+        "POST sessions/playing" => .Some(report(a, req, .Start, mut st)?)
+        "POST sessions/playing/progress" => .Some(report(a, req, .Progress, mut st)?)
+        "POST sessions/playing/stopped" => .Some(report(a, req, .Stop, mut st)?)
+        "GET useritems/resume" => .Some(resume(a, st)?)
+        "GET shows/nextup" => .Some(next_up(a, st)?)
+        _ => .None
+    }
+}
+
+/// Marks an item, or every episode of a show or a season, and forgets the resume points.
+priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+    let user = a.user()?.id
+    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    let when = std.sys.Clock.wall().ns
+    if a.q("datePlayed") is .Some(text) { when = (std.time.parse_rfc3339(text) catch { _ => fail peebee.Refuse { status: 400 } }).ns }
+    let changes: Vec<(peebee.Id, peebee.Watch)> = []
+    for id in played_in(i, st) {
+        let w = st.watch(user, id)
+        changes.push((id, peebee.Watch { played: on, position: 0, plays: if on { std.num.max(w.plays, 1) } else { 0 }, favourite: w.favourite, last: if on { when } else { 0 } }))
+    }
+    st.set_watches(user, changes)?
+    state_of(a.ids[0], user, st)?
+}
+
+priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    let user = a.user()?.id
+    let id = a.ids[0]
+    if st.item(id) is .None { fail peebee.Refuse { status: 404 } }
+    st.set_watches(user, [(id, peebee.Watch { favourite: on, ..st.watch(user, id) })])?
+    state_of(id, user, st)?
+}
+
+/// The files that make up an item: itself, or the episodes of a show or a season.
+priv fn played_in(i: peebee.Item, st: peebee.State) -> Vec<peebee.Id> {
+    if i.kind.plays() { return [i.id] }
+    let out: Vec<peebee.Id> = []
+    let show = if i.kind == .Series { i.id } else { i.series ?? i.parent }
+    for p in st.watch_order(show) { if i.kind == .Series || st.items[p].season == .Some(i.id) { out.push(st.items[p].id) } }
+    out
+}
+
+@derive(Copy, Eq)
+priv enum Moment { Start, Progress, Stop }
+
+/// A player says where it is. One about something we don't have is ignored, because the file may have gone while it played.
+priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+    let user = a.user()?.id
+    let body = peebee.body_of(req)?
+    let at = position(body)?
+    let named = peebee.field(body, "ItemId")
+    if named.is_empty() { return peebee.status(204) }
+    let id = peebee.Id.parse(named) ?? fail peebee.Refuse { status: 400 }
+    let .Some(i) = st.item(id) else { return peebee.status(204) }
+    if !i.kind.plays() { return peebee.status(204) }
+    let length = i.media.ticks
+    let old = st.watch(user, id)
+    let w = peebee.Watch { last: std.sys.Clock.wall().ns, ..old }
+    match moment {
+        .Start => w.plays += 1
+        .Progress => {
+            // A report without a position, such as a pause, moves nothing.
+            let .Some(ticks) = at else { return peebee.status(204) }
+            w = moved(w, ticks, length)
+        }
+        .Stop => {
+            // A player that failed knows nothing about how far the viewer got.
+            if body.get_view("Failed") is .Some(f) && f.as_bool() == .Some(true) { return peebee.status(204) }
+            // No position means that it played to the end.
+            w = moved(w, at ?? length, length)
+        }
+    }
+    if moment == .Progress && w.played == old.played { st.move_position(user, id, w) } else { st.set_watches(user, [(id, w)])? }
+    peebee.status(204)
+}
+
+/// The position in a report. Jellyfin takes a number written as text too, so apps may send one.
+priv fn position(body: std.json.Value) -> Option<i64> fails { peebee.Refuse } {
+    let .Some(v) = body.get_view("PositionTicks") else { return .None }
+    if v.is_null() { return .None }
+    let n = if v.as_str() is .Some(s) { std.num.parse_i64(s) catch { _ => fail peebee.Refuse { status: 400 } } } else { v.as_i64() ?? fail peebee.Refuse { status: 400 } }
+    if n < 0 { fail peebee.Refuse { status: 400 } }
+    .Some(n)
+}
+
+/// `w` once the viewer has got to `at` in something `length` long: watched after 90%, and nothing to resume before 5% or in anything short.
+priv fn moved(w: peebee.Watch, at: i64, length: i64) -> peebee.Watch {
+    // Without a running time there is no telling how far it is.
+    if length <= 0 { return w }
+    if at > length - length / 10 { return peebee.Watch { played: true, position: 0, ..w } }
+    peebee.Watch { position: if length < SHORT_TICKS || at < length / 20 { 0 } else { at }, ..w }
+}
+
+/// How many files make up a show or a season, and how many of them are left to watch.
+priv fn left(i: peebee.Item, user: peebee.Id, st: peebee.State) -> (i64, i64) {
+    let all: i64 = 0
+    let unwatched: i64 = 0
+    for id in played_in(i, st) {
+        all += 1
+        if !st.watch(user, id).played { unwatched += 1 }
+    }
+    (all, unwatched)
+}
+
+/// The fields of `UserData`, which every item has.
+priv fn fields(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State) {
+    let w = st.watch(user, i.id)
+    j.open("{")
+    if i.kind.plays() {
+        if w.position > 0 && i.media.ticks > 0 { j.n("PlayedPercentage", w.position / std.num.max(i.media.ticks / 100, 1)) }
+        j.b("Played", w.played)
+        j.n("PlayCount", w.plays)
+        // Jellyfin's own dates have seven digits after the second, and some apps read no more.
+        if w.last > 0 { j.s("LastPlayedDate", std.time.format_rfc3339(std.time.Timestamp { ns: w.last - w.last % 100 })) }
+    } else {
+        let (all, unwatched) = left(i, user, st)
+        j.n("PlayedPercentage", if all == 0 { 0 } else { (all - unwatched) * 100 / all })
+        j.n("UnplayedItemCount", unwatched)
+        j.b("Played", all > 0 && unwatched == 0)
+        j.n("PlayCount", 0)
+    }
+    j.n("PlaybackPositionTicks", w.position)
+    j.b("IsFavorite", w.favourite)
+    j.id("Key", i.id)
+    j.id("ItemId", i.id)
+    j.close("}")
+}
+
+/// Adds `UserData` to an item's JSON.
+pub fn write(mut j: peebee.J, i: peebee.Item, user: peebee.Id, st: peebee.State) {
+    j.key("UserData")
+    fields(mut j, i, user, st)
+}
+
+priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let .Some(i) = st.item(id) else { fail peebee.Refuse { status: 404 } }
+    let j = peebee.J.new()
+    fields(mut j, i, user, st)
+    j.reply()
+}
+
+/// The part of a list's query that is about watch state.
+@derive(Copy)
+pub struct Wanted { priv played: Option<bool> = .None, priv favourite: Option<bool> = .None, priv resumable: Option<bool> = .None }
+
+/// Reads `filters=IsPlayed,IsFavorite` and `isPlayed=true`. Names that aren't about watch state are left to others.
+pub fn Wanted.of(a: peebee.Ask) -> Wanted {
+    let w = Wanted { played: yes_or_no(a, "isPlayed"), favourite: yes_or_no(a, "isFavorite") }
+    for name in a.q_all("filters") {
+        match std.text.ascii_lower_str(name) {
+            "isplayed" => w.played = .Some(true)
+            "isunplayed" => w.played = .Some(false)
+            "isfavorite" => w.favourite = .Some(true)
+            "isresumable" => w.resumable = .Some(true)
+            _ => {}
+        }
+    }
+    w
+}
+
+priv fn yes_or_no(a: peebee.Ask, name: str) -> Option<bool> {
+    if a.q_is(name, "true") { .Some(true) } else if a.q_is(name, "false") { .Some(false) } else { .None }
+}
+
+pub fn Wanted.has(want: Wanted, i: peebee.Item, user: peebee.Id, st: peebee.State) -> bool {
+    if want.played is .None && want.favourite is .None && want.resumable is .None { return true }
+    let w = st.watch(user, i.id)
+    let played = w.played
+    let begun = w.position > 0
+    if !i.kind.plays() {
+        let (all, unwatched) = left(i, user, st)
+        played = all > 0 && unwatched == 0
+        begun = unwatched > 0 && unwatched < all
+    }
+    (want.played ?? played) == played && (want.favourite ?? w.favourite) == w.favourite && (want.resumable ?? begun) == begun
+}
+
+/// "Continue watching": what has a resume point, most recent first.
+priv fn resume(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    let found: Vec<(peebee.Id, i64)> = []
+    let media = a.q_all("mediaTypes")
+    if media.is_empty() || media.any({ m => m.eq_ignore_ascii_case("Video") }) {
+        for (id, w) in st.watched_by(user) { if w.position > 0 { found.push((id, w.last)) } }
+    }
+    page(a, mut found, st)?
+}
+
+/// The episode after the last one watched of each show that is under way, the most recently watched show first.
+/// Specials (season 0) are outside the story, so they are neither the last nor the next.
+priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    let only = a.q_id("seriesId")?
+    let found: Vec<(peebee.Id, i64)> = []
+    for show in st.shows_with_episodes() {
+        if only is .Some(o) && o != show { continue }
+        let places = st.watch_order(show)
+        let next = Option<peebee.Id>.None
+        for step in 0..places.len() {
+            let e = st.items[places[places.len() - 1 - step]]
+            if e.season_number == .Some(0) { continue }
+            let w = st.watch(user, e.id)
+            if w.played {
+                if next is .Some(n) { found.push((n, w.last)) }
+                break
+            }
+            next = .Some(e.id)
+        }
+    }
+    page(a, mut found, st)?
+}
+
+/// The items in `found`, latest first, as the window the request asks for.
+priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    found.sort_by { x, y => y.1.cmp(x.1) }
+    let places: Vec<u64> = []
+    for (id, _) in found { if st.place(id) is .Some(n) { places.push(n) } }
+    peebee.browse.window(a, places, st)?
+}
+
+test "where something is stopped decides what is kept" {
+    let new = peebee.Watch {}
+    let long: i64 = 4_000_000_000
+    assert moved(new, 199_999_999, long) == new
+    assert moved(new, 200_000_000, long) == peebee.Watch { position: 200_000_000 }
+    assert moved(new, 3_600_000_000, long) == peebee.Watch { position: 3_600_000_000 }
+    assert moved(new, 3_600_000_001, long) == peebee.Watch { played: true }
+    assert moved(new, std.i64.MAX, long) == peebee.Watch { played: true }
+    // Watching again keeps it watched.
+    assert moved(peebee.Watch { played: true }, 1_000_000_000, long) == peebee.Watch { played: true, position: 1_000_000_000 }
+    // Too short to resume.
+    assert moved(new, 1_500_000_000, SHORT_TICKS - 1) == new
+    assert moved(new, 2_900_000_000, SHORT_TICKS - 1) == peebee.Watch { played: true }
+    // No running time.
+    assert moved(new, 5, 0) == new
+}
+
+test "positions in a report" {
+    assert position(std.json.Value.parse(r#"{"PositionTicks":12}"#)?)? == .Some(12)
+    assert position(std.json.Value.parse(r#"{"PositionTicks":"12"}"#)?)? == .Some(12)
+    assert position(std.json.Value.parse(r#"{"PositionTicks":null}"#)?)? is .None
+    assert position(std.json.Value.parse("{}")?)? is .None
+    assert (try position(std.json.Value.parse(r#"{"PositionTicks":-5}"#)?)).is_err()
+    assert (try position(std.json.Value.parse(r#"{"PositionTicks":"soon"}"#)?)).is_err()
+}
