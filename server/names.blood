@@ -47,19 +47,64 @@ priv fn number_at(bs: [u8], at: u64) -> Option<(i64, u64)> {
     if i == at { .None } else { .Some((n, i)) }
 }
 
-/// Season and episode from a file name such as `Fin Tales S01E02 Title`.
-pub fn episode_numbers(stem: str) -> Option<(i64, i64)> {
-    let low = std.text.ascii_lower_str(stem)
-    let bs: [u8] = low
+/// Where a word may begin or end.
+priv fn edge(bs: [u8], at: u64) -> bool { at >= bs.len || !(std.text.is_ascii_alnum(bs[at]) || bs[at] >= 128) }
+/// Skips what people put between a word and its number.
+priv fn past_gap(bs: [u8], at: u64) -> u64 {
+    let i = at
+    while i < bs.len && i < at + 3 && (bs[i] == ' ' || bs[i] == '.' || bs[i] == '_' || bs[i] == '-') { i += 1 }
+    i
+}
+/// `word` and a number after it, both on their own, as in `Episode 2` or `E02`.
+priv fn word_number(bs: [u8], word: str) -> Option<i64> {
+    let w: [u8] = word
     for i in 0..bs.len {
-        if bs[i] != 's' { continue }
-        if i > 0 && std.text.is_ascii_alnum(bs[i - 1]) { continue }
-        let .Some((season, e)) = number_at(bs, i + 1) else { continue }
-        if e >= bs.len || bs[e] != 'e' { continue }
-        let .Some((episode, _)) = number_at(bs, e + 1) else { continue }
-        return .Some((season, episode))
+        if i + w.len > bs.len || (i > 0 && !edge(bs, i - 1)) || bs[i..i + w.len] != w { continue }
+        let .Some((n, end)) = number_at(bs, past_gap(bs, i + w.len)) else { continue }
+        if edge(bs, end) { return .Some(n) }
     }
     .None
+}
+
+/// Season and episode from a file name, as far as it says. `show` is the show's folded name.
+///
+/// The surest forms come first. A year, a size such as `1080p` or a number in a title is never taken for
+/// an episode: a file without a number can be seen and renamed, but a wrong number misleads.
+pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
+    let low = fold(stem)
+    let bs: [u8] = low
+    // `S01E02`, `S01.E02`, `S01 E02`
+    for i in 0..bs.len {
+        if bs[i] != 's' || (i > 0 && !edge(bs, i - 1)) { continue }
+        let .Some((season, end)) = number_at(bs, i + 1) else { continue }
+        let e = past_gap(bs, end)
+        if e >= bs.len || bs[e] != 'e' { continue }
+        if number_at(bs, e + 1) is .Some((episode, _)) { return (.Some(season), .Some(episode)) }
+    }
+    // `1x02`, but not `1920x1080`
+    for i in 1..bs.len {
+        if bs[i] != 'x' { continue }
+        let from = i
+        while from > 0 && std.text.is_ascii_digit(bs[from - 1]) { from -= 1 }
+        if from == i || i - from > 2 || (from > 0 && !edge(bs, from - 1)) { continue }
+        let .Some((episode, end)) = number_at(bs, i + 1) else { continue }
+        if end - i > 4 || !edge(bs, end) { continue }
+        if number_at(bs, from) is .Some((season, _)) { return (.Some(season), .Some(episode)) }
+    }
+    let season = word_number(bs, "season")
+    for word in ["episode", "ep", "e"] { if word_number(bs, word) is .Some(n) { return (season, .Some(n)) } }
+    // `02 - Name`, `02. Name` or `02` alone, but not `2001 A Name`, `100% Name` or `3 Friends`
+    if number_at(bs, 0) is .Some((n, end)) && end <= 3 {
+        let rest = past_gap(bs, end)
+        let marked = end == bs.len || bs[end] == '.' || bs[end] == '_' || bs[end] == '-' || (end + 1 < bs.len && bs[end] == ' ' && bs[end + 1] == '-')
+        if marked && (rest > end || end == bs.len) { return (season, .Some(n)) }
+    }
+    // The show's own name, and a number
+    if !show.is_empty() && low.starts_with(show) {
+        let at = past_gap(bs, show.len())
+        if at > show.len() && number_at(bs, at) is .Some((n, end)) && end - at <= 3 && edge(bs, end) { return (season, .Some(n)) }
+    }
+    (season, .None)
 }
 
 /// The season a folder holds: `Season 01`, `S1` or `Specials`.
@@ -105,10 +150,18 @@ test "sort names drop articles and pad numbers" {
     assert sort_name("Film 2") < sort_name("Film 10")
 }
 test "episode numbers are found in file names" {
-    assert episode_numbers("Fin Tales S01E02") == .Some((1, 2))
-    assert episode_numbers("show.s10e113.web") == .Some((10, 113))
-    assert episode_numbers("Yes1e2") == .None
-    assert episode_numbers("plain") == .None
+    let whole: Vec<(str, i64, i64)> = [("Fin Tales S01E02", 1, 2), ("show.s10e113.web", 10, 113), ("Kilo S01.E16", 1, 16), ("S01 E17", 1, 17), ("Kilo S01E12-E13", 1, 12), ("Kilo S2E5 1080p", 2, 5), ("1x02", 1, 2), ("Kilo - 1x03 - Name", 1, 3), ("season 1 episode 21", 1, 21), ("KILO S01E02 1920x1080", 1, 2)]
+    for (name, season, number) in whole {
+        assert episode_numbers(name, "kilo") == (.Some(season), .Some(number))
+    }
+    let part: Vec<(str, i64)> = [("04 - Name", 4), ("05", 5), ("06. Name", 6), ("Episode 7", 7), ("Episode 08 - Name", 8), ("E09", 9), ("Ep 10", 10), ("Ep.11", 11), ("Kilo 12", 12), ("Kilo - 13 - Name", 13), ("Kilo_14_1080p", 14)]
+    for (name, number) in part {
+        assert episode_numbers(name, "kilo") == (.None, .Some(number))
+    }
+    assert episode_numbers("The 100 05", "the 100") == (.None, .Some(5))
+    for name in ["plain", "Yes1e2", "The 100", "2001 A Name", "Name Part 2", "Kilo 1080p", "Kilo 1920x1080", "3 Friends", "100% Name", "Kilo", "Kilometre 5", ""] {
+        assert episode_numbers(name, "kilo") == (.None, .None)
+    }
 }
 test "season folders" {
     assert season_number("Season 02") == .Some(2)
