@@ -46,6 +46,8 @@ if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'
   done
 fi
 echo "== $([ $bad = 0 ] && echo 'all passed' || echo 'NOT READY')"
+# Merges only the commit that was tested here. If someone has pushed since, GitHub refuses.
+case "$what" in *[!0-9]*) ;; *) [ $bad = 1 ] || echo "gh api -X PUT repos/wkrettek/peebee/pulls/$what/merge -f merge_method=squash -f sha=$(git rev-parse "refs/review/$what")" ;; esac
 # After merging, make this the new standard:
 #   for f in ~/.peebee/passes-*; do cp "$f" "$(dirname "$f")/main-$(basename "$f")"; done
 exit $bad
