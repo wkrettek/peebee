@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Server } from './server.mjs'
-import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, scan, sleep, until } from './lib.mjs'
+import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
 let server, api
 const tmp = mkdtempSync(join(tmpdir(), 'e2e-'))
@@ -195,6 +195,13 @@ describe('libraries and browsing', { concurrency: false }, () => {
     assert.equal(r.status, 200); assert.match(r.type, /^image\/jpeg/)
     const f = join(tmp, 'poster.jpg'); writeFileSync(f, r.buf)
     const { width, height } = probe(f).streams[0]; assert.deepEqual([width, height], [200, 300])
+  })
+  test('DIFF-13 item IDs on another server with the same files', { timeout: 120000 }, async () => {
+    const other = await readyServer()
+    try {
+      const ids = async a => (await a.movies()).Items.map(i => i.Id), [here, there] = [await ids(api), await ids(other.admin)]
+      assert.equal(here.some(id => there.includes(id)), differs({ jellyfin: true, peebee: false }))
+    } finally { await other.server.close() }
   })
   test('IMG-2 a missing image is 404', async () => {
     assert.equal((await api.get(`/Items/${(await api.movie('Red Tide')).Id}/Images/Logo`)).status, 404)

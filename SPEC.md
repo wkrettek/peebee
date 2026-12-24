@@ -45,6 +45,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-10 | Stopping a video under 5 minutes part-way | marks it watched | watched only after 90%, as for longer ones | Ten seconds of a short isn't having seen it |
 | DIFF-11 | Adding a library with a name already in use | silently adds "Movies2" | 400 | Nobody asked for a second library |
 | DIFF-12 | Marking an item watched and favourite at the same moment | sometimes loses one or fails (2 of 20 tries) | both are always kept | Two apps, or two quick taps, do this |
+| DIFF-13 | An item's ID | the same on every server with the same file path, so it can be worked out | can't be worked out from the path | Posters load without a sign-in, so a guessable ID would tell a stranger which films you have |
 
 DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 
@@ -59,6 +60,13 @@ DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 | SETUP-1 | A new server reports `StartupWizardCompleted: false`, with no sign-in needed. |
 | SETUP-2 | Until setup finishes, anyone who can reach the server may name the first user and finish setup. That user is an administrator. |
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
+
+### Who can see what
+
+Every library is private. Browsing, playing, downloading and subtitles all need a sign-in on this
+server. The only exception is posters (IMG-1): apps load them as plain images, with no way to send a
+sign-in, so they are protected by an ID nobody can guess (DIFF-13). There is no online account, and no
+way to make a library public.
 
 ### System
 
