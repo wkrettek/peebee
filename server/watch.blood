@@ -221,11 +221,24 @@ priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     page(a, mut found, st)?
 }
 
+/// Whether `p` is the library, show or season that `i` is in.
+priv fn inside(i: peebee.Item, p: peebee.Id) -> bool { i.library == p || i.parent == p || i.series == .Some(p) }
+priv fn lists(kinds: Vec<str>, k: peebee.Kind) -> bool { kinds.any({ n => n.eq_ignore_ascii_case(k.name()) }) }
+
 /// The items in `found`, latest first, as the window the request asks for.
 priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     found.sort_by { x, y => y.1.cmp(x.1) }
+    let parent = a.q_id("parentId")?
+    let only = a.q_all("includeItemTypes")
+    let but = a.q_all("excludeItemTypes")
     let places: Vec<u64> = []
-    for (id, _) in found { if st.place(id) is .Some(n) { places.push(n) } }
+    for (id, _) in found {
+        let .Some(n) = st.place(id) else { continue }
+        let i = st.items[n]
+        if parent is .Some(p) && !inside(i, p) { continue }
+        if !only.is_empty() && !lists(only, i.kind) || lists(but, i.kind) { continue }
+        places.push(n)
+    }
     peebee.browse.window(a, places, st)?
 }
 
