@@ -22,7 +22,8 @@ e2e/  perf/        tests and measurements
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood`, `names.blood` | finding files, reading their headers, names and numbers |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
-| `files.blood` | sending files and byte ranges |
+| `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
+| `files.blood` | which file to send and which part, and the web client's files |
 | `hls.blood` | choosing how to play, transcoding, subtitles |
 | `watch.blood` | watched, favourites, resume points, next up |
 
@@ -32,6 +33,9 @@ people can work in two areas without touching the same file. Each also has its o
 
 **A request** arrives as an `Ask`. Its `route` is the method and path in lower case, with `*` for each
 ID and `#` for each number, so an area matches `"GET items/*"` and finds the ID in `a.ids[0]`.
+
+**An `Answer`** is a `Reply` with its bytes, or a `File` to send. `serve.blood` opens the file after the
+state is free again, so a slow disk holds up nobody else's lookup.
 
 **A `route`** is given the `Ask`, the raw request if it needs the body, and `State`. It returns the
 answer, `.None` for "not mine", or fails `Refuse { status }`. `J` writes the JSON.
@@ -55,6 +59,10 @@ setting `scan_wanted`.
 
 - **Reads come from memory, and SQLite is the record of changes.** A database query for every answer
   can't reach half the floor. Loading at the start must stay inside PERF-1.
+- **The connection loop is ours** (`serve.blood`). Blood's HTTP server sends a reply from memory, or a
+  stream without a length. A film needs its length and `sendfile`. We still use its request parser.
+- **One C function is allowed:** `send`, in `serve.blood`, because only it can say that more is coming.
+  Without that, 50 viewers get half the speed. `package.blood` names it, and Blood refuses any other.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
 - **One writer.** Blood's `sql.Db` can't be shared between threads. Background work hands its results
@@ -102,9 +110,6 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 
 ## What we learned about Blood 0.0.22
 
-- `http.Exchange` with a `/*rest` route lets us match paths in any case, as Jellyfin does.
-- An exact path in the router hides `/*rest` for every method, not only its own. Paths on the slow
-  thread (`SLOW` in `api.blood`) are exact, so they are registered for the other methods too.
 - `Shared.with_mutex(s) { mut x => ... }` passes failures on by itself. A `?` after it is an error.
 - `Task.cancel` doesn't end a `Process.run` that is waiting. Use `spawn_io` and look up now and then,
   as `probe.blood` does.
@@ -112,10 +117,9 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
   in `std`). An idle server therefore wakes once a second. PERF-4 has to get round that.
 - `blood build --dev` takes 25 s where a release build takes 100 s. Run the tests on it with
   `PEEBEE=path e2e/run.sh peebee`.
-- `Outcome.Reply` sends a length. `Outcome.Pull` streams in chunks without one, and closes the
-  connection. PLAY-1 needs the length.
-- `pull` that returns `Wait` runs again only on the next turn of the loop. Use `ServerHandle.wake`
-  and not a short `tick_ms`, which wakes an idle server.
+- Another thread wakes the server with `std.sys.Waker.wake`. Never use a short timeout for that: it
+  wakes an idle server.
+- `provide` for a C function only works in `main` or a test. Other functions ask for it in `needs`.
 - Child processes (`std.sys.IoChild`) and file handles must be consumed exactly once. To hold one in a
   list, use `Vec<Option<T>>` with `Vec.new_linear`, and swap it out to use it.
 - `ui` on Linux needs Clang 19 and wgpu-native. `tools/setup.sh clients` installs both. The

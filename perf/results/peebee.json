@@ -1,0 +1,17 @@
+{
+  "target": "peebee",
+  "films": 2000,
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "results": {
+    "install_mb": 10.8,
+    "stream50_mb_s": 3820,
+    "download_mb_s": 1972,
+    "download_cpu_s_per_gb": 0.48,
+    "memory_streaming_mb": 8.5
+  },
+  "floor": {
+    "stream50_mb_s": 3461,
+    "download_mb_s": 1738,
+    "download_cpu_s_per_gb": 0.56
+  }
+}

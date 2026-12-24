@@ -1,4 +1,117 @@
-/// Sends files and byte ranges.
+/// Sends films, and the web client.
 namespace peebee.files
 
-pub fn route(_a: peebee.Ask, _req: http.Request, _st: peebee.State) -> Option<http.Outcome> needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } { .None }
+/// A file to send: where it is, and what to call it.
+pub struct Sending {
+    pub path: str, pub mime: str
+    /// Whole header lines to add.
+    pub more: str = ""
+}
+
+pub fn route(a: peebee.Ask, _req: http.Request, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+    // `stream`, `stream.mp4` and so on. Whatever the address says, the file is sent as what it is.
+    let name = a.route.strip_prefix("GET videos/*/") ?? return .None
+    if name != "stream" && !name.starts_with("stream.") { return .None }
+    if !a.q_is("static", "true") { return .None }
+    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    if i.path.is_empty() || !i.kind.plays() { fail peebee.Refuse { status: 404 } }
+    .Some(.File(Sending { path: i.path.clone(), mime: kind_of(i.path) }))
+}
+
+/// The web client's own files, which anyone may have.
+pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answer> needs { std.sys.Fs } {
+    if folder.is_empty() || !(a.route.starts_with("GET web")) || !a.parts[0].eq_ignore_ascii_case("web") { return .None }
+    let name = if a.parts.len() == 1 && std.bytes.ends_with(req.path(), b"/") { "index.html" } else if a.parts.len() == 2 { a.parts[1].clone() } else { return .None }
+    // One plain name, so nothing outside the folder can be asked for.
+    if name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains("\0") { return .Some(peebee.status(404)) }
+    let path = "$folder/$name"
+    // The names stay the same when the client is updated, so a browser asks each time whether its copy is current.
+    let more = "Cache-Control: no-cache\r\nVary: Accept-Encoding\r\n"
+    if wants_gzip(req.header("Accept-Encoding") ?? "") && (std.sys.Fs.exists("$path.gz") ?? false) {
+        return .Some(.File(Sending { path: "$path.gz", mime: kind_of(name), more: "${more}Content-Encoding: gzip\r\n" }))
+    }
+    .Some(.File(Sending { path, mime: kind_of(name), more }))
+}
+
+priv fn wants_gzip(accepted: str) -> bool {
+    for one in accepted.split(",") {
+        let parts = one.split(";")
+        if !parts[0].trim().eq_ignore_ascii_case("gzip") { continue }
+        if parts.len() == 1 { return true }
+        // `q=0` and `q=0.000` mean "not this one".
+        let weight: [u8] = parts[1].trim()
+        for i in 2..weight.len() { if weight[i] >= '1' && weight[i] <= '9' { return true } }
+        return false
+    }
+    false
+}
+
+/// What a file is, by its name.
+pub fn kind_of(path: str) -> str {
+    let low = std.text.ascii_lower_str(path)
+    for (end, kind) in [(".ts", "video/mp2t"), (".m2ts", "video/mp2t"), (".mts", "video/mp2t"), (".m4v", "video/x-m4v"), (".avi", "video/x-msvideo"), (".wmv", "video/x-ms-wmv"), (".wgsl", "text/plain; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".html", "text/html; charset=utf-8")] {
+        if low.ends_with(end) { return kind.clone() }
+    }
+    std.mime.from_path(low) ?? "application/octet-stream"
+}
+
+/// Opens a file and writes the head of its answer into `out`. Gives the open file with the part to
+/// send, or nothing when the head is the whole answer.
+pub fn open(f: Sending, req: http.Request, date: [u8], keep: bool, mut out: std.bytes.Bytes) -> Option<(i32, u64, u64)> needs { std.sys.Fs } {
+    let head_only = req.method() is .Head
+    let mode = if head_only { http.BodyMode.HeadOnly } else { http.BodyMode.Full }
+    let (fd, size, changed) = try {
+        // Never waits, even if the name turns out to be a pipe.
+        let fd = std.sys.Fs.open(f.path, .ReadNonBlock)?
+        match try std.sys.Fs.stat_fd(fd) {
+            .Ok(s) if s.kind is .File => (std.os.into_raw(move fd), s.len, s.modified)
+            _ => {
+                std.sys.Fs.close_quiet(move fd)
+                fail std.sys.io(.NotFound, f.path)
+            }
+        }
+    } catch { std.sys.IoError { .. } => {
+        http.write_response(mut out, http.Response.empty(404), date, !keep, mode)
+        return .None
+    } }
+    let stamp = http.format_date(changed)
+    let status: u16 = 200
+    let at: u64 = 0
+    let left = size
+    if !(http.check_conditions(req.wire(), req.rx.view_of(), .Some(changed), .None) is .Proceed) { status = 304 }
+    // A part only makes sense if the rest of the client's copy is of this same file.
+    if status == 200 && !head_only && (req.header("If-Range") ?? stamp) == stamp && req.header("Range") is .Some(range) {
+        match http.parse_byte_range(range, size) {
+            .Satisfied(r) => {
+                status = 206
+                at = r.start
+                left = r.len()
+            }
+            .Unsatisfiable => status = 416
+            _ => {}
+        }
+    }
+    out.push_str(match status { 200 => "HTTP/1.1 200 OK\r\n", 206 => "HTTP/1.1 206 Partial Content\r\n", 304 => "HTTP/1.1 304 Not Modified\r\n", _ => "HTTP/1.1 416 Range Not Satisfiable\r\n" })
+    out.push_bytes(date)
+    out.push_str("Last-Modified: $stamp\r\nAccept-Ranges: bytes\r\nAccess-Control-Allow-Origin: *\r\n${f.more}")
+    if !keep { out.push_str("Connection: close\r\n") }
+    match status {
+        304 => {}
+        416 => out.push_str("Content-Range: bytes */$size\r\nContent-Length: 0\r\n")
+        _ => {
+            if status == 206 { out.push_str("Content-Range: bytes $at-${at + left - 1}/$size\r\n") }
+            out.push_str("Content-Type: ${f.mime}\r\nContent-Length: $left\r\n")
+        }
+    }
+    out.push_str("\r\n")
+    if head_only || status == 304 || status == 416 || left == 0 {
+        std.sys.Fs.close_quiet(std.os.from_raw(fd))
+        return .None
+    }
+    .Some((fd, at, left))
+}
+
+test "gzip is only sent to those who take it" {
+    assert wants_gzip("gzip, deflate, br") && wants_gzip("br;q=1.0, GZIP;q=0.5")
+    assert !wants_gzip("") && !wants_gzip("br") && !wants_gzip("gzip;q=0") && !wants_gzip("gzip;q=0.0")
+}

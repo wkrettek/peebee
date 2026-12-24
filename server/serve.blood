@@ -1,0 +1,484 @@
+/// Owns the connections: takes requests off the wire, sends answers, and has the kernel send files.
+///
+/// Blood's own HTTP server sends a reply it holds in memory, or a stream without a length. A film
+/// needs its length and shouldn't pass through memory, so the loop is ours. Reading requests and
+/// writing heads is still `http`'s work.
+///
+/// One thread runs everything here. It sleeps until a connection, another thread or a deadline
+/// needs it, so a slow viewer costs a table entry and nothing else.
+namespace peebee.serve
+
+/// A request that another thread answers. `line` says where the answer goes.
+pub struct Job { pub line: u64, pub req: http.Request }
+/// Answers from other threads.
+pub struct Desk { pub done: Vec<(u64, peebee.Answer)> }
+
+/// Answers one request, or says that another thread will.
+pub service Answers {
+    fn answer(line: u64, req: http.Request) -> Option<peebee.Answer>
+    /// Another thread woke the server. Answers it finished are moved into `out`.
+    fn woken(mut out: Vec<(u64, peebee.Answer)>)
+}
+
+/// The one C function we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
+/// head of a film leaves in a packet of its own, which wakes the other side twice for each part and
+/// halves the speed of 50 viewers. `package.blood` allows this function and no other.
+pub extern service Kernel { fn send(fd: i32, bytes: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send"; }
+
+priv fn send_more(fd: i32, bytes: [u8]) -> u64 needs { Kernel } fails { std.os.Errno } { Kernel.send(fd, bytes, std.os.MSG_NOSIGNAL | std.os.MSG_MORE)?.to_u64() }
+
+/// How much of a request may arrive before it is refused.
+priv const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 32768, max_headers: 100, max_body: 1048576 }
+priv const MAX_LINES: u64 = 4096
+/// How much is read at once.
+priv const READ: u64 = 16384
+/// A part this small is read into memory, and goes out in one piece with its head.
+priv const SMALL: u64 = 16384
+/// What one viewer may be sent before the others get a turn.
+priv const TURN: u64 = 4194304
+/// Unanswered requests wait while this much is still to be sent.
+priv const BACKLOG: u64 = 262144
+
+// Deadlines, in milliseconds.
+/// For a whole request to arrive, and for a quiet connection to be used again.
+priv const REQUEST_MS: u64 = 75000
+/// For someone to take any of an answer.
+priv const ANSWER_MS: u64 = 30000
+/// The same for a file. A browser stops reading while its film is paused.
+priv const FILE_MS: u64 = 7200000
+/// For the other side to hang up after our last word.
+priv const LINGER_MS: u64 = 2000
+/// Before asking again when the system had no room for another connection.
+priv const CROWDED_MS: u64 = 200
+
+priv const LISTENER: u64 = 0xffff_ffff_0000_0001
+priv const SIGNAL: u64 = 0xffff_ffff_0000_0002
+pub const WAKE: u64 = 0xffff_ffff_0000_0003
+
+@derive(Copy, std.Eq)
+priv enum Watch { Nothing, Read, Write }
+
+/// One connection.
+priv struct Line {
+    fd: i32 = -1, gen: u32 = 0
+    /// What has arrived and isn't answered. The search for the end of a head goes on at `scan`.
+    input: std.bytes.Bytes = std.bytes.Bytes.new(), scan: u64 = 0
+    /// What is still to be sent: `out` from `sent` on, then `left` bytes of `file` from `at` on.
+    out: std.bytes.Bytes = std.bytes.Bytes.new(), sent: u64 = 0
+    file: i32 = -1, at: u64 = 0, left: u64 = 0
+    /// Whether the connection goes on after this answer.
+    keep: bool = true
+    /// Another thread has its request.
+    busy: bool = false, head_only: bool = false
+    /// The other side was told to go on and send its body.
+    urged: bool = false
+    /// Our last word is out.
+    lingering: bool = false
+    watch: Watch = .Nothing
+    /// When to give up, or 0.
+    due: u64 = 0
+}
+
+priv struct Loop {
+    poll: std.sys.Poller, listener: i32
+    lines: Vec<Line> = [], free: Vec<u64> = [], open: u64 = 0
+    now: u64 = 0, second: i64 = 0, date: [u8; 37] = [0; 37]
+    /// No deadline is before this.
+    next_due: u64 = std.u64.MAX
+    /// When to listen again, or 0.
+    resume: u64 = 0
+    stopping: bool = false
+}
+
+/// Has the system's call `f` borrow a descriptor that we keep as a number.
+priv fn lend<T>(raw: i32, f: |std.os.Fd| -> T) -> T {
+    let fd = std.os.from_raw(raw)
+    let out = f(fd)
+    let _ = std.os.into_raw(move fd)
+    out
+}
+
+/// Serves until a signal arrives. `poll` already has a waker with the token [[WAKE]].
+pub fn run(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher)
+    needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+{
+    std.sys.Net.set_nonblocking(listener, true)?
+    let s = Loop { poll: move poll, listener: listener.borrow().raw_fd() }
+    std.sys.Poll.register(mut s.poll, s.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    if std.sys.Signals.poll_fd(signals) is .Some(f) { std.sys.Poll.register(mut s.poll, f.raw_fd(), std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
+    let events: Vec<std.sys.PollEvent> = []
+    let done: Vec<(u64, peebee.Answer)> = []
+    s.tell_time()
+    loop {
+        let wait: Option<u64> = if s.next_due == std.u64.MAX { .None } else { .Some((s.next_due - std.num.min(s.now, s.next_due)) * 1000000) }
+        let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
+        s.tell_time()
+        for e in events {
+            match e.token.raw {
+                LISTENER => s.accept()
+                SIGNAL => if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { s.stop() }
+                WAKE => {
+                    Answers.woken(mut done)
+                    for (line, a) in move std.mem.take(mut done) { s.answered(line, move a) }
+                }
+                token => if s.find(token) is .Some(i) {
+                    if e.error || (e.hangup && !e.readable) { s.close(i) } else {
+                        if e.writable { s.push(i) }
+                        if e.readable && s.lines[i].fd >= 0 && s.lines[i].watch == .Read { s.read(i) }
+                    }
+                }
+            }
+        }
+        if s.now >= s.next_due { s.sweep() }
+        if s.stopping && s.open == 0 { break }
+    }
+    std.sys.Poll.close(mut s.poll) ?? ()
+}
+
+priv fn Loop.tell_time(mut s: Loop) needs { std.sys.Clock } {
+    s.now = std.sys.Clock.now() / 1000000
+    let wall = std.sys.Clock.wall()
+    let second = wall.ns / 1000000000
+    if second != s.second {
+        s.second = second
+        s.date = http.date_header(wall)
+    }
+}
+
+priv fn Loop.find(s: Loop, token: u64) -> Option<u64> {
+    let i = token & 0xffff_ffff
+    if i < s.lines.len() && s.lines[i].fd >= 0 && s.lines[i].gen.to_u64() == token >> 32 { .Some(i) } else { .None }
+}
+priv fn Loop.token(s: Loop, i: u64) -> u64 { (s.lines[i].gen.to_u64() << 32) | i }
+
+priv fn Loop.give_until(mut s: Loop, i: u64, ms: u64) {
+    s.lines[i].due = s.now + ms
+    s.next_due = std.num.min(s.next_due, s.now + ms)
+}
+
+priv fn Loop.accept(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+    for _ in 0..64 {
+        let raw = try {
+            let l = std.os.from_raw(s.listener)
+            defer { let _ = std.os.into_raw(move l) }
+            std.os.into_raw(std.sys.Net.accept_nonblocking(l)?)
+        } catch { std.sys.IoError { kind, .. } => {
+            // Out of descriptors or memory. The listener would report again at once, so it is left alone for a while.
+            if !(kind is .WouldBlock) {
+                std.sys.Poll.deregister(mut s.poll, s.listener) ?? ()
+                s.resume = s.now + CROWDED_MS
+                s.next_due = std.num.min(s.next_due, s.resume)
+            }
+            return
+        } }
+        if s.open >= MAX_LINES {
+            shut(raw)
+            continue
+        }
+        let i = if (try s.free.pop()) is .Ok(i) { i } else {
+            s.lines.push(Line {})
+            s.lines.len() - 1
+        }
+        s.lines[i].fd = raw
+        s.lines[i].keep = true
+        s.open += 1
+        s.give_until(i, REQUEST_MS)
+        s.watch(i, .Read)
+    }
+}
+
+priv fn shut(raw: i32) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
+
+/// Waits for `want` on a connection, and for nothing else.
+priv fn Loop.watch(mut s: Loop, i: u64, want: Watch) needs { std.sys.Poll, std.sys.Net, std.sys.Fs } {
+    let had = s.lines[i].watch
+    if had == want { return }
+    let token = std.sys.Token { raw: s.token(i) }
+    let fd = s.lines[i].fd
+    let ok = try {
+        match want {
+            .Nothing => std.sys.Poll.deregister(mut s.poll, fd)?
+            _ => {
+                let bits = std.sys.Interest.of(if want == .Read { .Readable } else { .Writable })
+                if had == .Nothing { std.sys.Poll.register(mut s.poll, fd, token, bits)? } else { std.sys.Poll.modify(mut s.poll, fd, token, bits)? }
+            }
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if ok { s.lines[i].watch = want } else { s.close(i) }
+}
+
+priv fn Loop.close(mut s: Loop, i: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Fs } {
+    if s.lines[i].fd < 0 { return }
+    std.sys.Poll.deregister(mut s.poll, s.lines[i].fd) ?? ()
+    shut(s.lines[i].fd)
+    s.drop_file(i)
+    // The next connection in this place mustn't get what was meant for this one.
+    let gen = (s.lines[i].gen + 1) & 0x7fff_ffff
+    s.lines[i] = Line { gen }
+    s.free.push(i)
+    s.open -= 1
+}
+
+priv fn Loop.drop_file(mut s: Loop, i: u64) needs { std.sys.Fs } {
+    if s.lines[i].file >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(s.lines[i].file)) }
+    s.lines[i].file = -1
+    s.lines[i].left = 0
+}
+
+/// Ends what is overdue, and finds the next deadline.
+priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    s.next_due = std.u64.MAX
+    for i in 0..s.lines.len() {
+        let due = s.lines[i].due
+        if s.lines[i].fd < 0 || due == 0 { continue }
+        if due > s.now {
+            s.next_due = std.num.min(s.next_due, due)
+        } else if s.lines[i].watch == .Read && !s.lines[i].input.is_empty() && !s.lines[i].lingering {
+            s.refuse(i, 408)
+            s.push(i)
+        } else { s.close(i) }
+    }
+    if s.resume == 0 || s.stopping { return }
+    if s.resume <= s.now && (try std.sys.Poll.register(mut s.poll, s.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))).is_ok() {
+        s.resume = 0
+    } else {
+        s.resume = std.num.max(s.resume, s.now + 1)
+        s.next_due = std.num.min(s.next_due, s.resume)
+    }
+}
+
+/// Takes no more work. Answers on their way get a moment, films don't.
+priv fn Loop.stop(mut s: Loop) needs { std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    if s.stopping { return }
+    s.stopping = true
+    std.sys.Poll.deregister(mut s.poll, s.listener) ?? ()
+    for i in 0..s.lines.len() {
+        if s.lines[i].fd < 0 { continue }
+        if s.lines[i].file >= 0 || (s.lines[i].watch == .Read && s.lines[i].out.is_empty()) { s.close(i) } else {
+            s.lines[i].keep = false
+            s.give_until(i, LINGER_MS)
+        }
+    }
+}
+
+priv fn Loop.read(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    let room = READ
+    if s.lines[i].input.len() >= READ { room = s.lines[i].input.len() }
+    let got = lend(s.lines[i].fd) { fd => try std.sys.Net.recv_upto(fd, mut s.lines[i].input, room) }
+    match got {
+        .Ok(0) => s.close(i)
+        .Ok(_) => if s.lines[i].lingering { s.lines[i].input.clear() } else { s.push(i) }
+        .Err(e) => if !(e.kind is .WouldBlock) { s.close(i) }
+    }
+}
+
+/// Another thread's answer for `token`, unless that connection is gone.
+priv fn Loop.answered(mut s: Loop, token: u64, move a: peebee.Answer) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    let .Some(i) = s.find(token) else { return }
+    if !s.lines[i].busy { return }
+    s.lines[i].busy = false
+    s.say(i, move a, .None)
+    s.push(i)
+}
+
+/// Sends what there is and answers what has come, until the connection has to wait.
+priv fn Loop.push(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    loop {
+        if s.lines[i].file < 0 && s.lines[i].keep && !s.lines[i].busy && s.lines[i].out.len() - s.lines[i].sent < BACKLOG { s.take(i) }
+        let nothing = s.lines[i].out.is_empty() && s.lines[i].file < 0
+        if nothing { break }
+        match s.send(i) {
+            .Done => {}
+            .Waits => {
+                s.watch(i, .Write)
+                return
+            }
+            .Gone => {
+                s.close(i)
+                return
+            }
+        }
+    }
+    if s.lines[i].busy {
+        // Nothing to wait for but the other thread.
+        s.lines[i].due = 0
+        s.watch(i, .Nothing)
+        return
+    }
+    if !s.lines[i].keep && !s.lines[i].lingering {
+        s.lines[i].lingering = true
+        s.lines[i].input = std.bytes.Bytes.new()
+        lend(s.lines[i].fd) { fd => std.sys.Net.shutdown_write(fd) ?? () }
+        s.give_until(i, LINGER_MS)
+    } else if !s.lines[i].lingering && (s.lines[i].input.is_empty() || s.lines[i].watch != .Read) {
+        // Counted from the start of a request, so that nobody can send one a byte at a time for ever.
+        s.give_until(i, REQUEST_MS)
+    }
+    s.watch(i, .Read)
+}
+
+priv enum Sent { Done, Waits, Gone }
+
+/// Sends until everything is out, the connection is full, or others should have a turn.
+priv fn Loop.send(mut s: Loop, i: u64) -> Sent needs { Kernel, std.sys.Net, std.sys.Fs } {
+    let sent = s.send_some(i)
+    if sent is .Done { s.drop_file(i) }
+    sent
+}
+
+priv fn Loop.send_some(mut s: Loop, i: u64) -> Sent needs { Kernel, std.sys.Net, std.sys.Fs } {
+    let fd = std.os.from_raw(s.lines[i].fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    let turn: u64 = 0
+    let patience = if s.lines[i].file >= 0 { FILE_MS } else { ANSWER_MS }
+    while s.lines[i].sent < s.lines[i].out.len() {
+        let n = if s.lines[i].file >= 0 {
+            send_more(s.lines[i].fd, s.lines[i].out.view_of()[s.lines[i].sent..]) catch {
+                std.os.Errno { code } => return if code == std.os.EAGAIN || code == std.os.EINTR { .Waits } else { .Gone }
+            }
+        } else {
+            std.sys.Net.send_from(fd, s.lines[i].out, s.lines[i].sent) catch { e => return if e.kind is .WouldBlock { .Waits } else { .Gone } }
+        }
+        s.lines[i].sent += n
+        s.give_until(i, patience)
+    }
+    s.lines[i].sent = 0
+    if s.lines[i].out.cap() > SMALL * 4 { s.lines[i].out = std.bytes.Bytes.new() } else { s.lines[i].out.clear() }
+    if s.lines[i].file < 0 { return .Done }
+    let file = std.os.from_raw(s.lines[i].file)
+    defer { let _ = std.os.into_raw(move file) }
+    while s.lines[i].left > 0 {
+        if turn >= TURN { return .Waits }
+        match try std.sys.Net.sendfile(fd, file, s.lines[i].at, s.lines[i].left) {
+            // The file became shorter while it was being sent, and its length was already promised.
+            .Ok(0) => return .Gone
+            .Ok(n) => {
+                s.lines[i].at += n
+                s.lines[i].left -= n
+                turn += n
+                s.give_until(i, patience)
+            }
+            .Err(e) => return if e.kind is .WouldBlock { .Waits } else { .Gone }
+        }
+    }
+    .Done
+}
+
+/// Answers the requests that have arrived whole.
+priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
+    while !s.lines[i].busy && s.lines[i].keep && s.lines[i].file < 0 && !s.lines[i].input.is_empty() && s.lines[i].out.len() < BACKLOG {
+        let scan = s.lines[i].scan
+        let next = http.next_request_with_limits(s.lines[i].input.view_of(), mut scan, LIMITS)
+        s.lines[i].scan = scan
+        let (wire, bytes): (http.WireRequest, std.bytes.Bytes) = match next {
+            .Whole { req } => (req, s.cut(i, req.wire_len()))
+            .More => {
+                s.urge(i)
+                return
+            }
+            .Refused { status, .. } => {
+                // `next_request` leaves bodies sent in chunks to its caller.
+                match if status == 501 { s.unchunk(i) } else { Chunks.Bad(status) } {
+                    .Whole(w, b) => (w, move b)
+                    .More => {
+                        s.urge(i)
+                        return
+                    }
+                    .Bad(code) => {
+                        s.refuse(i, code)
+                        return
+                    }
+                }
+            }
+        }
+        s.lines[i].scan = 0
+        s.lines[i].urged = false
+        s.lines[i].keep = wire.head.keep_alive && wire.head.minor > 0 && !s.stopping
+        s.lines[i].head_only = wire.head.method is .Head
+        let req = http.Request.from_wire(wire, move bytes)
+        if Answers.answer(s.token(i), req) is .Some(a) {
+            s.say(i, move a, .Some(req))
+        } else {
+            s.lines[i].busy = true
+        }
+    }
+}
+
+/// Takes the first `n` bytes, which are one request.
+priv fn Loop.cut(mut s: Loop, i: u64, n: u64) -> std.bytes.Bytes {
+    if n == s.lines[i].input.len() { return std.mem.replace(mut s.lines[i].input, std.bytes.Bytes.new()) }
+    let one = std.bytes.Bytes.with_capacity(n)
+    one.push_bytes(s.lines[i].input.view_of()[0..n])
+    s.lines[i].input.consume(n)
+    one
+}
+
+priv enum Chunks { Whole(http.WireRequest, std.bytes.Bytes), More, Bad(u16) }
+
+/// A request whose body comes in chunks, put together. It starts afresh each time more arrives,
+/// which is fine for the small bodies we take.
+priv fn Loop.unchunk(mut s: Loop, i: u64) -> Chunks {
+    let scan: u64 = 0
+    let all = s.lines[i].input.view_of()
+    let .Whole { head, end } = http.next_head(all, mut scan, LIMITS) else { return .Bad(501) }
+    if !head.chunked { return .Bad(501) }
+    let d = http.ChunkedDecoder.new()
+    let body = std.bytes.Bytes.new()
+    let used = d.feed_bounded(all[end..], mut body, LIMITS.max_body) catch {
+        http.BadReply { .. } => return .Bad(400)
+        http.BodyTooLarge { .. } => return .Bad(413)
+    }
+    if !d.is_done() { return if all.len() > LIMITS.max_body * 2 { .Bad(413) } else { .More } }
+    let one = std.bytes.Bytes.with_capacity(end + body.len())
+    one.push_bytes(all[0..end])
+    one.push_bytes(body.view_of())
+    s.lines[i].input.consume(end + used)
+    .Whole(http.WireRequest { head, body: std.bytes.Span { off: end.to_u32(), len: body.len().to_u32() } }, move one)
+}
+
+/// Some clients ask before they send a body.
+priv fn Loop.urge(mut s: Loop, i: u64) {
+    if s.lines[i].urged { return }
+    let scan: u64 = 0
+    if http.next_head(s.lines[i].input.view_of(), mut scan, LIMITS) is .Whole { head, .. } && head.expect_continue {
+        s.lines[i].urged = true
+        s.lines[i].out.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+    }
+}
+
+/// The last answer on a connection whose bytes no longer make sense.
+priv fn Loop.refuse(mut s: Loop, i: u64, status: u16) {
+    s.lines[i].keep = false
+    s.lines[i].input.clear()
+    http.write_response(mut s.lines[i].out, http.Response.empty(status), s.date, true, .Full)
+}
+
+/// Puts an answer in line to be sent.
+priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Request>) needs { std.sys.Fs } {
+    if s.stopping { s.lines[i].keep = false }
+    let l_keep = s.lines[i].keep
+    match move a {
+        .Reply(r) => {
+            // Any web page may call the API. That is safe because a token is never sent by itself, as a cookie would be.
+            r.headers.push("Access-Control-Allow-Origin: *\r\n")
+            http.write_response(mut s.lines[i].out, move r, s.date, !l_keep, if s.lines[i].head_only { .HeadOnly } else { .Full })
+        }
+        .File(f) => {
+            let .Some(asked) = req else { return s.refuse(i, 500) }
+            if peebee.files.open(f, asked, s.date, l_keep, mut s.lines[i].out) is .Some((file, at, left)) {
+                if left <= SMALL {
+                    let fd = std.os.from_raw(file)
+                    let got = std.sys.Fs.read_at(fd, at, left, mut s.lines[i].out) ?? 0
+                    std.sys.Fs.close_quiet(move fd)
+                    // The file became shorter, and its length is already promised. Hanging up is all that is left.
+                    if got != left { s.lines[i].keep = false }
+                } else {
+                    s.lines[i].file = file
+                    s.lines[i].at = at
+                    s.lines[i].left = left
+                }
+            }
+        }
+    }
+}
