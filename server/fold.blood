@@ -1,0 +1,118 @@
+namespace peebee.names
+
+/// Letters that count as others when names are compared: accents don't matter, and `ß` is `ss`.
+/// Made from Unicode's decompositions, plus the letters Unicode doesn't take apart, such as `ø`.
+priv const ALIKE: [(str, str); 69] = [
+    ("a", "àáâãäåāăąǎǟǡǻȁȃȧḁạảấầẩẫậắằẳẵặ"),
+    ("ae", "æǽ"),
+    ("b", "ḃḅḇ"),
+    ("c", "çćĉċčḉ"),
+    ("d", "ðďđḋḍḏḑḓ"),
+    ("dz", "ǆǳ"),
+    ("e", "èéêëēĕėęěȅȇȩḕḗḙḛḝẹẻẽếềểễệ"),
+    ("f", "ḟ"),
+    ("g", "ĝğġģǧǵḡ"),
+    ("h", "ĥħȟḣḥḧḩḫẖ"),
+    ("i", "ìíîïĩīĭįıǐȉȋḭḯỉị"),
+    ("ij", "ĳ"),
+    ("j", "ĵǰ"),
+    ("k", "ķĸǩḱḳḵ"),
+    ("l", "ĺļľłḷḹḻḽ"),
+    ("lj", "ǉ"),
+    ("m", "ḿṁṃ"),
+    ("n", "ñńņňŋǹṅṇṉṋ"),
+    ("nj", "ǌ"),
+    ("o", "òóôõöøōŏőơǒǫǭǿȍȏȫȭȯȱṍṏṑṓọỏốồổỗộớờởỡợ"),
+    ("oe", "œ"),
+    ("p", "ṕṗ"),
+    ("r", "ŕŗřȑȓṙṛṝṟ"),
+    ("s", "śŝşšſșṡṣṥṧṩẛ"),
+    ("ss", "ß"),
+    ("t", "ţťŧțṫṭṯṱẗ"),
+    ("th", "þ"),
+    ("u", "ùúûüũūŭůűųưǔǖǘǚǜȕȗṳṵṷṹṻụủứừửữự"),
+    ("v", "ṽṿ"),
+    ("w", "ŵẁẃẅẇẉẘ"),
+    ("x", "ẋẍ"),
+    ("y", "ýÿŷȳẏẙỳỵỷỹ"),
+    ("z", "źżžẑẓẕ"),
+    ("æ", "ǣ"),
+    ("ʒ", "ǯ"),
+    ("ʹ", "ʹ"),
+    ("ʼn", "ŉ"),
+    ("Υ", "ϒϓϔ"),
+    ("α", "άἀἁἂἃἄἅἆἇὰάᾀᾁᾂᾃᾄᾅᾆᾇᾰᾱᾲᾳᾴᾶᾷ"),
+    ("β", "ϐ"),
+    ("ε", "έϵἐἑἒἓἔἕὲέ"),
+    ("η", "ήἠἡἢἣἤἥἦἧὴήᾐᾑᾒᾓᾔᾕᾖᾗῂῃῄῆῇ"),
+    ("θ", "ϑ"),
+    ("ι", "ΐίϊἰἱἲἳἴἵἶἷὶίιῐῑῒΐῖῗ"),
+    ("κ", "ϰ"),
+    ("ο", "όὀὁὂὃὄὅὸό"),
+    ("π", "ϖ"),
+    ("ρ", "ϱῤῥ"),
+    ("ς", "ϲ"),
+    ("σ", "ς"),
+    ("υ", "ΰϋύὐὑὒὓὔὕὖὗὺύῠῡῢΰῦῧ"),
+    ("φ", "ϕ"),
+    ("ω", "ώὠὡὢὣὤὥὦὧὼώᾠᾡᾢᾣᾤᾥᾦᾧῲῳῴῶῷ"),
+    ("а", "ӑӓ"),
+    ("г", "ѓ"),
+    ("е", "ѐёӗ"),
+    ("ж", "ӂӝ"),
+    ("з", "ӟ"),
+    ("и", "йѝӣӥ"),
+    ("к", "ќ"),
+    ("о", "ӧ"),
+    ("у", "ўӯӱӳ"),
+    ("ч", "ӵ"),
+    ("ы", "ӹ"),
+    ("э", "ӭ"),
+    ("і", "ї"),
+    ("ѵ", "ѷ"),
+    ("ә", "ӛ"),
+    ("ө", "ӫ"),
+]
+
+/// `text` as it is compared and searched: lower case, without accents, and with single spaces.
+/// Work it out once, when a name is stored.
+pub fn fold(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let gap = false
+    for c in std.text.lower(text).chars() {
+        // An accent written as a character of its own, as in names from a Mac.
+        if c >= 0x300 && c <= 0x36f { continue }
+        if c == ' ' || c == 0xa0 || c == '\t' {
+            gap = out.len() > 0
+            continue
+        }
+        if gap { out.push_byte(' ') }
+        gap = false
+        if c < 128 { out.push_byte(c.to_u8()) } else { push_letter(mut out, c) }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_letter(mut out: std.bytes.Bytes, c: u32) {
+    // Nothing from here on has another letter it counts as.
+    if c < 0x2000 {
+        for (base, others) in ALIKE {
+            for o in others.chars() {
+                if o != c { continue }
+                out.push_str(base)
+                return
+            }
+        }
+    }
+    let _ = out.push_scalar(c)
+}
+
+test "names fold to what people type" {
+    assert fold("Élan  Vital ") == "elan vital"
+    assert fold("E\u{301}lan") == "elan"
+    assert fold("STRASSE") == fold("Straße")
+    assert fold("東京 (2006)") == "東京 (2006)"
+    assert fold("Ænima Łódź Smørrebrød") == "aenima lodz smorrebrod"
+    assert fold("Ёлка") == "елка"
+    assert fold("  ") == ""
+}

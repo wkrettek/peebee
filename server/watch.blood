@@ -54,7 +54,7 @@ priv fn played_in(i: peebee.Item, st: peebee.State) -> Vec<peebee.Id> {
     if i.kind.plays() { return [i.id] }
     let out: Vec<peebee.Id> = []
     let show = if i.kind == .Series { i.id } else { i.series ?? i.parent }
-    for p in st.episodes_of(show) { if i.kind == .Series || st.items[p].season == .Some(i.id) { out.push(st.items[p].id) } }
+    for p in st.watch_order(show) { if i.kind == .Series || st.items[p].season == .Some(i.id) { out.push(st.items[p].id) } }
     out
 }
 
@@ -164,7 +164,7 @@ pub struct Wanted { priv played: Option<bool> = .None, priv favourite: Option<bo
 /// Reads `filters=IsPlayed,IsFavorite` and `isPlayed=true`. Names that aren't about watch state are left to others.
 pub fn Wanted.of(a: peebee.Ask) -> Wanted {
     let w = Wanted { played: yes_or_no(a, "isPlayed"), favourite: yes_or_no(a, "isFavorite") }
-    for name in (a.q("filters") ?? "").split(",") {
+    for name in a.q_all("filters") {
         match std.text.ascii_lower_str(name) {
             "isplayed" => w.played = .Some(true)
             "isunplayed" => w.played = .Some(false)
@@ -197,10 +197,11 @@ pub fn Wanted.has(want: Wanted, i: peebee.Item, user: peebee.Id, st: peebee.Stat
 priv fn resume(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = whose(a)?
     let found: Vec<(peebee.Id, i64)> = []
-    if a.q("mediaTypes") is .None || a.q_is("mediaTypes", "Video") {
-        for (id, w) in st.watched_by(user) { if w.position > 0 && st.item(id) is .Some(_) { found.push((id, w.last)) } }
+    let media = a.q_all("mediaTypes")
+    if media.is_empty() || media.any({ m => m.eq_ignore_ascii_case("Video") }) {
+        for (id, w) in st.watched_by(user) { if w.position > 0 { found.push((id, w.last)) } }
     }
-    page(a, mut found, user, st)?
+    page(a, mut found, st)?
 }
 
 /// The episode after the last one watched of each show that is under way, the most recently watched show first.
@@ -211,7 +212,7 @@ priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     let found: Vec<(peebee.Id, i64)> = []
     for show in st.shows_with_episodes() {
         if only is .Some(o) && o != show { continue }
-        let places = st.episodes_of(show)
+        let places = st.watch_order(show)
         let next = Option<peebee.Id>.None
         for step in 0..places.len() {
             let e = st.items[places[places.len() - 1 - step]]
@@ -224,26 +225,15 @@ priv fn next_up(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
             next = .Some(e.id)
         }
     }
-    page(a, mut found, user, st)?
+    page(a, mut found, st)?
 }
 
 /// The items in `found`, latest first, as the window the request asks for.
-priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
-    let limit = std.num.max(a.q_int("limit")? ?? std.i64.MAX, 0).to_u64()
+priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     found.sort_by { x, y => y.1.cmp(x.1) }
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("Items")
-    j.open("[")
-    for n in 0..found.len() {
-        if n >= start && n - start < limit && st.item(found[n].0) is .Some(i) { peebee.browse.write(mut j, i, user, st) }
-    }
-    j.close("]")
-    j.n("TotalRecordCount", found.len().to_i64())
-    j.n("StartIndex", start.to_i64())
-    j.close("}")
-    j.reply()
+    let places: Vec<u64> = []
+    for (id, _) in found { if st.place(id) is .Some(n) { places.push(n) } }
+    peebee.browse.window(a, places, st)?
 }
 
 test "where something is stopped decides what is kept" {

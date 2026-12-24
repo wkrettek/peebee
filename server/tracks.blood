@@ -1,0 +1,191 @@
+/// The JSON for a video's file and its tracks.
+namespace peebee.tracks
+
+/// The languages people are most likely to meet, by the code that files use. Others show their code.
+priv const LANGUAGES: [(str, str); 48] = [
+    ("ara", "Arabic"), ("bul", "Bulgarian"), ("cat", "Catalan"), ("ces", "Czech"), ("chi", "Chinese"), ("cze", "Czech"),
+    ("dan", "Danish"), ("deu", "German"), ("dut", "Dutch"), ("ell", "Greek"), ("eng", "English"), ("est", "Estonian"),
+    ("fas", "Persian"), ("fil", "Filipino"), ("fin", "Finnish"), ("fra", "French"), ("fre", "French"), ("ger", "German"),
+    ("gre", "Greek"), ("heb", "Hebrew"), ("hin", "Hindi"), ("hrv", "Croatian"), ("hun", "Hungarian"), ("ice", "Icelandic"),
+    ("ind", "Indonesian"), ("isl", "Icelandic"), ("ita", "Italian"), ("jpn", "Japanese"), ("kor", "Korean"), ("lav", "Latvian"),
+    ("lit", "Lithuanian"), ("may", "Malay"), ("nld", "Dutch"), ("nor", "Norwegian"), ("pol", "Polish"), ("por", "Portuguese"),
+    ("ron", "Romanian"), ("rum", "Romanian"), ("rus", "Russian"), ("slk", "Slovak"), ("spa", "Spanish"), ("srp", "Serbian"),
+    ("swe", "Swedish"), ("tha", "Thai"), ("tur", "Turkish"), ("ukr", "Ukrainian"), ("vie", "Vietnamese"), ("zho", "Chinese"),
+]
+
+priv fn language(code: str) -> str {
+    if code.is_empty() || code == "und" { return "" }
+    for (c, name) in LANGUAGES { if c == code { return name.clone() } }
+    std.text.ascii_upper_str(code)
+}
+
+/// What people call a codec.
+priv fn codec_name(codec: str) -> str {
+    match codec { "ac3" => "Dolby Digital", "eac3" => "Dolby Digital+", "truehd" => "TrueHD", _ => std.text.ascii_upper_str(codec) }
+}
+
+priv const SIZES: [(i64, i64, str); 7] = [(426, 240, "240p"), (640, 360, "360p"), (854, 480, "480p"), (1024, 576, "576p"), (1280, 962, "720p"), (2560, 1440, "1080p"), (4096, 3072, "4K")]
+
+/// The usual name of a picture's size, from the smallest that it fits in.
+priv fn size_name(width: i64, height: i64) -> str {
+    for (w, h, name) in SIZES {
+        if width <= w && height <= h { return name.clone() }
+    }
+    if width <= 8192 && height <= 6144 { "8K" } else { "${height}p" }
+}
+
+/// How sound channels are laid out, as shown and as named in the data.
+priv fn layout(channels: i64) -> (str, str) {
+    match channels { 1 => ("Mono", "mono"), 2 => ("Stereo", "stereo"), 6 => ("5.1", "5.1"), 8 => ("7.1", "7.1"), n => ("$n ch", "$n channels") }
+}
+
+/// The line a player's menu shows for a track.
+pub fn title(t: peebee.Track) -> str {
+    let parts: Vec<str> = []
+    if !t.title.is_empty() { parts.push(t.title.clone()) }
+    let lang = language(t.lang)
+    match t.kind {
+        "Video" => {
+            parts.push("${size_name(t.width, t.height)} ${codec_name(t.codec)} ${t.range}")
+            return std.text.join(parts, " - ")
+        }
+        "Audio" => {
+            if !lang.is_empty() { parts.push(lang) }
+            parts.push(codec_name(t.codec))
+            if t.channels > 0 { parts.push(layout(t.channels).0.clone()) }
+        }
+        _ => {
+            parts.push(if lang.is_empty() { "Undefined" } else { lang })
+            if t.forced { parts.push("Forced") }
+            parts.push(codec_name(t.codec))
+        }
+    }
+    if t.default { parts.push("Default") }
+    std.text.join(parts, " - ")
+}
+
+/// Whether a subtitle is text, and not pictures of text.
+pub fn is_text(t: peebee.Track) -> bool {
+    t.kind == "Subtitle" && (match t.codec { "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text" => true, _ => false })
+}
+
+/// `16:9` for a picture 1920 wide and 1080 high.
+priv fn shape(width: i64, height: i64) -> str {
+    let a = width
+    let b = height
+    while b != 0 {
+        let rest = a % b
+        a = b
+        b = rest
+    }
+    if a == 0 { "" } else { "${width / a}:${height / a}" }
+}
+
+/// One entry of `MediaStreams`, left open so that a caller can say how a subtitle is delivered.
+pub fn begin(mut j: peebee.J, t: peebee.Track) {
+    let video = t.kind == "Video"
+    j.open("{")
+    j.s("Codec", t.codec)
+    if !t.lang.is_empty() { j.s("Language", t.lang) }
+    if !t.title.is_empty() { j.s("Title", t.title) }
+    j.s("DisplayTitle", title(t))
+    j.s("Type", t.kind)
+    j.n("Index", t.index)
+    j.s("VideoRange", if !video { "Unknown" } else if t.range == "SDR" { "SDR" } else { "HDR" })
+    j.s("VideoRangeType", if video { t.range } else { "Unknown" })
+    j.s("AudioSpatialFormat", "None")
+    if t.bitrate > 0 { j.n("BitRate", t.bitrate) }
+    if !t.profile.is_empty() { j.s("Profile", t.profile) }
+    if video {
+        j.n("Width", t.width)
+        j.n("Height", t.height)
+        j.s("AspectRatio", shape(t.width, t.height))
+        j.n("BitDepth", t.bits)
+        j.n("Level", t.level)
+        j.s("PixelFormat", t.pixels)
+        j.raw("AverageFrameRate", "${t.fps}")
+        j.raw("RealFrameRate", "${t.fps}")
+        if t.codec == "h264" { j.b("IsAVC", true) }
+        j.b("IsAnamorphic", false)
+    }
+    if t.kind == "Audio" {
+        j.n("Channels", t.channels)
+        j.s("ChannelLayout", layout(t.channels).1)
+        j.n("SampleRate", t.rate)
+    }
+    j.b("IsDefault", t.default)
+    j.b("IsForced", t.forced)
+    j.all(["IsInterlaced", "IsHearingImpaired", "IsOriginal", "IsExternal"], false)
+    j.b("IsTextSubtitleStream", is_text(t))
+    j.b("SupportsExternalStream", is_text(t))
+}
+
+/// The value of `MediaStreams`.
+pub fn list(mut j: peebee.J, tracks: Vec<peebee.Track>) {
+    j.open("[")
+    for t in tracks {
+        begin(mut j, t)
+        j.close("}")
+    }
+    j.close("]")
+}
+
+/// A name for the file's container that apps know. FFmpeg's covers several, such as `mov,mp4,m4a`.
+pub fn container(i: peebee.Item) -> str {
+    let ext = peebee.names.split_ext(i.path).1
+    if i.media.container.contains("matroska") { return if ext == "webm" { "webm" } else { "mkv" } }
+    if i.media.container.split(",").contains(ext) { return ext }
+    i.media.container.split(",")[0].clone()
+}
+
+/// One entry of `MediaSources`, left open and without its streams, so that a caller can say how to play it.
+pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
+    j.open("{")
+    j.s("Protocol", "File")
+    j.id("Id", i.id)
+    j.s("Path", i.path)
+    j.s("Type", "Default")
+    j.s("Container", container(i))
+    j.n("Size", i.size)
+    j.s("Name", i.name)
+    j.s("ETag", peebee.dto.etag(i))
+    if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
+    if i.media.bitrate > 0 { j.n("Bitrate", i.media.bitrate) }
+    j.s("VideoType", "VideoFile")
+    j.b("SupportsProbing", true)
+    j.all(["IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream", "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping", "HasSegments"], false)
+    j.lists(["MediaAttachments", "Formats"])
+    j.raw("RequiredHttpHeaders", "{}")
+    for t in i.media.tracks {
+        if t.kind != "Audio" { continue }
+        j.n("DefaultAudioStreamIndex", t.index)
+        break
+    }
+}
+
+/// The value of `MediaSources`: every way to play the file is open until a device has said what it can do.
+pub fn sources(mut j: peebee.J, i: peebee.Item) {
+    j.open("[")
+    begin_source(mut j, i)
+    j.all(["SupportsTranscoding", "SupportsDirectStream", "SupportsDirectPlay"], true)
+    j.s("TranscodingSubProtocol", "http")
+    j.key("MediaStreams")
+    list(mut j, i.media.tracks)
+    j.close("}")
+    j.close("]")
+}
+
+test "track titles" {
+    let v = peebee.Track { index: 0, kind: "Video", codec: "hevc", width: 320, height: 180 }
+    assert title(v) == "240p HEVC SDR"
+    v.width = 1920
+    v.height = 804
+    v.range = "HDR10"
+    assert title(v) == "1080p HEVC HDR10"
+    let a = peebee.Track { index: 1, kind: "Audio", codec: "ac3", channels: 6, lang: "jpn", default: true }
+    assert title(a) == "Japanese - Dolby Digital - 5.1 - Default"
+    assert title(peebee.Track { index: 1, kind: "Audio", codec: "aac", channels: 1, lang: "und" }) == "AAC - Mono"
+    assert title(peebee.Track { index: 2, kind: "Subtitle", codec: "subrip", title: "Signs", lang: "xyz", forced: true }) == "Signs - XYZ - Forced - SUBRIP"
+    assert title(peebee.Track { index: 2, kind: "Subtitle", codec: "subrip" }) == "Undefined - SUBRIP"
+}
+test "picture shapes" { assert shape(1920, 1080) == "16:9" && shape(0, 0) == "" }
