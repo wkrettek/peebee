@@ -1,0 +1,201 @@
+// Does what the app asks for: requests, remembering the sign-in, posters and the film. The app decides
+// everything. `Do` and `Event` in app/app.blood say what each job means.
+import UIKit
+
+final class Host {
+    static let shared = Host()
+    private var handle: UInt64 = 0
+    private weak var surface: UIView?
+    private let film = Film()
+    private let posters = UIView()
+    private var pictures: [UInt32: UIImage] = [:]
+    private var hung: [UIImageView] = []
+    private var lastPicture: UInt32 = 0
+    private var waking = false
+    private lazy var web: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 20
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: c)
+    }()
+    // Posters may be kept: their address changes with the picture.
+    private lazy var gallery = URLSession(configuration: .default)
+
+    func attach(to page: UIViewController) {
+        peebee_opened = { Host.shared.opened($0) }
+        peebee_stepped = { kind in
+            Host.shared.stepped()
+            // A touch brings the player's controls back.
+            if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Moved") }
+        }
+        film.hear = { [weak self] in self?.hear($0) }
+        page.loadViewIfNeeded()
+        let surface = page.view.subviews[0]
+        self.surface = surface
+        surface.backgroundColor = .clear
+        page.view.insertSubview(film, belowSubview: surface)
+        posters.isUserInteractionEnabled = false
+        posters.isAccessibilityElement = false
+        page.view.addSubview(posters)
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in self?.closing() }
+    }
+
+    // MARK: Talking to the app
+
+    private func opened(_ handle: UInt64) {
+        self.handle = handle
+        let start: [String: Any] = [
+            "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
+            "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
+            "saved": Keep.saved(), "can": text(Film.abilities()), "overlays": true,
+        ]
+        give(app_start, start)
+    }
+
+    private func text(_ value: Any) -> String {
+        (try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+
+    private func give(_ call: (UInt64, UnsafePointer<UInt8>?, Int) -> Bool, _ value: Any) {
+        guard let data = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed) else { return }
+        let bytes = [UInt8](data)
+        _ = bytes.withUnsafeBufferPointer { call(handle, $0.baseAddress, $0.count) }
+    }
+
+    private func take(_ call: (UInt64) -> UInt32) -> [Any] {
+        let size = call(handle)
+        guard size > 0 else { return [] }
+        var bytes = [UInt8](repeating: 0, count: Int(size))
+        let got = bytes.withUnsafeMutableBufferPointer { app_read(handle, $0.baseAddress, $0.count) }
+        return got == size ? (try? JSONSerialization.jsonObject(with: Data(bytes))) as? [Any] ?? [] : []
+    }
+
+    /// Tells the app something, and has it draw once soon after, however many things come together.
+    private func hear(_ event: Any) {
+        guard handle != 0 else { return }
+        give(app_hear, event)
+        guard !waking else { return }
+        waking = true
+        DispatchQueue.main.async { [self] in
+            waking = false
+            surface?.perform(Selector(("tick:")), with: nil)
+        }
+    }
+
+    /// After each event: do what the app wants, and put the pictures where it left room.
+    private func stepped() {
+        for job in take(app_todo) {
+            // One of the app's `Do`: {"Fetch":{...}}, or only its name if it carries nothing.
+            if let name = job as? String { run(name, [:]) } else if let (name, data) = (job as? [String: Any])?.first { run(name, data as? [String: Any] ?? [:]) }
+        }
+        place()
+        if let box = surface?.subviews.compactMap({ $0 as? UITextField }).first {
+            let secret = app_secret(handle)
+            if box.isSecureTextEntry != secret { box.isSecureTextEntry = secret }
+            if box.autocapitalizationType != .none { box.autocapitalizationType = .none }
+        }
+    }
+
+    private func run(_ name: String, _ d: [String: Any]) {
+        let url = d["url"] as? String ?? "", at = d["at"] as? Double ?? 0
+        switch name {
+        case "Fetch": fetch(d, url)
+        case "Save": Keep.save(d["text"] as? String ?? "")
+        case "Forget": Keep.forget()
+        case "Picture": picture(url)
+        case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
+        case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
+        case "Pause": film.pause()
+        case "Resume": film.resume()
+        case "Seek": film.seek(to: at)
+        case "Alert": film.alert(at: at)
+        case "Stop": film.stop()
+        default: assertionFailure("the app asked for \(name), which this host doesn't know")
+        }
+    }
+
+    private func fetch(_ d: [String: Any], _ url: String) {
+        let id = d["id"] ?? 0
+        func answer(_ status: Int, _ body: String) {
+            DispatchQueue.main.async { self.hear(["Reply": ["id": id, "status": status, "body": body]]) }
+        }
+        guard let url = URL(string: url) else { return answer(0, "") }
+        var r = URLRequest(url: url)
+        r.httpMethod = d["method"] as? String
+        r.setValue(d["auth"] as? String, forHTTPHeaderField: "Authorization")
+        if let body = d["body"] as? String, !body.isEmpty {
+            r.httpBody = Data(body.utf8)
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        web.dataTask(with: r) { data, reply, _ in
+            answer((reply as? HTTPURLResponse)?.statusCode ?? 0, String(decoding: data ?? Data(), as: UTF8.self))
+        }.resume()
+    }
+
+    /// The app gets a moment to say where the film was left.
+    func closing() {
+        var task = UIBackgroundTaskIdentifier.invalid
+        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+        hear("Closing")
+        // The surface takes no events in the background, so what it wants is done here.
+        stepped()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { UIApplication.shared.endBackgroundTask(task) }
+    }
+
+    // MARK: Pictures
+
+    private func picture(_ url: String) {
+        func answer(_ image: UIImage?) {
+            DispatchQueue.main.async { [self] in
+                if image != nil { lastPicture += 1; pictures[lastPicture] = image }
+                hear(["Picture": ["url": url, "id": image == nil ? 0 : lastPicture]])
+            }
+        }
+        guard let address = URL(string: url) else { return answer(nil) }
+        gallery.dataTask(with: address) { data, reply, _ in
+            let ok = (reply as? HTTPURLResponse)?.statusCode == 200
+            // Decoded and made small here, so that scrolling never waits for it.
+            answer(ok ? data.flatMap(UIImage.init)?.preparingThumbnail(of: CGSize(width: 480, height: 720)) : nil)
+        }.resume()
+    }
+
+    private func place() {
+        guard let surface else { return }
+        posters.frame = surface.frame
+        var used = 0, showing = false
+        for case let p as [String: Any] in take(app_places) {
+            func n(_ key: String) -> CGFloat { CGFloat((p[key] as? NSNumber)?.doubleValue ?? 0) }
+            let id = (p["id"] as? NSNumber)?.uint32Value ?? 0, rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
+            if id == Film.slot {
+                film.frame = rect.offsetBy(dx: surface.frame.minX, dy: surface.frame.minY)
+                showing = true
+                continue
+            }
+            guard let image = pictures[id] else { continue }
+            if used == hung.count {
+                let v = UIImageView()
+                v.contentMode = .scaleAspectFill
+                v.clipsToBounds = true
+                posters.addSubview(v)
+                hung.append(v)
+            }
+            let v = hung[used]
+            used += 1
+            v.isHidden = false
+            if v.image !== image { v.image = image }
+            v.frame = rect
+            // An empty clip means none.
+            let clip = CGRect(x: n("clip_x"), y: n("clip_y"), width: n("clip_w"), height: n("clip_h"))
+            if clip.isEmpty || clip.contains(rect) { v.layer.mask = nil } else {
+                let mask = CALayer()
+                mask.backgroundColor = UIColor.black.cgColor
+                mask.frame = clip.intersection(rect).offsetBy(dx: -rect.minX, dy: -rect.minY)
+                v.layer.mask = mask
+            }
+        }
+        for v in hung[used...] { v.isHidden = true; v.image = nil }
+        film.isHidden = !showing
+        // The screen stays on while a film is up.
+        UIApplication.shared.isIdleTimerDisabled = showing
+    }
+}
