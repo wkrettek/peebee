@@ -34,8 +34,6 @@ suite() { # NAME [ID ...]
   echo "newly passing:"; comm -13 "$old" "$new" | sed 's/^/  /'
 }
 [ -x build/peebee ] && suite peebee
-# Our server can't answer all that the clients ask yet (issues 3, 4 and 7), so real Jellyfin stands in here.
-export TARGET=jellyfin
 # A client test for a missing screen waits 10 s for it, so only run what passed before and what you name.
 if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'; then
   for c in web native; do
