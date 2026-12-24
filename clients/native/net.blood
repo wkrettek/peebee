@@ -15,6 +15,11 @@ fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<
                 // A full socket means the window has plenty of wake-ups waiting already.
                 let _ = try std.sys.Net.send(ring, b"!")
             }
+            if d is .Picture { url } {
+                let pixels = picture(url) catch { _ => [] }
+                std.sync.Shared.with_mutex(desk, { mut k => k.posters.push(Poster { url: url.clone(), pixels: std.mem.take(mut pixels) }) })
+                let _ = try std.sys.Net.send(ring, b"!")
+            }
         }
     }
 }

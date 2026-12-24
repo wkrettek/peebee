@@ -15,7 +15,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
         note(a, t, mut v)
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
-                if s.items.is_empty() { quiet(mut v, "none", "Nothing here yet", t) } else { cards("films", s.items, a.from, a.upto, t, mut v) }
+                if s.items.is_empty() { quiet(mut v, "none", "Nothing here yet", t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
             }
         }
     }
@@ -23,15 +23,84 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
 
 /// Notes which lines of a library are in or near the window, because drawing thousands of films for
 /// each move of the wheel takes too long. Hosts call this with each frame, and draw again if it says so.
+///
+/// It also asks for the posters that are needed, so call it before taking what the app wants done.
 pub fn App.follow(mut a: App, scene: ui.Scene<Msg>) -> bool {
     let at: f32 = if a.screen() is .Library { id, name: _ } { scene.scroll_of(ui.key("library").child(id)) } else { 0.0 }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     let upto = line + (scene.vp().h / (LINE_H + GAP)).to_u64() + 6
-    if from == a.from && upto == a.upto { return false }
+    let same = from == a.from && upto == a.upto
+    if same && !a.moved { return false }
+    a.moved = false
     a.from = from
     a.upto = upto
+    a.want_posters(across(scene.vp().w))
+    !same
+}
+
+/// How many cards fit side by side.
+fn across(width: f32) -> u64 { std.num.max(((std.num.max(width - 2.0 * EDGE, CARD_W) + GAP) / (CARD_W + GAP)).to_u64(), 1) }
+
+/// `Here` has the host's number for it.
+@derive(Copy, Eq)
+enum Picture { Coming, Failed, Here(u32) }
+
+/// More pictures than this are only kept while they are on the screen.
+const KEPT: u64 = 150
+
+/// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
+fn App.want_posters(mut a: App, across: u64) {
+    let need: Vec<str> = []
+    match a.screen() {
+        .SignIn => {}
+        .Home => {
+            let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
+            for key in keys {
+                if a.shelf(key) is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
+            }
+        }
+        .Library { id, name: _ } => {
+            if a.shelf("library/$id") is .Some(s) {
+                let end = std.num.min(a.upto * across, s.items.len())
+                for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
+            }
+        }
+        .Page { id } => if a.item(id) is .Some(i) { need.push(i.poster) }
+    }
+    need.retain { p => !p.is_empty() }
+    for path in need {
+        if a.pictures.contains(path) { continue }
+        a.pictures.insert(path.clone(), .Coming)
+        a.todo.push(.Picture { url: "${a.me.server}$path" })
+    }
+    if a.pictures.len() > KEPT { a.keep_pictures(need) }
+}
+
+/// Lets go of every picture that isn't in `need`.
+fn App.keep_pictures(mut a: App, need: Vec<str>) {
+    let gone: Vec<u32> = []
+    a.pictures.retain { path, p =>
+        let stays = need.contains(path)
+        if !stays && p is .Here(id) { gone.push(id) }
+        stays
+    }
+    for id in gone { a.todo.push(.Drop { id }) }
+}
+
+/// A picture came in, or there is none.
+fn App.framed(mut a: App, url: str, id: u32) {
+    let path = if url.starts_with(a.me.server) { url[a.me.server.len()..].clone() } else { "" }
+    if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
+    else if id > 0 { a.todo.push(.Drop { id }) }
+}
+
+/// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
+fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
+    let .Some(.Here(id)) = a.pictures.get_cloned(path) else { return false }
+    if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image("poster", ui.Size { w, h }, ui.ImageId { raw: id }) }
+    v.decorative()
     true
 }
 
@@ -48,7 +117,7 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.scroll("rows", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
         if !a.search.value.trim().is_empty() {
             if a.shelf("found") is .Some(s) {
-                if !s.items.is_empty() { cards("found", s.items, 0, std.u64.MAX, t, mut v) }
+                if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, t, mut v) }
                 else if a.found_for == a.search.value.trim() { quiet(mut v, "none", "Nothing found", t) }
             }
         } else {
@@ -64,7 +133,7 @@ fn row_of(a: App, key: str, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
     if s.items.is_empty() { return }
     v.col(key, ui.Box { gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0, specified: true } }) { mut v =>
         heading(mut v, "title", words)
-        cards("cards", s.items, 0, std.u64.MAX, t, mut v)
+        cards(a, "cards", s.items, 0, std.u64.MAX, t, mut v)
     }
 }
 
@@ -72,9 +141,8 @@ fn row_of(a: App, key: str, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
 fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { v.text(key, words, v.style(ui.Style { color: .Some(t.muted) })) }
 
 /// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn.
-fn cards(key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let room = std.num.max(v.width() - 2.0 * EDGE, CARD_W)
-    let across = std.num.max(((room + GAP) / (CARD_W + GAP)).to_u64(), 1)
+fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+    let across = across(v.width())
     let lines = (items.len() + across - 1) / across
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
@@ -82,7 +150,8 @@ fn cards(key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: u
     let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
     let title = v.style(ui.Style { color: .Some(t.text), font })
-    let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let small_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let small = v.style(ui.Style { color: .Some(t.muted), font: small_font })
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (LINE_H + GAP) - GAP)) }
         for line in first..last {
@@ -92,16 +161,10 @@ fn cards(key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: u
                     v.col(i.id, ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
                             v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
-                            v.col("title", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(10.0) }) { mut v =>
-                                let words = wrap(mut v, i.title, font, CARD_W - 24.0, 8)
-                                for w in 0..words.len() {
-                                    v.text_box("words-$w", words[w], .Fill, .Hug, title)
-                                    v.decorative()
-                                }
-                            }
+                            face_of(a, i, font, title, mut v)
                         }
                         let under = below(i)
-                        if !under.is_empty() { v.text("below", under, small) }
+                        if !under.is_empty() { v.text("below", wrap(mut v, under, small_font, CARD_W, 1)[0], small) }
                     }
                 }
             }
@@ -110,10 +173,24 @@ fn cards(key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: u
     }
 }
 
+/// What is on a card: the poster, or the title until there is one. The card's edge stays free, because
+/// that is what shows which one has the focus.
+fn face_of(a: App, i: Item, font: ui.Font, title: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(3.0) }) { mut v =>
+        if poster(a, i.poster, CARD_W - 6.0, CARD_H - 6.0, mut v) { return }
+        let words = wrap(mut v, i.title, font, CARD_W - 24.0, 8)
+        for w in 0..words.len() {
+            v.text_box("words-$w", words[w], .Fill, .Hug, title)
+            v.decorative()
+        }
+    }
+}
+
 /// The small line under a card.
 fn below(i: Item) -> str {
     let parts: Vec<str> = []
-    if !i.series.is_empty() { parts.push(i.series.clone()) } else if i.year is .Some(y) { parts.push("$y") }
+    // An episode's card shows its show's poster, so this has to say which episode it is.
+    if !i.series.is_empty() { parts.push(if i.poster.is_empty() { i.series.clone() } else { i.title.clone() }) } else if i.year is .Some(y) { parts.push("$y") }
     if i.played { parts.push("Watched") } else if i.position > 0 { parts.push(clock(i.position)) }
     std.text.join(parts, " · ")
 }
@@ -146,8 +223,32 @@ fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) 
         if !i.season.is_empty() { facts.push(i.season.clone()) }
         if i.year is .Some(y) { facts.push("$y") }
         if i.ticks > 0 { facts.push(length(i.ticks)) }
+        if i.kind == "Series" {
+            if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
+            show(a, id, t, mut v)
+        } else if v.width() >= 720.0 {
+            v.row("film", ui.Box { gap: 24.0 }) { mut v => film(a, i, facts, t, mut v) }
+        } else {
+            v.col("film", ui.Box { gap: 20.0 }) { mut v => film(a, i, facts, t, mut v) }
+        }
+    }
+}
+
+/// A film's or an episode's poster, beside or above its facts and what can be done with it.
+fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
+    let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
+    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
+    let title = v.style(ui.Style { color: .Some(t.text), font })
+    v.stack("card", ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), style: card }) { mut v =>
+        if a.pictures.get_cloned(i.poster) is .Some(.Here(_)) {
+            v.text_box("name", "Poster of ${i.title}", .Fixed(CARD_W), .Fixed(CARD_H), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, PICTURE)
+        }
+        face_of(a, i, font, title, mut v)
+    }
+    v.col("about", ui.Box { gap: 20.0 }) { mut v =>
         if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
-        if i.kind == "Series" { show(a, id, t, mut v) } else { actions(i, mut v) }
+        actions(i, mut v)
     }
 }
 

@@ -15,6 +15,8 @@ pub struct Item {
     pub played: bool = false, pub favourite: bool = false
     /// The show and the season an episode is from.
     pub series: str = "", pub season: str = ""
+    /// The poster's path on the server, or empty. An episode has its show's.
+    pub poster: str = ""
 }
 
 /// A list the server gave, kept by name: `latest`, `library/ID`, `page/ID`, `show/ID`.
@@ -40,6 +42,14 @@ fn item_in(v: std.json.Value) -> Item {
     let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: number(v, "RunTimeTicks"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
     let year = number(v, "ProductionYear")
     if year > 0 { i.year = .Some(year) }
+    let tag = if v.get_view("ImageTags") is .Some(tags) { text(tags, "Primary") } else { "" }
+    let of = i.id.clone()
+    if i.kind == "Episode" {
+        tag = text(v, "SeriesPrimaryImageTag")
+        of = text(v, "SeriesId")
+    }
+    // Twice as wide as it is drawn, for screens with small pixels.
+    if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag&fillWidth=300&fillHeight=450&quality=90" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }
@@ -94,7 +104,8 @@ fn App.go(mut a: App, move s: Screen) {
 /// Asks for what the current screen shows. What is known already stays up until the answer is in.
 fn App.enter(mut a: App) {
     let user = "userId=${a.me.user}"
-    // Answers for a screen that has been left are still kept, but no longer waited for.
+    // A poster that couldn't be had gets another chance.
+    a.pictures.retain { _, p => !(p is .Failed) }
     match a.screen() {
         .SignIn => {}
         .Home => {
