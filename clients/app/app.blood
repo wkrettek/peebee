@@ -14,8 +14,9 @@ pub enum Do {
     /// Forget what was saved.
     Forget
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
-    /// tells a playlist from a file. Answer with [[Event.Media]] from now on.
-    Play { url: str, hls: bool, at: f64, going: bool }
+    /// tells a playlist from a file. The film's size and pictures a second are 0 when they aren't
+    /// known. Answer with [[Event.Media]] from now on.
+    Play { url: str, hls: bool, at: f64, going: bool, width: i64, height: i64, rate: f64 }
     Pause
     Resume
     /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
@@ -38,6 +39,8 @@ pub enum Event {
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
+    /// The film is the host's picture number `id`, `w` by `h`. Only from hosts without `overlays`.
+    Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
     Moved
     /// The window is closing. Do what [[App.take]] then gives before it does.
@@ -181,6 +184,11 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Film { id, w, h } => {
+            a.player.film = id
+            a.player.film_w = w
+            a.player.film_h = h
+        }
         .Moved => a.player.awake = a.player.at + STAY
         .Closing => a.closing()
     }
