@@ -133,6 +133,10 @@ The window's loop sleeps until something happens. Wake it as `net.blood` does an
 To add something: a `Msg` for what the person does, a `Want` for the request it makes, and a branch in
 `App.reply` for the answer. Test it in `app_tests.blood`, where no window or server is needed.
 `heading()` marks a heading, and `v.decorative()` hides what a screen reader shouldn't repeat.
+`v.describe(0, ALERT)` or `STATUS` after a text has it read out as soon as it shows. Put buttons side by side with
+`on_lines`, and use `named_button` for names from outside, because `ui` squeezes words that don't fit.
+The Tab key only goes to what is in the window. `App.keep_in_view` moves a list along so that there is always
+more to go to, so a new screen with a list has to be named there.
 
 
 `app/` turns a state and an event into a new state and a list of things to do ("fetch this", "play
