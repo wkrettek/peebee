@@ -81,24 +81,74 @@ pub fn window(a: peebee.Ask, found: Vec<u64>, mut st: peebee.State) -> peebee.An
 /// What is being searched for, as names are searched.
 priv fn term(a: peebee.Ask) -> str { peebee.names.fold(a.q("searchTerm") ?? "") }
 
-/// The kinds asked for, or all of them. A kind we don't have matches nothing.
+/// The kinds asked for, or all of them, without those to leave out. A kind we don't have matches nothing.
 priv fn kinds(a: peebee.Ask) -> Vec<peebee.Kind> {
     let all: Vec<peebee.Kind> = [.Movie, .Series, .Season, .Episode]
     let names = a.q_all("includeItemTypes")
     if !names.is_empty() { all.retain { k => names.any({ n => n.eq_ignore_ascii_case(k.name()) }) } }
+    let but = a.q_all("excludeItemTypes")
+    if !but.is_empty() { all.retain { k => !but.any({ n => n.eq_ignore_ascii_case(k.name()) }) } }
     all
+}
+
+/// What else a list can be narrowed by. Names are compared as they sort, so "A Green Sea" is under G.
+priv struct Narrow {
+    any: bool = false, none: bool = false
+    years: Vec<i64> = [], but: Vec<peebee.Id> = []
+    starts: str = "", from: str = "", below: str = ""
+    /// Whether files are wanted, and whether what holds them is.
+    files: bool = true, folders: bool = true
+}
+
+/// Reads them all in one pass, because most lists have none.
+priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
+    let w = Narrow {}
+    for (k, v) in a.query {
+        if v.is_empty() { continue }
+        let known = true
+        match std.text.ascii_lower_str(k) {
+            "years" => for y in a.q_all(k) { w.years.push(std.num.parse_i64(y) catch { _ => fail peebee.Refuse { status: 400 } }) }
+            // One that isn't an ID is nothing to leave out.
+            "excludeitemids" => for i in a.q_all(k) { if peebee.Id.parse(i) is .Some(id) { w.but.push(id) } }
+            "namestartswith" => w.starts = peebee.names.sort_name(v)
+            "namestartswithorgreater" => w.from = peebee.names.sort_name(v)
+            "namelessthan" => w.below = peebee.names.sort_name(v)
+            "mediatypes" => {
+                let asked = a.q_all(k)
+                // Kinds of media nobody has heard of say nothing.
+                asked.retain { m => ["Video", "Unknown", "Audio", "Photo", "Book"].any({ x => m.eq_ignore_ascii_case(x) }) }
+                if !asked.is_empty() {
+                    w.files = asked.any({ m => m.eq_ignore_ascii_case("Video") })
+                    w.folders = asked.any({ m => m.eq_ignore_ascii_case("Unknown") })
+                }
+            }
+            // Every episode we know of is a file, so none is missing.
+            "ismissing" => w.none = v.eq_ignore_ascii_case("true")
+            _ => known = false
+        }
+        w.any = w.any || known
+    }
+    w
+}
+
+priv fn Narrow.has(w: Narrow, i: peebee.Item) -> bool {
+    if w.none || !(if i.kind.plays() { w.files } else { w.folders }) { return false }
+    if !w.years.is_empty() && !(i.year is .Some(y) && w.years.contains(y)) { return false }
+    if !i.sort.starts_with(w.starts) || i.sort < w.from || (!w.below.is_empty() && i.sort >= w.below) { return false }
+    !w.but.contains(i.id)
 }
 
 /// Finds the items a request asks for, in the order it asks for.
 priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Clock } fails { peebee.Refuse } {
     let ids = a.q_all("ids")
     let kinds = kinds(a)
+    let narrow = Narrow.of(a)?
     let out: Vec<u64> = []
     if !ids.is_empty() {
         // In the order they were asked for.
         for text in ids {
             let id = peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }
-            if st.place(id) is .Some(n) && kinds.contains(st.items[n].kind) { out.push(n) }
+            if st.place(id) is .Some(n) && kinds.contains(st.items[n].kind) && narrow.has(st.items[n]) { out.push(n) }
         }
         return out
     }
@@ -110,17 +160,18 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     let state = peebee.watch.Wanted.of(a)
     out = st.made.find(kinds, term)
     if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
+    if narrow.any { out.retain { n => narrow.has(st.items[n]) } }
     if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
-    sort(a, mut out, term, st)
+    sort(a, mut out, term, user, st)
     out
 }
 
 /// What a list can be sorted by.
 @derive(Copy)
-priv enum Key { Name, Year, Added, Length, Number, Season, Random }
+priv enum Key { Name, Year, Added, Length, Number, Season, Plays, Last, Watched, Unwatched, Favourite, Random }
 
 /// Sorts places that are in name order. Items that are equal by every key stay in it.
-priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, st: peebee.State) needs { std.sys.Clock } {
+priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, user: peebee.Id, st: peebee.State) needs { std.sys.Clock } {
     let orders = a.q_all("sortOrder")
     let keys: Vec<(Key, bool)> = []
     for name in a.q_all("sortBy") {
@@ -134,6 +185,11 @@ priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, st: peebee.State) ne
             "runtime" => .Length
             "indexnumber" => .Number
             "parentindexnumber" => .Season
+            "playcount" => .Plays
+            "dateplayed" => .Last
+            "isplayed" => .Watched
+            "isunplayed" => .Unwatched
+            "isfavoriteorliked" => .Favourite
             "random" => .Random
             _ => continue
         }, down))
@@ -156,7 +212,7 @@ priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, st: peebee.State) ne
     found.sort_by { x, y =>
         let order: Ordering = .Equal
         for (key, down) in keys {
-            let by = compare(key, x, y, seed, st)
+            let by = compare(key, x, y, seed, user, st)
             if by is .Equal { continue }
             order = if down { by.reverse() } else { by }
             break
@@ -167,7 +223,10 @@ priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, st: peebee.State) ne
 
 priv fn starts(i: peebee.Item, term: str) -> bool { i.search.starts_with(term) || i.sort.starts_with(term) }
 
-priv fn compare(key: Key, x: u64, y: u64, seed: u64, st: peebee.State) -> Ordering {
+/// "No" before "yes".
+priv fn order(a: bool, b: bool) -> Ordering { (if a { 1u8 } else { 0 }).cmp(if b { 1u8 } else { 0 }) }
+
+priv fn compare(key: Key, x: u64, y: u64, seed: u64, user: peebee.Id, st: peebee.State) -> Ordering {
     let a = st.items[x]
     let b = st.items[y]
     match key {
@@ -177,6 +236,11 @@ priv fn compare(key: Key, x: u64, y: u64, seed: u64, st: peebee.State) -> Orderi
         .Length => a.media.ticks.cmp(b.media.ticks)
         .Number => (a.number ?? 0).cmp(b.number ?? 0)
         .Season => (a.season_number ?? 0).cmp(b.season_number ?? 0)
+        .Plays => st.watch(user, a.id).plays.cmp(st.watch(user, b.id).plays)
+        .Last => st.watch(user, a.id).last.cmp(st.watch(user, b.id).last)
+        .Watched => order(peebee.watch.watched(a, user, st), peebee.watch.watched(b, user, st))
+        .Unwatched => order(peebee.watch.watched(b, user, st), peebee.watch.watched(a, user, st))
+        .Favourite => order(st.watch(user, a.id).favourite, st.watch(user, b.id).favourite)
         .Random => a.id.shuffled(seed).cmp(b.id.shuffled(seed))
     }
 }
@@ -229,6 +293,16 @@ priv fn episodes(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Ref
         if season is .Some(_) && i.season != season { continue }
         if number is .Some(_) && i.season_number != number { continue }
         out.push(n)
+    }
+    // None is missing.
+    if a.q_is("isMissing", "true") { return [] }
+    if a.q_id("startItemId")? is .Some(first) {
+        let .Some(at) = out.find_index({ n => st.items[n].id == first }) else { return [] }
+        out = out.slice(at, out.len())
+    }
+    if a.q_id("adjacentTo")? is .Some(middle) {
+        let .Some(at) = out.find_index({ n => st.items[n].id == middle }) else { return [] }
+        out = out.slice(at - std.num.min(at, 1), std.num.min(at + 2, out.len()))
     }
     out
 }
