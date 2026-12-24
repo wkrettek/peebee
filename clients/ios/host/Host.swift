@@ -89,10 +89,25 @@ final class Host {
             if let name = job as? String { run(name, [:]) } else if let (name, data) = (job as? [String: Any])?.first { run(name, data as? [String: Any] ?? [:]) }
         }
         place()
-        if let box = surface?.subviews.compactMap({ $0 as? UITextField }).first {
-            let secret = app_secret(handle)
-            if box.isSecureTextEntry != secret { box.isSecureTextEntry = secret }
-            if box.autocapitalizationType != .none { box.autocapitalizationType = .none }
+        typing()
+    }
+
+    /// Blood draws the boxes, and the text goes through one hidden `UITextField`. iOS has to know which
+    /// box that stands for: VoiceOver reads out what is typed, and the keyboard mustn't learn a password.
+    private func typing() {
+        guard let surface, let box = surface.subviews.compactMap({ $0 as? UITextField }).first else { return }
+        if box.autocapitalizationType != .none { box.autocapitalizationType = .none }
+        let seen = take(app_typing).first as? [String: Any], secret = seen?["secret"] as? Bool ?? false
+        if box.isSecureTextEntry != secret { box.isSecureTextEntry = secret }
+        guard let seen, box.isFirstResponder else { return box.isAccessibilityElement = false }
+        func n(_ key: String) -> CGFloat { CGFloat((seen[key] as? NSNumber)?.doubleValue ?? 0) }
+        let place = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h")), name = seen["name"] as? String
+        box.isAccessibilityElement = true
+        box.accessibilityLabel = name
+        box.accessibilityFrame = UIAccessibility.convertToScreenCoordinates(place, in: surface)
+        // It takes the place of the drawn box, or everything would be read twice.
+        surface.accessibilityElements = (surface.accessibilityElements ?? []).map {
+            ($0 as? UIAccessibilityElement)?.accessibilityLabel == name && (($0 as? UIAccessibilityElement)?.accessibilityFrameInContainerSpace.contains(CGPoint(x: place.midX, y: place.midY)) ?? false) ? box : $0
         }
     }
 
