@@ -141,14 +141,20 @@ pub fn fields(mut j: peebee.J, n: u64, id: peebee.Id, plays: bool, user: peebee.
     j.b("IsFavorite", w.favourite)
 }
 
-priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let .Some(n) = st.place(id) else { fail peebee.Refuse { status: 404 } }
-    let j = peebee.J.new()
+/// The watch state of the item at place `n`, as an object of its own.
+pub fn state(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State) {
+    let id = st.items[n].id
     j.open("{")
     j.id("Key", id)
     j.id("ItemId", id)
     fields(mut j, n, id, st.items[n].kind.plays(), user, st)
     j.close("}")
+}
+
+priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let .Some(n) = st.place(id) else { fail peebee.Refuse { status: 404 } }
+    let j = peebee.J.new()
+    state(mut j, n, user, st)
     j.reply()
 }
 

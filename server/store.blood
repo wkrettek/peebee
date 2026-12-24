@@ -196,6 +196,8 @@ pub struct State {
     /// The folder the web client is in, or nothing.
     pub web: str = ""
     pub port: u16 = 0
+    /// The sign-ins that have opened a socket, and what those users' sockets should hear of: see `live.blood`.
+    pub ears: Vec<Id> = [], pub changed: Vec<(Id, Id)> = [], pub told: u64 = 0
 }
 
 @derive(sql.Row)
@@ -392,6 +394,7 @@ pub fn State.set_watches(mut st: State, user: Id, changes: Vec<(Id, Watch)>) nee
         st.watches.insert(Seen { user, item }, w)
         let _ = st.unsaved.remove(Seen { user, item })
     }
+    if st.ears.any({ t => st.sessions.get_view(t) is .Some(s) && s.user == user }) { for (item, _) in changes { st.changed.push((user, item)) } }
 }
 
 /// Moves a resume point while something plays. This is the one change that memory has before the database.
