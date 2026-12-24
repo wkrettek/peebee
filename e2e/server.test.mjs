@@ -201,6 +201,12 @@ describe('libraries and browsing', { concurrency: false }, () => {
     const short = (await api.movies()).Items[0], long = (await api.movies('fields=MediaSources,Path')).Items[0]
     assert.deepEqual([short.MediaSources, short.Path], [undefined, undefined]); assert.equal(long.MediaSources.length, 1); assert.match(long.Path, /Blue Reef/)
   })
+  test('BROWSE-17 lists narrowed by year, letter and kind', async () => {
+    const red = (await api.movie('Red Tide')).Id, find = async q => names(await api.movies(`sortBy=SortName&${q}`))
+    for (const [q, want] of [['years=2019,2021', ['Blue Reef', 'Red Tide']], ['nameStartsWith=r', ['Red Tide']], ['nameStartsWithOrGreater=L', ['Long Drift', 'Red Tide']], ['nameLessThan=D', ['Blue Reef']],
+      ['mediaTypes=Audio', []], ['mediaTypes=Video&years=2019', ['Red Tide']], [`excludeItemIds=${red}&nameStartsWithOrGreater=L`, ['Long Drift']]]) assert.deepEqual(await find(q), want, q)
+    for (const [q, want] of [['', ['Red Tide']], ['&excludeItemTypes=Movie', []]]) assert.deepEqual(names(await api.items(`recursive=true&years=2019${q}`)), want, q)
+  })
   test('SHOW-1 seasons and episodes are in order', async () => {
     const seasons = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items
     assert.deepEqual(seasons.map(s => [s.Name, s.IndexNumber]), [['Season 1', 1], ['Season 2', 2]])

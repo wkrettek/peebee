@@ -34,6 +34,7 @@ cccb781255ed54a8 BROWSE-10 latest has films and shows, not episodes
 1a77690181125a68 BROWSE-14 items by ID, and repeated parameters
 95335cd36f967dc2 BROWSE-15 the top of everything is the libraries
 01ed812f389e4ece BROWSE-16 a list says more only when asked
+fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
 facf94b303cb4729 SHOW-1 seasons and episodes are in order
 4809f364b800b631 SHOW-2 episodes of one season
 6124478920e27e59 IMG-1 a poster beside the film is its image, with no sign-in
