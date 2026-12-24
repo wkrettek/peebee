@@ -49,9 +49,10 @@ pub fn Ask.q_all(a: Ask, name: str) -> Vec<str> {
     }
     out
 }
-/// A whole number from the query. Anything else is a bad request.
+/// A whole number from the query. Anything else is a bad request, but an empty one was only left blank.
 pub fn Ask.q_int(a: Ask, name: str) -> Option<i64> fails { Refuse } {
     let .Some(v) = a.q(name) else { return .None }
+    if v.is_empty() { return .None }
     .Some(std.num.parse_i64(v) catch { _ => fail Refuse { status: 400 } })
 }
 pub fn Ask.q_id(a: Ask, name: str) -> Option<Id> fails { Refuse } {
