@@ -3,17 +3,19 @@
 #   tools/setup.sh                 what every ticket needs: Blood, ffmpeg, Node
 #   tools/setup.sh reference       also real Jellyfin, to compare with
 #   tools/setup.sh clients         also Chrome's driver, a virtual display and the graphics libraries
+#   tools/setup.sh ios             on a Mac with Xcode instead: Blood and what the iPhone app needs
 # Then load the settings it prints:  . "${PEEBEE_TOOLS:-$HOME/.peebee}/env"
 set -eu
 tools="${PEEBEE_TOOLS:-$HOME/.peebee}"
 mkdir -p "$tools/dl"
 [ "$(id -u)" = 0 ] && sudo='' || sudo=sudo
 
+pinned() { [ -f "$2" ] && [ "$(sha256sum < "$2" | cut -d" " -f1)" = "$1" ]; }
 fetch() { # URL SHA256 FILE: downloads once, and refuses anything but the pinned file
-  if ! echo "$2  $tools/dl/$3" | sha256sum -c --status 2>/dev/null; then
+  if ! pinned "$2" "$tools/dl/$3"; then
     echo "downloading $3"
     curl -fsSL --retry 3 -o "$tools/dl/$3.part" "$1"
-    echo "$2  $tools/dl/$3.part" | sha256sum -c --status || { echo "setup: $3 is not the file we pinned" >&2; rm -f "$tools/dl/$3.part"; exit 1; }
+    pinned "$2" "$tools/dl/$3.part" || { echo "setup: $3 is not the file we pinned" >&2; rm -f "$tools/dl/$3.part"; exit 1; }
     mv "$tools/dl/$3.part" "$tools/dl/$3"
   fi
 }
@@ -77,6 +79,20 @@ clients() {
   node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
 
+if [ "$(uname)" = Darwin ]; then
+  [ "$*" = ios ] || { echo 'setup: on a Mac there is only: tools/setup.sh ios' >&2; exit 2; }
+  dir="$HOME/.blood/toolchains/v0.0.22"
+  if [ ! -x "$dir/blood" ]; then
+    fetch https://github.com/anomalyco/blood/releases/download/v0.0.22/blood-0.0.22-macos-arm64.tar.gz c25990eff1787df0a1be04a66173f5f46c32d0c9c90766ec3b28a70d6f17d5c4 blood-0.0.22-mac.tar.gz
+    rm -rf "$dir"; mkdir -p "$dir" "$HOME/.blood/bin"; tar -xzf "$tools/dl/blood-0.0.22-mac.tar.gz" -C "$dir"
+    ln -sfn toolchains/v0.0.22 "$HOME/.blood/default"; ln -sfn ../default/blood "$HOME/.blood/bin/blood"
+  fi
+  command -v xcodegen >/dev/null || brew install xcodegen
+  ui_library
+  echo "export PATH=\"$HOME/.blood/bin:\$PATH\"" > "$tools/env"
+  echo "ready. Now run:  . $tools/env && clients/build.sh ios"
+  exit 0
+fi
 packages ffmpeg curl xz-utils clang gcc wrk
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
 blood

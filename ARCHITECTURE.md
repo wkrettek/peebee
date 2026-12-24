@@ -129,6 +129,18 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 
+| File in `clients/ios/` | Owns |
+|---|---|
+| `frame.blood` | what Swift calls: events, typed text, and the app's jobs |
+| `host/Host.swift` | doing those jobs: requests, posters, and where the pictures go |
+| `host/Film.swift` | the film, with `AVPlayer`, under the page |
+| `host/Keep.swift` | the saved sign-in, in the Keychain of this device only |
+| `host/shim.m` | hooks into Blood's own `BloodViewController`, which stays as it ships |
+
+It needs a Mac: `tools/setup.sh ios`, `clients/build.sh ios`, then open `clients/ios/Peebee.xcodeproj`.
+Without one, `blood check ios` and `blood test ios` work anywhere, and `gh workflow run ios` builds it on
+GitHub and takes a picture in a simulator. A minute there costs ten, so use it sparingly.
+
 The window's loop sleeps until something happens. Wake it as `net.blood` does and don't poll.
 
 To add something: a `Msg` for what the person does, a `Want` for the request it makes, and a branch in
