@@ -10,11 +10,12 @@ tools="${PEEBEE_TOOLS:-$HOME/.peebee}"
 mkdir -p "$tools/dl"
 [ "$(id -u)" = 0 ] && sudo='' || sudo=sudo
 
+pinned() { [ -f "$2" ] && [ "$(sha256sum < "$2" | cut -d" " -f1)" = "$1" ]; }
 fetch() { # URL SHA256 FILE: downloads once, and refuses anything but the pinned file
-  if ! echo "$2  $tools/dl/$3" | sha256sum -c --status 2>/dev/null; then
+  if ! pinned "$2" "$tools/dl/$3"; then
     echo "downloading $3"
     curl -fsSL --retry 3 -o "$tools/dl/$3.part" "$1"
-    echo "$2  $tools/dl/$3.part" | sha256sum -c --status || { echo "setup: $3 is not the file we pinned" >&2; rm -f "$tools/dl/$3.part"; exit 1; }
+    pinned "$2" "$tools/dl/$3.part" || { echo "setup: $3 is not the file we pinned" >&2; rm -f "$tools/dl/$3.part"; exit 1; }
     mv "$tools/dl/$3.part" "$tools/dl/$3"
   fi
 }
