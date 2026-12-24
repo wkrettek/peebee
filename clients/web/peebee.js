@@ -27,6 +27,19 @@ function take(fn) {
 }
 
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
+// Pictures come in many at a time, so they are told together, once a frame.
+let arrived = []
+function framed(url, id) {
+  arrived.push({ Picture: { url, id } })
+  if (arrived.length > 1) return
+  requestAnimationFrame(() => {
+    const all = arrived
+    arrived = []
+    if (ui.dead) return
+    for (const event of all) give('app_hear', event)
+    send()
+  })
+}
 const jobs = {
   async Fetch({ id, method, url, auth, body }) {
     let status = 0, text = ''
@@ -41,8 +54,8 @@ const jobs = {
   Forget() { write('peebee.saved', null) },
   Picture({ url }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
-    img.onload = () => { const id = ++lastPicture; pictures.set(id, img); hear({ Picture: { url, id } }) }
-    img.onerror = () => hear({ Picture: { url, id: 0 } })
+    img.onload = () => { const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
+    img.onerror = () => framed(url, 0)
     img.src = url
   },
   Drop({ id }) { pictures.delete(id) },
@@ -54,16 +67,16 @@ const pictures = new Map(), frames = document.getElementById('pictures'), hung =
 let lastPicture = 0
 function hang(places) {
   const left = new Set(hung.keys()), count = new Map()
-  for (const { slotId, visible, rect: [x, y, w, h], clip: [cx, cy, cw, ch], radii } of places) {
+  for (const { slotId, visible, rect: [x, y, w, h], clip: [cx, cy, cw, ch] } of places) {
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
     const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`
     count.set(slotId, n + 1); left.delete(key)
     let img = hung.get(key)
     if (!img) { img = picture.cloneNode(); hung.set(key, img); frames.append(img) }
-    // No clip at all is written as an empty one.
-    const cut = !cw && !ch ? '0' : [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map(n => `${Math.max(0, n)}px`).join(' ')
-    img.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;clip-path:inset(${cut} round ${radii[0]}px)`
+    // Clipping costs time, so only what the edge of a list cuts off gets it. An empty clip means none.
+    const cut = cw || ch ? [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x] : [], trim = cut.some(n => n > 0) ? `;clip-path:inset(${cut.map(n => `${Math.max(0, n)}px`).join(' ')})` : ''
+    img.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px${trim}`
   }
   for (const key of left) { hung.get(key).remove(); hung.delete(key) }
 }

@@ -99,8 +99,7 @@ fn App.framed(mut a: App, url: str, id: u32) {
 /// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
 fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     let .Some(.Here(id)) = a.pictures.get_cloned(path) else { return false }
-    let round = v.style(ui.Style { radius: 6.0 })
-    if a.host.overlays { v.surface_styled("poster", id, .Fixed(w), .Fixed(h), round) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, round) }
+    if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image("poster", ui.Size { w, h }, ui.ImageId { raw: id }) }
     v.decorative()
     true
 }
