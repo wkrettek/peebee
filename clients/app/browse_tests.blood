@@ -1,0 +1,162 @@
+namespace peebee.app
+
+/// The requests `a` is making: id, method and what comes after the server's address.
+fn asked(mut a: App) -> Vec<(u64, str, str)> {
+    let out: Vec<(u64, str, str)> = []
+    for d in a.take() { if d is .Fetch { id, method, url, .. } { out.push((id, method.clone(), url.replace("http://s", ""))) } }
+    out
+}
+
+fn at_home() -> App {
+    let a = fresh("", r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#)
+    for (id, _, path) in asked(mut a) {
+        let body = if path.starts_with("/UserViews") { r#"{"Items":[{"Id":"m","Name":"Movies","CollectionType":"movies"}]}"# }
+            else if path.starts_with("/Items/Latest") { r#"[{"Id":"f1","Name":"Red Tide (2019)","Type":"Movie","ProductionYear":2019,"RunTimeTicks":4000000000,"UserData":{"Played":false,"IsFavorite":false,"PlaybackPositionTicks":1000000000}},{"Id":"s1","Name":"Fin Tales","Type":"Series"}]"# }
+            else { r#"{"Items":[]}"# }
+        a.hear(.Reply { id, status: 200, body })
+    }
+    a
+}
+
+/// What is on the screen: `role name`, in order.
+fn screen_of(a: App) -> Vec<str> {
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let out: Vec<str> = []
+    for s in seen(w) { out.push("${s.role} ${s.name}") }
+    out
+}
+
+fn type_search(mut a: App, words: str) {
+    a.search.set(words)
+    a.look()
+}
+
+test "titles lose their year and nothing else" {
+    assert title_of("Red Tide (2019)") == "Red Tide"
+    for same in ["Red Tide", "(2019)", "Area (51x1)", "2019", "Film(2019)", ""] { assert title_of(same) == same }
+}
+
+test "times read the way people say them" {
+    assert clock(1000000000) == "1:40" && clock(0) == "0:00" && clock(37250000000) == "1:02:05"
+    assert length(4000000000) == "7 min" && length(36000000000) == "1 h" && length(61200000000) == "1 h 42 min" && length(50000000) == "1 min"
+}
+
+test "home shows only the rows that have something" {
+    let all = screen_of(at_home())
+    for want in ["button Movies", "textbox Search", "heading Recently added", "button Red Tide", "button Fin Tales"] { assert all.contains(want) }
+    assert !all.contains("heading Continue watching") && !all.contains("heading Next up")
+}
+
+test "a film page offers to resume, until it is marked watched" {
+    let a = at_home()
+    press(mut a, .Show("f1"))
+    let all = screen_of(a)
+    for want in ["heading Red Tide", "text 2019 · 7 min", "button Resume from 1:40", "button Play", "button Mark watched", "button Favourite", "button Back"] { assert all.contains(want) }
+    press(mut a, .Flip { id: "f1", what: .Played })
+    let after = screen_of(a)
+    assert after.contains("button Mark unwatched") && !after.contains("button Resume from 1:40")
+}
+
+test "a refused change goes back" {
+    let a = at_home()
+    press(mut a, .Flip { id: "f1", what: .Favourite })
+    assert (a.item("f1") ?? Item { id: "", title: "", kind: "" }).favourite
+    let sent = asked(mut a)
+    assert sent.len() == 1 && sent[0].1 == "POST" && sent[0].2 == "/UserFavoriteItems/f1?userId=u1"
+    a.hear(.Reply { id: sent[0].0, status: 500, body: "" })
+    assert !(a.item("f1") ?? Item { id: "", title: "", kind: "", favourite: true }).favourite && !a.note.is_empty()
+}
+
+test "pressing twice ends where the last press left it" {
+    let a = at_home()
+    press(mut a, .Flip { id: "f1", what: .Favourite })
+    press(mut a, .Flip { id: "f1", what: .Favourite })
+    let first = asked(mut a)
+    assert first.len() == 1
+    a.hear(.Reply { id: first[0].0, status: 200, body: r#"{"IsFavorite":true}"# })
+    let second = asked(mut a)
+    assert second.len() == 1 && second[0].1 == "DELETE"
+    a.hear(.Reply { id: second[0].0, status: 200, body: r#"{"IsFavorite":false}"# })
+    assert asked(mut a).is_empty() && !(a.item("f1") ?? Item { id: "", title: "", kind: "", favourite: true }).favourite
+}
+
+test "an answer from before a change doesn't undo it" {
+    let a = at_home()
+    let old = r#"{"Id":"f1","Name":"Red Tide (2019)","Type":"Movie","UserData":{"Played":false}}"#
+    press(mut a, .Show("f1"))
+    let page = asked(mut a)[0].0
+    press(mut a, .Flip { id: "f1", what: .Played })
+    let mark = asked(mut a)[0].0
+    // The page's answer overtakes the change's, and then comes a second one that was on its way.
+    a.hear(.Reply { id: page, status: 200, body: old.clone() })
+    assert screen_of(a).contains("button Mark unwatched")
+    press(mut a, .Back)
+    press(mut a, .Show("f1"))
+    let again = asked(mut a)
+    a.hear(.Reply { id: mark, status: 200, body: r#"{"Played":true}"# })
+    for (id, _, path) in again { if path.starts_with("/Items/f1") { a.hear(.Reply { id, status: 200, body: old.clone() }) } }
+    assert screen_of(a).contains("button Mark unwatched") && asked(mut a).is_empty()
+    // What is asked for afterwards is believed: another device may have changed it.
+    press(mut a, .Back)
+    let _ = asked(mut a)
+    press(mut a, .Show("f1"))
+    for (id, _, path) in asked(mut a) { if path.starts_with("/Items/f1") { a.hear(.Reply { id, status: 200, body: old.clone() }) } }
+    assert screen_of(a).contains("button Mark watched")
+}
+
+test "typing quickly sends one search at a time, and ends with the last" {
+    let a = at_home()
+    type_search(mut a, "t")
+    type_search(mut a, "tr")
+    type_search(mut a, "tr&")
+    let first = asked(mut a)
+    assert first.len() == 1 && first[0].2.ends_with("searchTerm=t")
+    a.hear(.Reply { id: first[0].0, status: 200, body: r#"{"Items":[]}"# })
+    // Nothing was found for "t", but that isn't what is being looked for any more.
+    assert !screen_of(a).contains("text Nothing found")
+    let last = asked(mut a)
+    assert last.len() == 1 && last[0].2.ends_with("searchTerm=tr%26")
+    a.hear(.Reply { id: last[0].0, status: 200, body: r#"{"Items":[]}"# })
+    assert screen_of(a).contains("text Nothing found") && asked(mut a).is_empty()
+}
+
+test "a show lists its episodes under their seasons" {
+    let a = at_home()
+    press(mut a, .Show("s1"))
+    for (id, _, path) in asked(mut a) {
+        if path.starts_with("/Shows/s1/Episodes") {
+            a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"e1","Name":"One","SeasonName":"Season 1"},{"Id":"e2","Name":"Two","SeasonName":"Season 1"},{"Id":"e3","Name":"Three","SeasonName":"Season 2"}]}"# })
+        }
+    }
+    let all = screen_of(a)
+    all.retain { s => s.starts_with("heading Season") || s == "button One" || s == "button Two" || s == "button Three" }
+    assert all == ["heading Season 1", "button One", "button Two", "heading Season 2", "button Three"]
+}
+
+test "signing out leaves nothing of the library behind" {
+    let a = at_home()
+    type_search(mut a, "red")
+    press(mut a, .SignOut)
+    assert a.shelves.is_empty() && a.search.value == "" && a.views.is_empty()
+}
+
+test "long titles break into lines, and none is lost without a sign" {
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    let a = at_home()
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { _, mut v =>
+        let f = ui.Font.sized(15.0, ui.FACE_MEDIUM)
+        let room = v.measure_text("the longest", f)
+        assert wrap(mut v, "short", f, room, 3) == ["short"]
+        let words = wrap(mut v, "one of the longest names", f, room, 9)
+        assert words.len() > 1 && std.text.join(words, " ") == "one of the longest names"
+        let one = wrap(mut v, "Donaudampfschifffahrtsgesellschaft", f, room, 9)
+        assert one.len() > 1 && std.text.join(one, "") == "Donaudampfschifffahrtsgesellschaft"
+        assert std.text.join(wrap(mut v, "東京の長い一日東京の長い一日東京の長い一日", f, room, 9), "") == "東京の長い一日東京の長い一日東京の長い一日"
+        let cut = wrap(mut v, "one of the longest names there ever was", f, room, 2)
+        assert cut.len() == 2 && cut[1].ends_with("…")
+        for l in cut { assert v.measure_text(l, f) <= room }
+    })
+}
