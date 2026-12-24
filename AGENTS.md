@@ -23,6 +23,8 @@ training: look things up with `blood guide`, `blood map --sig` and `blood show`,
    owns it. If that blocks you, make the smallest change you can and say so in the pull request.
 4. Open a pull request that says `Closes #12` and lists the tests you ran and their results.
    If you stop early, push what you have and comment where you got to.
+5. Once it is merged, look at the issues that were waiting for yours. If they wait for nothing else,
+   change their label from `blocked` to `ready`.
 
 ## Rules
 
