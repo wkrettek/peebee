@@ -62,6 +62,11 @@ second works out password hashes, which take 0.1 s, and a third scans. They hold
 moments, leave what they made in `State.late`, and wake the first, which saves it. Ask for a scan by
 setting `scan_wanted`.
 
+The other threads only exist while they have work. `serve_all` in `main.blood` starts them when
+something is asked of them and ends them when `errands` is back to 0, because a server that waits beside
+them wakes every second (see below). To give another thread work, count it with `started` first, and
+have the thread call `finished` when its result is where the first one will look.
+
 **Streams.** `hls.blood` turns a request into an `Order`, and `media.blood` answers it with
 `Answer.Later`. That thread sleeps on one channel. ffmpeg says on its output when a piece is finished,
 and one of six `listen` threads passes that on, so nobody looks to see whether a file is there yet.
@@ -139,7 +144,8 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 - `Task.cancel` doesn't end a `Process.run` that is waiting. Use `spawn_io` and look up now and then,
   as `probe.blood` does.
 - A poller inside a task scope wakes every second, whatever its timeout (`CANCEL_POLL_BACKSTOP_NS`
-  in `std`). An idle server therefore wakes once a second. PERF-4 has to get round that.
+  in `std`). Outside one it sleeps until something happens. Blood seals the ways to leave a scope for a
+  moment, so an idle server has to be outside it for real.
 - `blood build --dev` takes 25 s where a release build takes 100 s. Run the tests on it with
   `PEEBEE=path e2e/run.sh peebee`.
 - Another thread wakes the server with `std.sys.Waker.wake`. Never use a short timeout for that: it

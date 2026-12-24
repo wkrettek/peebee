@@ -20,6 +20,8 @@ pub service Answers {
     fn answer(line: u64, req: http.Request) -> Option<peebee.Answer>
     /// Another thread woke the server. Answers it finished are moved into `out`.
     fn woken(mut out: Vec<Done>)
+    /// Whether other threads have work that isn't finished.
+    fn busy() -> bool
 }
 
 /// The one C function we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
@@ -83,17 +85,18 @@ priv struct Line {
     due: u64 = 0
 }
 
-priv struct Loop {
-    poll: std.sys.Poller, listener: i32
+/// Every connection, and what is waited for.
+pub struct Loop {
+    priv poll: std.sys.Poller, priv listener: i32
     /// How many connections there may be.
-    most: u64
-    lines: Vec<Line> = [], free: Vec<u64> = [], open: u64 = 0
-    now: u64 = 0, second: i64 = 0, date: [u8; 37] = [0; 37]
+    priv most: u64
+    priv lines: Vec<Line> = [], priv free: Vec<u64> = [], priv open: u64 = 0
+    priv now: u64 = 0, priv second: i64 = 0, priv date: [u8; 37] = [0; 37]
     /// No deadline is before this.
-    next_due: u64 = std.u64.MAX
+    priv next_due: u64 = std.u64.MAX
     /// When to listen again, or 0.
-    resume: u64 = 0
-    stopping: bool = false
+    priv resume: u64 = 0
+    priv stopping: bool = false
 }
 
 /// Has the system's call `f` borrow a descriptor that we keep as a number.
@@ -104,18 +107,31 @@ priv fn lend<T>(raw: i32, f: |std.os.Fd| -> T) -> T {
     out
 }
 
-/// Serves until a signal arrives. `poll` already has a waker with the token [[WAKE]].
-pub fn run(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher)
-    needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+/// Starts to listen. `poll` already has a waker with the token [[WAKE]].
+pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher) -> Loop
+    needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
 {
     std.sys.Net.set_nonblocking(listener, true)?
     let s = Loop { poll: move poll, listener: listener.borrow().raw_fd(), most: room(std.sys.Fs.read_text("/proc/self/limits") ?? "") }
     std.sys.Poll.register(mut s.poll, s.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     if std.sys.Signals.poll_fd(signals) is .Some(f) { std.sys.Poll.register(mut s.poll, f.raw_fd(), std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
+    s.tell_time()
+    s
+}
+
+/// Whether a signal has arrived and the last connection is closed.
+pub fn Loop.over(s: Loop) -> bool { s.stopping && s.open == 0 }
+
+/// Stops waiting for anything.
+pub fn Loop.end(mut s: Loop) needs { std.sys.Poll } { std.sys.Poll.close(mut s.poll) ?? () }
+
+/// Serves until it is over, or until [[Answers.busy]] is no longer `busy`.
+pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
+    needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+{
     let events: Vec<std.sys.PollEvent> = []
     let done: Vec<Done> = []
-    s.tell_time()
-    loop {
+    while !s.over() && Answers.busy() == busy {
         let wait: Option<u64> = if s.next_due == std.u64.MAX { .None } else { .Some((s.next_due - std.num.min(s.now, s.next_due)) * 1000000) }
         let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
         s.tell_time()
@@ -136,9 +152,7 @@ pub fn run(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.Sign
             }
         }
         if s.now >= s.next_due { s.sweep() }
-        if s.stopping && s.open == 0 { break }
     }
-    std.sys.Poll.close(mut s.poll) ?? ()
 }
 
 /// How many connections fit in the number of files the system lets us open: a viewer takes two.
