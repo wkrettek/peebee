@@ -1,0 +1,62 @@
+/// Posters: fetched and made the right size away from the window's thread.
+namespace peebee.native
+
+/// Twice the size of a card, for screens with small pixels.
+const POSTER_W: u64 = 300
+const POSTER_H: u64 = 450
+
+/// A picture that is ready to draw. No pixels means that there is none to be had.
+struct Poster { url: str, pixels: Vec<u8> }
+
+/// Fetches a picture, without a sign-in because posters need none.
+fn picture(url: str) -> Vec<u8> needs { http.Client } fails { http.ClientError, image.Error } {
+    let answer = http.Client.execute(http.ClientRequest.get(url))?
+    if answer.status != 200 { return [] }
+    let p = image.decode(answer.body.view_of(), image.Caps { max_pixels: 40_000_000 })?
+    fit(p.pixels, p.w.to_u64(), p.h.to_u64())
+}
+
+/// Fills a poster's shape with the middle of a `w` by `h` picture. Each point is the average of the
+/// part it stands for, so that small letters stay readable.
+fn fit(rgba: [u8], w: u64, h: u64) -> Vec<u8> {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 { return [] }
+    // The largest part with a poster's shape.
+    let wide = w * POSTER_H > h * POSTER_W
+    let cw = if wide { std.num.max(h * POSTER_W / POSTER_H, 1) } else { w }
+    let ch = if wide { h } else { std.num.max(w * POSTER_H / POSTER_W, 1) }
+    let left = (w - cw) / 2
+    let top = (h - ch) / 2
+    let out: Vec<u8> = Vec.with_capacity(POSTER_W * POSTER_H * 4)
+    for y in 0..POSTER_H {
+        let y0 = top + y * ch / POSTER_H
+        let y1 = std.num.max(top + (y + 1) * ch / POSTER_H, y0 + 1)
+        for x in 0..POSTER_W {
+            let x0 = left + x * cw / POSTER_W
+            let x1 = std.num.max(left + (x + 1) * cw / POSTER_W, x0 + 1)
+            let sum: [u64; 4] = [0; 4]
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let at = (sy * w + sx) * 4
+                    for c in 0..4 { sum[c] += rgba[at + c].to_u64() }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0)
+            for c in 0..4 { out.push((sum[c] / n).to_u8()) }
+        }
+    }
+    out
+}
+
+test "a picture is cropped to its middle and keeps its colours" {
+    // Four points wide and one high: red, green, green, blue.
+    let row: Vec<u8> = [255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
+    let out = fit(row, 4, 1)
+    assert out.len() == POSTER_W * POSTER_H * 4
+    assert out[0] == 0 && out[1] == 255 && out[2] == 0 && out[3] == 255
+    // Two points become one shape's worth of averages when made smaller.
+    let big: Vec<u8> = []
+    for n: u64 in 0..600 * 900 { for c: u64 in 0..4 { big.push(if c == 3 || n % 2 == 0 { 200 } else { 100 }) } }
+    let small = fit(big, 600, 900)
+    assert small[0] == 150 && small[3] == 200
+    assert fit(row, 0, 1).is_empty() && fit(row, 40, 40).is_empty()
+}

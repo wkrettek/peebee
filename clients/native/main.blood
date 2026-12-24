@@ -38,7 +38,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 }
 
 /// Where the request threads and the window meet.
-struct Desk { answers: Vec<peebee.app.Event> }
+struct Desk { answers: Vec<peebee.app.Event>, posters: Vec<Poster> = [] }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
@@ -106,10 +106,13 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     let seen = ""
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {
+        if app.follow(scene) { scene.invalidate() }
         // What the app wants done.
         for d in app.take() {
             match d {
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
+                .Picture { url } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
+                .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
                 .Forget => keep.forget()
                 // Issue 11 plays it. Until then the app says that it can't.
@@ -134,12 +137,16 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
         if !window.poll_inputs_with(wait, mut into, mut scene, mut app, text, peebee.app.draw, peebee.app.on) { break }
         // Answers that came in.
-        let answers = std.sync.Shared.with_mutex(desk, { mut d => std.mem.take(mut d.answers) })
-        if !answers.is_empty() {
+        let (answers, posters) = std.sync.Shared.with_mutex(desk, { mut d => (std.mem.take(mut d.answers), std.mem.take(mut d.posters)) })
+        if !answers.is_empty() || !posters.is_empty() {
             let bin = std.bytes.Bytes.new()
             while (std.sys.Net.recv_upto(hear, mut bin, 64) ?? 0) == 64 {}
             if bell is .Some(b) { let _ = b.rearm() }
             for a in move answers { app.hear(move a) }
+            for p in posters {
+                let id = if p.pixels.is_empty() { 0 } else { window.upload_image(p.pixels, POSTER_W, POSTER_H).raw }
+                app.hear(.Picture { url: p.url.clone(), id })
+            }
             scene.invalidate()
         }
     }

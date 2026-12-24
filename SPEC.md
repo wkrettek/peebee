@@ -334,8 +334,7 @@ client, and never includes a password.
 ## Not specified yet
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
-online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality; hiding the player's controls
-while a film plays;
+online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; live updates over WebSocket; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.

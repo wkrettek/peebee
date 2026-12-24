@@ -1,12 +1,12 @@
 /// Watching something: what to ask the server for, where the film is, its subtitles and its controls.
 ///
-/// The host plays the picture and sound in the slot [[PICTURE]] and says where it is with
+/// The host plays the picture and sound in the slot [[FILM]] and says where it is with
 /// [[Event.Media]]. Time here is the film's own, in seconds, so nothing needs a clock: the controls
 /// hide after three seconds of film, and the server hears the position every ten.
 namespace peebee.app
 
-/// The `v.surface` slot that the picture goes in.
-pub const PICTURE: u32 = 1
+/// The `v.surface` slot that the picture goes in. Hosts number posters from 1 up, so this is out of their way.
+pub const FILM: u32 = 2_000_000_000
 /// How far the skip buttons and arrow keys go.
 const SKIP: f64 = 10.0
 /// How long the controls stay after the pointer or a key was last used.
@@ -363,7 +363,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.key(.Left, ui.Mods {}, .Skip(-SKIP))
     v.key(.Right, ui.Mods {}, .Skip(SKIP))
     v.stack("player", ui.Box.fill()) { mut v =>
-        v.surface("picture", PICTURE, .Fill, .Fill)
+        v.surface("picture", FILM, .Fill, .Fill)
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(shown, mut v) }) { mut v => top(a, p.title, mut v) }
             v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>

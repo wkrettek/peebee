@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
 [ $# -gt 0 ] || set -- web native
+blood pkg fetch
 out="$(cd .. && pwd)/build"
 for what in "$@"; do
   case "$what" in

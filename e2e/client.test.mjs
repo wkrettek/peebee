@@ -44,8 +44,10 @@ const scenario = (title, fn, ms = 60000) => test(`${title} [${CLIENT}]`, { timeo
 })
 const signIn = async (name = USER, pass = PASS) => { await app.fill('Name', name); await app.fill('Password', pass); await app.click('Sign in', 'button') }
 const home = async () => { await signIn(); await app.see('Movies', { role: 'button' }) }
+/// Opens a library. Home shows some of the same films, so wait until it is really the library's.
+const library = async name => { await app.click(name, 'button'); await app.see(name, { role: 'heading' }) }
 /// Opens a film's page from its library.
-const film = async name => { await app.click('Movies', 'button'); await app.click(name, 'button'); await app.see('Play', { role: 'button' }) }
+const film = async name => { await library('Movies'); await app.click(name, 'button'); await app.see('Play', { role: 'button' }) }
 const play = async (name, button = 'Play') => { await film(name); await app.click(button, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
 const movie = name => api.movie(name)
 
@@ -104,7 +106,7 @@ scenario('APP-10 home shows only rows that have something', async () => {
 })
 const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tide']
 scenario('APP-11 a library lists its films by name', async () => {
-  await home(); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
+  await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
 })
 scenario('APP-12 titles leave out the year', async () => {
@@ -132,7 +134,7 @@ scenario('APP-15 watched and favourite change at once', async () => {
   }
 })
 scenario('APP-16 a show lists its seasons and episodes', async () => {
-  await home(); await app.click('Shows', 'button'); await app.click('Fin Tales', 'button')
+  await home(); await library('Shows'); await app.click('Fin Tales', 'button')
   const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
   assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
   await app.click('Fin Tales S01E02', 'button'); await app.see('Play', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
@@ -210,7 +212,7 @@ scenario('APP-28 a film that cannot be played says so', async () => {
   assert.equal((await addLibrary(api, 'Lost', 'movies', dir)).status, 204)
   try {
     await scan(api, 'Lost Reel', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Lost Reel' && i.RunTimeTicks > 0)); rmSync(f)
-    await home(); await app.click('Lost', 'button'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
+    await home(); await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
     await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
 })

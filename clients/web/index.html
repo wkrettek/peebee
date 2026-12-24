@@ -16,6 +16,8 @@
   /* What a screen reader needs and the canvas can't say. It sits where the words are drawn. */
   #words { position: absolute; inset: 0; pointer-events: none; overflow: hidden; color: transparent }
   #words > * { position: absolute; margin: 0; overflow: hidden; white-space: nowrap; font: inherit }
+  #pictures { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
+  #pictures > img { position: absolute; object-fit: cover }
   #error { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center }
 </style>
 <video id="picture" playsinline hidden aria-hidden="true"></video>
@@ -24,6 +26,7 @@
   <canvas id="labels" aria-hidden="true"></canvas>
   <div id="access"></div>
 </div>
+<div id="pictures" aria-hidden="true"></div>
 <div id="words"></div>
 <noscript>Peebee needs JavaScript.</noscript>
 <script type="module" src="peebee.js"></script>

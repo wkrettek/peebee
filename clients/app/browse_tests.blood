@@ -160,3 +160,57 @@ test "long titles break into lines, and none is lost without a sign" {
         for l in cut { assert v.measure_text(l, f) <= room }
     })
 }
+
+/// Lets the app look at a window, and gives what it asks for: pictures by address, and numbers to drop.
+fn followed(mut a: App) -> (Vec<str>, Vec<u32>) {
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    let _ = a.follow(w)
+    let wanted: Vec<str> = []
+    let dropped: Vec<u32> = []
+    for d in a.take() {
+        if d is .Picture { url } { wanted.push(url.clone()) }
+        if d is .Drop { id } { dropped.push(id) }
+    }
+    (wanted, dropped)
+}
+
+fn with_posters(count: u64) -> App {
+    let a = at_home()
+    press(mut a, .Open(0))
+    let items: Vec<str> = []
+    for n in 0..count { items.push("{\"Id\":\"p$n\",\"Name\":\"Film $n (2001)\",\"Type\":\"Movie\",\"ImageTags\":{\"Primary\":\"t$n\"}}") }
+    let body = "{\"Items\":[${std.text.join(items, ",")}]}"
+    for (id, _, path) in asked(mut a) { if path.starts_with("/Items?") { a.hear(.Reply { id, status: 200, body: body.clone() }) } }
+    a
+}
+
+test "a poster is asked for once, and takes the title's place when it is in" {
+    let a = with_posters(1)
+    let (wanted, _) = followed(mut a)
+    assert wanted == ["http://s/Items/p0/Images/Primary?tag=t0&fillWidth=300&fillHeight=450&quality=90"]
+    assert followed(mut a).0.is_empty()
+    press(mut a, .Show("p0"))
+    assert !screen_of(a).contains("img Poster of Film 0")
+    a.hear(.Picture { url: wanted[0].clone(), id: 7 })
+    assert screen_of(a).contains("img Poster of Film 0")
+    // Signing out lets go of it, and of one that comes in too late.
+    press(mut a, .SignOut)
+    assert followed(mut a).1 == [7]
+    a.hear(.Picture { url: wanted[0].clone(), id: 8 })
+    assert followed(mut a).1 == [8]
+}
+
+test "a poster that can't be had is tried again on the next visit" {
+    let a = with_posters(1)
+    let (wanted, _) = followed(mut a)
+    a.hear(.Picture { url: wanted[0].clone(), id: 0 })
+    assert followed(mut a).0.is_empty()
+    press(mut a, .Show("p0"))
+    assert followed(mut a).0 == wanted
+}
+
+test "a large library asks only for the posters near the window" {
+    let a = with_posters(2000)
+    let (wanted, _) = followed(mut a)
+    assert wanted.len() > 0 && wanted.len() < 100
+}

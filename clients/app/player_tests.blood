@@ -29,7 +29,7 @@ fn wishes(mut a: App) -> Vec<str> {
                 let v = std.json.Value.parse(body) catch { _ => { out.push(url.clone()); continue } }
                 out.push("$url ${number(v, "PositionTicks")}")
             }
-            .Save { .. } | .Forget => {}
+            .Save { .. } | .Forget | .Picture { .. } | .Drop { .. } => {}
         }
     }
     out

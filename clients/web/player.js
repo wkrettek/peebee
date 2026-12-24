@@ -1,5 +1,5 @@
 // Plays films in the <video> element under the canvas, as the app asks, and says where they are.
-const PICTURE = 1 // `PICTURE` in app/player.blood
+const FILM = 2_000_000_000 // `FILM` in app/player.blood
 
 // What this browser can decode, as Jellyfin's DeviceProfile. It is asked, never guessed from its name.
 export function abilities() {
@@ -80,7 +80,7 @@ export function player(v, hear) {
   }
   /// Puts the picture where the app left room for it.
   function place(surfaces) {
-    const s = surfaces?.find(s => s.slotId === PICTURE && s.visible)
+    const s = surfaces?.find(s => s.slotId === FILM && s.visible)
     v.hidden = !s
     if (s) { const [x, y, w, h] = s.rect, css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (v.style.cssText !== css) v.style.cssText = css }
   }
