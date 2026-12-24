@@ -1,0 +1,10 @@
+/// Runs `peebee.app` in a browser. `host.js` does what the app asks for.
+Package {
+    name: "peebee.web"
+    deps: [
+        Dep { name: "ui" }
+        Dep { name: "ui.web" }
+        Dep { name: "peebee.app" }
+    ]
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "app_*"], common: Link { c_sources: ["half.c"], c_flags: ["-std=c23"] } }
+}

@@ -42,17 +42,37 @@ reference() {
   mkdir -p "$tools/jellyfin"
   tar -xJf "$tools/dl/jellyfin-12.4.tar.xz" -C "$tools/jellyfin"
 }
+# Blood's own UI library, copied into the clients' workspace from the commit that is 0.0.22.
+ui_library() {
+  commit=0d07ddcf89721ce27cff19f8a346029fc0f28937 src="$tools/blood-src" to="$(cd "$(dirname "$0")/.." && pwd)/clients/pkg"
+  [ "$(cat "$to/.commit" 2>/dev/null)" = "$commit" ] && return
+  if [ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
+    echo "downloading Blood's UI library"
+    rm -rf "$src"; git init -q --object-format=sha1 "$src"
+    git -C "$src" remote add origin https://github.com/anomalyco/blood
+    git -C "$src" config core.sparseCheckout true
+    printf '/LICENSE\n/pkg/abi/\n/pkg/ui/\n/pkg/verify/\n' > "$src/.git/info/sparse-checkout"
+    git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$commit"
+    git -C "$src" checkout -q "$commit"
+  fi
+  rm -rf "$to"; mkdir -p "$to"
+  cp -r "$src/pkg/." "$to/"; cp "$src/LICENSE" "$to/LICENSE"
+  echo "$commit" > "$to/.commit"
+}
 clients() {
   packages xvfb xdotool unzip clang-19 lld-19 mesa-vulkan-drivers libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
     libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev \
     libxcb-xinput-dev libxcb-xkb-dev libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev fonts-dejavu-core
   fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
-  [ -f "$tools/wgpu/lib/libwgpu_native.so" ] || unzip -qo "$tools/dl/wgpu-29.zip" -d "$tools/wgpu"
-  cat > "$tools/wgpu-cc" <<EOF
-#!/bin/sh
-exec clang-19 -DUI_LINUX_HAS_WGPU=1 -I"$tools/wgpu/include" -L"$tools/wgpu/lib" -Wl,-rpath,"$tools/wgpu/lib" "\$@"
-EOF
-  chmod +x "$tools/wgpu-cc"
+  # In /usr/local, because Blood lets a downloaded package use only its own headers and the system's.
+  if ! cmp -s "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so 2>/dev/null; then
+    unzip -qo "$tools/dl/wgpu-29.zip" -d "$tools/wgpu"
+    $sudo mkdir -p /usr/local/include/webgpu /usr/local/lib
+    $sudo cp "$tools/wgpu/include/webgpu/webgpu.h" "$tools/wgpu/include/webgpu/wgpu.h" /usr/local/include/webgpu/
+    $sudo cp "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+    $sudo ldconfig
+  fi
+  ui_library
   command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
   node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
@@ -71,7 +91,7 @@ pw=''; for d in "$tools/node/node_modules/playwright" "$(npm root -g 2>/dev/null
   echo "export JELLYFIN=\"$tools/jellyfin/jellyfin/jellyfin\" JELLYFIN_FFMPEG=\"$tools/ff/ffmpeg\""
   echo "export MEDIA=\"$tools/media\""
   if [ -n "$pw" ]; then echo "export PLAYWRIGHT=\"$pw\""; fi
-  if [ -x "$tools/wgpu-cc" ]; then echo "export BLOOD_CC=\"$tools/wgpu-cc\" VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"; fi
+  if command -v clang-19 >/dev/null && [ -f /usr/local/lib/libwgpu_native.so ]; then echo "export BLOOD_CC=clang-19 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"; fi
 } > "$tools/env"
 "$HOME/.blood/bin/blood" --version
 echo "ready. Now run:  . $tools/env"

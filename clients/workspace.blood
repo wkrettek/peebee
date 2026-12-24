@@ -1,0 +1,9 @@
+/// The clients are a workspace of their own, because Blood's `ui` has to be in it: 0.0.22 can't
+/// compile that library as a download on Linux. `tools/setup.sh clients` puts it in `pkg/`.
+Workspace {
+    members: [
+        "app", "web"
+        "pkg/abi", "pkg/verify", "pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/ui/web"
+    ]
+    toolchain: "0.0.22"
+}

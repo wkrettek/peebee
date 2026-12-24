@@ -1,0 +1,110 @@
+namespace peebee.app
+
+fn type_into(mut f: ui.TextField, s: str) { f.set(s) }
+
+fn fresh(server: str, saved: str) -> App {
+    App.start(Host { server: server.clone(), client: "Test", device: "box", device_id: "d1", version: "1", saved: saved.clone() })
+}
+
+/// Sends one message, as pressing something would.
+fn press(mut a: App, move m: Msg) { let _ = on(mut a, move m, ui.Cmds.new<Msg>()) }
+
+/// The one request `a` is making: its id, method, address, sign-in header and body.
+fn request(mut a: App) -> (u64, str, str, str, str) {
+    for d in a.take() { if d is .Fetch { id, method, url, auth, body } { return (id, method.clone(), url.clone(), auth.clone(), body.clone()) } }
+    (0, "", "", "", "")
+}
+
+const WELCOME: str = r#"{"User":{"Id":"u1","Name":"fin"},"AccessToken":"tok"}"#
+
+fn signed_in() -> App {
+    let a = fresh("http://s", "")
+    type_into(mut a.name, "fin")
+    type_into(mut a.pass, "secret")
+    press(mut a, .SignIn)
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: WELCOME })
+    a
+}
+
+test "signing in sends the name and password, then keeps only the token" {
+    let a = fresh("http://s", "")
+    assert a.screen() == .SignIn && !a.asks_server()
+    type_into(mut a.name, " fin ")
+    type_into(mut a.pass, "secret")
+    press(mut a, .SignIn)
+    let (id, method, url, auth, body) = request(mut a)
+    assert method == "POST" && url == "http://s/Users/AuthenticateByName"
+    assert auth.contains("DeviceId=\"d1\"") && !auth.contains("Token")
+    assert body == r#"{"Username":"fin","Pw":"secret"}"#
+    a.hear(.Reply { id, status: 200, body: WELCOME })
+    assert a.screen() == .Home && a.pass.value == ""
+    let saved = ""
+    for d in a.take() { if d is .Save { text } { saved = text.clone() } }
+    assert saved == r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#
+}
+
+test "a wrong password keeps the name and stays" {
+    let a = fresh("http://s", "")
+    type_into(mut a.name, "fin")
+    type_into(mut a.pass, "nope")
+    press(mut a, .SignIn)
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 401, body: "" })
+    assert a.note == "Wrong name or password" && a.screen() == .SignIn && a.name.value == "fin"
+}
+
+test "no answer can be tried again" {
+    let a = fresh("", "")
+    assert a.asks_server()
+    type_into(mut a.server, "nas:8096/")
+    type_into(mut a.name, "fin")
+    press(mut a, .SignIn)
+    let (id, _, url, _, _) = request(mut a)
+    assert url == "http://nas:8096/Users/AuthenticateByName"
+    a.hear(.Reply { id, status: 0, body: "" })
+    assert a.note == "Can't reach the server"
+    press(mut a, .Retry)
+    let (again, _, _, _, _) = request(mut a)
+    assert again > id && a.note == ""
+}
+
+test "a saved sign-in goes straight home" {
+    let a = fresh("", r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#)
+    assert a.screen() == .Home
+    let (_, _, url, auth, _) = request(mut a)
+    assert url == "http://s/UserViews?userId=u1" && auth.contains("Token=\"tok\"")
+}
+
+test "signing out tells the server and forgets" {
+    let a = signed_in()
+    let _ = a.take()
+    press(mut a, .SignOut)
+    assert a.screen() == .SignIn && a.me.token == ""
+    let told = false
+    let forgot = false
+    for d in a.take() {
+        if d is .Fetch { url, auth, .. } { told = url == "http://s/Sessions/Logout" && auth.contains("tok") }
+        if d is .Forget { forgot = true }
+    }
+    assert told && forgot
+}
+
+test "an ended sign-in asks to sign in again" {
+    let a = signed_in()
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies","CollectionType":"movies"}]}"# })
+    press(mut a, .Open(0))
+    assert a.screen() == .Library { id: "m", name: "Movies" }
+    let (next, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: next, status: 401, body: "" })
+    assert a.screen() == .SignIn && a.note == "Please sign in again" && a.name.value == "fin"
+}
+
+test "an answer that comes after signing out changes nothing" {
+    let a = signed_in()
+    let (id, _, _, _, _) = request(mut a)
+    press(mut a, .SignOut)
+    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies"}]}"# })
+    assert a.views.is_empty() && a.screen() == .SignIn
+}

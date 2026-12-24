@@ -1,12 +1,13 @@
 # How Peebee is put together
 
 ```
-build.sh        builds build/peebee, build/web/ and build/peebee-native
-server/         package peebee          the server
-app/            package peebee.app      both clients' screens and logic, with no input or output
-web/            package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
-native/         package peebee.native   runs app/ in a Linux window
-e2e/  perf/     tests and measurements
+build.sh           builds everything into build/: peebee, web/ and peebee-native
+server/            package peebee          the server
+clients/app/       package peebee.app      both clients' screens and logic, with no input or output
+clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
+clients/native/    package peebee.native   runs app/ in a Linux window
+clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
+e2e/  perf/        tests and measurements
 ```
 
 ## Server
@@ -39,6 +40,23 @@ people can work in two areas without touching the same file.
 
 ## Clients
 
+The clients are a separate workspace. Run `blood` from `clients/`, and build with
+`clients/build.sh web` or `native`.
+
+| File in `clients/app/` | Owns |
+|---|---|
+| `app.blood` | the state, messages, requests and what each answer changes |
+| `draw.blood` | the page around every screen, the sign-in screen and home |
+| `secret.blood` | the password box |
+| `tree.blood` | what is on the screen, for screen readers and the tests |
+| `browse.blood` | library, search, film and show screens (issue 9) |
+| `player.blood` | the player (issue 10) |
+
+To add something: a `Msg` for what the person does, a `Want` for the request it makes, and a branch in
+`App.reply` for the answer. Test it in `app_tests.blood`, where no window or server is needed.
+`heading()` marks a heading, and `v.decorative()` hides what a screen reader shouldn't repeat.
+
+
 `app/` turns a state and an event into a new state and a list of things to do ("fetch this", "play
 that from 1:40"). The hosts do them and send back what happened. It never touches the network, a
 clock or a file, so both clients behave the same and it can be tested without a window.
@@ -58,8 +76,10 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
   and not a short `tick_ms`, which wakes an idle server.
 - Child processes (`std.sys.IoChild`) and file handles must be consumed exactly once. To hold one in a
   list, use `Vec<Option<T>>` with `Vec.new_linear`, and swap it out to use it.
-- `ui` on Linux needs Clang 19 and wgpu-native. `tools/setup.sh clients` installs both, and
-  `BLOOD_CC` points at the wrapper.
+- `ui` on Linux needs Clang 19 and wgpu-native. `tools/setup.sh clients` installs both. The
+  headers must be in `/usr/local`: Blood refuses a downloaded package any others.
+- Read the source of the version we use, not the newest: `git clone --branch v0.0.22` of Blood's
+  repository. The newest has functions 0.0.22 lacks.
 - `Window.upload_external` takes BGRA frames. The browser host draws nothing for a surface: it only
   tells the page where it is.
 

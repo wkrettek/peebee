@@ -13,6 +13,7 @@ git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+$ref:refs/revi
 git worktree remove --force "$dir" 2>/dev/null || true
 git worktree add -q --detach "$dir" origin/main
 cd "$dir"
+[ ! -d "$root/clients/pkg" ] || [ ! -d clients ] || ln -sfn "$root/clients/pkg" clients/pkg
 echo "== changes"
 git diff --stat "origin/main...refs/review/$what"
 echo "== read these closely: they decide what counts as passing, or run on other machines"
@@ -23,7 +24,10 @@ step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; 
 step e2e/run.sh spec
 [ -x build.sh ] && step ./build.sh
 [ -x build/peebee ] && step e2e/run.sh peebee
-if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^(app|web|native)/'; then
+[ -x build.sh ] || { [ -x clients/build.sh ] && step clients/build.sh; }
+# Until our server exists, real Jellyfin stands in for it.
+[ -x build/peebee ] || export TARGET=jellyfin
+if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'; then
   [ -d build/web ] && step e2e/run.sh web
   [ -x build/peebee-native ] && step e2e/run.sh native
 fi
