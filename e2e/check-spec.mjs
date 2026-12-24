@@ -2,10 +2,12 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { TARGETS } from '../perf/targets.mjs'
 const here = dirname(fileURLToPath(import.meta.url)), ID = /\b[A-Z]+-\d+\b/g
 const spec = [...readFileSync(join(here, '../SPEC.md'), 'utf8').matchAll(/^\| ([A-Z]+-\d+) \|/gm)].map(m => m[1])
 const bad = spec.filter((id, i) => spec.indexOf(id) !== i).map(id => `${id} is in SPEC.md twice`)
-const tested = new Set()
+const tested = new Set(TARGETS.map(t => t.id))
+for (const id of tested) if (!spec.includes(id)) bad.push(`perf/targets.mjs: ${id} is not in SPEC.md`)
 for (const f of readdirSync(here).filter(f => f.endsWith('.test.mjs'))) {
   for (const [, , title] of readFileSync(join(here, f), 'utf8').matchAll(/^\s*(?:test|T|scenario)\((['"`])((?:\\.|(?!\1).)*)\1/gm)) {
     const ids = title.match(ID) ?? []

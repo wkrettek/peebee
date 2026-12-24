@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { Server, TARGET } from './server.mjs'
 export { TARGET }
 
-export const MEDIA = process.env.MEDIA ?? '/tmp/bloodfin-media'
+export const MEDIA = process.env.MEDIA ?? '/tmp/peebee-media'
 execFileSync(join(dirname(fileURLToPath(import.meta.url)), 'fixtures.sh'), [MEDIA], { stdio: 'inherit' })
 export const USER = 'fin', PASS = 'fin-e2e-Pass'
 export const NOWHERE = `${'0'.repeat(31)}1`
@@ -22,8 +22,8 @@ export async function until(what, fn, ms = 60000) {
 export const plain = n => n.replace(/ \(\d{4}\)$/, '')
 export const names = r => r.Items.map(i => plain(i.Name))
 export const probe = file => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', file]))
-/// What this target should answer where Bloodfin differs from Jellyfin on purpose (SPEC.md, DIFF).
-export const differs = ({ jellyfin, bloodfin }) => ({ jellyfin, bloodfin })[TARGET]
+/// What this target should answer where Peebee differs from Jellyfin on purpose (SPEC.md, DIFF).
+export const differs = ({ jellyfin, peebee }) => ({ jellyfin, peebee })[TARGET]
 export const deviceHeader = (id, token) => `MediaBrowser Client="e2e", Device="node", DeviceId="${id}", Version="1.0.0"${token ? `, Token="${token}"` : ''}`
 
 /// One device talking to one server, signed in or not.

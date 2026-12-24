@@ -1,0 +1,77 @@
+#!/bin/sh
+# Prepares a fresh Ubuntu 24.04 x86-64 machine. Safe to run again: it skips what is already there.
+#   tools/setup.sh                 what every ticket needs: Blood, ffmpeg, Node
+#   tools/setup.sh reference       also real Jellyfin, to compare with
+#   tools/setup.sh clients         also Chrome's driver, a virtual display and the graphics libraries
+# Then load the settings it prints:  . "${PEEBEE_TOOLS:-$HOME/.peebee}/env"
+set -eu
+tools="${PEEBEE_TOOLS:-$HOME/.peebee}"
+mkdir -p "$tools/dl"
+[ "$(id -u)" = 0 ] && sudo='' || sudo=sudo
+
+fetch() { # URL SHA256 FILE: downloads once, and refuses anything but the pinned file
+  if ! echo "$2  $tools/dl/$3" | sha256sum -c --status 2>/dev/null; then
+    echo "downloading $3"
+    curl -fsSL --retry 3 -o "$tools/dl/$3.part" "$1"
+    echo "$2  $tools/dl/$3.part" | sha256sum -c --status || { echo "setup: $3 is not the file we pinned" >&2; rm -f "$tools/dl/$3.part"; exit 1; }
+    mv "$tools/dl/$3.part" "$tools/dl/$3"
+  fi
+}
+packages() {
+  missing=''
+  for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
+  [ -z "$missing" ] && return
+  echo "installing$missing"
+  $sudo apt-get update -qq
+  # shellcheck disable=SC2086
+  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing >/dev/null
+}
+blood() {
+  v=0.0.22 dir="$HOME/.blood/toolchains/v0.0.22"
+  [ -x "$dir/blood" ] && return
+  fetch "https://github.com/anomalyco/blood/releases/download/v$v/blood-$v-linux-x86_64.tar.gz" f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b "blood-$v.tar.gz"
+  mkdir -p "$dir.new" "$HOME/.blood/bin"
+  tar -xzf "$tools/dl/blood-$v.tar.gz" -C "$dir.new"
+  mv "$dir.new" "$dir"
+  ln -sfn "toolchains/v$v" "$HOME/.blood/default"
+  ln -sfn ../default/blood "$HOME/.blood/bin/blood"
+}
+reference() {
+  fetch https://repo.jellyfin.org/files/server/linux/stable/v12.4/amd64/jellyfin_12.4-amd64.tar.xz 29831bfda5699018d1d3058085c6b837fb31da34b5eab3c98259aa12da80375f jellyfin-12.4.tar.xz
+  [ -x "$tools/jellyfin/jellyfin/jellyfin" ] && return
+  mkdir -p "$tools/jellyfin"
+  tar -xJf "$tools/dl/jellyfin-12.4.tar.xz" -C "$tools/jellyfin"
+}
+clients() {
+  packages xvfb xdotool unzip clang-19 lld-19 mesa-vulkan-drivers libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+    libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+    libxcb-xinput-dev libxcb-xkb-dev libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev fonts-dejavu-core
+  fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
+  [ -f "$tools/wgpu/lib/libwgpu_native.so" ] || unzip -qo "$tools/dl/wgpu-29.zip" -d "$tools/wgpu"
+  cat > "$tools/wgpu-cc" <<EOF
+#!/bin/sh
+exec clang-19 -DUI_LINUX_HAS_WGPU=1 -I"$tools/wgpu/include" -L"$tools/wgpu/lib" -Wl,-rpath,"$tools/wgpu/lib" "\$@"
+EOF
+  chmod +x "$tools/wgpu-cc"
+  command -v google-chrome >/dev/null || [ -d "$tools/node/node_modules/playwright" ] || echo "note: Chrome is missing. If the client tests can't start a browser, run: cd $tools/node && npx playwright install chrome"
+  node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
+}
+
+packages ffmpeg curl xz-utils clang gcc wrk
+command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
+blood
+for what in "$@"; do
+  case "$what" in reference) reference ;; clients) clients ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
+done
+# Jellyfin wants ffprobe beside ffmpeg.
+mkdir -p "$tools/ff"; ln -sf /usr/bin/ffmpeg /usr/bin/ffprobe "$tools/ff/"
+pw=''; for d in "$tools/node/node_modules/playwright" "$(npm root -g 2>/dev/null)/playwright"; do [ -d "$d" ] && pw="$d" && break; done
+{
+  echo "export PATH=\"$HOME/.blood/bin:\$PATH\""
+  echo "export JELLYFIN=\"$tools/jellyfin/jellyfin/jellyfin\" JELLYFIN_FFMPEG=\"$tools/ff/ffmpeg\""
+  echo "export MEDIA=\"$tools/media\""
+  if [ -n "$pw" ]; then echo "export PLAYWRIGHT=\"$pw\""; fi
+  if [ -x "$tools/wgpu-cc" ]; then echo "export BLOOD_CC=\"$tools/wgpu-cc\" VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json"; fi
+} > "$tools/env"
+"$HOME/.blood/bin/blood" --version
+echo "ready. Now run:  . $tools/env"

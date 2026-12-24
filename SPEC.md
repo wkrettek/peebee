@@ -1,6 +1,6 @@
-# Bloodfin: expected behaviour
+# Peebee: expected behaviour
 
-This file says what Bloodfin must do. It comes before the code: nothing is implemented until its
+This file says what Peebee must do. It comes before the code: nothing is implemented until its
 behaviour is here and has an end-to-end test. `node e2e/check-spec.mjs` fails if an ID has no test
 or a test cites an ID that isn't here.
 
@@ -18,24 +18,35 @@ Jellyfin behaves, not from its source code.
 
 ## What "passes on both" means
 
-- **Server behaviours** run against real Jellyfin 12.4 and against Bloodfin. Jellyfin is the
+- **Server behaviours** run against real Jellyfin 12.4 and against Peebee. Jellyfin is the
   reference: if a test fails there, the test is wrong.
 - **Client behaviours** run against the web client and the native client, with the same steps.
 
 Tests use only what a user or another app can see: HTTP, the screen, mouse and keyboard. They never
 read a database or call internal code.
 
-## Where Bloodfin differs from Jellyfin on purpose
+## Where Peebee differs from Jellyfin on purpose
 
-The test for each of these checks both answers: Jellyfin's on Jellyfin, ours on Bloodfin.
+Jellyfin is the reference, but not for its bugs. When testing turns one up, we fix it in Peebee and
+record it here. Each test checks both answers, so this table can't drift from the truth: Jellyfin's
+on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and the row goes.
 
-| ID | Case | Jellyfin 12.4 | Bloodfin | Why |
+| ID | Case | Jellyfin 12.4 | Peebee | Why |
 |---|---|---|---|---|
 | DIFF-1 | Video file or subtitle requested without a token | sends it | 401 | Anyone who learns an item's ID could otherwise download the film |
-| DIFF-2 | Deleting the only administrator | 500, and signs them out | 400, nothing changes | The refusal shouldn't have side effects |
+| DIFF-2 | Deleting the only administrator | 500, and signs them out | 400, nothing changes | A refusal shouldn't have side effects |
 | DIFF-3 | A subtitle track that doesn't exist | 500 | 404 | It's a wrong request, not a server fault |
 | DIFF-4 | An HLS segment past the end | 200 | 404 | Same |
 | DIFF-5 | Seeking straight into the last 5 s of a transcode | sends video from up to 3 s too early | exact | The picture should match the time shown |
+| DIFF-6 | Signing in with an unknown name | answers about 100 times faster than for a real name | takes as long | The difference tells a stranger which names exist |
+| DIFF-7 | A user who isn't an administrator lists users | sees everyone, who is an administrator, and when they last signed in | 403 | That is only an administrator's business |
+| DIFF-8 | A user who isn't an administrator reads system info | sees the server's folder paths | paths are left out | Same |
+| DIFF-9 | Searching for a symbol, such as `%` | lists everything | finds names with that symbol | A search shouldn't return what doesn't match |
+| DIFF-10 | Stopping a video under 5 minutes part-way | marks it watched | watched only after 90%, as for longer ones | Ten seconds of a short isn't having seen it |
+| DIFF-11 | Adding a library with a name already in use | silently adds "Movies2" | 400 | Nobody asked for a second library |
+| DIFF-12 | Marking an item watched and favourite at the same moment | sometimes loses one or fails (2 of 20 tries) | both are always kept | Two apps, or two quick taps, do this |
+
+DIFF-12 is down to timing, so its test only insists on Peebee's answer.
 
 ---
 
@@ -82,7 +93,7 @@ The test for each of these checks both answers: Jellyfin's on Jellyfin, ours on 
 | USER-2 | An empty name, or one already taken in any case, is 400. |
 | USER-3 | Only administrators may add or delete users, change libraries or start a scan. Others get 403. |
 | USER-4 | Watch state and favourites belong to one user. Reading or changing another user's is 403. |
-| USER-5 | Changing your password needs the current one (403 if wrong). The old password then stops working. |
+| USER-5 | Changing your password needs the current one (403 if wrong). The old password then stops working, and your other devices are signed out. |
 | USER-6 | Deleting a user ends their sign-ins. |
 
 ### Libraries
@@ -94,7 +105,7 @@ The test for each of these checks both answers: Jellyfin's on Jellyfin, ours on 
 | LIB-3 | Starting a scan answers at once, and the scan runs in the background. |
 | LIB-4 | A scan adds new files and removes deleted ones. |
 | LIB-5 | A rescan keeps the ID and watch state of files that haven't changed. |
-| LIB-6 | A file that isn't really a video doesn't stop the scan. Everything else is still added. |
+| LIB-6 | A file that isn't really a video doesn't stop the scan. It is listed without a running time, so its owner can see that something is wrong. |
 | LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 
@@ -111,6 +122,8 @@ The test for each of these checks both answers: Jellyfin's on Jellyfin, ours on 
 | BROWSE-7 | Text in a search is never treated as a database query. |
 | BROWSE-8 | One item gives its file, container, running time, and each video, audio and subtitle track. |
 | BROWSE-9 | An unknown item is 404. |
+| BROWSE-11 | Search ignores accents, and finds `ß` by `ss`. Names in any script are found. |
+| BROWSE-12 | Names sort the way people read them: "Film 2" before "Film 10", and "É" with "E". |
 | BROWSE-10 | "Latest" lists films and whole shows, never single episodes, and respects `limit`. |
 
 ### Shows
@@ -140,6 +153,7 @@ The test for each of these checks both answers: Jellyfin's on Jellyfin, ours on 
 | PLAY-4 | `HEAD` gives the length and no body. |
 | PLAY-5 | An unknown item is 404. |
 | PLAY-6 | Several viewers can read different parts of one file at the same time. |
+| PLAY-7 | If the file changed since the client saw it (`If-Range`), the whole file is sent. If it hasn't (`If-Modified-Since`), the answer is 304. |
 
 ### Choosing how to play
 
@@ -178,12 +192,40 @@ running time.
 | WATCH-1 | Marking watched or unwatched sticks, and clears any resume point. Marking a show or season marks all its episodes. |
 | WATCH-2 | Favourites can be set, listed and cleared. |
 | WATCH-3 | Films of 5 minutes or more: a stop before 5% keeps nothing, a stop from 5% to 90% keeps the resume point, a stop after 90% marks it watched. |
-| WATCH-4 | Anything under 5 minutes never has a resume point. A stop before 5% keeps nothing, and any later stop marks it watched. |
+| WATCH-4 | Anything under 5 minutes never has a resume point. A stop after 90% marks it watched. (Before that, see DIFF-10.) |
 | WATCH-5 | Progress reports save the resume point while playing, so a crash loses little. |
 | WATCH-6 | "Continue watching" lists items with a resume point, most recent first. |
 | WATCH-7 | Starting to play adds one to the play count. |
 | WATCH-8 | Rewatching something keeps it watched, and gives it a resume point too. |
 | WATCH-9 | Reports need a sign-in. |
+
+---
+
+## Speed
+
+Speed is a requirement, not a hope. `perf/bench.mjs` measures a server holding 2,000 films, pinned to
+one core. `perf/floor.c` does the same work with no server around it: answers already in memory, files
+by `sendfile`, `ffmpeg` alone. That is the **floor**. Beating Jellyfin is the easy part. What we chase
+is the distance to the floor, because all of it is overhead.
+
+| ID | Behaviour | Jellyfin | Floor | First target |
+|---|---|---|---|---|
+| PERF-1 | From starting the program to its first signed-in answer | 7.0 s | | 50 ms |
+| PERF-2 | Memory when idle | 276 MB | | 15 MB |
+| PERF-3 | Memory after a heavy load, and while streaming | 439 and 452 MB | | 30 MB |
+| PERF-4 | CPU time and wake-ups when nobody is using it | 150 ms a minute, 3 a second | 0 | 1 ms, 0.1 |
+| PERF-5 | Answers a second: an item, a list of 100, a search, the latest | 36, 27, 35, 41 | 72,000, 38,000, 92,000, 107,000 | half the floor |
+| PERF-6 | The slowest 1% under load, and one answer alone | 317 to 563 ms, and 23 to 49 ms | 2 to 3 ms | twice the floor, and 0.2 ms |
+| PERF-7 | Sending files: 50 viewers, one download, and CPU per GB | 91 MB/s, 747 MB/s, 1.38 s | 4,639, 1,026, 0.44 | within 10% of the floor |
+| PERF-8 | First scan of 2,000 films, and CPU for a rescan with no changes | 135 s, 4.2 s | 0.03 s | 1 s, 0.05 s |
+| PERF-9 | First picture of a transcode, and a seek where the video can be copied | 419 ms, 198 ms | 153, 120 | within 10%, and the floor |
+| PERF-10 | Installed size, without ffmpeg | 234 MB | | 10 MB |
+
+A result more than 10% worse than our own best fails, even if it meets the target. When a target is
+met, tighten it.
+
+Numbers are from one 2-core 2.1 GHz virtual machine. They only compare with others from the same
+machine, and `e2e/run.sh perf` refuses to mix them.
 
 ---
 
@@ -268,6 +310,6 @@ client, and never includes a password.
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
 online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality; hiding the player's controls
 while a film plays;
-HDR; hardware transcoding; live updates over WebSocket; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; live updates over WebSocket; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.

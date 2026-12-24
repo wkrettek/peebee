@@ -7,8 +7,8 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
-export const TARGET = process.env.TARGET ?? 'bloodfin'
-if (!['jellyfin', 'bloodfin'].includes(TARGET)) throw Error(`TARGET must be jellyfin or bloodfin, not ${TARGET}`)
+export const TARGET = process.env.TARGET ?? 'peebee'
+if (!['jellyfin', 'peebee'].includes(TARGET)) throw Error(`TARGET must be jellyfin or peebee, not ${TARGET}`)
 const freePort = () => new Promise(r => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
 
 export class Server {
@@ -21,18 +21,20 @@ export class Server {
     return s
   }
   command() {
-    if (TARGET === 'bloodfin') {
-      const bin = process.env.BLOODFIN ?? join(root, 'build/bloodfin')
-      if (!existsSync(bin)) throw Error(`no server at ${bin}: build it first, or set BLOODFIN`)
+    if (TARGET === 'peebee') {
+      const bin = process.env.PEEBEE ?? join(root, 'build/peebee')
+      if (!existsSync(bin)) throw Error(`no server at ${bin}: build it first, or set PEEBEE`)
       this.transcodes = join(this.dir, 'transcodes')
-      return [bin, ['--data', this.dir, '--port', `${this.port}`, '--web', process.env.BLOODFIN_WEB ?? join(root, 'build/web')], {}]
+      return [bin, ['--data', this.dir, '--port', `${this.port}`, '--web', process.env.PEEBEE_WEB ?? join(root, 'build/web')], {}]
     }
     const bin = process.env.JELLYFIN
     if (!bin) throw Error('set JELLYFIN to the path of the jellyfin program')
     this.transcodes = join(this.dir, 'cache/transcodes')
+    // Jellyfin can serve our web client too, so the clients don't have to wait for our server.
+    const web = process.env.PEEBEE_WEB ?? join(root, 'build/web')
     const at = n => { const d = join(this.dir, n); mkdirSync(d, { recursive: true }); return d }
     return [bin, ['--datadir', at('data'), '--cachedir', at('cache'), '--configdir', at('config'), '--logdir', at('log'),
-      ...(process.env.JELLYFIN_FFMPEG ? ['--ffmpeg', process.env.JELLYFIN_FFMPEG] : [])],
+      ...(existsSync(web) ? ['--webdir', web] : []), ...(process.env.JELLYFIN_FFMPEG ? ['--ffmpeg', process.env.JELLYFIN_FFMPEG] : [])],
       { JELLYFIN_kestrel__socket: 'false', ASPNETCORE_URLS: this.url, JELLYFIN_PublishedServerUrl: this.url }]
   }
   async start() {

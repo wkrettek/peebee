@@ -1,4 +1,5 @@
 .blood/
 *.log
 node_modules/
-bloodfin-data/
+peebee-data/
+build/
