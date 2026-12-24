@@ -99,7 +99,7 @@ dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 1a249121eeebcbaa LIVE-2 keeping it open
 c3cff13cd662a231 LIVE-3 what is watched on one device is heard on the others
-b0b742e2a09853b9 DIFF-23 a show hears that its episode was watched
+05744f97c50c02b7 DIFF-25 a show hears that its episode was watched
 27336fd7fbf4113f LIVE-4 signing out closes the socket
 6d8674d80aa60483 LIVE-5 broken messages harm nobody else
 40c11f832a4ad613 USER-1 an administrator adds a user who is not one
@@ -126,5 +126,7 @@ ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 50be9e7aef679f28 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
 205f1359399557f3 LIB-10 films in folders within folders
+93cde96960f48595 LIB-11 DIFF-23 films together in one folder
 48343991c5742552 LIB-8 removing a library leaves the files alone
 645588fd33b40eaf IMG-3 pictures of shows, and by other names
+837f3523e352dbbf DIFF-24 a link to a folder that it is in

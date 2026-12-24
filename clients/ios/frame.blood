@@ -1,0 +1,188 @@
+/// The iPhone's side of the app: what `host/` calls. The four `blood_ios_*` functions are what Blood's
+/// own `BloodViewController` expects. The `app_*` ones are the same as in `web/frame.blood`.
+namespace peebee.ios
+
+struct State {
+    app: peebee.app.App
+    surface: ui.ios.Surface<peebee.app.Msg>
+    /// Text waiting for the host to copy it out.
+    out: str = ""
+}
+
+/// The most a box may hold, in bytes.
+priv const MOST_TYPED: u32 = 4096
+
+/// Where the host puts a picture or the film, in points.
+@derive(std.Json)
+struct Place { id: u32, x: f32, y: f32, w: f32, h: f32, clip_x: f32, clip_y: f32, clip_w: f32, clip_h: f32 }
+
+@export("blood_ios_open")
+pub fn open(_saved: [u8]) -> u64 {
+    std.hot.box_new<State>(State {
+        app: peebee.app.App.start(peebee.app.Host { server: "", client: "", device: "", device_id: "", version: "", saved: "" })
+        surface: ui.ios.Surface.new<peebee.app.Msg>(256, .Dark)
+    })
+}
+
+@export("blood_ios_close")
+pub fn close(handle: u64) -> bool { std.hot.try_box_drop<State>(handle) }
+
+/// Nothing is kept this way: the app says itself what to save, with `Do.Save`.
+@export("blood_ios_snapshot")
+pub fn snapshot(_handle: u64, mut _out: [u8]) -> u64 { 0 }
+
+@export("blood_ios_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduced: bool, text: [u8]) -> u32 {
+    provide { ui.WindowHost } {
+        let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+        defer { std.hot.box_put<State>(handle, move s) }
+        s.surface.window.prefer(if reduced { .Reduced } else { .Full })
+        if kind == ui.engine.EV_COMMIT {
+            typed(mut s, text, now_ns)
+        } else if kind != ui.engine.EV_PREEDIT {
+            ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }, peebee.app.draw, peebee.app.on)
+        }
+        s.surface.frame_with(s.app, handle, peebee.app.draw)
+        if s.app.follow(s.surface.window) {
+            s.surface.window.invalidate()
+            s.surface.frame_with(s.app, handle, peebee.app.draw)
+        }
+        s.surface.requests(if ui.engine.current_field(s.surface.window, s.surface.window.focused()) is .Some(_) { MOST_TYPED } else { 0 }, false)
+    }
+}
+
+/// The keyboard gives the whole text of the box. The app is told only what changed, because the
+/// password box shows dots: what was typed among them is the change, and the rest stays as it is.
+priv fn typed(mut s: State, now: [u8], time_ns: u64) {
+    let id = s.surface.window.focused()
+    if ui.engine.current_field(s.surface.window, id) is .None { return }
+    let .Some((at, len)) = ui.engine.current_span(s.surface.window, id) else { return }
+    let all = s.surface.window.slab.v.decl.bytes.view_of()
+    let (from, upto, text) = difference(all[at.to_u64()..(at + len).to_u64()], now) ?? return
+    let change = ui.FieldChange { operation: if text.is_empty() { .Backspace } else { .Type }, selection: ui.FieldSelection { anchor: from, caret: upto }, text, time_ns }
+    let _ = s.surface.window.edit_field_with(mut s.app, id, change, peebee.app.draw, peebee.app.on)
+}
+
+/// Which bytes of `old` were replaced, and by what.
+priv fn difference(old: [u8], new: [u8]) -> Option<(u64, u64, str)> {
+    let least = std.num.min(old.len(), new.len())
+    let head: u64 = 0
+    while head < least && old[head] == new[head] { head += 1 }
+    let tail: u64 = 0
+    while tail < least - head && old[old.len() - 1 - tail] == new[new.len() - 1 - tail] { tail += 1 }
+    // Never cut a character in two.
+    while head > 0 && ((head < old.len() && inside(old[head])) || (head < new.len() && inside(new[head]))) { head -= 1 }
+    while tail > 0 && (inside(old[old.len() - tail]) || inside(new[new.len() - tail])) { tail -= 1 }
+    if head == old.len() && head == new.len() { return .None }
+    .Some((head, old.len() - tail, std.text.from_utf8_slice(new[head..new.len() - tail]) ?? return .None))
+}
+priv fn inside(b: u8) -> bool { b & 0xc0 == 0x80 }
+
+/// Starts the app over with what the host knows, as JSON for [[peebee.app.Host]].
+@export("app_start")
+pub fn start(handle: u64, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let host = std.json.decode<peebee.app.Host>(std.text.from_utf8_slice(data) ?? "") catch { _ => return false }
+    s.app = peebee.app.App.start(move host)
+    s.surface.window.invalidate()
+    true
+}
+
+/// Tells the app that something happened, as JSON for [[peebee.app.Event]].
+@export("app_hear")
+pub fn hear(handle: u64, data: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let e = std.json.decode<peebee.app.Event>(std.text.from_utf8_slice(data) ?? "") catch { _ => return false }
+    s.app.hear(move e)
+    s.surface.window.invalidate()
+    true
+}
+
+/// Readies what the app wants done, as a JSON list, and gives its length. Empty lists give 0.
+@export("app_todo")
+pub fn todo(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all = s.app.take()
+    s.out = if all.is_empty() { "" } else { std.json.encode<Vec<peebee.app.Do>>(all) }
+    s.out.len().to_u32()
+}
+
+/// Readies where the film and the posters go, as a JSON list, and gives its length.
+@export("app_places")
+pub fn places(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all: Vec<Place> = []
+    for p in s.surface.window.surfaces() {
+        if p.visible { all.push(Place { id: p.slot_id, x: p.rect.x, y: p.rect.y, w: p.rect.w, h: p.rect.h, clip_x: p.clip.x, clip_y: p.clip.y, clip_w: p.clip.w, clip_h: p.clip.h }) }
+    }
+    s.out = std.json.encode<Vec<Place>>(all)
+    s.out.len().to_u32()
+}
+
+/// Whether what is being typed is a password, so that the keyboard mustn't learn it.
+@export("app_secret")
+pub fn secret(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for x in peebee.app.seen(s.surface.window) { if x.focused && x.secret { return true } }
+    false
+}
+
+/// Copies out what the last of the calls above readied.
+@export("app_read")
+pub fn read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let bytes: [u8] = s.out
+    if out.len() < bytes.len() { return 0 }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}
+
+test "only what changed is passed on" {
+    assert difference(b"bob", b"bobby") == .Some((3, 3, "by"))
+    assert difference(b"bobby", b"boby") == .Some((3, 4, ""))
+    assert difference(b"", b"a") == .Some((0, 0, "a"))
+    assert difference(b"same", b"same") is .None
+    // A letter typed after dots, and in the middle of them.
+    assert difference(std.bytes.of_str("••"), std.bytes.of_str("••x")) == .Some((6, 6, "x"))
+    assert difference(std.bytes.of_str("••"), std.bytes.of_str("•x•")) == .Some((3, 3, "x"))
+    // Characters that share their first bytes.
+    assert difference(std.bytes.of_str("é"), std.bytes.of_str("è")) == .Some((0, 2, "è"))
+}
+
+test "typing with the keyboard, the password included" {
+    provide { ui.WindowHost } {
+        let s = State {
+            app: peebee.app.App.start(peebee.app.Host { server: "", client: "", device: "", device_id: "", version: "", saved: "" })
+            surface: ui.ios.Surface.new<peebee.app.Msg>(256, .Dark)
+        }
+        ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 390 * 16, b: 800 * 16, t_ns: 1 }, peebee.app.draw, peebee.app.on)
+        s.surface.frame_with(s.app, 0, peebee.app.draw)
+        let t: u64 = 2
+        for (box, steps) in [("Name", ["b", "bo", "bob", "bob"]), ("Password", ["p", "•ä", "••x", "•x"])] {
+            let at = peebee.app.seen(s.surface.window)
+            for x in at {
+                if x.role != "textbox" || x.name != box { continue }
+                for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
+                    ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods: 0, a: ((x.x + x.w / 2.0) * 16.0).to_i32(), b: ((x.y + x.h / 2.0) * 16.0).to_i32(), t_ns: t }, peebee.app.draw, peebee.app.on)
+                    t += 1
+                    s.surface.frame_with(s.app, 0, peebee.app.draw)
+                }
+            }
+            for now in steps {
+                typed(mut s, std.bytes.of_str(now), t)
+                t += 1
+                s.surface.frame_with(s.app, 0, peebee.app.draw)
+            }
+        }
+        assert s.app.name.value == "bob"
+        // "p", "ä" and "x" were typed, and then the second one taken out.
+        assert s.app.pass.value == "px"
+        for x in peebee.app.seen(s.surface.window) { assert !x.value.contains("px") }
+    }
+}

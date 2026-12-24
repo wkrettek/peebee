@@ -1,0 +1,48 @@
+# The Xcode project, made by XcodeGen (`brew install xcodegen`): clients/build.sh ios
+name: Peebee
+options:
+  bundleIdPrefix: org.peebee
+  deploymentTarget: { iOS: "17.0" }
+targets:
+  Peebee:
+    type: application
+    platform: iOS
+    sources:
+      - host
+      - { path: ../pkg/ui/ios/BloodViewController.m, compilerFlags: "-Dblood_ios_open=peebee_ios_open -Dblood_ios_event=peebee_ios_event" }
+      - ../pkg/ui/mac/metal_mac.m
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.peebee.app
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: host/shim.h
+        CLANG_ENABLE_OBJC_ARC: YES
+        GCC_C_LANGUAGE_STANDARD: c23
+        HEADER_SEARCH_PATHS: [ ../pkg/ui, ../pkg/ui/ios, ../pkg/ui/mac, "$(SRCROOT)/lib/$(PLATFORM_NAME)" ]
+        LIBRARY_SEARCH_PATHS: [ "$(SRCROOT)/lib/$(PLATFORM_NAME)" ]
+        OTHER_LDFLAGS: [ -lpeebee ]
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # Blood has no library for simulators on Intel Macs.
+        ARCHS: arm64
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Peebee
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: { UIColorName: "" }
+        UIBackgroundModes: [ audio ]
+        UISupportedInterfaceOrientations: [ UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight ]
+        NSLocalNetworkUsageDescription: Peebee looks for your own server on this network.
+        # Plain HTTP only to servers at home. Anywhere else has to use HTTPS.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+    dependencies:
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: CoreText.framework
+      - sdk: CoreGraphics.framework
+      - sdk: AVFoundation.framework
+      - sdk: VideoToolbox.framework
+      - sdk: Security.framework
