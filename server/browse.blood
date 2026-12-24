@@ -3,19 +3,19 @@
 /// Each list is made in two steps: finding the items' places in `State.items`, then writing them.
 namespace peebee.browse
 
-pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock } fails { peebee.Refuse } {
+pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock } fails { peebee.Refuse } {
     match a.route {
         "GET userviews" => .Some(views(st))
         "GET items" => {
             // The top of everything is the libraries themselves.
-            let top = a.q("parentId") is .None && a.q("ids") is .None && !a.q_is("recursive", "true") && term(a).is_empty()
-            .Some(if top { views(st) } else { window(a, select(a, st)?, st)? })
+            let top = !a.q_is("recursive", "true") && a.q("parentId") is .None && a.q("ids") is .None && term(a).is_empty()
+            .Some(if top { views(st) } else { window(a, select(a, st)?, mut st)? })
         }
-        "GET items/latest" => .Some(latest(a, st)?)
-        "GET items/*" => .Some(one(a.ids[0], a.user()?.id, st)?)
-        "GET items/*/ancestors" => .Some(ancestors(a, st)?)
-        "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, st)?)
-        "GET shows/*/episodes" => .Some(window(a, episodes(a, st)?, st)?)
+        "GET items/latest" => .Some(latest(a, mut st)?)
+        "GET items/*" => .Some(one(a.ids[0], a.user()?.id, mut st)?)
+        "GET items/*/ancestors" => .Some(ancestors(a, mut st)?)
+        "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, mut st)?)
+        "GET shows/*/episodes" => .Some(window(a, episodes(a, st)?, mut st)?)
         "GET items/*/images/primary" => .Some(picture(a, st)?)
         // Jellyfin numbers pictures, and there is only one of this kind.
         "GET items/*/images/primary/#" => if a.numbers[0] == 0 { .Some(picture(a, st)?) } else { fail peebee.Refuse { status: 404 } }
@@ -36,10 +36,10 @@ priv fn views(st: peebee.State) -> peebee.Answer {
     j.reply()
 }
 
-priv fn one(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let j = peebee.J.new()
-    if st.item(id) is .Some(i) {
-        peebee.dto.item(mut j, i, st, peebee.dto.Detail { user, full: true })
+    if st.place(id) is .Some(n) {
+        items(mut j, [n], user, mut st, peebee.dto.Detail { full: true })
         return j.reply()
     }
     for l in st.libraries {
@@ -51,30 +51,44 @@ priv fn one(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer f
 }
 
 /// What an item is in, from the nearest out: its season, its show and its library.
-priv fn ancestors(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn ancestors(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    let above: Vec<u64> = []
+    let library = a.ids[0]
     let j = peebee.J.new()
     j.open("[")
     if st.item(a.ids[0]) is .Some(i) {
-        for up in [i.season, i.series] { if up is .Some(id) && st.item(id) is .Some(x) { peebee.dto.item(mut j, x, st, peebee.dto.Detail { user: a.user()?.id }) } }
-        for l in st.libraries { if l.id == i.library { peebee.dto.view(mut j, l, st) } }
-    } else if !st.libraries.any({ l => l.id == a.ids[0] }) { fail peebee.Refuse { status: 404 } }
+        library = i.library
+        for up in [i.season, i.series] { if up is .Some(id) && st.place(id) is .Some(n) { above.push(n) } }
+    } else if !st.libraries.any({ l => l.id == library }) { fail peebee.Refuse { status: 404 } }
+    items(mut j, above, user, mut st, peebee.dto.Detail {})
+    if library != a.ids[0] { for l in st.libraries { if l.id == library { peebee.dto.view(mut j, l, st) } } }
     j.close("]")
     j.reply()
 }
 
+/// Writes the items at `places`, one after another.
+priv fn items(mut j: peebee.J, places: [u64], user: peebee.Id, mut st: peebee.State, d: peebee.dto.Detail) {
+    let made = st.made.take(d.name(), st.items.len())
+    j.reserve(made.room(places.len()))
+    for n in places { peebee.dto.item(mut j, n, user, st, d, mut made) }
+    st.made.keep(move made)
+}
+
 /// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count.
-pub fn window(a: peebee.Ask, found: Vec<u64>, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+pub fn window(a: peebee.Ask, found: Vec<u64>, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let total = found.len()
     let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
     let limit = a.q_int("limit")? ?? -1
     let from = std.num.min(start, total)
     let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
-    let d = peebee.dto.Detail { user: a.user()?.id, fields: a.q_all("fields") }
+    let user = a.user()?.id
+    let d = peebee.dto.Detail { fields: a.q_all("fields") }
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
     j.open("[")
-    for n in from..to { peebee.dto.item(mut j, st.items[found[n]], st, d) }
+    items(mut j, found.view_of()[from..to], user, mut st, d)
     j.close("]")
     j.n("TotalRecordCount", total.to_i64())
     j.n("StartIndex", start.to_i64())
@@ -85,14 +99,12 @@ pub fn window(a: peebee.Ask, found: Vec<u64>, st: peebee.State) -> peebee.Answer
 /// What is being searched for, as names are searched.
 priv fn term(a: peebee.Ask) -> str { peebee.names.fold(a.q("searchTerm") ?? "") }
 
-/// The kinds asked for, or `.None` for all of them. A kind we don't have matches nothing.
-priv fn kinds(a: peebee.Ask) -> Option<Vec<str>> {
+/// The kinds asked for, or all of them. A kind we don't have matches nothing.
+priv fn kinds(a: peebee.Ask) -> Vec<peebee.Kind> {
+    let all: Vec<peebee.Kind> = [.Movie, .Series, .Season, .Episode]
     let names = a.q_all("includeItemTypes")
-    if names.is_empty() { .None } else { .Some(names) }
-}
-priv fn wanted(kinds: Option<Vec<str>>, k: peebee.Kind) -> bool {
-    let .Some(names) = kinds else { return true }
-    names.any({ n => n.eq_ignore_ascii_case(k.name()) })
+    if !names.is_empty() { all.retain { k => names.any({ n => n.eq_ignore_ascii_case(k.name()) }) } }
+    all
 }
 
 /// Finds the items a request asks for, in the order it asks for.
@@ -104,7 +116,7 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
         // In the order they were asked for.
         for text in ids {
             let id = peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }
-            if st.place(id) is .Some(n) && wanted(kinds, st.items[n].kind) { out.push(n) }
+            if st.place(id) is .Some(n) && kinds.contains(st.items[n].kind) { out.push(n) }
         }
         return out
     }
@@ -114,14 +126,9 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     let deep = a.q_is("recursive", "true") || !term.is_empty()
     let user = a.user()?.id
     let state = peebee.watch.Wanted.of(a)
-    for n in 0..st.items.len() {
-        let i = st.items[n]
-        if !wanted(kinds, i.kind) { continue }
-        if parent is .Some(p) && i.parent != p && !(deep && (i.library == p || i.series == .Some(p))) { continue }
-        if !term.is_empty() && !i.search.contains(term) { continue }
-        if !state.has(i, user, st) { continue }
-        out.push(n)
-    }
+    out = st.made.find(kinds, term)
+    if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
+    if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
     sort(a, mut out, term, st)
     out
 }
@@ -151,7 +158,11 @@ priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, st: peebee.State) ne
     }
     if keys.is_empty() {
         // The best matches first: names that start with what was typed.
-        if !term.is_empty() { found.sort_by { x, y => rank(st.items[x], term).cmp(rank(st.items[y], term)).then(x.cmp(y)) } }
+        if term.is_empty() { return }
+        let rest: Vec<u64> = []
+        for n in found { if !starts(st.items[n], term) { rest.push(n) } }
+        found.retain { n => starts(st.items[n], term) }
+        found.append_copy(rest)
         return
     }
     if keys[0].0 is .Name {
@@ -172,7 +183,7 @@ priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, st: peebee.State) ne
     }
 }
 
-priv fn rank(i: peebee.Item, term: str) -> u64 { if i.search.starts_with(term) || i.sort.starts_with(term) { 0 } else { 1 } }
+priv fn starts(i: peebee.Item, term: str) -> bool { i.search.starts_with(term) || i.sort.starts_with(term) }
 
 priv fn compare(key: Key, x: u64, y: u64, seed: u64, st: peebee.State) -> Ordering {
     let a = st.items[x]
@@ -189,26 +200,24 @@ priv fn compare(key: Key, x: u64, y: u64, seed: u64, st: peebee.State) -> Orderi
 }
 
 /// The newest films and shows. An episode counts for its show.
-priv fn latest(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let library = a.q_id("parentId")?
     let limit = std.num.max(a.q_int("limit")? ?? 20, 0).to_u64()
     let kinds = kinds(a)
+    let films = kinds.contains(.Movie)
+    let shows = kinds.contains(.Series) || kinds.contains(.Episode)
     let found: Vec<u64> = []
-    for n in 0..st.items.len() {
+    for n in st.made.latest() {
+        if found.len() >= limit { break }
         let i = st.items[n]
         if library is .Some(l) && i.library != l { continue }
-        match i.kind {
-            .Movie => if wanted(kinds, .Movie) { found.push(n) }
-            .Series => if wanted(kinds, .Series) || wanted(kinds, .Episode) { found.push(n) }
-            _ => {}
-        }
+        if if i.kind is .Movie { films } else { shows } { found.push(n) }
     }
-    found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added).then(x.cmp(y)) }
-    found.truncate(std.num.min(limit, found.len()))
-    let d = peebee.dto.Detail { user: a.user()?.id, fields: a.q_all("fields") }
+    let user = a.user()?.id
+    let d = peebee.dto.Detail { fields: a.q_all("fields") }
     let j = peebee.J.new()
     j.open("[")
-    for n in found { peebee.dto.item(mut j, st.items[n], st, d) }
+    items(mut j, found, user, mut st, d)
     j.close("]")
     j.reply()
 }

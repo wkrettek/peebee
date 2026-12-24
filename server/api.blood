@@ -154,7 +154,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if system.route(a, st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
-    if browse.route(a, st)? is .Some(o) { return o }
+    if browse.route(a, mut st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }
     if watch.route(a, req, mut st)? is .Some(o) { return o }
     if scan.route(a, req, mut st)? is .Some(o) { return o }

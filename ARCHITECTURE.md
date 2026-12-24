@@ -23,6 +23,7 @@ e2e/  perf/        tests and measurements
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
 | `tracks.blood` | the JSON for a file and its tracks |
@@ -89,6 +90,11 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   stream without a length. A film needs its length and `sendfile`. We still use its request parser.
 - **One C function is allowed:** `send`, in `serve.blood`, because only it can say that more is coming.
   Without that, 50 viewers get half the speed. `package.blood` names it, and Blood refuses any other.
+- **An item's JSON is made once,** and only `UserData` is worked out for each answer. So `make` in
+  `dto.blood` may use nothing but `State.items` and the server's ID. `State.arrange` throws it all away
+  whenever the items change.
+- **Answers leave together.** The loop in `serve.blood` works out up to 16 before it sends any, because each
+  send wakes the other side, and that can cost more than the answer.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
 - **What a list needs is worked out when a scan is saved:** names folded for search and sorting, and how
@@ -133,8 +139,18 @@ To add something: a `Msg` for what the person does, a `Want` for the request it 
 that from 1:40"). The hosts do them and send back what happened. It never touches the network, a
 clock or a file, so both clients behave the same and it can be tested without a window.
 
-Video goes in a `v.surface` slot. The web host puts a `<video>` element there, and the native host
-draws frames from ffmpeg as an image it replaces each time (`Window.replace_image`).
+Video goes in the `v.surface` slot `FILM`. The web host puts a `<video>` element there, under the
+canvas, and the native host draws frames from ffmpeg as an image it replaces each time
+(`Window.replace_image`).
+
+**What a host does to play** is six `Do`s (`Play`, `Pause`, `Resume`, `Seek`, `Alert`, `Stop`) and one
+event, `Media`, sent when something changes and about four times a second while playing. The app needs no
+timer: it counts in the film's own time. It reads the subtitles itself and asks with `Alert` to be told
+when the line changes. `Host.can` says what the device decodes. If a file fails that the host said it
+could play, the app asks the server once for a converted one.
+
+In the browser, `web/player.js` lets `<video>` play the playlist where it can (Chrome and Safari).
+`web/hls/hls.js` is fetched only where it can't, such as in Firefox.
 
 A picture is a `Do.Picture`, and the host answers with a number for it. In the browser that is a slot,
 and `peebee.js` lays an `<img>` over the canvas there. The native host decodes it on a request thread

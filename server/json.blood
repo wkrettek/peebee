@@ -27,6 +27,21 @@ pub fn J.raw(mut j: J, name: str, json: str) {
     j.out.push_str(json)
     j.comma = true
 }
+/// A value, or fields, that are JSON already.
+pub fn J.put(mut j: J, json: [u8]) {
+    j.sep()
+    j.out.push_bytes(json)
+    j.comma = true
+}
+/// The rest of a value that is JSON already, from where [[J.put]] left off.
+pub fn J.rest(mut j: J, json: [u8]) {
+    j.out.push_bytes(json)
+    j.comma = true
+}
+/// What is written so far.
+pub fn J.len(j: J) -> u64 { j.out.len() }
+pub fn J.bytes(move j: J) -> std.bytes.Bytes { j.out }
+
 /// A text value on its own, as in a list.
 pub fn J.text(mut j: J, text: str) {
     j.sep()
@@ -52,6 +67,8 @@ pub fn J.all(mut j: J, names: [str], on: bool) { for name in names { j.b(name, o
 pub fn J.lists(mut j: J, names: [str]) { for name in names { j.raw(name, "[]") } }
 
 pub fn J.new() -> J { J {} }
+/// Makes room for `size` more bytes, so that a long answer isn't moved as it grows.
+pub fn J.reserve(mut j: J, size: u64) { j.out.reserve(size) }
 
 /// The finished JSON, as an answer.
 pub fn J.reply(move j: J) -> peebee.Answer {
