@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the clients into ../build: clients/build.sh [web] [native]    (both by default)
+# Builds the clients into ../build: clients/build.sh [web] [native] [ios]    (the first two by default)
 set -eu
 cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
@@ -19,6 +19,14 @@ for what in "$@"; do
       gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
     native) if [ -d native ]; then blood build peebee.native.main -o "$out/peebee-native"; fi ;;
+    # Needs a Mac with Xcode and XcodeGen. Then open ios/Peebee.xcodeproj to run it.
+    ios)
+      for one in iphoneos:ios-arm64 iphonesimulator:ios-sim-arm64; do
+        mkdir -p "ios/lib/${one%:*}"
+        blood build peebee.ios --emit staticlib --target "${one#*:}" -o "ios/lib/${one%:*}/libpeebee.a"
+        for h in ios/lib/"${one%:*}"/*.h; do [ "$h" = "ios/lib/${one%:*}/BloodApp.h" ] || mv "$h" "ios/lib/${one%:*}/BloodApp.h"; done
+      done
+      (cd ios && xcodegen generate) ;;
     *) echo "clients: unknown part $what" >&2; exit 2 ;;
   esac
 done

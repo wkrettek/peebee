@@ -1,0 +1,35 @@
+# Builds the iPhone app and opens it in a simulator. Only when asked for, because a minute on a Mac
+# costs ten of the minutes we have: gh workflow run ios
+name: ios
+on:
+  workflow_dispatch: {}
+  push: { branches: [ios-first] }
+permissions: { contents: read }
+concurrency: { group: ios, cancel-in-progress: true }
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: tools/setup.sh ios
+      - name: Build the app's Blood part
+        run: . ~/.peebee/env && clients/build.sh ios
+      - name: Build the app
+        run: |
+          set -o pipefail
+          cd clients/ios
+          xcodebuild -project Peebee.xcodeproj -scheme Peebee -sdk iphonesimulator -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E 'error|warning: unre|BUILD' || { tail -60 build.log; exit 1; }
+      - name: Open it in a simulator
+        run: |
+          cd clients/ios
+          phone=$(xcrun simctl list devices available | grep -oE 'iPhone 1[5-9][^(]*\([0-9A-F-]{36}' | head -1 | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null
+          xcrun simctl install "$phone" build/Build/Products/Debug-iphonesimulator/Peebee.app
+          xcrun simctl launch --console-pty "$phone" org.peebee.app > launch.log 2>&1 & sleep 25
+          xcrun simctl io "$phone" screenshot first.png
+          cat launch.log; xcrun simctl spawn "$phone" launchctl list | grep peebee
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: ios, path: "clients/ios/*.png\nclients/ios/*.log", retention-days: 5 }
