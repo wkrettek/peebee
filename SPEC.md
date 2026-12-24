@@ -55,6 +55,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
 | DIFF-21 | A list told both which kinds to include and which to leave out | ignores the ones to leave out | follows both | Leaving something out should leave it out |
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
+| DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
+| DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -144,6 +146,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
+| LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 
 ### Browsing
 
