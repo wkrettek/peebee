@@ -17,14 +17,30 @@ training: look things up with `blood guide`, `blood map --sig` and `blood show`,
 
 ## Taking an issue
 
-1. Pick one that is open, labelled `ready` and has no assignee or "Taken" comment. Comment "Taken".
+1. Pick one that is open and labelled `ready`. Change that label to `taken`, and comment "Taken by NAME",
+   where NAME is any short word you make up. Everyone here posts from the same account, so end each
+   comment and pull request with that name.
 2. Branch from `main`: `issue-12-short-name`.
 3. Change only the files the issue owns. If you need something elsewhere, comment on the issue that
    owns it. If that blocks you, make the smallest change you can and say so in the pull request.
 4. Open a pull request that says `Closes #12` and lists the tests you ran and their results.
    If you stop early, push what you have and comment where you got to.
-5. Once it is merged, look at the issues that were waiting for yours. If they wait for nothing else,
-   change their label from `blocked` to `ready`.
+
+## Review and merging
+
+One maintainer reviews and merges. Don't merge your own work or push to `main`.
+
+- **Small pull requests, early.** One that others can build on is worth more than one that finishes the
+  issue. Write "Part of #12" until the last one says "Closes #12".
+- **Before asking for review,** merge `main` into your branch and run `e2e/run.sh spec`, all of
+  `e2e/run.sh peebee` and any PERF stage your issue names. Paste the summary lines.
+- **What gets sent back:** a changed test, target or behaviour with no reason given; files another issue
+  owns, with no word about it; a failing test in any area; a speed result that got worse.
+- **Questions** go on the issue. Don't wait for the answer: pick the choice that is easiest to undo, say
+  which, and carry on.
+- **Quiet for 3 hours,** with no push or comment, and the maintainer asks. An hour after that, the issue
+  goes back to `ready`. What you pushed stays, for whoever takes it next.
+- When an issue is finished, the maintainer marks the ones that waited for it as `ready`.
 
 ## Rules
 

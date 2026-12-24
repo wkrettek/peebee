@@ -1,0 +1,31 @@
+#!/bin/sh
+# For the maintainer: tries a pull request, or a branch, as it would be after merging into main.
+#   tools/review.sh 12     or     tools/review.sh some-branch
+# Works in its own folder, so nothing here changes. It shows what to read, then builds and tests.
+set -eu
+what="${1:?usage: tools/review.sh PULL_REQUEST|BRANCH}"
+root=$(cd "$(dirname "$0")/.." && pwd); tools="${PEEBEE_TOOLS:-$HOME/.peebee}"; dir="$tools/review"
+# shellcheck disable=SC1091
+. "$tools/env"
+cd "$root"
+case "$what" in *[!0-9]*) ref="refs/heads/$what" ;; *) ref="refs/pull/$what/head" ;; esac
+git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+$ref:refs/review/$what"
+git worktree remove --force "$dir" 2>/dev/null || true
+git worktree add -q --detach "$dir" origin/main
+cd "$dir"
+echo "== changes"
+git diff --stat "origin/main...refs/review/$what"
+echo "== read these closely: they decide what counts as passing, or run on other machines"
+git diff --name-only "origin/main...refs/review/$what" | grep -E '^(SPEC\.md|AGENTS\.md|ARCHITECTURE\.md|e2e/|perf/(targets|check|bench|floor|results)|tools/|\.github/|build\.sh)' || echo '(none)'
+git -c user.name=review -c user.email=review@localhost merge -q --no-edit "refs/review/$what" || { echo 'review: conflicts with main'; exit 1; }
+bad=0
+step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; tail -40 "$tools/review.log"; return; }; grep -E '^ℹ (tests|pass|fail)|behaviours|not good' "$tools/review.log" || echo ok; }
+step e2e/run.sh spec
+[ -x build.sh ] && step ./build.sh
+[ -x build/peebee ] && step e2e/run.sh peebee
+if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^(app|web|native)/'; then
+  [ -d build/web ] && step e2e/run.sh web
+  [ -x build/peebee-native ] && step e2e/run.sh native
+fi
+echo "== $([ $bad = 0 ] && echo 'all passed' || echo 'NOT READY')"
+exit $bad
