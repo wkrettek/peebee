@@ -13,12 +13,12 @@ git fetch -q origin "+refs/heads/main:refs/remotes/origin/main" "+$ref:refs/revi
 git worktree remove --force "$dir" 2>/dev/null || true
 git worktree add -q --detach "$dir" origin/main
 cd "$dir"
-[ ! -d "$root/clients/pkg" ] || [ ! -d clients ] || ln -sfn "$root/clients/pkg" clients/pkg
 echo "== changes"
 git diff --stat "origin/main...refs/review/$what"
 echo "== read these closely: they decide what counts as passing, or run on other machines"
 git diff --name-only "origin/main...refs/review/$what" | grep -E '^(SPEC\.md|AGENTS\.md|ARCHITECTURE\.md|e2e/|perf/(targets|check|bench|floor|results)|tools/|\.github/|build\.sh)' || echo '(none)'
 git -c user.name=review -c user.email=review@localhost merge -q --no-edit "refs/review/$what" || { echo 'review: conflicts with main'; exit 1; }
+[ ! -d "$root/clients/pkg" ] || [ ! -d clients ] || ln -sfn "$root/clients/pkg" clients/pkg
 bad=0
 step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; tail -40 "$tools/review.log"; return; }; grep -E '^ℹ (tests|pass|fail)|behaviours|not good' "$tools/review.log" || echo ok; }
 step e2e/run.sh spec
