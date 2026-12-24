@@ -283,6 +283,22 @@ machine, and `e2e/run.sh perf` refuses to mix them.
 
 ---
 
+## Hard days
+
+These are too slow or too rough to run with every change. They run every night, and when asked for:
+`e2e/run.sh wide`. They say how Peebee holds up, so they don't run on Jellyfin.
+
+| ID | Behaviour |
+|---|---|
+| HARD-1 | No request, however malformed, stops the server or its answers to others. |
+| HARD-2 | 150 viewers who stop reading and 150 callers who never finish cost no CPU and hold up nobody. When they go, so does all they used. |
+| HARD-3 | Killed at any moment while saving, it starts again with everyone still signed in. |
+| HARD-4 | If ffmpeg is killed in the middle of a film, the viewer's next request starts it again. |
+| HARD-5 | 5,000 films are found, listed without gaps or repeats, and ready again within 5 s of a restart, in under 80 MB. |
+| HARD-6 | 200 damaged films are all listed, and the scan ends. |
+
+---
+
 ## Clients
 
 The same behaviours hold for web and native. **Quoted names are exact**: they're the control's text and
