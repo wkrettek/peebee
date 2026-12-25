@@ -14,8 +14,9 @@ pub enum Do {
     /// Forget what was saved.
     Forget
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
-    /// tells a playlist from a file. Answer with [[Event.Media]] from now on.
-    Play { url: str, hls: bool, at: f64, going: bool }
+    /// tells a playlist from a file. The film's size and pictures a second are 0 when they aren't
+    /// known. Answer with [[Event.Media]] from now on.
+    Play { url: str, hls: bool, at: f64, going: bool, width: i64, height: i64, rate: f64 }
     Pause
     Resume
     /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
@@ -38,6 +39,8 @@ pub enum Event {
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
+    /// The film is the host's picture number `id`, `w` by `h`. Only from hosts without `overlays`.
+    Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
     Moved
     /// The window is closing. Do what [[App.take]] then gives before it does.
@@ -107,6 +110,8 @@ pub enum Msg {
     Search(ui.FieldChange)
     /// Empties the search box.
     StopSearching
+    /// Scrolls the list on this screen to its end, or its start, and leaves the focus where it is.
+    Far { end: bool }
     /// Moves the focus within a list.
     Step(Way)
     /// The list has moved along, so the control can have the focus. Only the last `trip` counts.
@@ -155,6 +160,12 @@ pub struct App {
     behind: Vec<Place> = []
     /// Whether the focus is in a list, so that the arrow keys move through it.
     in_list: bool = false
+    /// The line that the focus is on. It is drawn wherever the list is, or the focus would be lost.
+    focus_line: u64 = 0
+    /// Whether that line is out of the window.
+    adrift: bool = false
+    /// Set when the list has to scroll to its end or its start.
+    far: Option<bool> = .None
     /// Where a key is moving the focus to, and the line that is on.
     going: ui.Id = ui.Id.none(), going_line: u64 = 0, trip: u64 = 0
     /// What should have the focus next, after going back or moving through a list.
@@ -197,6 +208,11 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Film { id, w, h } => {
+            a.player.film = id
+            a.player.film_w = w
+            a.player.film_h = h
+        }
         .Moved => a.player.awake = a.player.at + STAY
         .Closing => a.closing()
     }
@@ -352,6 +368,7 @@ fn App.come_back(mut a: App) {
     a.refocus = was.focus
     a.focus = was.focus
     a.focus_y = was.y
+    a.placed()
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -398,6 +415,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.look()
         }
         .StopSearching => a.search.set("")
+        .Far { end } => a.far = .Some(end)
         .Step(way) => if a.step(way) {
             a.trip += 1
             cmds.after(std.time.millis(1), .Arrive { trip: a.trip, tries: 8 })

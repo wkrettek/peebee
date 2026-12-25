@@ -260,15 +260,15 @@ test "the arrow keys move by line through a list, and stop at its ends" {
     a.across = 7
     let lines = a.lines()
     assert lines.len() == 58 && lines[0].len() == 7 && lines[57].len() == 1
-    for (way, want) in [(Way.Up, lines[0][3]), (Way.Down, lines[2][3]), (Way.Left, lines[1][2]), (Way.Right, lines[1][4]), (Way.First, lines[0][0]), (Way.Last, lines[57][0])] {
+    for (way, want) in [(Way.Up, lines[0][3]), (Way.Down, lines[2][3]), (Way.Left, lines[1][2]), (Way.Right, lines[1][4])] {
         assert goes(mut a, lines[1][3], way) == want
     }
     // From one line to the next.
     assert goes(mut a, lines[1][6], .Right) == lines[2][0] && goes(mut a, lines[2][0], .Left) == lines[1][6]
     // A shorter last line.
     assert goes(mut a, lines[56][5], .Down) == lines[57][0]
-    for way in [Way.Up, Way.Left, Way.First] { assert goes(mut a, lines[0][0], way) == lines[0][0] }
-    for way in [Way.Down, Way.Right, Way.Last] { assert goes(mut a, lines[57][0], way) == lines[57][0] }
+    for way in [Way.Up, Way.Left] { assert goes(mut a, lines[0][0], way) == lines[0][0] }
+    for way in [Way.Down, Way.Right] { assert goes(mut a, lines[57][0], way) == lines[57][0] }
     // Two presses before the next frame are two steps.
     a.focus = lines[1][3]
     press(mut a, .Step(.Down))
@@ -308,24 +308,47 @@ fn frame(mut a: App, mut w: ui.Scene<Msg>, n: u64, press: [ui.KeyIn]) {
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
 }
 
-test "a key goes to a line that isn't drawn yet, and none is lost on the way" {
+test "End and Home scroll and leave the focus, and the arrows go on from it" {
+    let a = with_posters(400)
+    let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
+    frame(mut a, mut w, 0, [])
+    let list = a.list()
+    // Nothing has the focus yet.
+    frame(mut a, mut w, 1, [.End])
+    let bottom = w.scroll_of(list)
+    assert bottom > 20000.0 && w.focused().is_none()
+    frame(mut a, mut w, 2, [.Home])
+    assert w.scroll_of(list) == 0.0
+    let lines = a.lines()
+    w.input_with(mut a, .Focus { id: lines[1][2] }, draw, on)
+    for n in 3..6 { frame(mut a, mut w, n, []) }
+    frame(mut a, mut w, 6, [.End])
+    for n in 7..10 { frame(mut a, mut w, n, []) }
+    assert w.scroll_of(list) == bottom && w.focused() == lines[1][2]
+    frame(mut a, mut w, 10, [.Down])
+    for n in 11..14 { frame(mut a, mut w, n, []) }
+    assert w.focused() == lines[2][2] && w.scroll_of(list) < 1000.0
+    // Tab too, and Enter opens the one that has the focus.
+    frame(mut a, mut w, 14, [.End])
+    frame(mut a, mut w, 15, [.Tab])
+    for n in 16..19 { frame(mut a, mut w, n, []) }
+    assert w.focused() == lines[2][3]
+    frame(mut a, mut w, 19, [.End])
+    frame(mut a, mut w, 20, [.Enter])
+    let there = a.screen()
+    assert there is .Page { id } && lines[2][3] == list.child("films").index(2).child(id).child("card").child("open")
+}
+
+test "keys that come faster than frames all count" {
     let a = with_posters(400)
     let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
     frame(mut a, mut w, 0, [])
     let lines = a.lines()
     w.input_with(mut a, .Focus { id: lines[0][0] }, draw, on)
     for n in 1..4 { frame(mut a, mut w, n, []) }
-    let end = lines[lines.len() - 1]
-    frame(mut a, mut w, 4, [.End])
-    frame(mut a, mut w, 5, [])
-    assert w.focused() == end[end.len() - 1]
-    frame(mut a, mut w, 6, [.Home])
-    // Before the focus is there.
-    frame(mut a, mut w, 7, [.Down, .Down])
-    for n in 8..12 { frame(mut a, mut w, n, []) }
-    assert w.focused() == lines[2][0]
+    frame(mut a, mut w, 4, [.Down, .Down])
     // One in each frame, as when it is held down.
-    for n in 12..32 { frame(mut a, mut w, n, [.Down]) }
-    for n in 32..36 { frame(mut a, mut w, n, []) }
+    for n in 5..25 { frame(mut a, mut w, n, [.Down]) }
+    for n in 25..29 { frame(mut a, mut w, n, []) }
     assert w.focused() == lines[22][0]
 }

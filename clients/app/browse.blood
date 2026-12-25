@@ -27,12 +27,16 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
 /// It also asks for the posters that are needed, so call it before taking what the app wants done.
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let was = a.focus
-    let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene)
+    let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let listed = a.in_list
-    // On the way to a line that wasn't drawn, nothing has the focus for a moment.
-    if a.focus != was { a.in_list = !a.going.is_none() || a.lines().any({ l => l.contains(a.focus) }) }
-    let redraw = scrolled || a.in_list != listed
-    a.across = across(scene.vp().w)
+    let across = across(scene.vp().w)
+    if a.focus != was || across != a.across {
+        a.across = across
+        a.placed()
+    }
+    let drifted = a.adrift
+    a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
+    let redraw = scrolled || a.in_list != listed || a.adrift != drifted
     let at: f32 = if a.screen() is .Library { id, name: _ } { scene.scroll_of(ui.key("library").child(id)) } else { 0.0 }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
@@ -90,15 +94,31 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
 
 /// Where a key moves the focus to.
 @derive(Copy, Eq)
-pub enum Way { Up, Down, Left, Right, First, Last }
+pub enum Way { Up, Down, Left, Right }
 
 /// The keys that move through a list, while the focus is in one. In the search box they move the caret.
 /// They aren't tied to the control that has the focus, or a key pressed before the next frame is lost.
 fn list_keys(a: App, mut v: ui.View<Msg>) {
+    // The search box is the only place where they mean something else.
+    if !a.list().is_none() && a.focus != ui.key("home").child("search-box").child("search") {
+        v.key(.End, ui.Mods {}, .Far { end: true })
+        v.key(.Home, ui.Mods {}, .Far { end: false })
+    }
     if !a.in_list { return }
-    for (key, way) in [(ui.KeyIn.Up, Way.Up), (ui.KeyIn.Down, Way.Down), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right), (ui.KeyIn.Home, Way.First), (ui.KeyIn.End, Way.Last)] {
+    for (key, way) in [(ui.KeyIn.Up, Way.Up), (ui.KeyIn.Down, Way.Down), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right)] {
         v.key(key, ui.Mods {}, .Step(way))
     }
+    // `ui` only goes from one control in the window to another.
+    if a.adrift {
+        v.key(.Tab, ui.Mods {}, .Step(.Right))
+        v.key(.Tab, ui.Mods { shift: true }, .Step(.Left))
+    }
+}
+
+/// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
+/// because `ui` presses only what is in it.
+fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
+    if a.adrift && button == a.focus { v.key(.Enter, ui.Mods {}, .Show(item.clone())) }
 }
 
 /// The lines of the lists on this screen, drawn or not, each with the controls on it.
@@ -143,14 +163,36 @@ fn App.step(mut a: App, way: Way) -> bool {
         .Down => (std.num.min(line + 1, end), at)
         .Left => if at > 0 { (line, at - 1) } else if line > 0 { (line - 1, lines[line - 1].len() - 1) } else { (line, at) }
         .Right => if at + 1 < lines[line].len() { (line, at + 1) } else if line < end { (line + 1, 0u64) } else { (line, at) }
-        .First => (0u64, 0u64)
-        .Last => (end, lines[end].len() - 1)
     }
     let next = lines[to][std.num.min(n, lines[to].len() - 1)]
     if next == from { return false }
     a.going = next
     a.going_line = to
     true
+}
+
+/// Works out where in a list the focus is.
+fn App.placed(mut a: App) {
+    let line = a.lines().find_index({ l => l.contains(a.focus) })
+    // On the way to another line, nothing has the focus for a moment.
+    a.in_list = !(line is .None) || !a.going.is_none()
+    a.focus_line = line ?? 0
+}
+
+/// Whether the control with the focus is out of the window, going by where the list is about to be.
+fn App.out_of_sight(a: App, scene: ui.Scene<Msg>) -> bool {
+    let .Some(area) = scene.rect_of(a.list()) else { return false }
+    let at = scene.scroll_of(a.list())
+    let h = if scene.rect_of(a.focus) is .Some(it) { it.h } else { CARD_H }
+    a.focus_y + h <= at || a.focus_y >= at + area.h
+}
+
+fn App.go_far(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let .Some(end) = std.mem.replace(mut a.far, .None) else { return false }
+    let list = a.list()
+    let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
+    let at = scene.scroll_of(list)
+    scroll(mut scene, list, if end { range.most - at } else { -at })
 }
 
 /// Moves the list to where the focus is going.
@@ -280,12 +322,19 @@ fn row_of(a: App, key: str, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
 /// A line that isn't a control or a heading.
 fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { v.text(key, words, v.style(ui.Style { color: .Some(t.muted) })) }
 
-/// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn.
+/// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn,
+/// and the one with the focus.
 fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: ui.View<Msg>) {
     let across = across(v.width())
     let lines = (items.len() + across - 1) / across
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
+    let drawn: Vec<u64> = []
+    let held = a.focus_line
+    let apart = a.in_list && held < lines && (held < first || held >= last)
+    if apart && held < first { drawn.push(held) }
+    for line in first..last { drawn.push(line) }
+    if apart && held >= last { drawn.push(held) }
     // A button's own words don't wrap, so they are left clear and the title is drawn over it.
     let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
@@ -293,14 +342,17 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
     let small_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
     let small = v.style(ui.Style { color: .Some(t.muted), font: small_font })
     v.col(key, ui.Box { gap: GAP }) { mut v =>
-        if first > 0 { v.spacer("above", .Fill, .Fixed(first.to_f32() * (LINE_H + GAP) - GAP)) }
-        for line in first..last {
+        let next: u64 = 0
+        for line in drawn {
+            if line > next { v.spacer("above-$line", .Fill, .Fixed((line - next).to_f32() * (LINE_H + GAP) - GAP)) }
+            next = line + 1
             v.row_ix(line, ui.Box { h: .Fixed(LINE_H), gap: GAP }) { mut v =>
                 for n in line * across..std.num.min((line + 1) * across, items.len()) {
                     let i = items[n]
                     v.col(i.id, ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
                             v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
+                            enter_opens(a, v.scope_id().child("open"), i.id, mut v)
                             face_of(a, i, font, title, mut v)
                         }
                         let under = below(i)
@@ -309,7 +361,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
                 }
             }
         }
-        if last < lines { v.spacer("below", .Fill, .Fixed((lines - last).to_f32() * (LINE_H + GAP) - GAP)) }
+        if next < lines { v.spacer("below", .Fill, .Fixed((lines - next).to_f32() * (LINE_H + GAP) - GAP)) }
     }
 }
 
@@ -435,6 +487,7 @@ fn show(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
             }
             v.row(e.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 named_button(mut v, "name", e.title, v.width() - 2.0 * EDGE - 80.0, t, .Show(e.id.clone()))
+                enter_opens(a, v.scope_id().child("name").child("open"), e.id, mut v)
                 if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
             }
         }
