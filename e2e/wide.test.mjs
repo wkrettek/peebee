@@ -18,6 +18,12 @@ const withServer = async f => { const s = await readyServer(); try { await f(s.a
 const ticks = pid => { const f = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return +f[11] + +f[12] }
 const memory = pid => +readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
 const ms = async f => { const t = performance.now(); await f(); return performance.now() - t }
+// Clear the timer when the request settles so it cannot keep Node alive after the last test.
+async function within(ms, request) {
+  let timer
+  const limit = new Promise(resolve => { timer = setTimeout(() => resolve({ status: `nothing in ${ms} ms` }), ms) })
+  try { return await Promise.race([request, limit]) } finally { clearTimeout(timer) }
+}
 /// The same "random" numbers for the same seed, so that a failure can be repeated: SEED=123 e2e/run.sh wide HARD-1
 const random = seed => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 
@@ -301,13 +307,13 @@ describe('hard days', { concurrency: false }, () => {
     try {
       mkdirSync(join(far, 'Far (2001)')); copyFileSync(clip, join(far, 'Far (2001)/Far (2001).mp4'))
       await withServer(async (api, server) => {
-        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), soon = p => Promise.race([p, sleep(3000).then(() => ({ status: 'nothing in 3 s' }))])
+        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9)
         assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204)
         // Someone looks through the drive, and a scan does.
         disk('hanging'); await api.post('/Library/Refresh'); const looks = api.get(`/Environment/DirectoryContents?path=${encodeURIComponent(far)}&includeFiles=true`)
         await sleep(200)
-        assert.equal((await soon(api.anon('tv').signIn())).status, 200); assert.equal((await soon(api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206)
-        disk(); assert.equal((await soon(looks)).status, 200); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
+        assert.equal((await within(3000, api.anon('tv').signIn())).status, 200); assert.equal((await within(3000, api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206)
+        disk(); assert.equal((await within(3000, looks)).status, 200); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
         // It is told to stop while a scan is stuck, and killed when it doesn't.
         disk('hanging'); await api.post('/Library/Refresh'); await sleep(500); assert.equal((await api.report('/Progress', film.Id, 123)).status, 204)
         server.proc.kill('SIGTERM'); await sleep(3000); server.proc.kill('SIGKILL'); await server.exited; disk(); await server.start()
@@ -321,15 +327,15 @@ describe('hard days', { concurrency: false }, () => {
     try {
       // With a file where the copies go, it can't be made with room on the disk either.
       for (const possible of [true, false]) await withServer(async (api, server) => {
-        const save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } }), soon = p => Promise.race([p, sleep(3000).then(() => ({ status: 'nothing in 3 s' }))])
+        const save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } })
         const at = join(server.dir, 'copies'), copies = () => { try { return readdirSync(at).filter(f => f.endsWith('.db')).length } catch { return 0 } }
         if (!possible) { rmSync(at, { recursive: true, force: true }); writeFileSync(at, '') }
         // A server without a copy makes one a second after it starts.
         await server.restart(); disk('full'); assert.equal((await save('lost')).status, 500); assert.equal(copies(), 0); await sleep(2000); disk()
-        for (let i = 0; i < 20; i++) { assert.equal((await soon(api.get('/Users/Me'))).status, 200); await sleep(100) }
-        await until('saving again', async () => (await soon(save('kept'))).status === 204, 5000)
+        for (let i = 0; i < 20; i++) { assert.equal((await within(3000, api.get('/Users/Me'))).status, 200); await sleep(100) }
+        await until('saving again', async () => (await within(3000, save('kept'))).status === 204, 5000)
         await until('the copy, or why there is none', () => possible ? copies() === 1 : /there is no copy of the database for today/.test(server.log), 5000)
-        assert.equal((await soon(api.get('/Users/Me'))).status, 200)
+        assert.equal((await within(3000, api.get('/Users/Me'))).status, 200)
       })
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
@@ -352,7 +358,7 @@ describe('hard days', { concurrency: false }, () => {
       const dir = join(far, 'Far (2001)'), whole = join(dir, 'Far (2001).mp4'); mkdirSync(dir); copyFileSync(clip, whole); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg'), join(dir, 'poster.jpg'))
       const rest = randomBytes(64 << 20); rest.writeUInt32BE(rest.length); rest.write('free', 4); appendFileSync(whole, rest)
       await withServer(async api => {
-        const near = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), within = (ms, p) => Promise.race([p, sleep(ms).then(() => ({ status: `nothing in ${ms} ms` }))])
+        const near = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9)
         const fine = async () => { assert.equal((await within(3000, api.get(`/Videos/${near.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206); assert.equal((await within(3000, api.anon('tv').signIn())).status, 200) }
         assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); await api.post('/Library/Refresh')
         const film = await until('the film', async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Far')).Items.find(i => i.RunTimeTicks && i.ImageTags.Primary))
