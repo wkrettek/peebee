@@ -166,7 +166,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
         j.s("VideoType", "VideoFile")
         j.s("Container", peebee.tracks.container(i))
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
-        j.b("HasSubtitles", !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }))
+        if !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }) { j.b("HasSubtitles", true) }
         if d.has("MediaSources") {
             j.key("MediaSources")
             source = peebee.tracks.sources(mut j, i)
