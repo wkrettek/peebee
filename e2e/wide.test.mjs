@@ -198,4 +198,23 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       })
     } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
+
+  test('HARD-1204 converting a film on a full disk', async () => {
+    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
+    try {
+      await withServer(async api => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie')).Items.sort((a, b) => b.RunTimeTicks - a.RunTimeTicks)[0]
+        const piece = async (session, n) => {
+          const at = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=${session}&ApiKey=${api.token}`
+          const u = new URL((await api.get(at)).text.split('\n').filter(l => l && !l.startsWith('#'))[n], `${api.url}/Videos/${film.Id}/`); return api.get(u.pathname + u.search)
+        }
+        const right = (await piece('before', 2)).buf.length; assert.ok(right > 1000)
+        for (const how of ['full', 'broken']) {
+          disk(how, 100, true); assert.equal((await piece(how, 2)).status, 500, how); disk()
+          // The same player goes on once there is room, and so does a new one.
+          for (const session of [how, `after ${how}`]) { const r = await piece(session, 2); assert.deepEqual([r.status, r.buf.length], [200, right], session) }
+        }
+      })
+    } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
 })
