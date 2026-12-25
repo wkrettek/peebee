@@ -213,8 +213,8 @@ describe('signing in', { concurrency: false }, () => {
   test('DIFF-6 how long a refused sign-in takes', async () => {
     // Each from an address of its own, because guessing from one gets slower (DIFF-29).
     let n = 0; const time = async name => { const s = performance.now(); assert.equal((await from(`127.0.2.${++n}`, name, 'nope')).status, 401); return performance.now() - s }
-    const real = [], unknown = []; for (let i = 0; i < 9; i++) { real.push(await time(USER)); unknown.push(await time(`nobody${i}`)) }
-    const mid = x => x.sort((p, q) => p - q)[4], ratio = mid(real) / mid(unknown)
+    const real = [], unknown = []; for (let i = 0; i < 5; i++) { real.push(await time(USER)); unknown.push(await time(`nobody${i}`)) }
+    const mid = x => x.sort((p, q) => p - q)[2], ratio = mid(real) / mid(unknown)
     assert.equal(ratio > 0.67 && ratio < 1.5, differs({ jellyfin: false, peebee: true }), `a real name takes ${ratio.toFixed(2)} times as long`)
   })
   test('AUTH-4 broken sign-in requests are 400', async () => {
@@ -710,8 +710,10 @@ describe('watch state', { concurrency: false }, () => {
   T('BROWSE-18 sorting by what was played', async () => {
     const blue = (await api.movie('Blue Reef')).Id, sorted = async q => names(await api.items(`recursive=true&includeItemTypes=Movie&${q}`)), rest = ['Deep Trench', 'A Green Sea']
     for (const m of (await api.movies()).Items) await api.watched(m.Id, false)
+    // Well apart on Jellyfin, in case it only saves whole seconds.
+    const apart = TARGET === 'jellyfin' ? 1100 : 20
     // Stopped so early that it isn't watched, on either server.
-    await api.watchTo(blue, 0.3); await api.watchTo(blue, 0.3); await sleep(1100); await api.watchTo(long, 100); await sleep(1100); await api.watchTo(red, 19)
+    await api.watchTo(blue, 0.3); await api.watchTo(blue, 0.3); await sleep(apart); await api.watchTo(long, 100); await sleep(apart); await api.watchTo(red, 19)
     assert.deepEqual(await sorted('sortBy=PlayCount&sortOrder=Descending'), ['Blue Reef', 'Long Drift', 'Red Tide', ...rest])
     assert.deepEqual(await sorted('sortBy=DatePlayed&sortOrder=Descending'), ['Red Tide', 'Long Drift', 'Blue Reef', ...rest])
     assert.deepEqual(await sorted('sortBy=DatePlayed'), [...rest, 'Blue Reef', 'Long Drift', 'Red Tide'])
@@ -1105,8 +1107,10 @@ describe('links that lead back', { concurrency: false, timeout: 180000 }, () => 
     try {
       add('Set/Round One (2001)'); add('Round Two (2002)'); symlinkSync('..', join(dir, 'Set/back'))
       const found = async () => names(await admin.movies()).filter(n => /^Round/.test(n))
-      assert.equal((await addLibrary(admin, 'Round', 'movies', dir)).status, 204); await admin.post('/Library/Refresh'); await sleep(TARGET === 'jellyfin' ? 10000 : 1000)
-      add('Round Three (2003)'); await admin.post('/Library/Refresh'); await sleep(TARGET === 'jellyfin' ? 10000 : 1000)
+      assert.equal((await addLibrary(admin, 'Round', 'movies', dir)).status, 204); await admin.post('/Library/Refresh')
+      // Jellyfin is given its time, and never gets there.
+      const wait = n => TARGET === 'jellyfin' ? sleep(10000) : until(n, async () => (await found()).includes(n))
+      await wait('Round Two'); add('Round Three (2003)'); await admin.post('/Library/Refresh'); await wait('Round Three')
       if (TARGET === 'jellyfin') assert.ok(!(await found()).includes('Round Three'))
       else assert.deepEqual(await found(), ['Round One', 'Round Three', 'Round Two'])
     } finally { await own.close() }

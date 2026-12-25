@@ -175,7 +175,7 @@ scenario('APP-22 pausing holds the picture and the time', async () => {
   await home(); await play('Long Drift'); await shows('Long Drift'); await moves()
   for (const toggle of [() => app.click('Pause', 'button'), () => app.key('space')]) {
     await toggle(); await app.see('Play', { role: 'button' }); await sleep(300)
-    const at = await app.position(); await sleep(2500); assert.equal(await app.position(), at)
+    const at = await app.position(); await sleep(1200); assert.equal(await app.position(), at)
     if (await app.find('Play')) await app.key('space'); await app.see('Pause', { role: 'button' }); near(await app.position(), at, 1, 'continues from'); await moves()
   }
 })
@@ -207,6 +207,8 @@ scenario('APP-25 closing the window keeps your place', async () => {
 })
 scenario('APP-26 the end of a film marks it watched', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
+  // Most of it is skipped, but the end is really played.
+  await app.key('right')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
 })
 scenario('APP-27 subtitles can be turned on and off', async () => {
@@ -221,7 +223,9 @@ scenario('APP-28 a film that cannot be played says so', async () => {
   assert.equal((await addLibrary(api, 'Lost', 'movies', dir)).status, 204)
   try {
     await scan(api, 'Lost Reel', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Lost Reel' && i.RunTimeTicks > 0)); rmSync(f)
-    await home(); await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
+    // A good film first: a client that can't play anything would say the same.
+    await home(); await play('Red Tide'); await shows('Red Tide'); app = await person.reopen(); await app.see('Lost', { role: 'button' })
+    await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
     await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
 })

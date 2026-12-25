@@ -10,13 +10,15 @@ export const USER = 'fin', PASS = 'fin-e2e-Pass'
 export const NOWHERE = `${'0'.repeat(31)}1`
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms))
+// Peebee answers at once, so waiting longer only slows the tests. Looking at a client takes a while, though.
+const PAUSE = TARGET === 'peebee' && !process.env.CLIENT ? 20 : 200
 export async function until(what, fn, ms = 60000) {
   const end = Date.now() + ms
   let last
   for (;;) {
     try { const v = await fn(); if (v) return v } catch (e) { last = e }
     if (Date.now() > end) throw Error(`timed out after ${ms} ms waiting for ${what}${last ? `: ${last.message}` : ''}`)
-    await sleep(200)
+    await sleep(PAUSE)
   }
 }
 export const plain = n => n.replace(/ \(\d{4}\)$/, '')
@@ -73,7 +75,8 @@ export class Api {
       const r = await this.report(kind, id, at)
       if (r.status !== 204) throw Error(`reporting playback: ${r.status}`)
     }
-    await sleep(300)
+    // Jellyfin answers before it has saved.
+    if (TARGET === 'jellyfin') await sleep(300)
     return this.state(id)
   }
 }
