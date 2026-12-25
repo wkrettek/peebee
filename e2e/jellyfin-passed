@@ -42,7 +42,7 @@ e94e496ca9a6d006 DIFF-26 films that came while it was off
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
 e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
-95489e5771ed124a DIFF-6 how long a refused sign-in takes
+a9884b8c76407664 DIFF-6 how long a refused sign-in takes
 8ebcc40cabac0691 AUTH-4 broken sign-in requests are 400
 dc739a4ab44eec89 AUTH-5 calls that need a user refuse missing and made-up tokens
 41bad804f6f08b38 AUTH-6 the token may be in the header or the address
