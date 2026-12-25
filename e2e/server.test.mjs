@@ -8,6 +8,7 @@ import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Server } from './server.mjs'
+import { CALLS, JELLYFIN_LETS_IN, unlisted } from './calls.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
 let server, api
@@ -1055,6 +1056,42 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await api.del(`/Users/${id}`)).status, 204)
     assert.equal((await guest.get('/Users/Me')).status, 401)
     assert.equal((await new Api(server.url, 'gone').signIn('guppy', differs({ jellyfin: '', peebee: 'third-Pass' }))).status, 401)
+  })
+  test('DIFF-1180 guessing the password of a device that is signed in', async () => {
+    const r = await add('lender', 'lender-Pass'), lent = await api.as('lent', 'lender', 'lender-Pass'), own = await api.as('own', 'lender', 'lender-Pass'), seen = []
+    // Whoever has the token can call the device anything.
+    const change = (who, CurrentPw, i = 0) => new Api(server.url, `name${i}`, who.token).post('/Users/Password', { CurrentPw, NewPw: 'lender-New' })
+    for (let i = 0; i < 8; i++) seen.push(await change(lent, `guess ${i}`, i))
+    assert.deepEqual(seen.map(x => x.status), differs({ jellyfin: Array(8).fill(403), peebee: [403, 403, 403, 403, 403, 429, 429, 429] }))
+    if (TARGET === 'peebee') { assert.ok(+seen[5].headers.get('retry-after') >= 1); assert.equal((await change(lent, 'lender-Pass')).status, 429, 'the right password, too early') }
+    // The owner's other device isn't held up, and signing in isn't either.
+    assert.equal((await new Api(server.url, 'new').signIn('lender', 'lender-Pass')).status, 200); assert.equal((await change(own, 'lender-Pass')).status, 204)
+    await api.del(`/Users/${r.json.Id}`)
+  })
+  test('AUTH-11 every call, by everyone', async () => {
+    if (TARGET === 'peebee') assert.deepEqual(unlisted(), [], 'say in e2e/calls.mjs who may make these')
+    const { json: { Id } } = await add('caller'), user = await api.as('caller', 'caller', 'guppy-Pass'), ended = await api.as('ended'); await ended.post('/Sessions/Logout')
+    const movies = (await api.movies()).Items, ids = { FILM: movies[0].Id, PICTURED: movies.find(m => m.ImageTags.Primary).Id, SHOW: (await api.show()).Id }
+    const send = (who, c, me, more = '', o = {}) => { const p = c.ask.replace(/FILM|PICTURED|SHOW|ME/g, x => ids[x] ?? me); return who.call(c.method, more ? `${p}${p.includes('?') ? '&' : '?'}${more}` : p, c.body, { raw: typeof c.body === 'string', ...o }) }
+    // One that signs out does so on a device of its own.
+    const as = (who, c) => c.route !== 'POST sessions/logout' ? who : who === user ? api.as('brief', 'caller', 'guppy-Pass') : api.as('brief')
+    const refused = s => s === 401 || s === 403, wrong = [], say = (c, who, got, want) => { if (got !== want) wrong.push(`${c.route} by ${who}: ${got}, not ${want}`) }
+    for (const c of CALLS) {
+      const strangers = { nobody: [api.anon(), ''], 'a made-up token': [new Api(server.url, 'x', 'f'.repeat(32)), ''], 'an ended sign-in': [ended, ''], 'an ended sign-in in the address': [api.anon(), `ApiKey=${ended.token}`] }
+      for (const [name, [who, more]] of Object.entries(strangers)) {
+        const { status } = await send(who, c, Id, more, { anonymous: name === 'nobody' })
+        if (TARGET === 'peebee') say(c, name, status, c.who === 'open' ? c.answer : 401); else say(c, name, refused(status), c.who !== 'open' && !JELLYFIN_LETS_IN.stranger.includes(c.route))
+      }
+      const mine = (await send(await as(user, c), c, Id)).status, admins = (await send(await as(api, c), c, api.userId)).status
+      if (TARGET === 'jellyfin') { if (c.who === 'admin') { say(c, 'a user', refused(mine), !JELLYFIN_LETS_IN.user.includes(c.route)); say(c, 'an administrator', refused(admins), false) } else if (c.who !== 'closed') say(c, 'a user', refused(mine), false); continue }
+      say(c, 'a user', mine, c.who === 'admin' ? 403 : c.answer); say(c, 'an administrator', admins, c.answer)
+      // About somebody else, whether the address names them itself or with `userId`.
+      if (c.who === 'user') for (const [who, them, name] of [[user, api.userId, 'a user, for another'], [api, Id, 'an administrator, for another']]) {
+        say(c, name, (await send(who, c, who.userId, `userId=${them}`)).status, 403)
+        if (c.ask.startsWith('/users/ME')) say(c, name, (await send(who, c, them)).status, 403)
+      }
+    }
+    await api.del(`/Users/${Id}`); assert.deepEqual(wrong, [])
   })
   test('DIFF-2 the only administrator cannot be deleted', async () => {
     const a = await api.as('diff-2')

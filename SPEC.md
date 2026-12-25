@@ -78,6 +78,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -148,11 +149,13 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
 | AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
 | AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
+| AUTH-11 | Every call has its place in `e2e/calls.mjs`: open to anyone, for whoever is signed in, for administrators, or closed. It answers 401 to anyone without a sign-in that is valid now, and 403 to a user who may not make it or who names somebody else. A new route without a place there fails the test. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
 for a name. The server forgets them after 15 minutes. A device that is signed in, or an address that a
-name has signed in from, isn't held up by what others do. **What this can't prevent:** while many addresses
+name has signed in from, isn't held up by what others do. The current password, asked for when
+changing it, is counted for each sign-in in the same way (DIFF-1180). **What this can't prevent:** while many addresses
 at once guess at one name, a new device in a new place may have to try a few times.
 
 A proxy on another computer has to be named with `--proxy ADDRESS`. Without that, everyone behind it
