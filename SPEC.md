@@ -580,7 +580,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 
 | ID | Behaviour |
 |---|---|
-| APP-1540 | An address without a port, such as `nas`, is tried at all the places where a server could be, at the same time: ports 8096 to 8105, 8920 (HTTPS), 443 and 80. Who doesn't answer within two seconds isn't there, and keeps nobody waiting longer. If one server answers, it goes on with that. One that answers in several places is one server, and HTTPS is preferred. |
+| APP-1540 | An address without a port, such as `nas`, is tried at all the places where a server could be, at the same time: ports 8096 to 8105, 8920 (HTTPS), 443 and 80. Who doesn't answer within two seconds isn't there, and keeps nobody waiting longer. If one server answers, it goes on with that. One that answers in several places is one server, and HTTPS is preferred. A Jellyfin and the Peebee that took over from it are two, though they have the same ID. |
 | APP-1541 | If several answer, each is a button with its name, whether it is Jellyfin or Peebee, Jellyfin's version, and its address. No name or password is sent before one is chosen. Where they don't all fit in the window, "More servers" shows the next ones. |
 | APP-1542 | An address with a port means that port. If no server is there, the client says so, and offers those that it finds on the same computer. It never goes to one by itself. |
 | APP-1543 | The Linux client's sign-in screen lists the servers on the network and on this computer, without anything being typed. Choosing one fills in "Server". |
