@@ -21,7 +21,9 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 3. Open small pull requests early: "Part of #12", then "Closes #12". Run your own area's tests and paste
    the summary. The maintainer runs everything else, reviews and merges.
    A new difference takes its number from the issue, so that no two clash: issue 76 has DIFF-760 to 769.
-4. Stuck or unsure? Pick what is easiest to undo, say so on the issue, and carry on. If you stop, push
+4. GitHub's minutes are few and cost the owner money. Run the tests on your own machine, and push when you
+   are done, not in between. GitHub only checks a pull request when it is opened.
+5. Stuck or unsure? Pick what is easiest to undo, say so on the issue, and carry on. If you stop, push
    what you have.
 
 ## What matters

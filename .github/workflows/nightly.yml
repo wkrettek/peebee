@@ -8,17 +8,28 @@ concurrency: { group: nightly, cancel-in-progress: true }
 jobs:
   wide:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 50 }
       - id: new
-        run: if [ "$GITHUB_EVENT_NAME" != schedule ] || [ -n "$(git log -1 --since='25 hours ago' --format=%h)" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo 'Nothing changed today.'; fi
+        run: |
+          # The web client in Firefox and the native client take turns, by the number of days since 1970.
+          [ $(($(date +%s) / 86400 % 2)) = 0 ] && echo client=firefox >> "$GITHUB_OUTPUT" || echo client=native >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || [ -n "$(git log -1 --since='25 hours ago' --format=%h)" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo 'Nothing changed today.'; fi
       - if: steps.new.outputs.run
-        run: tools/setup.sh reference clients firefox
+        run: tools/setup.sh reference clients ${{ steps.new.outputs.client == 'firefox' && 'firefox' || '' }}
       - if: steps.new.outputs.run
         name: Build as people get it
         run: . ~/.peebee/env && ./build.sh
+      # What Blood compiled, for the pull requests of the next day.
+      - if: steps.new.outputs.run
+        run: . ~/.peebee/env && blood check && blood lint && blood test --all-reaching
+      - if: steps.new.outputs.run && !cancelled()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .blood
+          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-${{ github.run_id }}
       # Each runs even if the one before failed: the point is to see everything that is wrong.
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && e2e/run.sh wide
@@ -26,10 +37,10 @@ jobs:
         run: . ~/.peebee/env && e2e/run.sh peebee
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
-      - if: steps.new.outputs.run && !cancelled()
+      - if: steps.new.outputs.run && !cancelled() && steps.new.outputs.client == 'firefox'
         name: The web client in Firefox
         run: . ~/.peebee/env && BROWSER=firefox E2E_SHOTS=$PWD/shots e2e/run.sh web
-      - if: steps.new.outputs.run && !cancelled()
+      - if: steps.new.outputs.run && !cancelled() && steps.new.outputs.client == 'native'
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh native
       - if: steps.new.outputs.run && !cancelled()
         name: Jellyfin's own web client
