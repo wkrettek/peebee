@@ -2,7 +2,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync, existsSync } from 'node:fs'
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync, existsSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -366,6 +366,10 @@ describe('libraries and browsing', { concurrency: false }, () => {
       ['mediaTypes=Audio', []], ['mediaTypes=Video&years=2019', ['Red Tide']], [`excludeItemIds=${red}&nameStartsWithOrGreater=L`, ['Long Drift']]]) assert.deepEqual(await find(q), want, q)
     for (const [q, want] of [['', ['Red Tide']], ['&excludeItemTypes=Movie', []]]) assert.deepEqual(names(await api.items(`recursive=true&years=2019${q}`)), want, q)
   })
+  test('BROWSE-19 parameters left empty', async () => {
+    const r = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=&startIndex=&parentId=&searchTerm=`)
+    assert.equal(r.status, 200); assert.equal(r.json.Items.length, 5)
+  })
   test('SHOW-1 seasons and episodes are in order', async () => {
     const seasons = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items
     assert.deepEqual(seasons.map(s => [s.Name, s.IndexNumber]), [['Season 1', 1], ['Season 2', 2]])
@@ -577,8 +581,8 @@ describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
 })
 
 describe('watch state', { concurrency: false }, () => {
-  let long, red
-  before(async () => { await filled(); long = (await api.movie('Long Drift')).Id; red = (await api.movie('Red Tide')).Id })
+  let long, red, views
+  before(async () => { await filled(); views = (await api.get('/UserViews')).json.Items; long = (await api.movie('Long Drift')).Id; red = (await api.movie('Red Tide')).Id })
   const reset = async () => { for (const id of [long, red, ...(await api.episodes()).map(e => e.Id)]) await api.watched(id, false) }
   const resumable = async () => names((await api.get(`/UserItems/Resume?userId=${api.userId}`)).json)
   const nextUp = async () => (await api.get(`/Shows/NextUp?userId=${api.userId}`)).json.Items.map(e => [e.ParentIndexNumber, e.IndexNumber])
@@ -664,6 +668,13 @@ describe('watch state', { concurrency: false }, () => {
   T('WATCH-8 rewatching keeps it watched', async () => {
     await api.watched(long); const s = await api.watchTo(long, 100)
     assert.deepEqual([s.Played, s.PlaybackPositionTicks / 1e7], [true, 100])
+  })
+  T('WATCH-10 what to go on with, by library and kind', async () => {
+    const [movies, shows] = ['Movies', 'Shows'].map(n => views.find(v => v.Name === n).Id), find = async p => names((await api.get(`${p}&userId=${api.userId}`)).json)
+    await api.watchTo(long, 100)
+    for (const [q, want] of [[`parentId=${movies}`, ['Long Drift']], [`parentId=${shows}`, []], ['includeItemTypes=Movie', ['Long Drift']], ['includeItemTypes=Episode', []], ['excludeItemTypes=Movie', []]]) assert.deepEqual(await find(`/UserItems/Resume?${q}`), want, q)
+    await api.watched((await api.episodes())[0].Id)
+    for (const [id, want] of [[shows, ['Fin Tales S01E02']], [movies, []]]) assert.deepEqual(await find(`/Shows/NextUp?parentId=${id}`), want)
   })
   test('WATCH-9 reports need a sign-in', async () => {
     for (const k of ['', '/Progress', '/Stopped']) assert.equal((await api.anon().report(k, long, 100)).status, 401)
@@ -883,6 +894,39 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       const now = async () => (await episodes('Kilo')).find(e => e.IndexNumber === 2 && e.RunTimeTicks > 0 && e.Name !== '1x02')
       await scan(api, 'the new copy', now); const e = await now(), s = await api.state(e.Id); if (TARGET === 'peebee') assert.deepEqual([e.Id === two, s.Played, s.IsFavorite], [true, true, true])
     } finally { await api.del('/Library/VirtualFolders?name=Other%20shows&refreshLibrary=true') }
+  })
+  test('LIB-16 trailers and samples beside films', async () => {
+    await extraOne(); const long = 'Red Tide (2019)', films = { 'Trailed (2007)': 'Trailed (2007)-trailer', 'Sampled (2008)': 'a-sample' }
+    // Each extra sorts before its film, and the film is the longer one.
+    for (const [n, aside] of Object.entries(films)) { put(n, long); copyFileSync(file('A Green Sea (2005)'), join(dir, n, `${aside}.mp4`)) }
+    const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.includes('Trailed') || i.Path.includes('Sampled'))
+    await scan(api, 'the films with extras', async () => (await has('Trailed')) && (await has('Sampled')))
+    assert.deepEqual((await here()).map(i => [plain(i.Name), Math.round(i.RunTimeTicks / 1e7)]), [['Sampled', 20], ['Trailed', 20]])
+    for (const n of Object.keys(films)) rmSync(join(dir, n), { recursive: true }); await scan(api, 'them to go', async () => !(await here()).length)
+  })
+  test('SHOW-9 LIB-16 season folders named in other ways', async () => {
+    const shows = join(tmp, 'season-names'), seasons = ['Season1', 'Season 2 (2011)', 'Season 03 - The Deep', 'Series 4']
+    const add = (folder, name) => { mkdirSync(join(shows, 'Mike', folder), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(shows, 'Mike', folder, `${name}.mp4`)) }
+    seasons.forEach((f, i) => add(f, `Mike S0${i + 1}E01`)); add('Season1', 'Mike S01E01-trailer')
+    assert.equal((await addLibrary(api, 'Season names', 'tvshows', shows)).status, 204)
+    try {
+      const episodes = async () => { const s = (await api.items('recursive=true&includeItemTypes=Series')).Items.find(s => s.Name === 'Mike'); return s ? (await api.get(`/Shows/${s.Id}/Episodes?userId=${api.userId}`)).json.Items : [] }
+      await scan(api, 'the seasons', async () => { const e = await episodes(); return e.some(e => e.ParentIndexNumber === 4) && e.every(e => e.RunTimeTicks > 0) })
+      assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
+    } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
+  })
+  test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {
+    await extraOne(); const n = 'Repainted (2009)', film = join(dir, n, `${n}.mp4`), poster = join(dir, n, 'poster.jpg'), red = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`
+    const day = new Date('2020-01-02T03:04:05Z')
+    put(n); utimesSync(film, day, day); copyFileSync(red, poster); await scan(api, n, async () => (await has('Repainted'))?.ImageTags.Primary); const was = await has('Repainted')
+    // Broken, but with its size and date as they were: a scan that read it would lose its length.
+    writeFileSync(film, Buffer.alloc(statSync(film).size)); utimesSync(film, day, day)
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', red, '-vf', 'negate', poster]); utimesSync(poster, new Date(), new Date(Date.now() + 5000))
+    await scan(api, 'the new picture', async () => { const m = await has('Repainted'); return m && m.ImageTags.Primary !== was.ImageTags.Primary })
+    assert.equal((await has('Repainted')).RunTimeTicks, was.RunTimeTicks)
+    assert.ok((await api.get(`/Items/${was.Id}/Images/Primary`)).buf.equals(readFileSync(poster)))
+    copyFileSync(file('Red Tide (2019)'), film); await scan(api, 'the longer copy', async () => (await has('Repainted'))?.RunTimeTicks > was.RunTimeTicks)
+    rmSync(join(dir, n), { recursive: true }); await scan(api, 'it to go', async () => !(await has('Repainted')))
   })
   test('SYS-5 everything survives a restart', async () => {
     await extraOne(); const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
