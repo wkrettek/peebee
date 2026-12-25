@@ -660,6 +660,23 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     }
     await api.del('/Library/VirtualFolders?name=Light')
   })
+  test('HLS-13 DIFF-1190 the right picture without an index', async () => {
+    // Black, and white from the 14th second on, with a keyframe every 5 s. So the piece that starts at 12 s begins black,
+    // unless it begins with the keyframe at 15 s. The AVI has pictures that lean on later ones.
+    const root = join(tmp, 'no-index'), make = (name, ending, ...how) => { mkdirSync(join(root, name), { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=10:d=20,drawbox=color=white:t=fill:enable='gte(t,14)'", '-f', 'lavfi', '-i', 'sine=300:d=20', '-g', '50', ...how, '-shortest', join(root, name, `${name}.${ending}`)]) }
+    make('Recorded (2001)', 'ts', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac'); make('Ripped (2002)', 'avi', '-c:v', 'mpeg4', '-bf', '2', '-vtag', 'XVID', '-c:a', 'libmp3lame')
+    assert.equal((await addLibrary(api, 'No index', 'movies', root)).status, 204)
+    try {
+      const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'both films', async () => await find('Recorded') && await find('Ripped'))
+      for (const [name, wants, right] of [['Recorded', 12, differs({ jellyfin: false, peebee: true })], ['Ripped', 0, true]]) {
+        const p = await open(api, (await pick(api, (await find(name)).Id, { ...BROWSER, DirectPlayProfiles: [] }, { EnableDirectPlay: false, EnableDirectStream: false, AllowVideoStreamCopy: false })).TranscodingUrl); let from = 0, i = 0
+        while (from + p.lengths[i] <= wants) from += p.lengths[i++]
+        const f = join(tmp, 'first.ts'); writeFileSync(f, await segment(api, p.segments[i]))
+        const light = [...execFileSync('ffmpeg', ['-v', 'quiet', '-i', f, '-fps_mode', 'passthrough', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])]
+        assert.equal(light.length >= p.lengths[i] * 10 - 2 && light.slice(0, 15).every(x => x < 40), right, `${name} from ${from} s: ${light}`)
+      }
+    } finally { await api.del('/Library/VirtualFolders?name=No%20index') }
+  })
   test('DIFF-4 a segment past the end', async () => {
     const p = await open(api, (await pick(api, deep.Id)).TranscodingUrl)
     const past = p.segments[0].replace(/\/0\.ts/, '/99.ts'); assert.notEqual(past, p.segments[0])
