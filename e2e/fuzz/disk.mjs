@@ -7,7 +7,8 @@ import { fileURLToPath } from 'node:url'
 
 export const FAULTS = { full: 'f', broken: 'b', unreadable: 'r', 'read-only': 'p', 'no handles': 'o', hanging: 'h', 'no watches': 'w' }
 /// Gives a function that says what fails from now on, and how many of 100 calls do. Without a name, nothing does.
-/// With `all`, it fails for ffmpeg as well. `hanging` only goes for what is below the folder that HANGS names.
+/// With `all`, it fails for ffmpeg as well. `hanging` only goes for what is below the folder that HANGS names, which
+/// the server takes for a network drive.
 export function failingDisk() {
   const dir = mkdtempSync(join(tmpdir(), 'disk-')), control = join(dir, 'control'), library = join(dir, 'faults.so')
   execFileSync('gcc', ['-shared', '-fPIC', '-O2', '-o', library, join(dirname(fileURLToPath(import.meta.url)), 'faults.c'), '-ldl'])

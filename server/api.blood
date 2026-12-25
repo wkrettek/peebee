@@ -22,6 +22,8 @@ pub struct Ask {
     pub me: Option<Me> = .None
     /// It doesn't come from home. Until that is known it doesn't.
     pub outside: bool = true
+    /// Another thread has seen that the folders this names are there.
+    pub has_folders: bool = false
 }
 
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
@@ -190,13 +192,17 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
-priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     try {
         let a = take_apart(req)?
         a.outside = outside
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
         if a.route.contains(" environment/") { return environment.route(a, req)? }
+        if a.route == NEW_LIBRARY {
+            checked = .Some(scan.has_folders(a, req)?)
+            return status(500)
+        }
         if a.route == "POST users/authenticatebyname" { auth.sign_in(a, req, state)? } else { users.slow(a, req, state)? }
     } catch {
         Refuse { status: code } => status(code)
@@ -233,7 +239,8 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
     while (try jobs.recv()) is .Ok(_) {
         let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }
         let guard.Ticket { job: j, who, turn: _ } = move t
-        let a = answer_slowly(j.req, who.outside, state)
+        let checked: Option<bool> = .None
+        let a = answer_slowly(j.req, who.outside, state, mut checked)
         if !who.name.is_empty() && a is .Reply(r) {
             let now = std.sys.Clock.now()
             let code = r.status
@@ -246,6 +253,9 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
     }
 }
 
+/// Whether its folders are there is for the thread that looks through folders to say. Then it is answered like any other.
+priv const NEW_LIBRARY: str = "POST library/virtualfolders"
+
 /// How many may wait to look through the server's folders.
 pub const FOLDERS: u64 = 16
 
@@ -255,14 +265,16 @@ pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: st
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (move try folders.recv()) is .Ok(j) {
-        let a = answer_slowly(j.req, j.outside, state)
-        std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
+        let checked: Option<bool> = .None
+        let a = answer_slowly(j.req, j.outside, state, mut checked)
+        let req: Option<http.Request> = if checked is .Some(_) { .Some(j.req.clone()) } else { .None }
+        std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)), req, checked }) }
         finished(errands, 1, waker)
     }
 }
 
 /// Counts one more thing for another thread to do. It comes before the thread is told, so that the count never runs short.
-priv fn started(errands: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = std.sync.Shared.with(errands) { n => n.fetch_add(1, .AcqRel) } }
+pub fn started(errands: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = std.sync.Shared.with(errands) { n => n.fetch_add(1, .AcqRel) } }
 priv fn dropped(errands: std.sync.Shared<std.sync.Atomic<u64>>, many: u64) { let _ = std.sync.Shared.with(errands) { n => n.fetch_sub(many, .AcqRel) } }
 /// Another thread has left what it made where the server will look, so `many` things are done. Wakes the server.
 pub fn finished(errands: std.sync.Shared<std.sync.Atomic<u64>>, many: u64, waker: std.sys.Waker) {
@@ -282,16 +294,23 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Job>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Job>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
-    fn answer(line: u64, req: http.Request, peer: u32) -> Option<Answer> {
+    fn read(move order: far.Order, may_refuse: bool) -> bool {
+        // The pieces of a hundred films are a lot of memory, which the system gets back once they are over.
+        if may_refuse { std.sync.Shared.with_mutex(state) { mut st => st.untidy = true } }
+        far.ask(crews, queues, calls, errands, move order, may_refuse)
+    }
+
+    fn answer(line: u64, req: http.Request, peer: u32, checked: Option<bool>) -> Option<Answer> {
         if req.method() == .Options { return .Some(preflight()) }
         try {
             let a = take_apart(req)?
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
-            if a.route.contains(" environment/") {
+            a.has_folders = checked ?? false
+            if a.route.contains(" environment/") || (a.route == NEW_LIBRARY && checked is .None) {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(serve.Job { line, req: req.clone(), outside: a.outside }).is_ok() { return .None }
@@ -359,9 +378,12 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         }
     }
 
-    fn woken(mut out: Vec<serve.Done>, mut news: Vec<live.News>) {
+    fn woken(mut out: Vec<serve.Done>, mut pieces: Vec<far.Piece>, mut news: Vec<live.News>) {
         // First the answers, then saving, so that none goes out before what it says is on the disk.
-        std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
+        std.sync.Shared.with_mutex(desk) { mut d =>
+            std.mem.swap(mut d.done, mut out)
+            std.mem.swap(mut d.pieces, mut pieces)
+        }
         let more = std.sync.Shared.with_mutex(state) { mut st =>
             if st.is_saving() { st.save_more() }
             st.settle_soon()

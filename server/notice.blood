@@ -127,10 +127,12 @@ pub fn is_far(mounts: str, path: str) -> bool {
         let at = parts[1].replace("\\040", " ")
         if !within(path, at) || at.len() < longest { continue }
         longest = at.len()
-        far = parts[2].starts_with("nfs") || parts[2].starts_with("fuse") || ["cifs", "smb3", "9p", "ceph", "glusterfs", "afs"].any({ x => parts[2] == x })
+        far = is_elsewhere(parts[2])
     }
     far
 }
+/// Whether a drive of this kind is on another computer, or may be.
+pub fn is_elsewhere(kind: str) -> bool { kind.starts_with("nfs") || kind.starts_with("fuse") || ["cifs", "smb3", "9p", "ceph", "glusterfs", "afs"].any({ x => kind == x }) }
 
 /// The film, show or letter in a library that `path` is in, or `None` if it is in no library that is watched.
 priv fn entry(path: str, libraries: Vec<peebee.Library>) -> Option<str> {
