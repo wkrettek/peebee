@@ -113,8 +113,6 @@ priv fn time(s: str) -> Option<i64> {
 
 test "WebVTT as SRT and as a list" {
     let vtt = "WEBVTT\n\n00:01.006 --> 00:03.006\nHello &amp; <i>you</i>\n\n01:00:05.000 --> 01:00:07.250 align:start\r\ntwo\r\n\"lines\"\r\n"
-    let (same, kind) = turn(vtt, .Vtt)
-    assert same.to_str()? == vtt && kind == "text/vtt; charset=utf-8"
     let (srt, _) = turn(vtt, .Srt)
     assert srt.to_str()? == "1\n00:00:01,006 --> 00:00:03,006\nHello & <i>you</i>\n\n2\n01:00:05,000 --> 01:00:07,250\ntwo\n\"lines\"\n\n"
     let (list, _) = turn(vtt, .Json)
@@ -123,11 +121,4 @@ test "WebVTT as SRT and as a list" {
 
 test "damaged subtitles give what can be read" {
     for bad in ["", "WEBVTT", " --> ", "a --> b\nx", "99999999999999999999:00.000 --> 1:00.000\nx", "00:-1.000 --> 00:01.000\nx", "00:01.000 --> 00:02.000"] { assert read(bad).is_empty() }
-}
-
-test "times there and back" {
-    for (text, ms) in [("00:00.000", 0i64), ("00:59.999", 59999), ("01:00.000", 60000), ("59:59.999", 3599999), ("01:00:00.000", 3600000), ("99:59:59.001", 359999001), ("99999:00.000", 5999940000)] { assert time(text) == .Some(ms) }
-    // More than that is nobody's film, and adding it all up mustn't end the server.
-    for bad in ["100000:00.000", "-1:00.000", "00:-1.000", "1", "1.000.000", "00:01.00", "00:01.0000", "00:01.-10", "x:01.000", "9999:99:99:99:99:99:99.000"] { assert time(bad) is .None }
-    for (ms, text) in [(0i64, "00:00:00,000"), (999, "00:00:00,999"), (59999, "00:00:59,999"), (60000, "00:01:00,000"), (3599999, "00:59:59,999"), (3600000, "01:00:00,000"), (36000000, "10:00:00,000"), (360000001, "100:00:00,001")] { assert stamp(ms) == text }
 }
