@@ -189,7 +189,7 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         say(mut v, "words", a.note, ui.Style { color: .Some(t.text) })
         v.describe(0, ALERT)
-        if a.failed is .Some(_) { button(mut v, "again", "Try again", .Retry) }
+        if !a.failed.is_empty() { button(mut v, "again", "Try again", .Retry) }
     }
 }
 

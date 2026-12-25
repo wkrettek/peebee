@@ -112,7 +112,8 @@ test "the server hears of the start, every ten seconds, each pause and jump, and
     let a = watching(0.0, FILE)
     let _ = a.take()
     a.hear(.Media { now: .Playing, at: 0.0 })
-    assert wishes(mut a) == ["http://s/Sessions/Playing 0"]
+    // It also asks which previews there are, once.
+    assert wishes(mut a) == ["http://s/Items/f1?userId=u1", "http://s/Sessions/Playing 0"]
     a.hear(.Media { now: .Playing, at: 9.9 })
     assert wishes(mut a).is_empty()
     a.hear(.Media { now: .Playing, at: 10.0 })
@@ -127,6 +128,20 @@ test "the server hears of the start, every ten seconds, each pause and jump, and
     assert wishes(mut a) == ["seek 20.0", "http://s/Sessions/Playing/Progress 200000000", "seek 30.0", "http://s/Sessions/Playing/Progress 300000000"]
     a.hear(.Media { now: .Ended, at: 399.9 })
     assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
+}
+
+test "a film that breaks off wasn't seen to the end" {
+    let a = watching(0.0, FILE)
+    a.hear(.Media { now: .Playing, at: 180.0 })
+    let _ = a.take()
+    a.hear(.Media { now: .Ended, at: 180.5 })
+    assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 1805000000"]
+    // Some players don't say where they are any more.
+    let b = watching(0.0, FILE)
+    b.hear(.Media { now: .Playing, at: 395.0 })
+    let _ = b.take()
+    b.hear(.Media { now: .Ended, at: -1.0 })
+    assert wishes(mut b) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
 }
 
 test "jumps stay inside the film" {
@@ -251,41 +266,82 @@ fn sheets(mut a: App) -> Vec<str> {
     out
 }
 
-test "previews are asked for when the slider is dragged, one sheet at a time" {
+/// The same, once the film plays and the server has said what `previews` it has.
+fn previewed(previews: str) -> App {
     let a = watching(0.0, FILE)
     let _ = a.take()
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    for d in a.take() {
+        if d is .Fetch { id, url, .. } && url == "http://s/Items/f1?userId=u1" { a.hear(.Reply { id, status: 200, body: previews.clone() }) }
+    }
     a.player.length = 3000.0
-    press(mut a, .Drag(5.0))
-    let (id, method, url, _, _) = request(mut a)
-    assert method == "GET" && url == "http://s/Items/f1?userId=u1"
-    a.hear(.Reply { id, status: 200, body: r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":300,"Interval":10000}}}}"# })
-    let first = "http://s/Videos/f1/Trickplay/320/0.jpg?mediaSourceId=f1&ApiKey=tok"
-    assert sheets(mut a) == [first.clone()]
-    // Over two more while the first is on its way: only the one it ends on is fetched.
-    press(mut a, .Drag(1500.0))
-    press(mut a, .Drag(2999.0))
+    a
+}
+/// 300 pictures on three sheets of 1,000 s each.
+const THREE: str = r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":300,"Interval":10000}}}}"#
+fn sheet(n: u64) -> str { "http://s/Videos/f1/Trickplay/320/$n.jpg?mediaSourceId=f1&ApiKey=tok" }
+
+test "sheets of previews are asked for early, one at a time, and two are kept" {
+    let a = previewed(THREE)
+    // The one around the film's place comes by itself.
+    assert sheets(mut a) == [sheet(0)]
+    a.hear(.Picture { url: sheet(0), id: 7 })
+    press(mut a, .Point(500.0))
     assert sheets(mut a).is_empty()
-    a.hear(.Picture { url: first.clone(), id: 7 })
-    let last = first.replace("/0.jpg", "/2.jpg")
-    assert sheets(mut a) == ["drop 7", last.clone()]
-    a.hear(.Picture { url: last.clone(), id: 8 })
-    press(mut a, .Drag(2500.0))
+    // Near the end of it, the next one is asked for.
+    press(mut a, .Point(850.0))
+    assert sheets(mut a) == [sheet(1)]
+    a.hear(.Picture { url: sheet(1), id: 8 })
+    press(mut a, .Point(1500.0))
+    assert sheets(mut a).is_empty()
+    // The third takes the place of the first, which is farther away.
+    press(mut a, .Drag(1900.0))
+    assert sheets(mut a) == ["drop 7", sheet(2)]
+    // Over others while it is on its way: only the one it ends on is fetched.
+    press(mut a, .Drag(1100.0))
+    press(mut a, .Drag(5.0))
+    assert sheets(mut a).is_empty()
+    a.hear(.Picture { url: sheet(2), id: 9 })
+    assert sheets(mut a) == ["drop 9", sheet(0)]
+    a.hear(.Picture { url: sheet(0), id: 10 })
     press(mut a, .Jump(2500.0))
     assert sheets(mut a).is_empty()
     press(mut a, .Back)
-    assert sheets(mut a) == ["drop 8"]
+    assert sheets(mut a) == ["drop 8", "drop 10"]
     // One that comes too late isn't kept.
-    a.hear(.Picture { url: last, id: 9 })
-    assert sheets(mut a) == ["drop 9"]
+    a.hear(.Picture { url: sheet(1), id: 11 })
+    assert sheets(mut a) == ["drop 11"]
 }
 
-test "a film without previews can still be dragged" {
-    for (status, body) in [(404u64, ""), (200u64, "{}"), (200u64, "x"), (0u64, ""), (200u64, r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":0,"TileHeight":10,"ThumbnailCount":3,"Interval":10000}}}}"#)] {
-        let a = watching(0.0, FILE)
+test "a sheet that can't be had is asked for once" {
+    let a = previewed(THREE)
+    a.hear(.Picture { url: sheet(0), id: 0 })
+    let _ = a.take()
+    press(mut a, .Point(500.0))
+    assert sheets(mut a).is_empty() && a.player.previews.picture(0) is .None
+}
+
+test "what someone looks at" {
+    let a = previewed(THREE)
+    assert a.player.looked_at() is .None
+    press(mut a, .Skip(SKIP))
+    assert a.player.looked_at() == .Some(11.0)
+    a.hear(.Media { now: .Playing, at: 11.0 + STAY })
+    assert a.player.looked_at() is .None
+    press(mut a, .Point(70.0))
+    press(mut a, .Drag(80.0))
+    assert a.player.looked_at() == .Some(80.0)
+    press(mut a, .Undrag)
+    assert a.player.looked_at() == .Some(70.0)
+    press(mut a, .Unpoint)
+    assert a.player.looked_at() is .None
+}
+
+test "a film without previews has a time line all the same" {
+    for body in ["{}", "x", r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":0,"TileHeight":10,"ThumbnailCount":3,"Interval":10000}}}}"#] {
+        let a = previewed(body)
         let _ = a.take()
         press(mut a, .Drag(5.0))
-        let (id, _, _, _, _) = request(mut a)
-        a.hear(.Reply { id, status, body: body.clone() })
         press(mut a, .Drag(9.0))
         assert a.take().is_empty() && a.note.is_empty() && a.screen() == .Player
         press(mut a, .Jump(9.0))

@@ -387,7 +387,6 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
     let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
     let small_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-    let small = v.style(ui.Style { color: .Some(t.muted), font: small_font })
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
@@ -403,7 +402,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
                             face_of(a, i, font, t, mut v)
                         }
                         let under = below(i)
-                        if !under.is_empty() { v.text("below", wrap(mut v, under, small_font, CARD_W, 1)[0], small) }
+                        if !under.is_empty() { say(mut v, "below", wrap(mut v, under, small_font, CARD_W, 1)[0], ui.Style { color: .Some(t.muted), font: small_font }) }
                     }
                 }
             }

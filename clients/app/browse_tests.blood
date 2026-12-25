@@ -425,6 +425,31 @@ test "a change that the server doesn't make is asked for once, and shown as it i
     }
 }
 
+test "an answer that comes late doesn't replace a newer one" {
+    let a = at_home()
+    let page = r#"{"Id":"f1","Name":"Red Tide","Type":"Movie","RunTimeTicks":4000000000,"UserData":{"PlaybackPositionTicks":POS}}"#
+    press(mut a, .Show("f1"))
+    let first = asked(mut a)[0].0
+    press(mut a, .Back)
+    let _ = asked(mut a)
+    press(mut a, .Show("f1"))
+    let second = asked(mut a)[0].0
+    a.hear(.Reply { id: second, status: 200, body: page.replace("POS", "1000000000") })
+    a.hear(.Reply { id: first, status: 200, body: page.replace("POS", "0") })
+    assert screen_of(a).contains("button Resume from 1:40")
+}
+
+test "a list that didn't come is said, whatever else comes, and tried again with the others" {
+    let a = signed_in()
+    let all = asked(mut a)
+    assert all.len() == 4
+    for n in 0..4u64 { a.hear(.Reply { id: all[n].0, status: if n == 1 || n == 2 { 0 } else { 200 }, body: r#"{"Items":[]}"# }) }
+    assert a.note == "Can't reach the server"
+    press(mut a, .Retry)
+    let again = asked(mut a)
+    assert again.len() == 2 && again[0].2 == all[1].2 && again[1].2 == all[2].2 && a.note.is_empty()
+}
+
 test "a place is given back only after the server has answered what lost it" {
     let a = at_home()
     a.go(.Page { id: "f1" })

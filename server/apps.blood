@@ -7,7 +7,8 @@ priv const MOST_TEST: i64 = 10_000_000
 /// The most that one app may keep as its settings.
 priv const MOST_SETTINGS: u64 = 65536
 
-priv const NONE: str = r#"{"Items":[],"TotalRecordCount":0,"StartIndex":0}"#
+/// A list with nothing in it, from where it was asked for.
+priv fn none(a: peebee.Ask) -> peebee.Answer fails { peebee.Refuse } { json("{\"Items\":[],\"TotalRecordCount\":0,\"StartIndex\":${std.num.max(a.q_int("startIndex")? ?? 0, 0)}}") }
 
 /// `/Users/ID/Items/...` and the like, from before 10.9, as the calls that replaced them. Most apps
 /// still use them. `admit` has already seen that the ID is of whoever is asking.
@@ -20,6 +21,7 @@ pub fn update(mut a: peebee.Ask) {
         "configuration" => "users/configuration"
         "playeditems/*" => "userplayeditems/*"
         "favoriteitems/*" => "userfavoriteitems/*"
+        "suggestions" => "items/suggestions"
         _ => if rest == "items" || rest.starts_with("items/") { rest } else { return }
     }
     a.route = "$method $new"
@@ -45,11 +47,13 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
         "GET playback/bitratetest" => .Some(speed_test(a.q_int("size")? ?? 102400)?)
         // What an app can be told to do by others. Nothing here does that yet.
         "POST sessions/capabilities" | "POST sessions/capabilities/full" => .Some(peebee.status(204))
+        // A player that is paused says that it is still there. A stream that ended meanwhile starts again when it goes on.
+        "POST sessions/playing/ping" => .Some(peebee.status(204))
         "GET items/*/similar" | "GET items/*/intros" | "GET items/*/collections" | "GET mediasegments/*" => .Some(nothing(a, true, st)?)
         "GET items/*/specialfeatures" | "GET items/*/localtrailers" => .Some(nothing(a, false, st)?)
         "GET items/*/thememedia" => .Some(theme(a, st)?)
         // Kinds of thing that Peebee doesn't have.
-        "GET artists" | "GET persons" | "GET studios" | "GET genres" | "GET livetv/programs" => .Some(json(NONE))
+        "GET artists" | "GET persons" | "GET studios" | "GET genres" | "GET livetv/programs" => .Some(none(a)?)
         // An app looking for others it could control. None can be, yet.
         "GET sessions" => if a.q("controllableByUserId") is .Some(_) { .Some(json("[]")) } else { .None }
         "GET syncplay/list" => .Some(json("[]"))
@@ -135,7 +139,7 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
 /// The extras of an item that has none.
 priv fn nothing(a: peebee.Ask, counted: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     known(a.ids[0], st)?
-    json(if counted { NONE } else { "[]" })
+    if counted { none(a)? } else { json("[]") }
 }
 
 /// Bytes that can't be made smaller on the way, or the app would measure too much.

@@ -12,4 +12,43 @@ export const KNOWN = [
   // Jellyfin keeps its libraries and playlists in folders of its own, which the API shows here and there.
   { where: /\[\]$/, what: /only Jellyfin: (ManualPlaylistsFolder:Playlists|UserRootFolder[^,;]*|Folder:(Films|Shows)|, )+; only Peebee: -$/ },
   { where: /\.Path$/, what: /\/data\/root\/default\// },
+  { where: /\.(ParentId|OwnerId|DisplayPreferencesId)$/, what: /"\(id\)"|@Folder/ }, { where: /^\.PrimaryImageAspectRatio|\[\]\.PrimaryImageAspectRatio/, path: /UserViews|CollectionFolder|^\/Items$/ },
+  // Kinder: it refuses a value it doesn't know, or an ID of another kind, where we go on without.
+  { where: /^status$/, what: /^400 \| 200$/ },
+  // Written in another way, or said although nobody asked, which no app minds.
+  { where: /\.Container$/, what: /mov,mp4/ }, { where: /\.SortName$/ }, { where: /\.(BackdropImageTags|ProductionLocations)$/, what: /undefined \| \[\]/ }, { where: /\.Trickplay/, what: /^undefined/ },
+  { where: /MediaStreams\[\]\.(CodecTag|TimeBase|BitRate|NalLengthSize|RefFrames|ReferenceFrameRate|Score|Localized\w+)$/, what: /undefined$/ },
+  { where: /\.(SeriesStudio|ChildCount|Width|Height)$/, what: /undefined/ },
+  // Nothing can be deleted through the API yet: #75.
+  { where: /\.CanDelete$/ },
+  // A season is a number to us, and may have several folders or none.
+  { where: /\.Path$/, path: /Season/ },
+  // DIFF-1131, DIFF-1132, DIFF-1133 and DIFF-1135.
+  { path: /UserViews/, where: /./ }, { path: /Resume/, where: /./, ask: /^(?!.*mediaTypes)/ }, { path: /Suggestions/, where: /./ }, { path: /NextUp/, where: /^\.Items\[\]( order)?$|^\.TotalRecordCount$/ },
+  // Without descriptions nothing is like anything else (#78), and what isn't a show has nothing like it as one.
+  { path: /Similar$/, where: /./ },
+  // The folder above the libraries, which has nothing that the libraries don't say.
+  { path: /Items\/Root/, where: /./ },
+  // It counts what it then leaves out, or doesn't count when asked not to.
+  { where: /^\.TotalRecordCount$/ }, { path: /Resume/, where: /./, ask: /mediaTypes=(?!.*Video)/ },
+  // What fits as well as anything else comes in some order.
+  { where: /order$/, ask: /searchTerm|sortBy|Latest|nameLessThan|indexNumber|startIndex|limit/i }, { where: /\.(Id|SeriesName|SeriesId|UserData\.\w+)$/, ask: /indexNumber|startIndex|limit/i },
+  // Which are the newest twenty depends on whether a show counts once or by its episodes. What isn't a library has nothing new here.
+  { path: /Latest/, where: /^\[\]$/ },
+  // DIFF-1130. Nothing is known of when anything was aired, and nothing is missing. A season of another show isn't in this one.
+  { where: /^\.Items\[\]$/, ask: /isUnaired|isMissing|is4K=false/ }, { path: /Episodes$/, where: /^\.Items\[\]$/, ask: /seasonId/ },
+  // Ours only has the years and languages of what was asked for, but of all of it, not only of the top.
+  { path: /Items\/Filters/, where: /(Years|Languages)\[\]$/ },
+  // Libraries are asked for what only films have.
+  { path: /^\/Items$/, where: /^\.Items\[\]$/, what: /CollectionFolder/ }, { path: /UserItems\/@CollectionFolder/, where: /./ },
+]
+
+/// The same for what is known after changes. `done` is a change that has to be among them.
+export const CHANGED = [
+  // DIFF-1135, and through `UserData` it sets no date, so nothing comes next.
+  { where: /^\.next$/, what: /^"@Episode:.*\| "@Episode:/ }, { where: /^\.next$/, done: /UserData/ }, { where: /^\.resume$/, done: /UserData/ },
+  // DIFF-1134: it has two notes about an episode, and forgets the one that came with its season or show.
+  { where: /./, done: /UserPlayedItems\/@(Season|Series)/ },
+  // It counts being marked again on another day, and a stop without a start, as another time.
+  { where: /\.PlayCount$/, done: /datePlayed|Stopped/ },
 ]
