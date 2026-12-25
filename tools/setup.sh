@@ -102,7 +102,7 @@ if [ "$(uname)" = Darwin ]; then
   echo "ready. Now run:  . $tools/env && clients/build.sh ios"
   exit 0
 fi
-if [ "$*" = blood ]; then packages curl clang gcc; else packages ffmpeg curl xz-utils clang gcc wrk; fi
+if [ "$*" = blood ]; then command -v clang >/dev/null || packages curl clang gcc; else packages ffmpeg curl xz-utils clang gcc wrk; fi
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
 blood
 for what in "$@"; do
