@@ -27,6 +27,7 @@ e2e/  perf/        tests and measurements
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
+| `art.blood` | backdrops, logos and other pictures beside films, by their names |
 | `notice.blood` | noticing files that come, change and go |
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |

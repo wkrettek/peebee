@@ -68,7 +68,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
 priv fn sent(req: http.Request) -> Vec<u8> fails { peebee.Refuse } {
     if !std.text.ascii_lower_str(req.header("Content-Type") ?? "").starts_with("image/") { fail peebee.Refuse { status: 400 } }
     let bytes = std.enc.base64_decode_vec_with(req.body_bytes(), .Standard, .Lenient) catch { std.Malformed { .. } => fail peebee.Refuse { status: 400 } }
-    if !peebee.scan.looks_like_picture(bytes) { fail peebee.Refuse { status: 400 } }
+    if !peebee.art.looks_like_picture(bytes) { fail peebee.Refuse { status: 400 } }
     let _ = image.inspect(bytes, image.Caps { max_pixels: DOTS }) catch { _ => fail peebee.Refuse { status: 400 } }
     bytes
 }

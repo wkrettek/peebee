@@ -71,6 +71,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-763 | A scan after someone uploaded a picture for a film with a `poster.jpg` | goes back to `poster.jpg` | keeps the one that was uploaded | Whoever uploaded it wants to see it |
 | DIFF-764 | Deleting the picture of a film with a `poster.jpg` | deletes the file from the library | leaves the file, and shows none | Peebee never changes the films' folders. Without a copy, the file would be lost |
 | DIFF-765 | Previews for seeking | only once a library's option is on and a task has gone through all its films | every film has them, and a sheet is made when someone first seeks there | Nobody has to know of them, and nothing is made that nobody looks at |
+| DIFF-767 | A film's backdrop is called `NAME-fanart.jpg` | is listed twice | once | It is one picture |
+| DIFF-768 | A film's backdrops are called `backdrop-1.jpg` or `fanart1.jpg` | aren't found | are backdrops | Jellyfin wants `backdrop1.jpg` but `fanart-1.jpg`, and nobody can guess that |
+| DIFF-769 | Pictures in a folder `extrafanart` | come in the order in which the disk has them | by name | The order stays when a library moves to another disk |
 | DIFF-766 | Previews for seeking in an HDR film | grey and washed out, though its poster isn't | in the colours of an ordinary screen | Streams of the same film have them too (DIFF-779) |
 | DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
@@ -327,6 +330,9 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
 | IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 | IMG-15 | A picture taken from an HDR film has the light and colours of an ordinary screen. |
+| IMG-760 | A film or a show may have more pictures: backdrops, a logo, a thumb, a banner, clear art and a disc. They are found by the names that Kodi and others give them, such as `fanart.jpg`, `logo.png` and `landscape.jpg`, or with the film's name in front. There can be several backdrops, also in a folder `extrafanart`, and they keep one order. Each has a tag, needs no sign-in and can be had in a size, as the poster can. |
+| IMG-761 | A film's poster may be called like its file, with or without `-poster`, and so may an episode's picture, with or without `-thumb`. That one comes before `poster.jpg`. A season has the pictures called `season01-poster.jpg` and the like in the show's folder, or else those in its own. |
+| IMG-762 | An episode and a season say which pictures their show has, so that an app can show those where they have none. |
 
 ### Playing the original file
 
