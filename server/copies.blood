@@ -1,9 +1,13 @@
-/// Copies of the database, made before a new version changes how it is laid out. If the update goes wrong, or
-/// someone wants the old version back, the old one starts with such a copy: see `docs/updating.md`.
+/// Copies of the database: one a day while the server runs, and one before a new version changes how it is laid
+/// out, with which the old version still starts. See `docs/updating.md`.
 namespace peebee.copies
 
-/// The last ones are kept.
+/// How many are kept of those of each day, and of those from before an update, which have this in their names.
+priv const DAYS: u64 = 7
 priv const KEPT: u64 = 3
+priv const UPDATE: str = "-update"
+pub const DAY_NS: u64 = 86_400_000_000_000
+priv const SOON_NS: u64 = 1_000_000_000
 
 /// There was a database here, and it is lost or damaged. `why` is for whoever started the server.
 pub struct Lost { pub why: str }
@@ -40,7 +44,7 @@ pub fn damage(data: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 priv fn advice(data: str, kept: Option<str>) -> str {
-    if kept is .Some(name) { "There is a copy from ${name.replace("peebee-", "").replace(".db", "").replace("T", ", ")} (UTC). To put it back: peebee --data $data --restore $data/copies/$name" } else { "There is no copy of it in $data/copies. If you have one elsewhere: peebee --data $data --restore FILE" }
+    if kept is .Some(name) { "There is a copy from ${name.replace("peebee-", "").replace(".db", "").replace(UPDATE, "").replace("T", ", ")} (UTC). To put it back: peebee --data $data --restore $data/copies/$name" } else { "There is no copy of it in $data/copies. If you have one elsewhere: peebee --data $data --restore FILE" }
 }
 
 /// The name of the newest copy.
@@ -77,7 +81,7 @@ pub fn keep(data: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sy
     let dir = "$data/copies"
     // It holds password hashes and sign-ins, like the real one.
     if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
-    let to = "$dir/peebee-${day()}.db"
+    let to = "$dir/peebee-${day()}$UPDATE.db"
     for end in ["-wal", ""] {
         if !std.sys.Fs.exists("$data/peebee.db$end")? || std.sys.Fs.stat("$data/peebee.db$end")?.len == 0 { continue }
         copy("$data/peebee.db$end", "$dir/unfinished") catch { e => {
@@ -87,8 +91,41 @@ pub fn keep(data: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sy
         } }
         std.sys.Fs.rename("$dir/unfinished", "$to$end")?
     }
-    tidy(dir)?
+    tidy(dir, true)?
     to
+}
+
+/// How long until the next copy of the day, in nanoseconds.
+pub fn due_in(data: str) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let made = made_at(data) ?? return SOON_NS
+    let age = std.num.max(std.sys.Clock.wall().ns - made, 0).to_u64()
+    std.num.max(DAY_NS - std.num.min(age, DAY_NS), SOON_NS)
+}
+priv fn made_at(data: str) -> Option<i64> needs { std.sys.Fs } {
+    let name = (newest(data) ?? return .None)?
+    .Some(changed("$data/copies/$name"))
+}
+priv fn changed(path: str) -> i64 needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return 0).modified.ns }
+
+/// Makes the copy of the day, unless nothing has changed since the last. Only the thread that writes to the database
+/// may ask for it, so that nothing changes meanwhile. The copy is read through once before an older one goes: damage
+/// that nobody has noticed must not drive the good ones out. For 30 MB that is a tenth of a second in all.
+pub fn daily(data: str) needs { std.sys.Fs, std.sys.Clock } fails { Lost, std.sys.IoError } {
+    let dir = "$data/copies"
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+    if made_at(data) is .Some(made) && std.num.max(changed("$data/peebee.db"), changed("$data/peebee.db-wal")) <= made { return }
+    let raw = "$dir/unfinished"
+    defer for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$raw$end") ?? () }
+    // Nothing waits for the disk here. If the power goes in the next seconds, there are the older ones.
+    for end in ["", "-wal"] {
+        std.sys.Fs.remove("$raw$end") ?? ()
+        if std.sys.Fs.exists("$data/peebee.db$end")? { let _ = std.sys.Fs.copy_file("$data/peebee.db$end", "$raw$end")? }
+    }
+    let fine = try { provide { sql.sqlite.Open(raw, .{}) } { sql"PRAGMA integrity_check".scalar<str>()? == "ok" } } catch { _ => false }
+    if !fine { fail Lost { why: "the database in $data is damaged on the disk. Until the server is restarted everything works, and then it will not start. ${advice(data, newest(data)?)}" } }
+    let to = "$dir/peebee-${day()}.db"
+    for end in ["-wal", ""] { if std.sys.Fs.exists("$raw$end")? && std.sys.Fs.stat("$raw$end")?.len > 0 { std.sys.Fs.rename("$raw$end", "$to$end")? } }
+    tidy(dir, false)?
 }
 
 priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -99,10 +136,12 @@ priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     std.sys.Fs.sync(fd, .Stable)?
 }
 
-/// Leaves the newest. Their names sort by time.
-priv fn tidy(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Leaves the newest of one kind. Their names sort by time.
+priv fn tidy(dir: str, update: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let names = names_in(dir)?
-    for n in KEPT..std.num.max(names.len(), KEPT) { for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$dir/${names[n]}$end") ?? () } }
+    names.retain { n => n.contains(UPDATE) == update }
+    let most = if update { KEPT } else { DAYS }
+    for n in most..std.num.max(names.len(), most) { for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$dir/${names[n]}$end") ?? () } }
 }
 
 /// The copies in a folder, the newest first.
@@ -111,4 +150,26 @@ priv fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoEr
     for f in std.sys.Fs.list(dir)? { if f.name.starts_with("peebee-") && f.name.ends_with(".db") { names.push(f.name.clone()) } }
     names.sort_by { x, y => y.cmp(x) }
     names
+}
+
+test "a copy only if something has changed, and it can be read" {
+    provide { std.sys.Host } {
+        let data = "/tmp/peebee-copies-${std.enc.hex_str(std.sys.Random.bytes(8)?)}"
+        std.sys.Fs.create_dir_mode(data, 448)?
+        defer std.sys.Fs.remove_tree(data) ?? ()
+        provide { sql.sqlite.Open("$data/peebee.db", .{}) } { sql.exec_script("CREATE TABLE t(n INTEGER); INSERT INTO t VALUES(7);")? }
+        assert due_in(data) == SOON_NS
+        daily(data)?
+        let first = newest(data)? ?? ""
+        daily(data)?
+        assert names_in("$data/copies")? == [first.clone()] && due_in(data) > DAY_NS - 60_000_000_000
+        provide { sql.sqlite.Open("$data/copies/$first", .{}) } { assert sql"SELECT n FROM t".scalar<i64>()? == 7 }
+        // Older than what it is a copy of.
+        std.sys.Fs.rename("$data/copies/$first", "$data/copies/peebee-2020-01-01T00-00-00.db")?
+        provide { sql.sqlite.Open("$data/peebee.db", .{}) } { sql.exec_script("INSERT INTO t VALUES(8);")? }
+        daily(data)?
+        let names = names_in("$data/copies")?
+        assert names.len() == 2 && names[1] == "peebee-2020-01-01T00-00-00.db"
+        provide { sql.sqlite.Open("$data/copies/${names[0]}", .{}) } { assert sql"SELECT count(*) FROM t".scalar<i64>()? == 2 }
+    }
 }

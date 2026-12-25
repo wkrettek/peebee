@@ -279,6 +279,8 @@ pub struct State {
     /// Whether the database has to be opened again, and when that is tried next. After a write that failed, as on a
     /// full disk, SQLite's connection may refuse everything from then on.
     priv broken: bool = false, priv next_try: u64 = 0
+    /// When the next copy of the database is due.
+    pub copy_at: Option<u64> = .None
     /// Whether the owner knows.
     priv said: bool = false
     /// When to look again at `again_in`, or at everything if that is empty, and how often that was done in a row.
@@ -670,6 +672,7 @@ pub fn State.is_broken(st: State) -> bool { st.broken }
 pub fn State.trouble(st: State) -> Option<u64> needs { std.sys.Clock } {
     let at: Option<u64> = if st.broken { Option.Some(st.next_try) } else { st.again_at }
     if st.broken && st.again_at is .Some(a) { at = .Some(std.num.min(a, st.next_try)) }
+    if !st.broken && st.copy_at is .Some(c) { at = .Some(std.num.min(at ?? c, c)) }
     let now = std.sys.Clock.now()
     let due = at?
     .Some(if due > now { due - now } else { 0 })
@@ -698,6 +701,9 @@ pub fn State.takes_again(mut st: State) -> bool needs { std.sys.Clock } {
     if places.is_empty() { st.everything = true } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
     true
 }
+/// Whether it is time to copy the database.
+pub fn State.copy_is_due(st: State) -> bool needs { std.sys.Clock } { !st.broken && (st.copy_at ?? std.u64.MAX) <= std.sys.Clock.now() }
+
 /// It could not be opened, so it is tried again in a while.
 pub fn State.still_broken(mut st: State) needs { std.sys.Clock } { st.next_try = std.sys.Clock.now() + TRY_AGAIN_NS }
 /// It is about to be closed again, so whoever is next has to open it first.
