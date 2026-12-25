@@ -102,6 +102,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1190 | Jumping to a moment of a recording in MPEG-TS that has to be encoded | shows the next keyframe, standing still, until the film gets there: seconds are never seen | shows that moment | The file has no index, so ffmpeg can only guess where a moment is |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
+| DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -118,6 +119,17 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | SETUP-2 | Until setup finishes, anyone who can reach the server may name the first user and finish setup. That user is an administrator. |
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
 | SETUP-4 | Until setup finishes, `/Startup/User` says what the first user is called. Naming them again is refused with 403, so a stranger can't take the place of the owner. |
+
+### Which port
+
+| ID | Behaviour |
+|---|---|
+| PORT-1 | Without `--port`, the server uses 8096. If something is there already, on this computer or in a container that answers there, it takes the first free one from 8097 to 8105. It says in its log which port was taken, by Jellyfin if that is what answers, and the address to open. |
+| PORT-2 | The port that it picked is kept with its data, 8096 too, and used from then on, in whatever order the servers are started. |
+| PORT-3 | If its own port is taken, it takes another for this time and says that apps won't find it at its usual address. The next start tries its own again. |
+| PORT-4 | `--port N` means N. If that is taken, the server stops and says by whom. It is not kept. |
+| PORT-5 | If all of them are taken, the server stops and says so. |
+| PORT-6 | Two servers never use the same data folder: the second one stops, whatever its port. |
 
 ### Moving in from Jellyfin
 
