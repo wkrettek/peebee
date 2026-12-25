@@ -42,7 +42,7 @@ e94e496ca9a6d006 DIFF-26 films that came while it was off
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
 e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
-95489e5771ed124a DIFF-6 how long a refused sign-in takes
+a9884b8c76407664 DIFF-6 how long a refused sign-in takes
 8ebcc40cabac0691 AUTH-4 broken sign-in requests are 400
 dc739a4ab44eec89 AUTH-5 calls that need a user refuse missing and made-up tokens
 41bad804f6f08b38 AUTH-6 the token may be in the header or the address
@@ -235,6 +235,7 @@ e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films tog
 36a2193d6ab74714 IMG-760 IMG-761 IMG-762 DIFF-767 DIFF-768 DIFF-769 backdrops, logos and the pictures of episodes
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
+097c4bbaed1f05e3 IMG-763 IMG-764 DIFF-7602 DIFF-7603 uploading and deleting other pictures, and the list of them
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
