@@ -50,6 +50,13 @@ class Web extends Client {
     await c.page.goto(`${url}/web/index.html`)
     return c
   }
+  /// Another tab of the same browser. It goes when the browser does.
+  async tab() {
+    const t = Object.assign(new Web(), { dir: this.dir, ctx: this.ctx, errors: this.errors, page: await this.ctx.newPage() })
+    t.page.on('pageerror', e => t.errors.push(e.message))
+    await t.page.goto(this.page.url())
+    return t
+  }
   async controls() {
     return this.page.evaluate(() => {
       const roles = { BUTTON: 'button', INPUT: 'textbox', H1: 'heading', H2: 'heading', IMG: 'img' }, out = []

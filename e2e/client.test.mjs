@@ -316,6 +316,32 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Position'], 'player') }
 })
 
+// --- habits, in a browser -----------------------------------------------------------------------
+if (CLIENT === 'web') {
+  scenario('APP-50 the browser fills in the name and password', async () => {
+    // As a browser does it: the focus stays in the name, whichever box is filled.
+    await app.click('Name', 'textbox')
+    for (const [name, text] of [['Name', USER], ['Password', PASS]]) {
+      await app.page.getByRole('textbox', { name, exact: true }).evaluate((box, text) => { box.value = text; for (const e of ['input', 'change']) box.dispatchEvent(new Event(e, { bubbles: true })) }, text)
+    }
+    await until('the name', async () => (await app.find('Name', 'textbox')).value === USER); assert.equal((await app.find('Name', 'textbox')).focused, true)
+    await app.key('enter'); await app.see('Movies', { role: 'button' })
+  })
+  scenario('APP-51 a pasted password leaves out line ends', async () => {
+    await app.ctx.grantPermissions(['clipboard-read', 'clipboard-write']); await app.fill('Name', USER)
+    await app.page.evaluate(t => navigator.clipboard.writeText(t), `${PASS}\r\n`)
+    await app.click('Password', 'textbox'); await app.key('Control+v'); await app.key('enter'); await app.see('Movies', { role: 'button' })
+  })
+  scenario('APP-52 tabs share a sign-in', async () => {
+    await home(); const other = await app.tab(); await other.see('Movies', { role: 'button' })
+    await app.click('Sign out', 'button'); await other.see('Sign in', { role: 'button' })
+    await signIn(); await app.see('Movies', { role: 'button' }); await other.see('Movies', { role: 'button' })
+    // It really is signed in, and has not ended the first tab's sign-in.
+    await other.click('Movies', 'button'); await other.see('Red Tide', { role: 'button' })
+    app = await person.reopen(); await app.see('Movies', { role: 'button' })
+  })
+}
+
 // --- a library of many films, on a server of its own --------------------------------------------
 const LONG = 'The Extraordinarily Long And Winding Name That Nobody Could Ever Fit On One Line Of Any Window At All'
 const manyFilms = fn => async () => {

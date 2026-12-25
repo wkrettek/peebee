@@ -257,7 +257,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     if s.copy { add(mut a, ["-seek_timestamp", "1"]) }
     add(mut a, ["-ss", seconds(s.zero + from)])
     if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from)]) }
-    add(mut a, [peebee.probe.FILMS[0], peebee.probe.FILMS[1], "-i", "file:${s.plan.path}"])
+    add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}"])
     // A subtitle may have come up a while before this piece, so it is read from earlier on.
     let lead = std.num.min(from, LEAD)
     let (wide, high) = s.plan.size
@@ -266,7 +266,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
         add(mut a, ["-ss", seconds(s.zero + from - lead)])
         if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from + lead)]) }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
-        add(mut a, [peebee.probe.FILMS[0], peebee.probe.FILMS[1], "-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
     // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
@@ -530,7 +530,7 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
                 return m.refuse(move w, 503)
             } }
         } else if peebee.beside.charset(words, t.lang) is .Some(c) { add(mut cmd.args, ["-sub_charenc", c]) }
-    } else { add(mut cmd.args, [peebee.probe.FILMS[0], peebee.probe.FILMS[1]]) }
+    } else { add(mut cmd.args, ["-format_whitelist", peebee.probe.CONTAINERS]) }
     add(mut cmd.args, ["-i", "file:$from"])
     for (t, f) in all {
         add(mut cmd.args, ["-map", "0:$t"])

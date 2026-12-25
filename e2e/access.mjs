@@ -137,7 +137,7 @@ export const CALLS = {
 /// What is wrong between the calls that the server's code names and the rows above.
 export function unlisted(folder) {
   const bad = [], named = new Set()
-  for (const f of readdirSync(folder).filter(f => f.endsWith('.blood') && !f.endsWith('_tests.blood'))) {
+  for (const { name: f } of readdirSync(folder, { withFileTypes: true }).filter(e => e.isFile() && e.name.endsWith('.blood') && !e.name.endsWith('_tests.blood'))) {
     // Tests name calls that needn't exist.
     const code = readFileSync(join(folder, f), 'utf8').replace(/^test "[^]*?^\}/gm, '')
     // An area names a call as `"GET items/*"`: a method, and a path in lower case.

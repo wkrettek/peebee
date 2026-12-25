@@ -142,7 +142,7 @@ pub fn known(shelves: Map<peebee.Id, Shelf>, item: peebee.Id, tag: str, size: Si
     .None
 }
 
-pub fn send(path: str, more: str) -> peebee.Answer { .File(peebee.files.Sending { path: path.clone(), mime: peebee.files.kind_of(path), more: more.clone() }) }
+pub fn send(path: str, more: str) -> peebee.Answer { .File(peebee.files.Sending { path: path.clone(), mime: peebee.files.kind_of(path), more: more.clone(), open: true }) }
 
 /// The thread that makes them.
 pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
@@ -230,9 +230,9 @@ priv fn still(dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>) -> Opt
     let path = "$dir/${o.tag}-still.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address. `V` is video that isn't a cover.
-    let cover = taken([peebee.probe.FILMS[0], peebee.probe.FILMS[1], "-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], asks)?
+    let cover = taken(["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], asks)?
     // The nearest picture that stands on its own will do, and saves working out the ones up to it.
-    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", peebee.probe.FILMS[0], peebee.probe.FILMS[1], "-i", "file:${o.path}", "-map", "0:V:0"], asks)? } else { cover }
+    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:V:0"], asks)? } else { cover }
     if out.is_empty() { return .None }
     let _ = make_room(dir, o.tag)?
     keep(path, out)?
