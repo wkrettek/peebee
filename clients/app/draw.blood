@@ -76,11 +76,17 @@ fn kind_button(mut v: ui.View<Msg>, key: str, label: str, look: ui.kit.ButtonSty
 /// A button that shows only `short` in a window as narrow as a phone. Its name is always `label`.
 fn short_button(mut v: ui.View<Msg>, key: str, label: str, short: str, move msg: Msg) {
     if v.width() >= NARROW { return button(mut v, key, label, move msg) }
+    shown_button(mut v, key, label, short, false, "", move msg)
+}
+
+/// A button called `label` that shows `short`. `lit` makes it stand out, and `says` is its state for a screen reader.
+fn shown_button(mut v: ui.View<Msg>, key: str, label: str, short: str, lit: bool, says: str, move msg: Msg) {
     let t = ui.Theme.dark()
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, focus_for: v.scope_id().child(key).child("open") })
+    let face = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.surface }), color: .Some(ui.Color.clear()), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, focus_for: v.scope_id().child(key).child("open") })
     let wide = button_width(mut v, short)
     v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(32.0) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, face, move msg)
+        if !says.is_empty() { v.describe(0, says) }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             say(mut v, "words", short, ui.Style { color: .Some(t.text), font: BUTTON_FONT })
             v.decorative()
