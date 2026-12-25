@@ -444,7 +444,7 @@ priv fn versions_in(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<str> {
         if !is_film(f) || is_aside(f) { continue }
         let label = peebee.names.version(folder, peebee.names.split_ext(f.name).0) ?? continue
         // Counting down, so that the highest comes first, and the file with the plain name before all.
-        all.push((if label.is_empty() { -100000 } else { -peebee.names.height_named(label) }, std.text.ascii_lower_str(label), f.name.clone()))
+        all.push((if label.is_empty() { -100000 } else { -peebee.names.height_named(label) }, peebee.names.fold(label), f.name.clone()))
     }
     all.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.cmp(y.1) }).then_with({ => x.2.cmp(y.2) }) }
     all.map({ x => x.2.clone() })

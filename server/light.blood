@@ -1,0 +1,137 @@
+/// The light of HDR films on ordinary screens. Such a film says how many nits each point gives off, up to
+/// 1,000 and more, in more colours than most screens have. Sent as it is, it looks grey and washed out.
+///
+/// What each colour becomes is worked out once, for a grid of them, and kept as a file that ffmpeg reads.
+namespace peebee.light
+
+/// What ordinary white is in an HDR film, and the brightest light that still differs from the next, in nits.
+priv const WHITE: f64 = 203.0
+priv const PEAK: f64 = 1000.0
+/// Steps for each of red, green and blue. More take longer to read, and nobody can see the difference.
+priv const STEPS: u64 = 33
+/// Raise it when what the files say changes.
+priv const EDITION: str = "1"
+
+@derive(Copy)
+priv struct Colour { r: f64, g: f64, b: f64 }
+
+/// The name of the table for a kind of film, or nothing for one that needs none.
+pub fn table(range: str) -> Option<str> { match range { "HDR10" => .Some("hdr10-$EDITION.cube"), "HLG" => .Some("hlg-$EDITION.cube"), _ => .None } }
+
+/// What to add to the name of a picture that was taken from a film, so that it is taken again when this changes.
+pub fn edition(range: str) -> str { if table(range) is .Some(name) { " $name" } else { "" } }
+
+/// Makes the table, unless it is there.
+pub fn prepare(dir: str, range: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(name) = table(range) else { return }
+    if std.sys.Fs.exists("$dir/$name")? { return }
+    std.sys.Fs.make_dir_all(dir)?
+    let text: [u8] = written(range == "HLG")
+    std.sys.Fs.write_atomic("$dir/$name", text)?
+}
+
+/// `scale` for a picture that is taken from a film, with what makes its light right. The command has to run
+/// in the folder that [[prepare]] was given.
+pub fn scaled(scale: str, range: str) -> str { if table(range) is .Some(name) { "$scale:in_color_matrix=bt2020,${filters(name)}" } else { scale.clone() } }
+
+/// The filters that change a picture, for ffmpeg. `path` is the table, and must hold no sign that filters give a meaning.
+pub fn filters(path: str) -> str { "format=gbrp10le,lut3d=$path:interp=tetrahedral,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709" }
+
+priv fn part(n: u64) -> f64 { n.to_f64() / (STEPS - 1).to_f64() }
+
+priv fn written(hlg: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(STEPS * STEPS * STEPS * 21 + 32)
+    out.push_str("LUT_3D_SIZE $STEPS\n")
+    for b in 0..STEPS { for g in 0..STEPS { for r in 0..STEPS {
+        let c = shown(Colour { r: part(r), g: part(g), b: part(b) }, hlg)
+        for (v, end) in [(c.r, " "), (c.g, " "), (c.b, "\n")] { decimal(mut out, v, end) }
+    } } }
+    out.to_str() ?? ""
+}
+
+/// `v`, from 0 to 1, with four digits after the point.
+priv fn decimal(mut out: std.bytes.Bytes, v: f64, end: str) {
+    let n = (v * 10000.0 + 0.5).to_u64()
+    out.push_str(if n >= 10000 { "1." } else { "0." })
+    let digits = "${n % 10000}"
+    for _ in digits.len()..4 { out.push_str("0") }
+    out.push_str(digits)
+    out.push_str(end)
+}
+
+/// What a colour in the film's own numbers, from 0 to 1, is for an ordinary screen.
+priv fn shown(c: Colour, hlg: bool) -> Colour {
+    let l = if hlg { broadcast(c) } else { Colour { r: nits(c.r), g: nits(c.g), b: nits(c.b) } }
+    // All three by the same, or a bright colour would turn into another.
+    let most = std.f64.max(std.f64.max(l.r, l.g), std.f64.max(l.b, 0.000001))
+    let by = softened(most) / most / WHITE
+    let (r, g, b) = (l.r * by, l.g * by, l.b * by)
+    // From BT.2020's colours to BT.709's.
+    let n = Colour { r: 1.6605 * r - 0.5876 * g - 0.0728 * b, g: 1.1329 * g - 0.1246 * r - 0.0083 * b, b: 1.1187 * b - 0.0182 * r - 0.1006 * g }
+    let grey = 0.2126 * n.r + 0.7152 * n.g + 0.0722 * n.b
+    // One that the screen doesn't have moves towards grey until it does.
+    let low = std.f64.min(n.r, std.f64.min(n.g, n.b))
+    let high = std.f64.max(n.r, std.f64.max(n.g, n.b))
+    let keep = 1.0
+    if low < 0.0 { keep = std.f64.min(keep, grey / (grey - low)) }
+    if high > 1.0 { keep = std.f64.min(keep, (1.0 - grey) / (high - grey)) }
+    keep = std.f64.max(keep, 0.0)
+    Colour { r: coded(grey + (n.r - grey) * keep), g: coded(grey + (n.g - grey) * keep), b: coded(grey + (n.b - grey) * keep) }
+}
+priv fn coded(v: f64) -> f64 { std.f64.pow(std.f64.min(std.f64.max(v, 0.0), 1.0), 1.0 / 2.2) }
+
+// SMPTE ST 2084, both ways.
+priv fn nits(code: f64) -> f64 {
+    let e = std.f64.pow(code, 1.0 / 78.84375)
+    10000.0 * std.f64.pow(std.f64.max(e - 0.8359375, 0.0) / (18.8515625 - 18.6875 * e), 1.0 / 0.1593017578125)
+}
+priv fn code(nits: f64) -> f64 {
+    let y = std.f64.pow(nits / 10000.0, 0.1593017578125)
+    std.f64.pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375)
+}
+
+/// BT.2100's hybrid log-gamma, in nits on a screen of 1,000.
+priv fn broadcast(c: Colour) -> Colour {
+    let (r, g, b) = (scene(c.r), scene(c.g), scene(c.b))
+    let y = 0.2627 * r + 0.678 * g + 0.0593 * b
+    if y <= 0.0 { return Colour { r: 0.0, g: 0.0, b: 0.0 } }
+    let by = 1000.0 * std.f64.pow(y, 0.2)
+    Colour { r: r * by, g: g * by, b: b * by }
+}
+priv fn scene(v: f64) -> f64 { if v <= 0.5 { v * v / 3.0 } else { (std.f64.exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12.0 } }
+
+/// Light up to about 90 nits stays as it is, and what is above is pressed together until `PEAK` is white. This is BT.2390's curve.
+priv fn softened(l: f64) -> f64 {
+    let top = code(PEAK)
+    let e = std.f64.min(code(l) / top, 1.0)
+    let most = code(WHITE) / top
+    let knee = 1.5 * most - 0.5
+    if e < knee { return l }
+    let t = (e - knee) / (1.0 - knee)
+    let (t2, t3) = (t * t, t * t * t)
+    nits(((2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (3.0 * t2 - 2.0 * t3) * most) * top)
+}
+
+/// The nearest of 255 steps, for a test.
+priv fn eight(v: f64) -> i64 { (v * 255.0 + 0.5).to_i64() }
+
+test "greys keep their order and stay grey" {
+    let last: i64 = -1
+    let known: [(f64, i64); 7] = [(0.0, 0), (20.0, 89), (100.0, 183), (203.0, 228), (400.0, 249), (1000.0, 255), (4000.0, 255)]
+    for (light, want) in known {
+        let v = code(light)
+        let c = shown(Colour { r: v, g: v, b: v }, false)
+        assert std.f64.max(c.r, std.f64.max(c.g, c.b)) - std.f64.min(c.r, std.f64.min(c.g, c.b)) < 0.002
+        assert eight(c.g) >= last && eight(c.g) - want <= 2 && want - eight(c.g) <= 2
+        last = eight(c.g)
+    }
+    assert std.f64.max(nits(code(100.0)) - 100.0, 100.0 - nits(code(100.0))) < 0.001
+}
+
+test "the table has a line for each colour, all from 0 to 1" {
+    for hlg in [false, true] {
+        let lines = written(hlg).trim().split("\n")
+        assert lines.len() == STEPS * STEPS * STEPS + 1 && lines[0] == "LUT_3D_SIZE 33" && lines[1] == "0.0000 0.0000 0.0000" && lines[lines.len() - 1] == "1.0000 1.0000 1.0000"
+        assert lines[1..].all({ l => l.len() == 20 && (l.starts_with("0.") || l.starts_with("1.0000")) })
+    }
+}

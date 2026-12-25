@@ -12,7 +12,7 @@ priv const SHAPE: str = "5"
 priv const PAGE: i64 = 128
 /// How much of the database SQLite may keep in memory, in KiB. By itself it takes 8 MiB and holds on to all that
 /// was read at the start, which nobody reads again: lists come from [[State.items]].
-priv const CACHE: i64 = 256
+priv const CACHE: i64 = 64
 
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
