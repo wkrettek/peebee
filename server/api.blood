@@ -141,7 +141,7 @@ priv fn admit(mut a: Ask, st: State) fails { Refuse } {
         fail Refuse { status: 401 }
     }
     if listed(ACCOUNTS, a.route) { return }
-    if a.q_id("userId")? is .Some(id) && id != me.id { fail Refuse { status: 403 } }
+    for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
 }
 
