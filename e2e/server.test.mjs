@@ -528,6 +528,12 @@ describe('libraries and browsing', { concurrency: false }, () => {
     const short = (await api.movies()).Items[0], long = (await api.movies('fields=MediaSources,Path')).Items[0]
     assert.deepEqual([short.MediaSources, short.Path], [undefined, undefined]); assert.equal(long.MediaSources.length, 1); assert.match(long.Path, /Blue Reef/)
   })
+  test('BROWSE-16 odd fields spoil nothing', async () => {
+    // The server keeps what it has written, by what was asked for. So these are asked before the film itself is.
+    for (const f of ['*', '!', '-', '!*']) assert.equal((await api.get(`/Items?userId=${api.userId}&recursive=true&fields=${encodeURIComponent(f)}`)).status, 200)
+    const { Id } = await api.movie('Blue Reef'), film = await api.item(Id); assert.equal(film.MediaSources?.length, 1); assert.ok(film.Path && film.MediaStreams)
+    assert.equal((await api.items('recursive=true&includeItemTypes=Movie&fields=CanDownload')).Items[0].CanDownload, true)
+  })
   test('SHOW-8 episodes from a given one, or beside it', async () => {
     const e = await api.episodes(), find = async q => (await api.episodes(q)).map(x => [x.ParentIndexNumber, x.IndexNumber])
     assert.deepEqual(await find(`startItemId=${e[1].Id}`), [[1, 2], [2, 1]]); assert.deepEqual(await find(`startItemId=${e[1].Id}&startIndex=1`), [[2, 1]]); assert.deepEqual(await find(`startItemId=${NOWHERE}`), [])
