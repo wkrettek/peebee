@@ -152,7 +152,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 {
     st.settle()
     if files.web(a, req, st.web) is .Some(o) { return o }
-    if auth.setup(a, mut st)? is .Some(o) { return o }
+    if auth.setup(a, req, mut st)? is .Some(o) { return o }
     admit(mut a, st)?
     apps.update(mut a)
     // What is said of a version is said of its film. Only what plays it cares which one it is.
@@ -195,8 +195,12 @@ priv fn visitor(a: Ask, req: http.Request, st: State) -> guard.Visitor {
     let device = a.caller.device_id.clone()
     if a.route != "POST users/authenticatebyname" {
         // Setting up happens before anyone has an account. The rest needs a sign-in, and has one or is refused.
-        let known = if a.route == "POST startup/user" { !st.ready } else if a.caller.token is .Some(t) { st.sessions.get_view(t) is .Some(_) } else { false }
-        return guard.Visitor { address: "", known, device }
+        if a.route == "POST startup/user" { return guard.Visitor { address: "", known: !st.ready, device } }
+        let .Some(t) = a.caller.token else { return guard.Visitor { address: "", device } }
+        let .Some(s) = st.sessions.get_view(t) else { return guard.Visitor { address: "", device } }
+        // Wrong ones are counted for the sign-in, because the device can call itself anything.
+        if users.is_own_password(a, s.user) { return guard.Visitor { address: "", name: s.user.hex(), known: true, changing: .Some(t) } }
+        return guard.Visitor { address: "", known: true, device }
     }
     let name = std.text.lower(field(body_of(req) ?? std.json.Value.Null, "Username"))
     // Nobody has a name this long, so these can share a count.
@@ -216,7 +220,9 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
         if !who.name.is_empty() && a is .Reply(r) {
             let now = std.sys.Clock.now()
             let code = r.status
-            std.sync.Shared.with_mutex(guard) { mut g => if code == 401 { g.wrong(who, now) } else if code == 200 { g.right(who) } }
+            // What a sign-in answers, and what changing one's own password does.
+            let (wrong, right): (u16, u16) = if who.changing is .Some(_) { (403, 204) } else { (401, 200) }
+            std.sync.Shared.with_mutex(guard) { mut g => if code == wrong { g.wrong(who, now) } else if code == right { g.right(who) } }
         }
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
         finished(errands, 1, waker)

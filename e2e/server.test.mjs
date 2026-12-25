@@ -31,6 +31,19 @@ describe('setup', { concurrency: false }, () => {
   test('DIFF-30 the folders are not for strangers', async () => {
     assert.equal((await api.anon().get('/Environment/Drives', { anonymous: true })).status, differs({ jellyfin: 200, peebee: 401 }))
   })
+  test('DIFF-1182 a web page from elsewhere cannot set the server up', async () => {
+    const own = await Server.fresh(), stranger = new Api(own.url, 'elsewhere')
+    try {
+      const as = (method, path, body, Origin, headers = {}) => stranger.call(method, path, body, { anonymous: true, headers: { Origin, ...headers } }).then(r => r.status), them = 'http://elsewhere.test', { hostname, port } = new URL(own.url)
+      await until('the setup wizard', async () => (await stranger.get('/Startup/User')).status === 200)
+      // A browser sends plain text without asking first whether it may.
+      assert.equal(await as('POST', '/Startup/User', { Name: 'mallory', Password: 'mallory-Pass' }, them), differs({ jellyfin: 204, peebee: 403 }))
+      for (const from of [them, `http://${hostname}.elsewhere.test`, `${them}/${hostname}`, 'null', '']) assert.equal(await as('GET', '/Startup/User', undefined, from), differs({ jellyfin: 200, peebee: 403 }), from)
+      if (TARGET === 'peebee') assert.deepEqual([await as('POST', '/Startup/User', { Name: 'mallory', Password: 'mallory-Pass' }, them, { 'Content-Type': 'text/plain' }), await as('POST', '/Startup/Complete', {}, them)], [403, 403])
+      // Our own page may, and behind a proxy that has another port, or HTTPS.
+      for (const from of [own.url, `https://${hostname}:${port}`, `https://${hostname}`]) assert.equal(await as('GET', '/Startup/User', undefined, from), 200, from)
+    } finally { await own.close() }
+  })
   test('SETUP-2 the first user is named without signing in, and is an administrator', async () => {
     await signedIn()
     assert.equal((await api.get('/System/Info/Public')).json.StartupWizardCompleted, true)
@@ -1130,6 +1143,17 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await api.del(`/Users/${id}`)).status, 204)
     assert.equal((await guest.get('/Users/Me')).status, 401)
     assert.equal((await new Api(server.url, 'gone').signIn('guppy', differs({ jellyfin: '', peebee: 'third-Pass' }))).status, 401)
+  })
+  test('DIFF-1180 guessing the password of a device that is signed in', async () => {
+    const r = await add('lender', 'lender-Pass'), lent = await api.as('lent', 'lender', 'lender-Pass'), own = await api.as('own', 'lender', 'lender-Pass'), seen = []
+    // Whoever has the token can call the device anything.
+    const change = (who, CurrentPw, i = 0) => new Api(server.url, `name${i}`, who.token).post('/Users/Password', { CurrentPw, NewPw: 'lender-New' })
+    for (let i = 0; i < 8; i++) seen.push(await change(lent, `guess ${i}`, i))
+    assert.deepEqual(seen.map(x => x.status), differs({ jellyfin: Array(8).fill(403), peebee: [403, 403, 403, 403, 403, 429, 429, 429] }))
+    if (TARGET === 'peebee') { assert.ok(+seen[5].headers.get('retry-after') >= 1); assert.equal((await change(lent, 'lender-Pass')).status, 429, 'the right password, too early') }
+    // The owner's other device isn't held up, and signing in isn't either.
+    assert.equal((await new Api(server.url, 'new').signIn('lender', 'lender-Pass')).status, 200); assert.equal((await change(own, 'lender-Pass')).status, 204)
+    await api.del(`/Users/${r.json.Id}`)
   })
   test('DIFF-2 the only administrator cannot be deleted', async () => {
     const a = await api.as('diff-2')
