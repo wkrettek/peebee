@@ -28,6 +28,8 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 
 ## What matters
 
+- **Match Jellyfin, and keep it simple.** To start, do what Jellyfin does, in the simplest way that works, with no
+  extras. What its behaviour answers isn't a question for the owner. More comes later, when the owner asks for it.
 - **Behaviour first.** It goes in SPEC.md with a test before the code. Don't change a test or a speed
   target to make it pass. If one is wrong, show what real Jellyfin does.
 - **End-to-end tests, few unit tests.** What people notice is tested end to end, once, as SPEC.md says. A unit
