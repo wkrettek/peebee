@@ -4,7 +4,7 @@
 //   node tools/mutate.mjs --list [FILE ...]      what it would change
 //   node tools/mutate.mjs --quick [FILE ...]     what the file's own unit tests don't notice, in minutes
 //
-// FILE is such as `guard` for server/guard.blood. It works in a copy, so you can go on editing. What it has
+// FILE is such as `guard` for server/guard.blood, or `guard:20-90` for some of its lines. It works in a copy, so you can go on editing. What it has
 // tried is kept in ~/.peebee/mutate/tried, and the next run goes on from there; --again starts afresh.
 // Each break that got past everything is a missing test or needless code. One that is neither goes in
 // tools/mutate-fine with the reason.
@@ -69,7 +69,7 @@ function changes(file) {
 }
 
 const names = files.length ? files : Object.keys(AREAS)
-const every = names.flatMap(f => changes(`server/${f}.blood`)), key = m => `${m.file} | ${m.was} | ${m.now}`
+const every = names.flatMap(f => { const [, name, from, to] = f.match(/^(\w+)(?::(\d+)-(\d+))?$/); return changes(`server/${name}.blood`).filter(m => !from || m.line >= +from && m.line <= +to) }), key = m => `${m.file} | ${m.was} | ${m.now}`
 const fine = new Set(readFileSync(join(repo, 'tools/mutate-fine'), 'utf8').split('\n').filter(l => l && !l.startsWith('#')).map(l => l.split(' | ').slice(0, 3).join(' | ')))
 if (list) { for (const m of every) console.log(`${m.file}:${m.line}  ${m.was}  ->  ${m.now}`); console.log(`${every.length} changes`); process.exit() }
 
@@ -110,9 +110,15 @@ const end = Date.now() + seconds * 1000, count = { noticed: 0, missed: 0, unbuil
 const changed = async (m, look) => { const file = join(copy, m.file), good = readFileSync(file, 'utf8'), lines = good.split('\n'); lines[m.line - 1] = m.whole; writeFileSync(file, lines.join('\n')); try { return await look() } finally { writeFileSync(file, good) } }
 const say = (m, what, by) => { count[what]++; appendFileSync(tried, `${what} | ${key(m)}\n`); if (what === 'missed' || by && !quick) console.log(`${what === 'missed' ? 'MISSED ' : 'noticed'} ${m.file}:${m.line}  ${m.was}  ->  ${m.now}${by ? `   (${by})` : ''}`) }
 // A file's own unit tests take a second, and all the others a minute or more. So those go first, for every change.
-for (const f of new Set(todo.map(m => m.file))) { const r = blood('test', '--engine', 'vm', '-x', f), o = r.stdout + r.stderr; if (/ failed=[1-9]|\] rejected /.test(o)) throw Error(`the tests in ${f} fail even without a change:\n${o}`) }
+// The quick engine can't run tests that need a database or a disk.
+const slower = new Set(), run = (f, engine) => { const r = blood('test', '--engine', engine, '-x', f); return r.stdout + r.stderr }
+const ownTests = f => { const o = run(f, 'vm'); return slower.has(f) && !/ failed=[1-9]/.test(o) ? run(f, 'native') : o }
+for (const f of new Set(todo.map(m => m.file))) {
+  if (/ refused=[1-9]/.test(ownTests(f))) slower.add(f)
+  const o = ownTests(f); if (/ failed=[1-9]|\] rejected /.test(o)) throw Error(`the tests in ${f} fail even without a change:\n${o}`)
+}
 for (let n = todo.length - 1; n >= 0 && Date.now() < end; n--) {
-  const m = todo[n], own = () => { const r = blood('test', '--engine', 'vm', '-x', m.file); return r.stdout + r.stderr }
+  const m = todo[n], own = () => ownTests(m.file)
   const said = await changed(m, own), what = / failed=[1-9]/.test(said) ? 'noticed' : /\] rejected /.test(said) ? 'unbuilt' : null
   if (what) { say(m, what); todo.splice(n, 1) } else if (quick) console.log(`${m.file}:${m.line}  ${m.was}  ->  ${m.now}`)
 }
