@@ -29,6 +29,8 @@ fn wishes(mut a: App) -> Vec<str> {
                 let v = std.json.Value.parse(body) catch { _ => { out.push(url.clone()); continue } }
                 out.push("$url ${number(v, "PositionTicks")}")
             }
+            .Volume { level } => out.push("volume $level")
+            .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Save { .. } | .Forget | .Picture { .. } | .Drop { .. } => {}
         }
@@ -46,7 +48,7 @@ test "playing asks with what the device can do, then plays the file itself" {
     assert method == "POST" && url == "http://s/Items/f1/PlaybackInfo?userId=u1"
     assert body.contains("\"StartTimeTicks\":1000000000,") && body.contains(r#""DeviceProfile":{"Name":"x"}"#)
     a.hear(.Reply { id, status: 200, body: FILE })
-    assert wishes(mut a) == ["play http://s/Videos/f1/stream?static=true&mediaSourceId=f1&ApiKey=tok false 100.0 true"]
+    assert wishes(mut a) == ["play http://s/Videos/f1/stream?static=true&mediaSourceId=f1&ApiKey=tok false 100.0 true", "http://s/en.vtt"]
 }
 
 test "what it cannot play itself comes as a stream" {
@@ -152,11 +154,10 @@ test "closing the window keeps the place, and coming back starts again" {
 
 test "subtitles start with the usual one, show on time, and turn off after the last" {
     let a = watching(0.0, FILE)
-    a.hear(.Media { now: .Playing, at: 0.5 })
-    let _ = a.take()
-    press(mut a, .Subtitles)
     let (id, _, url, _, _) = request(mut a)
     assert url == "http://s/en.vtt"
+    a.hear(.Media { now: .Playing, at: 0.5 })
+    let _ = a.take()
     a.hear(.Reply { id, status: 200, body: "WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000 line:90%\n<i>Hello</i>\nyou &amp; me\n\n00:05.500 --> 00:06.000\nBye" })
     assert a.player.line == "" && wishes(mut a) == ["alert 1.0"]
     a.hear(.Media { now: .Playing, at: 1.0 })
@@ -167,7 +168,8 @@ test "subtitles start with the usual one, show on time, and turn off after the l
     let (_, _, second, _, _) = request(mut a)
     assert second == "http://s/fr.vtt"
     press(mut a, .Subtitles)
-    assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 30000000"]
+    let last = wishes(mut a)
+    assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles.is_empty()
 }
 
 test "a damaged subtitle file gives the lines that can be read" {
@@ -312,4 +314,47 @@ test "nothing opens in front of a film" {
     let a = watching(0.0, FILE)
     press(mut a, .Show("f2"))
     assert a.screen() is .Player && a.screens.len() == 2
+}
+
+test "the volume and mute, and what is kept of them" {
+    let a = watching(0.0, FILE)
+    a.host.loud = true
+    let _ = wishes(mut a)
+    press(mut a, .Louder(-0.25))
+    let said = wishes(mut a)
+    assert a.volume() == 0.75 && said.len() == 2 && said[0] == "volume 0.75" && said[1].starts_with("keep ") && said[1].contains("0.75")
+    press(mut a, .Mute)
+    // For now only, so nothing is kept.
+    assert a.volume() == 0.0 && wishes(mut a).len() == 1
+    press(mut a, .Mute)
+    assert a.volume() == 0.75
+    // Dragging says each step, and keeps the last.
+    press(mut a, .Volume { to: 0.0, done: true })
+    press(mut a, .Mute)
+    press(mut a, .Mute)
+    assert a.volume() == 0.5
+    // A phone's own buttons do it there.
+    a.host.loud = false
+    let _ = wishes(mut a)
+    press(mut a, .Mute)
+    press(mut a, .Louder(0.1))
+    assert wishes(mut a).is_empty()
+}
+
+fn on_now(a: App) -> str { if a.player.track is .Some(i) { a.player.tracks[i].name.clone() } else { "" } }
+
+test "subtitles start as the server says, or else in the language that was on last" {
+    let plain = FILE.replace("\"DefaultSubtitleStreamIndex\":3,", "").replace("\"DisplayTitle\":\"English\"", "\"Language\":\"eng\",\"DisplayTitle\":\"English\"")
+    assert on_now(watching(0.0, FILE)) == "English"
+    assert on_now(watching(0.0, plain)) == ""
+    let a = watching(0.0, plain)
+    a.likes.subtitles = "eng"
+    press(mut a, .Back)
+    let _ = a.take()
+    press(mut a, .Play { id: "f1", from: 0 })
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: plain.clone() })
+    assert on_now(a) == "English"
+    press(mut a, .Subtitles)
+    assert on_now(a) == "" && a.likes.subtitles == ""
 }

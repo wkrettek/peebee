@@ -117,7 +117,7 @@ fn App.enter(mut a: App) {
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
     match a.screen() {
-        .SignIn | .Welcome | .AddLibrary | .Player => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Player => {}
         .Home => {
             a.shelves.retain { s => !s.key.contains("/") }
             a.ask(.Views, "GET", "/UserViews?$user", "")

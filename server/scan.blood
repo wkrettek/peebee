@@ -127,8 +127,8 @@ struct Job {
     now: i64
 }
 
-/// What a scan brings back. `unread` is in [[peebee.Late]].
-struct Haul { found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "" }
+/// What a scan brings back. `unread` and `again` are in [[peebee.Late]].
+struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "" }
 
 /// Scans whenever `bell` rings, until it is closed.
 pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
@@ -144,7 +144,7 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
         // The server is stopping, so what was found is not the whole of it.
         if bell.is_closed() { return }
         std.sync.Shared.with_mutex(state) { mut st =>
-            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut haul.found), unread: std.mem.take(mut haul.unread), only: job.only.clone() })
+            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut haul.found), unread: std.mem.take(mut haul.unread), only: job.only.clone(), again: haul.again })
             st.scanning = false
             if job.only.is_empty() { st.untidy = true }
             if st.notice.learn(haul.seen, job.only.is_empty(), st.libraries, haul.mounts, std.sys.Clock.now() / 1000000) is .Some(advice) { std.sys.Stdio.eprintln("peebee: $advice") }
@@ -219,11 +219,27 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee
     }
 }
 
+/// Whether something that went wrong may go right in a while, such as a drive that answers with an error or too
+/// many open files. A folder that isn't there, or that we may not read, is not like that.
+priv fn passing(kind: std.sys.IoKind) -> bool { kind is .Other { .. } || kind is .TimedOut || kind is .WouldBlock }
+
+/// Whether a file can't be read, for a reason that may pass.
+priv fn stuck(path: str) -> bool needs { std.sys.Fs } {
+    let start = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.read_at(fd, 0, 1, mut start)?
+        false
+    } catch { std.sys.IoError { kind, .. } => passing(kind) }
+}
+
 /// What a folder holds in name order, without hidden files. Notes the folder, or a link in it, if it can't be read.
 priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee.notice.Kernel, std.sys.Fs } {
     out.seen.watch(dir)
-    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => {
+    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, .. } => {
         out.unread.push(dir.clone())
+        if passing(kind) { out.again = true }
         return []
     } }
     all.retain { e => !e.name.starts_with(".") }
@@ -302,8 +318,9 @@ priv fn film_in(files: Vec<std.sys.DirEntry>) -> Option<u64> {
 
 /// Adds a file with what its header says, which is only read if the file has changed.
 priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { .. } => {
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { kind, .. } => {
         out.unread.push(i.path.clone())
+        if passing(kind) { out.again = true }
         return
     } }
     i.size = st.len.to_i64()
@@ -311,6 +328,8 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     // What was there before it stays until the new one is whole.
     if out.seen.growing(i.path, i.modified, job.now, job.asked) {
         out.unread.push(i.path.clone())
+        // It may have had another name.
+        for path in job.known.keys_view() { if job.known.get_view(path) is .Some(k) && k.2 == i.id { out.unread.push(path.clone()) } }
         return
     }
     // When this copy of the file came here. Its own date may be years older.
@@ -318,7 +337,10 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     i.beside = beside(i.path, texts, job)
     i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
-    if !same { i.media = peebee.header.read(i.path, st.len) ?? (peebee.probe.read(i.path, bell) ?? peebee.Media {}) }
+    if !same {
+        i.media = peebee.header.read(i.path, st.len) ?? (peebee.probe.read(i.path, bell) ?? peebee.Media {})
+        if i.media.ticks == 0 && stuck(i.path) { out.again = true }
+    }
     out.found.push(peebee.Found { item: move i, same })
 }
 
@@ -641,6 +663,10 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
         add(peebee.Item { id, kind: .Episode, library: s.library, parent: part, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(name)}", search: peebee.names.fold(name), name, number, season_number: .Some(n), series: .Some(s.series), season: .Some(part), path }, texts, job, bell, mut out)
         with_versions(id, more, texts, job, bell, mut out)
     }
+}
+
+test "what may pass is tried again" {
+    assert passing(.Other { code: 5 }) && passing(.TimedOut) && !passing(.NotFound) && !passing(.Denied) && !passing(.NotDir)
 }
 
 test "only pictures are pictures" {

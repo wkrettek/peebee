@@ -10,7 +10,7 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [
   --web DIR    serve the web client from here
   --port N     listen here and nowhere else. Without it, on 8096, or on the first free port up to 8105
                if that is taken, for example by Jellyfin. The server then keeps the one it got
-  --public     listen on every address, not only this machine
+  --public     listen on every address, not only this machine, and let apps at home find this server
   --proxy ADDRESS
                believe the X-Forwarded-For of a proxy there. One on this machine is always believed
   --jellyfin DIR
@@ -76,7 +76,8 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 priv fn bare(path: str) -> str { if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path } }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel, notice.Kernel, std.os.Libc } {
+    provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel, notice.Kernel, memory.Kernel, std.os.Libc } {
+        memory.share()
         let o = read_options(std.os.args()) catch { BadOption { text } => {
             std.sys.Stdio.eprintln("peebee: $text\n$USAGE")
             return 2
@@ -94,7 +95,7 @@ pub fn main() -> u8 {
             std.os.Errno { code } => "system error $code"
             move_in.Cannot { why } => why
             port.Taken { why } => why
-            e => "database: $e"
+            e => "the database in ${o.data} can't be opened ($e). Is the disk full or broken, or may peebee not write there?"
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
         1
@@ -161,6 +162,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         loaded.port = at
         loaded.notice = notice.start()
         let changes = loaded.notice.fd
+        let sign: Option<found.Sign> = if o.public { .Some(found.Sign.new(at, loaded.server)) } else { .None }
         let state = std.sync.Shared.new_mutex(move loaded)
         defer std.sync.Shared.release_mutex(move state)
         let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
@@ -173,13 +175,13 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
         defer waker.release()
         media.tidy_up(o.data)
-        let lines = serve.Loop.open(listener, move poll, signals, changes)?
+        let lines = serve.Loop.open(listener, move poll, signals, changes, sign)?
         std.sys.Stdio.eprintln("peebee: http://localhost:$at")
         let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
         lines.end()
         // Something may have finished after the last request.
         std.sync.Shared.with_mutex(state) { mut st =>
-            if st.trouble() is .None {
+            if !st.is_broken() {
                 st.settle()
                 st.save_positions()
             }
@@ -190,6 +192,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
 }
 
 /// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
+/// When a scan has to be repeated, it asks for one.
 priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
@@ -197,13 +200,17 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
     loop {
         lines.run(signals, busy)?
         if lines.over() || std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) != .Some(0) { return }
+        if std.sync.Shared.with_mutex(state, { mut st => st.takes_again() }) {
+            ring(bell, errands)
+            continue
+        }
         keep_private(database)
         let served = try {
             provide { sql.sqlite.Open(database, .{}) } {
                 std.sync.Shared.with_mutex(state) { mut st => st.mended() }
                 let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, errands, waker) } { lines.run(signals, busy)? } }
                 // It closes here, and the one from before is still of no use.
-                std.sync.Shared.with_mutex(state) { mut st => if st.trouble() is .None { st.closing() } }
+                std.sync.Shared.with_mutex(state) { mut st => if !st.is_broken() { st.closing() } }
                 ended
             }
         }
@@ -218,7 +225,7 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
 
 /// Opens the database again if something is wrong with it, only to save what has waited.
 priv fn reopen(database: str, state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
-    if std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) is .None { return }
+    if !std.sync.Shared.with_mutex(state, { mut st => st.is_broken() }) { return }
     keep_private(database)
     provide { sql.sqlite.Open(database, .{}) } { std.sync.Shared.with_mutex(state) { mut st => st.mended() } }
 }

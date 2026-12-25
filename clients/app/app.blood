@@ -13,6 +13,10 @@ pub enum Do {
     Save { text: str }
     /// Forget what was saved.
     Forget
+    /// Remember `text` until the next start, whoever is signed in. It says nothing about anyone.
+    Keep { text: str }
+    /// Play as loud as this from now on, from 0 to 1. Only for hosts that said they can.
+    Volume { level: f64 }
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
     /// tells a playlist from a file. The film's size and pictures a second are 0 when they aren't
     /// known. Answer with [[Event.Media]] from now on.
@@ -74,6 +78,10 @@ pub struct Host {
     pub version: str
     /// What [[Do.Save]] last stored, or empty.
     pub saved: str
+    /// What [[Do.Keep]] last stored, or empty.
+    pub kept: str = ""
+    /// Whether it can set how loud a film is. On a phone, only its own buttons do.
+    pub loud: bool = false
     /// What this device can play, as the JSON of Jellyfin's `DeviceProfile`.
     pub can: str = ""
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
@@ -92,6 +100,8 @@ pub enum Screen {
     SignIn, Home, Player
     /// Making the first account, and adding a library.
     Welcome, AddLibrary
+    /// How to bring everything from Jellyfin.
+    Moving
     Library { id: str, name: str }
     /// The page of a film, a show or an episode.
     Page { id: str }
@@ -131,6 +141,9 @@ pub enum Msg {
     Enter
     Again(ui.FieldChange)
     CreateAccount
+    /// Says how to move in from Jellyfin, and looks whether that has been done.
+    FromJellyfin
+    Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
     Holds(str)
@@ -166,6 +179,11 @@ pub enum Msg {
     Drag(f64)
     Undrag
     Subtitles
+    Mute
+    /// Louder by this much, or quieter.
+    Louder(f64)
+    /// This loud. `done` says that the slider was let go.
+    Volume { to: f64, done: bool }
     /// The film itself was pressed. A second time soon after makes it a double click.
     Tap
     /// It is too late for that, if nothing was pressed since the `nth` time.
@@ -203,6 +221,8 @@ pub struct App {
     /// How many cards fit side by side.
     across: u64 = 1
     pub player: Player = Player {}
+    /// What this person likes in the player, and whether the sound is off for now.
+    pub likes: Likes = Likes {}, pub muted: bool = false
     /// Whether the window fills the screen.
     pub full: bool = false
     /// The control that has the focus from the keyboard, and how far down its list it is.
@@ -236,6 +256,8 @@ pub struct App {
 
 pub fn App.start(move host: Host) -> App {
     let a = App { host }
+    a.likes = std.json.decode<Likes>(a.host.kept) catch { std.json.Bad { .. } => Likes {} }
+    a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
     let saved = try std.json.decode<Saved>(a.host.saved)
     if saved is .Ok(s) && !s.token.is_empty() {
@@ -288,7 +310,7 @@ pub fn App.trail(a: App) -> Vec<str> {
     let out: Vec<str> = []
     for s in a.screens {
         match s {
-            .SignIn | .Welcome | .Home => {}
+            .SignIn | .Welcome | .Moving | .Home => {}
             .AddLibrary => out.push("add-library")
             .Library { id, name: _ } => out.push("library/$id")
             .Page { id } => out.push("item/$id")
@@ -432,7 +454,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let w = a.waiting.remove(at) ?? return
     if w.want is .Ignored { return }
     // This only helps to choose the first screen, and signing in says what is wrong.
-    if w.want is .About && (status < 200 || status > 299) { return }
+    if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
@@ -566,8 +588,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Drag(_) | .Undrag | .Subtitles | .FullScreen | .Back {
-        a.player.waking = msg is .Drag(_)
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Drag(_) | .Undrag | .Subtitles | .Mute | .Volume { .. } | .FullScreen | .Back {
+        a.player.waking = msg is .Drag(_) || msg is .Volume { done: false, .. }
         return move cmds
     }
     match move msg {
@@ -579,6 +601,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
             else if a.screen() is .SignIn { a.sign_in() } else if a.screen() is .Welcome { a.create_account() }
         .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
+        .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
+        .Moved => if a.screen() is .Moving && !a.waiting.any({ w => w.want is .About }) {
+            a.note = ""
+            a.failed = .None
+            a.ask(.About, "GET", "/System/Info/Public", "")
+        }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
         .Holds(kind) => a.holds(kind)
@@ -656,6 +684,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Drag(to) => a.drag(to)
         .Undrag => a.player.drag = .None
         .Subtitles => a.next_subtitle()
+        .Mute => a.mute(!a.muted)
+        .Louder(by) => a.set_volume(a.volume() + by, true)
+        .Volume { to, done } => a.set_volume(to, done)
         .Tap => if a.player.open {
             // Pressed twice, it goes on as it was.
             a.toggle()

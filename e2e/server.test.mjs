@@ -1,16 +1,17 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
-import { Server, freePort } from './server.mjs'
+import { Server, freePort, lookFor } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
 let server, api
@@ -227,6 +228,38 @@ describe('which port', { concurrency: false, timeout: 60000 }, () => {
 })
 
 // On a server of its own, because it restarts it and changes how long Jellyfin waits.
+describe('being found', { concurrency: false, timeout: 90000 }, () => {
+  // Only one program on a computer can be found, so these need the port for themselves, and ours 8096 as well.
+  const open = (kind, port, host) => new Promise(done => { const s = kind === 'udp' ? createSocket('udp4') : createServer(); s.on('error', () => done(null)); kind === 'udp' ? s.bind(port, host, () => done(s)) : s.listen(port, host, () => done(s)) })
+  const free = async () => { for (const [kind, port] of [['udp', 7359], ...TARGET === 'peebee' ? [['tcp', 8096]] : []]) { const s = await open(kind, port, '0.0.0.0'); if (!s) return false; await new Promise(r => s.close(r)) } return true }
+  const withServer = async (open, f) => {
+    const s = new Server(); s.dir = mkdtempSync(join(tmp, 'found-')); s.port = TARGET === 'peebee' ? 8096 : await freePort(); s.url = `http://127.0.0.1:${s.port}`; s.public = open
+    try { await s.start(); await f(s) } finally { s.proc.kill('SIGTERM'); await s.exited }
+  }
+  const alone = f => async t => await free() ? f(t) : t.skip('another server is running here')
+
+  test('FOUND-1 apps find the server', alone(() => withServer(true, async s => {
+    let got = []; await until('an answer', async () => (got = await lookFor()).length, 20000)
+    const { Id, ServerName } = await (await fetch(`${s.url}/System/Info/Public`)).json(), mine = a => ({ Address: `http://${a}:${s.port}`, Id, Name: ServerName, EndpointAddress: null }); assert.deepEqual(got, [mine('127.0.0.1')])
+    // Everybody on the network is asked at once. The address is the one that the asker can reach.
+    const lan = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(a.address))
+    if (lan) assert.deepEqual(await lookFor(undefined, { to: '255.255.255.255' }), [mine(lan.address)])
+    const [loud, more, ...none] = await Promise.all(['WHO IS JELLYFINSERVER?', 'Hello! Who is JellyfinServer? I am a television', 'who is JellyfinServer', 'who is EmbyServer?', '', '\xff\0'].map(w => lookFor(w)))
+    assert.equal(loud.length, 1); assert.equal(more.length, 1); assert.deepEqual(none, [[], [], [], []])
+    assert.deepEqual((await Promise.all(Array.from({ length: 50 }, () => lookFor()))).map(a => a.length), Array(50).fill(1))
+  })))
+  test('FOUND-2 not when nobody else could open it', alone(() => withServer(false, async () => assert.deepEqual(await lookFor(), []))))
+  test('FOUND-4 another program answers already', alone(async () => {
+    const other = await open('udp', 7359, '0.0.0.0'); other.on('message', (m, r) => other.send('{"Name":"den"}', r.port, r.address))
+    try { await withServer(true, async s => { assert.deepEqual(await lookFor(), [{ Name: 'den' }]); assert.equal((await fetch(`${s.url}/System/Info/Public`)).status, 200); if (TARGET === 'peebee') assert.match(s.log, /won't find this one.*port 8096/s) }) } finally { other.close() }
+  }))
+  test('DIFF-1541 a question from the internet', async t => {
+    if (spawnSync('unshare', ['-rn', 'true']).status !== 0) return t.skip('no network of its own to be had here')
+    const p = spawnSync('unshare', ['-rn', process.execPath, join(dirname(fileURLToPath(import.meta.url)), 'found.mjs')], { encoding: 'utf8' }); assert.equal(p.status, 0, p.stderr)
+    const { home, away } = JSON.parse(p.stdout); assert.equal(home[0].Address, 'http://192.168.7.5:8096'); assert.equal(away.length, TARGET === 'jellyfin' ? 1 : 0)
+  })
+})
+
 describe('noticing changes', { concurrency: false }, () => {
   let s, a, root, quiet, away
   const clip = file('A Green Sea (2005)'), other = file('Long Drift (2010)'), listed = async () => names(await a.movies())
@@ -254,6 +287,15 @@ describe('noticing changes', { concurrency: false }, () => {
     const f = join(root, 'New Name (2003)/New Name (2003).mp4'), was = await until('its length', async () => (await a.movie('New Name')).RunTimeTicks)
     copyFileSync(other, f); await until('the longer copy', async () => (await a.movie('New Name')).RunTimeTicks > was, 12000)
     rmSync(join(root, 'New Name (2003)'), { recursive: true }); await loses('New Name'); assert.ok((await listed()).includes('First watched'))
+  })
+  test('DIFF-19 a film stays listed while a better copy of it is written', async () => {
+    // There it is a new film.
+    if (TARGET === 'jellyfin') return
+    const n = 'Better Copy (2004)', d = join(root, n); put(root, n); await sees('Better Copy'); const { Id } = await a.movie('Better Copy'), { DateCreated } = await a.item(Id)
+    rmSync(join(d, `${n}.mp4`)); const f = openSync(join(d, `${n} 1080p.mp4`), 'w'), whole = readFileSync(other)
+    for (let i = 0; i < 9; i++) { writeSync(f, whole, i * 1000, 1000); await sleep(250); assert.ok((await listed()).includes('Better Copy'), `gone after ${i * 250} ms`) }
+    writeSync(f, whole, 9000); closeSync(f)
+    const now = await until('the better copy', async () => { const m = await a.item(Id); return m.RunTimeTicks > 3e9 && m }, 12000); assert.equal(now.DateCreated, DateCreated)
   })
   test('LIB-13 a picture put beside a film that is listed', async () => {
     const has = async () => !!(await a.movie('First watched')).ImageTags?.Primary; assert.equal(await has(), false)
@@ -722,14 +764,21 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     }
     await api.del('/Library/VirtualFolders?name=Light')
   })
-  test('HLS-13 DIFF-1190 the right picture without an index', async () => {
+  test('HLS-13 HLS-1191 DIFF-1190 the right picture without an index, and one in halves', async () => {
     // Black, and white from the 14th second on, with a keyframe every 5 s. So the piece that starts at 12 s begins black,
     // unless it begins with the keyframe at 15 s. The AVI has pictures that lean on later ones.
     const root = join(tmp, 'no-index'), make = (name, ending, ...how) => { mkdirSync(join(root, name), { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=10:d=20,drawbox=color=white:t=fill:enable='gte(t,14)'", '-f', 'lavfi', '-i', 'sine=300:d=20', '-g', '50', ...how, '-shortest', join(root, name, `${name}.${ending}`)]) }
     make('Recorded (2001)', 'ts', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac'); make('Ripped (2002)', 'avi', '-c:v', 'mpeg4', '-bf', '2', '-vtag', 'XVID', '-c:a', 'libmp3lame')
+    // As television sends it: 50 moments a second in 25 pictures, with a bar that moves in between.
+    mkdirSync(join(root, 'Televised (2003)')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=50:d=4,geq=lum='if(lt(mod(X+N*5\\,64)\\,20)\\,235\\,16)':cb=128:cr=128", '-vf', 'interlace', '-c:v', 'libx264', '-preset', 'ultrafast', '-flags', '+ildct+ilme', '-x264opts', 'tff=1', '-pix_fmt', 'yuv420p', join(root, 'Televised (2003)/Televised (2003).mkv')])
     assert.equal((await addLibrary(api, 'No index', 'movies', root)).status, 204)
     try {
-      const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'both films', async () => await find('Recorded') && await find('Ripped'))
+      const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the films', async () => await find('Recorded') && await find('Ripped') && await find('Televised'))
+      const rule = { ...BROWSER, DirectPlayProfiles: [{ Container: 'mkv', Type: 'Video', VideoCodec: 'h264' }], CodecProfiles: [{ Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] }] }, laced = await pick(api, (await find('Televised')).Id, rule), g = join(tmp, 'halves.ts')
+      assert.deepEqual([laced.SupportsDirectPlay, laced.MediaStreams[0].IsInterlaced], [false, true]); writeFileSync(g, await segment(api, (await open(api, laced.TranscodingUrl)).segments[0]))
+      // A ragged edge is a dot unlike those above and below it, which are alike.
+      const dots = execFileSync('ffmpeg', ['-v', 'quiet', '-i', g, '-frames:v', '10', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']), far = (a, b) => Math.abs(dots[a] - dots[b]) > 60
+      assert.equal(dots.length, 40960); assert.ok([...dots.keys()].filter(i => i % 4096 > 640 && i % 4096 < 3456 && far(i, i - 64) && far(i, i + 64) && !far(i - 64, i + 64)).length < 50)
       for (const [name, wants, right] of [['Recorded', 12, differs({ jellyfin: false, peebee: true })], ['Ripped', 0, true]]) {
         const p = await open(api, (await pick(api, (await find(name)).Id, { ...BROWSER, DirectPlayProfiles: [] }, { EnableDirectPlay: false, EnableDirectStream: false, AllowVideoStreamCopy: false })).TranscodingUrl); let from = 0, i = 0
         while (from + p.lengths[i] <= wants) from += p.lengths[i++]
@@ -1392,6 +1441,10 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await api.del(`/Users/${id}`)).status, 204)
     assert.equal((await guest.get('/Users/Me')).status, 401)
     assert.equal((await new Api(server.url, 'gone').signIn('guppy', differs({ jellyfin: '', peebee: 'third-Pass' }))).status, 401)
+    if (TARGET === 'jellyfin') return
+    // Also one that is just changing its password, which takes a moment.
+    const made = (await api.post('/Users/New', { Name: 'leaving', Password: PASS })).json, leaving = await new Api(api.url).as('leaving', 'leaving', PASS)
+    const change = leaving.post(`/Users/Password?userId=${made.Id}`, { CurrentPw: PASS, NewPw: 'another' }); await sleep(30); assert.equal((await api.del(`/Users/${made.Id}`)).status, 204); assert.equal((await change).status, 401)
   })
   test('DIFF-1180 guessing the password of a device that is signed in', async () => {
     const r = await add('lender', 'lender-Pass'), lent = await api.as('lent', 'lender', 'lender-Pass'), own = await api.as('own', 'lender', 'lender-Pass'), seen = []
@@ -1896,6 +1949,8 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
       CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT, "Name" TEXT NULL, "InheritedParentalRatingValue" INTEGER NULL, "InheritedParentalRatingSubValue" INTEGER NULL, "Tags" TEXT NULL); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
     const add = (t, ...v) => db.prepare(`INSERT INTO "${t}" VALUES (${v.map(() => '?').join()})`).run(...v); let n = 0
     for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
+    // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
+    for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
     add('Permissions', null, 2, dashed(ids.hank), 1); add('Permissions', null, 11, dashed(ids.dory), 0); add('Preferences', null, 5, dashed(ids.dory), dashed('9'.repeat(32))); add('Preferences', null, 0, dashed(ids.dory), 'scary, sad'); add('AccessSchedules', 1, dashed(ids.dory), 7, 0, 24)
     add('BaseItems', dashed('9'.repeat(32)), '/config/root/default/Films', 'x.CollectionFolder', 'Films', null, null, null)
     add('Devices', 1, dashed(ids.guppy), token, 'tv', '1', 'TV', 'tv', '2026-12-01 10:00:00'); add('Peoples', 'x', 'Somebody'); add('BaseItems', 'P', '/playlists/x', 'Jellyfin.Playlist', 'x', null, null, null)
@@ -1905,7 +1960,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     db.exec('ANALYZE'); db.close(); return d
   }
   const start = async (data, ...more) => {
-    port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
+    await stop(); port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
     const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
   }
   const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
@@ -1924,12 +1979,21 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
     const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
-    assert.match(log, /1 playlists stay behind/); assert.match(log, /Late \(2003\)/)
+    assert.match(log, /1 playlists stay behind/); assert.deepEqual(log.match(/\w+(?= could only use Jellyfin from home)/g), ['dory']); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)
     // A film that Jellyfin never saw could be anything.
     film(films, 'Newer (2024)'); await scan(fin, 'a newer one', async () => (await sees(tv)).includes('Newer')); assert.deepEqual([await sees(nemo), await sees(dory)], [['One', 'Late'].sort(), ['One']])
     await tv.watched((await tv.movie('One')).Id, false); await stop(); assert.equal(await start('new', '--jellyfin', old), null); assert.match(log, /set up already/); assert.deepEqual([(await state('One')).Played, (await state('Late')).Played], [false, true]); await stop()
+  })
+  test('MOVE-5 the port that Jellyfin had', async () => {
+    if (!ours) return
+    // Both ran side by side at first. If something else has 8096 on this computer, there is nothing to see.
+    const { createServer } = await import('node:http'), there = createServer((_, r) => r.end()), free = await new Promise(r => { there.on('error', () => r(false)); there.listen(8096, '127.0.0.1', () => r(true)) }); if (!free) return
+    const port = async (...more) => { await stop(); let said = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, 'beside'), ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { said += d }); const at = () => +/http:\/\/localhost:(\d+)\n/.exec(said)?.[1]; await until('the port', at, 10000); return at() }
+    const films = join(root, 'films'); mkdirSync(films, { recursive: true }); const old = await leave('beside-old', films), before = await port(); assert.notEqual(before, 8096)
+    await new Promise(r => { there.close(r); there.closeAllConnections() }); assert.equal(await port(), before, 'it keeps its own')
+    assert.equal(await port('--jellyfin', old), 8096); assert.equal(await port(), 8096); await stop()
   })
   test('MOVE-4 what can go wrong is said, and nothing is begun', async () => {
     if (!ours) return
