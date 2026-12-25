@@ -154,6 +154,8 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
 | LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. |
 | LIB-14 | A library added with `EnableRealtimeMonitor: false` only changes when a scan is asked for. |
+| LIB-15 | A rescan only reads files whose size or date has changed, so a large library stays quick. |
+| LIB-16 | A trailer or a sample beside a film or an episode is never taken for it, nor listed. |
 
 ### Browsing
 
@@ -177,6 +179,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. |
 | BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
+| BROWSE-19 | A parameter with nothing after it, such as `limit=`, counts as not given. |
 
 ### Shows
 
@@ -190,6 +193,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
+| SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name` or `Series 4`. |
 
 ### Images
 
@@ -197,6 +201,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 |---|---|
 | IMG-1 | `poster.jpg` beside a film is its primary image. It needs no sign-in, because apps load it with plain image tags. |
 | IMG-3 | A show's folder may have a picture too. It may also be called `folder.jpg` or `cover.jpg`, or be a PNG. |
+| IMG-4 | A picture that has changed gets a new tag at the next scan, so apps don't go on showing the old one. |
 | IMG-2 | An image that doesn't exist, or an unknown item, is 404. |
 
 ### Playing the original file
@@ -259,6 +264,7 @@ running time.
 | WATCH-7 | Starting to play adds one to the play count. |
 | WATCH-8 | Rewatching something keeps it watched, and gives it a resume point too. |
 | WATCH-9 | Reports need a sign-in. |
+| WATCH-10 | "Continue watching" and "Next up" keep to the library asked for, and "Continue watching" to the kinds asked for. |
 
 ---
 
