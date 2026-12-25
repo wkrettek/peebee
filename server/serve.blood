@@ -17,7 +17,8 @@ pub struct Done { pub line: u64, pub answer: peebee.Answer, pub req: Option<http
 
 /// Answers one request, or says that another thread will.
 pub service Answers {
-    fn answer(line: u64, req: http.Request) -> Option<peebee.Answer>
+    /// `peer` is the address at the other end.
+    fn answer(line: u64, req: http.Request, peer: u32) -> Option<peebee.Answer>
     /// Another thread woke the server. Answers it finished are moved into `out`.
     /// What open sockets should hear is moved into `news`.
     fn woken(mut out: Vec<Done>, mut news: Vec<peebee.live.News>)
@@ -87,7 +88,7 @@ priv struct Ear { user: peebee.Id, token: peebee.Id }
 
 /// One connection.
 priv struct Line {
-    fd: i32 = -1, gen: u32 = 0
+    fd: i32 = -1, gen: u32 = 0, peer: u32 = 0
     /// What has arrived and isn't answered. The search for the end of a head goes on at `scan`.
     input: std.bytes.Bytes = std.bytes.Bytes.new(), scan: u64 = 0
     /// What is still to be sent: `out` from `sent` on, then `left` bytes of `file` from `at` on.
@@ -161,7 +162,7 @@ pub fn Loop.end(mut s: Loop) needs { std.sys.Poll } { std.sys.Poll.close(mut s.p
 
 /// Serves until it is over, or until [[Answers.busy]] is no longer `busy`.
 pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
-    needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+    needs { Answers, Kernel, std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
 {
     let events: Vec<std.sys.PollEvent> = []
     let done: Vec<Done> = []
@@ -232,7 +233,7 @@ priv fn Loop.give_until(mut s: Loop, i: u64, ms: u64) {
     s.next_due = std.num.min(s.next_due, s.now + ms)
 }
 
-priv fn Loop.accept(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys.Fs } {
+priv fn Loop.accept(mut s: Loop) needs { std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Fs } {
     for _ in 0..64 {
         let raw = try {
             let l = std.os.from_raw(s.listener)
@@ -256,6 +257,7 @@ priv fn Loop.accept(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys.Fs }
             s.lines.len() - 1
         }
         s.lines[i].fd = raw
+        s.lines[i].peer = lend(raw) { fd => std.os.peer_addr(fd) ?? 0 }
         s.lines[i].keep = true
         s.open += 1
         s.give_until(i, REQUEST_MS)
@@ -500,7 +502,7 @@ priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
         s.lines[i].keep = wire.head.keep_alive && wire.head.minor > 0 && !s.stopping
         s.lines[i].head_only = wire.head.method is .Head
         let req = http.Request.from_wire(wire, move bytes)
-        if Answers.answer(s.token(i), req) is .Some(a) {
+        if Answers.answer(s.token(i), req, s.lines[i].peer) is .Some(a) {
             s.say(i, move a, .Some(req))
         } else {
             s.lines[i].busy = true

@@ -61,6 +61,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-26 | Films that came while the server was off | finds them at its next full scan, up to 12 hours later | finds them when it starts | People copy films in, then start the server |
 | DIFF-27 | A library's folder that goes away and is made anew, as when a drive is mounted again | hears nothing from it any more | goes on noticing new films | Otherwise it needs a restart that nobody thinks of |
 | DIFF-28 | How soon a change is noticed | after a minute without changes | after a second | A minute is long when you are waiting for a film |
+| DIFF-29 | Someone tries one password after another | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, and twice as long a wait after each | Passwords can be guessed. The owner still gets in: see "Guessing" |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -128,6 +129,17 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-6 | The token is read from the `Authorization` header or the `ApiKey` query parameter. |
 | AUTH-7 | Signing out ends that token at once. |
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
+| AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
+| AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
+
+**Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
+(20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
+for a name. The server forgets them after 15 minutes. A device that is signed in, or an address that a
+name has signed in from, isn't held up by what others do. **What this can't prevent:** while many addresses
+at once guess at one name, a new device in a new place may have to try a few times.
+
+A proxy on another computer has to be named with `--proxy ADDRESS`. Without that, everyone behind it
+shares one address.
 
 ### Users
 

@@ -183,12 +183,34 @@ priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<S
     }
 }
 
+/// Who wants a password checked. The address is still to be filled in.
+priv fn visitor(a: Ask, req: http.Request, st: State) -> guard.Visitor {
+    let device = a.caller.device_id.clone()
+    if a.route != "POST users/authenticatebyname" {
+        // Setting up happens before anyone has an account. The rest needs a sign-in, and has one or is refused.
+        let known = if a.route == "POST startup/user" { !st.ready } else if a.caller.token is .Some(t) { st.sessions.get_view(t) is .Some(_) } else { false }
+        return guard.Visitor { address: "", known, device }
+    }
+    let name = std.text.lower(field(body_of(req) ?? std.json.Value.Null, "Username"))
+    // Nobody has a name this long, so these can share a count.
+    if name.len() > 200 { name = "long" }
+    let known = if st.user_named(name) is .Some(u) && !device.is_empty() { st.sessions.values().any({ s => s.user == u.id && s.device_id == device }) } else { false }
+    guard.Visitor { address: "", name, known, device }
+}
+
 /// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
-pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
-    while (try jobs.recv()) is .Ok(j) {
+    while (try jobs.recv()) is .Ok(_) {
+        let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }
+        let guard.Ticket { job: j, who, turn: _ } = move t
         let a = answer_slowly(j.req, state)
+        if !who.name.is_empty() && a is .Reply(r) {
+            let now = std.sys.Clock.now()
+            let code = r.status
+            std.sync.Shared.with_mutex(guard) { mut g => if code == 401 { g.wrong(who, now) } else if code == 200 { g.right(who) } }
+        }
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
         finished(errands, 1, waker)
     }
@@ -215,18 +237,31 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
-    fn answer(line: u64, req: http.Request) -> Option<Answer> {
+    fn answer(line: u64, req: http.Request, peer: u32) -> Option<Answer> {
         if req.method() == .Options { return .Some(preflight()) }
         try {
             let a = take_apart(req)?
             if listed(SLOW, a.route) {
+                let who = std.sync.Shared.with_mutex(state) { mut st => visitor(a, req, st) }
+                let now = std.sys.Clock.now()
+                let verdict = std.sync.Shared.with_mutex(guard) { mut g =>
+                    who.address = g.address(peer, req.header("X-Forwarded-For") ?? "")
+                    let v = g.ask(who, now)
+                    if v is .Come { g.line_up(serve.Job { line, req: req.clone() }, who) }
+                    v
+                }
+                match verdict {
+                    .Wait(s) => return .Some(.Reply(http.Response.empty(429).with_header("Retry-After", "$s")))
+                    .Full => return .Some(status(503))
+                    .Come => {}
+                }
                 started(errands)
-                if jobs.try_send(serve.Job { line, req: req.clone() }).is_ok() { return .None }
-                dropped(errands, 1)
-                return .Some(status(503))
+                // There is a place here for everyone who may line up.
+                let _ = jobs.try_send(())
+                return .None
             }
             let (out, scan, orders, news) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
