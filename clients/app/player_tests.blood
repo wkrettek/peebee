@@ -270,3 +270,46 @@ test "a film without previews can still be dragged" {
         assert a.player.at == 9.0
     }
 }
+
+test "a library that is added in the end leaves a film alone" {
+    let a = signed_in()
+    a.me.admin = true
+    press(mut a, .NewLibrary)
+    let _ = a.take()
+    a.adding.path = "/films"
+    press(mut a, .AddLibrary)
+    let (added, method, url, _, _) = request(mut a)
+    assert method == "POST" && url.contains("/Library/VirtualFolders")
+    // The server takes its time, and the person goes and watches something.
+    press(mut a, .Back)
+    press(mut a, .Play { id: "f1", from: 0 })
+    let _ = a.take()
+    a.hear(.Reply { id: added, status: 204, body: "" })
+    assert a.screen() is .Player && a.player.open
+    press(mut a, .Back)
+    assert a.screen() is .Home && !a.player.open
+}
+
+test "signing in twice counts once" {
+    let a = fresh("http://s", "")
+    type_into(mut a.name, "fin")
+    type_into(mut a.pass, "secret")
+    press(mut a, .SignIn)
+    let (first, _, _, _, _) = request(mut a)
+    press(mut a, .SignIn)
+    let (second, _, _, _, _) = request(mut a)
+    assert second > first
+    a.hear(.Reply { id: first, status: 200, body: WELCOME })
+    assert a.screen() is .SignIn
+    a.hear(.Reply { id: second, status: 200, body: WELCOME })
+    assert a.screen() is .Home
+    press(mut a, .Play { id: "f1", from: 0 })
+    a.hear(.Reply { id: first, status: 200, body: WELCOME })
+    assert a.screen() is .Player
+}
+
+test "nothing opens in front of a film" {
+    let a = watching(0.0, FILE)
+    press(mut a, .Show("f2"))
+    assert a.screen() is .Player && a.screens.len() == 2
+}

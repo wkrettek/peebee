@@ -154,7 +154,8 @@ struct Lookups {
 fn App.library_added(mut a: App) {
     a.finding = true
     a.adding = Adding {}
-    a.go_home()
+    // The answer can take a while. Whoever has gone somewhere else since, such as into a film, stays there.
+    if a.screen() is .AddLibrary { a.go_home() } else if a.screen() is .Home { a.enter() }
 }
 
 /// Shows what was found so far, and asks whether that is all.
