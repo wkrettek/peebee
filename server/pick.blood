@@ -189,7 +189,7 @@ priv fn repack(p: std.json.Value, list: view std.json.Value, v: peebee.Track, au
         if peebee.field(t, "Type") != "Video" || !peebee.field(t, "Protocol").eq_ignore_ascii_case("hls") || !has(peebee.field(t, "Container"), "mp4") { continue }
         let sounds = peebee.field(t, "AudioCodec")
         if !has(peebee.field(t, "VideoCodec"), v.codec) { continue }
-        let r = plan(v, audio, w, false, std.num.max(std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2, 1))
+        let r = plan(v, audio, w, false, std.num.max(std.num.min(std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2, MOST_CHANNELS), 1))
         r.mp4 = true
         r.copy_video = true
         r.height = 0
@@ -310,6 +310,8 @@ priv fn repacked(codec: str, sound: str, lists: str, rules: str, w: Wish) -> str
     match choose(i, .Some(p), w) { .Stream(r) => "${if r.mp4 { "mp4" } else { "ts" }} ${r.copy_video} ${r.copy_audio}", _ => "no" }
 }
 test "newer pictures are repacked for a device that takes them" {
+    // However many speakers it claims.
+    assert repacked("av1", "dts", r#"{"Type":"Video","Container":"mp4","Protocol":"hls","VideoCodec":"av1","AudioCodec":"aac","MaxAudioChannels":"9223372036854775807"}"#, "", Wish {})? == "mp4 true false"
     let mp4 = r#"{"Type":"Video","Container":"mp4","Protocol":"hls","VideoCodec":"av1,hevc,h264","AudioCodec":"aac,opus","MaxAudioChannels":"2"}"#
     let ts = r#"{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac"}"#
     assert repacked("av1", "opus", mp4, "", Wish {})? == "mp4 true true" && repacked("hevc", "dts", mp4, "", Wish {})? == "mp4 true false"
