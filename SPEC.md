@@ -287,6 +287,7 @@ shares one address.
 | VER-2 | The file that has only the folder's name comes first, then the others by the resolution in their names, the highest first, and then by name. |
 | VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
 | VER-4 | The version that a viewer played last comes first for them the next time. |
+| VER-5 | Each version has its own previews for seeking, because a longer cut has other pictures at the same time. |
 
 ### Which tracks a film starts with
 

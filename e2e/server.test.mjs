@@ -775,6 +775,15 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
     assert.equal((await api.state(d.Id)).PlaybackPositionTicks, differs({ jellyfin: 0, peebee: 150e7 })); assert.equal((await api.get(`/UserItems/Resume?userId=${api.userId}`)).json.Items.filter(i => i.Name.startsWith('Dash')).length, 1)
     await api.watched(d.Id); for (const id of [d.Id, middle.Id]) assert.equal((await api.state(id)).Played, true); await api.watched(d.Id, false)
   })
+  test('VER-5 previews of each version', async () => {
+    const root = mkdtempSync(join(tmp, 'cuts-')), name = 'Cuts (2001)', clip = (label, colour, seconds) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=${colour}:s=320x180:r=5:d=${seconds}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '5', '-pix_fmt', 'yuv420p', join(root, name, `${name}${label}.mp4`)]); mkdirSync(join(root, name)); clip('', 'red', 20); clip(' - Long', 'blue', 40)
+    assert.equal((await api.post('/Library/VirtualFolders?name=Cuts&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })).status, 204)
+    let id; const find = async () => { id ??= (await api.movies()).Items.find(i => plain(i.Name) === 'Cuts' && i.RunTimeTicks > 0)?.Id; return id && api.item(id) }; await scan(api, 'the cuts', async () => (await find())?.MediaSources.length === 2)
+    if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await find()).Trickplay).length === 2) }
+    const i = await find(); assert.deepEqual(i.MediaSources.map(m => i.Trickplay[m.Id][320].ThumbnailCount), [2, 4])
+    for (const [m, blue] of [[i.MediaSources[0], false], [i.MediaSources[1], true]]) { const r = await api.get(`/Videos/${i.Id}/Trickplay/320/0.jpg?mediaSourceId=${m.Id}`), f = join(tmp, 'cut.jpg'); assert.equal(r.status, 200); writeFileSync(f, r.buf); const [red, , b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,crop=300:160:10:10,scale=1:1:flags=area', '-f', 'rawvideo', '-']); assert.equal(b > red, blue) }
+    await api.del('/Library/VirtualFolders?name=Cuts')
+  })
   test('DIFF-777 DIFF-778 versions named in other ways', async () => {
     assert.deepEqual(all.filter(i => i.Name.startsWith('Space')).map(i => called(i.MediaSources)).sort(), differs({ jellyfin: [['Space (2004)'], ['Space (2004) Extended']], peebee: [['Space (2004)', 'Extended']] }))
     assert.deepEqual(called(film('Large').MediaSources), differs({ jellyfin: ['1080p', '4K'], peebee: ['4K', '1080p'] }))
