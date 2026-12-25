@@ -96,6 +96,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1183 | A file called `Film.mp4` that is really a list of other files | opens those, wherever they are, and offers to play them | nothing in it can be played | Whoever can put a file in a library, such as through a download, could otherwise see any film on the disk |
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
 | DIFF-1190 | Jumping to a moment of a recording in MPEG-TS that has to be encoded | shows the next keyframe, standing still, until the film gets there: seconds are never seen | shows that moment | The file has no index, so ffmpeg can only guess where a moment is |
+| DIFF-1191 | A DVD's subtitle is drawn in, and the last one doesn't say when it ends | the last piece is 2 s longer than the playlist says | it ends with the film | Nothing is left to show, and the next episode should start |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
@@ -365,6 +366,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 | HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
+| HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
 
 ### Subtitles
 

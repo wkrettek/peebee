@@ -116,6 +116,7 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 13bd1d7d12eb719f SUB-9 choosing the sound by its number in the list
 9a7346236a8411c1 SUB-8 subtitle files that come and go
 676c85a902f46679 SUB-10 picture subtitles are drawn in
+5616e28774cae611 HLS-1190 DIFF-1191 a stream ends with the film
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
