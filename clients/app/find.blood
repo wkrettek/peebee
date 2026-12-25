@@ -1,0 +1,279 @@
+/// Finding the server: at an address that was typed without a port, near this computer, or where a saved one
+/// has moved to.
+///
+/// All places are tried at the same time, each with a short time to answer. A place counts if
+/// `/System/Info/Public` there says that it is a server. Nothing about anyone is sent on the way.
+namespace peebee.app
+
+/// Where Jellyfin and Peebee listen when nobody says otherwise. Peebee goes on to the next if one is taken.
+const FIRST_PORT: u64 = 8096
+const LAST_PORT: u64 = 8105
+/// Jellyfin's port for HTTPS.
+const SAFE_PORT: str = "8920"
+/// How long a place has to answer, and the server that this client knows, in milliseconds.
+const SOON: u64 = 2000
+const PATIENT: u64 = 5000
+const ABOUT: str = "/System/Info/Public"
+/// How many answers from the network are looked at, so that nobody there can keep us busy.
+const MOST_NEAR: u64 = 20
+
+/// A server that answered.
+@derive(Eq, Show)
+pub struct Found { pub address: str, pub id: str, pub name: str, pub version: str }
+
+/// Why places are being tried.
+@derive(Copy, Eq)
+enum Hunt {
+    /// To sign in at the one server there.
+    SignIn
+    /// To offer what is there, because nothing is where it should be.
+    Offer
+    /// To find the server that was saved.
+    Moved
+}
+
+/// An address in its parts. What wasn't typed is empty.
+@derive(Eq, Show)
+struct Address { scheme: str = "", host: str = "", port: str = "", path: str = "" }
+
+/// Takes what people type or copy from a browser: `nas`, `nas:8096/`, `https://media.example/jellyfin/web/#/home`.
+fn parts_of(typed: str) -> Address {
+    let s = typed.trim()
+    let out = Address {}
+    for scheme in ["http", "https"] {
+        let head = "$scheme://"
+        if std.text.ascii_lower_str(s).starts_with(head) {
+            out.scheme = scheme.clone()
+            s = s[head.len()..].clone()
+            break
+        }
+    }
+    for end in ["?", "#"] { if (try s.find(end)) is .Ok(n) { s = s[..n].clone() } }
+    if (try s.find("/")) is .Ok(n) {
+        out.path = s[n..].clone()
+        s = s[..n].clone()
+        // Where Jellyfin's web client is.
+        if (try "${out.path}/".find("/web/")) is .Ok(m) { out.path = out.path[..m].clone() }
+        while out.path.ends_with("/") { out.path = out.path[..out.path.len() - 1].clone() }
+    }
+    let colons = s.split(":").len() - 1
+    if colons > 1 && !s.starts_with("[") {
+        // IPv6 has its own colons.
+        out.host = "[$s]"
+        return out
+    }
+    out.host = s.clone()
+    if (try s.rfind(":")) is .Ok(n) && !s[n..].contains("]") {
+        out.host = s[..n].clone()
+        out.port = s[n + 1..].clone()
+    }
+    out
+}
+
+fn Address.at(a: Address, scheme: str, port: str) -> str { "$scheme://${a.host}${if port.is_empty() { "" } else { ":$port" }}${a.path}" }
+
+/// The server's address as typed, with what people leave out filled in.
+pub fn tidy_server(typed: str) -> str {
+    let a = parts_of(typed)
+    if a.host.is_empty() { return "" }
+    let scheme = if !a.scheme.is_empty() { a.scheme } else if a.port == SAFE_PORT || a.port == "443" { "https" } else { "http" }
+    a.at(scheme, a.port)
+}
+
+/// Every place where a server could be on the computer of `a`. Never without HTTPS, if that was asked for.
+fn places(a: Address) -> Vec<str> {
+    let out: Vec<str> = []
+    if a.host.is_empty() { return out }
+    let safe = a.scheme == "https"
+    if !a.port.is_empty() {
+        out.push(a.at("https", a.port))
+        if !safe { out.push(a.at("http", a.port)) }
+    }
+    out.push(a.at("https", ""))
+    out.push(a.at("https", SAFE_PORT))
+    for port in FIRST_PORT..LAST_PORT + 1 { if "$port" != a.port { out.push(a.at(if safe { "https" } else { "http" }, "$port")) } }
+    if !safe { out.push(a.at("http", "")) }
+    out
+}
+
+/// Which of two addresses of one server to use: HTTPS first, then this computer's own, then one with a port.
+fn rank(address: str) -> u64 {
+    if address.starts_with("https://") { return 0 }
+    if address.starts_with("http://localhost:") { return 1 }
+    if parts_of(address).port.is_empty() { 3 } else { 2 }
+}
+
+/// Adds a server to a list, unless it is there already by a better address.
+fn note_down(mut list: Vec<Found>, f: Found) {
+    if list.find_index({ x => x.id == f.id }) is .Some(n) {
+        if rank(f.address) >= rank(list[n].address) { return }
+        let _ = try list.remove(n)
+    }
+    let at: u64 = 0
+    while at < list.len() && list[at].address < f.address { at += 1 }
+    list.insert(at, f.clone()) ?? ()
+}
+
+/// What is at `address`, if its answer is that of a server.
+fn server_in(address: str, status: u64, body: str) -> Option<Found> {
+    if status != 200 { return .None }
+    let v = std.json.Value.parse(body) catch { _ => return .None }
+    let id = text(v, "Id")
+    if id.is_empty() || text(v, "ProductName") != "Jellyfin Server" { return .None }
+    .Some(Found { address: address.clone(), id, name: short(text(v, "ServerName")), version: short(text(v, "Version")) })
+}
+
+/// A stranger's server may call itself anything.
+fn short(s: str) -> str { if s.len() > 60 { s[..s.floor_char_boundary(60)].clone() } else { s } }
+
+/// What a server is called on its button, and where it is. Peebee gives Jellyfin's version, because apps
+/// insist on one, so its own isn't known.
+fn Found.title(f: Found) -> str { if f.name == "Peebee" { "Peebee" } else { "${f.name}, Jellyfin ${f.version}" } }
+fn Found.place(f: Found) -> str { f.address.strip_prefix("http://") ?? f.address.clone() }
+fn Found.label(f: Found) -> str { "${f.title()}, ${f.place()}" }
+
+/// Asks who is at an address. This says nothing about who is asking.
+fn App.knock(mut a: App, move want: Want, address: str, within: u64) {
+    a.last_id += 1
+    a.todo.push(.Fetch { id: a.last_id, method: "GET", url: "$address$ABOUT", auth: "", body: "", within })
+    a.waiting.push(Waiting { id: a.last_id, want, method: "GET", path: ABOUT.clone(), body: "" })
+}
+
+/// Tries every place on the computer of `address`, except at `but`.
+fn App.hunt_for(mut a: App, why: Hunt, address: str, but: str) {
+    a.stop_hunting()
+    a.hunt = why
+    for p in places(parts_of(address)) { if p != but { a.knock(.Probe { round: a.round, address: p.clone() }, p, SOON) } }
+    a.hunting = true
+}
+
+/// Answers to earlier questions count no more.
+fn App.stop_hunting(mut a: App) {
+    a.round += 1
+    a.found = []
+    a.further = 0
+    a.hunting = false
+}
+
+/// Looks for servers near this computer, for the sign-in screen.
+fn App.look_around(mut a: App) {
+    a.near = []
+    if !a.asks_server() || !a.host.scout { return }
+    a.todo.push(.LookAround)
+    // A broadcast may not reach a server on the computer that it comes from.
+    for port in FIRST_PORT..LAST_PORT + 1 { a.meet("http://localhost:$port") }
+}
+
+fn App.meet(mut a: App, address: str) { a.knock(.Probe { round: 0, address: address.clone() }, address, SOON) }
+
+/// Servers that say they are at these addresses. Anyone on the network can say so, so each is asked.
+fn App.nearby(mut a: App, addresses: Vec<str>) {
+    if !(a.screen() is .SignIn) { return }
+    for n in 0..std.num.min(addresses.len(), MOST_NEAR) {
+        let address = tidy_server(addresses[n])
+        if !address.is_empty() { a.meet(address) }
+    }
+}
+
+/// An answer to [[App.knock]].
+fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
+    let got = server_in(address, status, body)
+    if round == 0 {
+        if got is .Some(f) { note_down(mut a.near, f) }
+        return
+    }
+    if round != a.round || !a.hunting { return }
+    if got is .Some(f) { note_down(mut a.found, f) }
+    if a.waiting.any({ w => w.want is .Probe { round: r, .. } && r == round }) { return }
+    a.hunting = false
+    match a.hunt {
+        .SignIn => {
+            a.note = ""
+            if a.found.len() == 1 { return a.choose(a.found[0].address.clone()) }
+            if a.found.is_empty() { a.nobody_there() } else { a.note = "Several servers answer there. Choose yours." }
+        }
+        .Offer => a.nobody_there()
+        .Moved => {
+            // Wherever it is, it has to be the same one.
+            let same = a.found.find_index({ f => f.id == a.me.id })
+            if same is .Some(n) {
+                a.me.server = a.found[n].address.clone()
+                a.server.set(a.me.server)
+                a.picked = a.me.server.clone()
+                a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                a.trust()
+            } else {
+                a.note = if a.stranger { "Another server is there now" } else { "Can't reach the server" }
+                a.failed = a.held.get_cloned(0)
+            }
+            a.found = []
+        }
+    }
+}
+
+fn App.nobody_there(mut a: App) {
+    a.note = "Can't reach the server"
+    a.failed = .Some(Waiting { id: 0, want: .SignIn, method: "", path: "", body: "" })
+}
+
+/// Goes on with this server, and signs in if there is a name to do it with.
+fn App.choose(mut a: App, address: str) {
+    a.stop_hunting()
+    a.server.set(address)
+    a.picked = address.clone()
+    a.note = ""
+    a.failed = .None
+    if a.name.value.trim().is_empty() || a.pass.value.is_empty() { a.aim = a.empty_box() ?? ui.Id.none() } else { a.sign_in() }
+}
+
+/// Whether requests may carry the sign-in: the server has shown that it is the one it was before. The web
+/// client can only reach the server that it came from. Sign-ins saved by older versions have no ID yet.
+fn App.trusts(a: App) -> bool { a.known || !a.asks_server() || a.me.token.is_empty() || a.me.id.is_empty() }
+
+/// Sends a request, or keeps it until it is certain who gets it.
+fn App.send(mut a: App, move w: Waiting) {
+    if a.trusts() { return a.post(move w) }
+    a.held.push(w)
+    a.check()
+}
+
+/// Asks the server at the saved address who it is, unless that is under way.
+fn App.check(mut a: App) {
+    if a.waiting.any({ w => w.want is .Check }) || a.hunting { return }
+    a.knock(.Check, a.me.server, PATIENT)
+}
+
+fn App.checked(mut a: App, status: u64, body: str) {
+    let got = server_in(a.me.server, status, body)
+    a.stranger = false
+    if got is .Some(f) {
+        if f.id == a.me.id { return a.trust() }
+        a.stranger = true
+    }
+    a.hunt_for(.Moved, a.me.server, a.me.server)
+}
+
+fn App.trust(mut a: App) {
+    a.known = true
+    a.note = ""
+    a.failed = .None
+    for w in std.mem.take(mut a.held) { a.post(w.clone()) }
+}
+
+test "what people type" {
+    let cases: Vec<(str, str)> = [
+        ("nas", "http://nas"), (" nas:8096/ ", "http://nas:8096"), ("HTTPS://media.example/", "https://media.example"), ("nas:8920", "https://nas:8920"), ("nas:443", "https://nas:443"),
+        ("http://nas:8096/web/index.html#/home", "http://nas:8096"), ("https://media.example/jellyfin/web/#/home?x=1", "https://media.example/jellyfin"), ("media.example/jellyfin/", "http://media.example/jellyfin"),
+        ("192.168.1.9", "http://192.168.1.9"), ("[::1]:8097", "http://[::1]:8097"), ("fe80::1", "http://[fe80::1]"), ("[fe80::1]", "http://[fe80::1]"), ("", ""), ("  ", ""), ("http://", ""), ("Äöü", "http://Äöü"), ("httpö//x", "http://httpö//x"),
+    ]
+    for (typed, want) in cases { assert tidy_server(typed) == want }
+}
+
+test "where a server could be" {
+    let all = places(parts_of("nas"))
+    assert all.len() == 13 && all.contains("http://nas:8096") && all.contains("http://nas:8105") && all.contains("https://nas:8920") && all.contains("https://nas") && all.contains("http://nas")
+    let safe = places(parts_of("https://nas:9443/jf"))
+    assert safe.len() == 13 && safe[0] == "https://nas:9443/jf" && safe.all({ p => p.starts_with("https://nas") && p.ends_with("/jf") })
+    let odd = places(parts_of("nas:9000"))
+    assert odd.contains("http://nas:9000") && odd.contains("https://nas:9000") && odd.contains("http://nas:8096")
+}
