@@ -1,0 +1,47 @@
+// Lets the disk under our server fail. disk.mjs builds this and loads it into the server with LD_PRELOAD.
+// The file that FAULTS names holds two bytes: what fails, and how many of 100 calls do.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static volatile unsigned char *say;
+static unsigned int turn = 1;
+__attribute__((constructor)) static void begin(void) {
+  char exe[4096]; ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1); const char *f = getenv("FAULTS");
+  if (n < 0 || !f) return;
+  exe[n] = 0; if (!strstr(exe, "peebee")) return; // not ffmpeg
+  int fd = open(f, O_RDONLY); if (fd < 0) return;
+  void *p = mmap(NULL, 2, PROT_READ, MAP_SHARED, fd, 0); close(fd); if (p != MAP_FAILED) say = p;
+}
+static int now(char what) {
+  if (!say || say[0] != what) return 0;
+  unsigned int x = __atomic_add_fetch(&turn, 0x9e3779b9u, __ATOMIC_RELAXED); x ^= x >> 15; x *= 0x85ebca6bu; x ^= x >> 13;
+  return x % 100 < say[1];
+}
+static int file(int fd) { struct stat s; return fstat(fd, &s) == 0 && S_ISREG(s.st_mode); }
+#define REAL(name) static __typeof__(name) *real; if (!real) real = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
+#define FAIL(e) do { errno = (e); return -1; } while (0)
+static int writing(int fd) { if (now('f') && file(fd)) return ENOSPC; if (now('b') && file(fd)) return EIO; return 0; }
+ssize_t pwrite(int fd, const void *b, size_t n, off_t at) { REAL(pwrite); int e = writing(fd); if (e) FAIL(e); return real(fd, b, n, at); }
+ssize_t pwrite64(int fd, const void *b, size_t n, off64_t at) { REAL(pwrite64); int e = writing(fd); if (e) FAIL(e); return real(fd, b, n, at); }
+ssize_t write(int fd, const void *b, size_t n) { REAL(write); int e = fd > 2 ? writing(fd) : 0; if (e) FAIL(e); return real(fd, b, n); }
+int ftruncate(int fd, off_t n) { REAL(ftruncate); int e = writing(fd); if (e) FAIL(e); return real(fd, n); }
+int fsync(int fd) { REAL(fsync); if (now('b') && file(fd)) FAIL(EIO); return real(fd); }
+int fdatasync(int fd) { REAL(fdatasync); if (now('b') && file(fd)) FAIL(EIO); return real(fd); }
+ssize_t pread(int fd, void *b, size_t n, off_t at) { REAL(pread); if (now('r') && file(fd)) FAIL(EIO); return real(fd, b, n, at); }
+ssize_t read(int fd, void *b, size_t n) { REAL(read); if (now('r') && file(fd)) FAIL(EIO); return real(fd, b, n); }
+static int opening(int flags) { if (now('o')) return EMFILE; if ((flags & (O_CREAT | O_WRONLY | O_RDWR)) && now('p')) return EROFS; return 0; }
+#define MODE mode_t m = 0; if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); m = va_arg(a, mode_t); va_end(a); } int e = opening(flags); if (e) FAIL(e)
+int open(const char *p, int flags, ...) { REAL(open); MODE; return real(p, flags, m); }
+int open64(const char *p, int flags, ...) { REAL(open64); MODE; return real(p, flags, m); }
+int openat(int d, const char *p, int flags, ...) { REAL(openat); MODE; return real(d, p, flags, m); }
+int openat64(int d, const char *p, int flags, ...) { REAL(openat64); MODE; return real(d, p, flags, m); }
+int accept(int fd, struct sockaddr *a, socklen_t *n) { REAL(accept); if (now('o')) FAIL(EMFILE); return real(fd, a, n); }
+int accept4(int fd, struct sockaddr *a, socklen_t *n, int flags) { REAL(accept4); if (now('o')) FAIL(EMFILE); return real(fd, a, n, flags); }
