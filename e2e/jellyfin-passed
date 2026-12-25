@@ -57,6 +57,7 @@ cccb781255ed54a8 BROWSE-10 latest has films and shows, not episodes
 949c701329543a0f SHOW-8 episodes from a given one, or beside it
 4a93d2e58efe2bee DIFF-21 DIFF-22 kinds left out, and accented first letters
 fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
+16490b2a406c3583 BROWSE-19 parameters left empty
 facf94b303cb4729 SHOW-1 seasons and episodes are in order
 4809f364b800b631 SHOW-2 episodes of one season
 6124478920e27e59 IMG-1 a poster beside the film is its image, with no sign-in
@@ -104,6 +105,7 @@ dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 7d2f0c0d0d5dc2f5 WATCH-6 continue watching lists what can be resumed
 172b6cfdd1ca003d WATCH-7 each play counts once
 2f4186c255f8788d WATCH-8 rewatching keeps it watched
+7c6a44e60f1bd207 WATCH-10 what to go on with, by library and kind
 79289bc622ff6e04 WATCH-9 reports need a sign-in
 af92c82dbba72b22 SHOW-3 shows count what is left to watch
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
@@ -135,6 +137,9 @@ f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
+710c74c33da9fc32 LIB-16 trailers and samples beside films
+d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
+2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 50be9e7aef679f28 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
 205f1359399557f3 LIB-10 films in folders within folders
