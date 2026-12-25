@@ -321,12 +321,15 @@ scenario('APP-760 dragging the slider shows the film at that place', async () =>
 })
 
 // --- using it ---------------------------------------------------------------------------------
-/// Tabs until `name` has the focus.
+/// Tabs until `name` has the focus. Without a window, Firefox has nothing of its own after the last
+/// control, so the Tab key stays there. Then this goes back the other way.
 const tabTo = async name => {
+  let key = 'tab', was
   for (let i = 0; i < 60; i++) {
-    const c = (await app.controls()).find(c => c.focused)
+    const c = (await app.controls()).find(c => c.focused), at = JSON.stringify(c)
     if (c?.name === name) return c
-    await app.key('tab'); await sleep(60)
+    if (at && at === was) key = 'shift+tab'
+    was = at; await app.key(key); await sleep(60)
   }
   assert.fail(`60 presses of Tab never reached "${name}"`)
 }
@@ -416,8 +419,13 @@ if (CLIENT === 'web') {
     await until('the name', async () => (await app.find('Name', 'textbox')).value === USER); assert.equal((await app.find('Name', 'textbox')).focused, true)
     await app.key('enter'); await app.see('Movies', { role: 'button' })
   })
+  scenario('APP-1750 a browser that stores nothing', async () => {
+    await app.page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('refused', 'SecurityError') } }))
+    await app.page.reload(); await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+    await app.page.reload(); await app.see('Sign in', { role: 'button' }); await app.see('Password', { role: 'textbox' })
+  })
   scenario('APP-51 a pasted password leaves out line ends', async () => {
-    await app.ctx.grantPermissions(['clipboard-read', 'clipboard-write']); await app.fill('Name', USER)
+    await app.fill('Name', USER)
     await app.page.evaluate(t => navigator.clipboard.writeText(t), `${PASS}\r\n`)
     await app.click('Password', 'textbox'); await app.key('Control+v'); await app.key('enter'); await app.see('Movies', { role: 'button' })
   })

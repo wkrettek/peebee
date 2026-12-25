@@ -527,7 +527,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Found { term } => a.found(term, items_in(v), id)
-            .Mark { id: item, what, to: _ } => a.marked(item, what, v)
+            .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .Stream => a.got_stream(v)
             .Account | .Finish | .Added | .Cues | .Stopped | .Ignored | .Previews => {}
         }
