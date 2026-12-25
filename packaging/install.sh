@@ -157,7 +157,9 @@ start() {
   at=''; return 1
 }
 
-# One that is still in /opt/peebee.old is from an update that could not go back: it is the last that worked.
+# One that is still in /opt/peebee.old is from an update that could not go back: it is the last that worked. Unless the new
+# one runs, and only the installer was stopped too early.
+if [ -d /opt/peebee.old ] && systemctl is-active --quiet peebee; then rm -rf /opt/peebee.old; fi
 last=/opt/peebee; [ ! -d /opt/peebee.old ] || last=/opt/peebee.old
 old="$("$last/peebee" --version 2>/dev/null || true)"
 systemctl stop peebee 2>/dev/null || true

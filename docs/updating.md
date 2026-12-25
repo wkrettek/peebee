@@ -23,7 +23,27 @@ along. It is always complete, also while Peebee runs. The database itself may no
 
 **If there is no room for the copy**, nothing is changed. Make room and start it again.
 
+## If the new version doesn't start
+
+`install.sh` waits until the new version answers. If it doesn't, the installer puts the old one back, starts it, and says
+what went wrong. If the new one had already changed the data, the copy from before goes back too. Nothing is lost, because
+nobody could use the new one yet. The database that it had changed is kept beside yours, as `replaced-` and the date.
+
+Changing how the data is laid out can take long. The installer says so and waits. Let it finish.
+
+**If it says that the copy could not be put back,** usually because the disk is full, Peebee is stopped, and nothing has been
+thrown away. Make room, and then, with the file that it named:
+
+```sh
+sudo -u peebee /opt/peebee.old/peebee --data /var/lib/peebee --restore /var/lib/peebee/copies/peebee-2026-12-25T10-11-32-update.db
+```
+
+Then run the old version's `install.sh`.
+
 ## Going back to the version before
+
+Later on, if you don't like the new one:
+
 
 1. Stop Peebee.
 2. Put the newest copy back: `peebee --data /srv/peebee --restore /srv/peebee/copies/peebee-2026-12-25T10-11-32-update.db`.

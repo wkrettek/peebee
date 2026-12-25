@@ -57,6 +57,11 @@ kept="$(sed -n 's/.*could not be put back: \(.*-update.db\). Peebee.*/\1/p' /tmp
 # By hand, as docs/updating.md says.
 runuser -u peebee -- /opt/peebee.old/peebee --data /var/lib/peebee --restore "$kept" 2>/dev/null; cp good peebee; ./install.sh >/tmp/said 2>&1 || fail "by hand: $(cat /tmp/said)"
 [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'not well again'; [ ! -e /opt/peebee.old ] || fail 'left the old one'
+# Somebody stopped the installer while it waited, and the new one started all the same. Then that is the one to go back to.
+new 'case "$*" in *--web*) sleep 6 ;; esac'; sed -i 's/9\.9\.9/9.9.8/' peebee; ./install.sh >/tmp/said 2>&1 & sleep 3; kill $!; wait $! || true; [ -d /opt/peebee.old ] || fail 'was too fast to be stopped'
+n=0; until [ "$(code "$at/System/Ping" || true)" = 200 ]; do n=$((n + 1)); [ $n -lt 40 ] || fail 'did not start after all'; sleep 0.5; done
+new 'exit 1'; if ./install.sh >/tmp/said 2>&1; then fail 'counts as installed'; fi; grep -q 'peebee 9.9.8 is back, and runs' /tmp/said || fail "after one that was stopped: $(cat /tmp/said)"
+cp good peebee; ./install.sh >/dev/null
 # No room for the new program: the old one never stops.
 was="$(systemctl show -p MainPID peebee)"; cp -a /opt /tmp/opt; mount -t tmpfs -o "size=$(($(du -sk /opt | cut -f1) + 4000))k" tmpfs /opt; cp -a /tmp/opt/. /opt/
 if ./install.sh >/tmp/said 2>&1; then fail 'installed without room'; fi; grep -q 'so nothing has changed' /tmp/said || fail "without room: $(cat /tmp/said)"

@@ -42,7 +42,7 @@ takes everything over, but only into a Peebee that nobody has set up yet.
 ## Update
 
 Unpack the new archive and run its `sudo ./install.sh`. Your data and options stay, and people stay signed in. If the new
-version doesn't start, the script says so, and the old one is in `/opt/peebee.old`. See also [Updating](updating.md).
+version doesn't start, the script says why and puts the old one back. See also [Updating](updating.md).
 
 ## Remove
 
