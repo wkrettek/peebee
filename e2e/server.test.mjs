@@ -1103,6 +1103,15 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     put('Extra Three (2003)'); await scan(api, 'Extra Three', () => has('Extra Three')); assert.ok(server.running)
     const broken = (await api.movies()).Items.find(i => plain(i.Name) === 'Broken'); assert.ok(broken && !broken.RunTimeTicks)
   })
+  test('LIB-18 a running time is how long a film plays', async () => {
+    await extraOne(); const long = file('Long Drift (2010)'), at = n => { mkdirSync(join(dir, n), { recursive: true }); return join(dir, n, `${n}.mp4`) }, ffmpeg = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a])
+    // A cut between two keyframes keeps the pictures from the one before, and an edit list says not to show them.
+    ffmpeg('-ss', '10.5', '-i', long, '-t', '6', '-c', 'copy', '-video_track_timescale', '1000', at('Cut Short (2008)'))
+    const words = join(tmp, 'late.srt'); writeFileSync(words, '1\n00:00:01,000 --> 00:00:03,000\nHello\n\n2\n00:01:00,000 --> 00:01:05,000\nToo late\n')
+    ffmpeg('-i', file('A Green Sea (2005)'), '-i', words, '-map', '0', '-map', '1', '-c', 'copy', '-c:s', 'mov_text', at('Late Words (2009)'))
+    await scan(api, 'both films', async () => await has('Cut Short') && await has('Late Words'))
+    for (const [name, seconds] of [['Cut Short', 6], ['Late Words', 8]]) { const got = (await has(name)).RunTimeTicks / 1e7; assert.ok(Math.abs(got - seconds) < 0.2, `${name}: ${got}`) }
+  })
   test('DIFF-19 a film replaced by a better copy', async () => {
     put('Swap (2004)'); await scan(api, 'Swap', () => has('Swap')); const { Id } = await has('Swap'); await api.watched(Id); await api.favourite(Id)
     renameSync(join(dir, 'Swap (2004)/Swap (2004).mp4'), join(dir, 'Swap (2004)/Swap (2004) 4K.mp4'))
