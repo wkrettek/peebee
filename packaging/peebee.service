@@ -1,0 +1,49 @@
+[Unit]
+Description=Peebee media server
+Documentation=https://github.com/wkrettek/peebee
+After=network-online.target remote-fs.target
+Wants=network-online.target
+# A server that can't start says why in the log. Five tries in a minute are enough.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+User=peebee
+Group=peebee
+EnvironmentFile=/etc/peebee.conf
+ExecStart=/opt/peebee/peebee --data /var/lib/peebee --web /opt/peebee/web $PEEBEE_OPTIONS
+Restart=on-failure
+RestartSec=5
+# It saves what waits before it ends.
+TimeoutStopSec=30
+
+# Its own folder is all that it may write to. Films are only read, and may be anywhere, in /home too.
+StateDirectory=peebee
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+# The graphics chip, for converting films, and nothing else in /dev.
+DevicePolicy=closed
+DeviceAllow=char-drm rw
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

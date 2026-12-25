@@ -4,14 +4,16 @@
 
 A media server and clients in [Blood](https://github.com/anomalyco/blood) that speak Jellyfin's API.
 
-**Status:** the server can be set up, signed in to and scanned, and lists what it found. It can't play
-anything yet, and there are no clients. [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
+**Status:** on the way to 0.1.0, and there is no release yet. The server lists and plays films and shows, converts them
+for devices that need it, and takes over from Jellyfin. There are a web client and a Linux client.
+[SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 
 ## Working on it
 
 [AGENTS.md](AGENTS.md) explains setup, how to take an issue, and the rules.
 [ARCHITECTURE.md](ARCHITECTURE.md) says where things go. [SECURITY.md](SECURITY.md) says what it protects against, and what not.
 
+[Installing](docs/installing.md) is for Linux, as a service.
 [Moving from Jellyfin](docs/moving-from-jellyfin.md) is for people who use it already.
 [Updating](docs/updating.md) says how to go back to the version before.
 
