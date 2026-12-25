@@ -438,6 +438,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-6 | 200 damaged films are all listed, and the scan ends. |
 | HARD-7 | Strangers who send long bodies in tiny chunks, and never finish, cost next to no CPU and hold up nobody. |
 | HARD-8 | When more strangers connect than there are places, and say nothing or don't read what they asked for, everyone else still gets in. Films and apps' live updates go on. |
+| HARD-9 | While the first scan of 20,000 films is found and saved, nobody waits longer than 0.15 s for an answer. |
 
 ---
 

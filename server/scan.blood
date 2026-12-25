@@ -2,7 +2,7 @@
 namespace peebee.scan
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
-    needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error }
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error }
 {
     match a.route {
         "GET library/virtualfolders" => {
@@ -61,7 +61,7 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
         j.s("AllowEmbeddedSubtitles", "AllowAll")
         j.lists(["TypeOptions", "DisabledLocalMetadataReaders", "DisabledSubtitleFetchers", "SubtitleFetcherOrder", "DisabledMediaSegmentProviders", "MediaSegmentProviderOrder", "DisabledLyricFetchers", "LyricFetcherOrder", "CustomTagDelimiters", "DelimiterWhitelist"])
         j.close("}")
-        j.s("RefreshStatus", if st.scanning { "Active" } else { "Idle" })
+        j.s("RefreshStatus", if st.scanning || st.is_saving() { "Active" } else { "Idle" })
         j.close("}")
     }
     j.close("]")
