@@ -376,7 +376,7 @@ running time.
 | ID | Behaviour |
 |---|---|
 | WATCH-1 | Marking watched or unwatched sticks, and clears any resume point. Marking a show or season marks all its episodes. |
-| WATCH-2 | Favourites can be set, listed and cleared. |
+| WATCH-2 | Favourites can be set, listed and cleared. Marking something that isn't there is 404. |
 | WATCH-3 | Films of 5 minutes or more: a stop before 5% keeps nothing, a stop from 5% to 90% keeps the resume point, a stop after 90% marks it watched. |
 | WATCH-4 | Anything under 5 minutes never has a resume point. A stop after 90% marks it watched. (Before that, see DIFF-10.) |
 | WATCH-5 | Progress reports save the resume point while playing, so a crash loses little. |
@@ -522,6 +522,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
+| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. |
 
 ### Using it
 

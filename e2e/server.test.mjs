@@ -666,11 +666,12 @@ describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
     await filled()
     const make = (name, ...how) => { const d = join(root, `${name} (2024)`); mkdirSync(d, { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '48', ...how, join(d, `${name} (2024).mkv`)], { stdio: 'ignore' }) }
     make('Aurora', '-c:v', 'libsvtav1', '-preset', '12', '-pix_fmt', 'yuv420p10le', '-c:a', 'libopus')
-    make('Heron', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=48', '-pix_fmt', 'yuv420p10le', '-c:a', 'eac3')
+    make('Heron', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=48:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-c:a', 'eac3')
+    make('Egret', '-c:v', 'libsvtav1', '-preset', '12', '-s', '3840x2160', '-t', '2', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc', '-c:a', 'libopus')
     make('Vireo', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus')
     assert.equal((await addLibrary(api, 'Newer', 'movies', root)).status, 204)
     const find = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root) && i.RunTimeTicks > 0)
-    await scan(api, 'the newer films', async () => (await find()).length === 3); for (const i of await find()) films[plain(i.Name)] = i.Id
+    await scan(api, 'the newer films', async () => (await find()).length === 4); for (const i of await find()) films[plain(i.Name)] = i.Id
   })
   after(() => api.del('/Library/VirtualFolders?name=Newer'))
   const source = async (name, profile, more = {}) => (await api.post(`/Items/${films[name]}/PlaybackInfo`, { DeviceProfile: profile, ...more })).json.MediaSources[0]
@@ -696,8 +697,14 @@ describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
       const [v, a] = ['video', 'audio'].map(k => out.streams.find(t => t.codec_type === k)); assert.deepEqual([v.codec_name, v.codec_tag_string, a.codec_name], [codec, tag, sound])
       assert.equal(+v.nb_read_packets, 480, 'every picture, once'); assert.ok(Math.abs(+v.start_time - +a.start_time) < 0.03, `${v.start_time} and ${a.start_time}`)
       if (codec !== 'av1') assert.match(s.master, words)
+      assert.match(s.master, codec === 'hevc' ? /VIDEO-RANGE=PQ/ : /VIDEO-RANGE=SDR/)
     })
   }
+  test('HLS-9 a 4K film in HDR is repacked', async () => {
+    const s = await follow((await source('Egret', device([ts, mp4]))).TranscodingUrl), v = look('egret.mp4', await load(s.head, ...s.pieces)).streams.find(t => t.codec_type === 'video')
+    assert.match(s.master, /VIDEO-RANGE=HLG/); assert.match(s.master, /RESOLUTION=3840x2160/); assert.match(s.master, /av01\.0\.(0[89]|1\d)M\.10/)
+    assert.deepEqual([v.codec_name, v.width, v.color_transfer, +v.nb_read_packets], ['av1', 3840, 'arib-std-b67', 48])
+  })
   test('HLS-10 a late piece of a repacked film can be asked for first', async () => {
     const late = await follow((await source('Aurora', device([mp4]))).TranscodingUrl), n = late.pieces.length - 2, there = look('late.mp4', await load(late.head, late.pieces[n]))
     const early = await follow((await source('Aurora', device([mp4]))).TranscodingUrl), first = look('first.mp4', await load(early.head, early.pieces[0]))
@@ -1036,6 +1043,7 @@ describe('watch state', { concurrency: false }, () => {
     assert.equal((await api.favourite(red)).json.IsFavorite, true)
     assert.deepEqual(names(await api.items('recursive=true&filters=IsFavorite')), ['Red Tide'])
     await api.favourite(red, false); assert.equal((await api.state(red)).IsFavorite, false)
+    assert.deepEqual([await api.favourite(NOWHERE), await api.favourite(NOWHERE, false), await api.watched(NOWHERE), await api.watched(NOWHERE, false)].map(r => r.status), [404, 404, 404, 404])
   })
   T('WATCH-3 where a long film is stopped decides what is kept', async () => {
     for (const [at, pos, played] of [[10, 0, false], [19, 0, false], [21, 21, false], [100, 100, false], [359, 359, false], [361, 0, true], [399, 0, true]]) {

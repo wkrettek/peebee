@@ -14,9 +14,13 @@ export function abilities() {
   const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
   const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
   const h264 = sure('video/mp4; codecs="avc1.640034"') ? '52' : '41'
+  // What a stream can bring as it is in the file, in pieces of MP4. `hls.js` hands them to the browser this way.
+  const source = self.ManagedMediaSource ?? self.MediaSource, takes = c => source?.isTypeSupported(`video/mp4; codecs="${c}"`)
+  const newer = ['av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
+  const stream = { Type: 'Video', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }
   return {
     Name: 'Peebee Web', DirectPlayProfiles: direct,
-    TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }],
+    TranscodingProfiles: [...(newer ? [{ ...stream, Container: 'mp4', VideoCodec: newer, AudioCodec: sounds }] : []), { ...stream, Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac' }],
     CodecProfiles: [
       // A browser plays a file's first sound and offers no other.
       { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] },
@@ -60,11 +64,12 @@ export function player(v, hear) {
     async Play({ url, hls: list, at, going }) {
       clear(); on = true; start = at; wait()
       const mine = turn
-      if (!list || v.canPlayType('application/vnd.apple.mpegurl')) {
+      // For pieces of MP4 it was `hls.js` and not the browser that said yes, in `abilities`.
+      if (!list || (v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url))) {
         v.src = url
         if (at > 0) v.currentTime = at
       } else {
-        // Only browsers that can't play a playlist themselves, such as Firefox, fetch this.
+        // Only fetched when it is needed. Browsers such as Firefox need it for every playlist.
         const Hls = await import('./hls.js').then(m => m.default, () => null)
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
