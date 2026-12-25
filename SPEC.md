@@ -541,6 +541,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1205 | On a full or read-only disk the server starts all the same. People sign in and films play, and the log says that nothing can be saved. What waits is saved once the disk works, without a restart. |
 | HARD-1206 | While a network drive hangs, a scan of it or looking through its folders keeps nobody else from signing in or watching what is elsewhere. |
 | HARD-1207 | A server that is told to stop saves everything first, and only then waits for what is still at work, which may be stuck with a drive that is gone. |
+| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
 
 ---
 
