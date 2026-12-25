@@ -84,9 +84,12 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
 | DIFF-1160 | Episodes without a season, right in a show's folder | puts them in "Season Unknown" | puts them in season 1 (SHOW-6) | A show with one season is often kept like that |
+| DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
+| DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
+| DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -126,6 +129,7 @@ names, users and what anyone watches are never sent.
 | SYS-5 | After a restart, the server ID, sign-ins, libraries, item IDs and watch state are unchanged. |
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
+| SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
 
 ### What existing apps ask for
 
@@ -157,6 +161,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
 | AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
 | AUTH-11 | `e2e/access.mjs` says of every call who may make it: anyone, a user, or only an administrator. Everyone else gets 401 without a sign-in, or with one that has ended or never was, and 403 with one. A call that isn't in that table fails the checks. |
+| AUTH-12 | No password or sign-in is ever in the server's log, or in the arguments of the programs it starts, which everyone on the computer can read. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
@@ -192,6 +197,8 @@ shares one address.
 | LIB-5 | A rescan keeps the ID and watch state of files that haven't changed. |
 | LIB-6 | A file that isn't really a video doesn't stop the scan. It is listed without a running time, so its owner can see that something is wrong. |
 | LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
+| LIB-28 | A year is also found elsewhere in a name, as in `Red.Tide.2019.1080p.WEB`, `Red Tide [2019]` or `Red Tide (2019) [1080p]`. The last one counts, and a name that starts with a number, such as `1917`, has none. |
+| LIB-29 | Films without years that lie together in a folder without a year are listed one by one, like those in LIB-11. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
@@ -432,6 +439,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-4 | If ffmpeg is killed in the middle of a film, the viewer's next request starts it again. |
 | HARD-5 | 5,000 films are found, listed without gaps or repeats, and ready again within 5 s of a restart, in under 80 MB. |
 | HARD-6 | 200 damaged films are all listed, and the scan ends. |
+| HARD-7 | Strangers who send long bodies in tiny chunks, and never finish, cost next to no CPU and hold up nobody. |
+| HARD-8 | When more strangers connect than there are places, and say nothing or don't read what they asked for, everyone else still gets in. Films and apps' live updates go on. |
 
 ---
 
@@ -506,6 +515,16 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-34 | Words on controls are never squeezed. Controls that don't fit beside each other go on another line, and a name too long for the window ends in "…", but not for a screen reader. |
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
 | APP-36 | In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
+
+### Habits
+
+What people do without thinking about it, in the web client.
+
+| ID | Behaviour |
+|---|---|
+| APP-50 | The browser or a password manager can fill in "Name" and "Password", also a box that doesn't have the focus. |
+| APP-51 | A pasted password leaves out line ends, as in any password box. |
+| APP-52 | Tabs of one browser share a sign-in. Signing out in one shows the sign-in screen in the others at once, and signing in again signs them in too. |
 
 ---
 
