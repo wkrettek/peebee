@@ -4,17 +4,18 @@
 // cut down to the shortest question that still differs, and shown once. --rude also sends nonsense.
 // What is known, and why, is in known.mjs. IDs differ between the servers, so @Movie:Name stands for one.
 import { spawn } from 'node:child_process'
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Api, MEDIA } from '../lib.mjs'
+import { description } from '../apps/description.mjs'
 import { IGNORED, KNOWN, SKIP } from './known.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url)), args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
 const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), rude = args.includes('--rude') && !!args.splice(args.indexOf('--rude'), 1)
 let r = seed >>> 0; const random = n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n }, pick = a => a[random(a.length)]
-const doc = JSON.parse(readFileSync(join(process.env.PEEBEE_TOOLS ?? join(process.env.HOME, '.peebee'), 'openapi.json')))
+const doc = description()
 
 // A small library with what sorts and filters care about: years, articles, accents, sizes, subtitles, ties.
 const root = mkdtempSync(join(tmpdir(), 'compare-')), clip = n => join(MEDIA, 'movies', n, readdirSync(join(MEDIA, 'movies', n)).find(f => /\.(mp4|mkv)$/.test(f))), clips = ['A Green Sea (2005)', 'Long Drift (2010)', 'Red Tide (2019)', 'Deep Trench (2023)', 'Blue Reef (2021)'].map(clip)

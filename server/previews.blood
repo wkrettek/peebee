@@ -1,0 +1,93 @@
+/// Small pictures of a whole film, for apps to show while someone looks for a place in it. They are on
+/// sheets of 100, one for every ten seconds. Jellyfin calls this trickplay.
+///
+/// What a sheet holds follows from the film's length and shape, so apps hear of all of them at once, and
+/// one is only made when somebody asks for it. It is then kept under `previews` in the data folder.
+namespace peebee.previews
+
+/// Tenths of a microsecond between two pictures.
+priv const APART: i64 = 100000000
+/// Pictures on a sheet, across and down.
+priv const SIDE: u64 = 10
+priv const WIDEST: i64 = 320
+
+/// The size of one picture and how many a film has, or nothing for one that is too short or has no video.
+@derive(Copy, Eq, Show)
+pub struct Strip { pub width: i64, pub height: i64, pub count: u64 }
+
+pub fn strip(i: peebee.Item) -> Option<Strip> {
+    if !i.kind.plays() || i.media.ticks < APART { return .None }
+    let at = i.media.tracks.find_index({ t => t.kind == "Video" && t.width > 0 && t.height > 0 }) ?? return .None
+    let t = i.media.tracks[at]
+    let width = std.num.min(t.width, WIDEST) / 2 * 2
+    let height = width * t.height / t.width / 2 * 2
+    if width == 0 || height == 0 { return .None }
+    .Some(Strip { width, height, count: ((i.media.ticks + APART / 2) / APART).to_u64() })
+}
+
+/// What an item's JSON says about them.
+pub fn describe(mut j: peebee.J, i: peebee.Item) {
+    let .Some(s) = strip(i) else { return j.raw("Trickplay", "{}") }
+    // Players only use `Bandwidth` to choose among several widths, and there is one.
+    j.raw("Trickplay", "{\"${i.id.hex()}\":{\"${s.width}\":{\"Width\":${s.width},\"Height\":${s.height},\"TileWidth\":$SIDE,\"TileHeight\":$SIDE,\"ThumbnailCount\":${s.count},\"Interval\":${APART / 10000},\"Bandwidth\":8000}}}")
+}
+
+pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+    let name = a.route.strip_prefix("GET videos/*/trickplay/#/") ?? return .None
+    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    if a.q_id("mediaSourceId")? is .Some(id) && id != i.id { fail peebee.Refuse { status: 404 } }
+    let .Some(s) = strip(i) else { fail peebee.Refuse { status: 404 } }
+    if a.numbers[0] != s.width.to_u64() { fail peebee.Refuse { status: 404 } }
+    if name == "tiles.m3u8" { return .Some(playlist(i, s, a.user()?)) }
+    let n = std.num.parse_u64(name.strip_suffix(".jpg") ?? return .None) catch { _ => fail peebee.Refuse { status: 400 } }
+    if n >= sheets(s) { fail peebee.Refuse { status: 404 } }
+    .Some(.Picture(peebee.pictures.Order {
+        item: i.id, tag: std.enc.hex_str(std.crypto.md5("${i.size} ${i.modified}")), path: i.path.clone(), still: .None, sheet: .Some((n, s))
+        more: "Cache-Control: private, no-cache\r\n", size: peebee.pictures.Size {}
+    }))
+}
+
+priv fn sheets(s: Strip) -> u64 { (s.count + SIDE * SIDE - 1) / (SIDE * SIDE) }
+
+priv fn playlist(i: peebee.Item, s: Strip, me: peebee.Me) -> peebee.Answer {
+    let list = "#EXTM3U\n#EXT-X-TARGETDURATION:${sheets(s)}\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-IMAGES-ONLY\n"
+    for n in 0..sheets(s) {
+        let here = std.num.min(s.count - n * SIDE * SIDE, SIDE * SIDE)
+        list.push("#EXTINF:${here.to_i64() * APART / 10000000},\n#EXT-X-TILES:RESOLUTION=${s.width}x${s.height},LAYOUT=${SIDE}x${SIDE},DURATION=${APART / 10000000}\n$n.jpg?MediaSourceId=${i.id.hex()}&ApiKey=${me.token.hex()}\n")
+    }
+    list.push("#EXT-X-ENDLIST\n")
+    .Reply(http.Response.text(200, list).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
+}
+
+/// Finds or makes sheet `n`. Runs on a thread of its own, because reading a sixth of an hour of film takes seconds.
+pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> bool) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let dir = "$data/previews/${o.item.hex()}"
+    let path = "$dir/${o.tag}-$n.jpg"
+    if std.sys.Fs.exists(path)? { return .Some(path) }
+    let long = (SIDE * SIDE).to_i64() * APART / 10000000
+    let cmd = std.sys.command("ffmpeg")
+    // Only pictures that stand on their own are read, as `still` in `pictures.blood` does. `fps` repeats one where the next is far away.
+    cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey", "-ss", "${n.to_i64() * long}", "-noaccurate_seek", "-t", "$long", "-i", "file:${o.path}", "-map", "0:V:0"
+        "-vf", "fps=1/${APART / 10000000}:start_time=0:round=up,scale=${s.width}:${s.height},tile=${SIDE}x${SIDE}", "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"]
+    let out = peebee.probe.output(cmd, over)?
+    if out.is_empty() { return .None }
+    // Those of a file that was replaced go.
+    for e in std.sys.Fs.list(dir) ?? [] { if !e.name.starts_with(o.tag) { std.sys.Fs.remove("$dir/${e.name}") ?? () } }
+    std.sys.Fs.make_dir_all(dir)?
+    peebee.pictures.keep(path, out.view_of().to_vec())?
+    .Some(path)
+}
+
+test "how many pictures there are, and their shape" {
+    for (w, h, tenths, want) in [(1920i64, 800i64, 250i64, (320i64, 132i64, 3u64)), (240, 136, 300, (240, 136, 3)), (1278, 534, 355, (320, 132, 4)), (1440, 1080, 204, (320, 240, 2)), (322, 182, 610, (320, 180, 6)), (1280, 720, 11300, (320, 180, 113))] {
+        let i = one(w, h, tenths)?
+        assert strip(i) == .Some(Strip { width: want.0, height: want.1, count: want.2 })
+    }
+    assert strip(one(1280, 720, 99)?) is .None && strip(one(0, 0, 500)?) is .None
+    assert sheets(Strip { width: 2, height: 2, count: 100 }) == 1 && sheets(Strip { width: 2, height: 2, count: 101 }) == 2
+}
+/// A film of this shape, that many tenths of a second long.
+priv fn one(w: i64, h: i64, tenths: i64) -> peebee.Item fails { std.NotFound } {
+    let id = peebee.Id.parse("0123456789abcdef0123456789abcdef") ?? fail std.NotFound {}
+    peebee.Item { id, kind: .Movie, library: id, parent: id, name: "", sort: "", search: "", path: "", media: peebee.Media { ticks: tenths * 1000000, tracks: [peebee.Track { index: 0, kind: "Video", codec: "h264", width: w, height: h }] } }
+}

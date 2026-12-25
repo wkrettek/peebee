@@ -161,6 +161,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
     if pictures.route(a, req, mut st)? is .Some(o) { return o }
+    if previews.route(a, st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }
     if watch.route(a, req, mut st)? is .Some(o) { return o }
     if scan.route(a, req, mut st)? is .Some(o) { return o }
@@ -241,7 +242,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request, peer: u32) -> Option<Answer> {
@@ -282,7 +283,10 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 }
                 .Picture(order) => {
                     started(errands)
-                    let _ = sizes.send(peebee.pictures.Asked { order: move order, line, req: req.clone() })
+                    // Previews take seconds, and posters shouldn't wait for them.
+                    let preview = order.sheet is .Some(_)
+                    let asked = peebee.pictures.Asked { order: move order, line, req: req.clone() }
+                    if preview { let _ = sheets.send(move asked) } else { let _ = sizes.send(move asked) }
                     .None
                 }
                 now => .Some(move now)

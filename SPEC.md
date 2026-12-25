@@ -70,14 +70,16 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
 | DIFF-763 | A scan after someone uploaded a picture for a film with a `poster.jpg` | goes back to `poster.jpg` | keeps the one that was uploaded | Whoever uploaded it wants to see it |
 | DIFF-764 | Deleting the picture of a film with a `poster.jpg` | deletes the file from the library | leaves the file, and shows none | Peebee never changes the films' folders. Without a copy, the file would be lost |
+| DIFF-765 | Previews for seeking | only once a library's option is on and a task has gone through all its films | every film has them, and a sheet is made when someone first seeks there | Nobody has to know of them, and nothing is made that nobody looks at |
 | DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
 | DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
-| DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
-| DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 | DIFF-775 | Files that write one language in two ways, such as `fre` and `fra` | two languages called French to choose from, and each finds only its own | one, which finds them all | Nobody knows which of the two their films use |
+| DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
+| DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
+| DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -207,7 +209,8 @@ shares one address.
 | BROWSE-9 | An unknown item is 404. |
 | BROWSE-11 | Search ignores accents, and finds `ß` by `ss`. Names in any script are found. |
 | BROWSE-12 | Names sort the way people read them: "Film 2" before "Film 10", and "É" with "E". |
-| BROWSE-10 | "Latest" lists films and whole shows, never single episodes, and respects `limit`. |
+| BROWSE-10 | "Latest" lists films and shows, the newest first, and respects `limit`. |
+| BROWSE-24 | "Recently added" leaves out what this user has watched, unless their settings say otherwise or `isPlayed` asks for it. A show with one new episode shows that episode, and one with more shows itself. `groupItems=false` gives every episode. |
 | BROWSE-13 | Without a sort, a search gives names that start with the text first. |
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
@@ -228,7 +231,8 @@ shares one address.
 | SHOW-2 | Episodes can be limited to one season. |
 | SHOW-3 | A show and a season count their unwatched episodes, and are watched when that reaches 0. |
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
-| SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. |
+| SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
+| SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
@@ -247,6 +251,7 @@ shares one address.
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
 | IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
+| IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 
 ### Playing the original file
 
@@ -506,7 +511,7 @@ client, and never includes a password.
 ## Not specified yet
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
-online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
+online metadata; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
-plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
+plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
 Windows clients.
