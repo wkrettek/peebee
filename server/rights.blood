@@ -1,0 +1,152 @@
+/// What someone may see and do, as an administrator has set it, or as it was in Jellyfin.
+///
+/// `State.barred` has what each limited user may not see, and `admit` in `api.blood` asks it about every item
+/// that a request names, so an area can't forget. Lists ask it with `State.leave_seen`.
+namespace peebee.rights
+
+/// Part of a day on which someone may use the server. `day` is 0 to 6 from Sunday on, 7 for every day, 8 for
+/// Monday to Friday, and 9 for the weekend. The hours are the server's own.
+@derive(std.Json, Eq)
+pub struct Hours { pub day: i64, pub from: f64, pub to: f64 }
+
+@derive(std.Json, Eq)
+pub struct Rights {
+    /// Can't sign in.
+    pub off: bool = false
+    /// Can see films, but not play them.
+    pub mute: bool = false
+    /// Sees only `libraries`, by their IDs.
+    pub some: bool = false, pub libraries: Vec<str> = []
+    /// The highest rating they may see, and the kinds of which they may see none without a rating: `Movie`, `Series`.
+    pub age: Option<i64> = .None, pub finer: Option<i64> = .None, pub unrated: Vec<str> = []
+    /// Tags of what they may not see, and of all that they may.
+    pub never: Vec<str> = [], pub only: Vec<str> = []
+    pub hours: Vec<Hours> = []
+}
+
+/// What is known about a film or a show that a limit can be about. Without an `age` it has no rating.
+@derive(Eq)
+pub struct Fact { pub age: Option<i64> = .None, pub finer: i64 = 0, pub tags: Vec<str> = [] }
+
+/// Whether some items may be out of sight.
+pub fn Rights.narrow(r: Rights) -> bool { r.some || r.choosy() }
+priv fn Rights.choosy(r: Rights) -> bool { r.age is .Some(_) || !r.unrated.is_empty() || !r.never.is_empty() || !r.only.is_empty() }
+
+pub fn Rights.library(r: Rights, id: peebee.Id) -> bool { !r.some || r.libraries.contains(id.hex()) }
+
+/// Whether they may see an item in a library they may see. `kind` is `Movie`, or `Series` for a show and all in
+/// it. `own` is about the item, and `show` about the show it is in. Something nobody knows anything about, as a
+/// film that came today, is kept from everyone with such a limit: it could be anything.
+pub fn Rights.item(r: Rights, kind: str, own: Option<Fact>, show: Option<Fact>) -> bool {
+    if !r.choosy() { return true }
+    if own is .None && show is .None { return false }
+    let near = own ?? Fact {}
+    let far = show ?? Fact {}
+    let rated = if near.age is .Some(_) { near.clone() } else { far.clone() }
+    if rated.age is .Some(a) {
+        if r.age is .Some(most) && (a > most || a == most && r.finer is .Some(f) && rated.finer > f) { return false }
+    } else if has(r.unrated, kind) { return false }
+    !tagged(near, far, r.never) && (r.only.is_empty() || tagged(near, far, r.only))
+}
+priv fn tagged(near: Fact, far: Fact, list: Vec<str>) -> bool { near.tags.any({ t => has(list, t) }) || far.tags.any({ t => has(list, t) }) }
+priv fn has(list: Vec<str>, name: str) -> bool { list.any({ x => x.eq_ignore_ascii_case(name) }) }
+
+/// Whether they may use the server on this day of the week, from 0 for Sunday, at this hour.
+pub fn Rights.at(r: Rights, day: i64, hour: f64) -> bool {
+    r.hours.is_empty() || r.hours.any({ h => (h.day == day || h.day == 7 || h.day == 8 && day >= 1 && day <= 5 || h.day == 9 && (day == 0 || day == 6)) && hour >= h.from && hour < h.to })
+}
+/// The same for this moment.
+pub fn Rights.now(r: Rights) -> bool needs { std.sys.Clock } {
+    if r.hours.is_empty() { return true }
+    let wall = std.sys.Clock.wall()
+    let ahead = std.sys.Clock.zone_offset(wall) ?? 0
+    let seconds = wall.ns / 1000000000 + ahead
+    // The first day of 1970 was a Thursday.
+    r.at((seconds / 86400 + 4) % 7, (seconds % 86400).to_f64() / 3600.0)
+}
+
+priv const DAYS: [str; 10] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Everyday", "Weekday", "Weekend"]
+
+/// Reads Jellyfin's `UserPolicy`: whether they are an administrator, and the rest.
+pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
+    if !v.is_object() { fail peebee.Refuse { status: 400 } }
+    let r = Rights { off: yes(v, "IsDisabled", false)?, mute: !yes(v, "EnableMediaPlayback", true)?, some: !yes(v, "EnableAllFolders", true)?, age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
+    for one in words(v, "EnabledFolders")? { r.libraries.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
+    r.unrated = words(v, "BlockUnratedItems")?
+    r.never = words(v, "BlockedTags")?
+    r.only = words(v, "AllowedTags")?
+    if v.get_view("AccessSchedules") is .Some(list) && !list.is_null() {
+        if !list.is_array() || list.len() > 100 { fail peebee.Refuse { status: 400 } }
+        for n in 0..list.len() {
+            let .Some(h) = list.at_view(n) else { continue }
+            let named = peebee.field(h, "DayOfWeek")
+            let day = -1
+            for d in 0..DAYS.len() { if DAYS[d].eq_ignore_ascii_case(named) { day = d.to_i64() } }
+            let from = if h.get_view("StartHour") is .Some(x) { x.as_f64() ?? -1.0 } else { 0.0 }
+            let to = if h.get_view("EndHour") is .Some(x) { x.as_f64() ?? -1.0 } else { 0.0 }
+            if day < 0 || from < 0.0 || to > 24.0 || to <= from { fail peebee.Refuse { status: 400 } }
+            r.hours.push(Hours { day, from, to })
+        }
+    }
+    (yes(v, "IsAdministrator", false)?, r)
+}
+priv fn yes(v: std.json.Value, name: str, usual: bool) -> bool fails { peebee.Refuse } { if v.get_view(name) is .Some(x) && !x.is_null() { x.as_bool() ?? fail peebee.Refuse { status: 400 } } else { usual } }
+priv fn number(v: std.json.Value, name: str) -> Option<i64> fails { peebee.Refuse } {
+    let .Some(x) = v.get_view(name) else { return .None }
+    if x.is_null() { return .None }
+    .Some(x.as_i64() ?? fail peebee.Refuse { status: 400 })
+}
+priv fn words(v: std.json.Value, name: str) -> Vec<str> fails { peebee.Refuse } {
+    let out: Vec<str> = []
+    let .Some(x) = v.get_view(name) else { return out }
+    if x.is_null() { return out }
+    if !x.is_array() || x.len() > 1000 { fail peebee.Refuse { status: 400 } }
+    for n in 0..x.len() {
+        let .Some(one) = x.at_view(n) else { continue }
+        let text = one.as_str() ?? fail peebee.Refuse { status: 400 }
+        if text.len() > 200 { fail peebee.Refuse { status: 400 } }
+        if !text.trim().is_empty() { out.push(text.trim()) }
+    }
+    out
+}
+
+/// The part of a user's `Policy` that is about this.
+pub fn write(mut j: peebee.J, r: Rights) {
+    j.b("IsDisabled", r.off)
+    j.b("EnableMediaPlayback", !r.mute)
+    j.b("EnableAllFolders", !r.some)
+    if r.age is .Some(a) { j.n("MaxParentalRating", a) }
+    if r.finer is .Some(f) { j.n("MaxParentalSubRating", f) }
+    for (name, list) in [("EnabledFolders", r.libraries), ("BlockUnratedItems", r.unrated), ("BlockedTags", r.never), ("AllowedTags", r.only)] { j.raw(name, std.json.encode<Vec<str>>(list)) }
+    j.key("AccessSchedules")
+    j.open("[")
+    for h in r.hours {
+        j.open("{")
+        j.s("DayOfWeek", DAYS[std.num.min(std.num.max(h.day, 0), 9).to_u64()])
+        j.raw("StartHour", "${h.from}")
+        j.raw("EndHour", "${h.to}")
+        j.close("}")
+    }
+    j.close("]")
+}
+
+priv fn film(r: Rights, f: Option<Fact>) -> bool { r.item("Movie", f, .None) }
+test "ages, ratings and tags" {
+    let (grown, kids, none) = (Fact { age: .Some(17), tags: ["Scary"] }, Fact { age: .Some(0), tags: ["kids"] }, Fact {})
+    assert film(Rights {}, .None) && film(Rights {}, .Some(grown))
+    let ten = Rights { age: .Some(10) }
+    // Without a rating it may be seen, unless that is said. What nobody knows may not.
+    assert film(ten, .Some(kids)) && !film(ten, .Some(grown)) && film(ten, .Some(none)) && !film(ten, .None)
+    assert !film(Rights { age: .Some(10), unrated: ["movie"] }, .Some(none)) && film(Rights { age: .Some(10), unrated: ["Series"] }, .Some(none))
+    assert !film(Rights { never: ["scary"] }, .Some(grown)) && film(Rights { never: ["scary"] }, .Some(kids)) && !film(Rights { never: ["scary"] }, .None)
+    assert film(Rights { only: ["kids"] }, .Some(kids)) && !film(Rights { only: ["kids"] }, .Some(none))
+    // An episode goes by its show, unless it has a rating of its own.
+    assert !ten.item("Series", .Some(none), .Some(grown)) && ten.item("Series", .Some(kids), .Some(Fact { age: .Some(17) })) && !ten.item("Series", .None, .None)
+    let finer = Rights { age: .Some(7), finer: .Some(0) }
+    assert film(finer, .Some(Fact { age: .Some(7) })) && !film(finer, .Some(Fact { age: .Some(7), finer: 1 }))
+}
+test "hours" {
+    let r = Rights { hours: [Hours { day: 8, from: 16.5, to: 20.0 }, Hours { day: 9, from: 8.0, to: 24.0 }] }
+    assert r.at(1, 16.5) && !r.at(1, 16.4) && !r.at(5, 20.0) && r.at(6, 23.9) && r.at(0, 8.0) && !r.at(0, 7.0)
+    assert Rights {}.at(3, 3.0) && Rights { hours: [Hours { day: 7, from: 0.0, to: 24.0 }] }.at(3, 3.0) && !Rights { hours: [Hours { day: 2, from: 0.0, to: 24.0 }] }.at(3, 3.0)
+}
