@@ -79,9 +79,9 @@ export class Api {
 }
 
 const TYPES = ['Movie', 'Series', 'Season', 'Episode']
-export const addLibrary = (api, name, kind, path) => api.post(`/Library/VirtualFolders?name=${encodeURIComponent(name)}&collectionType=${kind}&refreshLibrary=false`,
+export const addLibrary = (api, name, kind, path, watched = false) => api.post(`/Library/VirtualFolders?name=${encodeURIComponent(name)}&collectionType=${kind}&refreshLibrary=false`,
   // Online metadata is off, so names come only from the files.
-  { LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: path }], TypeOptions: TYPES.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) } })
+  { LibraryOptions: { EnableRealtimeMonitor: watched, PathInfos: [{ Path: path }], TypeOptions: TYPES.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) } })
 
 export async function scan(api, what, done) {
   const r = await api.post('/Library/Refresh')
