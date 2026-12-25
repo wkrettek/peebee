@@ -1,0 +1,60 @@
+/// Fonts for letters that the usual one lacks, from what the system has.
+namespace peebee.native
+
+/// A font's name, and which kind of letters it is for.
+struct Lettering { kind: u8, family: str }
+
+/// Looks in an answer for kinds of letters that didn't turn up before, and finds a font for each. This is
+/// done before the app gets the answer, so that the words are never drawn as empty boxes first.
+fn find_letters(text: str, desk: std.sync.Shared<std.sync.Mutex<Desk>>) needs { std.sys.Process } {
+    let known = std.sync.Shared.with_mutex(desk, { mut d => d.known })
+    let fresh = peebee.app.new_letters(text, known)
+    if fresh.is_empty() { return }
+    for (kind, letter) in fresh {
+        let family = font_with(letter)
+        std.sync.Shared.with_mutex(desk) { mut d =>
+            let bit = 1u64 << kind.to_u64()
+            if d.known & bit == 0 && !family.is_empty() { d.lettering.push(Lettering { kind, family: family.clone() }) }
+            d.known = d.known | bit
+        }
+    }
+}
+
+/// The font that this desktop shows the character `letter` with, or nothing if nobody can say.
+priv fn font_with(letter: u64) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("fc-match")
+    for a in ["-f", "%{family[0]}", "sans-serif:charset=${in_hex(letter)}"] { cmd.args.push(a.clone()) }
+    let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }) catch { _ => return "" }
+    let out = std.bytes.Bytes.new()
+    // It answers in a few milliseconds.
+    loop {
+        match (try kid.read_stdout_within(mut out, 2000000000)) {
+            .Ok(0) => break
+            .Ok(_) => {}
+            .Err(_) => {
+                kid.abort()
+                return ""
+            }
+        }
+    }
+    let _ = try kid.wait()
+    std.text.from_utf8_lossy(out.view_of()).trim()
+}
+
+priv fn in_hex(n: u64) -> str {
+    let digits = "0123456789abcdef"
+    let out = ""
+    let rest = n
+    loop {
+        out = "${digits[rest % 16..rest % 16 + 1]}$out"
+        rest = rest / 16
+        if rest == 0 { return out }
+    }
+}
+
+test "a letter's number is written as fontconfig reads it" { assert in_hex(0x6620) == "6620" && in_hex(0x20bb7) == "20bb7" && in_hex(0) == "0" }
+
+/// Gives `window` the fonts that were found.
+fn learn_letters(mut window: ui.Window, found: Vec<Lettering>) needs { ui.WindowHost } {
+    for l in found { for weight in 0u8..3 { let _ = window.font(peebee.app.face_of_letters(l.kind, weight), l.family, weight) } }
+}

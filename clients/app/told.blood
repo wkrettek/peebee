@@ -1,0 +1,88 @@
+/// Reads what a host tells the app as JSON.
+///
+/// `std.Json` could do it without any of this. But it makes code for each field of each type, and that was
+/// a tenth of what the web client loads before it can show anything. The host is our own, so a field that isn't
+/// there is taken as empty.
+namespace peebee.app
+
+/// What a host says as one [[Event]], or nothing if it isn't one.
+pub fn event_in(said: str) -> Option<Event> {
+    let v = std.json.Value.parse(said) catch { std.json.Bad { .. } => return .None }
+    let kind = variant(v)?
+    let nothing = std.json.Value.Null
+    let x = v.get_view(kind) ?? nothing
+    match kind {
+        "Reply" => .Some(.Reply { id: whole(x, "id"), status: whole(x, "status"), body: text(x, "body") })
+        "Nearby" => .Some(.Nearby { addresses: listed(x, "addresses") })
+        "Media" => .Some(.Media { now: playback(text(x, "now"))?, at: real(x, "at") })
+        "Film" => .Some(.Film { id: whole(x, "id").to_u32(), w: real(x, "w").to_f32(), h: real(x, "h").to_f32() })
+        "Moved" => .Some(.Moved)
+        "Touched" => .Some(.Touched)
+        "FullScreen" => .Some(.FullScreen { on: truth(x, "on") })
+        "Closing" => .Some(.Closing)
+        "Follow" => .Some(.Follow { trail: listed(x, "trail") })
+        "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
+        "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32() })
+        _ => .None
+    }
+}
+
+/// What a host says about itself, or nothing if it can't be read.
+pub fn host_in(said: str) -> Option<Host> {
+    let v = std.json.Value.parse(said) catch { std.json.Bad { .. } => return .None }
+    .Some(Host {
+        server: text(v, "server"), client: text(v, "client"), device: text(v, "device"), device_id: text(v, "device_id"), version: text(v, "version")
+        saved: text(v, "saved"), kept: text(v, "kept"), can: text(v, "can"), trail: listed(v, "trail")
+        loud: truth(v, "loud"), overlays: truth(v, "overlays"), windowed: truth(v, "windowed"), scout: truth(v, "scout")
+        sharpness: if v.get_view("sharpness") is .Some(x) { x.as_f64() ?? 2.0 } else { 2.0 }
+    })
+}
+
+fn saved_in(kept: str) -> Option<Saved> {
+    let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return .None }
+    .Some(Saved { server: text(v, "server"), token: text(v, "token"), user: text(v, "user"), name: text(v, "name"), admin: truth(v, "admin"), id: text(v, "id") })
+}
+
+fn likes_in(kept: str) -> Likes {
+    let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return Likes {} }
+    Likes { volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, subtitles: text(v, "subtitles") }
+}
+
+/// The name of an enum's variant, which is `{"Name":{..}}`, or just `"Name"` when it carries nothing.
+fn variant(v: std.json.Value) -> Option<str> {
+    match v {
+        .Str(name) => .Some(name.clone())
+        .Object { keys, .. } => if keys.len() == 1 { .Some(keys[0].clone()) } else { .None }
+        _ => .None
+    }
+}
+
+fn playback(name: str) -> Option<Playback> {
+    match name {
+        "Playing" => .Some(.Playing)
+        "Paused" => .Some(.Paused)
+        "Waiting" => .Some(.Waiting)
+        "Ended" => .Some(.Ended)
+        "Failed" => .Some(.Failed)
+        _ => .None
+    }
+}
+
+fn remote(v: std.json.Value) -> Option<Remote> {
+    let kind = variant(v)?
+    let nothing = std.json.Value.Null
+    let x = v.get_view(kind) ?? nothing
+    match kind {
+        "Play" => .Some(.Play)
+        "Pause" => .Some(.Pause)
+        "Toggle" => .Some(.Toggle)
+        "Stop" => .Some(.Stop)
+        "Skip" => .Some(.Skip { by: real(x, "by") })
+        "Seek" => .Some(.Seek { to: real(x, "to") })
+        "Volume" => .Some(.Volume { to: real(x, "to") })
+        _ => .None
+    }
+}
+
+fn real(v: std.json.Value, key: str) -> f64 { if v.get_view(key) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
+fn whole(v: std.json.Value, key: str) -> u64 { std.num.max(number(v, key), 0).to_u64() }

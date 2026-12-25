@@ -22,7 +22,7 @@ const TELL: f64 = 10.0
 const NEARLY: f64 = 10.0
 
 /// What the host's player is doing.
-@derive(std.Json, Copy, Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Playback {
     Playing
     Paused

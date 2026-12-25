@@ -420,6 +420,14 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str,
     let films = side_by_side(e.name, inside)
     if films.is_empty() && inside.any({ f => is_film(f) && !is_aside(f) }) {
         let .Some(at) = film_in(inside) else { return false }
+        let others = films_below(library, path, inside, own_texts, own_art, above, .Some(e.name.clone()), job, bell, mut out)
+        let stem = peebee.names.split_ext(inside[at].name).0
+        if others && peebee.names.is_another(e.name, stem) {
+            // A loose film beside folders of films: this one is a box, and not named for it.
+            let file = std.path.join(path, inside[at].name)
+            add_film(library, job.secret.id("Movie", file), peebee.names.split_part(stem).0, file, own_art, false, own_texts, job, bell, mut out)
+            return true
+        }
         let files = whole(path, versions_in(e.name, inside), job, mut out)
         // None is whole, so whatever was there stays as it was.
         if files is .None { return true }
@@ -437,20 +445,7 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str,
         add_film(library, if own { id } else { job.secret.id("Movie", file) }, title, file, own_art, own, own_texts, job, bell, mut out)
     }
     let any = !films.is_empty()
-    if above.len() < DEEPEST && inside.any({ f => f.kind is .Dir }) {
-        let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => {
-            out.unread.push(path)
-            return any
-        } }
-        // A link may lead back to a folder that this one is in.
-        if above.any({ a => a.dev == here.dev && a.inode == here.inode }) { return any }
-        let chain = above.clone()
-        chain.push(here)
-        for f in inside {
-            if bell.is_closed() { return any }
-            if f.kind is .Dir && !peebee.names.is_extras_folder(f.name) && film(library, path, f, own_texts, own_art, chain, job, bell, mut out) { any = true }
-        }
-    }
+    if films_below(library, path, inside, own_texts, own_art, above, .None, job, bell, mut out) { any = true }
     if any { return true }
     // Only a trailer, and no film that it goes with.
     let .Some(at) = film_in(inside) else { return false }
@@ -458,14 +453,40 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str,
     true
 }
 
+/// Whether `f` is a folder to look for films in. `own` is the film whose folder it is in, if any.
+priv fn may_hold(own: Option<str>, f: std.sys.DirEntry) -> bool {
+    f.kind is .Dir && if own is .Some(name) { peebee.names.is_another(name, f.name) } else { !peebee.names.is_extras_folder(f.name) }
+}
+
+/// Goes through the folders in `path`, which holds `inside`. If it is the folder of one film, `own` is its
+/// name, and only what is another film counts. Gives back whether there was any.
+priv fn films_below(library: peebee.Id, path: str, inside: Vec<std.sys.DirEntry>, texts: Map<str, Vec<str>>, art: peebee.art.Folder, above: Vec<std.sys.Stat>, own: Option<str>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) -> bool needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if above.len() >= DEEPEST || !inside.any({ f => may_hold(own, f) }) { return false }
+    let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => {
+        out.unread.push(path.clone())
+        return false
+    } }
+    // A link may lead back to a folder that this one is in.
+    if above.any({ a => a.dev == here.dev && a.inode == here.inode }) { return false }
+    let chain = above.clone()
+    chain.push(here)
+    let any = false
+    for f in inside {
+        if bell.is_closed() { return any }
+        if may_hold(own, f) && film(library, path, f, texts, art, chain, job, bell, mut out) { any = true }
+    }
+    any
+}
+
 priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, art: peebee.art.Folder, own: bool, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let called = if own { name.clone() } else { peebee.names.title_in(name) }
     // By the file's own name, and by the folder's or the film's.
     let names: Vec<str> = [std.text.ascii_lower_str(peebee.names.split_ext(std.path.file_name(path) ?? "").0)]
     let title = std.text.ascii_lower_str(name)
     if own && !names.contains(title) { names.push(title) }
     let (poster, poster_modified) = peebee.art.poster(art, names, own, false, job.pictures)
     let images = peebee.art.others(art, names, own, job.pictures)
-    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.year_in(name), name: name.clone(), path: path.clone(), poster, poster_modified, images }, texts, job, bell, mut out)
+    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(called), search: peebee.names.fold(called), year: peebee.names.year_in(name), name: called, path: path.clone(), poster, poster_modified, images }, texts, job, bell, mut out)
 }
 
 /// Which of the files in a film's folder are versions of it, the one to play first at the front.

@@ -7,6 +7,7 @@ clients/app/       package peebee.app      both clients' screens and logic, with
 clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
 clients/native/    package peebee.native   runs app/ in a Linux window
 clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
+packaging/         the installer and the service for Linux. `tools/archive.sh` puts them in the archive, `tools/try-install.sh` tries it
 e2e/  perf/        tests and measurements
 ```
 
@@ -113,8 +114,9 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   that writes the master list as well.
 - **A piece is always at the same place,** whichever ffmpeg made it. Each one starts counting at its own
   first piece, and `-output_ts_offset` moves it to where that belongs. So a seek just starts another.
-- **Six ffmpegs run at most.** One that nobody waits for makes room for a viewer who does. If somebody waits for each,
-  the next viewer waits for their turn (`next_in_line`), whoever has waited longest first, and is never refused.
+- **Six ffmpegs run at most.** Whoever runs out of film soonest gets the next (`next_in_line`), and nobody is refused. That is
+  reckoned from what a viewer got since they started or jumped, and how long ago that was (`Stream.left`). An ffmpeg
+  only makes room if its viewer has film for 4 s longer than who waits, or if it has done enough (`Media.spare`).
 - **ffmpeg starts when an app asks how to play,** which hides most of its start. It is paused two pieces
   in until the app asks for one, and 20 pieces ahead of the viewer after that.
 - **A stream's address says all about it.** After a restart, or a long pause, it is made again.
@@ -179,6 +181,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
+| `told.blood` | reads what a host says as JSON, in far less code than `std.Json` makes |
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
 | `setup.blood` | the first account, and adding a library |
 | `browse.blood` | library, search, film and show screens, and posters |
