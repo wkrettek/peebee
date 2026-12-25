@@ -154,6 +154,8 @@ enum Want {
     Found { term: str }
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
+    /// A place that was given back.
+    Returned
 }
 /// A request that isn't answered, or that couldn't be. `again` means that it was sent a second time.
 struct Waiting { id: u64, want: Want, method: str, path: str, body: str, again: bool = false }
@@ -192,6 +194,8 @@ pub enum Msg {
     /// Looks whether the new library is scanned.
     Look
     Retry
+    /// Plays a film that failed once more, from where it was.
+    PlayAgain
     Open(u64)
     Back
     Search(ui.FieldChange)
@@ -207,6 +211,8 @@ pub enum Msg {
     Show(str)
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
+    /// Brings back the place in a film that the last press lost.
+    Undo
     /// Plays an item from this many ticks on.
     Play { id: str, from: i64 }
     Toggle
@@ -268,6 +274,8 @@ pub struct App {
     pub found_for: str = ""
     pub shelves: Vec<Shelf> = []
     changes: Vec<Change> = []
+    /// What the last press lost, as long as it can be undone, and what is on its way back.
+    lost: Option<Lost> = .None, returning: Option<Lost> = .None
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side.
@@ -468,6 +476,8 @@ fn App.leave(mut a: App, note: str) {
     a.views = []
     a.shelves = []
     a.changes = []
+    a.lost = .None
+    a.returning = .None
     a.keep_pictures([])
     a.search.set("")
     a.found_for = ""
@@ -536,9 +546,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
+    if status != 401 { a.give_back() }
     if w.want is .Stopped {
-        // What was watched may have changed what belongs on this screen.
-        a.enter()
+        // What was watched may have changed what belongs on this screen. With a place on its way back, that
+        // comes first.
+        if !a.waiting.any({ o => o.want is .Returned }) { a.enter() }
         return
     }
     if w.want is .Scanned { a.looking = false }
@@ -648,6 +660,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
+            .Returned => a.enter()
             .Stream => a.got_stream(v)
             .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
         }
@@ -730,6 +743,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.finding { a.look_again() }
             cmds.after(std.time.millis(LOOK_MS), .Look)
         }
+        .PlayAgain => a.play_again()
         .Retry => {
             let again = std.mem.take(mut a.failed)
             if again is .Some(w) {
@@ -753,6 +767,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.note = ""
+                a.lost = .None
                 let _ = try a.screens.pop()
                 a.come_back()
                 // What was watched or marked since may have changed what belongs here.
@@ -779,6 +794,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Show(id) => a.go(.Page { id })
         .Flip { id, what } => a.flip(id, what)
+        .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
         .Toggle => a.toggle()
         .Skip(by) => a.jump(a.player.at + by)

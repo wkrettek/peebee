@@ -274,6 +274,21 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })
 
+  test('HARD-1210 a film that is deleted while it plays', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-')), device = { MaxStreamingBitrate: 200000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
+    const pieces = async id => { const url = (await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json.MediaSources[0].TranscodingUrl, list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`); return (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/gm).map(l => { const u = new URL(l, main); return u.pathname + u.search }) }
+    try {
+      const film = join(dir, 'Short Life (2020)'); mkdirSync(film); copyFileSync(`${MEDIA}/movies/Long Drift (2010)/Long Drift (2010).mp4`, join(film, 'Short Life (2020).mp4'))
+      await addLibrary(api, 'Short', 'movies', dir); await api.post('/Library/Refresh')
+      const { Id } = await until('the film', async () => (await api.items('recursive=true&searchTerm=Short%20Life')).Items.find(i => i.RunTimeTicks > 0)), all = await pieces(Id)
+      assert.equal((await api.get(all[0])).status, 200)
+      // The library isn't watched, so the server still lists it.
+      rmSync(film, { recursive: true })
+      assert.equal((await api.get(all.at(-1))).status, 404); assert.equal((await api.get(all.at(-1))).status, 404)
+      const other = await pieces((await api.movie('Long Drift')).Id); assert.equal((await api.get(other.at(-1))).status, 200); assert.ok(server.running)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
+
   test('HARD-1208 HARD-1209 a film on a network drive that hangs', async () => {
     const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
     try {
@@ -298,21 +313,6 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })
-
-  test('HARD-1210 a film that is deleted while it plays', () => withServer(async (api, server) => {
-    const dir = mkdtempSync(join(tmpdir(), 'wide-')), device = { MaxStreamingBitrate: 200000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
-    const pieces = async id => { const url = (await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json.MediaSources[0].TranscodingUrl, list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`); return (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/gm).map(l => { const u = new URL(l, main); return u.pathname + u.search }) }
-    try {
-      const film = join(dir, 'Short Life (2020)'); mkdirSync(film); copyFileSync(`${MEDIA}/movies/Long Drift (2010)/Long Drift (2010).mp4`, join(film, 'Short Life (2020).mp4'))
-      await addLibrary(api, 'Short', 'movies', dir); await api.post('/Library/Refresh')
-      const { Id } = await until('the film', async () => (await api.items('recursive=true&searchTerm=Short%20Life')).Items.find(i => i.RunTimeTicks > 0)), all = await pieces(Id)
-      assert.equal((await api.get(all[0])).status, 200)
-      // The library isn't watched, so the server still lists it.
-      rmSync(film, { recursive: true })
-      assert.equal((await api.get(all.at(-1))).status, 404); assert.equal((await api.get(all.at(-1))).status, 404)
-      const other = await pieces((await api.movie('Long Drift')).Id); assert.equal((await api.get(other.at(-1))).status, 200); assert.ok(server.running)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
-  }))
 
   test('HARD-12000 an ffmpeg that the system ends', async () => {
     const path = process.env.PATH, tmp = mkdtempSync(join(tmpdir(), 'full-')), tools = join(tmp, 'tools'), films = join(tmp, 'films'), full = join(tmp, 'no-memory'); mkdirSync(tools)

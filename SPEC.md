@@ -109,6 +109,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1190 | Jumping to a moment of a recording in MPEG-TS that has to be encoded | shows the next keyframe, standing still, until the film gets there: seconds are never seen | shows that moment | The file has no index, so ffmpeg can only guess where a moment is |
 | DIFF-1191 | A DVD's subtitle is drawn in, and the last one doesn't say when it ends | the last piece is 2 s longer than the playlist says | it ends with the film | Nothing is left to show, and the next episode should start |
 | DIFF-1192 | A device that says it can't show a DVD's stretched dots | gets a stream with them | gets one in ordinary dots | It said so, and people would look too thin |
+| DIFF-1220 | Setting a place in a film that is before its start or after its end, through `UserData` | keeps it | 400, nothing changes | No player can resume there, as in DIFF-14 |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
@@ -468,6 +469,7 @@ running time.
 | WATCH-8 | Rewatching something keeps it watched, and gives it a resume point too. |
 | WATCH-9 | Reports need a sign-in. |
 | WATCH-10 | "Continue watching" and "Next up" keep to the library asked for, and "Continue watching" to the kinds asked for. |
+| WATCH-1220 | `POST /UserItems/ID/UserData` sets what is kept about an item for this user: `Played`, `PlaybackPositionTicks`, `PlayCount`, `LastPlayedDate` and `IsFavorite`. Only what is sent changes, and a place is kept as it is, without the rules of WATCH-3. Of a show or a season it only takes `IsFavorite`. A value of the wrong kind is 400. |
 
 ---
 
@@ -550,9 +552,9 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1205 | On a full or read-only disk the server starts all the same. People sign in and films play, and the log says that nothing can be saved. What waits is saved once the disk works, without a restart. |
 | HARD-1206 | While a network drive hangs, a scan of it or looking through its folders keeps nobody else from signing in or watching what is elsewhere. |
 | HARD-1207 | A server that is told to stop saves everything first, and only then waits for what is still at work, which may be stuck with a drive that is gone. |
+| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
 | HARD-1208 | While a network drive hangs, films, posters and a new library on it wait or are refused, and nobody else notices: what is elsewhere plays, and people sign in. When a few wait already, whoever else asks for something on that drive gets 503 at once. After a minute, those who wait do too. |
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
-| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 
@@ -582,7 +584,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 
 | ID | Behaviour |
 |---|---|
-| APP-1540 | An address without a port, such as `nas`, is tried at all the places where a server could be, at the same time: ports 8096 to 8105, 8920 (HTTPS), 443 and 80. Who doesn't answer within two seconds isn't there, and keeps nobody waiting longer. If one server answers, it goes on with that. One that answers in several places is one server, and HTTPS is preferred. |
+| APP-1540 | An address without a port, such as `nas`, is tried at all the places where a server could be, at the same time: ports 8096 to 8105, 8920 (HTTPS), 443 and 80. Who doesn't answer within two seconds isn't there, and keeps nobody waiting longer. If one server answers, it goes on with that. One that answers in several places is one server, and HTTPS is preferred. A Jellyfin and the Peebee that took over from it are two, though they have the same ID. |
 | APP-1541 | If several answer, each is a button with its name, whether it is Jellyfin or Peebee, Jellyfin's version, and its address. No name or password is sent before one is chosen. Where they don't all fit in the window, "More servers" shows the next ones. |
 | APP-1542 | An address with a port means that port. If no server is there, the client says so, and offers those that it finds on the same computer. It never goes to one by itself. |
 | APP-1543 | The Linux client's sign-in screen lists the servers on the network and on this computer, without anything being typed. Choosing one fills in "Server". |
@@ -674,6 +676,8 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1223 | The player has "Mute" and "Volume". M and the up and down arrow keys do the same. The next film is as loud as the last, also after closing the client, which then never starts muted. Where only the device itself sets the volume, as on an iPhone, neither is there. |
 | APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
+| APP-1990 | Below "Can't play this" is "Try again", which goes on from where the film was. The connection may only have been gone for a moment. |
+| APP-1226 | A place in a film isn't lost by one wrong press. After "Mark watched" on a film that you were in the middle of, and after "Play" where "Resume" was meant, its page says where you were, with "Undo", which brings the place back. It stays until you do something else there or leave the page. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 
 ---
