@@ -86,27 +86,20 @@ fn shape(w: u64, h: u64, s: Size) -> (u64, u64) {
 priv fn part(of: u64, all: u64) -> f64 { of.to_f64() / all.to_f64() }
 priv fn whole(n: u64, by: f64) -> u64 { std.num.max((n.to_f64() * by + 0.5).to_u64(), 1) }
 
-/// Makes a size of the JPEG or PNG in `bytes`, and says what kind of file it is. Never `image.decode`: it would
-/// bring readers for five more kinds along, which are 1 MB of memory. Nothing if the picture will do as it is.
+/// Makes a size of the picture in `bytes`, and says what kind of file it is. Nothing if the picture will do as it is.
 fn smaller(bytes: [u8], s: Size) -> Option<(Vec<u8>, str)> fails { image.Error } {
     let caps = image.Caps { max_pixels: DOTS }
     let head = image.inspect(bytes, caps)?
     let (w, h) = shape(head.w.to_u64(), head.h.to_u64(), s)
-    if fits(bytes, s)? || turned(bytes) { return .None }
+    if w == head.w.to_u64() && h == head.h.to_u64() || turned(bytes) { return .None }
     let full = if head.format == .Jpeg {
         // A JPEG can be read at an eighth, a quarter or half its size, which saves most of the work.
         let scale: u32 = 8
         for n in [1u32, 2, 4] { if head.w.to_u64() * n.to_u64() >= w * 8 && head.h.to_u64() * n.to_u64() >= h * 8 { scale = n; break } }
         image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
-    } else if head.format == .Png { image.png_decode(bytes, caps, .Libpng)? } else { fail image.Error.Unsupported }
+    } else { image.decode(bytes, caps)? }
     let out = image.resample(full, w.to_u32(), h.to_u32(), .Bicubic)?
     if head.has_alpha { .Some((image.png_encode(out)?, "png")) } else { .Some((image.jpeg_encode_420(out, s.quality.to_u32())?, "jpg")) }
-}
-
-/// Whether the picture will do as it is.
-priv fn fits(bytes: [u8], s: Size) -> bool fails { image.Error } {
-    let head = image.inspect(bytes, image.Caps { max_pixels: DOTS })?
-    shape(head.w.to_u64(), head.h.to_u64(), s) == (head.w.to_u64(), head.h.to_u64())
 }
 
 /// Whether a photo says that it has to be turned. The smaller one couldn't say so, so it is left as it is.
@@ -198,8 +191,6 @@ priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.S
             }
         }
         let bytes = std.sys.Fs.read(from)?
-        // Posters are rarely WebP, so ffmpeg may read those.
-        if bytes.view_of().starts_with(b"RIFF") && !fits(bytes, s)? { bytes = output(["-i", "file:$from", "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"], asks)? }
         match smaller(bytes, s)? {
             .None => from
             .Some((out, ext)) => {
@@ -247,15 +238,13 @@ priv fn still(dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>) -> Opt
     keep(path, out)?
     .Some(path)
 }
-priv fn taken(move from: Vec<str>, asks: std.sync.Channel<Asked>) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError } {
-    for a in ["-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-threads", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"] { from.push(a.clone()) }
-    output(from, asks)?
-}
-priv fn output(args: Vec<str>, asks: std.sync.Channel<Asked>) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn taken(from: Vec<str>, asks: std.sync.Channel<Asked>) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("ffmpeg")
     cmd.args = ["-nostdin", "-v", "error", "-threads", "1"]
-    for a in args { cmd.args.push(a.clone()) }
-    peebee.probe.output(cmd, { => asks.is_closed() })?.view_of().to_vec()
+    for a in from { cmd.args.push(a.clone()) }
+    for a in ["-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-threads", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
+    let out = peebee.probe.output(cmd, { => asks.is_closed() })?
+    out.view_of().to_vec()
 }
 
 test "sizes keep the shape and never grow" {
@@ -274,7 +263,7 @@ test "a smaller picture has the right size and colours, and a photo that has to 
             assert false
             return
         }
-        let out = image.jpeg_decode_with(small, image.Caps {}, image.JpegOptions {})?
+        let out = image.decode(small, image.Caps {})?
         assert ext == "jpg" && out.w.to_u64() == w && out.h.to_u64() == h
         let left = out.pixels.view_of()[(h / 2 * w + w / 8) * 4..]
         let right = out.pixels.view_of()[(h / 2 * w + w - w / 8) * 4..]
