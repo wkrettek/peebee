@@ -1,0 +1,39 @@
+# The web client's tests, for pull requests that change what it is made of. The nightly run covers the
+# rest: a change to the server that breaks the client, and the native client.
+#
+# It is a workflow of its own so that other pull requests don't spend a minute on finding out that they
+# don't need it.
+name: web
+on:
+  pull_request:
+    paths:
+      - clients/app/**
+      - clients/web/**
+      - clients/build.sh
+      - clients/package.lock
+      - clients/workspace.blood
+      - e2e/client.test.mjs
+      - e2e/clients.mjs
+      - .github/workflows/web.yml
+permissions: { contents: read }
+concurrency: { group: "web-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: tools/setup.sh clients
+        timeout-minutes: 5 # the package server sometimes stalls
+      - name: Build the server and the web client
+        run: |
+          . ~/.peebee/env
+          blood pkg fetch
+          mkdir -p build
+          blood build peebee.main --dev -o build/peebee
+          clients/build.sh web
+      - run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
+      - if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: shots, path: shots, if-no-files-found: ignore, retention-days: 5 }
