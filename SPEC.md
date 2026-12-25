@@ -71,6 +71,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
 | DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
+| DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -299,6 +300,9 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. |
 | SUB-8 | A scan finds subtitle files that were added, and forgets those that were removed. The film keeps its ID. |
 | SUB-9 | Choosing a sound track goes by the numbers in the list, also when there are subtitle files. |
+| SUB-10 | A picture subtitle (PGS from a Blu-ray, VobSub from a DVD) that a device can't show is drawn into the stream, at its place and time. One made for a larger or taller picture is made to fit, with nothing cut off. Without it, the device still gets the file. |
+| SUB-11 | A device that shows ASS itself is given it with its styles, from a file or from inside the film. |
+| SUB-12 | A device that shows PGS itself is given it as a file of its own, and plays the film directly. |
 
 ### Watch state
 

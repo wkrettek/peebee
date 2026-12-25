@@ -40,7 +40,7 @@ priv fn language(code: str) -> str {
 
 /// What people call a codec.
 priv fn codec_name(codec: str) -> str {
-    match codec { "ac3" => "Dolby Digital", "eac3" => "Dolby Digital+", "truehd" => "TrueHD", _ => std.text.ascii_upper_str(codec) }
+    match codec { "ac3" => "Dolby Digital", "eac3" => "Dolby Digital+", "truehd" => "TrueHD", _ => std.text.ascii_upper_str(known_as(codec)) }
 }
 
 priv const SIZES: [(i64, i64, str); 7] = [(426, 240, "240p"), (640, 360, "360p"), (854, 480, "480p"), (1024, 576, "576p"), (1280, 962, "720p"), (2560, 1440, "1080p"), (4096, 3072, "4K")]
@@ -91,6 +91,12 @@ pub fn is_text(t: peebee.Track) -> bool {
     t.kind == "Subtitle" && (match t.codec { "subrip" | "ass" | "ssa" | "webvtt" | "mov_text" | "text" => true, _ => false })
 }
 
+/// Whether a subtitle is made of pictures, which can be drawn into a stream.
+pub fn is_picture(t: peebee.Track) -> bool { t.kind == "Subtitle" && (match t.codec { "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" => true, _ => false }) }
+
+/// A codec as apps know it. Most of them go by ffmpeg's names.
+priv fn known_as(codec: str) -> str { match codec { "hdmv_pgs_subtitle" => "PGSSUB", "dvd_subtitle" => "DVDSUB", "dvb_subtitle" => "DVBSUB", _ => codec.clone() } }
+
 /// `16:9` for a picture 1920 wide and 1080 high.
 priv fn shape(width: i64, height: i64) -> str {
     let a = width
@@ -109,7 +115,7 @@ priv fn shape(width: i64, height: i64) -> str {
 pub fn begin(mut j: peebee.J, t: peebee.Track, index: i64, path: str) {
     let video = t.kind == "Video"
     j.open("{")
-    j.s("Codec", t.codec)
+    j.s("Codec", known_as(t.codec))
     if !t.lang.is_empty() { j.s("Language", language_code(t.lang) ?? t.lang) }
     if !t.title.is_empty() { j.s("Title", t.title) }
     j.s("DisplayTitle", if path.is_empty() { title(t) } else { "${title(t)} - External" })
@@ -144,7 +150,7 @@ pub fn begin(mut j: peebee.J, t: peebee.Track, index: i64, path: str) {
     j.b("IsExternal", !path.is_empty())
     j.all(["IsInterlaced", "IsOriginal"], false)
     j.b("IsTextSubtitleStream", is_text(t))
-    j.b("SupportsExternalStream", is_text(t))
+    j.b("SupportsExternalStream", is_text(t) || is_picture(t))
 }
 
 /// The value of `MediaStreams`.

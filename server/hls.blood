@@ -62,7 +62,9 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     let start = st.first(me.id, i)
     if asked_number(a, body, "AudioStreamIndex")? is .Some(n) && !peebee.first.mark(i, "Audio", n).is_empty() { start.sound = .Some(n) }
     if asked_number(a, body, "SubtitleStreamIndex")? is .Some(n) && !peebee.first.mark(i, "Subtitle", n).is_empty() { start.subtitle = .Some(n) }
+    let show = pictures(profile, i, start.subtitle)
     let w = peebee.pick.Wish {
+        draw: if show is .Some(s) { .Some(s.0) } else { .None }, shows: show is .Some(s) && s.1
         audio: in_film(start.sound, i.beside.len().to_i64()), rate: std.num.max(rate ?? 0, 0)
         direct: asked_flag(a, body, "EnableDirectPlay"), stream: asked_flag(a, body, "EnableTranscoding")
         copy_video: asked_flag(a, body, "AllowVideoStreamCopy"), copy_audio: asked_flag(a, body, "AllowAudioStreamCopy")
@@ -97,16 +99,19 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     }
     j.key("MediaStreams")
     j.open("[")
-    let form = if profile is .Some(p) { subtitle_form(p) } else { Option<str>.None }
     for n in 0..i.beside.len() {
         peebee.tracks.begin(mut j, i.beside[n].track, n.to_i64(), i.beside[n].path)
-        deliver(mut j, i, n.to_i64(), form, me)
+        deliver(mut j, i, n.to_i64(), if profile is .Some(p) { subtitle_form(p, i.beside[n].track.codec) } else { Option<str>.None }, me)
         j.close("}")
     }
     for t in i.media.tracks {
         let index = i.beside.len().to_i64() + t.index
         peebee.tracks.begin(mut j, t, index, "")
-        if peebee.tracks.is_text(t) { deliver(mut j, i, index, form, me) }
+        if profile is .Some(p) {
+            let form = subtitle_form(p, t.codec)
+            deliver(mut j, i, index, form, me)
+            if form is .None && peebee.tracks.is_picture(t) { j.s("DeliveryMethod", if !(way is .Stream(_)) && takes(p, "Embed", t.codec) { "Embed" } else { "Encode" }) }
+        }
         j.close("}")
     }
     j.close("]")
@@ -128,8 +133,34 @@ priv fn deliver(mut j: peebee.J, i: peebee.Item, index: i64, form: Option<str>, 
 /// A track's number in the film, for the number that apps know it by when `beside` subtitle files come first.
 priv fn in_film(index: Option<i64>, beside: i64) -> Option<i64> { if index is .Some(n) && n >= beside { .Some(n - beside) } else { .None } }
 
-/// The first kind of text subtitle that the device can load from an address of its own and we can send.
-priv fn subtitle_form(p: std.json.Value) -> Option<str> {
+/// The picture subtitle that is to show, by its number in the film, unless the device loads it from an
+/// address of its own. And whether it shows the one in the file.
+priv fn pictures(profile: Option<view std.json.Value>, i: peebee.Item, chosen: Option<i64>) -> Option<(i64, bool)> {
+    let .Some(p) = profile else { return .None }
+    let n = in_film(chosen, i.beside.len().to_i64())?
+    let .Some(t) = find(i, "Subtitle", n) else { return .None }
+    if !peebee.tracks.is_picture(t) || subtitle_form(p, t.codec) is .Some(_) { return .None }
+    .Some((n, takes(p, "Embed", t.codec)))
+}
+
+/// Whether the device takes this kind of picture subtitle in one way, such as `Embed`.
+priv fn takes(p: std.json.Value, method: str, codec: str) -> bool {
+    let .Some(list) = p.get_view("SubtitleProfiles") else { return false }
+    for n in 0..list.len() {
+        let .Some(s) = list.at_view(n) else { continue }
+        if peebee.field(s, "Method") != method { continue }
+        let known = match std.text.ascii_lower_str(peebee.field(s, "Format")) { "pgssub" | "pgs" | "sup" => "hdmv_pgs_subtitle", "dvdsub" | "vobsub" => "dvd_subtitle", "dvbsub" => "dvb_subtitle", other => other }
+        if known == codec { return true }
+    }
+    false
+}
+
+/// The form in which the device can load a subtitle from an address of its own and we can send it: as it
+/// is, if the device shows its styles or pictures, or else as plain text.
+priv fn subtitle_form(p: std.json.Value, codec: str) -> Option<str> {
+    if codec == "hdmv_pgs_subtitle" { return if takes(p, "External", codec) { .Some("pgssub") } else { .None } }
+    if !peebee.tracks.is_text(peebee.Track { index: 0, kind: "Subtitle", codec: codec.clone() }) { return .None }
+    if codec == "ass" && takes(p, "External", codec) { return .Some("ass") }
     let .Some(list) = p.get_view("SubtitleProfiles") else { return .None }
     let srt = false
     for n in 0..list.len() {
@@ -149,11 +180,18 @@ priv fn subtitle_form(p: std.json.Value) -> Option<str> {
 priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: str, me: peebee.Me, st: peebee.State) -> peebee.media.Plan {
     let safe = ""
     std.url.encode_component(mut safe, session)
-    let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}&ApiKey=${me.token.hex()}"
+    let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}${if r.draw is .Some(n) { "&SubtitleStreamIndex=${beside + n}&SubtitleMethod=Encode" } else { "" }}&ApiKey=${me.token.hex()}"
     peebee.media.Plan {
         key: st.secret.id("Stream", "${me.id.hex()} ${i.id.hex()} ${i.modified} $query"), user: me.id, session: session.clone()
-        path: i.path.clone(), ticks: i.media.ticks, recipe: r, query
+        path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, recipe: r, query
     }
+}
+
+/// How large a stream's picture is, when it may be `most` high, or 0 for as high as the film. Both are even.
+priv fn size_of(v: peebee.Track, most: i64) -> (i64, i64) {
+    if v.width <= 0 || v.height <= 0 { return (0, 0) }
+    let height = if most > 0 { std.num.min(most, v.height) } else { v.height } / 2 * 2
+    ((v.width * height + v.height) / (v.height * 2) * 2, height)
 }
 
 /// Reads a stream's recipe back from its address, so that a stream outlives a restart of the server.
@@ -165,9 +203,12 @@ priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { pe
     let .Some(v) = find(i, "Video", video) else { fail peebee.Refuse { status: 400 } }
     let sound = find(i, "Audio", audio)
     if audio >= 0 && sound is .None { fail peebee.Refuse { status: 400 } }
+    let draw = if a.q_is("SubtitleMethod", "Encode") { in_film(a.q_int("SubtitleStreamIndex")?, beside) } else { Option<i64>.None }
+    if draw is .Some(n) && !(find(i, "Subtitle", n) is .Some(t) && peebee.tracks.is_picture(t)) { fail peebee.Refuse { status: 400 } }
     let r = peebee.pick.Recipe {
+        draw
         video, audio: if audio >= 0 { .Some(audio) } else { .None }
-        copy_video: a.q_is("VideoCodec", "copy") && v.codec == "h264", copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && peebee.pick.stream_carries(s.codec)
+        copy_video: draw is .None && a.q_is("VideoCodec", "copy") && v.codec == "h264", copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && peebee.pick.stream_carries(s.codec)
         video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, 200000000), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, 8)
     }
     make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
@@ -201,13 +242,31 @@ priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> pee
     let shown = a.numbers[0].to_i64()
     if shown < i.beside.len().to_i64() {
         let b = i.beside[shown.to_u64()]
+        if !gives(b.track.codec, form) { fail peebee.Refuse { status: 400 } }
         // It is what the device asks for already.
         if form == .Vtt && b.track.codec == "webvtt" { return .File(peebee.files.Sending { path: b.path.clone(), mime: "text/vtt; charset=utf-8", more: "Cache-Control: private, no-cache\r\n" }) }
-        return .Later(.Subtitle { name: st.secret.id("Subtitles", "${b.path} ${b.size} ${b.modified}"), path: b.path.clone(), loose: .Some(b.track.clone()), all: [0], index: 0, form })
+        return .Later(.Subtitle { name: st.secret.id("Subtitles", "${b.path} ${b.size} ${b.modified}"), path: b.path.clone(), loose: .Some(b.track.clone()), all: [(0, form.source())], index: 0, form })
     }
     let index = shown - i.beside.len().to_i64()
-    let all: Vec<i64> = []
-    for t in i.media.tracks { if peebee.tracks.is_text(t) { all.push(t.index) } }
-    if !all.contains(index) { fail peebee.Refuse { status: 404 } }
+    let .Some(wanted) = find(i, "Subtitle", index) else { fail peebee.Refuse { status: 404 } }
+    if !gives(wanted.codec, form) { fail peebee.Refuse { status: 400 } }
+    // Pictures are large, so those are only taken out one at a time.
+    if form == .Sup { return .Later(.Subtitle { name: st.secret.id("Pictures", "${i.path} ${i.size} ${i.modified} $index"), path: i.path.clone(), loose: .None, all: [(index, .Sup)], index, form }) }
+    let all: Vec<(i64, peebee.cues.Form)> = []
+    for t in i.media.tracks {
+        if !peebee.tracks.is_text(t) { continue }
+        all.push((t.index, .Vtt))
+        if t.codec == "ass" { all.push((t.index, .Ass)) }
+    }
     .Later(.Subtitle { name: st.secret.id("Subtitles", "${i.path} ${i.size} ${i.modified}"), path: i.path.clone(), loose: .None, all, index, form })
+}
+
+/// Whether a subtitle can be had in a form.
+priv fn gives(codec: str, form: peebee.cues.Form) -> bool {
+    match form { .Sup => codec == "hdmv_pgs_subtitle", .Ass => codec == "ass", _ => peebee.tracks.is_text(peebee.Track { index: 0, kind: "Subtitle", codec: codec.clone() }) }
+}
+
+test "the size of a stream" {
+    let v = peebee.Track { index: 0, kind: "Video", codec: "hevc", width: 1920, height: 803 }
+    assert size_of(v, 0) == (1918, 802) && size_of(v, 480) == (1148, 480) && size_of(peebee.Track { index: 0, kind: "Video", codec: "hevc" }, 480) == (0, 0)
 }
