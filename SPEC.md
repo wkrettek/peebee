@@ -736,6 +736,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1226 | A place in a film isn't lost by one wrong press. After "Mark watched" on a film that you were in the middle of, and after "Play" where "Resume" was meant, its page says where you were, with "Undo", which brings the place back. It stays until you do something else there or leave the page. |
 | APP-1227 | Words are as wide as their letters need. In headings, buttons, messages and subtitles they are neither cut short nor squeezed while there is room for them. |
 | APP-1228 | Names and subtitles can be in any writing that the system has a font for: Japanese, Korean, Hindi, Thai, Arabic and so on. None is drawn as empty boxes. |
+| APP-1229 | "Speed" in the player goes from half to twice as fast, in steps of a quarter, and voices keep their pitch. ">" and "]" are a step faster, "<" and "[" a step slower. The next film goes as fast as the last, also after closing the client, and the button stands out while that isn't the usual speed. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |

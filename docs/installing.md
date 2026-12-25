@@ -3,6 +3,8 @@
 For computers with systemd and an Intel or AMD processor (x86-64). Tried on Debian 12 and 13 and on Ubuntu 24.04. The
 program also runs on Fedora 43 and Arch. Ubuntu 22.04 is too old.
 
+Rather a container? See [Running it in a container](container.md).
+
 ## What you need
 
 **ffmpeg**, from your system: `sudo apt install ffmpeg`, or `sudo pacman -S ffmpeg`. Fedora's own can't make H.264, so
@@ -23,6 +25,9 @@ first if you like. It says at which address to open Peebee. **Make your account 
 reach the server can make the first one, and that is the administrator.
 
 Peebee starts with the computer from now on.
+
+**Coming from Jellyfin?** Don't make an account. Read [Moving from Jellyfin](moving-from-jellyfin.md) first: the installer
+takes everything over, but only into a Peebee that nobody has set up yet.
 
 **Your films** may be anywhere, but the user `peebee` has to be allowed to read them. If a folder shows up empty:
 `sudo -u peebee ls /path/to/films`. A common reason is a home folder that is closed to others.
