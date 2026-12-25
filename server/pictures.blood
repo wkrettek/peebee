@@ -285,7 +285,7 @@ priv fn taken(from: Vec<str>, light: str, range: str, asks: std.sync.Channel<Ask
     let cmd = std.sys.command("ffmpeg")
     cmd.args = ["-nostdin", "-v", "error", "-threads", "1"]
     for a in from { cmd.args.push(a.clone()) }
-    for a in ["-frames:v", "1", "-vf", peebee.light.scaled("scale='min(1280,iw)':-2", range), "-threads", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
+    for a in ["-frames:v", "1", "-vf", peebee.light.scaled("scale=w='round(min(1280,ih*dar)/2)*2':h='round(ow/dar/2)*2'", range), "-threads", "1", "-q:v", "3", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
     if range != "SDR" {
         peebee.light.prepare(light, range)?
         cmd.cwd = light.clone()
