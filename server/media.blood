@@ -74,6 +74,12 @@ priv const PIECE: i64 = 3000000
 priv const SHORT: i64 = 1000000
 /// Copied video can only be cut where the film allows. With gaps longer than this it is encoded instead.
 priv const LONGEST: i64 = 30000000
+/// The same for a copied recording, and how far apart its keyframes may be. A jump lands up to that much too late, and
+/// the player fetches the piece before it too.
+priv const ROUGH: i64 = 6000000
+priv const APART: i64 = 12000000
+/// ffmpeg is a little unsure where a recording's moments are, so it is sent this much before a keyframe.
+priv const JUST_BEFORE: i64 = 200000
 /// The counts of pieces below are for the usual length. Of short ones there are this many more.
 priv const THRICE: u64 = 3
 /// How many pieces ffmpeg may be ahead of the viewer before it is paused.
@@ -107,6 +113,8 @@ priv struct Stream {
     /// Where each piece begins, in microseconds of the film. The film's own clock is `zero` ahead.
     cuts: Vec<i64>, end: i64, zero: i64
     copy: bool
+    /// What is known of a recording that is copied.
+    found: Option<peebee.keys.Recording> = .None
     made: Vec<bool>
     /// The first piece that there is nothing for, because the film ends earlier than its header says, and
     /// whether what stands for all of those is made.
@@ -241,6 +249,15 @@ priv fn key_cuts(keys: Vec<i64>, end: i64) -> Vec<i64> {
     for i in 0..out.len() { if (if i + 1 < out.len() { out[i + 1] } else { end }) - out[i] > LONGEST { return [] } }
     out
 }
+/// Where to cut a recording that is copied. It has no index, so each piece begins at the first keyframe after its place,
+/// and between two places there has to be one.
+priv fn rough_cuts(apart: i64, end: i64) -> Vec<i64> {
+    let step = std.num.max(ROUGH, (apart / 1000000 + 1) * 1000000)
+    let out: Vec<i64> = [0]
+    while out[out.len() - 1] + step < end { out.push(out[out.len() - 1] + step) }
+    tidy(mut out, end)
+    out
+}
 /// A last piece too short to hold a picture would never be made.
 priv fn tidy(mut cuts: Vec<i64>, end: i64) { if cuts.len() > 1 && end - cuts[cuts.len() - 1] < 500000 { cuts.truncate(cuts.len() - 1) } }
 
@@ -256,10 +273,17 @@ priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.s
     let end = std.num.max(plan.ticks / 10, 1)
     let keys: Vec<i64> = if plan.recipe.copy_video { peebee.keys.read(plan.path) } else { [] }
     let cuts = key_cuts(keys, end)
+    let found: Option<peebee.keys.Recording> = .None
+    if cuts.is_empty() && plan.guessed && plan.recipe.copy_video && plan.recipe.rough && peebee.keys.recording(plan.path, end) is .Some(r) && r.apart <= APART {
+        found = .Some(r)
+        cuts = rough_cuts(r.apart, end)
+        // The last piece needs a keyframe too.
+        for _ in 0..3 { if cuts.len() > 1 && r.next(plan.path, cuts[cuts.len() - 1]) is .None { cuts.truncate(cuts.len() - 1) } }
+    }
     let copy = !cuts.is_empty()
     if !copy { cuts = even_cuts(end) }
     let made = Vec.filled(cuts.len(), false)
-    Stream { plan: move plan, dir: dir.clone(), cuts, end, zero: if copy { keys[0] } else { 0 }, copy, made, touched: now }
+    Stream { plan: move plan, dir: dir.clone(), cuts, end, zero: if copy && found is .None { keys[0] } else { 0 }, copy, found, made, touched: now }
 }
 
 /// `count` usual pieces, in pieces of this stream.
@@ -281,6 +305,11 @@ priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let text = "#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${if s.mp4() { "#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.query}\"\n" } else { "" }}${list}#EXT-X-ENDLIST\n"
     let r = if small { http.Response.bytes(200, std.compress.gzip.compress_level(text, 1)).with_header("Content-Encoding", "gzip") } else { http.Response.text(200, text) }
     r.with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store").with_header("Vary", "Accept-Encoding")
+}
+
+/// The keyframe that piece `n` of a copied recording begins with, if there is one before the next piece.
+priv fn Stream.key_after(s: Stream, n: u64) -> Option<i64> needs { std.sys.Fs } {
+    if s.found is .Some(r) && n < s.cuts.len() && r.next(s.plan.path, s.cuts[n]) is .Some(at) && at < (if n + 1 < s.cuts.len() { s.cuts[n + 1] } else { s.end }) { .Some(at) } else { .None }
 }
 
 /// How long before a piece ffmpeg starts to read a file without an index, in microseconds. It lands anywhere
@@ -309,30 +338,34 @@ priv fn Stream.rest_command(s: Stream, run: u64, n: u64) -> std.sys.Command {
 /// The ffmpeg that makes pieces from `n` on. Each piece lands at its own place in the film however
 /// many ffmpegs made the ones before it: times count from the piece it starts with, and are then
 /// moved by where that piece belongs, plus a second so that none is below zero.
-priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
+/// In a copied recording, `key` is the keyframe that piece `n` begins with, and `stop` the one after the last piece.
+priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Option<i64>) -> std.sys.Command {
     let r = s.plan.recipe
+    // Where a recording turns out to be worse than it looked, it is encoded from there on.
+    let copy = s.copy && (s.found is .None || key is .Some(_))
     let from = s.cuts[n]
     let last = std.num.min(n + BATCH, s.cuts.len())
     let times = ""
     for i in n + 1..last {
         if i > n + 1 { times.push(",") }
-        times.push(seconds(s.cuts[i] - from))
+        // ffmpeg counts from the first picture.
+        times.push(seconds(s.cuts[i] - (key ?? from)))
     }
     let a: Vec<str> = ["-nostdin", "-v", "error", "-y"]
     let cmd = std.sys.command("ffmpeg")
     cmd.cwd = s.dir.clone()
     // What comes out before the piece is dropped again, below.
-    let early = if s.plan.guessed && !s.copy { std.num.min(from, RUN_UP) } else { 0 }
-    let start = from - early
-    if s.copy { add(mut a, ["-seek_timestamp", "1"]) }
+    let early = if s.plan.guessed && !copy { std.num.min(from, RUN_UP) } else { 0 }
+    let start = if key is .Some(k) && n > 0 { k - JUST_BEFORE } else { from - early }
+    if copy && s.found is .None { add(mut a, ["-seek_timestamp", "1"]) }
     // Told to start at 0, ffmpeg skips the first keyframe of an AVI with B-frames, and with it some seconds.
-    if s.copy || start > 0 { add(mut a, ["-ss", seconds(s.zero + start)]) }
-    if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start)]) }
+    if (copy && s.found is .None) || start > 0 { add(mut a, ["-ss", seconds(s.zero + start)]) }
+    if last < s.cuts.len() { add(mut a, ["-t", seconds((if copy { stop ?? s.cuts[last] } else { s.cuts[last] }) - start)]) }
     add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}"])
     // A subtitle may have come up a while before this piece, so it is read from earlier on.
     let lead = std.num.min(start, LEAD)
     let (wide, high) = s.plan.size
-    let draws = r.draw is .Some(_) && !s.copy && wide > 0
+    let draws = r.draw is .Some(_) && !copy && wide > 0
     // After the picture has been made smaller, because that leaves less to do. The table is beside the streams' folders.
     let table = peebee.light.table(s.plan.range)
     let read = if table is .Some(_) { ":in_color_matrix=bt2020" } else { "" }
@@ -355,7 +388,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     if draws && last == s.cuts.len() { add(mut a, ["-t", seconds(s.end - from)]) }
     // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
     add(mut a, ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-copypriorss", "0"])
-    if s.copy {
+    if copy {
         add(mut a, ["-c:v", "copy"])
         // Apple's players only take HEVC under this name.
         if s.mp4() && s.plan.codec == "hevc" { add(mut a, ["-tag:v", "hvc1"]) }
@@ -373,9 +406,9 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     // Each piece of MP4 says where in the film it is, and all have the same head, whichever ffmpeg made them.
     let format: Vec<str> = if s.mp4() { ["-segment_format", "mp4", "-segment_format_options", "movflags=+frag_custom+delay_moov+default_base_moof+frag_discont"] } else { ["-segment_format", "mpegts"] }
     // Keyframes in encoded video are only where we put them, so there a cut may be off by a picture or two.
-    add(mut a, ["-avoid_negative_ts", "disabled", "-output_ts_offset", seconds(from + 1000000), "-max_muxing_queue_size", "4096", "-f", "segment"])
+    add(mut a, ["-avoid_negative_ts", "disabled", "-output_ts_offset", seconds((if key is .Some(_) { start } else { from }) + 1000000), "-max_muxing_queue_size", "4096", "-f", "segment"])
     add(mut a, format)
-    add(mut a, ["-segment_times", if times.is_empty() { "1000000" } else { times }, "-segment_time_delta", if s.copy { "0.005" } else { "0.5" },
+    add(mut a, ["-segment_times", if times.is_empty() { "1000000" } else { times }, "-segment_time_delta", if copy { "0.005" } else { "0.5" },
         "-segment_start_number", "$n", "-segment_list", "pipe:1", "-segment_list_type", "csv", "$run-%d.part"])
     cmd.args = a
     cmd
@@ -517,7 +550,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
     try {
         std.sys.Fs.make_dir_all(m.streams[i].dir)?
         if !m.streams[i].copy { peebee.light.prepare("${m.data}/light", m.streams[i].plan.range)? }
-        let pid = m.launch(id, if m.streams[i].after_end(n) { m.streams[i].rest_command(id, n) } else { m.streams[i].command(id, n) }, launches)?
+        let pid = m.launch(id, if m.streams[i].after_end(n) { m.streams[i].rest_command(id, n) } else { m.streams[i].command(id, n, m.streams[i].key_after(n), m.streams[i].key_after(n + BATCH)) }, launches)?
         m.streams[i].run = .Some(Run { id, pid, from: n, next: n })
         .Now
     } catch { std.sys.IoError { path, kind } => {
