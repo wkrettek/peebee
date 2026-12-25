@@ -229,7 +229,7 @@ fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 /// Text on as many lines as it needs.
 fn lines(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, room: f32) {
     let all = wrap(mut v, words, font, room, 12)
-    v.col(key, ui.Box { w: .Fill }) { mut v => for n in 0..all.len() { v.text("line-$n", all[n], v.style(ui.Style { font })) } }
+    v.col(key, ui.Box { w: .Fill }) { mut v => for n in 0..all.len() { say(mut v, "line-$n", all[n], ui.Style { font }) } }
 }
 
 fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
@@ -252,8 +252,8 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         let where_to = if d.path.is_empty() { "Choose a folder" } else { "Folder: ${d.path}" }
         let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
         let lines = wrap(mut v, where_to, font, room, 3)
-        if lines.len() == 1 { v.text("path", where_to, v.style(ui.Style { font })) } else {
-            v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { v.text("line-$n", lines[n], v.style(ui.Style { font })) } }
+        if lines.len() == 1 { say(mut v, "path", where_to, ui.Style { font }) } else {
+            v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { say(mut v, "line-$n", lines[n], ui.Style { font }) } }
         }
         v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
             if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }

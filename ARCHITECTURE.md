@@ -113,6 +113,8 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   that writes the master list as well.
 - **A piece is always at the same place,** whichever ffmpeg made it. Each one starts counting at its own
   first piece, and `-output_ts_offset` moves it to where that belongs. So a seek just starts another.
+- **Six ffmpegs run at most.** One that nobody waits for makes room for a viewer who does. If somebody waits for each,
+  the next viewer waits for their turn (`next_in_line`), whoever has waited longest first, and is never refused.
 - **ffmpeg starts when an app asks how to play,** which hides most of its start. It is paused two pieces
   in until the app asks for one, and 20 pieces ahead of the viewer after that.
 - **A stream's address says all about it.** After a restart, or a long pause, it is made again.
