@@ -1,5 +1,6 @@
 3e02d225b047e5f8 SETUP-1 a new server says it is not set up
 e486dbde61c4c2b9 DIFF-30 the folders are not for strangers
+7492c13b8817458d DIFF-1182 a web page from elsewhere cannot set the server up
 021afe54c37c0082 SETUP-2 the first user is named without signing in, and is an administrator
 132d43a45e52e204 SETUP-3 setup is closed afterwards
 0cfa334d3adf3f59 SYS-1 public info has what apps look for

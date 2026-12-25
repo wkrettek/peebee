@@ -152,7 +152,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 {
     st.settle()
     if files.web(a, req, st.web) is .Some(o) { return o }
-    if auth.setup(a, mut st)? is .Some(o) { return o }
+    if auth.setup(a, req, mut st)? is .Some(o) { return o }
     admit(mut a, st)?
     apps.update(mut a)
     if live.route(a, req, mut st)? is .Some(o) { return o }

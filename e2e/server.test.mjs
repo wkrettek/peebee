@@ -29,6 +29,19 @@ describe('setup', { concurrency: false }, () => {
   test('DIFF-30 the folders are not for strangers', async () => {
     assert.equal((await api.anon().get('/Environment/Drives', { anonymous: true })).status, differs({ jellyfin: 200, peebee: 401 }))
   })
+  test('DIFF-1182 a web page from elsewhere cannot set the server up', async () => {
+    const own = await Server.fresh(), stranger = new Api(own.url, 'elsewhere')
+    try {
+      const as = (method, path, body, Origin, headers = {}) => stranger.call(method, path, body, { anonymous: true, headers: { Origin, ...headers } }).then(r => r.status), them = 'http://elsewhere.test', { hostname, port } = new URL(own.url)
+      await until('the setup wizard', async () => (await stranger.get('/Startup/User')).status === 200)
+      // A browser sends plain text without asking first whether it may.
+      assert.equal(await as('POST', '/Startup/User', { Name: 'mallory', Password: 'mallory-Pass' }, them), differs({ jellyfin: 204, peebee: 403 }))
+      for (const from of [them, `http://${hostname}.elsewhere.test`, `${them}/${hostname}`, 'null', '']) assert.equal(await as('GET', '/Startup/User', undefined, from), differs({ jellyfin: 200, peebee: 403 }), from)
+      if (TARGET === 'peebee') assert.deepEqual([await as('POST', '/Startup/User', { Name: 'mallory', Password: 'mallory-Pass' }, them, { 'Content-Type': 'text/plain' }), await as('POST', '/Startup/Complete', {}, them)], [403, 403])
+      // Our own page may, and behind a proxy that has another port, or HTTPS.
+      for (const from of [own.url, `https://${hostname}:${port}`, `https://${hostname}`]) assert.equal(await as('GET', '/Startup/User', undefined, from), 200, from)
+    } finally { await own.close() }
+  })
   test('SETUP-2 the first user is named without signing in, and is an administrator', async () => {
     await signedIn()
     assert.equal((await api.get('/System/Info/Public')).json.StartupWizardCompleted, true)
