@@ -117,7 +117,7 @@ const create = async (name, pass, again = pass) => { await app.fill('Name', name
 const walk = async path => {
   // With several drives, those come first.
   await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); if (!await app.find('Folder: /')) await app.click('Everything on the server', 'button')
-  await app.see('Folder: /'); let at = ''; for (const part of path.split('/').filter(Boolean)) { await app.fill('Find a folder', part); await app.click(part, 'button'); await app.see(`Folder: ${at += `/${part}`}`) }
+  await app.see('Folder: /'); let at = ''; for (const part of path.split('/').filter(Boolean)) { await app.fill('Find a folder', part); await until('the list to narrow', async () => (await app.find('Find a folder', 'textbox')).value === part); await app.click(part, 'button'); await app.see(`Folder: ${at += `/${part}`}`) }
 }
 unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal(await app.find('Sign in', 'button'), undefined)

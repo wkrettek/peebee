@@ -6,7 +6,7 @@ namespace peebee
 
 /// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
 /// everything in it comes from the files.
-priv const SHAPE: str = "3"
+priv const SHAPE: str = "4"
 
 /// How many items are read from the database at once.
 priv const PAGE: i64 = 128
@@ -16,12 +16,12 @@ CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL, prefers TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
-CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
   path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
-  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL);
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
@@ -87,8 +87,9 @@ pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
 
-/// `kind` is `movies` or `tvshows`. `watched` says whether changes are noticed without a scan.
-pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str>, pub watched: bool = true }
+/// `kind` is `movies` or `tvshows`. `watched` says whether changes are noticed without a scan, and `stills`
+/// whether a film without a picture gets one from its own file.
+pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str>, pub watched: bool = true, pub stills: bool = true }
 
 @derive(Copy, Eq, Show)
 pub enum Kind { Movie, Series, Season, Episode }
@@ -132,6 +133,8 @@ pub struct Item {
     pub path: str, pub size: i64 = 0, pub modified: i64 = 0, pub added: i64 = 0
     /// The picture beside it, if there is one, and when that was last changed.
     pub poster: str = "", pub poster_modified: i64 = 0
+    /// Without one: whether to take a picture from the file. `poster` never names a film, because pictures need no sign-in.
+    pub still: bool = false
     pub media: Media = Media {}
     pub beside: Vec<Beside> = []
 }
@@ -225,11 +228,11 @@ priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str }
 @derive(sql.Row)
 priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str }
 @derive(sql.Row)
-priv struct LibraryRow { id: str, name: str, kind: str, folders: str, watched: i64 }
+priv struct LibraryRow { id: str, name: str, kind: str, folders: str, watched: i64, stills: i64 }
 @derive(sql.Row)
 priv struct ItemRow {
     place: i64, id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
-    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, poster: str, poster_modified: i64
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, poster: str, poster_modified: i64, still: i64
 }
 
 @derive(sql.Row)
@@ -253,6 +256,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     // Added later.
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
@@ -264,14 +268,14 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         let token = stored(r.token)?
         st.sessions.insert(token, Session { token, user: stored(r.user)?, device_id: r.device_id, device: r.device, client: r.client, version: r.version })
     }
-    for r in move sql"SELECT id, name, kind, folders, watched FROM libraries ORDER BY name".query_as<LibraryRow>()? {
-        st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind, watched: r.watched != 0 })
+    for r in move sql"SELECT id, name, kind, folders, watched, stills FROM libraries ORDER BY name".query_as<LibraryRow>()? {
+        st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind, watched: r.watched != 0, stills: r.stills != 0 })
     }
     // A page at a time: every row at once would take as much memory as the items do, and it stays with us afterwards.
     st.items.reserve((sql"SELECT count(*) FROM items".scalar<i64>()?).to_u64())
     let last: i64 = std.i64.MIN
     loop {
-        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, poster, poster_modified FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
+        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, poster, poster_modified, still FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
         if page.is_empty() { break }
         last = page[page.len() - 1].place
         for r in move page {
@@ -281,7 +285,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
                 size: r.size, modified: r.modified, added: r.added
                 media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
                 beside: if r.beside == "[]" { [] } else { std.json.decode<Vec<Beside>>(r.beside) ?? [] }
-                search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified
+                search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified, still: r.still != 0
             })
         }
     }
@@ -559,7 +563,7 @@ pub fn State.finish_setup(mut st: State) needs { sql.Db } fails { sql.Error } {
 }
 
 pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails { sql.Error } {
-    let _ = sql"INSERT INTO libraries(id, name, kind, folders, watched) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)})".exec()?
+    let _ = sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})".exec()?
     st.libraries.push(move l)
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
 }
@@ -621,7 +625,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     sql.tx_write { mut tx =>
         for id in gone { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? }
         for i in changed {
-            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, poster, poster_modified) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${i.poster}, ${i.poster_modified})")?
+            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, poster, poster_modified, still) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)})")?
         }
     }?
     if !st.ears.is_empty() {
