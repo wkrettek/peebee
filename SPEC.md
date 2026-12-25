@@ -530,7 +530,9 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1200 | While the disk is full or broken, films go on playing. What was answered with success is kept, and saved as soon as the disk works again. What can't be saved and wasn't promised is 500. |
 | HARD-1201 | Once the disk works again, saving does too within a few seconds, without a restart. The log says in plain words when saving stops and when it works again. |
 | HARD-1202 | A scan that couldn't be saved, or couldn't read a folder or a film for a reason that may pass, is repeated by itself: after 1, 2, 4 seconds and so on, ten times in all, and at once when saving works again. |
-| HARD-1203 | If the database can't be opened at the start, the server says where it is and what to look at, and stops. |
+| HARD-1203 | If the database can't even be read at the start, or the server isn't set up yet, it says where the database is and what to look at, and stops. |
+| HARD-1204 | While the disk is full, a piece of a film that has to be converted is 500, never an empty answer. Once there is room, the same player gets the real one. |
+| HARD-1205 | On a full or read-only disk the server starts all the same. People sign in and films play, and the log says that nothing can be saved. What waits is saved once the disk works, without a restart. |
 
 ---
 
