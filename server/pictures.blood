@@ -10,8 +10,9 @@ namespace peebee.pictures
 pub struct Size { w: u64 = 0, h: u64 = 0, fill_w: u64 = 0, fill_h: u64 = 0, max_w: u64 = 0, max_h: u64 = 0, quality: u64 = 90 }
 
 /// A size to make of the picture at `path`. `tag` changes when the picture does. With `still`, `path` is a
-/// film, and the picture is the cover inside it or else the one at that many microseconds.
-pub struct Order { pub item: peebee.Id, pub tag: str, pub path: str, pub still: Option<i64>, pub more: str, pub size: Size }
+/// film, and the picture is the cover inside it or else the one at that many microseconds. With `sheet` it is
+/// that sheet of previews.
+pub struct Order { pub item: peebee.Id, pub tag: str, pub path: str, pub still: Option<i64>, pub sheet: Option<(u64, peebee.previews.Strip)> = .None, pub more: str, pub size: Size }
 pub struct Asked { pub order: Order, pub line: u64, pub req: http.Request }
 /// A size that was made, or the picture itself where that will do.
 pub struct Made { pub size: Size, pub path: str }
@@ -149,7 +150,11 @@ pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks
 {
     while (try asks.recv()) is .Ok(a) {
         let Asked { order: o, line, req } = move a
-        let answer = try { send(make(data, o, state, asks)?, o.more) } catch {
+        let answer = try {
+            if o.sheet is .Some((n, s)) {
+                if peebee.previews.make(data, o, n, s, { => asks.is_closed() })? is .Some(path) { send(path, o.more) } else { peebee.status(404) }
+            } else { send(make(data, o, state, asks)?, o.more) }
+        } catch {
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln("peebee: $path: $kind")
                 as_it_is(o)
@@ -162,7 +167,7 @@ pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks
 }
 
 /// A picture that can't be made smaller is sent as it is. A film never is: nobody had to sign in to ask.
-priv fn as_it_is(o: Order) -> peebee.Answer { if o.still is .Some(_) { peebee.status(404) } else { send(o.path, o.more) } }
+priv fn as_it_is(o: Order) -> peebee.Answer { if o.still is .Some(_) || o.sheet is .Some(_) { peebee.status(404) } else { send(o.path, o.more) } }
 
 /// Finds or makes the file for an order.
 priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>) -> str needs { std.sys.Fs, std.sys.Process } fails { image.Error, std.sys.IoError } {
@@ -215,7 +220,7 @@ priv fn make_room(dir: str, tag: str) -> bool needs { std.sys.Fs } fails { std.s
 }
 
 /// Writes a file in one step, so that a server that is killed leaves no half of one.
-priv fn keep(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn keep(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write("$path.part", bytes)?
     std.sys.Fs.rename("$path.part", path)?
 }
