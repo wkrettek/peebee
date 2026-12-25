@@ -33,6 +33,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 
 | ID | Case | Jellyfin 12.4 | Peebee | Why |
 |---|---|---|---|---|
+| DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
+| DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-1 | Video file or subtitle requested without a token | sends it | 401 | Anyone who learns an item's ID could otherwise download the film |
 | DIFF-2 | Deleting the only administrator | 500, and signs them out | 400, nothing changes | A refusal shouldn't have side effects |
 | DIFF-3 | A subtitle track that doesn't exist | 500 | 404 | It's a wrong request, not a server fault |
@@ -241,6 +243,7 @@ shares one address.
 | USER-6 | Deleting a user ends their sign-ins. |
 | USER-7 | `/Users/Public`, which apps ask for before anyone signs in, answers with an empty list. It never names anyone. |
 | USER-8 | An administrator can set another user's password without knowing the old one. That user is then signed out everywhere. |
+| USER-760 | Users can give themselves a picture and take it away again, and an administrator can do so for everyone. For anyone else it is 403. It needs no sign-in to be shown, like all pictures, its tag is in what the server says of the user, and it can be had in a size. Without one it is 404. It goes when the user does. |
 
 ### Limits
 

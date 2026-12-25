@@ -127,7 +127,7 @@ pub fn sign_in(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync
         let j = peebee.J.new()
         j.open("{")
         j.key("User")
-        peebee.dto.user(mut j, u, st.server)
+        peebee.dto.user(mut j, u, st)
         j.key("SessionInfo")
         peebee.dto.session(mut j, st.secret.id("Session", "${u.id.hex()}/${s.device_id}"), u, s, st.server, now)
         j.id("AccessToken", token)

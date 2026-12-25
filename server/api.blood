@@ -27,14 +27,15 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 11] = ["GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
+priv const OPEN: [str; 14] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, or ask a disk that may be asleep, so they run on another thread.
 priv const SLOW: [str; 10] = ["GET environment/drives", "GET environment/defaultdirectorybrowser", "GET environment/directorycontents", "GET environment/parentpath", "POST environment/validatepath", "POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
 
 /// Calls about an account, which `users` checks for itself. Any other call that names a user is refused
 /// unless that is who is asking, so an area never has to look.
-priv const ACCOUNTS: [str; 5] = ["GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password", "POST users/*/policy"]
+priv const ACCOUNTS: [str; 14] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "POST userimage", "POST users/*/images/primary", "POST users/*/images/primary/#", "DELETE userimage", "DELETE users/*/images/primary", "DELETE users/*/images/primary/#",
+    "GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password", "POST users/*/policy"]
 
 /// A query parameter, whatever the case of its name.
 pub fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
