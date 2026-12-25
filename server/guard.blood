@@ -34,6 +34,8 @@ pub struct Visitor {
     pub name: str = ""
     /// Signed in already, by this device's sign-in or by the call's own token.
     pub known: bool = false, pub device: str = ""
+    /// The sign-in that wants to change its user's password. Never from what a device says about itself.
+    pub changing: Option<peebee.Id> = .None
 }
 /// `turn` is how many from the same address were waiting already.
 pub struct Ticket { pub job: peebee.serve.Job, pub who: Visitor, pub turn: u64 = 0 }
@@ -54,6 +56,7 @@ pub enum Verdict { Come, Wait(u64), Full }
 /// The counts that `w` is held to, with what each gives for free and its longest wait.
 priv fn Guard.counts(g: Guard, w: Visitor) -> Vec<(str, u64, u64)> {
     if w.name.is_empty() { return [] }
+    if w.changing is .Some(token) { return [("c/${token.hex()}", FREE_PAIR, MOST_WAIT)] }
     // Others can't make this one longer, because they don't have the device's name.
     if w.known { return [("d/${w.device}/${w.name}", FREE_PAIR, MOST_WAIT)] }
     let out: Vec<(str, u64, u64)> = [("p/${w.address}/${w.name}", FREE_PAIR, MOST_WAIT), ("a/${w.address}", FREE_ADDRESS, MOST_WAIT)]
@@ -111,6 +114,10 @@ pub fn Guard.wrong(mut g: Guard, w: Visitor, now: u64) {
 /// with an account of their own mustn't be able to clear what they did to another's.
 pub fn Guard.right(mut g: Guard, w: Visitor) {
     if w.name.is_empty() { return }
+    if w.changing is .Some(token) {
+        let _ = g.tallies.remove("c/${token.hex()}")
+        return
+    }
     if w.known {
         let _ = g.tallies.remove("d/${w.device}/${w.name}")
         return
@@ -201,6 +208,23 @@ test "guesses from everywhere slow a name down, but not where it has signed in b
     for i in 0..80 { g.wrong(Visitor { address: "1.1.1.$i", name: "fin" }, 1) }
     assert g.ask(Visitor { address: "3.3.3.3", name: "fin" }, 1) is .Wait(10)
     assert g.ask(Visitor { address: "9.9.9.9", name: "fin" }, 1) is .Come
+}
+
+test "changing a password is counted for the sign-in alone" {
+    let one = Visitor { address: "1.1.1.1", name: "fin", known: true, changing: peebee.Id.parse("00000000000000000000000000000001") }
+    let two = Visitor { changing: peebee.Id.parse("00000000000000000000000000000002"), ..one.clone() }
+    let g = Guard {}
+    for _ in 0..5 { g.wrong(one, 1) }
+    assert g.ask(one, 1) is .Wait(1)
+    assert g.ask(two, 1) is .Come
+    assert g.ask(Visitor { address: "1.1.1.1", name: "fin" }, 1) is .Come
+    // A device that takes such a name for itself is counted like any other.
+    let sly = Visitor { address: "2.2.2.2", name: "fin", device: "c/00000000000000000000000000000002" }
+    for _ in 0..5 { g.wrong(sly, 1) }
+    assert g.ask(sly, 1) is .Wait(1)
+    assert g.ask(two, 1) is .Come
+    g.right(one)
+    assert g.ask(one, 1) is .Come
 }
 
 test "made-up names don't fill the memory" {

@@ -64,10 +64,14 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     if named.is_empty() { return peebee.status(204) }
     let id = peebee.Id.parse(named) ?? fail peebee.Refuse { status: 400 }
     let .Some(i) = st.item(id) else { return peebee.status(204) }
+    // It may have been a version's.
+    id = i.id
     if !i.kind.plays() { return peebee.status(204) }
-    let length = i.media.ticks
+    let source = peebee.Id.parse(peebee.field(body, "MediaSourceId"))
+    // A longer cut ends later.
+    let length = if !i.versions.is_empty() && st.file(id, source) is .Some(v) { v.media.ticks } else { i.media.ticks }
     // Before it is known whether the report has a position: changing tracks is news enough.
-    if moment == .Progress { st.choose(user, id, track(body, "AudioStreamIndex"), track(body, "SubtitleStreamIndex"))? }
+    if moment == .Progress { st.choose(user, id, source, track(body, "AudioStreamIndex"), track(body, "SubtitleStreamIndex"))? }
     let old = st.watch(user, id)
     let w = peebee.Watch { last: std.sys.Clock.wall().ns, ..old }
     match moment {
@@ -130,7 +134,8 @@ pub fn fields(mut j: peebee.J, n: u64, id: peebee.Id, plays: bool, user: peebee.
             return
         }
         let ticks = st.items[n].media.ticks
-        if w.position > 0 && ticks > 0 { j.raw("PlayedPercentage", "${w.position.to_f64() * 100.0 / ticks.to_f64()}") }
+        // Another version may go on for longer than the first.
+        if w.position > 0 && ticks > 0 { j.raw("PlayedPercentage", "${std.num.min(w.position, ticks).to_f64() * 100.0 / ticks.to_f64()}") }
         j.b("Played", w.played)
         j.n("PlayCount", w.plays)
         // Jellyfin's own dates have seven digits after the second, and some apps read no more.
