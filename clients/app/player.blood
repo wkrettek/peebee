@@ -215,6 +215,26 @@ fn App.cannot_play(mut a: App) {
     a.todo.push(.Stop)
 }
 
+/// Starts afresh a film that failed. The connection may have been gone for a moment, so what was given up on
+/// the way, such as playing the file as it is, gets another chance too.
+fn App.play_again(mut a: App) {
+    if !a.player.open || !a.player.failed { return }
+    // It gets a new session from the server, so the old one ends.
+    if a.player.told { a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", a.player.report()) }
+    a.player.told = false
+    a.player.failed = false
+    a.player.started = false
+    a.player.converted = false
+    a.player.encoded = false
+    a.player.going = true
+    a.player.waiting = true
+    a.player.alert = -1.0
+    a.player.awake = a.player.at + STAY
+    a.note = ""
+    a.failed = .None
+    a.ask_stream()
+}
+
 /// What the host's player says.
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
@@ -590,12 +610,14 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     v.space()
                     v.text("cannot", "Can't play this", v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
                     v.describe(0, ALERT)
+                    button(mut v, "once more", "Try again", .PlayAgain)
                     v.space()
                 } else if p.waiting { {
                     v.text("wait", "Loading", v.style(ui.Style { color: .Some(t.text) }))
                     v.describe(0, STATUS)
                 } }
-                note(a, t, mut v)
+                // One way to try again is enough.
+                if !p.failed { note(a, t, mut v) }
                 let lines = p.line.split("\n")
                 if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
                 if p.drag is .Some(at) && p.previews.count > 0 { preview(a, at, mut v) }

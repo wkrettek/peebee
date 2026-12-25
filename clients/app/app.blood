@@ -166,6 +166,8 @@ pub enum Msg {
     /// Looks whether the new library is scanned.
     Look
     Retry
+    /// Plays a film that failed once more, from where it was.
+    PlayAgain
     Open(u64)
     Back
     Search(ui.FieldChange)
@@ -637,6 +639,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.finding { a.look_again() }
             cmds.after(std.time.millis(LOOK_MS), .Look)
         }
+        .PlayAgain => a.play_again()
         .Retry => {
             let again = std.mem.take(mut a.failed)
             if again is .Some(w) {
