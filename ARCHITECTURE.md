@@ -28,6 +28,7 @@ e2e/  perf/        tests and measurements
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
+| `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
@@ -105,6 +106,9 @@ a sign-in could be answered with all of it.
 An uploaded picture is a file under `uploads` in the data folder, and a row in the table of that name says so.
 `State.dress` puts it on the item each time a scan saves one. A row without a kind means that the item shall
 have no picture. Nothing in a library's folders is ever changed (DIFF-764).
+
+Previews for seeking are worked out from a film's length and shape, so every film has them without any work.
+A sheet of 100 is made when an app asks for it, on a second thread, so that posters don't wait for it.
 
 **Decisions**
 

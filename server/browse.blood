@@ -454,7 +454,7 @@ priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     let size = size ?? peebee.pictures.Size {}
     let tag = peebee.dto.picture_tag(i)
     if peebee.pictures.known(st.pictures, i.id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
-    .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, more, size })
+    .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, sheet: .None, more, size })
 }
 
 test "what is HD, and what is 4K" {
