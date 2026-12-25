@@ -102,6 +102,9 @@ fn smaller(bytes: [u8], s: Size) -> Option<(Vec<u8>, str)> fails { image.Error }
     if head.has_alpha { .Some((image.png_encode(out)?, "png")) } else { .Some((image.jpeg_encode_420(out, s.quality.to_u32())?, "jpg")) }
 }
 
+/// A picture as a list of films shows it. For `look.blood`.
+pub fn poster(bytes: [u8]) -> std.Result<Option<(Vec<u8>, str)>, image.Error> { try smaller(bytes, Size { fill_w: 60, fill_h: 90 }) }
+
 /// Whether a photo says that it has to be turned. The smaller one couldn't say so, so it is left as it is.
 fn turned(b: [u8]) -> bool {
     // A JPEG is a row of parts, each with its length. What the camera noted is in one of the first.

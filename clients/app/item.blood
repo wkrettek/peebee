@@ -82,6 +82,10 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
     for c in a.changes { if asked <= c.upto { for i in mut items { if i.id == c.id { i.set(c.what, c.to) } } } }
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), items })
+    // A show that was opened by its address is only now known to be one.
+    if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.waiting.any({ w => w.want == .Shelf { key: "show/$id" } }) {
+        if a.item(id) is .Some(i) && i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
+    }
 }
 
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.
