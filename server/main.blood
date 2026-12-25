@@ -298,6 +298,16 @@ priv fn copy_now(data: str) needs { std.sys.Fs, std.sys.Clock } fails { copies.L
     }
 }
 
+/// Makes the copy of the day if it is time for it. Says whether it was.
+priv fn copy_if_due(data: str, state: std.sync.Shared<std.sync.Mutex<State>>) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    if !std.sync.Shared.with_mutex(state, { mut st => st.copy_is_due() }) { return false }
+    copy_now(data) catch { copies.Lost { why } => std.sys.Stdio.eprintln("peebee: there is no copy of the database for today: $why") }
+    std.sync.Shared.with_mutex(state) { mut st => st.copy_at = .Some(std.sys.Clock.now() + copies.DAY_NS) }
+    // Reading it through took memory that isn't needed again for a day.
+    let _ = std.mem.trim_heap()
+    true
+}
+
 priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Job>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
@@ -305,13 +315,7 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
     loop {
         lines.run(signals, busy)?
         if lines.over() || std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) != .Some(0) { return }
-        if std.sync.Shared.with_mutex(state, { mut st => st.copy_is_due() }) {
-            copy_now(data) catch { copies.Lost { why } => std.sys.Stdio.eprintln("peebee: there is no copy of the database for today: $why") }
-            std.sync.Shared.with_mutex(state) { mut st => st.copy_at = .Some(std.sys.Clock.now() + copies.DAY_NS) }
-            // Reading it through took memory that isn't needed again for a day.
-            let _ = std.mem.trim_heap()
-            continue
-        }
+        if copy_if_due(data, state) { continue }
         if std.sync.Shared.with_mutex(state, { mut st => st.takes_again() }) {
             ring(bell, errands)
             continue
@@ -320,7 +324,11 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
         let served = try {
             provide { sql.sqlite.Open(database, .{}) } {
                 std.sync.Shared.with_mutex(state) { mut st => st.mended() }
-                let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } { lines.run(signals, busy)? } }
+                let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } {
+                    lines.run(signals, busy)?
+                    // Not after it is closed: until it is open again there is no copy, so nobody would ever be served.
+                    while !lines.over() && copy_if_due(data, state) { lines.run(signals, busy)? }
+                } }
                 // It closes here, and the one from before is still of no use.
                 std.sync.Shared.with_mutex(state) { mut st => if !st.is_broken() { st.closing() } }
                 ended
