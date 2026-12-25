@@ -1,0 +1,223 @@
+/// Makes guessing passwords slow, without keeping anyone out of their own account.
+///
+/// Working out a password's hash takes a tenth of a second on one thread, so what matters is who gets
+/// a turn. Wrong passwords are counted by address, by name and by both. Someone who has to wait is told
+/// so at once, which costs nothing. Everyone else waits in one of two rows, and the row of people who
+/// are signed in already goes first.
+namespace peebee.guard
+
+/// Wrong passwords that cost nothing: for one name from one address, for one address, and for one name.
+priv const FREE_PAIR: u64 = 5
+priv const FREE_ADDRESS: u64 = 20
+priv const FREE_NAME: u64 = 50
+/// The longest waits, in seconds. A name's is short, because others can cause it.
+priv const MOST_WAIT: u64 = 300
+priv const MOST_NAME_WAIT: u64 = 10
+/// How long wrong passwords are remembered.
+priv const MEMORY_NS: u64 = 900_000_000_000
+/// How many counts are kept, so that made-up names can't fill the memory.
+priv const MOST_TALLIES: u64 = 20000
+priv const MOST_FRIENDS: u64 = 1000
+/// How many may wait for a turn, in each row and from one address.
+priv const ROW: u64 = 32
+pub const PLACES: u64 = 64
+priv const FROM_ONE: u64 = 8
+
+@derive(Copy)
+priv struct Tally { wrong: u64 = 0, until: u64 = 0, last: u64 = 0 }
+
+/// Someone who wants a password checked.
+@derive(Eq, Show)
+pub struct Visitor {
+    pub address: str
+    /// Folded, so that capitals don't make it another name. Empty for calls that aren't a sign-in.
+    pub name: str = ""
+    /// Signed in already, by this device's sign-in or by the call's own token.
+    pub known: bool = false, pub device: str = ""
+}
+/// `turn` is how many from the same address were waiting already.
+pub struct Ticket { pub job: peebee.serve.Job, pub who: Visitor, pub turn: u64 = 0 }
+
+pub struct Guard {
+    /// Proxies on other computers whose word about addresses is taken.
+    pub proxies: Vec<u32> = []
+    priv tallies: Map<str, Tally> = Map.new()
+    /// An address and a name that signed in from it.
+    priv friends: Vec<(str, str)> = []
+    priv first: Vec<Ticket> = [], priv others: Vec<Ticket> = []
+}
+
+pub fn Guard.new(proxies: Vec<u32>) -> Guard { Guard { proxies: proxies.clone() } }
+
+pub enum Verdict { Come, Wait(u64), Full }
+
+/// The counts that `w` is held to, with what each gives for free and its longest wait.
+priv fn Guard.counts(g: Guard, w: Visitor) -> Vec<(str, u64, u64)> {
+    if w.name.is_empty() { return [] }
+    // Others can't make this one longer, because they don't have the device's name.
+    if w.known { return [("d/${w.device}/${w.name}", FREE_PAIR, MOST_WAIT)] }
+    let out: Vec<(str, u64, u64)> = [("p/${w.address}/${w.name}", FREE_PAIR, MOST_WAIT), ("a/${w.address}", FREE_ADDRESS, MOST_WAIT)]
+    if !g.friends.any({ f => f.0 == w.address && f.1 == w.name }) { out.push(("n/${w.name}", FREE_NAME, MOST_NAME_WAIT)) }
+    out
+}
+
+/// Whether `w` may have a turn now.
+pub fn Guard.ask(g: Guard, w: Visitor, now: u64) -> Verdict {
+    let until: u64 = 0
+    for (key, _, _) in g.counts(w) { if g.tallies.get_cloned(key) is .Some(t) { until = std.num.max(until, t.until) } }
+    if until > now { return .Wait((until - now + 999999999) / 1000000000) }
+    if w.known { return if g.first.len() >= ROW { .Full } else { .Come } }
+    if g.waiting(w.address) >= FROM_ONE { return .Wait(1) }
+    if g.others.len() >= ROW { .Full } else { .Come }
+}
+
+priv fn Guard.waiting(g: Guard, address: str) -> u64 {
+    let n: u64 = 0
+    for t in g.others { if t.who.address == address { n += 1 } }
+    n
+}
+
+pub fn Guard.line_up(mut g: Guard, job: peebee.serve.Job, who: Visitor) {
+    if who.known { g.first.push(Ticket { job: job.clone(), who: who.clone() }) } else { g.others.push(Ticket { job: job.clone(), who: who.clone(), turn: g.waiting(who.address) }) }
+}
+
+/// Whose turn it is. Every address gets one before any gets a second, so a flood from one place holds
+/// up nobody else.
+pub fn Guard.next(mut g: Guard) -> Option<Ticket> {
+    if !g.first.is_empty() { return Result.ok(try g.first.remove(0)) }
+    if g.others.is_empty() { return .None }
+    let at: u64 = 0
+    for i in 0..g.others.len() { if g.others[i].turn < g.others[at].turn { at = i } }
+    Result.ok(try g.others.remove(at))
+}
+
+/// The password was wrong.
+pub fn Guard.wrong(mut g: Guard, w: Visitor, now: u64) {
+    for (key, free, most) in g.counts(w) {
+        let t = g.tallies.get_cloned(key) ?? Tally {}
+        if now - std.num.min(t.last, now) > MEMORY_NS { t = Tally {} }
+        t.wrong += 1
+        t.last = now
+        if t.wrong >= free {
+            let doublings = std.num.min(t.wrong - free, 20)
+            t.until = now + std.num.min(1 << doublings, most) * 1000000000
+        }
+        if g.tallies.len() >= MOST_TALLIES { g.forget(now) }
+        g.tallies.insert(key.clone(), t)
+    }
+}
+
+/// The password was right, so the wrong ones before it were slips. Only those for this name: someone
+/// with an account of their own mustn't be able to clear what they did to another's.
+pub fn Guard.right(mut g: Guard, w: Visitor) {
+    if w.name.is_empty() { return }
+    if w.known {
+        let _ = g.tallies.remove("d/${w.device}/${w.name}")
+        return
+    }
+    let slips = if g.tallies.remove("p/${w.address}/${w.name}") is .Some(t) { t.wrong } else { 0 }
+    if g.tallies.get_cloned("a/${w.address}") is .Some(t) { g.tallies.insert("a/${w.address}", Tally { wrong: t.wrong - std.num.min(slips, t.wrong), ..t }) }
+    if !g.friends.any({ f => f.0 == w.address && f.1 == w.name }) {
+        if g.friends.len() >= MOST_FRIENDS { let _ = try g.friends.remove(0) }
+        g.friends.push((w.address.clone(), w.name.clone()))
+    }
+}
+
+/// Makes room: first what is over, then everything that holds nobody up now.
+priv fn Guard.forget(mut g: Guard, now: u64) {
+    g.tallies.retain { _, t => now - std.num.min(t.last, now) <= MEMORY_NS }
+    if g.tallies.len() >= MOST_TALLIES { g.tallies.retain { _, t => t.until > now } }
+    if g.tallies.len() >= MOST_TALLIES { g.tallies.clear() }
+}
+
+/// Where a request is really from. `peer` is the other end of the connection. A proxy on this computer
+/// adds the address it saw to the end of `X-Forwarded-For`, and what comes before that anyone can write.
+pub fn Guard.address(g: Guard, peer: u32, forwarded: str) -> str {
+    let ip = std.sys.Ipv4Addr.from_bits(peer)
+    if peer >> 24 != 127 && !g.proxies.contains(peer) { return "$ip" }
+    let parts = forwarded.split(",")
+    let last = parts[parts.len() - 1].trim()
+    if (try std.sys.Ipv4Addr.parse(last)) is .Ok(v4) { return "$v4" }
+    if (try std.sys.Ipv6Addr.parse(last)) is .Ok(v6) {
+        let b = v6.octets()
+        let mapped = b[10] == 255 && b[11] == 255
+        for i in 0..10 { if b[i] != 0 { mapped = false } }
+        // One home has a whole block of these, so the block counts as one address.
+        return if mapped { "${b[12]}.${b[13]}.${b[14]}.${b[15]}" } else { std.enc.hex_str(b[0..8]) }
+    }
+    "$ip"
+}
+
+test "a stranger waits longer each time, and nobody else does" {
+    let g = Guard {}
+    let s: u64 = 1000000000
+    let bad = Visitor { address: "1.1.1.1", name: "fin" }
+    for _ in 0..4 { g.wrong(bad, s) }
+    assert g.ask(bad, s) is .Come
+    g.wrong(bad, s)
+    assert g.ask(bad, s) is .Wait(1)
+    assert g.ask(bad, 2 * s) is .Come
+    g.wrong(bad, 2 * s)
+    assert g.ask(bad, 2 * s) is .Wait(2)
+    for _ in 0..30 { g.wrong(bad, 2 * s) }
+    assert g.ask(bad, 2 * s) is .Wait(300)
+    assert g.ask(Visitor { address: "2.2.2.2", name: "fin" }, 2 * s) is .Come
+    assert g.ask(Visitor { address: "1.1.1.1", name: "fin", known: true, device: "tv" }, 2 * s) is .Come
+    // Another name from there has to wait as well: that is guessing too.
+    assert g.ask(Visitor { address: "1.1.1.1", name: "ann" }, 2 * s) is .Wait(300)
+    assert g.ask(bad, 2000 * s) is .Come
+}
+
+test "one place can't hold up another" {
+    let g = Guard {}
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    let scan: u64 = 0
+    let .Whole { req } = http.next_request_with_limits(raw.view_of(), mut scan, http.ConnLimits { max_head: 1000, max_headers: 10, max_body: 0 }) else {
+        assert false
+        return
+    }
+    let job = peebee.serve.Job { line: 0, req: http.Request.from_wire(req, raw) }
+    let (bad, owner) = (Visitor { address: "1.1.1.1", name: "fin" }, Visitor { address: "2.2.2.2", name: "fin" })
+    for _ in 0..8 { g.line_up(job, bad) }
+    assert g.ask(bad, 1) is .Wait(1)
+    g.line_up(job, owner)
+    g.line_up(job, Visitor { address: "1.1.1.1", name: "fin", known: true, device: "tv" })
+    let order: Vec<str> = []
+    while g.next() is .Some(t) { order.push(if t.who.known { "tv" } else { t.who.address.clone() }) }
+    assert order[0..4] == ["tv", "1.1.1.1", "2.2.2.2", "1.1.1.1"] && order.len() == 10
+}
+
+test "one's own right password doesn't clear guesses at someone else's" {
+    let g = Guard {}
+    for _ in 0..25 { g.wrong(Visitor { address: "1.1.1.1", name: "fin" }, 1) }
+    g.right(Visitor { address: "1.1.1.1", name: "mallory" })
+    assert g.ask(Visitor { address: "1.1.1.1", name: "fin" }, 1) is .Wait(_)
+}
+
+test "guesses from everywhere slow a name down, but not where it has signed in before" {
+    let g = Guard {}
+    g.right(Visitor { address: "9.9.9.9", name: "fin" })
+    for i in 0..80 { g.wrong(Visitor { address: "1.1.1.$i", name: "fin" }, 1) }
+    assert g.ask(Visitor { address: "3.3.3.3", name: "fin" }, 1) is .Wait(10)
+    assert g.ask(Visitor { address: "9.9.9.9", name: "fin" }, 1) is .Come
+}
+
+test "made-up names don't fill the memory" {
+    let g = Guard {}
+    for i in 0..30000 { g.wrong(Visitor { address: "1.1.${i / 250}.${i % 250}", name: "n$i" }, 1) }
+    assert g.tallies.len() <= MOST_TALLIES + 3
+}
+
+test "whose address counts" {
+    let g = Guard { proxies: [0x0a000005] }
+    let here: u32 = 0x7f000001
+    assert g.address(here, "") == "127.0.0.1"
+    assert g.address(here, "6.6.6.6, 203.0.113.7") == "203.0.113.7"
+    assert g.address(0x0a000005, "203.0.113.7") == "203.0.113.7"
+    // Someone who isn't a proxy says so.
+    assert g.address(0x08080808, "203.0.113.7") == "8.8.8.8"
+    assert g.address(here, "nonsense") == "127.0.0.1"
+    assert g.address(here, "2001:db8:1:2:3:4:5:6") == g.address(here, "2001:db8:1:2:ffff::1")
+    assert g.address(here, "::ffff:203.0.113.7") == "203.0.113.7"
+}
