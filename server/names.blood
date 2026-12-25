@@ -17,14 +17,14 @@ pub fn year_in(name: str) -> Option<i64> {
     let bs: [u8] = name
     let found: Option<i64> = .None
     for i in 1..bs.len {
-        if i + 4 > bs.len || !parts(bs[i - 1]) || !(i + 4 == bs.len || parts(bs[i + 4])) { continue }
+        if i + 4 > bs.len || !between(bs[i - 1]) || !(i + 4 == bs.len || between(bs[i + 4])) { continue }
         let .Some((n, end)) = number_at(bs, i) else { continue }
         if end == i + 4 && n >= 1900 && n < 2100 { found = .Some(n) }
     }
     found
 }
 /// What stands between the words of a file's name.
-priv fn parts(b: u8) -> bool { b == ' ' || b == '.' || b == '_' || b == '-' || b == '(' || b == ')' || b == '[' || b == ']' }
+priv fn between(b: u8) -> bool { b == ' ' || b == '.' || b == '_' || b == '-' || b == '(' || b == ')' || b == '[' || b == ']' }
 
 /// A film's name without the `cd2` or `part 2` at its end, and that number, or 0 if there is none.
 pub fn split_part(stem: str) -> (str, i64) {
@@ -38,8 +38,8 @@ pub fn split_part(stem: str) -> (str, i64) {
     for word in ["cd", "dvd", "part", "pt", "disc", "disk"] {
         if !before.ends_with(word) || before.len() == word.len() { continue }
         let at = before.len() - word.len()
-        if !parts(bs[at - 1]) { continue }
-        while at > 0 && parts(bs[at - 1]) && bs[at - 1] != ')' && bs[at - 1] != ']' { at -= 1 }
+        if !between(bs[at - 1]) { continue }
+        while at > 0 && between(bs[at - 1]) && bs[at - 1] != ')' && bs[at - 1] != ']' { at -= 1 }
         if at > 0 { return (stem[0..at].clone(), n) }
     }
     (stem.clone(), 0)
@@ -263,7 +263,7 @@ test "years in names" {
     for name in ["Red (2019)", "Red.2019.1080p.WEB", "Red 2019", "Red [2019]", "Red (2019) [1080p]", "Red_2019_x", "Red - 2019", "Red (1984) (2019)", "Red.1984.2019.DVDRip", "Red 2160p 2019", "Red (2017-2019)", "Red  (2019) ", "2012 (2019)"] { assert year_in(name) == .Some(2019) }
     for name in ["1917", "2001 A Space Thing", "Red.1080p", "Red 1920x1080", "Red 3021", "Red 1899.x", "Red x2019", "Red 20190", "Red", ""] { assert year_in(name) is .None }
 }
-test "parts" {
+test "films in several parts" {
     for name in ["Red cd2", "Red - part 2", "Red.CD2", "Red disc02"] { assert split_part(name) == ("Red", 2) }
     assert split_part("Red (2019) cd1") == ("Red (2019)", 1)
     for name in ["Red 2", "Red", "Rampart 2", "Red part 100", "cd1", "part 1", ""] { assert split_part(name) == (name.clone(), 0) }
