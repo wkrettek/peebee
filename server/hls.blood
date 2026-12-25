@@ -225,7 +225,7 @@ priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { pe
         draw
         video, audio: if audio >= 0 { .Some(audio) } else { .None }
         copy_video: draw is .None && a.q_is("VideoCodec", "copy") && v.codec == "h264", copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && peebee.pick.stream_carries(s.codec)
-        video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, 200000000), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, 8)
+        video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, peebee.pick.MOST_RATE), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, peebee.pick.MOST_CHANNELS)
     }
     make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
 }
