@@ -49,7 +49,7 @@ c7adbaed380a8aa3 AUTH-7 signing out ends the token
 fc819f3b6ff395dd AUTH-8 a new sign-in replaces only its own device's token
 ac21e14cff796150 AUTH-9 the right password works while others guess
 be6fcd0c14fca373 DIFF-29 guessing gets slower and slower
-4dbed75d93397e24 AUTH-10 the address behind a proxy
+de4dc4b16c8d43a4 AUTH-10 the address behind a proxy
 af60337e5b5e7ed0 LIB-1 added libraries are listed with their kind and folders
 4e62bb43e9e23009 LIB-17 looking through folders
 026cf121b7bb1529 LIB-2 a folder that does not exist is refused
@@ -199,6 +199,8 @@ ab0920d216f96179 DIFF-800 DIFF-803 a hidden film by its ID, and what is in a hid
 49ec698717949f6a LIMIT-3 hours
 dc82edffd424bfec LIMIT-2 switching someone off
 a80dcb382eb3821e DIFF-802 a film whose rating nobody knows
+f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
+f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
 ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
 55e703f352da8f34 DIFF-1183 a film that is really a list of other files
 dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
@@ -230,6 +232,7 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 7f6402416f6d7a13 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+7fcfe4a13f158fe4 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
