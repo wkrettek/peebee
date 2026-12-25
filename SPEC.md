@@ -83,9 +83,11 @@ server. The only exception is posters (IMG-1): apps load them as plain images, w
 sign-in, so they are protected by an ID nobody can guess (DIFF-13). There is no online account, and no
 way to make a library public.
 
-**Nothing about a library leaves the server.** It never sends a film's title, a file's name or an ID to
-another company, not even to look up a poster or a description. It may use a database that was downloaded
-whole and is searched here, because then nobody learns what is being looked for.
+**Looking films up online works as in Jellyfin, but with a warning first.** Before the first lookup, the
+administrator is told in plain words what is sent (titles, years and IDs, from this server's address), to
+which company, and can say no. That is asked when a library is added, with looking up already chosen, and
+each library can turn it off later. A library added through the API follows Jellyfin's own options. File
+names, users and what anyone watches are never sent.
 
 ### System
 
@@ -406,7 +408,7 @@ client, and never includes a password.
 ## Not specified yet
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
-descriptions, cast and genres from files or from a downloaded database; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
+online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; live updates about new films; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.
