@@ -8,6 +8,8 @@ struct State {
     surface: ui.web.Surface<peebee.app.Msg>
     /// What `app_trail` last gave.
     trail: str = ""
+    /// The same for `app_playing`.
+    playing: str = ""
     /// Text waiting for JavaScript to copy it out.
     out: str
 }
@@ -100,6 +102,24 @@ pub fn app_trail(handle: u64) -> u32 {
     let now = std.json.encode<Vec<str>>(s.app.trail())
     if now == s.trail { return 0 }
     s.trail = now.clone()
+    s.out = now
+    s.out.len().to_u32()
+}
+
+/// Readies what plays, as JSON, or `false` for nothing, and gives its length, or 0 if it is still the same. The browser
+/// knows best where the film is, so that doesn't count.
+@export("app_playing")
+pub fn app_playing(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let now = "false"
+    if s.app.playing() is .Some(p) {
+        p.at = 0.0
+        p.level = 0.0
+        now = std.json.encode<peebee.app.Playing>(p)
+    }
+    if now == s.playing { return 0 }
+    s.playing = now.clone()
     s.out = now
     s.out.len().to_u32()
 }
