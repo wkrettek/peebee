@@ -121,8 +121,8 @@ pub fn daily(data: str) needs { std.sys.Fs, std.sys.Clock } fails { Lost, std.sy
         std.sys.Fs.remove("$raw$end") ?? ()
         if std.sys.Fs.exists("$data/peebee.db$end")? { let _ = std.sys.Fs.copy_file("$data/peebee.db$end", "$raw$end")? }
     }
-    let fine = try { provide { sql.sqlite.Open(raw, .{}) } { sql"PRAGMA integrity_check".scalar<str>()? == "ok" } } catch { _ => false }
-    if !fine { fail Lost { why: "the database in $data is damaged on the disk. Until the server is restarted everything works, and then it will not start. ${advice(data, newest(data)?)}" } }
+    let said = try { provide { sql.sqlite.Open(raw, .{}) } { sql"PRAGMA integrity_check".scalar<str>()? } }
+    if said != .Ok("ok") { fail Lost { why: "the database in $data is damaged on the disk. Until the server is restarted everything works, and then it will not start. ${advice(data, newest(data)?)}" } }
     let to = "$dir/peebee-${day()}.db"
     for end in ["-wal", ""] { if std.sys.Fs.exists("$raw$end")? && std.sys.Fs.stat("$raw$end")?.len > 0 { std.sys.Fs.rename("$raw$end", "$to$end")? } }
     tidy(dir, false)?

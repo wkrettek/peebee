@@ -290,6 +290,8 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
         if std.sync.Shared.with_mutex(state, { mut st => st.copy_is_due() }) {
             copy_now(data) catch { copies.Lost { why } => std.sys.Stdio.eprintln("peebee: there is no copy of the database for today: $why") }
             std.sync.Shared.with_mutex(state) { mut st => st.copy_at = .Some(std.sys.Clock.now() + copies.DAY_NS) }
+            // Reading it through took memory that isn't needed again for a day.
+            let _ = std.mem.trim_heap()
             continue
         }
         if std.sync.Shared.with_mutex(state, { mut st => st.takes_again() }) {
