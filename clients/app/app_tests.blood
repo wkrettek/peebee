@@ -121,3 +121,34 @@ test "an answer that comes after signing out changes nothing" {
     a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies"}]}"# })
     assert a.views.is_empty() && a.screen() == .SignIn
 }
+
+test "Enter goes to the box that is still empty, and signs in when none is" {
+    let a = fresh("http://s", "")
+    let form = ui.key("sign-in").child("form")
+    assert a.aim == form.child("name")
+    a.here = form.child("name")
+    type_into(mut a.name, "fin")
+    press(mut a, .Enter)
+    assert a.aim == form.child("password") && request(mut a).0 == 0
+    a.here = form.child("password")
+    type_into(mut a.pass, "secret")
+    press(mut a, .Enter)
+    assert request(mut a).2 == "http://s/Users/AuthenticateByName"
+}
+
+test "after an ended sign-in the same person goes on where they were, and nobody else" {
+    for (user, far) in [("u1", 2u64), ("u2", 0u64)] {
+        let a = signed_in()
+        a.hear(.Follow { trail: ["library/m", "item/f1"] })
+        let _ = a.take()
+        a.ask(.Views, "GET", "/UserViews", "")
+        a.hear(.Reply { id: a.last_id, status: 401, body: "" })
+        assert a.screen() is .SignIn && a.aim == ui.key("sign-in").child("form").child("password")
+        let _ = a.take()
+        type_into(mut a.pass, "secret")
+        press(mut a, .SignIn)
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status: 200, body: WELCOME.replace("u1", user) })
+        assert a.trail().len() == far
+    }
+}

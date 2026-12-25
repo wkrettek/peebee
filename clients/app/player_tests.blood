@@ -67,6 +67,24 @@ test "a file that will not play after all is converted, once" {
     assert a.screen() == .Home && !a.player.open
 }
 
+test "a film's own picture is tried in a stream too, before another is made" {
+    let repacked = STREAM.replace("\"TranscodingUrl\"", "\"TranscodingContainer\":\"mp4\",\"TranscodingUrl\"")
+    let a = watching(5.0, FILE)
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (id, _, _, _, body) = request(mut a)
+    assert body.contains("\"EnableDirectPlay\":false") && body.contains("\"AllowVideoStreamCopy\":true")
+    a.hear(.Reply { id, status: 200, body: repacked })
+    let _ = a.take()
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let (again, _, _, _, last) = request(mut a)
+    assert last.contains("\"AllowVideoStreamCopy\":false") && last.contains("\"StartTimeTicks\":50000000,")
+    a.hear(.Reply { id: again, status: 200, body: STREAM })
+    assert wishes(mut a) == ["play http://s/videos/f1/master.m3u8?x=1 true 5.0 true"]
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    assert a.player.failed
+}
+
 test "the server hears of the start, every ten seconds, each pause and jump, and the end" {
     let a = watching(0.0, FILE)
     let _ = a.take()

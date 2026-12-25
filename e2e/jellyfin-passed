@@ -50,7 +50,7 @@ d078c29301828c83 SYS-3 paths ignore case and IDs may have dashes
 350a7ac8ebfc66ae BROWSE-5 a window of a list keeps the full total
 9eb5ac23b5d7cdd7 BROWSE-6 search finds part of a name
 52e885b884513985 BROWSE-7 a search is never run as a query
-c7012395e061cca9 BROWSE-8 an item describes its file and tracks
+ac81e8202116e4e8 BROWSE-8 an item describes its file and tracks
 cd3e051fec6a4ca6 BROWSE-9 an unknown item is 404
 de96b7e24174e3c5 BROWSE-10 latest has films and shows
 2ad7bc0e50d0140b BROWSE-13 a search puts names that start with the text first
@@ -94,7 +94,15 @@ b1d429bdf275864e HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
+032175a42aa06385 HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
 0541917369811624 DIFF-4 a segment past the end
+a991e0d725a418ba PICK-8 AV1 is played as it is by a device that takes it
+591e9e5618946154 PICK-8 AV1 is played as it is by a device that takes it
+d925f8dcdbb52728 HLS-9 a 4K film in HDR is repacked
+336d93742f366541 HLS-10 a late piece of a repacked film can be asked for first
+ea46b97c738ff483 DIFF-1500 what the list calls AV1
+2bab633819eef972 HLS-11 a device without the picture gets H.264
+a70c77fa4e68e0a3 HLS-11 DIFF-1501 on a slow line the picture is made smaller
 19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
 3f13606cc7987654 SUB-2 a subtitle comes with its address
 851918bb448897a1 SUB-3 subtitles as SRT and as a list
@@ -116,7 +124,7 @@ d88ab6366b1d65e2 VER-1 VER-2 one film with its versions
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
 c972472d49903035 VER-5 previews of each version
 4936ca8e48b45536 DIFF-777 DIFF-778 versions named in other ways
-279ef5c8e3ec7c0c TRACK-1 DIFF-772 settings are kept
+844dd92bf73a291a TRACK-1 DIFF-772 settings are kept
 6526541d8fff070e TRACK-2 the sound
 53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
 d05d3615f904f2cb DIFF-770 all the words for someone who does not follow the sound
@@ -128,7 +136,7 @@ b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
 3b0e0c015f67a68c DIFF-1184 who may read the database
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
-2cddecd46b0ea215 WATCH-2 favourites
+f058f73467b055a5 WATCH-2 favourites
 986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way

@@ -38,6 +38,7 @@ e2e/  perf/        tests and measurements
 | `hls.blood` | what apps ask about playing: the choice, playlists, pieces, subtitles |
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
 | `look.blood` | not part of the server: says what we read from a film, a picture or a subtitle, for `e2e/run.sh files` |
+| `light.blood` | the colours of HDR films on ordinary screens |
 | `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
@@ -89,6 +90,10 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
 
 - **Copy first.** A picture is encoded only if the device can't decode it, it is over the limit, or the
   file has no index to say where it can be cut.
+- **AV1, HEVC and VP9 are copied into pieces of MP4** (`Recipe.mp4`), because MPEG-TS can't carry them. ffmpeg puts
+  the same head in front of each piece. `Order.Head` answers with it once, and `Sending.skip` leaves it out of the
+  rest. If such a film can't be cut, it is encoded into MPEG-TS after all, which only `media.blood` knows. So
+  that writes the master list as well.
 - **A piece is always at the same place,** whichever ffmpeg made it. Each one starts counting at its own
   first piece, and `-output_ts_offset` moves it to where that belongs. So a seek just starts another.
 - **ffmpeg starts when an app asks how to play,** which hides most of its start. It is paused two pieces
@@ -129,6 +134,8 @@ A sheet of 100 is made when an app asks for it, on a second thread, so that post
   hour with a network drive, which can't tell us about changes.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
+- **A list in another order is only sorted as far as it is shown.** `rank` in `browse.blood` works out once what each
+  item is sorted by, and drops those that come too late.
 - **A scan is saved for 10 ms at a time,** and requests are answered in between, because the first one of a very
   large library takes seconds. `State.items` changes once, when all of it is saved. A change that must not be
   overtaken by the rest calls `finish_saving` first. `perf/big.mjs` measures a small and a very large library.

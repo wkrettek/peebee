@@ -4,6 +4,8 @@ namespace peebee.files
 /// A file to send: where it is, and what to call it.
 pub struct Sending {
     pub path: str, pub mime: str
+    /// How much of the file's start is left out, as if it weren't there.
+    pub skip: u64 = 0
     /// Whole header lines to add.
     pub more: str = ""
     /// Nobody has to sign in for it, so whoever asks isn't trusted to hold a place while they don't read.
@@ -75,7 +77,7 @@ pub fn open(f: Sending, req: http.Request, date: [u8], keep: bool, mut out: std.
         // Never waits, even if the name turns out to be a pipe.
         let fd = std.sys.Fs.open(f.path, .ReadNonBlock)?
         match try std.sys.Fs.stat_fd(fd) {
-            .Ok(s) if s.kind is .File => (std.os.into_raw(move fd), s.len, s.modified)
+            .Ok(s) if s.kind is .File => (std.os.into_raw(move fd), s.len - std.num.min(f.skip, s.len), s.modified)
             _ => {
                 std.sys.Fs.close_quiet(move fd)
                 fail std.sys.io(.NotFound, f.path)
@@ -120,7 +122,7 @@ pub fn open(f: Sending, req: http.Request, date: [u8], keep: bool, mut out: std.
         std.sys.Fs.close_quiet(std.os.from_raw(fd))
         return .None
     }
-    .Some((fd, at, left))
+    .Some((fd, f.skip + at, left))
 }
 
 test "gzip is only sent to those who take it" {

@@ -26,6 +26,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
 ///
 /// It also asks for the posters that are needed, so call it before taking what the app wants done.
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let aimed = a.take_aim(mut scene)
     let was = a.focus
     let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let listed = a.in_list
@@ -36,7 +37,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     }
     let drifted = a.adrift
     a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
-    let redraw = scrolled || a.in_list != listed || a.adrift != drifted
+    let redraw = aimed || scrolled || a.in_list != listed || a.adrift != drifted
     let at: f32 = if a.screen() is .Library { id, name: _ } { scene.scroll_of(ui.key("library").child(id)) } else { 0.0 }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
@@ -49,6 +50,18 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     a.upto = upto
     a.want_posters(a.across)
     !same || redraw
+}
+
+/// Gives the focus to the box that should have it, once that is on the screen.
+fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let id = a.aim
+    let aimed = !id.is_none() && !(scene.rect_of(id) is .None)
+    if aimed {
+        a.aim = ui.Id.none()
+        let _ = scene.input_with(mut a, .Focus { id }, draw, on)
+    }
+    a.here = scene.focused()
+    aimed
 }
 
 /// How much of a list shows past the control that has the focus: enough for the next one to show too,

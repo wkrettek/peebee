@@ -271,7 +271,10 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
     if narrow.any { out.retain { n => narrow.has(st.items[n]) } }
     if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
-    sort(a, mut out, term, user, st)
+    // Only the part that is shown has to be in order, unless it is about what comes before and after an item.
+    let limit = a.q_int("limit")? ?? -1
+    let most = if limit < 0 || a.q("adjacentTo") is .Some(_) { out.len() } else { std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64() + limit.to_u64() }
+    sort(a, mut out, most, term, user, st)
     if a.q_id("adjacentTo")? is .Some(middle) { neighbours(mut out, middle, st) }
     out
 }
@@ -280,8 +283,9 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
 @derive(Copy)
 priv enum Key { Name, Year, Added, Length, Number, Season, Plays, Last, Watched, Unwatched, Favourite, Random }
 
-/// Sorts places that are in name order. Items that are equal by every key stay in it.
-priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, user: peebee.Id, st: peebee.State) needs { std.sys.Clock } {
+/// Sorts places that are in name order. Items that are equal by every key stay in it. After the first `most` the
+/// order may be any.
+priv fn sort(a: peebee.Ask, mut found: Vec<u64>, most: u64, term: str, user: peebee.Id, st: peebee.State) needs { std.sys.Clock } {
     let orders = a.q_all("sortOrder")
     let keys: Vec<(Key, bool)> = []
     for name in a.q_all("sortBy") {
@@ -318,41 +322,74 @@ priv fn sort(a: peebee.Ask, mut found: Vec<u64>, term: str, user: peebee.Id, st:
         if keys[0].1 { found.reverse() }
         return
     }
-    let seed = std.sys.Clock.now()
-    found.sort_by { x, y =>
-        let order: Ordering = .Equal
-        for (key, down) in keys {
-            let by = compare(key, x, y, seed, user, st)
-            if by is .Equal { continue }
-            order = if down { by.reverse() } else { by }
-            break
+    rank(mut found, most, keys, std.sys.Clock.now(), user, st)
+}
+
+/// An item's place, and what it is sorted by first. The smallest comes first.
+@derive(Copy)
+priv struct Ranked { first: i64, place: u64 }
+
+/// At least this many are gathered before they are put in order.
+priv const HANDFUL: u64 = 256
+
+/// Puts the first `most` of `found` in the order that `keys` ask for, and the others after them. What an item is
+/// sorted by is worked out once, and those that come too late are dropped at once: a large library has
+/// thousands of films for each one on the screen.
+priv fn rank(mut found: Vec<u64>, most: u64, keys: Vec<(Key, bool)>, seed: u64, user: peebee.Id, st: peebee.State) {
+    if most == 0 || keys.is_empty() { return }
+    let room = if most >= found.len() / 2 { found.len() + 1 } else { std.num.max(most * 2, HANDFUL) }
+    let best: Vec<Ranked> = []
+    let rest: Vec<u64> = []
+    let last: Option<Ranked> = .None
+    for n in found {
+        let r = Ranked { first: value(keys[0], n, seed, user, st), place: n }
+        if last is .Some(l) && by_all(r, l, keys, seed, user, st) is .Greater {
+            rest.push(n)
+            continue
         }
-        if order is .Equal { x.cmp(y) } else { order }
+        best.push(r)
+        if best.len() < room { continue }
+        best.sort_by { x, y => by_all(x, y, keys, seed, user, st) }
+        for i in most..best.len() { rest.push(best[i].place) }
+        best.truncate(most)
+        last = .Some(best[most - 1])
     }
+    best.sort_by { x, y => by_all(x, y, keys, seed, user, st) }
+    found.clear()
+    for r in best { found.push(r.place) }
+    found.append_copy(rest)
+}
+
+priv fn by_all(x: Ranked, y: Ranked, keys: Vec<(Key, bool)>, seed: u64, user: peebee.Id, st: peebee.State) -> Ordering {
+    if x.first != y.first { return x.first.cmp(y.first) }
+    for i in 1..keys.len() {
+        let by = value(keys[i], x.place, seed, user, st).cmp(value(keys[i], y.place, seed, user, st))
+        if !(by is .Equal) { return by }
+    }
+    x.place.cmp(y.place)
 }
 
 priv fn starts(i: peebee.Item, term: str) -> bool { i.search.starts_with(term) || i.sort.starts_with(term) }
 
-/// "No" before "yes".
-priv fn order(a: bool, b: bool) -> Ordering { (if a { 1u8 } else { 0 }).cmp(if b { 1u8 } else { 0 }) }
-
-priv fn compare(key: Key, x: u64, y: u64, seed: u64, user: peebee.Id, st: peebee.State) -> Ordering {
-    let a = st.items[x]
-    let b = st.items[y]
-    match key {
-        .Name => x.cmp(y)
-        .Year => (a.year ?? 0).cmp(b.year ?? 0)
-        .Added => a.added.cmp(b.added)
-        .Length => a.media.ticks.cmp(b.media.ticks)
-        .Number => (a.number ?? 0).cmp(b.number ?? 0)
-        .Season => (a.season_number ?? 0).cmp(b.season_number ?? 0)
-        .Plays => st.watch(user, a.id).plays.cmp(st.watch(user, b.id).plays)
-        .Last => st.watch(user, a.id).last.cmp(st.watch(user, b.id).last)
-        .Watched => order(peebee.watch.watched(a, user, st), peebee.watch.watched(b, user, st))
-        .Unwatched => order(peebee.watch.watched(b, user, st), peebee.watch.watched(a, user, st))
-        .Favourite => order(st.watch(user, a.id).favourite, st.watch(user, b.id).favourite)
-        .Random => a.id.shuffled(seed).cmp(b.id.shuffled(seed))
+/// What an item is sorted by. Downwards it is turned around, so that the smallest always comes first.
+priv fn value(by: (Key, bool), n: u64, seed: u64, user: peebee.Id, st: peebee.State) -> i64 {
+    let i = st.items[n]
+    let up = match by.0 {
+        .Name => n.to_i64()
+        .Year => i.year ?? 0
+        .Added => i.added
+        .Length => i.media.ticks
+        .Number => i.number ?? 0
+        .Season => i.season_number ?? 0
+        .Plays => st.watch(user, i.id).plays
+        .Last => st.watch(user, i.id).last
+        // "No" before "yes".
+        .Watched => if peebee.watch.watched(i, user, st) { 1 } else { 0 }
+        .Unwatched => if peebee.watch.watched(i, user, st) { 0 } else { 1 }
+        .Favourite => if st.watch(user, i.id).favourite { 1 } else { 0 }
+        .Random => (i.id.shuffled(seed) >> 1).to_i64()
     }
+    if by.1 { -1 - up } else { up }
 }
 
 /// What is new to this user: the newest films, and the shows with episodes they haven't seen. One such
@@ -454,11 +491,49 @@ priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     let size = size ?? peebee.pictures.Size {}
     let tag = peebee.dto.picture_tag(i)
     if peebee.pictures.known(st.pictures, i.id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
-    .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, sheet: .None, more, size })
+    .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, range: if i.still { peebee.tracks.range(i) } else { "SDR" }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, sheet: .None, more, size })
 }
 
 test "what is HD, and what is 4K" {
     for s in [(1200i64, 600i64), (1278, 720), (1280, 720), (2000, 2000), (3798, 1600)] { assert is_hd(s) && !is_uhd(s) }
     for s in [(2880i64, 2160i64), (3800, 1600), (3840, 1000)] { assert is_uhd(s) && !is_hd(s) }
     for s in [(1198i64, 600i64), (960, 1080), (0, 0)] { assert !is_hd(s) && !is_uhd(s) }
+}
+
+test "the first of a sorted list are the same, however many are asked for" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        let st = peebee.State.load()?
+        let me = peebee.Id.random()?
+        for n in 0..3000u64 {
+            let id = peebee.Id.random()?
+            st.items.push(peebee.Item { id, kind: .Movie, library: me, parent: me, name: "", sort: "", search: "", path: "", year: if n % 9 == 0 { .None } else { .Some((n * 7919 % 13).to_i64()) }, added: (n * 104729 % 97).to_i64() - 40 })
+        }
+        let all: Vec<u64> = []
+        for n in 0..3000u64 { all.push(n) }
+        // The plain way, to compare with.
+        let plain = all.clone()
+        plain.sort_by { x, y =>
+            let a = st.items[x]
+            let b = st.items[y]
+            (b.year ?? 0).cmp(a.year ?? 0).then(a.added.cmp(b.added)).then(x.cmp(y))
+        }
+        let orders: Vec<Vec<(Key, bool)>> = [[(.Year, true), (.Added, false)], [(.Random, false)], [(.Random, true), (.Name, false)], [(.Added, true)], [(.Name, true)]]
+        for keys in orders {
+            let whole = all.clone()
+            rank(mut whole, 3000, keys, 7, me, st)
+            if keys[0].0 is .Year { assert whole == plain }
+            for most in [0u64, 1, 2, 100, 255, 256, 257, 1400, 1500, 2999, 5000] {
+                let some = all.clone()
+                rank(mut some, most, keys, 7, me, st)
+                let shown = std.num.min(most, 3000)
+                assert some.slice(0, shown) == whole.slice(0, shown)
+                // Nothing is lost or listed twice.
+                some.sort()
+                assert some == all
+            }
+        }
+        let none: Vec<u64> = []
+        rank(mut none, 5, [(Key.Added, false)], 7, me, st)
+        assert none.is_empty()
+    }
 }
