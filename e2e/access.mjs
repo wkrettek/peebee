@@ -81,6 +81,7 @@ export const CALLS = {
 
   'GET useritems/resume': row('user', '/UserItems/Resume'),
   'GET useritems/*/userdata': row('user', c => `/UserItems/${c.film}/UserData`),
+  'POST useritems/*/userdata': row('user', c => `/UserItems/${c.film}/UserData`),
   'POST userplayeditems/*': row('user', c => `/UserPlayedItems/${c.film}`),
   'DELETE userplayeditems/*': row('user', c => `/UserPlayedItems/${c.film}`),
   'POST userfavoriteitems/*': row('user', c => `/UserFavoriteItems/${c.film}`),

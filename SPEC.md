@@ -101,6 +101,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
 | DIFF-1183 | A file called `Film.mp4` that is really a list of other files | opens those, wherever they are, and offers to play them | nothing in it can be played | Whoever can put a file in a library, such as through a download, could otherwise see any film on the disk |
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
+| DIFF-1220 | Setting a place in a film that is before its start or after its end, through `UserData` | keeps it | 400, nothing changes | No player can resume there, as in DIFF-14 |
 | DIFF-1190 | Jumping to a moment of a recording in MPEG-TS that has to be encoded | shows the next keyframe, standing still, until the film gets there: seconds are never seen | shows that moment | The file has no index, so ffmpeg can only guess where a moment is |
 | DIFF-1191 | A DVD's subtitle is drawn in, and the last one doesn't say when it ends | the last piece is 2 s longer than the playlist says | it ends with the film | Nothing is left to show, and the next episode should start |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
@@ -453,6 +454,7 @@ running time.
 | WATCH-8 | Rewatching something keeps it watched, and gives it a resume point too. |
 | WATCH-9 | Reports need a sign-in. |
 | WATCH-10 | "Continue watching" and "Next up" keep to the library asked for, and "Continue watching" to the kinds asked for. |
+| WATCH-1220 | `POST /UserItems/ID/UserData` sets what is kept about an item for this user: `Played`, `PlaybackPositionTicks`, `PlayCount`, `LastPlayedDate` and `IsFavorite`. Only what is sent changes, and a place is kept as it is, without the rules of WATCH-3. Of a show or a season it only takes `IsFavorite`. A value of the wrong kind is 400. |
 
 ---
 
@@ -634,6 +636,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1223 | The player has "Mute" and "Volume". M and the up and down arrow keys do the same. The next film is as loud as the last, also after closing the client, which then never starts muted. Where only the device itself sets the volume, as on an iPhone, neither is there. |
 | APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
+| APP-1226 | A place in a film isn't lost by one wrong press. After "Mark watched" on a film that you were in the middle of, and after "Play" where "Resume" was meant, its page says where you were, with "Undo", which brings the place back. It stays until you do something else there or leave the page. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 
 ---

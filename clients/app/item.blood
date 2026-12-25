@@ -13,6 +13,8 @@ pub struct Item {
     /// The running time, and where to go on from. A tick is a tenth of a microsecond.
     pub ticks: i64 = 0, pub position: i64 = 0
     pub played: bool = false, pub favourite: bool = false
+    /// How often it was played, and when last, as the server writes it.
+    plays: i64 = 0, last: str = ""
     /// The show and the season an episode is from.
     pub series: str = "", pub season: str = ""
     /// The poster's path on the server, or empty. An episode has its show's.
@@ -25,6 +27,56 @@ pub struct Shelf { pub key: str, pub items: Vec<Item> }
 /// What the person last chose for an item. An answer to request `upto` or an earlier one may be older
 /// than the change, so it doesn't count.
 struct Change { id: str, what: Flag, to: bool, upto: u64 }
+
+/// What an item was like before a press that lost the person's place in it, and what to say about that.
+@derive(Eq, Show)
+struct Lost { id: str, played: bool, position: i64, plays: i64, last: str, words: str }
+
+/// What there is to lose of `i`. Someone at its start has no place.
+fn Item.to_lose(i: Item, deed: str) -> Option<Lost> {
+    if i.position <= 0 { return .None }
+    .Some(Lost { id: i.id.clone(), played: i.played, position: i.position, plays: i.plays, last: i.last.clone(), words: "$deed You were at ${clock(i.position)}." })
+}
+
+/// Brings back the place in [[App.lost]], on the screen at once.
+fn App.undo(mut a: App) {
+    let .Some(l) = std.mem.take(mut a.lost) else { return }
+    a.changes.retain { c => c.id != l.id || c.what != .Played }
+    for s in mut a.shelves { for i in mut s.items { if i.id == l.id {
+        i.played = l.played
+        i.position = l.position
+    } } }
+    a.returning = .Some(l)
+    a.give_back()
+}
+
+/// Whether the server still has to hear, or to answer, something that the person did.
+pub fn App.unsaid(a: App) -> bool {
+    a.returning is .Some(_) || a.waiting.any({ w => match w.want { .Stopped | .Returned | .Mark { .. } => true, _ => false } })
+}
+
+/// Tells the server, once it has answered what was lost by. Otherwise that might come second.
+fn App.give_back(mut a: App) {
+    let .Some(l) = a.returning else { return }
+    if a.waiting.any({ w => match w.want { .Stopped => true, .Mark { id, what, to: _ } => id == l.id && what == .Played, _ => false } }) { return }
+    a.give_back_now()
+}
+
+/// The same without waiting, for when nobody will be there to hear the answer.
+fn App.give_back_now(mut a: App) {
+    let .Some(l) = a.returning else { return }
+    let body = std.json.encode<Kept>(Kept { played: l.played, position: l.position, plays: l.plays, last: if l.last.is_empty() { .None } else { .Some(l.last.clone()) } })
+    let path = "/UserItems/${l.id}/UserData?userId=${a.me.user}"
+    a.returning = .None
+    a.ask(.Returned, "POST", path, body)
+}
+@derive(std.Json)
+struct Kept {
+    @std.Json(rename: "Played") played: bool
+    @std.Json(rename: "PlaybackPositionTicks") position: i64
+    @std.Json(rename: "PlayCount") plays: i64
+    @std.Json(rename: "LastPlayedDate") last: Option<str>
+}
 
 fn number(v: std.json.Value, key: str) -> i64 { if v.get_view(key) is .Some(x) { (x.as_f64() ?? 0.0).to_i64() } else { 0 } }
 /// The longest time that is believed, a year in ticks. More would overflow where something is added to it.
@@ -61,6 +113,8 @@ fn Item.watch(mut i: Item, u: std.json.Value) {
     i.played = truth(u, "Played")
     i.favourite = truth(u, "IsFavorite")
     i.position = time_in(u, "PlaybackPositionTicks")
+    i.plays = number(u, "PlayCount")
+    i.last = text(u, "LastPlayedDate")
 }
 
 /// One item, a list of them, or a list inside `Items`: the server answers in all three ways.
@@ -104,6 +158,7 @@ fn App.ask_for(mut a: App, key: str, path: str) { a.ask(.Shelf { key: key.clone(
 fn App.go(mut a: App, move s: Screen) {
     a.note = ""
     a.failed = .None
+    a.lost = .None
     a.leave_place()
     a.screens.push(move s)
     a.enter()
@@ -172,6 +227,7 @@ fn Item.flag(i: Item, what: Flag) -> bool { match what { .Played => i.played, .F
 fn App.flip(mut a: App, id: str, what: Flag) {
     let .Some(i) = a.item(id) else { return }
     let to = !i.flag(what)
+    if what == .Played { a.lost = i.to_lose(if to { "Marked as watched." } else { "Marked as unwatched." }) }
     a.set_flag(id, what, to)
     a.changes.retain { c => c.id != id || c.what != what }
     a.changes.push(Change { id: id.clone(), what, to, upto: std.u64.MAX })
@@ -197,6 +253,8 @@ fn App.marked(mut a: App, id: str, what: Flag, sent: bool, v: std.json.Value) {
 
 /// The server wouldn't make a change, so the screen shows what it was before.
 fn App.refused(mut a: App, id: str, what: Flag, to: bool) {
+    // So nothing was lost either.
+    if what == .Played { a.lost = .None }
     a.changes.retain { c => c.id != id || c.what != what }
     a.set_flag(id, what, !to)
 }
