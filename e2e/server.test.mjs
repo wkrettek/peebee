@@ -639,9 +639,10 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
     writeFileSync(join(dir, 'Kelp (2020)/other.srt'), srt('another name')); copyFileSync(file('Deep Trench (2023)').replace(/\.mp4$/, '.mkv'), at('Kelp (2020)', '.mkv'))
     put('Old Words (2001)', { '.cs.srt': Buffer.concat([Buffer.from('1\r\n00:00:01,000 --> 00:00:03,000\r\n'), Buffer.from([0xe8, 0x65, 0x9a, 0x74, 0x69, 0x6e, 0x61, 13, 10])]), '.ru.srt': Buffer.from('\uFEFF' + srt('юникод'), 'utf16le') })
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file('A Green Sea (2005)'), '-f', 'lavfi', '-i', 'sine=frequency=2000:duration=8', '-map', '0:v', '-map', '0:a', '-map', '1:a', '-c', 'copy', '-c:a:1', 'aac', '-ac:a:1', '1', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fre', at('Old Words (2001)', '.mkv')])
+    put('Twice (2003)', { '.cs.ass': Buffer.from(ass.replace('Signs', '\xe8e\x9atina'), 'latin1') }); copyFileSync(file('A Green Sea (2005)'), at('Twice (2003)', '.mp4'))
     put('Country (2002)', { '.en-US.srt': srt('color') }); copyFileSync(file('A Green Sea (2005)'), at('Country (2002)', '.mp4'))
     assert.equal((await addLibrary(api, 'Subtitled', 'movies', dir)).status, 204)
-    await scan(api, 'the subtitled films', async () => { const all = (await api.movies()).Items; return ['Kelp', 'Old Words', 'Country'].every(n => all.some(i => plain(i.Name) === n && i.RunTimeTicks > 0)) })
+    await scan(api, 'the subtitled films', async () => { const all = (await api.movies()).Items; return ['Kelp', 'Old Words', 'Twice', 'Country'].every(n => all.some(i => plain(i.Name) === n && i.RunTimeTicks > 0)) })
   })
   after(async () => { await api.del('/Library/VirtualFolders?name=Subtitled') })
   test('SUB-4 SUB-5 files beside a film are its subtitles', async () => {
@@ -668,6 +669,19 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
     }
     const old = await sent('Old Words'); assert.deepEqual(await Promise.all(old.map(async t => (await api.get(t.DeliveryUrl)).text.trim().split('\n').at(-1))), ['čeština', 'юникод'])
     const inside = (await pick(api, (await api.movie('Kelp')).Id, only('vtt'))).MediaStreams.at(-1); assert.match((await api.get(inside.DeliveryUrl)).text, /Hello from the trench/)
+  })
+  test('SUB-7 two forms at once', async () => {
+    const { Id } = await api.movie('Twice'), all = await Promise.all(['vtt', 'ass', 'srt'].map(form => api.get(`/Videos/${Id}/${Id}/Subtitles/0/0/Stream.${form}`)))
+    for (const r of all) { assert.equal(r.status, 200); assert.match(r.text, /čeština/) }
+  })
+  test('SUB-13 DIFF-775 languages to choose from', async () => {
+    const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Subtitled').ItemId, of = async type => (await api.get(`/Items/Filters2?userId=${api.userId}&parentId=${lib}&includeItemTypes=${type}`)).json
+    const all = await of('Movie'), values = l => l.map(x => x.Value).sort()
+    assert.deepEqual(values(all.AudioLanguages), ['eng', differs({ jellyfin: 'fre', peebee: 'fra' }), 'und']); assert.deepEqual(values(all.SubtitleLanguages), ['ces', 'deu', 'eng', 'fra', 'nld', 'pt-br', 'rus', 'swe', 'und'])
+    assert.deepEqual(all.SubtitleLanguages.filter(x => /ces|eng|pt|und/.test(x.Value)).map(x => x.Name), ['Czech (ces)', 'English (eng)', 'Portuguese (Brazil) (pt-br)', 'Undetermined (und)'])
+    const none = await of('Episode'); assert.deepEqual([none.AudioLanguages, none.SubtitleLanguages], [[], []])
+    const has = async q => names(await api.movies(`parentId=${lib}&${q}`)); assert.deepEqual(await has('audioLanguages=fra'), differs({ jellyfin: [], peebee: ['Old Words'] })); assert.deepEqual(await has('audioLanguages=fre'), ['Old Words']); assert.deepEqual(await has('subtitleLanguages=ces'), ['Old Words', 'Twice'])
+    assert.ok(!('HasSubtitles' in await api.item((await api.movie('Red Tide')).Id)))
   })
   test('DIFF-32 a language with a country', async () => {
     const [t] = await tracks('Country'); assert.deepEqual([t.Language, t.Title], differs({ jellyfin: [undefined, 'en-US'], peebee: ['eng', 'en-US'] }))
