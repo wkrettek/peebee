@@ -8,6 +8,7 @@ pub fn main() -> u8 {
         let bell = std.sync.Channel.new<()>(1)
         defer std.sync.Channel.release(move bell)
         let paths = std.os.args()
+        if !paths.is_empty() && paths[0].ends_with("s") { return others(paths) }
         let ask = !paths.is_empty() && paths[0] == "--probe"
         for n in (if ask { 1u64 } else { 0u64 })..paths.len() {
             let path = paths[n].clone()
@@ -25,6 +26,39 @@ pub fn main() -> u8 {
         }
         0
     }
+}
+
+/// Pictures (`--pictures`), made as wide as a poster in a list, and subtitles (`--subtitles`), turned into every form we write.
+priv fn others(paths: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    for n in 1..paths.len() {
+        try {
+            std.sys.Stdio.write_out("${paths[n]}\n")?
+            let bytes = std.sys.Fs.read(paths[n])?
+            let made = if paths[0] == "--pictures" {
+                match peebee.pictures.poster(bytes) {
+                    .Ok(.Some((out, ext))) => {
+                        std.sys.Fs.write("${paths[n]}.small.$ext", out)?
+                        "\"$ext\""
+                    }
+                    .Ok(.None) => "\"as it is\""
+                    .Err(_) => "null"
+                }
+            } else {
+                let _ = peebee.beside.has_lines(bytes, "subrip")
+                let _ = peebee.beside.charset(bytes, "")
+                let words = peebee.beside.from_utf16(bytes) ?? std.text.from_utf8_lossy(bytes)
+                let (srt, _) = peebee.cues.turn(words, .Srt)
+                let (list, _) = peebee.cues.turn(words, .Json)
+                let same = (try std.json.Value.parse_bytes(list)).is_ok()
+                "[${srt.len()},$same]"
+            }
+            std.sys.Stdio.write_out("$made\n")?
+        } catch { std.sys.IoError { path: what, kind } => {
+            std.sys.Stdio.eprintln("look: $what: $kind")
+            return 2
+        } }
+    }
+    0
 }
 
 priv fn said(m: Option<peebee.Media>) -> str { if m is .Some(x) { "{\"ticks\":${x.ticks},\"container\":\"${x.container}\",\"bitrate\":${x.bitrate},\"tracks\":${std.json.encode(x.tracks)}}" } else { "null" } }
