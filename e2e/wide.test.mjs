@@ -102,4 +102,13 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       assert.ok(server.running); assert.equal((await api.signIn(USER, PASS)).status, 200)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
+
+  test('HARD-7 long bodies in tiny chunks that never end', () => withServer(async (api, server) => {
+    const start = `POST /System/Ping HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n${'1\r\na\r\n'.repeat(330000)}`
+    const all = await Promise.all(Array.from({ length: 8 }, () => new Promise((ok, no) => { const s = net.connect({ port: server.port, host: '127.0.0.1', noDelay: true }, () => s.write(start, () => ok(s))); s.on('error', no) })))
+    await sleep(1000); const before = ticks(server.proc.pid), end = Date.now() + 3000; let worst = 0
+    await Promise.all([...all.map(async s => { while (Date.now() < end) { s.write('1\r\na\r\n'); await sleep(1) } }), (async () => { while (Date.now() < end) { worst = Math.max(worst, await ms(() => api.get('/System/Ping'))); await sleep(10) } })()])
+    const spent = ticks(server.proc.pid) - before; for (const s of all) s.destroy()
+    assert.ok(spent < 90, `${spent} of 300 ticks`); assert.ok(worst < 100, `someone else waited ${worst} ms`)
+  }))
 })

@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { bright, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
+import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { CALLS, verdict } from './access.mjs'
@@ -79,6 +80,15 @@ describe('system', { concurrency: false }, () => {
       assert.equal(r.status, 204, path); assert.equal(r.headers.get('access-control-allow-origin'), '*', path)
       assert.match(r.headers.get('access-control-allow-headers'), /authorization/i, path)
     }
+  })
+  test('SYS-8 however a body arrives', async () => {
+    const body = JSON.stringify({ Username: USER, Pw: PASS }), half = body.length >> 1, chunks = [body.slice(0, half), body.slice(half)].map(p => `${p.length.toString(16)}\r\n${p}\r\n`).join('') + '0\r\n\r\n'
+    const send = (size, sent, n) => new Promise((ok, no) => {
+      const all = `POST /Users/AuthenticateByName HTTP/1.1\r\nHost: x\r\nConnection: close\r\nAuthorization: ${deviceHeader('sys-8')}\r\nContent-Type: application/json\r\n${size}\r\n\r\n${sent}`; let got = ''
+      const s = connect({ port: server.port, host: '127.0.0.1', noDelay: true }, async () => { for (let at = 0; at < all.length; at += n) { s.write(all.slice(at, at + n)); await new Promise(setImmediate) } })
+      s.on('data', d => { got += d }); s.on('error', no); s.on('end', () => ok([+got.split(' ')[1], got.includes('AccessToken')]))
+    })
+    for (const n of [1, 7, 10000]) for (const [size, sent] of [[`Content-Length: ${body.length}`, body], ['Transfer-Encoding: chunked', chunks]]) assert.deepEqual(await send(size, sent, n), [200, true], `${size}, ${n} at a time`)
   })
   test('SYS-7 / leads to the web client', async () => {
     const r = await api.get('/')

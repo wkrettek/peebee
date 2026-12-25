@@ -94,6 +94,8 @@ priv struct Line {
     fd: i32 = -1, gen: u32 = 0, peer: u32 = 0
     /// What has arrived and isn't answered. The search for the end of a head goes on at `scan`.
     input: std.bytes.Bytes = std.bytes.Bytes.new(), scan: u64 = 0
+    /// How far a body that comes in chunks has been put together.
+    chunks: Option<Chunked> = .None
     /// What is still to be sent: `out` from `sent` on, then `left` bytes of `file` from `at` on.
     out: std.bytes.Bytes = std.bytes.Bytes.new(), sent: u64 = 0
     file: i32 = -1, at: u64 = 0, left: u64 = 0
@@ -590,20 +592,27 @@ priv fn Loop.cut(mut s: Loop, i: u64, n: u64) -> std.bytes.Bytes {
 
 priv enum Chunks { Whole(http.WireRequest, std.bytes.Bytes), More, Bad(u16) }
 
-/// A request whose body comes in chunks, put together. It starts afresh each time more arrives,
-/// which is fine for the small bodies we take.
+/// A body in chunks, as far as it has come: what it says, and how much of the input after the head that took.
+priv struct Chunked { decoder: http.ChunkedDecoder = http.ChunkedDecoder.new(), body: std.bytes.Bytes = std.bytes.Bytes.new(), read: u64 = 0 }
+
+/// A request whose body comes in chunks, put together. It goes on where it was when more arrives, or someone
+/// who sends a byte at a time would have all of it read again for each.
 priv fn Loop.unchunk(mut s: Loop, i: u64) -> Chunks {
     let scan: u64 = 0
     let all = s.lines[i].input.view_of()
     let .Whole { head, end } = http.next_head(all, mut scan, LIMITS) else { return .Bad(501) }
     if !head.chunked { return .Bad(501) }
-    let d = http.ChunkedDecoder.new()
-    let body = std.bytes.Bytes.new()
-    let used = d.feed_bounded(all[end..], mut body, LIMITS.max_body) catch {
+    let c = std.mem.take(mut s.lines[i].chunks) ?? Chunked {}
+    c.read += c.decoder.feed_bounded(all[end + c.read..], mut c.body, LIMITS.max_body) catch {
         http.BadReply { .. } => return .Bad(400)
         http.BodyTooLarge { .. } => return .Bad(413)
     }
-    if !d.is_done() { return if all.len() > LIMITS.max_body * 2 { .Bad(413) } else { .More } }
+    if !c.decoder.is_done() {
+        if all.len() > LIMITS.max_body * 2 { return .Bad(413) }
+        s.lines[i].chunks = .Some(move c)
+        return .More
+    }
+    let Chunked { decoder: _, body, read: used } = move c
     let one = std.bytes.Bytes.with_capacity(end + body.len())
     one.push_bytes(all[0..end])
     one.push_bytes(body.view_of())
