@@ -41,7 +41,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 struct Desk { answers: Vec<peebee.app.Event>, posters: Vec<Poster> = [] }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.os.Libc, ui.WindowHost } {
         let o = read_options(std.os.args()) catch { BadOption { text } => {
             std.sys.Stdio.eprintln("peebee: $text\n$USAGE")
             return 2
@@ -60,26 +60,30 @@ pub fn main() -> u8 {
 }
 
 priv fn run(o: Options) -> u8
-    needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, ui.WindowHost }
+    needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.os.Libc, std.tasks.Tasks, ui.WindowHost }
     fails { std.sys.IoError, std.os.Errno }
 {
     let keep = Keep.open()?
+    // Before the window, which starts threads of its own: a signal kills the app through any thread that
+    // was there first, and then the server never hears where the film was left.
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
     let window = ui.Window.open(o.width, o.height, "Peebee", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !window.is_open() {
         std.sys.Stdio.eprintln("peebee: could not open a window. It needs a display and a Vulkan driver.")
         return 1
     }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true, scout: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
     defer std.sync.Channel.release(move line)
+    let lists: std.sync.Channel<Vec<peebee.app.Do>> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move lists)
     let (hear, ring) = std.sys.Unix.pair_nonblocking()?
     defer std.sys.Net.close_quiet(move hear)
     defer std.sys.Net.close_quiet(move ring)
-    let signals = std.sys.Signals.open([.Int, .Term])?
-    defer signals.close() ?? ()
     let booth: std.sync.Shared<std.sync.Mutex<Booth>> = std.sync.Shared.new_mutex(Booth {})
     defer std.sync.Shared.release_mutex(move booth)
     let reels: std.sync.Channel<Reel> = std.sync.Channel.unbounded()
@@ -108,8 +112,10 @@ priv fn run(o: Options) -> u8
         let b = fork { answer_requests(line, desk, ring) }
         let c = fork { answer_requests(line, desk, ring) }
         let d = fork { answer_requests(line, desk, ring) }
-        show(mut window, mut app, o, keep, line, desk, hear, reels, voices, shots, booth, signals, port, desktop)
+        let places = fork { try_places(lists, desk, ring) }
+        show(mut window, mut app, o, keep, line, lists, desk, hear, reels, voices, shots, booth, signals, port, desktop)
         line.close()
+        lists.close()
         reels.close()
         voices.close()
         shots.close()
@@ -122,6 +128,7 @@ priv fn run(o: Options) -> u8
         std.tasks.Task.cancel(move b)
         std.tasks.Task.cancel(move c)
         std.tasks.Task.cancel(move d)
+        std.tasks.Task.cancel(move places)
         pictures.join()
         sound.join()
     }
@@ -131,13 +138,15 @@ priv fn run(o: Options) -> u8
 
 /// How long closing waits for the server to hear the last place.
 priv const LAST_WORD_NS: u64 = 1_500_000_000
+/// How long a closing window waits for answers that something else has to come after.
+priv const ORDER_NS: u64 = 500_000_000
 
 /// What the app says this device can play: everything, because ffmpeg can. If it can't after all, the
 /// app asks the server to convert.
 priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
 
 /// Draws and listens until the window is closed.
-priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
+priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
     reels: std.sync.Channel<Reel>, voices: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, signals: std.sys.SignalWatcher, port: u16, desktop: std.os.Fd)
     needs { std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Stdio, ui.WindowHost }
 {
@@ -156,9 +165,12 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {
         if app.follow(mut scene) { scene.invalidate() }
-        // What the app wants done.
+        // What the app wants done. Places to try go together.
+        let places: Vec<peebee.app.Do> = []
         for d in app.take() {
             match d {
+                .LookAround => places.push(d.clone())
+                .Fetch { within, .. } if within > 0 => places.push(d.clone())
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
@@ -190,6 +202,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 }
             }
         }
+        if !places.is_empty() { let _ = lists.try_send(places.clone()) }
         let (news, drawn) = film.step(mut window, shots, voices, booth)
         if drawn || !news.is_empty() { scene.invalidate() }
         let again = !news.is_empty()
@@ -248,6 +261,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             }
             scene.invalidate()
         }
+    }
+    // What was just done is said first, and in order: a place is given back only after what lost it.
+    let enough = std.sys.Clock.now() + ORDER_NS
+    while app.unsaid() && std.sys.Clock.now() < enough {
+        for d in app.take() { if d is .Fetch { .. } { let _ = line.try_send(d.clone()) } }
+        let heard = std.sync.Shared.with_mutex(desk, { mut d => std.mem.take(mut d.answers) })
+        for a in move heard { app.hear(move a) }
+        std.sys.Clock.sleep(std.time.millis(5))
     }
     // The server should hear where the film was left.
     app.hear(.Closing)

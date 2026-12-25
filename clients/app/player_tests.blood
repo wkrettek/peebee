@@ -32,7 +32,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Volume { level } => out.push("volume $level")
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
-            .Save { .. } | .Forget | .Picture { .. } | .Drop { .. } => {}
+            .Save { .. } | .Forget | .LookAround | .Picture { .. } | .Drop { .. } => {}
         }
     }
     out
@@ -68,6 +68,26 @@ test "a file that will not play after all is converted, once" {
     assert a.player.failed && wishes(mut a) == ["stop"]
     press(mut a, .Back)
     assert a.screen() == .Home && !a.player.open
+}
+
+test "a film that failed can be tried again, from where it was" {
+    let a = watching(5.0, FILE)
+    a.hear(.Media { now: .Playing, at: 42.0 })
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    a.hear(.Media { now: .Failed, at: 0.0 })
+    let _ = a.take()
+    for w in a.waiting.clone() { if w.want is .Stream { a.hear(.Reply { id: w.id, status: 502, body: "" }) } }
+    assert a.player.failed
+    let _ = a.take()
+    press(mut a, .PlayAgain)
+    assert !a.player.failed && a.screen() == .Player
+    let asked = wishes(mut a)
+    assert asked[0] == "http://s/Sessions/Playing/Stopped 420000000" && asked[1].contains("PlaybackInfo")
+    // Pressed twice, it counts once.
+    press(mut a, .PlayAgain)
+    assert a.take().is_empty()
+    for w in a.waiting.clone() { if w.want is .Stream { a.hear(.Reply { id: w.id, status: 200, body: FILE }) } }
+    assert wishes(mut a)[0] == "play http://s/Videos/f1/stream?static=true&mediaSourceId=f1&ApiKey=tok false 42.0 true"
 }
 
 test "a film's own picture is tried in a stream too, before another is made" {

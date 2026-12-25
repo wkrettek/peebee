@@ -7,6 +7,7 @@
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox)
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
+#   e2e/run.sh side                      both on one computer, and every app with either
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
@@ -16,6 +17,7 @@
 #   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N]   our apps, and a server that answers oddly
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
+#   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
@@ -46,9 +48,11 @@ case "$what" in
     echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
+  crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
+  side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;
   jellyfin)

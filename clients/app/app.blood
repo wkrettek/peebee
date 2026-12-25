@@ -8,7 +8,12 @@ namespace peebee.app
 @derive(std.Json, Eq, Show)
 pub enum Do {
     /// Make an HTTP request, and answer with [[Event.Reply]] using the same `id`.
-    Fetch { id: u64, method: str, url: str, auth: str, body: str }
+    /// `within` is how many milliseconds it may take, or 0 for as long as usual. Many of those with a
+    /// limit come at once, and none may wait for another.
+    Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
+    /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
+    /// said they can.
+    LookAround
     /// Remember `text` until the next start, readable only by this user.
     Save { text: str }
     /// Forget what was saved.
@@ -44,6 +49,8 @@ pub enum Do {
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
+    /// The addresses that servers on the network gave.
+    Nearby { addresses: Vec<str> }
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
@@ -76,7 +83,8 @@ pub enum Remote {
 
 /// What is remembered between starts. Never the password.
 @derive(std.Json, Eq, Show)
-pub struct Saved { pub server: str, pub token: str, pub user: str, pub name: str, pub admin: bool = false }
+/// `id` is the server's own, by which it is known if it moves.
+pub struct Saved { pub server: str, pub token: str, pub user: str, pub name: str, pub admin: bool = false, pub id: str = "" }
 
 /// How this copy of the client presents itself.
 @derive(std.Json)
@@ -101,6 +109,8 @@ pub struct Host {
     pub overlays: bool = false
     /// Whether it can fill the screen and doesn't always.
     pub windowed: bool = false
+    /// Whether it can ask the network for servers.
+    pub scout: bool = false
     /// Where to go once signed in, as [[App.trail]] names it: where a browser's tab was, or an address leads.
     pub trail: Vec<str> = []
     /// How many of the screen's dots make up one unit of the page, across. Posters are asked for in that size.
@@ -125,6 +135,10 @@ pub enum Screen {
 @derive(Eq)
 enum Want {
     SignIn, Views, Ignored
+    /// Whether there is a server at `address`, for the search number `round`, or 0 for one near this computer.
+    Probe { round: u64, address: str }
+    /// Whether the saved server is still where it was.
+    Check
     /// Whether the server is set up, making the first account, and the end of setup.
     About, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
@@ -141,8 +155,11 @@ enum Want {
     Found { term: str }
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
+    /// A place that was given back.
+    Returned
 }
-struct Waiting { id: u64, want: Want, ask: Do }
+/// A request that isn't answered, or that couldn't be. `again` means that it was sent a second time.
+struct Waiting { id: u64, want: Want, method: str, path: str, body: str, again: bool = false }
 
 @derive(Eq, Show)
 pub struct View { pub id: str, pub name: str, pub kind: str }
@@ -153,6 +170,10 @@ pub enum Msg {
     Pass(ui.FieldChange)
     SignIn
     SignOut
+    /// Goes on with the server at this address.
+    Choose(str)
+    /// Shows the servers from this one on.
+    Further(u64)
     /// Enter was pressed on a screen that asks who you are.
     Enter
     Again(ui.FieldChange)
@@ -174,6 +195,8 @@ pub enum Msg {
     /// Looks whether the new library is scanned.
     Look
     Retry
+    /// Plays a film that failed once more, from where it was.
+    PlayAgain
     Open(u64)
     Back
     Search(ui.FieldChange)
@@ -189,6 +212,8 @@ pub enum Msg {
     Show(str)
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
+    /// Brings back the place in a film that the last press lost.
+    Undo
     /// Plays an item from this many ticks on.
     Play { id: str, from: i64 }
     Toggle
@@ -227,6 +252,18 @@ pub struct App {
     first: bool = false
     /// Whether a new library is being scanned, and an answer about that is due.
     finding: bool = false, looking: bool = false
+    /// Servers near this computer, and those that the last search found.
+    pub near: Vec<Found> = [], pub found: Vec<Found> = []
+    /// The first of them on the screen.
+    pub further: u64 = 0
+    /// The search that is going on, or was the last, and why. See `find.blood`.
+    hunting: bool = false, hunt: Hunt = .SignIn, round: u64 = 0
+    /// The address that a server is known to be at, so that it isn't searched for again.
+    picked: str = ""
+    /// Whether the server has shown that it is the one that was saved, or that another is in its place.
+    known: bool = false, stranger: bool = false
+    /// Requests that wait until that is certain.
+    held: Vec<Waiting> = []
     /// What went wrong, in words for the person using it.
     pub note: str = ""
     /// The request to repeat when "Try again" is pressed.
@@ -238,6 +275,8 @@ pub struct App {
     pub found_for: str = ""
     pub shelves: Vec<Shelf> = []
     changes: Vec<Change> = []
+    /// What the last press lost, as long as it can be undone, and what is on its way back.
+    lost: Option<Lost> = .None, returning: Option<Lost> = .None
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side.
@@ -286,13 +325,14 @@ pub fn App.start(move host: Host) -> App {
         a.me = s.clone()
         a.name.set(a.me.name)
         a.server.set(a.me.server)
+        a.picked = a.me.server.clone()
         a.go_home()
         a.go_on()
     } else {
         a.screens = [.SignIn]
         a.aim = a.empty_box() ?? ui.Id.none()
         // The web client knows its server, so it can see at once whether anyone has set it up.
-        if !a.asks_server() { a.ask_about() }
+        if a.asks_server() { a.look_around() } else { a.ask_about() }
     }
     a
 }
@@ -309,6 +349,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
+        .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
         .Film { id, w, h } => {
@@ -385,21 +426,18 @@ fn is_id(s: str) -> bool {
     b.len() > 0
 }
 
-/// The server's address as typed, with what people leave out filled in.
-pub fn tidy_server(typed: str) -> str {
-    let s = typed.trim()
-    while s.ends_with("/") { s = s[0..s.len() - 1].clone() }
-    if s.is_empty() || s.starts_with("http://") || s.starts_with("https://") { s } else { "http://$s" }
-}
-
 fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     a.last_id += 1
+    a.send(Waiting { id: a.last_id, want, method: method.clone(), path: path.clone(), body: body.clone() })
+}
+
+/// Sends a request to the server, with the sign-in if there is one.
+fn App.post(mut a: App, move w: Waiting) {
     let h = a.host
     let token = if a.me.token.is_empty() { "" } else { ", Token=\"${a.me.token}\"" }
     let auth = "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
-    let ask = Do.Fetch { id: a.last_id, method: method.clone(), url: "${a.me.server}$path", auth, body: body.clone() }
-    a.todo.push(ask.clone())
-    a.waiting.push(Waiting { id: a.last_id, want, ask })
+    a.todo.push(.Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() })
+    a.waiting.push(w)
 }
 
 fn App.go_home(mut a: App) {
@@ -439,10 +477,15 @@ fn App.leave(mut a: App, note: str) {
     a.views = []
     a.shelves = []
     a.changes = []
+    a.lost = .None
+    a.returning = .None
     a.keep_pictures([])
     a.search.set("")
     a.found_for = ""
     a.waiting = []
+    a.held = []
+    a.known = false
+    a.stop_hunting()
     a.failed = .None
     a.pass.set("")
     a.again.set("")
@@ -456,6 +499,7 @@ fn App.leave(mut a: App, note: str) {
     a.aim = a.empty_box() ?? ui.Id.none()
     a.note = note.clone()
     a.todo.push(.Forget)
+    a.look_around()
 }
 
 fn App.sign_in(mut a: App) {
@@ -464,6 +508,8 @@ fn App.sign_in(mut a: App) {
     a.me.server = tidy_server(a.server.value)
     if a.me.server.is_empty() {
         a.note = "Enter your server's address"
+        // One may have been started since.
+        a.look_around()
         return
     }
     if a.name.value.trim().is_empty() {
@@ -473,6 +519,12 @@ fn App.sign_in(mut a: App) {
     // Pressed twice, only the last one counts. Or the first answer signs in, and the second one does it again
     // later, wherever the person is by then.
     a.waiting.retain { w => !(w.want is .SignIn) }
+    if a.asks_server() && parts_of(a.server.value).port.is_empty() && a.me.server != a.picked {
+        a.hunt_for(.SignIn, a.server.value, "")
+        a.note = "Looking for the server…"
+        return
+    }
+    a.stop_hunting()
     let who = std.json.encode<Credentials>(Credentials { name: a.name.value.trim(), pass: a.pass.value.clone() })
     a.ask(.SignIn, "POST", "/Users/AuthenticateByName", who)
 }
@@ -485,20 +537,32 @@ struct Credentials {
 fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let at = a.waiting.find_index({ w => w.id == id }) ?? return
     let w = a.waiting.remove(at) ?? return
+    if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
+    if w.want is .Check { return a.checked(status, body) }
+    // Whoever answers next at this address may be another.
+    if status == 0 && !a.me.token.is_empty() { a.known = false }
     if w.want is .Ignored { return }
     // This only helps to choose the first screen, and signing in says what is wrong.
     if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
+    if status != 401 { a.give_back() }
     if w.want is .Stopped {
-        // What was watched may have changed what belongs on this screen.
-        a.enter()
+        // What was watched may have changed what belongs on this screen. With a place on its way back, that
+        // comes first.
+        if !a.waiting.any({ o => o.want is .Returned }) { a.enter() }
         return
     }
     if w.want is .Scanned { a.looking = false }
     if w.want is .Added { a.adding.sent = false }
     if w.want is .Limited && status != 401 { return a.limited(status) }
+    if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
+        a.note = "Looking for the server…"
+        return a.hunt_for(.Offer, a.server.value, a.me.server)
+    }
+    // It may have moved. A question can be asked twice, but nobody knows whether a change was made.
+    if status == 0 && w.method == "GET" && !w.again && !a.trusts() { return a.send(Waiting { again: true, ..w }) }
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed = .Some(w)
@@ -564,6 +628,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.me.token = text(v, "AccessToken")
                 a.me.user = text(user, "Id")
                 a.me.name = text(user, "Name")
+                a.me.id = text(v, "ServerId")
+                a.known = true
                 a.me.admin = user.get_view("Policy") is .Some(p) && p.get_view("IsAdministrator") is .Some(.Bool(true))
                 a.pass.set("")
                 a.again.set("")
@@ -580,6 +646,12 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Views => {
                 let items = v.get("Items")?
                 a.views = []
+                // An older version saved the sign-in without this.
+                if a.asks_server() && a.me.id.is_empty() && items.at_view(0) is .Some(x) && !text(x, "ServerId").is_empty() {
+                    a.me.id = text(x, "ServerId")
+                    a.known = true
+                    a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                }
                 for i in 0..items.len() {
                     if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
@@ -589,8 +661,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
+            .Returned => a.enter()
             .Stream => a.got_stream(v)
-            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews => {}
+            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -629,7 +702,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         return move cmds
     }
     match move msg {
-        .Server(c) => { let _ = a.server.apply_change(c) }
+        .Server(c) => {
+            let _ = a.server.apply_change(c)
+            // What was found belongs to what was typed before.
+            if a.hunting { a.note = "" }
+            a.stop_hunting()
+        }
+        .Choose(address) => if a.screen() is .SignIn { a.choose(address) }
+        .Further(n) => a.further = n
         .Name(c) => { let _ = a.name.apply_change(c) }
         .Pass(c) => { let _ = a.pass.apply_change(unmask(a.pass.value, c)) }
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
@@ -664,14 +744,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.finding { a.look_again() }
             cmds.after(std.time.millis(LOOK_MS), .Look)
         }
+        .PlayAgain => a.play_again()
         .Retry => {
             let again = std.mem.take(mut a.failed)
             if again is .Some(w) {
                 a.note = ""
-                if w.want is .SignIn { a.sign_in() } else {
-                    a.todo.push(w.ask.clone())
-                    a.waiting.push(w.clone())
-                }
+                if w.want is .SignIn { a.sign_in() } else if a.held.is_empty() { a.send(Waiting { again: false, ..w }) } else { a.check() }
             }
         }
         .SignOut => {
@@ -690,6 +768,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.note = ""
+                a.lost = .None
                 let _ = try a.screens.pop()
                 a.come_back()
                 // What was watched or marked since may have changed what belongs here.
@@ -716,6 +795,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Show(id) => a.go(.Page { id })
         .Flip { id, what } => a.flip(id, what)
+        .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
         .Toggle => a.toggle()
         .Skip(by) => a.jump(a.player.at + by)
