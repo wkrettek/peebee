@@ -281,7 +281,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | ID | Behaviour |
 |---|---|
 | LIMIT-1 | Someone who sees only some libraries finds nothing of the others: not in lists, searches, counts, filters, "latest", "next up" or "continue watching", and not by its ID. Asking for it, its picture, its file, its subtitles or its stream is 404, as if it weren't there, and so is marking it. |
-| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. |
+| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. `isDisabled` lists only those who are, or only the others. |
 | LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
 | LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
