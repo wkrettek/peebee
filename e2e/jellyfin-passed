@@ -94,6 +94,7 @@ b1d429bdf275864e HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
+83c664991f64527d HLS-9 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
 0541917369811624 DIFF-4 a segment past the end
 b88ba2960437ca21 PICK-7 AV1 is played as it is by a device that takes it
 336d93742f366541 HLS-10 a late piece of a repacked film can be asked for first
