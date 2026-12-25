@@ -172,4 +172,21 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       })
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
+
+  test('HARD-1202 HARD-1203 films that come while the disk fails, and a start on a full disk', async () => {
+    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk(), films = mkdtempSync(join(tmpdir(), 'wide-'))
+    try {
+      await withServer(async (api, server) => {
+        const put = n => { mkdirSync(join(films, n)); copyFileSync(clip, join(films, n, `${n}.mp4`)) }, count = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Late&limit=0')).TotalRecordCount
+        put('Late 0 (2000)'); await addLibrary(api, 'Late', 'movies', films, true); await api.post('/Library/Refresh'); await until('the first', async () => await count() === 1)
+        for (const [n, how] of ['full', 'broken', 'no handles'].entries()) {
+          disk(how); put(`Late ${n + 1} (2000)`); await sleep(2500); disk()
+          await until(`the film that came with ${how}`, async () => await count() === n + 2, 10000)
+        }
+        await server.stop(); disk('full')
+        await assert.rejects(server.start(), /could not start: the database in .* can't be opened .*Is the disk full/)
+        disk(); await server.start(); assert.equal(await count(), 4)
+      })
+    } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
 })
