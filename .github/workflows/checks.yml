@@ -1,24 +1,27 @@
-# Checks every pull request, and main after each merge.
+# A quick look at each pull request, once, when it is opened. After more pushes, ask for it again if you
+# want: gh workflow run checks --ref BRANCH
 #
-# This repository is private, so minutes are limited. GitHub rounds each job up to a whole minute, so
-# there is one job, and it does only what the change can affect. Speed is never measured here: shared
-# machines are too noisy.
+# This repository is private, so minutes are few, and GitHub rounds each job up to a whole one. The tests
+# run on our own machines: whoever opens a pull request runs those of the change, and tools/review.sh runs all
+# of them on the commit that is merged. `nightly` runs them on main. So nothing runs here for main, or for
+# the maintainer's branch `batch`, which has been through that already.
 name: checks
 on:
   pull_request:
-  push:
-    # Pull requests can use what main has cached, but not what each other has.
-    branches: [main]
+    types: [opened]
+    paths-ignore: ['**.md']
+  workflow_dispatch: {}
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
+    if: github.head_ref != 'batch'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 6
     steps:
       # This repository has SHA-256 object names. Checkout before 6.0.3 can't fetch them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,56 +32,27 @@ jobs:
       - name: Every behaviour has a test
         run: e2e/run.sh spec
 
-      # The hash of everything that decides how our server does, now and on main.
-      - name: Has the server changed?
+      # e2e/jellyfin-passed says which tests real Jellyfin has passed. Running them here would cost too much.
+      - name: Has Jellyfin passed these tests?
+        run: e2e/run.sh jellyfin --list || { echo 'Run e2e/run.sh jellyfin on your machine, and commit e2e/jellyfin-passed.'; exit 1; }
+
+      - name: Has the server's code changed?
         id: server
         run: |
-          inputs() { git ls-tree "$1" -- server e2e tools/setup.sh build.sh workspace.blood package.lock .github/workflows/checks.yml | sha256sum | cut -d' ' -f1; }
-          now=$(inputs HEAD) main=$(inputs "${{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}")
-          echo "main=$main" >> "$GITHUB_OUTPUT"
-          echo "run=${{ github.event_name == 'push' && 'true' || '' }}" >> "$GITHUB_OUTPUT"
-          if [ "$now" != "$main" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$GITHUB_EVENT_NAME" != pull_request ] || ! git diff --quiet HEAD^1 HEAD -- server tools/setup.sh workspace.blood package.lock .github/workflows/checks.yml; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
 
-      # Jellyfin's behaviour is in the tests, and e2e/jellyfin-passed says which it has passed. It only
-      # runs here if someone changed a test and didn't run it on Jellyfin.
-      - name: Has Jellyfin passed these tests?
-        run: e2e/run.sh jellyfin --list || { tools/setup.sh reference && . ~/.peebee/env && e2e/run.sh jellyfin; }
-
-      - name: Set up the tools
-        if: steps.server.outputs.run == 'true'
-        run: tools/setup.sh
-        timeout-minutes: 5 # the package server sometimes stalls
-
-      # What Blood compiled for main, so that only the change is compiled here.
-      - name: Fetch what main compiled
-        if: steps.server.outputs.run == 'true'
+      # `nightly` saves what Blood compiled for main, so that only the change is compiled here.
+      - if: steps.server.outputs.run
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .blood
-          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-${{ steps.server.outputs.main }}
+          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-none
           restore-keys: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-
 
-      - name: Build, check and lint the server
-        if: steps.server.outputs.run == 'true'
+      - name: Check, lint and unit tests
+        if: steps.server.outputs.run
         run: |
+          tools/setup.sh blood
           . ~/.peebee/env
           blood pkg fetch
-          mkdir -p build
-          blood build peebee.main --dev -o build/peebee # four times quicker than a release
-          # The pull request has already passed these when this is main.
-          [ "$GITHUB_EVENT_NAME" = push ] || { blood check && blood lint && blood test --all-reaching; }
-
-      # Not for main: tools/review.sh tested the same files as they are after merging, and `nightly` does
-      # it again. A behaviour that lost its test fails the spec check above.
-      - name: Run the server's tests
-        if: steps.server.outputs.run == 'true' && github.event_name == 'pull_request'
-        run: |
-          . ~/.peebee/env
-          e2e/run.sh peebee > tests.log 2>&1 || { cat tests.log; exit 1; }
-          grep -E '^ℹ (tests|pass) ' tests.log
-
-      - if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .blood
-          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-${{ steps.server.outputs.main }}
+          blood check && blood lint && blood test --all-reaching
