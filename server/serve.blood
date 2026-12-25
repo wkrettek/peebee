@@ -40,6 +40,9 @@ priv fn send_more(fd: i32, bytes: [u8]) -> u64 needs { Kernel } fails { std.os.E
 
 /// How much of a request may arrive before it is refused.
 priv const LIMITS: http.ConnLimits = http.ConnLimits { max_head: 32768, max_headers: 100, max_body: 1048576 }
+/// The same for a picture that is uploaded. This comes before the sign-in, so only a few may be under way.
+priv const LARGE: http.ConnLimits = http.ConnLimits { max_head: 32768, max_headers: 100, max_body: 12582912 }
+priv const MAX_LARGE: u64 = 4
 priv const MAX_LINES: u64 = 4096
 /// Open files kept back for the database, scanning and ffmpeg.
 priv const SPARE_FILES: u64 = 200
@@ -474,7 +477,7 @@ priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
     if s.lines[i].ear is .Some(_) { return s.hear(i) }
     while !s.lines[i].busy && s.lines[i].keep && s.lines[i].ear is .None && s.lines[i].file < 0 && !s.lines[i].input.is_empty() && s.lines[i].out.len() < BACKLOG {
         let scan = s.lines[i].scan
-        let next = http.next_request_with_limits(s.lines[i].input.view_of(), mut scan, LIMITS)
+        let next = http.next_request_with_limits(s.lines[i].input.view_of(), mut scan, s.limits(i))
         s.lines[i].scan = scan
         let (wire, bytes): (http.WireRequest, std.bytes.Bytes) = match next {
             .Whole { req } => (req, s.cut(i, req.wire_len()))
@@ -560,6 +563,20 @@ priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std
         }
         s.push(i)
     }
+}
+
+/// How much of the request on this line may arrive.
+priv fn Loop.limits(s: Loop, i: u64) -> http.ConnLimits {
+    let start = s.lines[i].input.view_of()
+    if start.len() <= LIMITS.max_body && !is_upload(start) { return LIMITS }
+    let others: u64 = 0
+    for n in 0..s.lines.len() { if n != i && s.lines[n].input.len() > LIMITS.max_body { others += 1 } }
+    if is_upload(start) && others < MAX_LARGE { LARGE } else { LIMITS }
+}
+priv fn is_upload(start: [u8]) -> bool {
+    if start.len() < 5 || start[0..5] != b"POST " { return false }
+    let line = std.bytes.to_str(start[0..std.num.min(std.bytes.find_byte(start, 0, start.len(), '\n'), 200)]) ?? return false
+    std.text.ascii_lower_str(line).contains("/images/")
 }
 
 /// Takes the first `n` bytes, which are one request.
@@ -654,4 +671,9 @@ test "connections fit in the files we may open" {
     assert room("Max open files            unlimited            unlimited            files") == MAX_LINES
     assert room("Max open files            64                   64                   files") == 16
     assert room("") == MAX_LINES
+}
+
+test "only a picture may be large" {
+    assert is_upload(b"POST /Items/00/Images/Primary HTTP/1.1\r\nHost: x\r\n") && is_upload(b"POST /emby/items/00/images/primary?a=b HTTP/1.1\r\n")
+    assert !is_upload(b"POST /Items/00 HTTP/1.1\r\nReferer: /images/\r\n") && !is_upload(b"GET /Items/00/Images/Primary HTTP/1.1\r\n") && !is_upload(b"") && !is_upload(b"POST ")
 }
