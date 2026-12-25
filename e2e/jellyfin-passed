@@ -7,6 +7,7 @@ e486dbde61c4c2b9 DIFF-30 the folders are not for strangers
 b0210ee9d78f7d70 SYS-2 ping is open, full info is not
 eaa779a8432facca SYS-4 an unknown path is 404
 c639a44f4979510b SYS-6 other origins may call the API
+ec7bb773ad699526 SYS-8 however a body arrives
 44183d0fe8f4714e SYS-7 / leads to the web client
 47cf2ba1d8b68ff9 APPS-1 what is asked before signing in
 3ab49445f3f3e472 APPS-2 settings are kept for each user and app
@@ -121,6 +122,8 @@ fc307f565f29e31f TRACK-5 what was chosen last
 4dfa5e9990b5520e DIFF-773 remembering one of the two
 2b0c9495920d49a1 TRACK-6 TRACK-7 what an app asks for
 b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
+5798163ec088bed7 AUTH-12 no sign-in or password in the log or in a program's arguments
+3b0e0c015f67a68c DIFF-1184 who may read the database
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 2cddecd46b0ea215 WATCH-2 favourites
@@ -182,11 +185,12 @@ d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
 205f1359399557f3 LIB-10 films in folders within folders
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
+e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 18695a638cc10c21 LIB-8 removing a library leaves the files alone
 740563806c09327a SHOW-10 DIFF-1132 shows that were only begun
 645588fd33b40eaf IMG-3 pictures of shows, and by other names
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
-84d8c653458cb608 IMG-10 DIFF-765 previews for seeking
+8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in

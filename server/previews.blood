@@ -7,6 +7,8 @@ namespace peebee.previews
 
 /// Tenths of a microsecond between two pictures.
 priv const APART: i64 = 100000000
+/// The same in seconds.
+priv const SECONDS: i64 = 10
 /// Pictures on a sheet, across and down.
 priv const SIDE: u64 = 10
 priv const WIDEST: i64 = 320
@@ -59,29 +61,68 @@ priv fn playlist(i: peebee.Item, s: Strip, me: peebee.Me) -> peebee.Answer {
     let list = "#EXTM3U\n#EXT-X-TARGETDURATION:${sheets(s)}\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-IMAGES-ONLY\n"
     for n in 0..sheets(s) {
         let here = std.num.min(s.count - n * SIDE * SIDE, SIDE * SIDE)
-        list.push("#EXTINF:${here.to_i64() * APART / 10000000},\n#EXT-X-TILES:RESOLUTION=${s.width}x${s.height},LAYOUT=${SIDE}x${SIDE},DURATION=${APART / 10000000}\n$n.jpg?MediaSourceId=${i.file_id().hex()}&ApiKey=${me.token.hex()}\n")
+        list.push("#EXTINF:${here.to_i64() * SECONDS},\n#EXT-X-TILES:RESOLUTION=${s.width}x${s.height},LAYOUT=${SIDE}x${SIDE},DURATION=$SECONDS\n$n.jpg?MediaSourceId=${i.file_id().hex()}&ApiKey=${me.token.hex()}\n")
     }
     list.push("#EXT-X-ENDLIST\n")
     .Reply(http.Response.text(200, list).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
 }
 
-/// Finds or makes sheet `n`. Runs on a thread of its own, because reading a sixth of an hour of film takes seconds.
+/// Finds or makes sheet `n`. It has a thread of its own, because this can take seconds.
 pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> bool) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let dir = "$data/previews/${o.item.hex()}"
     let path = "$dir/${o.tag}-$n.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
-    let long = (SIDE * SIDE).to_i64() * APART / 10000000
-    let cmd = std.sys.command("ffmpeg")
-    // Only pictures that stand on their own are read, as `still` in `pictures.blood` does. `fps` repeats one where the next is far away.
-    cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey", "-ss", "${n.to_i64() * long}", "-noaccurate_seek", "-t", "$long", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:V:0"
-        "-vf", "fps=1/${APART / 10000000}:start_time=0:round=up,scale=${s.width}:${s.height},tile=${SIDE}x${SIDE}", "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"]
-    let out = peebee.probe.output(cmd, over)?
-    if out.is_empty() { return .None }
     // Those of a file that was replaced go.
     for e in std.sys.Fs.list(dir) ?? [] { if !e.name.starts_with(o.tag) { std.sys.Fs.remove("$dir/${e.name}") ?? () } }
     std.sys.Fs.make_dir_all(dir)?
-    peebee.pictures.keep(path, out.view_of().to_vec())?
+    let from = n * SIDE * SIDE
+    let here = std.num.min(s.count - from, SIDE * SIDE)
+    let out: Vec<u8> = []
+    if jumps(o.path) {
+        let list = "$path.txt"
+        std.sys.write_text(list, stops(o.path, from, here))?
+        defer std.sys.Fs.remove(list) ?? ()
+        out = drawn(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "file:$list"], here, s, over)?
+    }
+    // Slower, and it reads all of that part of the film, but it works for every kind of file.
+    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}"], here, s, over)? }
+    if out.is_empty() { return .None }
+    peebee.pictures.keep(path, out)?
     .Some(path)
+}
+
+/// Whether ffmpeg can go straight to a place in this kind of file.
+priv fn jumps(path: str) -> bool {
+    let ext = std.text.ascii_lower_str(peebee.names.split_ext(path).1)
+    (ext == "mp4" || ext == "m4v" || ext == "mov" || ext == "mkv" || ext == "webm") && !path.contains("\n") && !path.contains("\r")
+}
+
+/// Tells ffmpeg to open the film once for each picture, just before the place it shows. That is many times
+/// less to read. Our list may name films, but none of those may be a list itself. `duration` keeps each picture's own time, so a missing one doesn't shift the rest.
+priv fn stops(path: str, from: u64, count: u64) -> str {
+    let out = "ffconcat version 1.0\n"
+    let name = path.replace("'", "'\\''")
+    for i in from..from + count {
+        let at = i.to_i64() * SECONDS
+        out.push("file 'file:$name'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint $at\noutpoint $at.001\nduration $SECONDS\n")
+    }
+    out
+}
+
+priv fn drawn(from: Vec<str>, count: u64, s: Strip, over: () -> bool) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("ffmpeg")
+    // Only pictures that stand on their own are read, as `still` in `pictures.blood` does.
+    cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey"]
+    for a in from { cmd.args.push(a.clone()) }
+    // `fps` repeats a picture where the next is far away, and `tpad` does so at the end of the film.
+    for a in ["-map", "0:V:0", "-vf", "fps=1/$SECONDS:start_time=0:round=up,scale=${s.width}:${s.height},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
+        "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
+    peebee.probe.output(cmd, over)?.view_of().to_vec()
+}
+
+test "a film's name can't add anything to the list" {
+    assert stops("/f/It's.mkv", 100, 1) == "ffconcat version 1.0\nfile 'file:/f/It'\\''s.mkv'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint 1000\noutpoint 1000.001\nduration 10\n"
+    assert jumps("/f/a.MKV") && jumps("/f/a.mp4") && !jumps("/f/a.ts") && !jumps("/f/a\nfile x.mkv")
 }
 
 test "how many pictures there are, and their shape" {
