@@ -23,6 +23,11 @@ bad=0
 step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; tail -40 "$tools/review.log"; return; }; grep -E '^ℹ (tests|pass|fail)|behaviours|not good' "$tools/review.log" || echo ok; }
 step e2e/run.sh spec
 [ -x build.sh ] && step ./build.sh
+# GitHub only did these when the pull request was opened.
+for one in check lint 'test --all-reaching'; do
+  # shellcheck disable=SC2086
+  step blood $one
+done
 # Everything has to pass. A behaviour that lost its test fails the spec check above.
 suite() {
   echo "== e2e/run.sh $1"
