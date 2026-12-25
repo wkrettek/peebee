@@ -13,6 +13,7 @@ anything yet, and there are no clients. [SPEC.md](SPEC.md) says what it must do,
 [ARCHITECTURE.md](ARCHITECTURE.md) says where things go. [SECURITY.md](SECURITY.md) says what it protects against, and what not.
 
 [Moving from Jellyfin](docs/moving-from-jellyfin.md) is for people who use it already.
+[Updating](docs/updating.md) says how to go back to the version before.
 
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 
