@@ -10,7 +10,7 @@ anything yet, and there are no clients. [SPEC.md](SPEC.md) says what it must do,
 ## Working on it
 
 [AGENTS.md](AGENTS.md) explains setup, how to take an issue, and the rules.
-[ARCHITECTURE.md](ARCHITECTURE.md) says where things go.
+[ARCHITECTURE.md](ARCHITECTURE.md) says where things go. [SECURITY.md](SECURITY.md) says what it protects against, and what not.
 
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 

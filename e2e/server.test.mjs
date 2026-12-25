@@ -3,7 +3,7 @@ import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { bright, sup } from './boxes.mjs'
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -862,6 +862,26 @@ describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () 
   test('DIFF-771 a subtitle file that comes later', async () => {
     await set({}); await chose('Both', 2, 4); const f = join(dir, 'Both (2001)/Both (2001).de.srt'); writeFileSync(f, srt)
     await scan(api, 'the new subtitle', async () => (await api.item(id.Both)).MediaStreams.length === 6); assert.deepEqual(await first('Both'), differs({ jellyfin: [2, 4], peebee: [3, 5] }))
+  })
+})
+
+describe('keeping sign-ins secret', { concurrency: false, timeout: 60000 }, () => {
+  before(filled)
+  test('AUTH-12 no sign-in or password in the log or in a program\'s arguments', async () => {
+    const a = await api.as('auth-12'); await new Api(server.url, 'auth-12b').signIn(USER, 'wrong-secret-Pass')
+    const film = await a.movie('Long Drift'), profile = { DirectPlayProfiles: [], TranscodingProfiles: [{ Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac' }] }
+    const r = await a.post(`/Items/${film.Id}/PlaybackInfo`, { MaxStreamingBitrate: 300000, DeviceProfile: profile }), at = r.json.MediaSources[0].TranscodingUrl.replace('master', 'main')
+    const list = await a.get(at), piece = list.text.split('\n').find(l => l && !l.startsWith('#')); assert.equal((await a.get(new URL(piece, server.url + at).href.slice(server.url.length))).status, 200)
+    for (const p of ['/Items/not-an-id', '/No/Such/Thing', `/Items/${NOWHERE}`]) await a.get(`${p}?ApiKey=${a.token}`, { anonymous: true })
+    // Everybody on the computer can read these. Only the server and what it starts: whoever runs the tests may have typed a password.
+    const all = readdirSync('/proc').filter(d => /^\d+$/.test(d)).map(d => { try { return readFileSync(`/proc/${d}/cmdline`, 'utf8') } catch { return '' } }).filter(c => /^[^\0]*(ffmpeg|ffprobe|peebee|jellyfin)\0/.test(c))
+    assert.ok(all.some(c => c.includes('ffmpeg') && c.includes('Long Drift')), 'ffmpeg is at work')
+    for (const secret of [a.token, PASS, 'wrong-secret-Pass']) { assert.ok(!all.some(c => c.includes(secret))); assert.ok(!server.log.includes(secret)) }
+    await a.post('/Sessions/Logout')
+  })
+  test('DIFF-1184 who may read the database', async () => {
+    const files = readdirSync(server.dir, { recursive: true }).filter(f => /\.db(-wal|-shm)?$/.test(f)); assert.ok(files.length)
+    assert.equal(files.some(f => statSync(join(server.dir, f)).mode & 0o077), differs({ jellyfin: true, peebee: false }), `${files}`)
   })
 })
 
