@@ -11,6 +11,7 @@
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
+#   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
@@ -28,6 +29,7 @@ case "$what" in
   spec) node check-spec.mjs ;;
   compare) node fuzz/compare.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
+  days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
   libraries) node fuzz/library.mjs "$@" ;;
   files) FROM="$OLDPWD" node fuzz/files.mjs "$@" ;;
