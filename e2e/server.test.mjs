@@ -722,21 +722,26 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     }
     await api.del('/Library/VirtualFolders?name=Light')
   })
-  test('HLS-13 HLS-1191 DIFF-1190 the right picture without an index, and one in halves', async () => {
+  test('HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 the right picture without an index, one in halves, and one with wide dots', async () => {
     // Black, and white from the 14th second on, with a keyframe every 5 s. So the piece that starts at 12 s begins black,
     // unless it begins with the keyframe at 15 s. The AVI has pictures that lean on later ones.
     const root = join(tmp, 'no-index'), make = (name, ending, ...how) => { mkdirSync(join(root, name), { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=10:d=20,drawbox=color=white:t=fill:enable='gte(t,14)'", '-f', 'lavfi', '-i', 'sine=300:d=20', '-g', '50', ...how, '-shortest', join(root, name, `${name}.${ending}`)]) }
     make('Recorded (2001)', 'ts', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac'); make('Ripped (2002)', 'avi', '-c:v', 'mpeg4', '-bf', '2', '-vtag', 'XVID', '-c:a', 'libmp3lame')
     // As television sends it: 50 moments a second in 25 pictures, with a bar that moves in between.
     mkdirSync(join(root, 'Televised (2003)')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=50:d=4,geq=lum='if(lt(mod(X+N*5\\,64)\\,20)\\,235\\,16)':cb=128:cr=128", '-vf', 'interlace', '-c:v', 'libx264', '-preset', 'ultrafast', '-flags', '+ildct+ilme', '-x264opts', 'tff=1', '-pix_fmt', 'yuv420p', join(root, 'Televised (2003)/Televised (2003).mkv')])
+    // As on a DVD: 16 by 9 in fewer dots, which are wider than they are high.
+    mkdirSync(join(root, 'Disc shape (2004)')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=gray:s=90x72:r=10:d=3,setsar=64/45', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', join(root, 'Disc shape (2004)/Disc shape (2004).mkv')])
     assert.equal((await addLibrary(api, 'No index', 'movies', root)).status, 204)
     try {
-      const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the films', async () => await find('Recorded') && await find('Ripped') && await find('Televised'))
+      const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the films', async () => await find('Recorded') && await find('Ripped') && await find('Televised') && await find('Disc shape'))
       const rule = { ...BROWSER, DirectPlayProfiles: [{ Container: 'mkv', Type: 'Video', VideoCodec: 'h264' }], CodecProfiles: [{ Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] }] }, laced = await pick(api, (await find('Televised')).Id, rule), g = join(tmp, 'halves.ts')
       assert.deepEqual([laced.SupportsDirectPlay, laced.MediaStreams[0].IsInterlaced], [false, true]); writeFileSync(g, await segment(api, (await open(api, laced.TranscodingUrl)).segments[0]))
       // A ragged edge is a dot unlike those above and below it, which are alike.
       const dots = execFileSync('ffmpeg', ['-v', 'quiet', '-i', g, '-frames:v', '10', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']), far = (a, b) => Math.abs(dots[a] - dots[b]) > 60
       assert.equal(dots.length, 40960); assert.ok([...dots.keys()].filter(i => i % 4096 > 640 && i % 4096 < 3456 && far(i, i - 64) && far(i, i + 64) && !far(i - 64, i + 64)).length < 50)
+      const square = { ...rule, CodecProfiles: [{ Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'NotEquals', Property: 'IsAnamorphic', Value: 'true', IsRequired: false }] }] }, wide = await pick(api, (await find('Disc shape')).Id, square), { Width, AspectRatio, IsAnamorphic } = wide.MediaStreams[0]
+      assert.deepEqual([wide.SupportsDirectPlay, Width, AspectRatio, IsAnamorphic], [false, 90, '16:9', true]); writeFileSync(g, await segment(api, (await open(api, wide.TranscodingUrl)).segments[0]))
+      const { width, height, sample_aspect_ratio } = probe(g).streams.find(s => s.codec_type === 'video'); assert.deepEqual([width, height, sample_aspect_ratio], differs({ jellyfin: [90, 72, '64:45'], peebee: [128, 72, '1:1'] }))
       for (const [name, wants, right] of [['Recorded', 12, differs({ jellyfin: false, peebee: true })], ['Ripped', 0, true]]) {
         const p = await open(api, (await pick(api, (await find(name)).Id, { ...BROWSER, DirectPlayProfiles: [] }, { EnableDirectPlay: false, EnableDirectStream: false, AllowVideoStreamCopy: false })).TranscodingUrl); let from = 0, i = 0
         while (from + p.lengths[i] <= wants) from += p.lengths[i++]

@@ -90,8 +90,8 @@ priv fn video(mut t: peebee.Track, setup: [u8], transfer: Option<u64>) -> bool {
             t.profile = match profile { 66 => if constrained { "Constrained Baseline" } else { "Baseline" }, 77 => "Main", 100 => "High", _ => return false }
             // Level 1b is written in its own way.
             if level == 11 && limits & 0x10 != 0 { return false }
-            // It may be interlaced, and only the pictures say whether it is.
-            if whole_pictures(setup) != .Some(true) { return false }
+            // It may be interlaced, and only the pictures say whether it is. Or its dots are stretched.
+            if ordinary(setup) != .Some(true) { return false }
             t.level = level.to_i64()
             t.pixels = "yuv420p"
             t.bits = 8
@@ -152,8 +152,9 @@ priv fn Bits.next(mut s: Bits) -> Option<u64> {
     .Some((one << zeros) - 1 + s.take(zeros)?)
 }
 
-/// Whether H.264's setup says that every picture is of one moment. `.None` if it is damaged or unusual.
-priv fn whole_pictures(setup: [u8]) -> Option<bool> {
+/// Whether H.264's setup says that every picture is of one moment, and doesn't say that its dots are stretched.
+/// `.None` if it is damaged or unusual.
+priv fn ordinary(setup: [u8]) -> Option<bool> {
     if number(setup, 5, 1)? & 31 == 0 { return .None }
     let length = number(setup, 6, 2)?
     if length < 4 || length > setup.len() - 8 { return .None }
@@ -194,7 +195,11 @@ priv fn whole_pictures(setup: [u8]) -> Option<bool> {
     let _ = s.take(1)?
     let _ = s.next()?
     let _ = s.next()?
-    .Some(s.take(1)? == 1)
+    if s.take(1)? == 0 { return .Some(false) }
+    let _ = s.take(1)?
+    if s.take(1)? == 1 { for _ in 0u64..4 { let _ = s.next()? } }
+    if s.take(1)? == 0 || s.take(1)? == 0 { return .Some(true) }
+    .Some(s.take(8)? <= 1)
 }
 
 priv const RATES: [i64; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
@@ -319,6 +324,7 @@ priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee
             t.fps = if time > 0 { tidy(frames.to_f64() * 10_000_000.0 / time.to_f64()) } else { 0.0 }
             let more = Part { name: 0, from: entry.from + 78, to: entry.to }
             let setup = inside(b, more, match t.codec { "h264" => "avcC", "hevc" => "hvcC", _ => "av1C" })?
+            if inside(b, more, "pasp") is .Some(p) && number(b, p.from, 4)? != number(b, p.from + 4, 4)? { return .None }
             let transfer: Option<u64> = .None
             if inside(b, more, "colr") is .Some(c) && (named(b, c.from, "nclx") || named(b, c.from, "nclc")) { transfer = .Some(number(b, c.from + 6, 2)?) }
             if !video(mut t, b[setup.from..setup.to], transfer) { return .None }
@@ -614,6 +620,8 @@ priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
     let setup: Option<Part> = .None
     let transfer: Option<u64> = .None
     let frame: u64 = 0
+    // How the picture is meant to look, if the file says.
+    let (shown_w, shown_h) = (0u64, 0u64)
     for e in elements(b)? {
         match e.name {
             0x83 => t.kind = match whole(b, e)? { 1 => "Video", 2 => "Audio", 17 => "Subtitle", _ => return .None }
@@ -637,8 +645,10 @@ priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
                             let c = v[x.from..x.to]
                             for y in elements(c)? { if y.name == 0x55ba { transfer = .Some(whole(c, y)?) } }
                         }
-                        // Parts of the picture that shouldn't be shown.
-                        0x54aa | 0x54bb | 0x54cc | 0x54dd => if whole(v, x)? != 0 { return .None }
+                        0x54b0 => shown_w = whole(v, x)?
+                        0x54ba => shown_h = whole(v, x)?
+                        // Parts of the picture that shouldn't be shown, and one picture for each eye.
+                        0x53b8 | 0x54aa | 0x54bb | 0x54cc | 0x54dd => if whole(v, x)? != 0 { return .None }
                         _ => {}
                     }
                 }
@@ -667,6 +677,7 @@ priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
         "Video" => {
             t.codec = match id { "V_MPEG4/ISO/AVC" => "h264", "V_MPEGH/ISO/HEVC" => "hevc", "V_AV1" => "av1", _ => return .None }
             if frame == 0 { return .None }
+            if shown_w > 65535 || shown_h > 65535 || (shown_w > 0 || shown_h > 0) && shown_w * t.height.to_u64() != shown_h * t.width.to_u64() { return .None }
             t.fps = tidy(1_000_000_000.0 / frame.to_f64())
             if !video(mut t, data, transfer) { return .None }
         }
@@ -755,6 +766,9 @@ test "H.264 says whether every picture is of one moment" {
     // Both from x264, at 720 by 576.
     let whole = std.enc.hex_decode_vec("0142c01effe100186742c01eda02d049b011000003000100000300320f162ea001000468ce3c80")?
     let laced = std.enc.hex_decode_vec("014d401effe10018674d401ef405a126c044000003000400000300c87c50aa8001000468de3c80")?
-    assert whole_pictures(whole) == .Some(true) && whole_pictures(laced) == .Some(false)
-    for n in 0..whole.len() { assert whole_pictures(whole.view_of()[0..n]) != .Some(false) }
+    // The first one with dots of 64 by 45.
+    let stretched = std.enc.hex_decode_vec("0142c01effe1001c6742c01eda02d049bff0040002d1000003000100000300320f162ea001000468ce3c80")?
+    assert ordinary(stretched) == .Some(false)
+    assert ordinary(whole) == .Some(true) && ordinary(laced) == .Some(false)
+    for n in 0..whole.len() { assert ordinary(whole.view_of()[0..n]) != .Some(false) }
 }

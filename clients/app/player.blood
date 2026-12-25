@@ -159,10 +159,21 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             if text(t, "Type") != "Video" || width > 0 { continue }
             width = number(t, "Width")
             height = number(t, "Height")
+            // A DVD's dots are stretched when they are shown.
+            if t.get_view("IsAnamorphic") is .Some(x) && x.as_bool() == .Some(true) { width = stretched(text(t, "AspectRatio"), width, height) }
             rate = if t.get_view("RealFrameRate") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
         }
     }
     a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate })
+}
+
+/// How wide a picture of `height` looks in the shape `ratio`, such as `16:9`. `width` if that makes no sense.
+fn stretched(ratio: str, width: i64, height: i64) -> i64 {
+    let sides = ratio.split(":")
+    if sides.len() != 2 || height < 1 || height > 100000 { return width }
+    let (a, b) = (std.num.parse_f64(sides[0]) ?? 0.0, std.num.parse_f64(sides[1]) ?? 0.0)
+    if !(a > 0.0 && b > 0.0 && a / b < 10.0 && b / a < 10.0) { return width }
+    (height.to_f64() * a / b + 0.5).to_i64()
 }
 
 fn App.cannot_play(mut a: App) {
