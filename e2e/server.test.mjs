@@ -411,6 +411,8 @@ describe('signing in', { concurrency: false }, () => {
     for (let i = 0; i < 6; i++) await from('127.0.0.1', USER, `guess ${i}`, { device: 'far', ...via('203.0.113.7', `198.51.100.${i}, `) })
     // Whoever is behind the proxy can put anything in front, so only the last one counts.
     assert.equal((await from('127.0.0.1', USER, PASS, { device: 'far', ...via('203.0.113.7', '198.51.100.99, ') })).status, TARGET === 'peebee' ? 429 : 200)
+    // Some proxies write a line of their own after the stranger's.
+    assert.equal((await from('127.0.0.1', USER, PASS, { device: 'far', headers: { 'X-Forwarded-For': ['198.51.100.98', '203.0.113.7'] } })).status, TARGET === 'peebee' ? 429 : 200)
     assert.equal((await from('127.0.0.1', USER, PASS, { device: 'near', ...via('203.0.113.8') })).status, 200)
   })
 })
@@ -1537,6 +1539,34 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
+describe('only from home', { concurrency: false, timeout: 120000 }, () => {
+  let s, a, u, film
+  // Our own computer is at home. Everyone else comes through a proxy on it, which says where from.
+  const via = x => ({ headers: { 'X-Forwarded-For': x } }), FAR = '203.0.113.7', NEAR = '192.168.1.5'
+  const enter = (n, x) => new Api(s.url, `in-${n}`).call('POST', '/Users/AuthenticateByName', { Username: n, Pw: 'kid-Pass' }, via(x)).then(r => r.status)
+  /// Someone who may only be at home.
+  const kid = async n => { const p = (await a.post('/Users/New', { Name: n, Password: 'kid-Pass' })).json, k = await a.as(n, n, 'kid-Pass'); assert.equal((await a.post(`/Users/${p.Id}/Policy`, { ...p.Policy, EnableRemoteAccess: false })).status, 204); return k }
+  before(async () => {
+    s = await Server.fresh(); await finishSetup(s.url); a = await new Api(s.url).as('e2e-home'); assert.equal((await addLibrary(a, 'Movies', 'movies', `${MEDIA}/movies`)).status, 204); await scan(a, 'the films', async () => (await a.movies()).Items.length === 5); film = (await a.movie('Red Tide')).Id
+  })
+  after(() => s?.close())
+  const seen = async (k, x) => Promise.all(['/Users/Me', '/Items', `/Videos/${film}/stream?static=true`].map(p => k.get(p, via(x)).then(r => r.status)))
+  test('DIFF-805 a proxy that the server was not told about', async () => {
+    const k = await kid('guppy'); assert.deepEqual(await seen(k, FAR), differs({ jellyfin: [200, 200, 200], peebee: [403, 403, 403] })); assert.equal(await enter('guppy', FAR), differs({ jellyfin: 200, peebee: 403 }))
+  })
+  test('LIMIT-8 DIFF-804 someone who may only use it from home', async () => {
+    if (TARGET === 'jellyfin') { const n = (await a.get('/System/Configuration/network')).json; assert.equal((await a.post('/System/Configuration/network', { ...n, KnownProxies: ['127.0.0.1'] })).status, 204); await s.stop(); await s.start() }
+    const k = await kid('nemo'); assert.equal((await k.get('/Users/Me')).json.Policy.EnableRemoteAccess, false); assert.equal((await k.get('/Items')).status, 200)
+    for (const x of [NEAR, '10.1.2.3', '172.20.0.1']) assert.deepEqual(await seen(k, x), [200, 200, 200], x)
+    assert.equal(await enter('nemo', NEAR), 200)
+    // The last is the one that the proxy saw. Anyone can write one before it.
+    for (const x of [FAR, '100.64.1.1', '2001:db8::1', `${NEAR}, ${FAR}`]) { assert.deepEqual(await seen(k, x), [403, 403, differs({ jellyfin: 200, peebee: 403 })], x) }
+    assert.equal(await enter('nemo', `${NEAR}, ${FAR}`), 403)
+    const two = await new Promise((done, fail) => request(`${s.url}/Users/Me`, { headers: { Authorization: deviceHeader(k.device, k.token), 'X-Forwarded-For': [NEAR, FAR] } }, r => { r.resume(); done(r.statusCode) }).on('error', fail).end()); assert.equal(two, 403, 'two lines')
+    assert.deepEqual([(await a.get('/Users/Me', via(FAR))).status, (await k.get('/Users/Me')).status], [200, 200])
+  })
+})
+
 describe('files from strangers', { concurrency: false, timeout: 120000 }, () => {
   before(filled)
   const root = join(tmp, 'strangers'), away = join(tmp, 'private'), film = file('A Green Sea (2005)')
@@ -1829,6 +1859,41 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await scan(api, 'the pictures', async () => (await pictured()).filter(i => i.ImageTags.Primary).length === 4)
     for (const i of await pictured()) { const r = await api.anon().get(`/Items/${i.Id}/Images/Primary`, { anonymous: true }); assert.equal(r.status, 200, i.Name); assert.match(r.type, i.Name.includes('Three') ? /png/ : /jpeg/, i.Name) }
   })
+  test('IMG-760 IMG-761 IMG-762 DIFF-767 DIFF-768 DIFF-769 backdrops, logos and the pictures of episodes', async () => {
+    // Each picture has a width of its own, by which it is known again.
+    const root = mkdtempSync(join(tmp, 'art-')), films = join(root, 'films'), shows = join(root, 'shows'), widths = {}; let w = 100
+    const pic = (...p) => { const f = join(...p), n = `${w += 2}`; mkdirSync(join(f, '..'), { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=blue:size=${n}x60`, '-frames:v', '1', f]); widths[n] = p.slice(1).join('/') }
+    const film = (n, ...pics) => { mkdirSync(join(films, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(films, n, `${n}.mp4`)); for (const p of pics) pic(films, n, p.replace('NAME', n)) }
+    film('Art All (2001)', 'backdrop2.jpg', 'backdrop.jpg', 'extrafanart/b.jpg', 'extrafanart/a.jpg', 'art.jpg', 'background.jpg', 'fanart-2.jpg', 'fanart.jpg', 'NAME-backdrop.jpg', 'NAME-logo.png', 'logo.png', 'thumb.jpg', 'landscape.jpg', 'banner.jpg', 'clearart.png', 'discart.png', 'poster.jpg', 'NAME.jpg')
+    film('Art Twice (2001)', 'NAME-fanart.jpg', 'folder.jpg', 'NAME-poster.jpg'); film('Art Dash (2001)', 'backdrop-1.jpg', 'movie.jpg'); film('Art None (2001)', 'notes.jpg')
+    const show = 'Art Show (2002)'; for (const [d, n] of [['Season 1', 'S01E01'], ['Season 1', 'S01E02'], ['Season 1', 'S01E03'], ['Season 2', 'S02E01']]) { mkdirSync(join(shows, show, d), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(shows, show, d, `Art Show ${n}.mp4`)) }
+    for (const p of ['backdrop.jpg', 'logo.png', 'landscape.jpg', 'poster.jpg', 'season01-poster.jpg', 'season02-fanart.jpg', 'Season 1/poster.jpg', 'Season 2/folder.jpg', 'Season 1/Art Show S01E01-thumb.jpg', 'Season 1/Art Show S01E02.jpg']) pic(shows, show, p)
+    const add = (name, type, path) => api.post(`/Library/VirtualFolders?name=${name}&collectionType=${type}&refreshLibrary=false`, { LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: path }], TypeOptions: ['Movie', 'Series', 'Season', 'Episode'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) } })
+    assert.equal((await add('ArtFilms', 'movies', films)).status, 204); assert.equal((await add('ArtShows', 'tvshows', shows)).status, 204)
+    const all = async () => (await api.items('recursive=true&includeItemTypes=Movie,Series,Season,Episode&fields=Path&limit=10000')).Items.filter(i => i.Path?.startsWith(root)); await scan(api, 'the art', async () => { const x = await all(); return x.length === 11 && x.filter(i => i.RunTimeTicks > 0).length === 8 })
+    const items = await all(), find = n => items.find(i => i.Name === n || i.Name.startsWith(`${n} (`)), get = (i, p) => api.anon().get(`/Items/${i.Id}/Images/${p}`, { anonymous: true })
+    const which = async (i, p) => { const r = await get(i, p); if (r.status !== 200) return r.status; const f = join(tmp, 'which'); writeFileSync(f, r.buf); return widths[probe(f).streams[0].width].replace(/^[^/]*\//, '').replace(i.Name, 'NAME').replace(/\.(jpg|png)$/, '') }
+    const main = find('Art All'), back = []; for (let n = 0; n < main.BackdropImageTags.length; n++) back.push(await which(main, `Backdrop/${n}`))
+    if (TARGET === 'jellyfin') back.splice(4, 2, ...back.slice(4, 6).sort()) // As the disk has them.
+    assert.deepEqual(back.map(b => b.replace(/^Art All \(2001\)/, 'NAME')), ['fanart', 'fanart-2', 'background', 'art', 'extrafanart/a', 'extrafanart/b', 'NAME-backdrop', 'backdrop', 'backdrop2']); assert.equal(new Set(main.BackdropImageTags).size, 9)
+    assert.deepEqual(Object.keys(main.ImageTags).sort(), ['Art', 'Banner', 'Disc', 'Logo', 'Primary', 'Thumb'])
+    const named = async (i, ...kinds) => Promise.all(kinds.map(async (k, n) => { await sleep(n * 30); return String(await whichIn(i, k, n)).replace(/^Art \w+ \(2001\)/, 'NAME') })), whichIn = async (i, k, n) => { const r = await get(i, k); if (r.status !== 200) return r.status; const f = join(tmp, `which${n}`); writeFileSync(f, r.buf); return widths[probe(f).streams[0].width].replace(/^[^/]*\//, '').replace(/\.(jpg|png)$/, '') }
+    assert.deepEqual(await named(main, 'Primary', 'Logo', 'Thumb', 'Banner', 'Art', 'Disc', 'Backdrop', 'Backdrop?imageIndex=1', 'Backdrop/9', 'Logo/1'), ['NAME', 'NAME-logo', 'landscape', 'banner', 'clearart', 'discart', 'fanart', 'fanart-2', '404', '404'])
+    const small = await get(main, `Backdrop/3?maxWidth=50&tag=${main.BackdropImageTags[3]}`), f = join(tmp, 'small'); writeFileSync(f, small.buf); assert.equal(probe(f).streams[0].width, 50)
+    const twice = find('Art Twice'); assert.equal(twice.BackdropImageTags.length, differs({ jellyfin: 2, peebee: 1 })); assert.deepEqual(await named(twice, 'Backdrop', 'Primary'), ['NAME-fanart', 'NAME-poster'])
+    const dash = find('Art Dash'); assert.equal(dash.BackdropImageTags.length, differs({ jellyfin: 0, peebee: 1 })); assert.deepEqual(await named(dash, 'Primary'), ['movie'])
+    const none = find('Art None'); assert.deepEqual(none.BackdropImageTags, []); assert.deepEqual(await named(none, 'Backdrop', 'Logo'), ['404', '404'])
+    const filter = async t => (await api.items(`recursive=true&includeItemTypes=Movie&imageTypes=${t}&searchTerm=art&limit=1000`)).Items.map(i => i.Name).filter(n => / \(2001\)$|^Art/.test(n)).length; assert.equal(await filter('Logo'), 1); assert.equal(await filter('Backdrop'), differs({ jellyfin: 2, peebee: 3 }))
+    // The show, its seasons and its episodes.
+    const s = items.find(i => i.Type === 'Series'), [one, two] = items.filter(i => i.Type === 'Season').sort((a, b) => a.IndexNumber - b.IndexNumber), [e1, e2, e3, e4] = items.filter(i => i.Type === 'Episode').sort((a, b) => a.Path < b.Path ? -1 : 1)
+    assert.deepEqual(await named(s, 'Primary', 'Logo', 'Thumb', 'Backdrop'), ['poster', 'logo', 'landscape', 'backdrop']); assert.deepEqual(await named(one, 'Primary', 'Backdrop'), ['season01-poster', '404']); assert.deepEqual(await named(two, 'Primary', 'Backdrop'), ['Season 2/folder', 'season02-fanart'])
+    assert.deepEqual(await named(e1, 'Primary'), ['Season 1/Art Show S01E01-thumb']); assert.deepEqual(await named(e2, 'Primary'), ['Season 1/Art Show S01E02'])
+    for (const i of [one, e1, e3, e4]) assert.deepEqual([i.ParentBackdropItemId, i.ParentBackdropImageTags, i.ParentLogoItemId, i.ParentLogoImageTag, i.ParentThumbItemId, i.ParentThumbImageTag, i.SeriesPrimaryImageTag], [i === e4 ? two.Id : s.Id, i === e4 ? two.BackdropImageTags : s.BackdropImageTags, s.Id, s.ImageTags.Logo, s.Id, s.ImageTags.Thumb, s.ImageTags.Primary], i.Name)
+    assert.equal(two.ParentBackdropItemId, undefined)
+    // One that changes gets a new tag, and one that goes is gone.
+    rmSync(join(films, 'Art Twice (2001)', 'Art Twice (2001)-fanart.jpg')); await sleep(20); pic(films, 'Art Dash (2001)', 'logo.png')
+    await scan(api, 'the changes', async () => { const x = await all(), n = k => x.find(i => i.Name.startsWith(k)); return n('Art Dash').ImageTags.Logo && !n('Art Twice').BackdropImageTags.length })
+  })
   test('IMG-8 a picture from the film itself', async () => {
     const root = mkdtempSync(join(tmp, 'still-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a]), at = (...p) => { mkdirSync(join(root, ...p.slice(0, -1)), { recursive: true }); return join(root, ...p) }
     // Red for a second, then green, and blue from the ninth second on. About a tenth of 20 s is in the green.
@@ -1984,7 +2049,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
     const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
-    assert.match(log, /1 playlists stay behind/); assert.deepEqual(log.match(/\w+(?= could only use Jellyfin from home)/g), ['dory']); assert.match(log, /Late \(2003\)/)
+    assert.match(log, /1 playlists stay behind/); assert.deepEqual([(await tv.get('/Users/Me')).json.Policy.EnableRemoteAccess, (await dory.get('/Users/Me')).json.Policy.EnableRemoteAccess], [true, false]); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)
     // A film that Jellyfin never saw could be anything.

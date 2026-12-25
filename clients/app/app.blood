@@ -58,8 +58,19 @@ pub enum Event {
     Closing
     /// Go on from this screen to each of these, as [[App.trail]] names them.
     Follow { trail: Vec<str> }
+    /// Someone used a media key, the lock screen or a headset.
+    Remote { press: Remote }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
+}
+
+/// What can be asked of the player from outside the window. Times are in seconds.
+@derive(std.Json, Copy, Eq, Show)
+pub enum Remote {
+    Play, Pause, Toggle, Stop
+    Skip { by: f64 }
+    Seek { to: f64 }
+    Volume { to: f64 }
 }
 
 /// What is remembered between starts. Never the password.
@@ -301,6 +312,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         }
         .FullScreen { on } => a.full = on
         .Closing => a.closing()
+        .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
     }
 }
@@ -437,6 +449,9 @@ fn App.sign_in(mut a: App) {
         a.note = "Enter your name"
         return
     }
+    // Pressed twice, only the last one counts. Or the first answer signs in, and the second one does it again
+    // later, wherever the person is by then.
+    a.waiting.retain { w => !(w.want is .SignIn) }
     let who = std.json.encode<Credentials>(Credentials { name: a.name.value.trim(), pass: a.pass.value.clone() })
     a.ask(.SignIn, "POST", "/Users/AuthenticateByName", who)
 }

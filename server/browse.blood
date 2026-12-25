@@ -19,6 +19,12 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
         "GET items/*/images/primary" => .Some(picture(a, st)?)
         // Jellyfin numbers pictures, and there is only one of this kind.
         "GET items/*/images/primary/#" => if a.numbers[0] == 0 { .Some(picture(a, st)?) } else { fail peebee.Refuse { status: 404 } }
+        "GET items/*/images/backdrop" | "GET items/*/images/backdrop/#" => .Some(image(a, .Backdrop, st)?)
+        "GET items/*/images/logo" | "GET items/*/images/logo/#" => .Some(image(a, .Logo, st)?)
+        "GET items/*/images/thumb" | "GET items/*/images/thumb/#" => .Some(image(a, .Thumb, st)?)
+        "GET items/*/images/banner" | "GET items/*/images/banner/#" => .Some(image(a, .Banner, st)?)
+        "GET items/*/images/art" | "GET items/*/images/art/#" => .Some(image(a, .Art, st)?)
+        "GET items/*/images/disc" | "GET items/*/images/disc/#" => .Some(image(a, .Disc, st)?)
         _ => .None
     }
 }
@@ -144,7 +150,7 @@ priv struct Narrow {
     hd: Option<bool> = .None, uhd: Option<bool> = .None
     number: Option<i64> = .None, season: Option<i64> = .None
     /// Whether it has subtitles or a poster, and in which languages the sound or the subtitles have to be.
-    words: Option<bool> = .None, poster: bool = false
+    words: Option<bool> = .None, poster: bool = false, shows: Vec<peebee.Shows> = []
     sounds: Vec<str> = [], tongues: Vec<str> = []
     since: i64 = 0
 }
@@ -194,7 +200,12 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
             "hassubtitles" => w.words = .Some(v.eq_ignore_ascii_case("true"))
             "audiolanguages" => w.sounds = tongues(a.q_all(k))
             "subtitlelanguages" => w.tongues = tongues(a.q_all(k))
-            "imagetypes" => if a.q_all(k).any({ x => x.eq_ignore_ascii_case("Primary") }) { w.poster = true } else { w.none = true }
+            // Any of them will do.
+            "imagetypes" => {
+                w.poster = a.q_all(k).any({ x => x.eq_ignore_ascii_case("Primary") })
+                for s in KINDS { if a.q_all(k).any({ x => x.eq_ignore_ascii_case(s.name()) }) { w.shows.push(s) } }
+                if !w.poster && w.shows.is_empty() { w.none = true }
+            }
             "locationtypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("FileSystem") }) { w.none = true }
             "videotypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("VideoFile") }) { w.none = true }
             "mindatelastsaved" | "mindatelastsavedforuser" => w.since = (std.time.parse_rfc3339(v) catch { _ => fail peebee.Refuse { status: 400 } }).ns
@@ -221,7 +232,7 @@ priv fn Narrow.has(w: Narrow, i: peebee.Item) -> bool {
     if w.words is .Some(yes) && has_track(i, "Subtitle", []) != yes { return false }
     if !w.sounds.is_empty() && !has_track(i, "Audio", w.sounds) { return false }
     if !w.tongues.is_empty() && !has_track(i, "Subtitle", w.tongues) { return false }
-    if w.poster && i.poster.is_empty() && !i.still { return false }
+    if (w.poster || !w.shows.is_empty()) && !(w.poster && (!i.poster.is_empty() || i.still)) && !i.images.any({ p => w.shows.contains(p.kind) }) { return false }
     if w.since > 0 && std.num.max(i.added, i.modified) < w.since { return false }
     if !i.sort.starts_with(w.starts) || i.sort < w.from || (!w.below.is_empty() && i.sort >= w.below) { return false }
     !w.but.contains(i.id)
@@ -495,14 +506,40 @@ priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
     if i.poster.is_empty() && !i.still { fail peebee.Refuse { status: 404 } }
     // An address with the picture's own tag always means this picture. Without one, the app must ask again.
-    let current = (a.q("tag") ?? "") == peebee.dto.picture_tag(i)
-    let more = if current { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" }
+    let more = keeping(a, peebee.dto.picture_tag(i))
     let size = peebee.pictures.asked(a)?
     if size is .None && !i.still { return peebee.pictures.send(i.poster, more) }
     let size = size ?? peebee.pictures.Size {}
     let tag = peebee.dto.picture_tag(i)
     if peebee.pictures.known(st.pictures, i.id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
     .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, range: if i.still { peebee.tracks.range(i) } else { "SDR" }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, sheet: .None, more, size })
+}
+
+/// How long an app may keep a picture whose tag is this one.
+priv fn keeping(a: peebee.Ask, tag: str) -> str { if (a.q("tag") ?? "") == tag { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" } }
+
+priv const KINDS: [peebee.Shows; 6] = [.Backdrop, .Logo, .Thumb, .Banner, .Art, .Disc]
+
+/// One of an item's other pictures, by the number in the path or in `imageIndex`.
+priv fn image(a: peebee.Ask, kind: peebee.Shows, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    let n = if a.numbers.is_empty() { a.q_int("imageIndex")? ?? 0 } else { a.numbers[0].to_i64() }
+    let left = n
+    for p in i.images {
+        if p.kind != kind { continue }
+        if left != 0 {
+            left -= 1
+            continue
+        }
+        let tag = peebee.dto.image_tag(p)
+        let more = keeping(a, tag)
+        let .Some(size) = peebee.pictures.asked(a)? else { return peebee.pictures.send(p.path, more) }
+        // Its sizes are kept apart from those of the item's other pictures.
+        let id = st.secret.id("Image", p.path)
+        if peebee.pictures.known(st.pictures, id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
+        return .Picture(peebee.pictures.Order { item: id, tag, path: p.path.clone(), still: .None, more, size })
+    }
+    fail peebee.Refuse { status: 404 }
 }
 
 test "what is HD, and what is 4K" {

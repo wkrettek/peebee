@@ -188,7 +188,7 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
 
-  test('HARD-1202 HARD-1203 films that come while the disk fails, and a start on a full disk', async () => {
+  test('HARD-1202 HARD-1203 films that come while the disk fails, and a start that is impossible', async () => {
     const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk(), films = mkdtempSync(join(tmpdir(), 'wide-'))
     try {
       await withServer(async (api, server) => {
@@ -198,7 +198,7 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
           disk(how); put(`Late ${n + 1} (2000)`); await sleep(2500); disk()
           await until(`the film that came with ${how}`, async () => await count() === n + 2, 10000)
         }
-        await server.stop(); disk('full')
+        await server.stop(); disk('unreadable')
         await assert.rejects(server.start(), /could not start: the database in .* can't be opened .*Is the disk full/)
         disk(); await server.start(); assert.equal(await count(), 4)
       })
@@ -212,5 +212,64 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
     assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
     assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
+  })
+
+  test('HARD-1204 converting a film on a full disk', async () => {
+    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
+    try {
+      await withServer(async api => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie')).Items.sort((a, b) => b.RunTimeTicks - a.RunTimeTicks)[0]
+        const piece = async (session, n) => {
+          const at = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=${session}&ApiKey=${api.token}`
+          const u = new URL((await api.get(at)).text.split('\n').filter(l => l && !l.startsWith('#'))[n], `${api.url}/Videos/${film.Id}/`); return api.get(u.pathname + u.search)
+        }
+        const right = (await piece('before', 2)).buf.length; assert.ok(right > 1000)
+        for (const how of ['full', 'broken']) {
+          disk(how, 100, true); assert.equal((await piece(how, 2)).status, 500, how); disk()
+          // The same player goes on once there is room, and so does a new one.
+          for (const session of [how, `after ${how}`]) { const r = await piece(session, 2); assert.deepEqual([r.status, r.buf.length], [200, right], session) }
+        }
+      })
+    } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
+
+  test('HARD-1205 a start on a full or read-only disk', async () => {
+    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
+    try {
+      await withServer(async (api, server) => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), copies = () => readdirSync('/dev/shm').filter(n => n.startsWith('peebee-'))
+        const save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } }), here = copies()
+        for (const [n, how] of ['full', 'broken', 'read-only'].entries()) {
+          await server.stop(); disk(how); await server.start()
+          assert.match(server.log, /nothing can be saved at the moment/); assert.deepEqual(copies(), here, 'a copy of the database is left')
+          assert.equal((await api.get('/Users/Me')).status, 200, how); assert.equal((await api.anon(`tv${n}`).signIn()).status, 200, how)
+          assert.equal((await api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-99' } })).status, 206, how)
+          assert.equal((await api.report('/Stopped', film.Id, 100 + n)).status, 204); assert.equal((await save('lost')).status, 500, how)
+          disk(); await until('saving again', async () => (await save(how)).status === 204, 5000); await server.restart()
+          assert.equal((await api.state(film.Id)).PlaybackPositionTicks, (100 + n) * 1e7, how)
+          assert.equal((await api.get(`/DisplayPreferences/x?userId=${api.userId}&client=w`)).json.CustomPrefs.v, how)
+        }
+      })
+    } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
+
+  test('HARD-1206 HARD-1207 a network drive that hangs', async () => {
+    const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
+    try {
+      mkdirSync(join(far, 'Far (2001)')); copyFileSync(clip, join(far, 'Far (2001)/Far (2001).mp4'))
+      await withServer(async (api, server) => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), soon = p => Promise.race([p, sleep(3000).then(() => ({ status: 'nothing in 3 s' }))])
+        assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204)
+        // Someone looks through the drive, and a scan does.
+        disk('hanging'); await api.post('/Library/Refresh'); const looks = api.get(`/Environment/DirectoryContents?path=${encodeURIComponent(far)}&includeFiles=true`)
+        await sleep(200)
+        assert.equal((await soon(api.anon('tv').signIn())).status, 200); assert.equal((await soon(api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206)
+        disk(); assert.equal((await soon(looks)).status, 200); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
+        // It is told to stop while a scan is stuck, and killed when it doesn't.
+        disk('hanging'); await api.post('/Library/Refresh'); await sleep(500); assert.equal((await api.report('/Progress', film.Id, 123)).status, 204)
+        server.proc.kill('SIGTERM'); await sleep(3000); server.proc.kill('SIGKILL'); await server.exited; disk(); await server.start()
+        assert.equal((await api.state(film.Id)).PlaybackPositionTicks, 123e7)
+      })
+    } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })
 })

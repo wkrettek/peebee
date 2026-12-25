@@ -341,6 +341,42 @@ fn App.controls_shown(a: App) -> bool {
     p.failed || !p.going || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
 
+/// What the desktop or the browser may tell about the film that is open.
+@derive(std.Json, Eq, Show)
+pub struct Playing {
+    pub title: str
+    /// The show, for an episode.
+    pub by: str
+    /// The poster's whole address, or empty. It works without a sign-in.
+    pub poster: str
+    pub length: f64, pub at: f64
+    pub going: bool
+    pub level: f64
+}
+
+pub fn App.playing(a: App) -> Option<Playing> {
+    let p = a.player
+    if !p.open || !p.started || p.failed { return .None }
+    let (by, poster) = if a.item(p.item) is .Some(i) { (i.series.clone(), i.poster.clone()) } else { ("", "") }
+    .Some(Playing {
+        title: p.title.clone(), by, poster: if poster.is_empty() { "" } else { "${a.me.server}$poster&fillWidth=512&fillHeight=768&quality=90" }
+        length: p.length, at: p.at, going: p.going, level: a.volume()
+    })
+}
+
+fn App.remote(mut a: App, press: Remote) {
+    if !a.player.open { return }
+    match press {
+        .Play => if !a.player.going { a.toggle() }
+        .Pause => if a.player.going { a.toggle() }
+        .Toggle => a.toggle()
+        .Stop => a.stop_playing()
+        .Skip { by } => a.jump(a.player.at + by)
+        .Seek { to } => a.jump(to)
+        .Volume { to } => a.set_volume(to, true)
+    }
+}
+
 fn App.toggle(mut a: App) {
     if !a.player.open { return }
     if a.player.failed { return }

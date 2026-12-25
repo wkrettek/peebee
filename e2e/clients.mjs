@@ -54,6 +54,10 @@ class Web extends Client {
     c.ctx = await browser.launchPersistentContext(join(home, 'profile'), { headless: true, viewport: SIZE, ...how })
     c.page = c.ctx.pages()[0] ?? await c.ctx.newPage()
     c.errors = []; c.page.on('pageerror', e => c.errors.push(e.message))
+    await c.ctx.addInitScript(() => {
+      const s = navigator.mediaSession, keep = window.wanted = {}, set = s.setActionHandler.bind(s), at = s.setPositionState.bind(s)
+      s.setActionHandler = (name, fn) => { set(name, fn); keep[name] = fn }; s.setPositionState = w => { at(w); keep.where = w }
+    })
     await c.page.goto(`${url}/web/index.html`)
     return c
   }
@@ -100,6 +104,12 @@ class Web extends Client {
     if (rest) { await sleep(rest); await at('touchMove', points.at(-1)) }
     await at('touchEnd')
   }
+  /// What the browser shows of the film, or undefined, and its media keys. Nothing can press those for real
+  /// here, so the page keeps what it gave the browser for them.
+  async outside() {
+    return this.page.evaluate(() => { const m = navigator.mediaSession.metadata, w = window.wanted?.where; return m ? { title: m.title, going: navigator.mediaSession.playbackState === 'playing', length: w.duration, at: w.position, poster: m.artwork[0]?.src ?? '' } : undefined })
+  }
+  async press(what, by) { return this.page.evaluate(([what, by]) => { const h = window.wanted; what === 'toggle' ? h[navigator.mediaSession.playbackState === 'playing' ? 'pause' : 'play']() : what === 'stop' ? h.stop() : what === 'seek' ? h.seekto({ seekTime: by }) : by < 0 ? h.seekbackward({ seekOffset: -by }) : h.seekforward({ seekOffset: by }) }, [what, by]) }
   /// Whether the client fills the screen.
   async full() { return this.page.evaluate(() => !!document.fullscreenElement) }
   async resize(width, height) { await this.page.setViewportSize({ width, height }); await sleep(500) }
@@ -122,6 +132,9 @@ class Native extends Client {
     const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(home, 'a11y.json'); rmSync(c.tree, { force: true })
     c.x = spawn('Xvfb', [c.display, '-screen', '0', '1920x1080x24', '-nolisten', 'tcp'], { stdio: 'ignore' })
     c.env = { ...process.env, DISPLAY: c.display, WAYLAND_DISPLAY: '', HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+    // The bus of a desktop, for the media keys.
+    const bus = `unix:path=${join(home, 'bus')}`; rmSync(join(home, 'bus'), { force: true }); c.env.DBUS_SESSION_BUS_ADDRESS = bus
+    c.bus = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${bus}`], { stdio: 'ignore' }); await until('the bus', () => existsSync(join(home, 'bus')), 10000)
     await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000)
     c.log = ''
     c.proc = spawn(bin, ['--size', `${SIZE.width}x${SIZE.height}`, '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -135,6 +148,12 @@ class Native extends Client {
   }
   x11(...args) { execFileSync('xdotool', args.map(String), { env: this.env, stdio: 'ignore' }) }
   async controls() { return existsSync(this.tree) ? JSON.parse(readFileSync(this.tree, 'utf8')) : [] }
+  /// What a desktop shows of the film, or undefined, and its keys.
+  async outside() {
+    const ask = (...a) => execFileSync('playerctl', ['-p', 'peebee', ...a], { env: this.env, stdio: 'pipe' }).toString().trim()
+    try { return { title: ask('metadata', 'xesam:title'), going: ask('status') === 'Playing', length: Number(ask('metadata', 'mpris:length')) / 1e6, at: Number(ask('position')), poster: ask('metadata', 'mpris:artUrl') } } catch (e) { if (/No players found/.test(e.stderr)) return; throw e }
+  }
+  async press(what, by) { execFileSync('playerctl', ['-p', 'peebee', ...{ toggle: ['play-pause'], stop: ['stop'], skip: ['position', `${Math.abs(by)}${by < 0 ? '-' : '+'}`], seek: ['position', `${by}`] }[what]], { env: this.env, stdio: 'pipe' }) }
   /// Without a window manager, as here until now, no window can fill the screen.
   async manage() {
     this.wm = spawn('openbox', ['--sm-disable'], { env: this.env, stdio: 'ignore' })
@@ -161,7 +180,7 @@ class Native extends Client {
     return { kind: ['menu', ...windows.includes(this.win) ? ['window'] : []], icons: [icon] }
   }
   async check() { if (this.proc.exitCode !== null || this.proc.signalCode) throw Error(`the client closed (${this.proc.exitCode ?? this.proc.signalCode}):\n${this.log}`) }
-  async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.wm?.kill(); this.x.kill() }
+  async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.wm?.kill(); this.bus.kill(); this.x.kill() }
 }
 
 /// A person at a computer: their saved settings live as long as this does, across restarts.

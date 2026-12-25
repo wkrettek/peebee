@@ -21,7 +21,7 @@ pub fn user(mut j: peebee.J, u: peebee.User, server: peebee.Id) {
     j.key("Policy")
     j.open("{")
     j.b("IsAdministrator", u.admin)
-    j.all(["EnableUserPreferenceAccess", "EnableRemoteAccess", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableAllDevices", "EnableAllChannels"], true)
+    j.all(["EnableUserPreferenceAccess", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableAllDevices", "EnableAllChannels"], true)
     peebee.rights.write(mut j, u.rights)
     j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
     j.lists(["EnableContentDeletionFromFolders", "EnabledDevices", "EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
@@ -67,6 +67,7 @@ priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f =>
 /// Changes whenever the file or its picture does.
 pub fn etag(i: peebee.Item) -> str {
     let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified} ${i.still}"
+    for p in i.images { all.push(" ${p.path} ${p.modified}") }
     for b in i.beside { all.push(" ${b.path} ${b.size} ${b.modified}") }
     for v in i.versions { all.push(" ${v.path} ${v.size} ${v.modified} ${v.beside.len()}") }
     std.enc.hex_str(std.crypto.md5(all))
@@ -108,12 +109,55 @@ priv fn user_data(mut j: peebee.J, id: peebee.Id) {
     j.close("}")
 }
 
-/// What apps expect on every item, though we have none of it.
+/// What apps expect on a library too, though it has none of it.
 priv fn nothing(mut j: peebee.J) {
     j.raw("ChannelId", "null")
     j.raw("ImageBlurHashes", "{}")
     j.lists(["BackdropImageTags"])
 }
+
+/// Which pictures an item has. An episode and a season name their show's as well, for where they have none.
+priv fn pictures(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
+    j.raw("ChannelId", "null")
+    j.raw("ImageBlurHashes", "{}")
+    j.key("ImageTags")
+    j.open("{")
+    if !i.poster.is_empty() || i.still { j.s("Primary", if i.source is .Some(_) && st.item(i.id) is .Some(film) { picture_tag(film) } else { picture_tag(i) }) }
+    for p in i.images { if !(p.kind is .Backdrop) { j.s(p.kind.name(), image_tag(p)) } }
+    j.close("}")
+    j.raw("BackdropImageTags", backdrops(i))
+    if i.series is .None { return }
+    let .Some(show) = st.item(i.series ?? i.id) else { return }
+    if !show.poster.is_empty() || show.still { j.s("SeriesPrimaryImageTag", picture_tag(show)) }
+    if !has_backdrop(i) {
+        // The nearest that has any.
+        if i.season is .Some(id) && st.item(id) is .Some(season) && has_backdrop(season) {
+            j.id("ParentBackdropItemId", id)
+            j.raw("ParentBackdropImageTags", backdrops(season))
+        } else if has_backdrop(show) {
+            j.id("ParentBackdropItemId", show.id)
+            j.raw("ParentBackdropImageTags", backdrops(show))
+        }
+    }
+    for p in show.images {
+        if !(p.kind is .Logo | .Thumb | .Art) { continue }
+        j.id("Parent${p.kind.name()}ItemId", show.id)
+        j.s("Parent${p.kind.name()}ImageTag", image_tag(p))
+    }
+}
+priv fn has_backdrop(i: peebee.Item) -> bool { i.images.any({ p => p.kind is .Backdrop }) }
+priv fn backdrops(i: peebee.Item) -> str {
+    let out = "["
+    for p in i.images {
+        if !(p.kind is .Backdrop) { continue }
+        if out.len() > 1 { out.push(",") }
+        out.push("\"${image_tag(p)}\"")
+    }
+    out.push("]")
+    out
+}
+/// Like [[picture_tag]], for one of the others.
+pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.path} ${p.modified}")) }
 
 /// The same for what apps expect only when they ask for one item.
 priv fn unknown(mut j: peebee.J, id: peebee.Id) {
@@ -213,13 +257,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     j.id("ItemId", i.id)
     let cut = j.len()
     j.close("}")
-    if i.poster.is_empty() && !i.still { j.raw("ImageTags", "{}") } else {
-        j.key("ImageTags")
-        j.open("{")
-        j.s("Primary", if i.source is .Some(_) && st.item(i.id) is .Some(film) { picture_tag(film) } else { picture_tag(i) })
-        j.close("}")
-    }
-    nothing(mut j)
+    pictures(mut j, i, st)
     if i.kind is .Series { j.lists(["AirDays"]) }
     if d.has("ParentId") { j.id("ParentId", i.parent) }
     if d.has("Path") { j.s("Path", i.path) }
