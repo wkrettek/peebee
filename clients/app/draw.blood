@@ -9,6 +9,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         .Home => home(a, t, page, mut v)
         .Welcome => welcome(a, t, page, mut v)
         .Moving => moving(a, t, page, mut v)
+        .People => people(a, t, page, mut v)
+        .Person { id } => person(a, id, t, page, mut v)
         .AddLibrary => add_library(a, t, page, mut v)
         .Library { id, name } => library(a, id, name, t, page, mut v)
         .Page { id } => page_of(a, id, t, page, mut v)
@@ -184,7 +186,10 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
         v.space()
         if fills { button(mut v, "full", if a.full { "Leave full screen" } else { "Full screen" }, .FullScreen) }
         if a.screens.len() == 1 {
-            if a.me.admin { button(mut v, "add", "Add library", .NewLibrary) }
+            if a.me.admin {
+                button(mut v, "people", "People", .OpenPeople)
+                button(mut v, "add", "Add library", .NewLibrary)
+            }
             button(mut v, "out", "Sign out", .SignOut)
         }
     }

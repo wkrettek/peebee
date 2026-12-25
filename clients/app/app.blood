@@ -114,6 +114,8 @@ pub enum Screen {
     Welcome, AddLibrary
     /// How to bring everything from Jellyfin.
     Moving
+    /// Everybody, and what one of them may see and do.
+    People, Person { id: str }
     Library { id: str, name: str }
     /// The page of a film, a show or an episode.
     Page { id: str }
@@ -127,6 +129,8 @@ enum Want {
     About, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
     Drives, Folder { path: str }, Added, Scanned
+    /// The people, the libraries that they may see, and a change to a limit.
+    People, Folders, Limited
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// Which previews there are of the film that is playing.
@@ -158,6 +162,9 @@ pub enum Msg {
     Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
+    OpenPeople, OpenPerson(str)
+    /// Turns a limit of someone over.
+    Limit { id: str, what: Limit }
     Holds(str)
     Called(ui.FieldChange)
     Sift(ui.FieldChange)
@@ -213,6 +220,9 @@ pub struct App {
     /// The first account's password, a second time.
     pub again: ui.TextField = ui.TextField {}
     pub adding: Adding = Adding {}
+    pub people: Vec<Person> = [], folders: Vec<View> = []
+    /// Whose limits were changed while others were being saved.
+    unsaved: Vec<str> = []
     /// Whether to go on with the first library after signing in.
     first: bool = false
     /// Whether a new library is being scanned, and an answer about that is due.
@@ -325,6 +335,8 @@ pub fn App.trail(a: App) -> Vec<str> {
         match s {
             .SignIn | .Welcome | .Moving | .Home => {}
             .AddLibrary => out.push("add-library")
+            .People => out.push("people")
+            .Person { id } => out.push("person/$id")
             .Library { id, name: _ } => out.push("library/$id")
             .Page { id } => out.push("item/$id")
             .Player => out.push("play/${a.player.item}")
@@ -343,6 +355,11 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
             a.new_library()
             continue
         }
+        if step == "people" {
+            if !a.me.admin { return }
+            a.go(.People)
+            continue
+        }
         let parts = step.split("/")
         if parts.len() != 2 || !is_id(parts[1]) { return }
         let id = parts[1].clone()
@@ -352,6 +369,7 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
                 a.go(.Library { id, name })
             }
             "item" => a.go(.Page { id })
+            "person" => if a.me.admin { a.go(.Person { id }) } else { return }
             "play" => {
                 let from = if a.item(id) is .Some(i) { i.position } else { 0 }
                 a.play(id, from.to_f64() / 10000000.0)
@@ -415,6 +433,8 @@ fn App.leave(mut a: App, note: str) {
     a.fill_screen(false)
     a.player = Player {}
     a.me.token = ""
+    a.people = []
+    a.unsaved = []
     a.me.user = ""
     a.views = []
     a.shelves = []
@@ -478,6 +498,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .Scanned { a.looking = false }
     if w.want is .Added { a.adding.sent = false }
+    if w.want is .Limited && status != 401 { return a.limited(status) }
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed = .Some(w)
@@ -523,7 +544,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         }
         return
     }
-    if !(w.want is .About) { a.note = "" }
+    if !(w.want is .About | .People | .Folders) { a.note = "" }
     if w.want is .Cues {
         a.got_cues(body)
         return
@@ -554,6 +575,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Drives => a.got_drives(v)
             .Folder { path } => a.got_folder(path, v)
             .Scanned => a.got_scanned(v)
+            .People => a.got_people(v)
+            .Folders => a.got_folders(v)
             .Views => {
                 let items = v.get("Items")?
                 a.views = []
@@ -567,7 +590,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .Stream => a.got_stream(v)
-            .Account | .Finish | .Added | .Cues | .Stopped | .Ignored | .Previews => {}
+            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -622,6 +645,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
+        .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
+        .OpenPerson(id) => a.go(.Person { id })
+        .Limit { id, what } => a.limit(id, what)
         .Holds(kind) => a.holds(kind)
         .Called(c) => {
             let _ = a.adding.name.apply_change(c)

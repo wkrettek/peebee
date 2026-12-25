@@ -283,19 +283,33 @@ priv fn Notice.keep(mut n: Notice, folders: Vec<(u32, str)>) {
 pub fn Notice.learn(mut n: Notice, s: Seen, all: bool, libraries: Vec<peebee.Library>, mounts: str, now: u64) -> Option<str> needs { Kernel } {
     n.keep(s.folders)
     for (path, wait) in s.again { if entry(path, libraries) is .Some(e) && !n.due.contains(e) { n.soon(e, now + wait) } }
+    // The system may not let us watch anything: there is a limit on programs that do, too.
+    let deaf = n.fd < 0 && !s.places.is_empty()
     if all {
         n.drives = drives_at(mounts, s.places)
         n.places = s.places.clone()
         // A file that nobody finished or removed in all this time was closed without our hearing of it.
-        n.round = std.num.min(n.round, now + if s.far || s.full { FAR_ROUND } else { ROUND })
+        n.round = std.num.min(n.round, now + if s.far || s.full || deaf { FAR_ROUND } else { ROUND })
     }
     for c in move std.mem.take(mut n.early) { n.take(move c, libraries, false, now) }
-    if !s.full || n.said { return .None }
+    if !(s.full || deaf) || n.said { return .None }
     n.said = true
+    if deaf { return .Some("the system doesn't let us watch folders, so new films are only found once an hour. Raise fs.inotify.max_user_instances and start peebee again to change that") }
     .Some("the system lets us watch no more folders, so new films in some of them are only found once an hour. Raise fs.inotify.max_user_watches to change that")
 }
 
 pub fn Notice.none() -> Notice { Notice {} }
+
+test "a system that lets us watch nothing" {
+    provide { std.sys.Host, Kernel } {
+        let n = Notice {}
+        assert n.fd < 0 && n.learn(Seen { places: ["/films"] }, true, [], "", 5) is .Some(_) && n.next() == 5 + FAR_ROUND
+        // Said once. And nothing is wrong if nobody wants anything watched.
+        assert n.learn(Seen { places: ["/films"] }, true, [], "", 6) is .None
+        let quiet = Notice {}
+        assert quiet.learn(Seen {}, true, [], "", 5) is .None && quiet.next() == 5 + ROUND
+    }
+}
 
 test "far and near drives" {
     let mounts = "/dev/sda1 / ext4 rw 0 0\nnas:/films /mnt/my\\040films nfs4 rw 0 0\n/dev/sdb1 /mnt/my\\040films/near ext4 rw 0 0\n"
