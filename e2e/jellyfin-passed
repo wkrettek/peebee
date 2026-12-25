@@ -98,6 +98,8 @@ ab697419df8bd382 HLS-8 pieces in any order are the same film
 249d2735dc8797b5 SUB-4 SUB-5 files beside a film are its subtitles
 b1dccdee8d9c2567 SUB-6 subtitle files come before what is in the film
 057603c91338290a SUB-7 DIFF-31 the words are right in each form
+e4e20ad7648e4473 SUB-7 two forms at once
+77bf87d0b049977c SUB-13 DIFF-775 languages to choose from
 ef1dcb4484b69aa1 DIFF-32 a language with a country
 13bd1d7d12eb719f SUB-9 choosing the sound by its number in the list
 9a7346236a8411c1 SUB-8 subtitle files that come and go

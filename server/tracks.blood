@@ -31,6 +31,25 @@ pub fn language_code(word: str) -> Option<str> {
     if word.contains("-") { language_code(word.split("-")[0]) } else { .None }
 }
 
+/// The code for a track's language as apps get it, or nothing if the file doesn't say.
+pub fn language_of(t: peebee.Track) -> str { if t.lang == "und" { "" } else { language_code(t.lang) ?? t.lang.clone() } }
+
+/// The languages of some tracks, to choose from.
+pub fn languages(mut j: peebee.J, name: str, codes: Set<str>) {
+    let all: Vec<(str, str)> = []
+    for code in codes.items_view() { all.push(if code.is_empty() { ("Undetermined (und)", "und") } else { ("${language(code)} ($code)", code.clone()) }) }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    j.key(name)
+    j.open("[")
+    for (shown, code) in all {
+        j.open("{")
+        j.s("Name", shown)
+        j.s("Value", code)
+        j.close("}")
+    }
+    j.close("]")
+}
+
 priv fn language(code: str) -> str {
     if code.is_empty() || code == "und" { return "" }
     let known = language_code(code) ?? return std.text.ascii_upper_str(code)

@@ -236,7 +236,7 @@ priv fn tongues(asked: Vec<str>) -> Vec<str> {
 priv fn has_track(i: peebee.Item, kind: str, languages: Vec<str>) -> bool {
     i.media.tracks.any({ t => speaks(t, kind, languages) }) || i.beside.any({ b => speaks(b.track, kind, languages) })
 }
-priv fn speaks(t: peebee.Track, kind: str, languages: Vec<str>) -> bool { t.kind == kind && (languages.is_empty() || languages.contains(if t.lang == "und" { "" } else { t.lang })) }
+priv fn speaks(t: peebee.Track, kind: str, languages: Vec<str>) -> bool { t.kind == kind && (languages.is_empty() || languages.contains(peebee.tracks.language_of(t))) }
 
 /// Leaves only an item and those beside it.
 priv fn neighbours(mut found: Vec<u64>, middle: peebee.Id, st: peebee.State) {
