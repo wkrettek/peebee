@@ -252,7 +252,7 @@ fn App.want_posters(mut a: App, across: u64) {
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
-        a.todo.push(.Picture { url: "${a.me.server}$path" })
+        a.todo.push(.Picture { url: "${a.me.server}$path${a.poster_size()}" })
     }
     if a.pictures.len() > KEPT { a.keep_pictures(need) }
 }
@@ -268,9 +268,16 @@ fn App.keep_pictures(mut a: App, need: Vec<str>) {
     for id in gone { a.todo.push(.Drop { id }) }
 }
 
+/// The end of a poster's address. More dots than the screen has only cost time and memory.
+fn App.poster_size(a: App) -> str {
+    let w = (CARD_W.to_f64() * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0) + 0.5).to_u64()
+    "&fillWidth=$w&fillHeight=${w * 3 / 2}&quality=90"
+}
+
 /// A picture came in, or there is none.
 fn App.framed(mut a: App, url: str, id: u32) {
-    let path = if url.starts_with(a.me.server) { url[a.me.server.len()..].clone() } else { "" }
+    let size = a.poster_size()
+    let path = if url.starts_with(a.me.server) && url.ends_with(size) { url[a.me.server.len()..url.len() - size.len()].clone() } else { "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
     else if id > 0 { a.todo.push(.Drop { id }) }
 }
