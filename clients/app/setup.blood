@@ -66,7 +66,7 @@ fn App.got_about(mut a: App, v: std.json.Value) {
 
 fn App.create_account(mut a: App) {
     if a.waiting.any({ w => w.want is .Account | .Finish | .SignIn }) { return }
-    a.failed = .None
+    a.failed = []
     a.note = if a.name.value.trim().is_empty() { "Choose a name" } else if a.pass.value.is_empty() { "Choose a password" } else if a.pass.value != a.again.value { "The passwords don't match" } else { "" }
     if !a.note.is_empty() { return }
     a.ask(.Account, "POST", "/Startup/User", std.json.encode<NewUser>(NewUser { name: a.name.value.trim(), pass: a.pass.value.clone() }))
@@ -129,7 +129,7 @@ fn App.open_above(mut a: App) {
 
 fn App.add_library(mut a: App) {
     if a.adding.sent { return }
-    a.failed = .None
+    a.failed = []
     let name = a.adding.name.value.trim()
     a.note = if name.is_empty() { "Give the library a name" } else if a.adding.path.is_empty() { "Choose a folder" } else { "" }
     if !a.note.is_empty() { return }
@@ -229,7 +229,7 @@ fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 /// Text on as many lines as it needs.
 fn lines(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, room: f32) {
     let all = wrap(mut v, words, font, room, 12)
-    v.col(key, ui.Box { w: .Fill }) { mut v => for n in 0..all.len() { v.text("line-$n", all[n], v.style(ui.Style { font })) } }
+    v.col(key, ui.Box { w: .Fill }) { mut v => for n in 0..all.len() { say(mut v, "line-$n", all[n], ui.Style { font }) } }
 }
 
 fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
@@ -240,7 +240,7 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
             v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
                 for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows")] {
-                    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, .Dark, .Holds(kind.clone()))
+                    kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
                 }
                 quiet(mut v, "kind", if d.kind == "tvshows" { "It holds shows" } else { "It holds films" }, t)
             }
@@ -252,8 +252,8 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         let where_to = if d.path.is_empty() { "Choose a folder" } else { "Folder: ${d.path}" }
         let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
         let lines = wrap(mut v, where_to, font, room, 3)
-        if lines.len() == 1 { v.text("path", where_to, v.style(ui.Style { font })) } else {
-            v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { v.text("line-$n", lines[n], v.style(ui.Style { font })) } }
+        if lines.len() == 1 { say(mut v, "path", where_to, ui.Style { font }) } else {
+            v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { say(mut v, "line-$n", lines[n], ui.Style { font }) } }
         }
         v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
             if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }

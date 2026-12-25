@@ -218,6 +218,9 @@ pub enum Msg {
     Toggle
     Skip(f64)
     Jump(f64)
+    /// The pointer is over this place on the time line, or has left it.
+    Point(f64)
+    Unpoint
     /// The slider is held at this place.
     Drag(f64)
     Undrag
@@ -265,8 +268,10 @@ pub struct App {
     held: Vec<Waiting> = []
     /// What went wrong, in words for the person using it.
     pub note: str = ""
-    /// The request to repeat when "Try again" is pressed.
-    failed: Option<Waiting> = .None
+    /// The requests to repeat when "Try again" is pressed. While there are any, the note stays.
+    failed: Vec<Waiting> = []
+    /// Whether something came while a film was open that the page below has to ask about.
+    missed: bool = false
     pub me: Saved = Saved { server: "", token: "", user: "", name: "" }
     pub views: Vec<View> = []
     pub search: ui.TextField = ui.TextField {}
@@ -426,6 +431,12 @@ fn is_id(s: str) -> bool {
 }
 
 fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
+    // An answer that comes late must not replace a newer one.
+    if want is .Shelf { .. } | .Views {
+        a.waiting.retain { w => w.want != want }
+        a.failed.retain { w => w.want != want }
+        a.held.retain { w => w.want != want }
+    }
     a.last_id += 1
     a.send(Waiting { id: a.last_id, want, method: method.clone(), path: path.clone(), body: body.clone() })
 }
@@ -437,6 +448,12 @@ fn App.post(mut a: App, move w: Waiting) {
     let auth = "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
     a.todo.push(.Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() })
     a.waiting.push(w)
+}
+
+/// The same request with a new number, because its answer will say how things are now.
+fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
+    a.last_id += 1
+    Waiting { id: a.last_id, ..w }
 }
 
 fn App.go_home(mut a: App) {
@@ -485,7 +502,7 @@ fn App.leave(mut a: App, note: str) {
     a.held = []
     a.known = false
     a.stop_hunting()
-    a.failed = .None
+    a.failed = []
     a.pass.set("")
     a.again.set("")
     a.adding = Adding {}
@@ -503,7 +520,7 @@ fn App.leave(mut a: App, note: str) {
 
 fn App.sign_in(mut a: App) {
     a.note = ""
-    a.failed = .None
+    a.failed = []
     a.me.server = tidy_server(a.server.value)
     if a.me.server.is_empty() {
         a.note = "Enter your server's address"
@@ -550,7 +567,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Stopped {
         // What was watched may have changed what belongs on this screen. With a place on its way back, that
         // comes first.
-        if !a.waiting.any({ o => o.want is .Returned }) { a.enter() }
+        if !a.expects(.Returned) { a.enter() }
         return
     }
     if w.want is .Scanned { a.looking = false }
@@ -561,10 +578,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         return a.hunt_for(.Offer, a.server.value, a.me.server)
     }
     // It may have moved. A question can be asked twice, but nobody knows whether a change was made.
-    if status == 0 && w.method == "GET" && !w.again && !a.trusts() { return a.send(Waiting { again: true, ..w }) }
+    if status == 0 && w.method == "GET" && !w.again && !a.trusts() { return a.send(a.renewed(Waiting { again: true, ..w })) }
     if status == 0 {
         a.note = "Can't reach the server"
-        a.failed = .Some(w)
+        a.failed.push(w)
         return
     }
     if status == 401 && w.want is .Account | .Finish {
@@ -603,11 +620,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             a.note = "The server didn't take that. There may be a library with this name already."
         } else {
             a.note = "The server answered with an error ($status)"
-            a.failed = .Some(w)
+            a.failed.push(w)
         }
         return
     }
-    if !(w.want is .About | .People | .Folders) { a.note = "" }
+    if !(w.want is .About | .People | .Folders) && a.failed.is_empty() { a.note = "" }
     if w.want is .Cues {
         a.got_cues(body)
         return
@@ -719,7 +736,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
         .Moved => if a.screen() is .Moving && !a.waiting.any({ w => w.want is .About }) {
             a.note = ""
-            a.failed = .None
+            a.failed = []
             a.ask(.About, "GET", "/System/Info/Public", "")
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
@@ -746,10 +763,18 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .PlayAgain => a.play_again()
         .Retry => {
             let again = std.mem.take(mut a.failed)
-            if again is .Some(w) {
-                a.note = ""
-                if w.want is .SignIn { a.sign_in() } else if a.held.is_empty() { a.send(Waiting { again: false, ..w }) } else { a.check() }
+            if !again.is_empty() { a.note = "" }
+            for w in again {
+                if w.want is .SignIn { a.sign_in() }
+                else if w.want is .Mark { id, what, to } {
+                    // The screen went back to what it was, and the person may have pressed it again since.
+                    if a.item(id) is .Some(i) && i.flag(what) != to { a.flip(id, what) }
+                } else if !a.held.any({ h => h.id == w.id }) {
+                    let more = a.renewed(Waiting { again: false, ..w.clone() })
+                    a.send(more)
+                }
             }
+            if !a.held.is_empty() { a.check() }
         }
         .SignOut => {
             // The token goes from here at once, whether or not the server can be told.
@@ -767,6 +792,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.note = ""
+                a.failed = []
                 a.lost = .None
                 let _ = try a.screens.pop()
                 a.come_back()
@@ -797,8 +823,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
         .Toggle => a.toggle()
-        .Skip(by) => a.jump(a.player.at + by)
+        .Skip(by) => a.skip(by)
         .Jump(to) => a.jump(to)
+        .Point(to) => a.point(to)
+        .Unpoint => a.player.over = .None
         .Drag(to) => a.drag(to)
         .Undrag => a.player.drag = .None
         .Subtitles => a.next_subtitle()

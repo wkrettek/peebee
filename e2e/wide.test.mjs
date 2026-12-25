@@ -4,13 +4,13 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { failingDisk } from './fuzz/disk.mjs'
-import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
+import { MEDIA, PASS, USER, addLibrary, readyServer, scan, sleep, until } from './lib.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
@@ -67,6 +67,42 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     }
   }))
 
+  test('HARD-1880 a film that ends the server at every scan', () => withServer(async (api, server) => {
+    const root = mkdtempSync(join(tmpdir(), 'bad-')), put = n => { mkdirSync(join(root, n)); copyFileSync(clip, join(root, n, `${n}.mp4`)) }, films = async () => (await api.movies()).Items.map(i => i.Name).filter(n => /Fine|Bad/.test(n)).sort(), note = join(server.dir, 'scanning')
+    // No file is known that does it, so this is what a server leaves behind that ended there.
+    const ended = async (times, path) => { await server.stop(); writeFileSync(note, `${times} ${Buffer.byteLength(path)}\n${path}`); await server.start(); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle')) }
+    try {
+      put('Fine (2001)'); assert.equal((await addLibrary(api, 'Bad', 'movies', root)).status, 204); await api.post('/Library/Refresh'); await until('one film', async () => (await films()).length === 1)
+      await until('the end of the scan', () => /^0 0\n/.test(readFileSync(note, 'utf8')))
+      put('Bad (2002)'); await ended(1, join(root, 'Bad (2002)')); assert.equal((await films()).length, 2); assert.doesNotMatch(server.log, /left out/)
+      put('Bad (2003)'); await ended(2, join(root, 'Bad (2003)')); assert.equal((await films()).length, 2); assert.match(server.log, /left out.*Bad \(2003\)/)
+      // It is remembered, and what is listed stays.
+      await ended(2, join(root, 'Bad (2002)')); assert.equal((await films()).length, 2); assert.match(server.log, /left out.*Bad \(2003\)/); assert.match(server.log, /left out.*Bad \(2002\)/)
+      renameSync(join(root, 'Bad (2003)'), join(root, 'Bad no more (2003)')); await api.post('/Library/Refresh'); await until('the film with another name', async () => (await films()).length === 3)
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }))
+  test('HARD-1880 a server that is stopped while a drive hangs blames nothing on it', async () => {
+    const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')), folder = join(far, 'Far (2001)'); process.env.HANGS = folder; const disk = failingDisk()
+    try {
+      mkdirSync(folder); copyFileSync(clip, join(folder, 'Far (2001).mp4'))
+      await withServer(async (api, server) => {
+        const kinds = async () => (await api.item((await api.movie('Far')).Id)).MediaSources.length
+        assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); await scan(api, 'the film', async () => (await kinds()) === 1)
+        copyFileSync(clip, join(folder, 'Far (2001) - 720p.mp4')); disk('hanging')
+        // It can't stop by itself, so whoever told it to loses patience.
+        for (let i = 0; i < 2; i++) { await api.post('/Library/Refresh'); await sleep(700); server.proc.kill('SIGTERM'); await sleep(1500); server.proc.kill('SIGKILL'); await server.exited; await server.start() }
+        disk(); server.proc.kill('SIGTERM'); await server.exited; await server.start(); assert.doesNotMatch(server.log, /left out/); await until('what is new in it', async () => (await kinds()) === 2)
+      })
+    } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
+  test('LIB-1880 DIFF-1880 names that are no text', () => withServer(async (api, server) => {
+    const root = mkdtempSync(join(tmpdir(), 'old-')), latin = n => Buffer.from(`${root}/${n}`, 'latin1')
+    try {
+      for (const [d, f] of [['Good (2001)', 'Good (2001).mp4'], ['Caf\xe9 (2002)', 'x.mp4'], ['Mixed (2003)', 'M\xe9.mp4']]) { mkdirSync(latin(d)); copyFileSync(clip, latin(`${d}/${f}`)) }
+      assert.equal((await addLibrary(api, 'Old', 'movies', root)).status, 204); await api.post('/Library/Refresh'); await until('the good one', async () => (await api.movies()).Items.some(i => i.Name.startsWith('Good')))
+      await until('the log', () => /aren't UTF-8.* and 1 more/.test(server.log)); assert.ok(!(await api.movies()).Items.some(i => i.Name.startsWith('Mixed')))
+    } finally { rmSync(root, { recursive: true, force: true }) }
+  }))
   test('HARD-4 ffmpeg stops in the middle', () => withServer(async (api, server) => {
     const { Id } = await api.movie('Deep Trench'), device = { MaxStreamingBitrate: 8000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
     for (let i = 0; i < 3; i++) {
@@ -274,6 +310,18 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })
 
+  test('HARD-1211 more viewers than ffmpegs', () => withServer(async (api, server) => {
+    const film = await api.movie('Long Drift'), deep = await api.movie('Deep Trench'), at = u => u.pathname + u.search
+    const pieces = async n => { const u = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=crowd${n}&ApiKey=${api.token}`; return (await api.get(u)).text.split('\n').filter(l => l && !l.startsWith('#')).map(l => at(new URL(l, `${api.url}/Videos/${film.Id}/`))) }
+    const all = await Promise.all(Array.from({ length: 16 }, (_, n) => pieces(n))), got = []
+    // Everybody jumps somewhere else at the same moment, twice, and somebody wants to read along.
+    for (const more of [3, 20]) got.push(...await Promise.all([...all.map((p, n) => api.get(p[(n * 5 + more) % p.length])), ...(more === 3 ? [api.get(`/Videos/${deep.Id}/${deep.Id}/Subtitles/2/0/Stream.vtt`)] : [])]))
+    assert.deepEqual([...new Set(got.map(r => r.status))], [200]); assert.ok(got.every(r => r.buf.length > 0))
+    // It counts right, too: once everyone has gone, no ffmpeg is left.
+    for (let n = 0; n < 16; n++) await api.call('DELETE', `/Videos/ActiveEncodings?deviceId=e2e-admin&playSessionId=crowd${n}`)
+    await until('the ffmpegs to end', () => { try { return !execFileSync('pgrep', ['-P', `${server.proc.pid}`, 'ffmpeg']).length } catch { return true } }, 10000)
+  }))
+
   test('HARD-1208 HARD-1209 a film on a network drive that hangs', async () => {
     const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
     try {
@@ -304,11 +352,14 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     const pieces = async id => { const url = (await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json.MediaSources[0].TranscodingUrl, list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`); return (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/gm).map(l => { const u = new URL(l, main); return u.pathname + u.search }) }
     try {
       const film = join(dir, 'Short Life (2020)'); mkdirSync(film); copyFileSync(`${MEDIA}/movies/Long Drift (2010)/Long Drift (2010).mp4`, join(film, 'Short Life (2020).mp4'))
+      const read = join(dir, 'Short Story (2021)'); mkdirSync(read); copyFileSync(`${MEDIA}/movies/Deep Trench (2023)/Deep Trench (2023).mkv`, join(read, 'Short Story (2021).mkv'))
       await addLibrary(api, 'Short', 'movies', dir); await api.post('/Library/Refresh')
       const { Id } = await until('the film', async () => (await api.items('recursive=true&searchTerm=Short%20Life')).Items.find(i => i.RunTimeTicks > 0)), all = await pieces(Id)
       assert.equal((await api.get(all[0])).status, 200)
       // The library isn't watched, so the server still lists it.
-      rmSync(film, { recursive: true })
+      const story = await until('the other', async () => (await api.items('recursive=true&searchTerm=Short%20Story')).Items.find(i => i.RunTimeTicks > 0))
+      rmSync(film, { recursive: true }); rmSync(read, { recursive: true })
+      assert.equal((await api.get(`/Videos/${story.Id}/${story.Id}/Subtitles/2/0/Stream.vtt`)).status, 404)
       assert.equal((await api.get(all.at(-1))).status, 404); assert.equal((await api.get(all.at(-1))).status, 404)
       const other = await pieces((await api.movie('Long Drift')).Id); assert.equal((await api.get(other.at(-1))).status, 200); assert.ok(server.running)
     } finally { rmSync(dir, { recursive: true, force: true }) }

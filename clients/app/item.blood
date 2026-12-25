@@ -26,7 +26,13 @@ pub struct Shelf { pub key: str, pub items: Vec<Item> }
 
 /// What the person last chose for an item. An answer to request `upto` or an earlier one may be older
 /// than the change, so it doesn't count.
-struct Change { id: str, what: Flag, to: bool, upto: u64 }
+struct Change {
+    id: str, what: Flag, to: bool, upto: u64
+    /// Whether an answer came in meanwhile, so that what was there before the change isn't sure any more.
+    unsure: bool = false
+    /// Whether the film may have been watched since.
+    doubt: bool = false
+}
 
 /// What an item was like before a press that lost the person's place in it, and what to say about that.
 @derive(Eq, Show)
@@ -52,13 +58,13 @@ fn App.undo(mut a: App) {
 
 /// Whether the server still has to hear, or to answer, something that the person did.
 pub fn App.unsaid(a: App) -> bool {
-    a.returning is .Some(_) || a.waiting.any({ w => match w.want { .Stopped | .Returned | .Mark { .. } => true, _ => false } })
+    a.returning is .Some(_) || a.waiting.any({ w => w.want is .Stopped | .Returned | .Mark { .. } }) || a.held.any({ w => w.want is .Stopped | .Returned | .Mark { .. } })
 }
 
 /// Tells the server, once it has answered what was lost by. Otherwise that might come second.
 fn App.give_back(mut a: App) {
     let .Some(l) = a.returning else { return }
-    if a.waiting.any({ w => match w.want { .Stopped => true, .Mark { id, what, to: _ } => id == l.id && what == .Played, _ => false } }) { return }
+    if a.expects(.Stopped) || a.expects(.Mark { id: l.id.clone(), what: .Played, to: true }) || a.expects(.Mark { id: l.id.clone(), what: .Played, to: false }) { return }
     a.give_back_now()
 }
 
@@ -136,13 +142,24 @@ pub fn App.shelf(a: App, key: str) -> Option<view Shelf> from { a } {
 }
 
 fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
-    for c in a.changes { if asked <= c.upto { for i in mut items { if i.id == c.id { i.set(c.what, c.to) } } } }
+    let again = false
+    for c in mut a.changes { if asked <= c.upto { for i in mut items { if i.id == c.id {
+        let place = c.what is .Played && i.position > 0
+        i.set(c.what, c.to)
+        if c.upto == std.u64.MAX {
+            c.unsure = true
+            c.doubt = c.doubt || place
+        } else if place { again = true }
+    } } } }
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), items })
     // A show that was opened by its address is only now known to be one.
-    if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.waiting.any({ w => w.want == .Shelf { key: "show/$id" } }) {
+    if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.expects(.Shelf { key: "show/$id" }) {
         if a.item(id) is .Some(i) && i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
     }
+    // Or it is behind a film, and asks for its episodes afterwards.
+    if a.screen() is .Player && key.starts_with("page/") && a.shelves[a.shelves.len() - 1].items.any({ i => i.kind == "Series" }) { a.missed = true }
+    if again { a.enter() }
 }
 
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.
@@ -159,7 +176,7 @@ fn App.ask_for(mut a: App, key: str, path: str) { a.ask(.Shelf { key: key.clone(
 fn App.go(mut a: App, move s: Screen) {
     if a.player.open { return }
     a.note = ""
-    a.failed = .None
+    a.failed = []
     a.lost = .None
     a.leave_place()
     a.screens.push(move s)
@@ -172,7 +189,9 @@ fn App.enter(mut a: App) {
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary | .Player => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary => {}
+        // The page below asks when the film is closed.
+        .Player => a.missed = true
         .People | .Person { .. } => a.ask_people()
         .Home => {
             a.shelves.retain { s => !s.key.contains("/") }
@@ -188,7 +207,8 @@ fn App.enter(mut a: App) {
         .Library { id, name: _ } => a.ask_for("library/$id", "/Items?$user&parentId=$id&sortBy=SortName")
         .Page { id } => {
             a.ask_for("page/$id", "/Items/$id?$user")
-            if a.item(id) is .Some(i) && i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?$user") }
+            let show = a.item(id) is .Some(i) && i.kind == "Series" || a.shelf("show/$id") is .Some(_) || a.expects(.Shelf { key: "show/$id" })
+            if show { a.ask_for("show/$id", "/Shows/$id/Episodes?$user") }
         }
     }
 }
@@ -198,7 +218,7 @@ fn App.enter(mut a: App) {
 fn App.look(mut a: App) {
     let term = a.search.value.trim().clone()
     if term.is_empty() || term == a.found_for { return }
-    for w in a.waiting { if w.want is .Found { term: _ } { return } }
+    if a.waiting.any({ w => w.want is .Found { .. } }) || a.held.any({ w => w.want is .Found { .. } }) { return }
     let path = "/Items?userId=${a.me.user}&recursive=true&includeItemTypes=Movie,Series,Episode&sortBy=SortName&limit=60&searchTerm="
     std.url.encode_component(mut path, term)
     a.ask(.Found { term }, "GET", path, "")
@@ -232,10 +252,11 @@ fn App.flip(mut a: App, id: str, what: Flag) {
     let to = !i.flag(what)
     if what == .Played { a.lost = i.to_lose(if to { "Marked as watched." } else { "Marked as unwatched." }) }
     a.set_flag(id, what, to)
+    let (unsure, doubt) = (a.changes.any({ c => c.id == id && c.what == what && c.unsure }), a.changes.any({ c => c.id == id && c.what == what && c.doubt }))
     a.changes.retain { c => c.id != id || c.what != what }
-    a.changes.push(Change { id: id.clone(), what, to, upto: std.u64.MAX })
+    a.changes.push(Change { id: id.clone(), what, to, upto: std.u64.MAX, unsure, doubt })
     // While a change is on its way, its answer sends the next one. So the last press always wins.
-    for w in a.waiting { if w.want is .Mark { id: other, what: same, to: _ } && other == id && same == what { return } }
+    if a.expects(.Mark { id: id.clone(), what, to: true }) || a.expects(.Mark { id: id.clone(), what, to: false }) { return }
     a.send_flag(id, what, to)
 }
 
@@ -251,13 +272,20 @@ fn App.marked(mut a: App, id: str, what: Flag, sent: bool, v: std.json.Value) {
     let .Some(at) = a.changes.find_index({ c => c.id == id && c.what == what }) else { return }
     let to = a.changes[at].to
     // Only a press since then sends another. Asking again for what the server just didn't do would never end.
-    if to != sent { a.send_flag(id, what, to) } else if has != to { a.refused(id, what, to) } else { a.changes[at].upto = a.last_id }
+    if to != sent { a.send_flag(id, what, to) } else if has != to { a.refused(id, what, to) } else {
+        a.changes[at].upto = a.last_id
+        // It may also have changed what belongs on another screen, if the person is there by now.
+        let here = a.screen() is .Page { id: on } && on == id
+        if what is .Played && (!here || a.changes[at].doubt) { a.enter() }
+    }
 }
 
 /// The server wouldn't make a change, so the screen shows what it was before.
 fn App.refused(mut a: App, id: str, what: Flag, to: bool) {
+    let unsure = a.changes.any({ c => c.id == id && c.what == what && c.unsure }) || a.expects(.Shelf { key: "page/$id" })
     // So nothing was lost either.
     if what == .Played { a.lost = .None }
     a.changes.retain { c => c.id != id || c.what != what }
     a.set_flag(id, what, !to)
+    if unsure { a.enter() }
 }

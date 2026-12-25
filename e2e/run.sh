@@ -9,15 +9,17 @@
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
 #   e2e/run.sh side                      both on one computer, and every app with either
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
+#   e2e/run.sh compare --changes [--for SECONDS] [--seed N]   the same random changes to both, and then what they know
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
+#   e2e/run.sh libraries strange [--for SECONDS] [--seed N]   letters of every kind, and bytes that are none, in names
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
-#   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N]   our apps, and a server that answers oddly
+#   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N] [--honest]   our apps, and a server that answers oddly, or only slowly
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
-#   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady]   many people at the same moment
+#   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
