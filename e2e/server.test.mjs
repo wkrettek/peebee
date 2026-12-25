@@ -362,6 +362,8 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('BROWSE-8 an item describes its file and tracks', async () => {
     const m = await api.item((await api.movie('Deep Trench')).Id), src = m.MediaSources[0]
     assert.equal(src.Path, `${MEDIA}/movies/Deep Trench (2023)/Deep Trench (2023).mkv`)
+    // Matroska's header doesn't say this. It is in the sound.
+    assert.equal(src.MediaStreams.find(t => t.Type === 'Audio').BitRate, +probe(src.Path).streams.find(t => t.codec_type === 'audio').bit_rate)
     assert.match(m.Container, /mkv|matroska/)
     assert.ok(Math.abs(m.RunTimeTicks / 1e7 - 14) < 0.2, `${m.RunTimeTicks}`)
     assert.deepEqual(src.MediaStreams.map(t => [t.Index, t.Type, t.Codec]), [[0, 'Video', 'hevc'], [1, 'Audio', 'ac3'], [2, 'Subtitle', 'subrip']])
