@@ -75,6 +75,9 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 /// A folder's name without a slash at its end.
 priv fn bare(path: str) -> str { if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path } }
 
+/// Said at the start. Without it only an app's "can't play this" would tell, and not why.
+priv const NO_FFMPEG: str = "peebee: ffmpeg isn't installed, or not where programs are looked for. Films only play on devices that can show them as they are. Once it is installed, that changes at once, without a new start. Films without a length get theirs with the next scan"
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel, notice.Kernel, memory.Kernel, std.os.Libc } {
         memory.share()
@@ -87,6 +90,7 @@ pub fn main() -> u8 {
             return 0
         }
         if o.check_video { return if check.run() { 0 } else { 1 } }
+        if std.sys.which("ffmpeg", .BinaryOnly) is .None || std.sys.which("ffprobe", .BinaryOnly) is .None { std.sys.Stdio.eprintln(NO_FFMPEG) }
         let why = try {
             run(o)?
             return 0
