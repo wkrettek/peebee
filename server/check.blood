@@ -325,7 +325,8 @@ priv fn measured<T>(work: || -> T) -> (T, f64) needs { std.sys.Fs, std.sys.Clock
     (out, watts)
 }
 
-priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" } }
+/// What a file of the system says, or nothing if it isn't there or may not be read.
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
 priv fn first_line(s: str) -> str { s.split("\n")[0].clone() }
 /// What stands after `name` and a colon in a file such as `/proc/cpuinfo`.
 priv fn field(s: str, name: str) -> str {
