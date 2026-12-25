@@ -83,3 +83,26 @@ test "a sign-in that was saved before it said who is an administrator" {
     let a = fresh("", r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#)
     assert a.screen() == .Home && !a.me.admin
 }
+
+test "someone who already uses Jellyfin" {
+    let a = started()
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: r#"{"StartupWizardCompleted":false}"# })
+    press(mut a, .FromJellyfin)
+    assert a.screen() == .Moving && a.take().is_empty()
+    // Not yet, then the server is just starting, and then it is done.
+    press(mut a, .Moved)
+    press(mut a, .Moved)
+    let (first, method, url, _, _) = request(mut a)
+    assert method == "GET" && url == "http://s/System/Info/Public"
+    a.hear(.Reply { id: first, status: 200, body: r#"{"StartupWizardCompleted":false}"# })
+    assert a.screen() == .Moving && a.note == "Nothing has moved in yet"
+    press(mut a, .Moved)
+    let (down, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: down, status: 0, body: "" })
+    assert a.screen() == .Moving && a.note == "Can't reach the server"
+    press(mut a, .Moved)
+    let (done, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: done, status: 200, body: r#"{"StartupWizardCompleted":true}"# })
+    assert a.screen() == .SignIn && a.note == "Sign in as you did in Jellyfin"
+}

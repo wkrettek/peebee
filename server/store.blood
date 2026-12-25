@@ -765,6 +765,8 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
         let _ = tx.exec(sql"INSERT INTO settings(name, value) VALUES('ready', '1')")?
+        // It may have had another one while Jellyfin was running, but now apps look for it where that was.
+        let _ = tx.exec(sql"DELETE FROM settings WHERE name = 'port'")?
     }?
     for (path, f) in old.facts { st.facts.insert(path.clone(), f.clone()) }
     for s in old.seen { st.await(s.path, s.user, s.watch) }

@@ -1940,6 +1940,15 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     film(films, 'Newer (2024)'); await scan(fin, 'a newer one', async () => (await sees(tv)).includes('Newer')); assert.deepEqual([await sees(nemo), await sees(dory)], [['One', 'Late'].sort(), ['One']])
     await tv.watched((await tv.movie('One')).Id, false); await stop(); assert.equal(await start('new', '--jellyfin', old), null); assert.match(log, /set up already/); assert.deepEqual([(await state('One')).Played, (await state('Late')).Played], [false, true]); await stop()
   })
+  test('MOVE-5 the port that Jellyfin had', async () => {
+    if (!ours) return
+    // Both ran side by side at first. If something else has 8096 on this computer, there is nothing to see.
+    const { createServer } = await import('node:http'), there = createServer((_, r) => r.end()), free = await new Promise(r => { there.on('error', () => r(false)); there.listen(8096, '127.0.0.1', () => r(true)) }); if (!free) return
+    const port = async (...more) => { await stop(); let said = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, 'beside'), ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { said += d }); const at = () => +/http:\/\/localhost:(\d+)\n/.exec(said)?.[1]; await until('the port', at, 10000); return at() }
+    const films = join(root, 'films'); mkdirSync(films, { recursive: true }); const old = await leave('beside-old', films), before = await port(); assert.notEqual(before, 8096)
+    await new Promise(r => { there.close(r); there.closeAllConnections() }); assert.equal(await port(), before, 'it keeps its own')
+    assert.equal(await port('--jellyfin', old), 8096); assert.equal(await port(), 8096); await stop()
+  })
   test('MOVE-4 what can go wrong is said, and nothing is begun', async () => {
     if (!ours) return
     const tried = async (...o) => { const code = await start(`try-${Math.random()}`, ...o); await stop(); return [code, log] }, films = join(root, 'films'); mkdirSync(films, { recursive: true })

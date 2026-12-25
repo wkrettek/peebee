@@ -92,6 +92,8 @@ pub enum Screen {
     SignIn, Home, Player
     /// Making the first account, and adding a library.
     Welcome, AddLibrary
+    /// How to bring everything from Jellyfin.
+    Moving
     Library { id: str, name: str }
     /// The page of a film, a show or an episode.
     Page { id: str }
@@ -131,6 +133,9 @@ pub enum Msg {
     Enter
     Again(ui.FieldChange)
     CreateAccount
+    /// Says how to move in from Jellyfin, and looks whether that has been done.
+    FromJellyfin
+    Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
     Holds(str)
@@ -288,7 +293,7 @@ pub fn App.trail(a: App) -> Vec<str> {
     let out: Vec<str> = []
     for s in a.screens {
         match s {
-            .SignIn | .Welcome | .Home => {}
+            .SignIn | .Welcome | .Moving | .Home => {}
             .AddLibrary => out.push("add-library")
             .Library { id, name: _ } => out.push("library/$id")
             .Page { id } => out.push("item/$id")
@@ -429,7 +434,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let w = a.waiting.remove(at) ?? return
     if w.want is .Ignored { return }
     // This only helps to choose the first screen, and signing in says what is wrong.
-    if w.want is .About && (status < 200 || status > 299) { return }
+    if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
@@ -576,6 +581,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
             else if a.screen() is .SignIn { a.sign_in() } else if a.screen() is .Welcome { a.create_account() }
         .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
+        .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
+        .Moved => if a.screen() is .Moving && !a.waiting.any({ w => w.want is .About }) {
+            a.note = ""
+            a.failed = .None
+            a.ask(.About, "GET", "/System/Info/Public", "")
+        }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
         .Holds(kind) => a.holds(kind)
