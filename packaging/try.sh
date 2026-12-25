@@ -87,7 +87,7 @@ if [ -d /root/jellyfin ]; then
   # shellcheck disable=SC2086
   if move $names; then fail 'moved twice'; fi; grep -q 'set up already' /tmp/said || fail "$(cat /tmp/said)"
   # A folder that nobody told it about.
-  ./install.sh --remove >/dev/null; rm -rf /var/lib/peebee /etc/peebee.conf; gpasswd -q -d jellyfin media; gpasswd -q -d peebee media >/dev/null; chmod 751 /srv/closed; chmod 750 /srv/closed/movies
+  ./install.sh --remove >/dev/null; rm -rf /var/lib/peebee /etc/peebee.conf; gpasswd -d jellyfin media >/dev/null; gpasswd -d peebee media >/dev/null; chmod 751 /srv/closed; chmod 750 /srv/closed/movies
   # shellcheck disable=SC2086
   move $names || fail "$(cat /tmp/said)"; grep -q 'may not read /srv/closed/movies. That belongs to root and the group media' /tmp/said || fail "$(cat /tmp/said)"
   echo '  moved in from a real Jellyfin'

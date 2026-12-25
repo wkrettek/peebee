@@ -54,7 +54,7 @@ case "$what" in
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
-  leave) shift; TARGET=jellyfin node leave.mjs "$@" ;;
+  leave) TARGET=jellyfin node leave.mjs "$@" ;;
   side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;

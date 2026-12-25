@@ -24,6 +24,9 @@ reach the server can make the first one, and that is the administrator.
 
 Peebee starts with the computer from now on.
 
+**Coming from Jellyfin?** Don't make an account. Read [Moving from Jellyfin](moving-from-jellyfin.md) first: the installer
+takes everything over, but only into a Peebee that nobody has set up yet.
+
 **Your films** may be anywhere, but the user `peebee` has to be allowed to read them. If a folder shows up empty:
 `sudo -u peebee ls /path/to/films`. A common reason is a home folder that is closed to others.
 
