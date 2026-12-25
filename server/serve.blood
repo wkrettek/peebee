@@ -21,6 +21,8 @@ pub service Answers {
     /// Another thread woke the server. Answers it finished are moved into `out`.
     /// What open sockets should hear is moved into `news`.
     fn woken(mut out: Vec<Done>, mut news: Vec<peebee.live.News>)
+    /// The last socket of this sign-in has closed.
+    fn silent(token: peebee.Id)
     /// Looks after films that come and go. `told` says that the system has something to tell, and
     /// `remounted` that a drive came or went. Gives back when to call this again.
     fn notice(now: u64, told: bool, remounted: bool) -> u64
@@ -120,6 +122,8 @@ pub struct Loop {
     /// When to call [[Answers.notice]].
     priv look: u64 = 0
     priv stopping: bool = false
+    /// Sign-ins that lost a socket since [[Answers.silent]] was last told.
+    priv lost: Vec<peebee.Id> = []
 }
 
 /// Has the system's call `f` borrow a descriptor that we keep as a number.
@@ -193,6 +197,7 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
         }
         s.send_all(mut ready)
         if s.now >= s.next_due { s.sweep() }
+        for t in std.mem.take(mut s.lost) { if !s.lines.any({ l => l.ear is .Some(e) && e.token == t }) { Answers.silent(t) } }
     }
 }
 
@@ -281,6 +286,7 @@ priv fn Loop.watch(mut s: Loop, i: u64, want: Watch) needs { std.sys.Poll, std.s
 
 priv fn Loop.close(mut s: Loop, i: u64) needs { std.sys.Poll, std.sys.Net, std.sys.Fs } {
     if s.lines[i].fd < 0 { return }
+    if s.lines[i].ear is .Some(e) { s.lost.push(e.token) }
     std.sys.Poll.deregister(mut s.poll, s.lines[i].fd) ?? ()
     shut(s.lines[i].fd)
     s.drop_file(i)
