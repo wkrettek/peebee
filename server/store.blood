@@ -190,6 +190,12 @@ priv struct Seen { user: Id, item: Id }
 /// It is also the most that a crash can lose.
 priv const POSITION_WAIT_NS: i64 = 30_000_000_000
 
+/// How long the database is written to before requests get a turn again. The first scan of a very large
+/// library takes seconds to save.
+priv const SAVE_NS: u64 = 10_000_000
+/// How many items are written before looking at the clock.
+priv const SAVE_ROWS: u64 = 16
+
 /// A picture that someone uploaded: what kind of file it is, and when. Without a kind the item shall have none.
 priv struct Upload { kind: str, modified: i64 }
 @derive(sql.Row)
@@ -209,6 +215,9 @@ pub enum Late {
     /// `only` are the places that were looked at, or nothing if it was everywhere.
     Scanned { libraries: Vec<Id>, found: Vec<Found>, unread: Vec<str> = [], only: Vec<str> = [] }
 }
+
+/// What a scan changed, on its way into the database. `State.items` follows once all of it is there.
+priv struct Saving { gone: Vec<Id>, changed: Vec<Item>, removed: u64 = 0, written: u64 = 0 }
 
 pub struct State {
     /// This server's own ID, which anyone may ask for.
@@ -237,6 +246,10 @@ pub struct State {
     /// Lists and JSON made from `items`.
     pub made: ready.Ready = ready.Ready.new()
     pub late: Vec<Late> = []
+    /// The scan that is being saved, a little at a time. Another one waits in `late` until it is done.
+    priv saving: Option<Saving> = .None
+    /// Whether the server is kept awake for that: see `woken` in `api.blood`.
+    pub saving_counted: bool = false
     /// What `media.blood` should do. The serving thread passes it on after each request.
     pub orders: Vec<media.Order> = []
     /// The sizes of pictures that were made since the start.
@@ -443,12 +456,66 @@ pub fn State.user_named(st: State, name: str) -> Option<view User> from { st } {
 }
 
 /// Saves what other threads have finished. Runs before each request, so a change that was announced
-/// is never overtaken by one that came after it.
+/// is never overtaken by one that came after it. Only a large scan takes longer than a moment: the rest of
+/// it is left to [[State.save_more]], and what is listed changes when that is done.
 ///
 /// A failure is reported here, because the request that happens to come next has nothing to do with it.
-pub fn State.settle(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
-    for l in move std.mem.take(mut st.late) { st.save_late(move l) catch { e => std.sys.Stdio.eprintln("peebee: could not save: $e") } }
+pub fn State.settle_soon(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    for l in move std.mem.take(mut st.late) {
+        let scanned = l is .Scanned { .. }
+        if scanned && st.is_saving() {
+            st.late.push(move l)
+            continue
+        }
+        st.save_late(move l) catch { e => std.sys.Stdio.eprintln("peebee: could not save: $e") }
+        if scanned { st.save_more() }
+    }
     if !st.unsaved.is_empty() && std.sys.Clock.wall().ns - st.unsaved_since >= POSITION_WAIT_NS { st.save_positions() }
+}
+
+/// The same, but waits until all of it is saved.
+pub fn State.settle(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    loop {
+        st.settle_soon()
+        if !st.is_saving() { break }
+        st.finish_saving()
+    }
+}
+
+/// Whether a scan is still being saved.
+pub fn State.is_saving(st: State) -> bool { st.saving is .Some(_) }
+
+/// Goes on saving a scan for a moment.
+///
+/// If the server stops halfway, the scan at the next start finds the rest. The same goes for a failure:
+/// `items` stays as it was, so the next scan sees the same changes again.
+pub fn State.save_more(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    let .Some(s) = std.mem.take(mut st.saving) else { return }
+    try { s.write(std.sys.Clock.now() + SAVE_NS)? } catch { e => {
+        std.sys.Stdio.eprintln("peebee: could not save: $e")
+        return
+    } }
+    if s.removed == s.gone.len() && s.written == s.changed.len() { st.take_in(move s) } else { st.saving = .Some(move s) }
+}
+/// For a change that must not be overtaken by the rest of a scan.
+priv fn State.finish_saving(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } { while st.is_saving() { st.save_more() } }
+
+/// Writes to the database until it is `until` or everything is there.
+priv fn Saving.write(mut s: Saving, until: u64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    sql.tx_write { mut tx =>
+        while s.removed < s.gone.len() || s.written < s.changed.len() {
+            for _ in 0..SAVE_ROWS {
+                if s.removed < s.gone.len() {
+                    let _ = tx.exec(sql"DELETE FROM items WHERE id = ${s.gone[s.removed].hex()}")?
+                    s.removed += 1
+                } else if s.written < s.changed.len() {
+                    let _ = tx.exec(item_row(s.changed[s.written]))?
+                    s.written += 1
+                } else { break }
+            }
+            if std.sys.Clock.now() >= until { break }
+        }
+    }?
 }
 
 /// Writes the resume points that are only in memory. Call it before stopping.
@@ -551,7 +618,7 @@ priv fn State.save_late(mut st: State, move l: Late) needs { sql.Db, std.sys.Clo
                 let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${user.hex()} AND token <> ${hex_opt(keep) ?? ""}")?
             }?
         }
-        .Scanned { libraries, found, unread, only } => st.save_scan(libraries, move found, unread, only)?
+        .Scanned { libraries, found, unread, only } => st.save_scan(libraries, move found, unread, only)
     }
 }
 
@@ -654,7 +721,8 @@ priv fn State.dress(st: State, mut i: Item) {
 
 /// Notes that a picture of this kind was uploaded, or with no kind that the item shall have none. Gives back
 /// the file that isn't needed any more, or nothing.
-pub fn State.set_picture(mut st: State, id: Id, kind: str, modified: i64) -> str needs { sql.Db } fails { sql.Error } {
+pub fn State.set_picture(mut st: State, id: Id, kind: str, modified: i64) -> str needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
     let old = st.uploaded(id)
     let _ = sql"INSERT OR REPLACE INTO uploads(item, kind, modified) VALUES(${id.hex()}, $kind, $modified)".exec()?
     st.uploads.insert(id, Upload { kind: kind.clone(), modified })
@@ -662,7 +730,8 @@ pub fn State.set_picture(mut st: State, id: Id, kind: str, modified: i64) -> str
     old
 }
 /// Goes back to the picture that the item would have by itself, which the next scan finds. Gives back the file as [[State.set_picture]] does.
-pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db } fails { sql.Error } {
+pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
     let old = st.uploaded(id)
     let _ = sql"DELETE FROM uploads WHERE item = ${id.hex()}".exec()?
     let _ = st.uploads.remove(id)
@@ -699,7 +768,8 @@ priv fn State.redress(mut st: State, id: Id) needs { sql.Db } fails { sql.Error 
 }
 
 /// Forgets a library and its items. The files stay, and so do their IDs if it's added again.
-pub fn State.remove_library(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+pub fn State.remove_library(mut st: State, id: Id) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
     sql.tx_write { mut tx =>
         let _ = tx.exec(sql"DELETE FROM items WHERE library = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM libraries WHERE id = ${id.hex()}")?
@@ -719,10 +789,10 @@ pub fn State.scan_all(mut st: State) {
     st.asked = true
 }
 
-/// Makes `libraries` hold exactly what was found, and what was in the places that couldn't be read. With
+/// Has `libraries` hold exactly what was found, and what was in the places that couldn't be read. With
 /// `only`, that goes for what is in those places, and the rest stays.
-/// Writes only the items that changed.
-priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, unread: Vec<str>, only: Vec<str>) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+/// Works out which items changed, and only those are written.
+priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, unread: Vec<str>, only: Vec<str>) needs { std.sys.Clock } {
     // A library may have been removed while it was being scanned.
     found.retain { f => st.libraries.any({ l => l.id == f.item.library }) }
     let now = std.sys.Clock.wall().ns
@@ -755,23 +825,27 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     }
     let gone: Vec<Id> = []
     for it in st.items { if libraries.contains(it.library) && !kept.contains(it.id) && (only.is_empty() || within(it.path, only)) { gone.push(it.id) } }
-    if gone.is_empty() && changed.is_empty() { return }
-    sql.tx_write { mut tx =>
-        for id in gone { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? }
-        for i in changed {
-            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)})")?
-        }
-    }?
+    if !gone.is_empty() || !changed.is_empty() { st.saving = .Some(Saving { gone, changed }) }
+}
+
+priv fn item_row(i: Item) -> sql.Query {
+    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)})"
+}
+
+/// Puts what the database has now into `items`.
+priv fn State.take_in(mut st: State, move s: Saving) {
+    let Saving { gone, changed } = move s
     if !st.ears.is_empty() {
         for i in changed { if st.item(i.id) is .Some(_) { st.altered.push(i.id) } else { st.came.push(i.id) } }
         for id in gone { st.went.push(id) }
     }
-    for i in changed { gone.push(i.id) }
     let old: Set<Id> = Set.new()
     for id in gone { let _ = old.insert(id) }
+    for i in changed { let _ = old.insert(i.id) }
     st.items.retain { i => !old.contains(i.id) }
     st.items.append_move(move changed)
     st.arrange()
+    if st.saving_counted { st.untidy = true }
 }
 
 test "ids read back in any form" {
@@ -872,6 +946,84 @@ test "every page is loaded" {
             st.settle()
             assert State.load()?.items == st.items && st.items.len().to_i64() == many
         }
+    }
+}
+
+/// More films than are saved in one go. With [[hurry]] a save has had its time after every few.
+priv fn many(library: Id, size: i64) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for i in 0..SAVE_ROWS * 4 { out.push(film(library, "film $i", size)) }
+    out
+}
+priv fn hurry() needs { std.sys.Clock.TestControl } { std.sys.Clock.Test.set_step(std.time.Duration { ns: 1000000000 }) }
+
+test "a large scan is saved in steps, and listed once it is all there" {
+    provide { std.sys.Random.Live, std.sys.Stdio.Null, std.sys.Clock.Test, sql.sqlite.Memory } {
+        hurry()
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
+        st.late.push(.Scanned { libraries: [lib], found: many(lib, 1) })
+        let steps: u64 = 1
+        st.settle_soon()
+        assert st.is_saving() && st.items.is_empty()
+        // As after a crash here.
+        assert State.load()?.items.len() == SAVE_ROWS
+        // Other changes don't wait for it, and another scan does.
+        let user = Id.random()?
+        assert st.add_user(User { id: user, name: "Guppy", hash: "h", admin: false })
+        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "film 1", 2)] })
+        st.settle_soon()
+        assert State.load()?.users.len() == 1 && st.items.is_empty()
+        while st.items.is_empty() {
+            st.save_more()
+            steps += 1
+        }
+        assert steps == 4 && !st.is_saving() && st.items.len() == SAVE_ROWS * 4
+        assert State.load()?.items == st.items
+        // What is gone takes steps too.
+        st.settle_soon()
+        assert st.is_saving() && st.items.len() == SAVE_ROWS * 4
+        st.settle()
+        assert !st.is_saving() && st.items.len() == 1 && st.items[0].media.ticks == 2
+        assert State.load()?.items == st.items
+    }
+}
+
+test "what must not be overtaken by a scan waits for it" {
+    provide { std.sys.Random.Live, std.sys.Stdio.Null, std.sys.Clock.Test, sql.sqlite.Memory } {
+        hurry()
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
+        st.late.push(.Scanned { libraries: [lib], found: many(lib, 1) })
+        st.settle_soon()
+        let _ = st.set_picture(made("film 60"), "png", 5)?
+        assert !st.is_saving() && st.item(made("film 60")) is .Some(i) && i.poster_modified == 5
+        assert State.load()?.items == st.items
+        st.late.push(.Scanned { libraries: [lib], found: many(lib, 2) })
+        st.settle_soon()
+        assert st.is_saving()
+        st.remove_library(lib)?
+        assert !st.is_saving() && st.items.is_empty() && State.load()?.items.is_empty()
+    }
+}
+
+test "a scan that can't be saved changes nothing, and the next one tries again" {
+    provide { std.sys.Random.Live, std.sys.Stdio.Null, std.sys.Clock.Test, sql.sqlite.Memory } {
+        hurry()
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
+        st.late.push(.Scanned { libraries: [lib], found: many(lib, 1) })
+        st.settle_soon()
+        sql.exec_script("ALTER TABLE items RENAME TO away")?
+        st.settle()
+        assert !st.is_saving() && st.items.is_empty()
+        sql.exec_script("ALTER TABLE away RENAME TO items")?
+        st.late.push(.Scanned { libraries: [lib], found: many(lib, 1) })
+        st.settle()
+        assert st.items.len() == SAVE_ROWS * 4 && State.load()?.items == st.items
     }
 }
 

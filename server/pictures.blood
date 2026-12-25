@@ -39,7 +39,7 @@ priv fn number(a: peebee.Ask, name: str) -> u64 fails { peebee.Refuse } {
 }
 
 /// Uploading and deleting pictures. Reading one is in `browse.blood`.
-pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Fs, std.sys.Clock } fails { peebee.Refuse, sql.Error, std.sys.IoError } {
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error, std.sys.IoError } {
     let upload = match a.route {
         "POST items/*/images/primary" | "POST items/*/images/primary/#" => true
         "DELETE items/*/images/primary" | "DELETE items/*/images/primary/#" => false
