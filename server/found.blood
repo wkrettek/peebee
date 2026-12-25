@@ -1,0 +1,101 @@
+/// Answers apps that look for servers on the network. They ask everybody at once, on a port that can't be
+/// changed.
+///
+/// Only one program on a computer can have that port. Jellyfin tries to get it once, when it starts, and can't
+/// be found if somebody was faster. So we let it go first. See FOUND-3 in SPEC.md.
+namespace peebee.found
+
+priv const DOOR: u16 = 7359
+priv const QUESTION: str = "who is jellyfinserver?"
+/// How long to leave the port to a Jellyfin that is starting, in milliseconds. It takes 3 to 7 seconds on a
+/// quick computer.
+priv const COURTESY: u64 = 60000
+/// The longest question that is read, and how many are answered before others get a turn.
+priv const LONGEST: u64 = 1024
+priv const TOGETHER: u64 = 32
+
+/// What the server says about itself, and since when it does.
+pub struct Sign {
+    priv port: u16, priv server: peebee.Id
+    /// How long to wait before [[Sign.put_up]], in milliseconds.
+    pub wait: u64
+    /// The socket, or -1.
+    pub fd: i32 = -1
+}
+
+/// On 8096 there can't be a Jellyfin at its usual place, so nobody has to be let through.
+pub fn Sign.new(port: u16, server: peebee.Id) -> Sign { Sign { port, server, wait: if port == peebee.port.USUAL { 0 } else { COURTESY } } }
+
+/// Starts to listen. Says so if another program does already, and leaves it at that.
+pub fn Sign.put_up(mut s: Sign) needs { std.sys.Net, std.sys.Stdio } {
+    let fd = std.sys.bind_udp(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.UNSPECIFIED, port: DOOR }) catch { std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("peebee: another server on this computer, probably Jellyfin, answers apps that look for servers. They won't find this one by themselves: type its address there, with port ${s.port}")
+        return
+    } }
+    if (try std.sys.Net.set_nonblocking(fd, true)).is_ok() { s.fd = std.os.into_raw(move fd) } else { std.sys.Net.close_quiet(move fd) }
+}
+
+pub fn Sign.take_down(s: Sign) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(s.fd)) }
+
+/// Answers those who have asked.
+pub fn Sign.answer(s: Sign) needs { std.os.Libc, std.sys.Net } {
+    let fd = std.os.from_raw(s.fd)
+    defer { let _ = std.os.into_raw(move fd) }
+    let said = std.bytes.Bytes.new()
+    for _ in 0..TOGETHER {
+        said.clear()
+        let from = std.os.recv_from_into(fd, mut said, LONGEST) catch { std.os.Errno { code } => {
+            // Too long, and gone.
+            if code == std.os.EMSGSIZE { continue }
+            return
+        } }
+        let .V4 { ip, .. } = from.addr else { continue }
+        if !at_home(ip) || !asks(std.text.from_utf8_lossy(said)) { continue }
+        let .Some(own) = facing(from.addr) else { continue }
+        let j = peebee.J.new()
+        j.open("{")
+        j.s("Address", "http://${own.text()}:${s.port}")
+        j.id("Id", s.server)
+        j.s("Name", peebee.system.NAME)
+        j.raw("EndpointAddress", "null")
+        j.close("}")
+        // Whoever has gone since doesn't matter.
+        let _ = std.os.send_to(fd, from.addr, j.bytes().view_of()) ?? 0
+    }
+}
+
+priv fn asks(said: str) -> bool { std.text.ascii_lower_str(said).contains(QUESTION) }
+
+/// Whether an address is only used inside a home or a company, or in a private network such as Tailscale's.
+priv fn at_home(ip: std.sys.Ipv4Addr) -> bool {
+    let o = ip.octets()
+    match o[0] {
+        10 | 127 => true
+        172 => o[1] >= 16 && o[1] < 32
+        192 => o[1] == 168
+        169 => o[1] == 254
+        100 => o[1] >= 64 && o[1] < 128
+        _ => false
+    }
+}
+
+/// Our own address, as `them` can reach it. Connecting such a socket sends nothing: the system only chooses a way.
+priv fn facing(them: std.sys.SocketAddr) -> Option<std.sys.Ipv4Addr> needs { std.os.Libc, std.sys.Net } {
+    let fd = std.sys.dial_udp(them) catch { std.sys.IoError { .. } => return .None }
+    defer std.sys.Net.close_quiet(move fd)
+    let at = std.os.sockaddr_in(0, 0)
+    let len = std.os.SockLen { len: 128 }
+    let own = try {
+        let _ = std.os.Libc.getsockname(fd.borrow().raw_fd(), mut at, mut len)?
+        std.os.sockaddr_decode(at, len.len)?
+    } catch { std.os.Errno { .. } => return .None }
+    if own is .V4 { ip, .. } { .Some(ip) } else { .None }
+}
+
+test "who gets an answer" {
+    assert asks("who is JellyfinServer?") && asks("Who is JELLYFINSERVER? I am a television") && !asks("who is JellyfinServer") && !asks("") && !asks("who is EmbyServer?")
+    let home: Vec<str> = ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.9", "169.254.7.7", "100.64.0.1", "100.127.0.1"]
+    for a in home { assert at_home(std.sys.Ipv4Addr.parse(a)?) }
+    let away: Vec<str> = ["8.8.8.8", "172.15.0.1", "172.32.0.1", "192.167.1.1", "169.253.1.1", "100.63.0.1", "100.128.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255"]
+    for a in away { assert !at_home(std.sys.Ipv4Addr.parse(a)?) }
+}

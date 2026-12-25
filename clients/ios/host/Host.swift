@@ -47,7 +47,7 @@ final class Host {
         let start: [String: Any] = [
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
-            "saved": Keep.saved(), "can": text(Film.abilities()), "overlays": true,
+            "saved": Keep.saved(), "kept": Keep.kept(), "can": text(Film.abilities()), "overlays": true,
         ]
         give(app_start, start)
     }
@@ -117,6 +117,7 @@ final class Host {
         case "Fetch": fetch(d, url)
         case "Save": Keep.save(d["text"] as? String ?? "")
         case "Forget": Keep.forget()
+        case "Keep": Keep.keep(d["text"] as? String ?? "")
         case "Picture": picture(url, whole: d["whole"] as? Bool ?? false)
         case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
         case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)

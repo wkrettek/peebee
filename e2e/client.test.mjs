@@ -376,7 +376,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position'], 'player') }
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume'], 'player') }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -414,6 +414,22 @@ scenario('APP-1220 the keys and the click that people know from other players', 
   // Pressing the film doesn't make it a stop for the Tab key. In a browser, the page itself is one after the last control.
   const tabs = async key => { const all = []; for (let i = 0; i < 8; i++) { await app.key(key); await sleep(120); all.push((await app.controls()).find(c => c.focused && c.role !== 'application')?.name) } return all }
   if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) { const all = await tabs(key); assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`) }
+})
+scenario('APP-1223 the volume stays as it was', async () => {
+  const level = async () => (await app.see('Volume', { role: 'slider' })).value, is = want => until(`the volume at ${want}`, async () => await level() === want, 3000)
+  // What the browser really plays. The native client's ffmpeg can't be asked.
+  const heard = async want => { if (CLIENT === 'web') assert.ok(Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001) }
+  await home(); await play('Long Drift'); await is('100%'); for (let i = 0; i < 6; i++) await app.key('down')
+  await is('70%'); await heard(0.7); await app.key('up'); await is('75%'); await app.key('m'); await is('0%'); await heard(0); await app.click('Unmute', 'button'); await is('75%'); await heard(0.75)
+  const c = await app.find('Volume'); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2); await is('50%'); await app.click('Mute', 'button'); await is('0%')
+  app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
+})
+scenario('APP-1224 subtitles that were on are on again', async () => {
+  await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
+  await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
+  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('the first words to be over', async () => (await app.position()) >= 3, 9000); assert.equal(await app.find('Still going down'), undefined)
+  for (let i = 0; i < 4; i++) { await sleep(400); assert.equal(await app.find('Hello from the trench'), undefined) }
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

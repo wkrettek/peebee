@@ -21,6 +21,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `port.blood` | which port to listen on, when others are there too |
+| `found.blood` | answering apps that look for servers on the network |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `fragment.blood` | putting each piece of a repacked stream at its right time |
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
@@ -28,6 +29,7 @@ e2e/  perf/        tests and measurements
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `notice.blood` | noticing files that come, change and go |
+| `memory.blood` | how the C library hands out memory |
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
@@ -126,7 +128,7 @@ A sheet of 100 is made when an app asks for it, on a second thread, so that post
   can't reach half the floor. Loading at the start must stay inside PERF-1.
 - **The connection loop is ours** (`serve.blood`). Blood's HTTP server sends a reply from memory, or a
   stream without a length. A film needs its length and `sendfile`. We still use its request parser.
-- **Four C functions are allowed:** three for `notice.blood`, and `send` in `serve.blood`, because only it can say that more is coming.
+- **Five C functions are allowed:** three for `notice.blood`, `mallopt` in `memory.blood`, which has all threads share one area of memory, and `send` in `serve.blood`, because only it can say that more is coming.
   Without that, 50 viewers get half the speed. `package.blood` names them, and Blood refuses any other.
 - **An item's JSON is made once,** and only `UserData` is worked out for each answer. So `make` in
   `dto.blood` may use nothing but `State.items` and the server's ID. `State.arrange` throws it all away

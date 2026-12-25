@@ -51,7 +51,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
 | DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
 | DIFF-18 | A linked folder that leads nowhere, such as to a drive that isn't there | removes its films | keeps them | A drive that is unplugged for a day shouldn't empty the library. LIB-9 says the same of a whole library |
-| DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state | A better copy is still the same film |
+| DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state, and listed while the new file is still being copied | A better copy is still the same film |
 | DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
 | DIFF-21 | A list told both which kinds to include and which to leave out | ignores the ones to leave out | follows both | Leaving something out should leave it out |
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
@@ -106,6 +106,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
+| DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -133,6 +134,19 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | PORT-4 | `--port N` means N. If that is taken, the server stops and says by whom. It is not kept. |
 | PORT-5 | If all of them are taken, the server stops and says so. |
 | PORT-6 | Two servers never use the same data folder: the second one stops, whatever its port. |
+
+### Being found
+
+Apps look for servers by sending `who is JellyfinServer?` to everyone on the network, on UDP port 7359.
+
+| ID | Behaviour |
+|---|---|
+| FOUND-1 | With `--public`, the server answers with its name, its ID and its address as the asker can reach it, with the port that it really has. Capitals don't matter, nor does what stands before or after the question. Anything else gets no answer. |
+| FOUND-2 | Without `--public` it doesn't answer, because nobody else could open it. |
+| FOUND-3 | Only one program on a computer can answer, and Jellyfin tries just once, when it starts. So a server on another port than 8096 waits a minute first, and Jellyfin gets there before it. |
+| FOUND-4 | If another program answers already, the server says so in its log, with the port to type in apps, and works as ever. |
+
+If Jellyfin is started more than a minute after such a server, apps don't find Jellyfin by themselves until both are restarted. Its address works as ever.
 
 ### Moving in from Jellyfin
 
@@ -328,7 +342,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | IMG-6 | A smaller `quality`, from 0 to 100, makes a smaller file. A picture with transparent parts keeps them. |
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
-| IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
+| IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other, also when the film was away for a while. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
 | IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 | IMG-15 | A picture taken from an HDR film has the light and colours of an ordinary screen. |
 
@@ -618,6 +632,8 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
 | APP-1222 | On a touch screen, a tap while the controls are hidden only shows them, whatever is under the finger. |
+| APP-1223 | The player has "Mute" and "Volume". M and the up and down arrow keys do the same. The next film is as loud as the last, also after closing the client, which then never starts muted. Where only the device itself sets the volume, as on an iPhone, neither is there. |
+| APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 
 ---
