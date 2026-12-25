@@ -8,6 +8,7 @@
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server)
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
+#   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
 set -u
@@ -22,6 +23,7 @@ case "$what" in
   spec) node check-spec.mjs ;;
   compare) node fuzz/compare.mjs "$@" ;;
   libraries) node fuzz/library.mjs "$@" ;;
+  files) FROM="$OLDPWD" node fuzz/files.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;
@@ -29,5 +31,5 @@ case "$what" in
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
   web | native) TARGET="${TARGET:-peebee}" CLIENT="$what" run client.test.mjs ;;
-  *) sed -n '2,14s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
+  *) sed -n '2,15s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
 esac
