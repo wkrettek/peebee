@@ -275,19 +275,20 @@ fn about_film(film: Option<peebee.app.Playing>) -> Vec<(str, Val)> {
     if p.length > 0.0 { what.push(("mpris:length", .Whole(micro(p.length)))) }
     if !p.by.is_empty() { what.push(("xesam:artist", .Texts([p.by.clone()]))) }
     if !p.poster.is_empty() { what.push(("mpris:artUrl", .Text(p.poster.clone()))) }
-    [("PlaybackStatus", .Text(if p.going { "Playing" } else { "Paused" })), ("Metadata", .Many(what)), ("Volume", .Part(p.level))]
+    [("PlaybackStatus", .Text(if p.going { "Playing" } else { "Paused" })), ("Metadata", .Many(what)), ("Volume", .Part(p.level)), ("Rate", .Part(p.speed))]
 }
 
 fn Bus.place(b: Bus, now: u64) -> f64 {
     let .Some(p) = b.film else { return 0.0 }
-    let at = if p.going { p.at + seconds(now - std.num.min(b.seen_ns, now)) } else { p.at }
+    let at = if p.going { p.at + seconds(now - std.num.min(b.seen_ns, now)) * p.speed } else { p.at }
     if p.length > 0.0 { std.num.min(at, p.length) } else { at }
 }
 
 fn Bus.about_player(b: Bus, now: u64) -> Vec<(str, Val)> {
     let all = about_film(b.film)
     all.push(("Position", .Whole(micro(b.place(now)))))
-    for key in ["Rate", "MinimumRate", "MaximumRate"] { all.push((key.clone(), .Part(1.0))) }
+    if b.film is .None { all.push(("Rate", .Part(1.0))) }
+    for (key, rate) in [("MinimumRate", peebee.app.SLOWEST), ("MaximumRate", peebee.app.FASTEST)] { all.push((key.clone(), .Part(rate))) }
     for (key, can) in [("CanGoNext", false), ("CanGoPrevious", false), ("CanPlay", true), ("CanPause", true), ("CanSeek", true), ("CanControl", true)] { all.push((key.clone(), .Yes(can))) }
     all
 }
@@ -298,7 +299,7 @@ fn Bus.tell(mut b: Bus, film: Option<peebee.app.Playing>, now: u64) {
     let was = b.place(now)
     let new = match (b.film, film) {
         (.None, .None) => return
-        (.Some(x), .Some(y)) => x.title != y.title || x.by != y.by || x.poster != y.poster || x.length != y.length || x.going != y.going || x.level != y.level
+        (.Some(x), .Some(y)) => x.title != y.title || x.by != y.by || x.poster != y.poster || x.length != y.length || x.going != y.going || x.level != y.level || x.speed != y.speed
         _ => true
     }
     let jumped = b.film is .Some(_) && film is .Some(y) && std.num.max(y.at - was, was - y.at) > 1.5
@@ -401,11 +402,11 @@ fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> {
                 "Set" => {
                     let key = get_text(args, mut at) ?? ""
                     let kind = get_kind(args, mut at) ?? ""
-                    known = face == PLAYER && key == "Volume" && kind == "d"
+                    known = face == PLAYER && (key == "Volume" || key == "Rate") && kind == "d"
                     if known && (try get_u64(args, mut at)) is .Ok(bits) {
                         let to = std.f64.from_bits(bits)
                         // Not a number is neither.
-                        if to >= 0.0 { press = .Some(.Volume { to: std.num.min(to, 1.0) }) }
+                        if to >= 0.0 { press = .Some(if key == "Rate" { peebee.app.Remote.Speed { to } } else { .Volume { to: std.num.min(to, 1.0) } }) }
                     }
                 }
                 _ => known = false

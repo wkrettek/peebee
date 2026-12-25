@@ -108,6 +108,8 @@ export function player(v, hear) {
     },
     Alert({ at }) { alert = at; ring() },
     Volume({ level }) { v.volume = level },
+    // Opening a film sets it back to the usual one, which is this.
+    Speed({ rate }) { v.defaultPlaybackRate = v.playbackRate = rate; ring() },
     Stop: clear,
   }
   /// Puts the picture where the app left room for it.
@@ -147,7 +149,7 @@ export function player(v, hear) {
     session.playbackState = !film ? 'none' : film.going ? 'playing' : 'paused'
     where()
   }
-  if (session) for (const e of ['playing', 'pause', 'seeked', 'durationchange']) v.addEventListener(e, where)
+  if (session) for (const e of ['playing', 'pause', 'seeked', 'durationchange', 'ratechange']) v.addEventListener(e, where)
   // On an iPhone this changes nothing: only its own buttons do.
   v.volume = 0.5
   const loud = v.volume === 0.5

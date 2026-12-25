@@ -249,7 +249,7 @@ try {
   // Where this tab was before a reload, or where the address leads.
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, trail: to, overlays: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the

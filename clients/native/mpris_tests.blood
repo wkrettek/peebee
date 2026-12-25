@@ -14,7 +14,7 @@ fn at_desktop() -> Bus {
     b.outbox.clear()
     b
 }
-fn some_film(at: f64, going: bool) -> peebee.app.Playing { peebee.app.Playing { title: "Red Tide", by: "", poster: "", length: 100.0, at, going, level: 1.0 } }
+fn some_film(at: f64, going: bool) -> peebee.app.Playing { peebee.app.Playing { title: "Red Tide", by: "", poster: "", length: 100.0, at, going, level: 1.0, speed: 1.0 } }
 
 /// Has someone call `member` of ours, and gives what was pressed and the answer.
 fn call(mut b: Bus, face: str, member: str, signature: str, body: std.bytes.Bytes) -> (Vec<peebee.app.Remote>, Letter) {
