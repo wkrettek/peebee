@@ -77,6 +77,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
 | DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 | DIFF-775 | Files that write one language in two ways, such as `fre` and `fra` | two languages called French to choose from, and each finds only its own | one, which finds them all | Nobody knows which of the two their films use |
+| DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -304,6 +305,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-6 | The playlist needs a sign-in. |
 | HLS-7 | A picture that the device can decode is copied into the stream, not encoded again. |
 | HLS-8 | Going back to an earlier place works, and so does asking for pieces in any order. |
+| HLS-9 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 
 ### Subtitles
 

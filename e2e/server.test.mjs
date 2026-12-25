@@ -2,7 +2,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { bright, sup } from './boxes.mjs'
+import { bars, bright, lights, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -584,6 +584,24 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     const f = join(tmp, 'any.ts'); writeFileSync(f, Buffer.concat(parts))
     const pictures = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'json', f])).streams[0].nb_read_frames
     assert.ok(Math.abs(pictures - 14 * 24) <= 2, `${pictures} pictures`)
+  })
+  test('HLS-9 DIFF-779 HDR films on ordinary screens', async () => {
+    // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue.
+    const dir = mkdtempSync(join(tmp, 'light-')), raw = join(tmp, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
+    for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
+      writeFileSync(raw, lights(kind, 640, 64, colours)); mkdirSync(join(dir, name))
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', '-1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', '640x64', '-r', '24', '-i', raw, '-f', 'lavfi', '-i', 'sine', '-t', '4', '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '10', '-x265-params', `log-level=error:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc`, '-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc', '-c:a', 'aac', join(dir, name, `${name}.mkv`)])
+    }
+    assert.equal((await addLibrary(api, 'Light', 'movies', dir)).status, 204); const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the HDR films', async () => await find('Bright') && await find('Broadcast'))
+    for (const [name, type] of [['Bright', 'HDR10'], ['Broadcast', 'HLG']]) {
+      const m = await pick(api, (await find(name)).Id), v = m.MediaStreams.find(t => t.Type === 'Video'); assert.deepEqual([v.VideoRange, v.VideoRangeType], ['HDR', type])
+      const f = join(tmp, 'light.ts'), p = await open(api, m.TranscodingUrl); writeFileSync(f, await segment(api, p.segments[0])); const s = probe(f).streams.find(x => x.codec_type === 'video'); assert.deepEqual([s.color_transfer, s.color_primaries, s.color_space, s.pix_fmt], ['bt709', 'bt709', 'bt709', 'yuv420p'])
+      const [black, dark, middle, light, white, red, green, blue] = bars(f, 8), grey = (got, low, high) => assert.ok(got.every(c => c >= low && c <= high), `${name}: ${got} is not from ${low} to ${high}`); grey(black, 0, 4)
+      if (TARGET === 'jellyfin') { if (type === 'HDR10') { grey(middle, 120, 140); grey(white, 180, 205) } assert.ok(Math.max(...red) - Math.min(...red) < 115, `${red}`); continue }
+      grey(dark, 78, 98); grey(middle, 170, 194); grey(light, 238, 254); grey(white, 250, 255)
+      for (const [n, c] of [red, green, blue].entries()) assert.ok(c[n] > 220 && c.every((x, i) => i === n || x < 140), `${name}: ${c}`)
+    }
+    await api.del('/Library/VirtualFolders?name=Light')
   })
   test('DIFF-4 a segment past the end', async () => {
     const p = await open(api, (await pick(api, deep.Id)).TranscodingUrl)

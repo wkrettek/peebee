@@ -17,6 +17,8 @@ pub struct Plan {
     pub recipe: peebee.pick.Recipe
     /// How large the picture is, for drawing on it.
     pub size: (i64, i64)
+    /// Which kind of light it has, such as `SDR` or `HDR10`.
+    pub range: str
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -262,11 +264,15 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     let lead = std.num.min(from, LEAD)
     let (wide, high) = s.plan.size
     let draws = r.draw is .Some(_) && !s.copy && wide > 0
+    // After the picture has been made smaller, because that leaves less to do. The table is beside the streams' folders.
+    let table = peebee.light.table(s.plan.range)
+    let read = if table is .Some(_) { ":in_color_matrix=bt2020" } else { "" }
+    let light = if table is .Some(name) { ",${peebee.light.filters("../../light/$name")}" } else { "" }
     if draws && r.draw is .Some(d) {
         add(mut a, ["-ss", seconds(s.zero + from - lead)])
         if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from + lead)]) }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
-        add(mut a, ["-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+        add(mut a, ["-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high$read$light,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
     // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
@@ -276,7 +282,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     } else {
         let height = if r.height > 0 { "min(trunc(ih/2)*2,${r.height})" } else { "trunc(ih/2)*2" }
         add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0"])
-        if !draws { add(mut a, ["-vf", "scale=w=-2:h='$height'"]) }
+        if !draws { add(mut a, ["-vf", "scale=w=-2:h='$height'$read$light"]) }
         if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
     }
@@ -368,6 +374,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
     let id = m.last_run
     try {
         std.sys.Fs.make_dir_all(m.streams[i].dir)?
+        if !m.streams[i].copy { peebee.light.prepare("${m.data}/light", m.streams[i].plan.range)? }
         let pid = m.launch(id, m.streams[i].command(id, n), launches)?
         m.streams[i].run = .Some(Run { id, pid, from: n, next: n })
         true
