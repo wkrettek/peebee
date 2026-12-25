@@ -1,0 +1,22 @@
+{
+  "target": "jellyfin",
+  "films": 2000,
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "results": {
+    "start_kb": 2115.2,
+    "start_requests": 120,
+    "start_ms": 1340,
+    "start_again_ms": 1144,
+    "library_ms": 1168,
+    "film_ms": 164,
+    "back_ms": 360,
+    "scroll_late_percent": 23,
+    "scroll_worst_ms": 50,
+    "scroll_cpu_ms": 4180,
+    "memory_mb": 783.7,
+    "idle_cpu_ms_per_min": 1530,
+    "play_ms": 705,
+    "play_cpu_percent": 16.3,
+    "play_memory_mb": 610.1
+  }
+}
