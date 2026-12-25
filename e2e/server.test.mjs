@@ -411,6 +411,8 @@ describe('signing in', { concurrency: false }, () => {
     for (let i = 0; i < 6; i++) await from('127.0.0.1', USER, `guess ${i}`, { device: 'far', ...via('203.0.113.7', `198.51.100.${i}, `) })
     // Whoever is behind the proxy can put anything in front, so only the last one counts.
     assert.equal((await from('127.0.0.1', USER, PASS, { device: 'far', ...via('203.0.113.7', '198.51.100.99, ') })).status, TARGET === 'peebee' ? 429 : 200)
+    // Some proxies write a line of their own after the stranger's.
+    assert.equal((await from('127.0.0.1', USER, PASS, { device: 'far', headers: { 'X-Forwarded-For': ['198.51.100.98', '203.0.113.7'] } })).status, TARGET === 'peebee' ? 429 : 200)
     assert.equal((await from('127.0.0.1', USER, PASS, { device: 'near', ...via('203.0.113.8') })).status, 200)
   })
 })
@@ -1532,6 +1534,34 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
+describe('only from home', { concurrency: false, timeout: 120000 }, () => {
+  let s, a, u, film
+  // Our own computer is at home. Everyone else comes through a proxy on it, which says where from.
+  const via = x => ({ headers: { 'X-Forwarded-For': x } }), FAR = '203.0.113.7', NEAR = '192.168.1.5'
+  const enter = (n, x) => new Api(s.url, `in-${n}`).call('POST', '/Users/AuthenticateByName', { Username: n, Pw: 'kid-Pass' }, via(x)).then(r => r.status)
+  /// Someone who may only be at home.
+  const kid = async n => { const p = (await a.post('/Users/New', { Name: n, Password: 'kid-Pass' })).json, k = await a.as(n, n, 'kid-Pass'); assert.equal((await a.post(`/Users/${p.Id}/Policy`, { ...p.Policy, EnableRemoteAccess: false })).status, 204); return k }
+  before(async () => {
+    s = await Server.fresh(); await finishSetup(s.url); a = await new Api(s.url).as('e2e-home'); assert.equal((await addLibrary(a, 'Movies', 'movies', `${MEDIA}/movies`)).status, 204); await scan(a, 'the films', async () => (await a.movies()).Items.length === 5); film = (await a.movie('Red Tide')).Id
+  })
+  after(() => s?.close())
+  const seen = async (k, x) => Promise.all(['/Users/Me', '/Items', `/Videos/${film}/stream?static=true`].map(p => k.get(p, via(x)).then(r => r.status)))
+  test('DIFF-805 a proxy that the server was not told about', async () => {
+    const k = await kid('guppy'); assert.deepEqual(await seen(k, FAR), differs({ jellyfin: [200, 200, 200], peebee: [403, 403, 403] })); assert.equal(await enter('guppy', FAR), differs({ jellyfin: 200, peebee: 403 }))
+  })
+  test('LIMIT-8 DIFF-804 someone who may only use it from home', async () => {
+    if (TARGET === 'jellyfin') { const n = (await a.get('/System/Configuration/network')).json; assert.equal((await a.post('/System/Configuration/network', { ...n, KnownProxies: ['127.0.0.1'] })).status, 204); await s.stop(); await s.start() }
+    const k = await kid('nemo'); assert.equal((await k.get('/Users/Me')).json.Policy.EnableRemoteAccess, false); assert.equal((await k.get('/Items')).status, 200)
+    for (const x of [NEAR, '10.1.2.3', '172.20.0.1']) assert.deepEqual(await seen(k, x), [200, 200, 200], x)
+    assert.equal(await enter('nemo', NEAR), 200)
+    // The last is the one that the proxy saw. Anyone can write one before it.
+    for (const x of [FAR, '100.64.1.1', '2001:db8::1', `${NEAR}, ${FAR}`]) { assert.deepEqual(await seen(k, x), [403, 403, differs({ jellyfin: 200, peebee: 403 })], x) }
+    assert.equal(await enter('nemo', `${NEAR}, ${FAR}`), 403)
+    const two = await new Promise((done, fail) => request(`${s.url}/Users/Me`, { headers: { Authorization: deviceHeader(k.device, k.token), 'X-Forwarded-For': [NEAR, FAR] } }, r => { r.resume(); done(r.statusCode) }).on('error', fail).end()); assert.equal(two, 403, 'two lines')
+    assert.deepEqual([(await a.get('/Users/Me', via(FAR))).status, (await k.get('/Users/Me')).status], [200, 200])
+  })
+})
+
 describe('files from strangers', { concurrency: false, timeout: 120000 }, () => {
   before(filled)
   const root = join(tmp, 'strangers'), away = join(tmp, 'private'), film = file('A Green Sea (2005)')
@@ -1979,7 +2009,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
     const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
-    assert.match(log, /1 playlists stay behind/); assert.deepEqual(log.match(/\w+(?= could only use Jellyfin from home)/g), ['dory']); assert.match(log, /Late \(2003\)/)
+    assert.match(log, /1 playlists stay behind/); assert.deepEqual([(await tv.get('/Users/Me')).json.Policy.EnableRemoteAccess, (await dory.get('/Users/Me')).json.Policy.EnableRemoteAccess], [true, false]); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)
     // A film that Jellyfin never saw could be anything.

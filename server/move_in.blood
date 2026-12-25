@@ -132,12 +132,11 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         limits.push(peebee.rights.Rights { age: r.age, finer: r.finer })
     }
     // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 11 is downloading and 16 is seeing every library.
-    let far: Vec<str> = []
     for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
         if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } } else {
             match r.kind {
-                4 => far.push(r.user)
+                4 => limits[at].home = true
                 7 => limits[at].mute = true
                 11 => limits[at].stay = true
                 16 => limits[at].some = true
@@ -171,7 +170,6 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
     for r in move users {
         let id = peebee.Id.parse(r.id) ?? fail Cannot { why: "a user in Jellyfin's database has no ID that makes sense" }
         let hash = password(r.password ?? "")
-        if far.contains(r.id) { old.notes.push("${r.name} could only use Jellyfin from home. Peebee has no such limit yet, so they can sign in from anywhere") }
         if hash.is_empty() { old.notes.push("${r.name} has no password that Peebee can use, and can't sign in until an administrator gives them one") }
         old.users.push(peebee.User {
             id, name: r.name, hash, admin: admins.contains(r.id), rights: if whose.find_index({ w => w == r.id }) is .Some(at) { limits[at].clone() } else { peebee.rights.Rights {} }

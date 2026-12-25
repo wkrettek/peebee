@@ -490,6 +490,15 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('the first words to be over', async () => (await app.position()) >= 3, 9000); assert.equal(await app.find('Still going down'), undefined)
   for (let i = 0; i < 4; i++) { await sleep(400); assert.equal(await app.find('Hello from the trench'), undefined) }
 })
+scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
+  await home(); assert.equal(await app.outside(), undefined); await play('Red Tide'); await moves()
+  const is = (what, ok) => until(what, async () => { const o = await app.outside(); return o && ok(o) }, 5000)
+  const o = await app.outside(); assert.equal(o.title, 'Red Tide'); assert.equal(o.going, true); near(o.length, 20, 0.5, 'the length'); near(o.at, await app.position(), 2, 'the place')
+  const art = await fetch(o.poster); assert.equal(art.status, 200); assert.match(art.headers.get('content-type'), /^image/)
+  await app.press('toggle'); await app.see('Play', { role: 'button' }); await is('a pause', o => !o.going); await app.press('toggle'); await app.see('Pause', { role: 'button' }); await is('it to go on', o => o.going)
+  await app.press('seek', 5); await until('5 s', async () => Math.abs(await app.position() - 5) <= 1.5, 4000); await app.press('skip', 10); await until('15 s', async () => await app.position() >= 14, 4000); await is('the jump', o => o.at >= 14)
+  await app.press('stop'); await app.see('Mark watched', { role: 'button' }); await until('no film', async () => !(await app.outside()), 5000)
+})
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }

@@ -524,7 +524,9 @@ priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.P
         if r.id != run || n >= m.streams[i].made.len() { continue }
         let dir = m.streams[i].dir.clone()
         if m.streams[i].mp4() && !peebee.fragment.settle("$dir/$run-$n.part") { std.sys.Stdio.eprintln("peebee: piece $n of a film isn't as expected, so its picture may be a little late") }
-        if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
+        // On a full disk ffmpeg says that a piece is finished though nothing is in it. It ends soon, and then whoever waits hears of it.
+        let empty = match try std.sys.Fs.stat("$dir/$run-$n.part") { .Ok(f) => f.len == 0, .Err(_) => true }
+        if empty { std.sys.Fs.remove("$dir/$run-$n.part") ?? () } else if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
         m.streams[i].run = .Some(Run { next: n + 1, ..r })
         for w in move std.mem.take(mut m.streams[i].waiting) {
             if m.streams[i].made[w.n] {
@@ -543,6 +545,11 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
         let .Some(r) = m.streams[i].run else { continue }
         if r.id != run { continue }
         m.streams[i].run = .None
+        // The last piece of an ffmpeg that failed may be cut short, so it isn't kept.
+        if !ok && r.next > r.from && r.next <= m.streams[i].made.len() && m.streams[i].made[r.next - 1] {
+            std.sys.Fs.remove("${m.streams[i].dir}/${r.next - 1}.${m.streams[i].ending()}") ?? ()
+            m.streams[i].made[r.next - 1] = false
+        }
         if m.streams[i].waiting.is_empty() { return }
         // One ffmpeg makes only so many pieces, so the next one may still be wanted.
         let n = m.streams[i].waiting[0].n
