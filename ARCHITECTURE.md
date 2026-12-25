@@ -7,6 +7,7 @@ clients/app/       package peebee.app      both clients' screens and logic, with
 clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
 clients/native/    package peebee.native   runs app/ in a Linux window
 clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
+packaging/         the installer and the service for Linux. `tools/archive.sh` puts them in the archive, `tools/try-install.sh` tries it
 e2e/  perf/        tests and measurements
 ```
 
