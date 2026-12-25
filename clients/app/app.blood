@@ -24,8 +24,9 @@ pub enum Do {
     Volume { level: f64 }
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
     /// tells a playlist from a file. The film's size and pictures a second are 0 when they aren't
-    /// known. Answer with [[Event.Media]] from now on.
-    Play { url: str, hls: bool, at: f64, going: bool, width: i64, height: i64, rate: f64 }
+    /// known. `guessed` says that the file has no index, so that a jump in it lands anywhere near. Answer with
+    /// [[Event.Media]] from now on.
+    Play { url: str, hls: bool, at: f64, going: bool, width: i64, height: i64, rate: f64, guessed: bool }
     Pause
     Resume
     /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
