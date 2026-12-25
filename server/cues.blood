@@ -113,6 +113,8 @@ priv fn time(s: str) -> Option<i64> {
 
 test "WebVTT as SRT and as a list" {
     let vtt = "WEBVTT\n\n00:01.006 --> 00:03.006\nHello &amp; <i>you</i>\n\n01:00:05.000 --> 01:00:07.250 align:start\r\ntwo\r\n\"lines\"\r\n"
+    let (same, kind) = turn(vtt, .Vtt)
+    assert same.to_str()? == vtt && kind == "text/vtt; charset=utf-8"
     let (srt, _) = turn(vtt, .Srt)
     assert srt.to_str()? == "1\n00:00:01,006 --> 00:00:03,006\nHello & <i>you</i>\n\n2\n01:00:05,000 --> 01:00:07,250\ntwo\n\"lines\"\n\n"
     let (list, _) = turn(vtt, .Json)

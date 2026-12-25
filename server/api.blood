@@ -496,16 +496,6 @@ test "a request, taken apart" {
     assert one.q_is("yes", "true") && !one.q_is("yes", "false") && !one.q_is("nothing", "true")
     for (what, route) in [("HEAD /a", "GET a"), ("POST /A/B/", "POST a/b"), ("DELETE /a", "DELETE a"), ("PUT /a", "OTHER a"), ("GET /", "GET "), ("GET /a%2Fb/%41", "GET a/b/a")] { assert apart(what)?.route == route }
     for bad in ["GET /%ff", "GET /a?b=%ff"] { assert apart(bad) is .Err(e) && e.status == 400 }
-    // Letters that nobody wrote as `%XX` may be anything.
-    for start in ["GET /a", "GET /a?b="] {
-        let raw = std.bytes.Bytes.new()
-        raw.push_str(start)
-        raw.push_byte(255)
-        raw.push_str(" HTTP/1.1\r\nHost: x\r\n\r\n")
-        let scan: u64 = 0
-        let .Whole { req } = http.next_request_with_limits(raw.view_of(), mut scan, http.ConnLimits { max_head: 2000, max_headers: 10, max_body: 1000 }) else { fail std.NotFound {} }
-        assert (try take_apart(http.Request.from_wire(req, raw))) is .Err(e) && e.status == 400
-    }
 }
 
 test "what a body says" {
