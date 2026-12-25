@@ -97,13 +97,18 @@ export function player(v, hear) {
   /// Puts the picture where the app left room for it.
   function place(surfaces) {
     const s = surfaces?.find(s => s.slotId === FILM && s.visible)
-    v.hidden = !s
+    if (v.hidden !== !s) { v.hidden = !s; rest(false) }
     if (s) { const [x, y, w, h] = s.rect, css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (v.style.cssText !== css) v.style.cssText = css }
   }
   let moved = 0
   // Browsers only allow it right after a press, and some never.
   jobs.FullScreen = ({ on }) => (on ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => hear({ FullScreen: { on: !!document.fullscreenElement } }))
   addEventListener('fullscreenchange', () => hear({ FullScreen: { on: !!document.fullscreenElement } }))
+  // The pointer goes when the controls do: `STAY` in app/player.blood.
+  let still = 0
+  const rest = on => { clearTimeout(still); document.documentElement.classList.toggle('still', on); if (!on && !v.hidden) still = setTimeout(() => { if (!v.hidden && !v.paused) rest(true) }, 3000) }
+  addEventListener('pointermove', () => rest(false))
+  v.addEventListener('playing', () => rest(false)); v.addEventListener('pause', () => rest(false))
   const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
   for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
   // A finger that taps doesn't move. The app has to know of it before the host does.
