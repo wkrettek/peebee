@@ -77,6 +77,19 @@ pub fn main() -> u8 {
     }
 }
 
+/// Lets only this user read the database, whoever may look into its folder: that may have been there
+/// before us, made by hand or by the system. What was saved last is in the two files beside it. They are made
+/// here as well, empty, because Blood's SQLite would let everybody read them. On a drive without rights
+/// this changes nothing.
+priv fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
+    for end in ["", "-wal", "-shm"] {
+        let fd = std.sys.Fs.open("$database$end", .ReadCreate) catch { std.sys.IoError { .. } => continue }
+        let raw = std.os.into_raw(move fd)
+        std.os.fchmod(raw, 384) ?? ()
+        std.sys.Fs.close_quiet(std.os.from_raw(raw))
+    }
+}
+
 /// Serves until the process is asked to stop.
 priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno }
@@ -89,6 +102,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         std.sys.Fs.make_dir_all(std.path.parent(o.data) ?? ".")?
         std.sys.Fs.create_dir_mode(o.data, 448)?
     }
+    keep_private("${o.data}/peebee.db")
     provide { sql.sqlite.Open("${o.data}/peebee.db", .{}) } {
         let loaded = State.load()?
         loaded.web = o.web.clone()
