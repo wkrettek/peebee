@@ -161,6 +161,7 @@ ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 32ea491f3e992f7d DIFF-11 a library name that is taken
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
+9bcfd44926b92055 LIB-18 a running time is how long a film plays
 e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
