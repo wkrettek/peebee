@@ -505,7 +505,7 @@ priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
         // The same film in another format, or its next part.
         if titles.contains(title) { continue }
         titles.push(title)
-        if peebee.names.named_after(folder, stem) {
+        if peebee.names.version(folder, stem) is .Some(_) {
             after += 1
             // Another version of the folder's own film.
             if after > 1 && peebee.names.split_year(stem).1 is .None { continue }
