@@ -23,6 +23,7 @@ e2e/  perf/        tests and measurements
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `notice.blood` | noticing files that come, change and go |
+| `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |

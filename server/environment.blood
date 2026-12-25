@@ -1,0 +1,113 @@
+/// The folders of this computer, for choosing where a library is. Only for administrators.
+///
+/// These run on the thread for slow requests, because a disk that is asleep or a network drive that has
+/// gone can take many seconds to answer, and nobody's film should stop for that.
+namespace peebee.environment
+
+pub fn route(a: peebee.Ask, req: http.Request) -> peebee.Answer needs { std.sys.Fs } fails { peebee.Refuse } {
+    let _ = a.admin()?
+    match a.route {
+        "GET environment/drives" => drives(std.sys.Fs.read_text("/proc/self/mounts") ?? "")
+        // Jellyfin has nothing to say here either, except on some network storage.
+        "GET environment/defaultdirectorybrowser" => {
+            let j = peebee.J.new()
+            j.open("{")
+            j.close("}")
+            j.reply()
+        }
+        "GET environment/directorycontents" => inside(path_of(a)?, a.q_is("includeDirectories", "true"), a.q_is("includeFiles", "true"))?
+        "GET environment/parentpath" => {
+            let j = peebee.J.new()
+            if parent(path_of(a)?) is .Some(up) { j.text(up) } else { j.put("null") }
+            j.reply()
+        }
+        "POST environment/validatepath" => {
+            let body = peebee.body_of(req)?
+            let path = peebee.field(body, "Path")
+            let kind = kind_of(path)
+            // Peebee never writes to a library, so it doesn't matter whether it could.
+            let wanted = match body.get_view("IsFile") {
+                .Some(.Bool(true)) => kind is .File
+                .Some(.Bool(false)) => kind is .Dir
+                _ => kind is .File | .Dir
+            }
+            if path.is_empty() || !wanted { fail peebee.Refuse { status: 404 } }
+            peebee.status(204)
+        }
+        _ => fail peebee.Refuse { status: 404 }
+    }
+}
+
+priv fn path_of(a: peebee.Ask) -> str fails { peebee.Refuse } {
+    let path = a.q("path") ?? ""
+    if path.trim().is_empty() { fail peebee.Refuse { status: 400 } }
+    path
+}
+
+/// What `path` is, once links are followed.
+priv fn kind_of(path: str) -> std.sys.FileKind needs { std.sys.Fs } {
+    try { std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind } catch { std.sys.IoError { .. } => .Other }
+}
+
+/// The folder that `path` is in. As in Jellyfin, one with a slash at its end is in the same without it.
+priv fn parent(path: str) -> Option<str> {
+    if path == "/" { return .None }
+    let at = std.bytes.rfind_byte(path, '/') ?? return .None
+    .Some(if at == 0 { "/" } else { path[..at].clone() })
+}
+
+priv fn entry(mut j: peebee.J, name: str, path: str, folder: bool) {
+    j.open("{")
+    j.s("Name", name)
+    j.s("Path", path)
+    j.s("Type", if folder { "Directory" } else { "File" })
+    j.close("}")
+}
+
+/// The whole disk, and what is mounted on it. Nothing is asked of a drive, because it may not answer.
+priv fn drives(mounts: str) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("[")
+    for path in mounted(mounts) { entry(mut j, path, path, true) }
+    j.close("]")
+    j.reply()
+}
+priv fn mounted(mounts: str) -> Vec<str> {
+    let out: Vec<str> = ["/"]
+    for line in mounts.split("\n") {
+        let parts = line.split(" ")
+        if parts.len() < 3 { continue }
+        let at = parts[1].replace("\\040", " ")
+        // The system has many of its own, and none of those hold films.
+        if !parts[0].starts_with("/dev/") && !peebee.notice.is_far(mounts, at) { continue }
+        if ["/etc", "/boot", "/proc", "/sys", "/dev", "/snap"].any({ s => peebee.notice.within(at, s) }) || out.contains(at) { continue }
+        out.push(at)
+    }
+    out
+}
+
+priv fn inside(dir: str, folders: bool, files: bool) -> peebee.Answer needs { std.sys.Fs } fails { peebee.Refuse } {
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail peebee.Refuse { status: 404 } }
+    let named: Vec<(str, str, bool)> = []
+    for e in all {
+        let path = std.path.join(dir, e.name)
+        let folder = if e.kind is .Symlink { kind_of(path) is .Dir } else { e.kind is .Dir }
+        if if folder { folders } else { files } { named.push((std.text.lower(e.name), e.name.clone(), folder)) }
+    }
+    named.sort_by { a, b => a.0.cmp(b.0).then_with({ => a.1.cmp(b.1) }) }
+    let j = peebee.J.new()
+    j.open("[")
+    for (_, name, folder) in named { entry(mut j, name, std.path.join(dir, name), folder) }
+    j.close("]")
+    j.reply()
+}
+
+test "the folder above" {
+    for (path, up) in [("/a/b", "/a"), ("/a", "/"), ("/a/b/", "/a/b"), ("a/b", "a")] { assert parent(path) == .Some(up.clone()) }
+    assert parent("/") is .None
+}
+
+test "only real drives are offered" {
+    let mounts = "/dev/sda1 / ext4 rw 0 0\nproc /proc proc rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n/dev/sda1 /etc/hosts ext4 rw 0 0\n/dev/sdb1 /media/my\\040films ext4 rw 0 0\nnas:/x /mnt/nas nfs4 rw 0 0\n"
+    assert mounted(mounts) == ["/", "/media/my films", "/mnt/nas"]
+}
