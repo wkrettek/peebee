@@ -340,6 +340,50 @@ if (CLIENT === 'web') {
     await other.click('Movies', 'button'); await other.see('Red Tide', { role: 'button' })
     app = await person.reopen(); await app.see('Movies', { role: 'button' })
   })
+  const back = () => app.page.goBack(), forward = () => app.page.goForward()
+  scenario('APP-53 the browser goes back and forward through the screens', async () => {
+    await home(); const start = await app.page.evaluate(() => history.length); await film('Red Tide')
+    await back(); await app.see('Deep Trench', { role: 'button' }); await back(); await app.see('Shows', { role: 'button' })
+    await forward(); await app.see('Deep Trench', { role: 'button' }); await forward(); await app.see('Red Tide', { role: 'heading' })
+    // The app's own Back is the same step, not a new one.
+    await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' }); await app.key('escape'); await app.see('Home', { role: 'heading' })
+    assert.equal(await app.page.evaluate(() => history.length), start + 2)
+    await forward(); await app.see('Movies', { role: 'heading' }); await app.click('Long Drift', 'button'); await app.see('Long Drift', { role: 'heading' })
+    await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
+  })
+  scenario('APP-53 the browser goes back out of the player', async () => {
+    const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
+    for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
+    await until('the jump', async () => (await app.position()) >= 40, 8000); await back()
+    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); assert.ok((await api.state(Id)).PlaybackPositionTicks >= 40e7)
+    await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)
+  })
+  scenario('APP-53 after signing out, Back and Forward show nothing of the library', async () => {
+    await home(); await film('Red Tide'); await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
+    await forward(); await sleep(500); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Red Tide'), undefined)
+    await signIn(); await app.see('Movies', { role: 'button' })
+  })
+  scenario('APP-54 reloading stays where you were', async () => {
+    await home(); await film('Red Tide'); await app.page.reload(); await app.see('Red Tide', { role: 'heading' }); await app.see('Play', { role: 'button' })
+    await back(); await app.see('Movies', { role: 'heading' }); await app.see('Long Drift', { role: 'button' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    // A show's episodes come with it.
+    await library('Shows'); await app.click('Fin Tales', 'button'); await app.see('Fin Tales S01E02', { role: 'button' }); await app.page.reload(); await app.see('Fin Tales S01E02', { role: 'button' })
+  })
+  scenario('APP-54 reloading in the player keeps your place', async () => {
+    await home(); await play('Long Drift')
+    for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
+    await until('the jump', async () => (await app.position()) >= 40, 8000); await app.page.reload()
+    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await app.see('Long Drift', { role: 'heading' })
+    await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
+  })
+  scenario('APP-55 a page can be opened by its address', async () => {
+    await home(); const start = app.page.url(); await film('Red Tide'); const at = app.page.url(); assert.notEqual(at, start)
+    app = await person.reopen(); await app.see('Home', { role: 'heading' })
+    const other = await app.tab(); await other.page.goto('about:blank'); await other.page.goto(at); await other.see('Red Tide', { role: 'heading' })
+    await other.click('Back', 'button'); await other.see('Home', { role: 'heading' })
+    // An address is only words that anyone can write.
+    for (const bad of ['#/item/../../Users', '#/item/', '#/nothing/here', '#/item/%']) { await other.page.goto('about:blank'); await other.page.goto(start + bad); await other.see('Home', { role: 'heading' }) }
+  })
 }
 
 // --- a library of many films, on a server of its own --------------------------------------------

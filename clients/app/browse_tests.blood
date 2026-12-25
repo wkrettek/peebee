@@ -364,3 +364,35 @@ test "posters are asked for in the size that the screen shows" {
         assert screen_of(a).contains("img Poster of Film 0")
     }
 }
+
+test "the trail leads back to the same screens, and a made-up one leads nowhere" {
+    let a = at_home()
+    assert a.trail().is_empty()
+    a.hear(.Follow { trail: ["library/m", "item/f1"] })
+    assert a.trail() == ["library/m", "item/f1"] && a.screens.len() == 3
+    assert a.screens[1] == .Library { id: "m", name: "Movies" }
+    press(mut a, .Back)
+    assert a.trail() == ["library/m"]
+    press(mut a, .Back)
+    for bad in ["item/../Users", "item/", "item/a/b", "nothing/f1", "", "add-library"] {
+        a.hear(.Follow { trail: [bad.clone()] })
+        assert a.trail().is_empty()
+    }
+}
+
+test "a library opened by its address gets its name, and a show its episodes" {
+    let a = fresh("", r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#)
+    a.hear(.Follow { trail: ["library/m", "item/s1"] })
+    for (id, _, path) in asked(mut a) {
+        if path.starts_with("/UserViews") { a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies"}]}"# }) }
+        if path.starts_with("/Items/s1") { a.hear(.Reply { id, status: 200, body: r#"{"Id":"s1","Name":"Fin Tales","Type":"Series"}"# }) }
+    }
+    assert a.screens[1] == .Library { id: "m", name: "Movies" }
+    assert asked(mut a).any({ r => r.2.starts_with("/Shows/s1/Episodes") })
+}
+
+test "nobody gets anywhere by an address without signing in" {
+    let a = fresh("http://s", "")
+    a.hear(.Follow { trail: ["item/f1"] })
+    assert a.screen() is .SignIn && a.trail().is_empty()
+}
