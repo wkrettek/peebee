@@ -6,7 +6,7 @@ namespace peebee
 
 /// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
 /// everything in it comes from the files.
-priv const SHAPE: str = "6"
+priv const SHAPE: str = "7"
 
 /// How many items are read from the database at once.
 priv const PAGE: i64 = 128
@@ -119,6 +119,8 @@ pub struct Track {
     pub range: str = "SDR"
     /// Whether each picture is two halves of different moments, as in recordings from television.
     pub laced: bool = false
+    /// How wide each dot is for its height. DVDs keep every film in as many dots, and stretch them.
+    pub dots: f64 = 1.0
 }
 
 /// A subtitle file that goes with a film, and when it was last changed.
