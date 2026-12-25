@@ -66,10 +66,12 @@ export function player(v, hear) {
     async Play({ url, hls: list, at, going }) {
       clear(); on = true; start = at; wait()
       const mine = turn
-      // Chrome can play a playlist by itself, but after a jump it first waits for the piece that is on its way.
-      // Safari does it well, and only that way can the film go on on a television. For pieces of MP4 it was
-      // `hls.js` and not the browser that said yes, in `abilities`.
-      if (!list || (v.webkitSetPresentationMode && v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url))) {
+      // Chrome can play a playlist by itself, and starts a film sooner than `hls.js`. But a jump first waits for the
+      // piece that is on its way, which takes long if it has to be encoded. Safari does it well, and only that way
+      // can the film go on on a television. For pieces of MP4 it was `hls.js` and not the browser that said yes, in
+      // `abilities`.
+      const own = v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url) && (v.webkitSetPresentationMode || /[?&]VideoCodec=copy\b/.test(url))
+      if (!list || own) {
         v.src = url
         if (at > 0) v.currentTime = at
       } else {

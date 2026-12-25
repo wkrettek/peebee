@@ -111,6 +111,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
+| DIFF-1970 | Jumping in a film whose picture has to be encoded | waits until 3 s of it are encoded, because that is how long each piece is | pieces are 1 s long | The picture can come about twice as soon |
+| DIFF-1971 | An app says that it takes a playlist compressed | gets it as it is | gets it compressed | Every line repeats the film's address, so with short pieces a two-hour film's is 2 MB, or 23 kB compressed |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -649,6 +651,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
+| APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 
 ---
 

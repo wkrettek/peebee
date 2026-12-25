@@ -34,7 +34,8 @@ pub struct Plan {
 pub enum Order {
     /// The app is about to play from `at`, in microseconds. Starting now saves it a wait.
     Prepare { plan: Plan, at: i64 }
-    Playlist(Plan)
+    /// `small` if the app takes it compressed.
+    Playlist { plan: Plan, small: bool }
     /// The list that points to the playlist, in the words for a copied or for an encoded picture. Only here is
     /// it known which it will be.
     Master { plan: Plan, copied: str, encoded: str }
@@ -251,7 +252,8 @@ priv fn Stream.pieces(s: Stream, count: u64) -> u64 { if s.copy { count } else {
 priv fn Stream.mp4(s: Stream) -> bool { s.plan.recipe.mp4 && s.copy }
 priv fn Stream.ending(s: Stream) -> str { if s.mp4() { "mp4" } else { "ts" } }
 
-priv fn Stream.playlist(s: Stream) -> http.Response {
+/// Every line repeats the query, so for a long film this is 2 MB, or a hundredth of that when it is `small`.
+priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let longest: i64 = 0
     let list = ""
     for i in 0..s.cuts.len() {
@@ -260,7 +262,8 @@ priv fn Stream.playlist(s: Stream) -> http.Response {
         list.push("#EXTINF:${seconds(lasts)},\nhls1/main/$i.${s.ending()}?${s.plan.query}\n")
     }
     let text = "#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${if s.mp4() { "#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.query}\"\n" } else { "" }}${list}#EXT-X-ENDLIST\n"
-    http.Response.text(200, text).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store")
+    let r = if small { http.Response.bytes(200, std.compress.gzip.compress_level(text, 1)).with_header("Content-Encoding", "gzip") } else { http.Response.text(200, text) }
+    r.with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store").with_header("Vary", "Accept-Encoding")
 }
 
 /// How long before a piece ffmpeg starts to read a file without an index, in microseconds. It lands anywhere
@@ -373,9 +376,9 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             while n + 1 < m.streams[i].cuts.len() && m.streams[i].cuts[n + 1] <= at { n += 1 }
             let _ = m.want(i, n, launches)
         }
-        .Playlist(plan) => {
+        .Playlist { plan, small } => {
             let i = m.stream(move plan)
-            if move waiter is .Some(w) { m.reply(move w, .Reply(m.streams[i].playlist())) }
+            if move waiter is .Some(w) { m.reply(move w, .Reply(m.streams[i].playlist(small))) }
         }
         .Master { plan, copied, encoded } => {
             let i = m.stream(move plan)
