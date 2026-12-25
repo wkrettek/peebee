@@ -6,7 +6,7 @@ namespace peebee
 
 /// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
 /// everything in it comes from the files.
-priv const SHAPE: str = "6"
+priv const SHAPE: str = "7"
 
 /// How many items are read from the database at once.
 priv const PAGE: i64 = 128
@@ -119,6 +119,8 @@ pub struct Track {
     pub range: str = "SDR"
     /// Whether each picture is two halves of different moments, as in recordings from television.
     pub laced: bool = false
+    /// How wide each dot is for its height. DVDs keep every film in as many dots, and stretch them.
+    pub dots: f64 = 1.0
 }
 
 /// A subtitle file that goes with a film, and when it was last changed.
@@ -204,7 +206,7 @@ priv struct Seen { user: Id, item: Id }
 
 /// A resume point waits up to this long to be written, so that a report every few seconds isn't a write each time.
 /// It is also the most that a crash can lose.
-priv const POSITION_WAIT_NS: i64 = 30_000_000_000
+priv const POSITION_WAIT_NS: u64 = 30_000_000_000
 
 /// How long the database is written to before requests get a turn again. The first scan of a very large
 /// library takes seconds to save.
@@ -267,8 +269,8 @@ pub struct State {
     priv moving: bool = false
     /// The tracks that viewers chose last.
     priv choices: Map<Seen, first.Choice> = Map.new()
-    /// Resume points that are only in memory, and when the first of them came.
-    priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: i64 = 0
+    /// Resume points that are only in memory, and when the first of them came. That isn't by the date, which someone may set back.
+    priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: u64 = 0
     /// Lists and JSON made from `items`.
     pub made: ready.Ready = ready.Ready.new()
     pub late: Vec<Late> = []
@@ -607,10 +609,10 @@ pub fn State.settle_soon(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.S
     if failed is .None && st.behind { std.sys.Stdio.eprintln("peebee: everything is saved again") }
     st.behind = failed is .Some(_)
     if st.behind { st.look_at_database() }
-    if !st.unsaved.is_empty() && std.sys.Clock.wall().ns - st.unsaved_since >= POSITION_WAIT_NS {
+    if !st.unsaved.is_empty() && std.sys.Clock.now() - st.unsaved_since >= POSITION_WAIT_NS {
         st.save_positions()
         // If that failed, not again at the very next request.
-        st.unsaved_since = std.sys.Clock.wall().ns
+        st.unsaved_since = std.sys.Clock.now()
     }
 }
 
@@ -901,7 +903,7 @@ pub fn State.set_prefers(mut st: State, user: Id, move s: first.Settings) needs 
 
 /// Moves a resume point while something plays. This is the one change that memory has before the database.
 pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { std.sys.Clock } {
-    if st.unsaved.is_empty() { st.unsaved_since = std.sys.Clock.wall().ns }
+    if st.unsaved.is_empty() { st.unsaved_since = std.sys.Clock.now() }
     let _ = st.unsaved.insert(Seen { user, item })
     st.watches.insert(Seen { user, item }, w)
 }
@@ -1448,6 +1450,29 @@ test "what can't be saved is saved later, and only what still counts" {
         let back = State.load()?
         assert back.users.len() == 1 && back.users[0].hash == "new" && back.sessions.len() == 1 && back.sessions.contains(made("phone"))
         assert back.watch(user, made("film")).position == 5
+    }
+}
+
+/// A clock whose date runs backwards.
+priv layer Backwards: std.sys.Clock needs { std.sys.Clock } {
+    fn now() -> u64 { std.sys.Clock.now() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 - std.sys.Clock.now().to_i64() } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { std.sys.Clock.zone_offset(t)? }
+    fn sleep(d: std.time.Duration) { std.sys.Clock.sleep(d) }
+}
+
+test "a resume point is saved even if the date goes back" {
+    provide { std.sys.Random.Live, std.sys.Stdio.Null, std.sys.Clock.Test, sql.sqlite.Memory } {
+        provide { Backwards } {
+            let st = State.load()?
+            let (me, film) = (made("me"), made("film"))
+            st.move_position(me, film, Watch { position: 5 })
+            st.settle()
+            assert State.load()?.watch(me, film).position == 0
+            std.sys.Clock.Test.advance(std.time.Duration { ns: 31_000_000_000 })
+            st.settle()
+            assert State.load()?.watch(me, film).position == 5
+        }
     }
 }
 

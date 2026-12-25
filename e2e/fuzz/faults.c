@@ -1,5 +1,6 @@
 // Lets the disk under our server fail. disk.mjs builds this and loads it into the server with LD_PRELOAD.
-// The file that FAULTS names holds two bytes: what fails, and how many of 100 calls do. A capital letter means
+// The file that FAULTS names holds what fails and how many of 100 calls do, a byte each, and from byte 8 on by how
+// many seconds the clock is wrong. A capital letter means
 // ffmpeg's calls too, not only the server's.
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -10,10 +11,12 @@
 #include <string.h>
 #include <dirent.h>
 #include <stdio.h>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 static volatile unsigned char *say;
 static unsigned int turn = 1;
@@ -23,7 +26,7 @@ __attribute__((constructor)) static void begin(void) {
   if (n < 0 || !f) return;
   exe[n] = 0; server = strstr(exe, "peebee") != NULL;
   int fd = open(f, O_RDONLY); if (fd < 0) return;
-  void *p = mmap(NULL, 2, PROT_READ, MAP_SHARED, fd, 0); close(fd); if (p != MAP_FAILED) say = p;
+  void *p = mmap(NULL, 16, PROT_READ, MAP_SHARED, fd, 0); close(fd); if (p != MAP_FAILED) say = p;
 }
 static int now(char what) {
   if (!say || (say[0] | 32) != what || (!server && (say[0] & 32))) return 0;
@@ -69,3 +72,6 @@ int fstatat(int d, const char *p, struct stat *s, int flags) { REAL(fstatat); ha
 int statx(int d, const char *restrict p, int flags, unsigned int mask, struct statx *restrict s) { REAL(statx); hang(p); return real(d, p, flags, mask, s); }
 int access(const char *p, int m) { REAL(access); hang(p); return real(p, m); }
 DIR *opendir(const char *p) { REAL(opendir); hang(p); return real(p); }
+int clock_gettime(clockid_t id, struct timespec *t) { REAL(clock_gettime); int r = real(id, t); if (!r && say && server && id == CLOCK_REALTIME) t->tv_sec += *(volatile long long *)(say + 8); return r; }
+int inotify_add_watch(int fd, const char *p, uint32_t mask) { REAL(inotify_add_watch); hang(p); if (now('w')) FAIL(ENOSPC); return real(fd, p, mask); }
+int inotify_init1(int flags) { REAL(inotify_init1); if (now('w')) FAIL(EMFILE); return real(flags); }
