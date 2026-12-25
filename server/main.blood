@@ -92,6 +92,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
     provide { sql.sqlite.Open("${o.data}/peebee.db", .{}) } {
         let loaded = State.load()?
         loaded.web = o.web.clone()
+        loaded.data = o.data.clone()
         loaded.port = o.port
         loaded.notice = notice.start()
         let changes = loaded.notice.fd

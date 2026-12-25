@@ -344,7 +344,7 @@ priv fn is_picture(path: str) -> bool needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => return false }
     looks_like_picture(start)
 }
-priv fn looks_like_picture(b: [u8]) -> bool {
+pub fn looks_like_picture(b: [u8]) -> bool {
     if b.len() < 12 { return false }
     (b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) || b[0..4] == b"\x89PNG" || (b[0..4] == b"RIFF" && b[8..12] == b"WEBP")
 }
