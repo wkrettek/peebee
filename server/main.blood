@@ -137,24 +137,29 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         defer std.sync.Channel.release(move jobs)
         let events: std.sync.Channel<media.Event> = std.sync.Channel.unbounded()
         defer std.sync.Channel.release(move events)
+        let sizes: std.sync.Channel<pictures.Asked> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move sizes)
         let launches: std.sync.Channel<media.Launch> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { ring(bell, errands) }
-        provide { Api(state, bell, jobs, guard, desk, events, errands, waker) } {
+        provide { Api(state, bell, jobs, guard, desk, events, sizes, errands, waker) } {
             lines.run(signals, false)?
             if lines.over() { return }
             let served = scope {
                 let hashing = fork { answer_slow_ones(state, jobs, guard, desk, errands, waker) }
                 let scanning = fork { scan.run(state, bell, errands, waker) }
                 let transcoding = fork { media.run(data, events, launches, desk, errands, waker) }
+                let drawing = fork { pictures.run(data, state, sizes, desk, errands, waker) }
                 let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
                 let ended = try { lines.run(signals, true)? }
                 bell.close()
                 jobs.close()
                 events.close()
+                sizes.close()
                 std.tasks.Task.join_ok(move hashing)
                 std.tasks.Task.join_ok(move transcoding)
+                std.tasks.Task.join_ok(move drawing)
                 Vec.drain_with(move listening) { move t => std.tasks.Task.join_ok(move t) }
                 std.tasks.Task.join_ok(move scanning)
                 ended

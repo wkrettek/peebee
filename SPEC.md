@@ -223,6 +223,9 @@ shares one address.
 | IMG-3 | A show's folder may have a picture too. It may also be called `folder.jpg` or `cover.jpg`, or be a PNG. |
 | IMG-4 | A picture that has changed gets a new tag at the next scan, so apps don't go on showing the old one. |
 | IMG-2 | An image that doesn't exist, or an unknown item, is 404. |
+| IMG-5 | An app may ask for a picture in a size. `width` and `height` are exact, `fillWidth` and `fillHeight` are what it must at least cover, and `maxWidth` and `maxHeight` are what it must fit in. It keeps its shape, unless both `width` and `height` are given, and is never made larger. A number that isn't one is 400. |
+| IMG-6 | A smaller `quality`, from 0 to 100, makes a smaller file. A picture with transparent parts keeps them. |
+| IMG-7 | A size is made once and kept, and made again when the picture changes. |
 
 ### Playing the original file
 

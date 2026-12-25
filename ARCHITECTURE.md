@@ -26,6 +26,7 @@ e2e/  perf/        tests and measurements
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `pictures.blood` | posters in the size that an app asks for: making them once and keeping them |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
@@ -89,6 +90,11 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
 - **ffmpeg starts when an app asks how to play,** which hides most of its start. It is paused two pieces
   in until the app asks for one, and 20 pieces ahead of the viewer after that.
 - **A stream's address says all about it.** After a restart, or a long pause, it is made again.
+
+**Pictures.** An app that asks for a size gets `Answer.Picture`, unless `State.pictures` knows that it is made
+already. One thread makes them with Blood's `image` package, because starting ffmpeg for each would take
+longer than the work. They are files under `pictures` in the data folder, one folder for each item, with at
+most 24 in it. Posters need no sign-in, so without a limit anyone could fill the disk.
 
 **Decisions**
 
