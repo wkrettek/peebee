@@ -1983,6 +1983,11 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await api.watched(await id('Halfway S01E01'), false); await api.watched(await id('Under Way S01E01'), false);
     assert.equal((await api.del('/Library/VirtualFolders?name=Begun')).status, 204)
   })
+  test('APPS-170 dates that leave something out', async () => {
+    const ask = d => Promise.all([`/Shows/NextUp?userId=${api.userId}&nextUpDateCutoff=`, '/Items?recursive=true&includeItemTypes=Movie&minDateLastSaved='].map(async u => { const r = await api.get(u + encodeURIComponent(d)); return r.status === 200 ? r.json.Items.length > 0 : r.status })), [first] = await api.episodes(); await api.watched(first.Id)
+    for (const d of ['2001-12-25', '2001-12-25T10:00', '2001-12-25T10:00:00', '2001-12-25T10:00:00.123', '2001-12-25 10:00:00']) assert.deepEqual(await ask(d), [true, true], d)
+    assert.deepEqual(await ask('2099-01-01'), [false, false]); for (const d of ['junk', '2001-13-45', '2001']) assert.deepEqual(await ask(d), [400, 400], d); await api.watched(first.Id, false)
+  })
   // Last, because its libraries stay.
   test('IMG-3 pictures of shows, and by other names', async () => {
     const poster = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`, png = join(tmp, 'p.png')
