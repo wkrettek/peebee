@@ -16,7 +16,8 @@ pub fn main() -> u8 {
                 std.sys.Stdio.write_out("$path\n")?
                 let size = std.sys.Fs.stat(path)?.len
                 let ours = said(peebee.header.read(path, size))
-                let theirs = if ask { said(peebee.probe.read(path, bell)) } else { "null" }
+                let stopped = false
+                let theirs = if ask { said(peebee.probe.read(path, bell, mut stopped)) } else { "null" }
                 let keys = peebee.keys.read(path)
                 std.sys.Stdio.write_out("{\"ours\":$ours,\"theirs\":$theirs,\"keys\":${std.json.encode(keys)}}\n")?
             } catch { std.sys.IoError { path: what, kind } => {

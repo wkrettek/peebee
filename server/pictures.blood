@@ -199,7 +199,7 @@ pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks
             } else { send(make(data, o, state, asks)?, o.more) }
         } catch {
             std.sys.IoError { path, kind } => {
-                std.sys.Stdio.eprintln("peebee: $path: $kind")
+                std.sys.Stdio.eprintln(if kind == peebee.probe.NO_MEMORY { "peebee: could not make a picture from ${o.path}: ${peebee.probe.KILLED}" } else { "peebee: $path: $kind" })
                 as_it_is(o)
             }
             image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => as_it_is(o)
