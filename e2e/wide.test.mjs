@@ -1,6 +1,6 @@
 // Hard days: what is too slow or too rough for every change. Runs nightly, and with e2e/run.sh wide.
 // Only against Peebee: these say how it should hold up, not how Jellyfin does.
-import { test, describe } from 'node:test'
+import { test as runTest, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
@@ -21,7 +21,13 @@ const ms = async f => { const t = performance.now(); await f(); return performan
 /// The same "random" numbers for the same seed, so that a failure can be repeated: SEED=123 e2e/run.sh wide HARD-1
 const random = seed => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
 
-describe('hard days', { concurrency: false, timeout: 600000 }, () => {
+// A timeout on the whole suite cancels every test still waiting to run.
+function test(name, options, fn) {
+  if (typeof options === 'function') { fn = options; options = {} }
+  return runTest(name, { timeout: 600000, ...options }, fn)
+}
+
+describe('hard days', { concurrency: false }, () => {
   test('HARD-1 malformed requests', () => withServer(async (api, server) => {
     const seed = +(process.env.SEED ?? Date.now() % 1e9), next = random(seed), below = n => Math.floor(next() * n), pick = a => a[below(a.length)]
     const paths = ['/', '/web/', '/Items', `/Items/${'f'.repeat(32)}`, '/Users/Me', '/Startup/Complete', '/System/Info', '/%00', '/%ff%fe', '/%', '/a/../../etc/passwd', '//', '/Items/-', `/Items/${'-'.repeat(40)}`, '/UserViews', '/Library/VirtualFolders', `/Items/${'9'.repeat(40)}`, `/${'é'.repeat(9)}`, '/Shows/x/Episodes', '/Videos/1/stream.mp4', '/socket', '/DisplayPreferences/x', '/Playback/BitrateTest']
