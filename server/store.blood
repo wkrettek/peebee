@@ -562,10 +562,12 @@ pub fn State.sign_in(mut st: State, move s: Session) {
     st.late.push(.SignedIn(move s))
 }
 
-/// Names the first user, or renames them while setup is open. Safe to call from any thread.
-pub fn State.name_first_user(mut st: State, move u: User) {
-    st.users = [u.clone()]
+/// Names the first user, unless someone has. Safe to call from any thread.
+pub fn State.name_first_user(mut st: State, move u: User) -> bool {
+    if !st.users.is_empty() { return false }
+    st.users.push(u.clone())
     st.late.push(.FirstUser(move u))
+    true
 }
 
 /// Adds a user who is not an administrator, unless the name is taken. Safe to call from any thread.
@@ -811,7 +813,8 @@ test "what is saved is what is loaded" {
         let st = State.load()?
         let lib = made("Films")
         st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/a b", "/c"] })?
-        st.name_first_user(User { id: Id.random()?, name: "Åsa", hash: "h", admin: true })
+        assert st.name_first_user(User { id: Id.random()?, name: "Åsa", hash: "h", admin: true })
+        assert !st.name_first_user(User { id: Id.random()?, name: "Mallory", hash: "h", admin: true })
         st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "1" })
         st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "2" })
         st.finish_setup()?
