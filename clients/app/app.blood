@@ -345,8 +345,15 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         a.leave("Please sign in again")
         return
     }
+    // The account was made before, and what came after it didn't arrive. Signing in shows whether it is theirs.
+    if status == 403 && w.want is .Account { return a.ask(.Finish, "POST", "/Startup/Complete", "") }
     if status < 200 || status > 299 {
         if w.want is .SignIn && status == 401 {
+            // Setup is over by now, so there is nothing left to do on the first screen.
+            if a.screen() is .Welcome {
+                a.screens = [.SignIn]
+                a.first = false
+            }
             a.note = "Wrong name or password"
             a.pass.set("")
             // Or nobody has an account yet.
