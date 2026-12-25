@@ -44,7 +44,7 @@ test "signing in sends the name and password, then keeps only the token" {
     assert a.screen() == .Home && a.pass.value == ""
     let saved = ""
     for d in a.take() { if d is .Save { text } { saved = text.clone() } }
-    assert saved == r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","admin":false}"#
+    assert saved == r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","admin":false,"id":""}"#
 }
 
 test "a wrong password keeps the name and stays" {
@@ -76,6 +76,8 @@ test "no answer can be tried again" {
     let (id, _, url, _, _) = request(mut a)
     assert url == "http://nas:8096/Users/AuthenticateByName"
     a.hear(.Reply { id, status: 0, body: "" })
+    // Nor is there one at another port.
+    answer(mut a, [])
     assert a.note == "Can't reach the server"
     press(mut a, .Retry)
     let (again, _, _, _, _) = request(mut a)

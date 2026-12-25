@@ -3,6 +3,8 @@ Package {
     name: "peebee.native"
     version: "0.1.0"
     entry: "peebee.native.main"
+    // For asking the whole network at once: `set_option` in `net.blood`.
+    ffi: .Some { value: Ffi {} }
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "peebee.app" }

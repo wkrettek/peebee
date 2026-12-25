@@ -1,0 +1,172 @@
+// A crowd that does everything at the same moment, while films come and go.
+//   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady]      steady: it is never restarted
+// Nobody may get a 500, wait for ever or bring the server down. After each rush everybody goes home, and then
+// open files, threads, ffmpegs and memory have to be what they were after the first, and the server has to sleep.
+// Whether each answer is right is for other tests: here nobody knows what the others are doing.
+//
+// To find what threads do to each other, run it on a server that watches for that. It is ten times slower:
+//   blood build peebee.main --tsan -o /tmp/tsan && PEEBEE=/tmp/tsan e2e/run.sh crowd      (needs libclang-rt)
+// A seed gives each person the same plans again, but not the same moments.
+import { cpSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Api, MEDIA, PASS, USER, addLibrary, deviceHeader, finishSetup, sleep, until } from '../lib.mjs'
+import { Server } from '../server.mjs'
+
+const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : +process.argv[i + 1] }
+const seed = option('seed', Date.now() % 1e9), seconds = option('for', 60), many = option('people', 12), RUSH = 20
+// ONLY=play,mark leaves out all other plans, and CALM=1 what comes and goes on the disk, to see which of them does it.
+const only = process.env.ONLY?.split(',')
+const dice = s => { const next = () => { s = s + 0x6d2b79f5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }; const below = n => Math.floor(next() * n); return { below, pick: a => a[below(a.length)], one_in: n => below(n) === 0 } }
+console.log(`seed ${seed}, ${many} people for ${seconds} s`)
+
+const dir = mkdtempSync(join(tmpdir(), 'crowd-')), films = join(dir, 'films'), shows = join(dir, 'shows'), more = join(dir, 'more'), aside = join(dir, 'aside')
+for (const d of [more, aside]) mkdirSync(d)
+cpSync(`${MEDIA}/movies`, films, { recursive: true }); cpSync(`${MEDIA}/shows`, shows, { recursive: true })
+const clip = `${MEDIA}/movies/A Green Sea (2005)/A Green Sea (2005).mp4`, seed_clip = join(dir, 'clip.mp4'); copyFileSync(clip, seed_clip)
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=600x900', '-frames:v', '1', join(dir, 'poster.png')]); const poster = readFileSync(join(dir, 'poster.png'))
+for (let i = 0; i < 40; i++) { const n = `Extra ${i} (${1980 + i})`; mkdirSync(join(films, n)); linkSync(seed_clip, join(films, n, `${n}.mp4`)); if (i % 4 === 0) copyFileSync(join(dir, 'poster.png'), join(films, n, 'poster.png')) }
+linkSync(seed_clip, join(more, 'Another (2001).mp4'))
+
+const found = new Map(), find = (what, detail = '') => { const e = found.get(what); if (e) e.n++; else { found.set(what, { n: 1, detail }); console.log(`FOUND ${what}\n${detail}`) } }
+const server = await Server.fresh(); let said = ''
+// The server's own output, whole: a report about two threads is longer than what `server.log` keeps.
+const listen = () => server.proc.stderr.on('data', d => { said += d })
+const reports = () => { for (const r of said.split(/={18}\n/)) if (r.includes('ThreadSanitizer')) find(r.match(/SUMMARY: (.*)/)?.[1].replace(/\$[0-9a-f]{32}/g, '') ?? 'a report of ThreadSanitizer', r.slice(0, 6000)); for (const l of said.split('\n')) if (/^peebee: (could not|database|system error)|panic|trap|SUMMARY: Addr/.test(l)) find(`it says: ${l.replace(/[0-9a-f]{32}|\/tmp\S*/g, '…')}`); said = '' }
+listen(); await finishSetup(server.url)
+const owner = await new Api(server.url).as('owner'), count = {}
+for (const [n, kind, at] of [['Films', 'movies', films], ['Shows', 'tvshows', shows]]) await addLibrary(owner, n, kind, at, true)
+await owner.post('/Library/Refresh')
+await until('the first scan', async () => (await owner.items('recursive=true&includeItemTypes=Movie,Episode')).Items.filter(i => i.RunTimeTicks > 0).length >= 48)
+
+/// How long anyone may wait. Encoding, and a server that is being watched, take their time.
+const PATIENCE = 60000
+let open = true, away = false
+async function call(a, method, path, body, { headers = {}, raw = false, leave = 0 } = {}) {
+  if (away) return { status: 0 }
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), leave || PATIENCE), what = `${method} ${path.split('?')[0].replace(/[0-9a-f]{32}/g, '*').replace(/\d+/g, '#')}`
+  count[what] = (count[what] ?? 0) + 1
+  try {
+    const r = await fetch(server.url + path, { method, signal: stop.signal, headers: { Authorization: deviceHeader(a.device, a.token), ...(body !== undefined && !raw ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) })
+    const b = Buffer.from(await r.arrayBuffer())
+    if (r.status >= 500 && r.status !== 503) find(`${r.status} for ${what}`, `${path}\n${b.toString().slice(0, 300)}`)
+    let json; if ((r.headers.get('content-type') ?? '').includes('json') && b.length) try { json = JSON.parse(b.toString()) } catch { find(`broken JSON from ${what}`, b.toString().slice(0, 500)) }
+    return { status: r.status, text: b.length < 200000 ? b.toString() : '', json }
+  } catch (e) {
+    if (e.name === 'AbortError') { if (!leave) find(`no answer in ${PATIENCE / 1000} s to ${what}`, path) } else if (!away) { await sleep(300); if (!away && !server.running) find('the server stopped', said.slice(-3000) || server.log) }
+    return { status: 0 }
+  } finally { clearTimeout(timer) }
+}
+
+const HLS = { Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }
+const SORTS = ['SortName', 'Random', 'DateCreated', 'ProductionYear,SortName', 'DatePlayed', 'PlayCount', 'Runtime', 'IsFavoriteOrLiked']
+/// Someone with a device. Their password is their own, and so is what they do next.
+async function person(n) {
+  const d = dice(seed + n * 7919), name = `person${n}`; let pass = 'first-Pass', a = null, items = [], sockets = []
+  const signIn = async () => { const r = await call({ device: `device${n}` }, 'POST', '/Users/AuthenticateByName', { Username: name, Pw: pass }); if (r.json?.AccessToken) a = { device: `device${n}`, token: r.json.AccessToken, userId: r.json.User.Id }; else { a = null; await sleep(200) } }
+  const film = () => d.pick(items)?.Id
+  const plans = {
+    async list() { const r = await call(a, 'GET', `/Items?userId=${a.userId}&recursive=true&includeItemTypes=${d.pick(['Movie', 'Episode', 'Movie,Episode', 'Series'])}&sortBy=${d.pick(SORTS)}&sortOrder=${d.pick(['Ascending', 'Descending'])}&startIndex=${d.below(20)}&limit=${1 + d.below(60)}${d.pick(['', '&fields=MediaSources,Path', '&filters=IsUnplayed'])}`); const got = r.json?.Items?.filter(i => !i.IsFolder); if (got?.length) items = got },
+    async look() { const id = film(); await Promise.all([`/Items/${id}?userId=${a.userId}`, `/Items/Latest?userId=${a.userId}`, `/Shows/NextUp?userId=${a.userId}`, `/UserItems/Resume?userId=${a.userId}`, `/Items?userId=${a.userId}&recursive=true&searchTerm=${d.pick(['ex', 'sea', 'fin', 'a'])}`, '/UserViews', '/Sessions'].map(p => call(a, 'GET', p))) },
+    async posters() { await Promise.all(Array.from({ length: 1 + d.below(8) }, () => call(a, 'GET', `/Items/${film()}/Images/Primary?fillWidth=${60 + d.below(500)}&fillHeight=${90 + d.below(700)}&quality=${d.pick([60, 90])}`))) },
+    async previews() { await call(a, 'GET', `/Videos/${film()}/Trickplay/320/${d.below(3)}.jpg`, undefined, { leave: d.one_in(3) ? 1 + d.below(200) : 0 }) },
+    async mark() { await call(a, d.pick(['POST', 'DELETE']), `/${d.pick(['UserPlayedItems', 'UserFavoriteItems'])}/${film()}?userId=${a.userId}`) },
+    async download() { const from = d.below(300000); await call(a, 'GET', `/Videos/${film()}/stream.mp4?static=true`, undefined, { headers: { Range: `bytes=${from}-${d.pick(['', from + d.below(200000)])}` }, leave: d.one_in(2) ? 1 + d.below(30) : 0 }) },
+    async settings() { const r = await call(a, 'GET', '/Users/Me'); if (r.json?.Configuration) await call(a, 'POST', '/Users/Configuration', { ...r.json.Configuration, HidePlayedInLatest: d.one_in(2), SubtitleMode: d.pick(['Default', 'Always', 'None', 'Smart', 'OnlyForced']) }) },
+    async socket() {
+      if (sockets.length > 2 || d.one_in(3)) { sockets.pop()?.close(); return }
+      const w = new WebSocket(`${server.url.replace('http', 'ws')}/socket?ApiKey=${a.token}&deviceId=${a.device}`); w.onerror = () => {}; w.onmessage = () => {}; sockets.push(w); if (d.one_in(2)) setTimeout(() => { try { w.send('{"MessageType":"KeepAlive"}') } catch { /* Closed already. */ } }, 50)
+    },
+    async play() {
+      const id = film(), info = (await call(a, 'POST', `/Items/${id}/PlaybackInfo?userId=${a.userId}`, { DeviceProfile: { MaxStreamingBitrate: d.pick([400000, 8000000, 200000000]), DirectPlayProfiles: [], TranscodingProfiles: [HLS] } })).json
+      const url = info?.MediaSources?.[0]?.TranscodingUrl; if (!url) return
+      const session = info.PlaySessionId, tell = (kind, at) => call(a, 'POST', `/Sessions/Playing${kind}`, { ItemId: id, MediaSourceId: id, PositionTicks: Math.round(at * 1e7), PlaySessionId: session, CanSeek: true, PlayMethod: 'Transcode' })
+      const parts = (r, base) => (r.text ?? '').split('\n').filter(l => l && !l.startsWith('#')).map(l => new URL(l.trim(), base)), at = u => u.pathname + u.search
+      const master = new URL(server.url + url), [main] = parts(await call(a, 'GET', at(master)), master); if (!main) return
+      const pieces = parts(await call(a, 'GET', at(main)), main); if (!pieces.length) return
+      await tell('', 0); let here = 0
+      for (let i = 0; i < 1 + d.below(8) && open; i++) {
+        if (d.one_in(3)) here = d.below(pieces.length)
+        await Promise.all([call(a, 'GET', at(pieces[Math.min(here++, pieces.length - 1)]), undefined, { leave: d.one_in(6) ? 1 + d.below(300) : 0 }), tell('/Progress', here * 3)])
+      }
+      // Some say goodbye, some only stop the stream, and some just vanish.
+      if (d.one_in(2)) await tell('/Stopped', here * 3); if (d.one_in(3)) await call(a, 'DELETE', `/Videos/ActiveEncodings?deviceId=${a.device}&playSessionId=${session}`)
+    },
+    async password() { const next = `${d.pick(['second', 'third'])}-Pass`, r = await call(a, 'POST', '/Users/Password', { CurrentPw: pass, NewPw: next }); if (r.status === 204) pass = next },
+    async leave() { await call(a, 'POST', '/Sessions/Logout'); a = null },
+  }
+  const often = ['list', 'list', 'look', 'look', 'posters', 'posters', 'previews', 'mark', 'mark', 'download', 'settings', 'socket', 'play', 'play', 'play'].filter(p => !only || only.includes(p))
+  return {
+    async rush() {
+      while (open) {
+        if (!a) { await signIn(); continue }
+        const plan = !only && d.one_in(25) ? d.pick(['password', 'leave']) : items.length ? d.pick(often) : 'list'; await plans[plan](); if (d.one_in(3)) await sleep(d.below(50))
+        if (a && d.one_in(20) && (await call(a, 'GET', '/Users/Me')).status === 401) a = null
+      }
+      for (const w of sockets.splice(0)) w.close()
+    },
+  }
+}
+
+/// What comes, goes and changes on the disk, and what the owner does meanwhile.
+async function weather(d) {
+  let n = 0
+  while (open) {
+    const here = readdirSync(films).filter(f => f.startsWith('Extra')), one = here.length ? join(films, d.pick(here)) : null
+    try {
+      switch (d.below(9)) {
+        case 0: { const name = `Extra ${1000 + n++} (${1980 + d.below(40)})`, at = join(aside, name); mkdirSync(at); linkSync(seed_clip, join(at, `${name}.mp4`)); renameSync(at, join(films, name)); break }
+        case 1: if (here.length > 20) rmSync(one, { recursive: true }); break
+        case 2: if (one) renameSync(one, join(films, `Extra ${2000 + n++} (1999)`)); break
+        case 3: if (one) { copyFileSync(join(dir, 'poster.png'), join(one, 'poster.png')); utimesSync(join(one, 'poster.png'), n, ++n) } break
+        case 4: if (one) writeFileSync(join(one, `${one.split('/').pop()}.en.srt`), `1\n00:00:01,000 --> 00:00:02,000\nHello ${n++}\n`); break
+        case 5: await call(owner, 'POST', '/Library/Refresh'); break
+        case 6: await call(owner, 'POST', `/Library/VirtualFolders?name=More&collectionType=movies&refreshLibrary=true&paths=${encodeURIComponent(more)}`, {}); await sleep(d.below(500)); await call(owner, 'DELETE', '/Library/VirtualFolders?name=More'); break
+        case 7: { const all = (await call(owner, 'GET', `/Items?userId=${owner.userId}&recursive=true&includeItemTypes=Movie&sortBy=Random&limit=1`)).json?.Items; if (all?.length) await call(owner, d.pick(['POST', 'DELETE']), `/Items/${all[0].Id}/Images/Primary`, poster.toString('base64'), { raw: true, headers: { 'Content-Type': 'image/png' } }); break }
+        case 8: { const r = await call(owner, 'POST', '/Users/New', { Name: `guest${n++}`, Password: 'guest-Pass' }); if (r.json?.Id) { await call({ device: 'guest' }, 'POST', '/Users/AuthenticateByName', { Username: r.json.Name, Pw: 'guest-Pass' }); await call(owner, 'DELETE', `/Users/${r.json.Id}`) } break }
+      }
+    } catch (e) { if (e.code !== 'ENOENT' && e.code !== 'EEXIST' && e.code !== 'ENOTEMPTY') throw e }
+    await sleep(d.below(400))
+  }
+}
+
+const ticks = () => { const f = readFileSync(`/proc/${server.proc.pid}/stat`, 'utf8').split(') ')[1].split(' '); return +f[11] + +f[12] }
+const children = () => { try { return execFileSync('pgrep', ['-P', `${server.proc.pid}`], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
+const used = () => { const at = `/proc/${server.proc.pid}`; return { files: readdirSync(`${at}/fd`).length, threads: readdirSync(`${at}/task`).length, ffmpegs: children(), mb: Math.round(+readFileSync(`${at}/smaps_rollup`, 'utf8').match(/^Pss:\s+(\d+)/m)[1] / 1024) } }
+
+for (let n = 0; n < many; n++) { const r = await owner.post('/Users/New', { Name: `person${n}`, Password: 'first-Pass' }); if (r.status !== 200) throw Error(`adding a person: ${r.status}`) }
+const people = await Promise.all(Array.from({ length: many }, (_, n) => person(n))), d = dice(seed), end = Date.now() + seconds * 1000
+let first, last, rushes = 0
+try {
+  while (Date.now() < end && server.running) {
+    open = true; const rush = [...people.map(p => p.rush()), ...(process.env.CALM ? [] : [weather(d)])]
+    await sleep(Math.min(RUSH * 1000, Math.max(3000, end - Date.now()))); rushes++
+    if (!process.argv.includes('--steady') && d.one_in(3)) {
+      // It is stopped in the middle of everything. It has to end by itself, and come back with everyone still signed in.
+      away = true; server.proc.kill('SIGTERM'); const code = await Promise.race([server.exited, sleep(PATIENCE).then(() => 'never')])
+      if (code !== 0) find(`asked to stop, it ended with ${code}`, said.slice(-3000)); open = false; await Promise.all(rush); reports()
+      if (code === 'never') { server.proc.kill('SIGKILL'); await server.exited }
+      await server.start(); listen(); away = false; first = undefined
+      if ((await owner.get('/Users/Me')).status !== 200) find('the owner was signed out by a restart')
+      continue
+    }
+    open = false; await Promise.all(rush); reports(); if (!server.running) break
+    // Home time. ffmpegs of those who vanished are given a minute and a half, as in `media.blood`.
+    let now; for (let i = 0; i < 100; i++) { now = used(); if (!now.ffmpegs && now.threads <= 12 && now.files <= (first?.files ?? 1e9)) break; await sleep(1000) }
+    const t = ticks(); await sleep(3000); const busy = ticks() - t; now = used(); console.log(`rush ${rushes}: ${JSON.stringify(now)}, ${busy} ticks in 3 s`)
+    if (busy > 3) find('it does not sleep when everyone has gone', `${busy} ticks in 3 s`)
+    if (now.ffmpegs) find('an ffmpeg is left behind')
+    if (first && now.files > first.files + 2) find('files stay open', `${JSON.stringify(first)} and then ${JSON.stringify(now)}\n${readdirSync(`/proc/${server.proc.pid}/fd`).length}`)
+    // Blood keeps a few for the next time.
+    if (now.threads > 12) find('threads stay', JSON.stringify(now))
+    if (first && now.mb > first.mb + 20) find('memory does not come back', `${JSON.stringify(first)} and then ${JSON.stringify(now)}`)
+    first ??= now; last = now
+  }
+  if (!server.running) find('the server stopped', said.slice(-6000) || server.log)
+  // The helpers leave half a minute after their last work, and the server gives back what they used.
+  else if (first) { await sleep(45000); last = used(); console.log(`after a rest: ${JSON.stringify(last)}`); if (last.mb > 30 && !process.env.PEEBEE?.includes('san')) find('it holds more than PERF-3 allows after everyone has gone', JSON.stringify(last)) }
+} finally { open = false; reports(); await server.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
+console.log(`${Object.values(count).reduce((a, b) => a + b, 0)} requests in ${rushes} rushes; ${JSON.stringify(first)} at first, ${JSON.stringify(last)} at the end`)
+for (const [what, { n }] of found) console.log(`${String(n).padStart(5)}  ${what}`)
+console.log(found.size ? `${found.size} finds with --seed ${seed}` : 'nothing found'); process.exit(found.size ? 1 : 0)

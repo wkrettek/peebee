@@ -1,0 +1,178 @@
+namespace peebee.app
+
+fn lone(saved: str) -> App { App.start(Host { server: "", client: "Test", device: "box", device_id: "d1", version: "1", saved: saved.clone(), scout: true }) }
+
+/// Every request `a` makes now: id, address, sign-in header, and how long it may take.
+fn sent_by(mut a: App) -> Vec<(u64, str, str, u64)> {
+    let out: Vec<(u64, str, str, u64)> = []
+    for d in a.take() { if d is .Fetch { id, url, auth, within, .. } { out.push((id, url.clone(), auth.clone(), within)) } }
+    out
+}
+
+fn info(id: str, name: str) -> str { "{\"Id\":\"$id\",\"ServerName\":\"$name\",\"Version\":\"12.4.0\",\"ProductName\":\"Jellyfin Server\"}" }
+
+/// Answers every question about a server: `there` are addresses, IDs and names. Nobody else answers.
+fn answer(mut a: App, there: Vec<(str, str, str)>) {
+    for (id, url, _, within) in sent_by(mut a) {
+        if within == 0 { continue }
+        let n = there.find_index({ s => "${s.0}/System/Info/Public" == url })
+        if n is .Some(i) { a.hear(.Reply { id, status: 200, body: info(there[i].1, there[i].2) }) } else { a.hear(.Reply { id, status: 0, body: "" }) }
+    }
+}
+
+fn typed(address: str) -> App {
+    let a = lone("")
+    let _ = a.take()
+    a.server.set(address)
+    a.name.set("fin")
+    a.pass.set("secret")
+    press(mut a, .SignIn)
+    a
+}
+
+const SAVED: str = r#"{"server":"http://nas:8096","token":"tok","user":"u1","name":"fin","id":"aa"}"#
+
+test "an address without a port is looked for everywhere, and nobody is told who is asking" {
+    let a = typed("nas")
+    let all = sent_by(mut a)
+    assert all.len() == 13 && all.all({ q => q.2.is_empty() && q.3 == SOON && q.1.ends_with("/System/Info/Public") })
+    for (id, url, _, _) in all { a.hear(if url == "http://nas:8098/System/Info/Public" { Event.Reply { id, status: 200, body: info("aa", "den") } } else { Event.Reply { id, status: 0, body: "" } }) }
+    let sent = sent_by(mut a)
+    assert sent.len() == 1 && sent[0].1 == "http://nas:8098/Users/AuthenticateByName" && a.server.value == "http://nas:8098"
+    // It is known now, so it isn't looked for again.
+    a.hear(.Reply { id: sent[0].0, status: 401, body: "" })
+    let _ = a.take()
+    a.pass.set("other")
+    press(mut a, .SignIn)
+    assert sent_by(mut a).len() == 1
+}
+
+test "one server in several places is one, by HTTPS if it can" {
+    let a = typed("nas")
+    answer(mut a, [("http://nas:8096", "aa", "den"), ("http://nas", "aa", "den"), ("https://nas", "aa", "den")])
+    assert sent_by(mut a)[0].1 == "https://nas/Users/AuthenticateByName"
+}
+
+test "with several servers someone has to choose" {
+    let a = typed("nas")
+    answer(mut a, [("http://nas:8097", "bb", "Peebee"), ("http://nas:8096", "aa", "den")])
+    assert sent_by(mut a).is_empty() && a.found.len() == 2
+    assert a.found[0].label() == "den, Jellyfin 12.4.0, nas:8096" && a.found[1].label() == "Peebee, nas:8097"
+    press(mut a, .Choose("http://nas:8097"))
+    assert sent_by(mut a)[0].1 == "http://nas:8097/Users/AuthenticateByName" && a.found.is_empty()
+}
+
+test "nobody is there" {
+    let a = typed("nas")
+    answer(mut a, [])
+    assert a.note == "Can't reach the server" && a.failed is .Some(_)
+    press(mut a, .Retry)
+    assert sent_by(mut a).len() == 13
+}
+
+test "typing another address ends the search" {
+    let a = typed("nas")
+    let old = sent_by(mut a)
+    a.server.set("box")
+    press(mut a, .SignIn)
+    for (id, _, _, _) in old { a.hear(.Reply { id, status: 200, body: info("aa", "den") }) }
+    assert a.found.is_empty() && a.hunting
+    answer(mut a, [("http://box:8096", "cc", "attic")])
+    assert sent_by(mut a)[0].1 == "http://box:8096/Users/AuthenticateByName"
+}
+
+test "an address with a port is taken at its word" {
+    let a = typed("nas:9000")
+    let sent = sent_by(mut a)
+    assert sent.len() == 1 && sent[0].1 == "http://nas:9000/Users/AuthenticateByName"
+    a.hear(.Reply { id: sent[0].0, status: 0, body: "" })
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    // Even the only one isn't used without being asked for.
+    assert sent_by(mut a).is_empty() && a.found.len() == 1 && a.note == "Can't reach the server" && a.failed is .Some(_)
+}
+
+test "servers nearby are asked who they are" {
+    let a = lone("")
+    let looked = false
+    let ids: Vec<(u64, str)> = []
+    for d in a.take() {
+        if d is .LookAround { looked = true }
+        if d is .Fetch { id, url, .. } { ids.push((id, url.clone())) }
+    }
+    assert looked && ids.len() == 10
+    for (id, url) in ids { a.hear(if url.contains(":8097/") { Event.Reply { id, status: 200, body: info("bb", "Peebee") } } else { Event.Reply { id, status: 0, body: "" } }) }
+    a.hear(.Nearby { addresses: ["http://10.0.0.2:8097", "http://10.0.0.3:8096", "http://10.0.0.4:8096", ""] })
+    answer(mut a, [("http://10.0.0.2:8097", "bb", "Peebee"), ("http://10.0.0.3:8096", "aa", "den")])
+    assert a.near.len() == 2 && a.near[1].address == "http://localhost:8097"
+    press(mut a, .Choose("http://10.0.0.3:8096"))
+    assert a.server.value == "http://10.0.0.3:8096" && sent_by(mut a).is_empty() && a.near.len() == 2
+}
+
+test "a saved sign-in is only sent once the server is known" {
+    let a = lone(SAVED)
+    let first = sent_by(mut a)
+    assert a.screen() == .Home && first.len() == 1 && first[0].1 == "http://nas:8096/System/Info/Public" && first[0].2.is_empty()
+    a.hear(.Reply { id: first[0].0, status: 200, body: info("aa", "den") })
+    let then = sent_by(mut a)
+    assert !then.is_empty() && then.all({ q => q.1.starts_with("http://nas:8096/") && q.2.contains("tok") })
+}
+
+test "a server that moved is found, and the sign-in goes along" {
+    let a = lone(SAVED)
+    // Another one is in its place.
+    answer(mut a, [("http://nas:8096", "bb", "Peebee")])
+    answer(mut a, [("http://nas:8096", "bb", "Peebee"), ("http://nas:8099", "aa", "den")])
+    let saved = ""
+    let went: Vec<str> = []
+    for d in a.take() {
+        if d is .Save { text } { saved = text.clone() }
+        if d is .Fetch { url, auth, .. } && auth.contains("tok") { went.push(url.clone()) }
+    }
+    assert saved.contains("http://nas:8099") && !went.is_empty() && went.all({ u => u.starts_with("http://nas:8099/") })
+}
+
+test "another server gets nothing" {
+    let a = lone(SAVED)
+    let heard: Vec<str> = []
+    for _ in 0..2 {
+        for (id, url, auth, _) in sent_by(mut a) {
+            heard.push(auth.clone())
+            a.hear(if url.starts_with("http://nas:8096/") { Event.Reply { id, status: 200, body: info("bb", "Peebee") } } else { Event.Reply { id, status: 0, body: "" } })
+        }
+    }
+    // The place itself, and thirteen others.
+    assert heard.len() == 14 && heard.all({ h => h.is_empty() }) && a.note == "Another server is there now" && a.screen() == .Home
+    press(mut a, .Retry)
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    assert sent_by(mut a).any({ q => q.2.contains("tok") }) && a.note == ""
+}
+
+test "a server that goes away in the middle has to show who it is" {
+    let a = lone(SAVED)
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    let (id, _, _, _) = sent_by(mut a)[0]
+    a.hear(.Reply { id, status: 0, body: "" })
+    let next = sent_by(mut a)
+    assert next.len() == 1 && next[0].2.is_empty()
+    a.hear(.Reply { id: next[0].0, status: 200, body: info("aa", "den") })
+    // It is asked once more, and not for ever.
+    let again = sent_by(mut a)
+    assert again.len() == 1 && again[0].2.contains("tok")
+    a.hear(.Reply { id: again[0].0, status: 0, body: "" })
+    assert sent_by(mut a).is_empty() && a.note == "Can't reach the server" && a.failed is .Some(_)
+}
+
+test "HTTPS stays HTTPS" {
+    let a = lone(r#"{"server":"https://media.example","token":"tok","user":"u1","name":"fin","id":"aa"}"#)
+    let (id, _, _, _) = sent_by(mut a)[0]
+    a.hear(.Reply { id, status: 0, body: "" })
+    let all = sent_by(mut a)
+    assert all.len() > 1 && all.all({ q => q.1.starts_with("https://") })
+}
+
+test "a sign-in that was saved without the server's ID learns it" {
+    let a = lone(r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#)
+    let (id, _, _, _) = sent_by(mut a)[0]
+    a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies","CollectionType":"movies","ServerId":"aa"}]}"# })
+    assert a.me.id == "aa" && a.take().any({ d => d is .Save { .. } })
+}
