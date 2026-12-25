@@ -48,6 +48,8 @@ struct Booth {
     spare: Vec<std.bytes.Bytes> = []
     /// The window has nothing to show and wants to be woken.
     hungry: bool = false
+    /// What `relay.blood` lets ffmpeg have, and whether the window is closing.
+    pass: Pass = Pass {}, closing: bool = false
 }
 
 fn wake(ring: std.os.Fd) needs { std.sys.Net } { let _ = try std.sys.Net.send(ring, b"!") }
@@ -60,8 +62,8 @@ fn command(r: Reel) -> std.sys.Command needs { std.sys.Fs } {
     let tied = std.sys.Fs.exists("/usr/bin/setpriv") ?? false
     let c = std.sys.command(if tied { "/usr/bin/setpriv" } else { "ffmpeg" })
     if tied { for a in ["--pdeathsig", "KILL", "ffmpeg"] { c.args.push(a.clone()) } }
-    // A connection that drops is made again where it was.
-    for a in ["-nostdin", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"] { c.args.push(a.clone()) }
+    // A connection that drops is made again where it was. It never goes through a proxy: it stays here.
+    for a in ["-nostdin", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-http_proxy", "none"] { c.args.push(a.clone()) }
     if r.at > 0.0 {
         c.args.push("-ss")
         c.args.push("${r.at}")
