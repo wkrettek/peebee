@@ -116,6 +116,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
+| DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
+| DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -633,6 +635,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |

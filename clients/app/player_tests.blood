@@ -129,6 +129,20 @@ test "the server hears of the start, every ten seconds, each pause and jump, and
     assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
 }
 
+test "a film that breaks off wasn't seen to the end" {
+    let a = watching(0.0, FILE)
+    a.hear(.Media { now: .Playing, at: 180.0 })
+    let _ = a.take()
+    a.hear(.Media { now: .Ended, at: 180.5 })
+    assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 1805000000"]
+    // Some players don't say where they are any more.
+    let b = watching(0.0, FILE)
+    b.hear(.Media { now: .Playing, at: 395.0 })
+    let _ = b.take()
+    b.hear(.Media { now: .Ended, at: -1.0 })
+    assert wishes(mut b) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]
+}
+
 test "jumps stay inside the film" {
     let a = watching(3.0, FILE)
     press(mut a, .Skip(-10.0))

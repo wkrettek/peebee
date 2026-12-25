@@ -362,6 +362,16 @@ scenario('APP-26 the end of a film marks it watched', async () => {
   await app.key('right')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
 })
+scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
+  // As a download that stopped: the header says 400 s, and there are about 180. No client takes this kind of picture as it is in a browser.
+  const dir = mkdtempSync(join(tmpdir(), 'broken-')), d = join(dir, 'Half Moon (2004)'), f = join(d, 'Half Moon (2004).mkv'); mkdirSync(d)
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=12:d=400', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=400', '-c:v', 'mpeg4', '-c:a', 'aac', f]); const b = readFileSync(f); writeFileSync(f, b.subarray(0, Math.floor(b.length * 0.45)))
+  try {
+    assert.equal((await addLibrary(api, 'Broken', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Half Moon')).TotalRecordCount === 1); const { Id } = (await api.items('recursive=true&searchTerm=Half Moon')).Items[0]
+    await api.watchTo(Id, 160); await home(); await app.click('Broken', 'button'); await app.click('Half Moon', 'button'); await app.click('Resume from 2:40', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button')
+    await app.gone('Pause', 25000); await until('the server to know', async () => (await api.state(Id)).PlaybackPositionTicks > 171e7, 5000); const s = await api.state(Id); assert.equal(s.Played, false); assert.ok(s.PlaybackPositionTicks < 200e7, `${s.PlaybackPositionTicks / 1e7} s`)
+  } finally { await api.del('/Library/VirtualFolders?name=Broken'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-27 subtitles can be turned on and off', async () => {
   await home(); await play('Deep Trench'); await app.click('Subtitles', 'button')
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)

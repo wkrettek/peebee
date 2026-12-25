@@ -807,6 +807,40 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
   })
 })
 
+describe('films whose length is wrong', { concurrency: false, timeout: 60000 }, () => {
+  const root = join(tmp, 'lengths'), films = {}
+  before(async () => {
+    await filled(); const at = n => { const d = join(root, `${n} (2003)`); mkdirSync(d, { recursive: true }); return join(d, `${n} (2003).mkv`) }, ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a])
+    ff('-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '48', '-c:a', 'aac', at('Whole'))
+    ff('-i', at('Whole'), '-c', 'copy', '-output_ts_offset', '5', at('Late'))
+    // Written as mkvmerge does it: the clock starts at 5 s, and the header says how long it plays.
+    const b = readFileSync(at('Late')), name = b.indexOf(Buffer.from([0x4d, 0x80])), length = b.indexOf(Buffer.from([0x44, 0x89, 0x88])) + 3; b.write('libebml', name + 3); b.writeDoubleBE(20000, length); writeFileSync(at('Honest'), b)
+    // A download that broke off.
+    const w = readFileSync(at('Whole')); writeFileSync(at('Broken'), w.subarray(0, Math.floor(w.length * 0.45)))
+    assert.equal((await addLibrary(api, 'Lengths', 'movies', root)).status, 204); const find = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root) && i.RunTimeTicks > 0)
+    await scan(api, 'the films', async () => (await find()).length === 4); for (const i of await find()) films[plain(i.Name)] = i
+  })
+  after(() => api.del('/Library/VirtualFolders?name=Lengths'))
+  test('DIFF-2020 a clock that starts late', () => {
+    const s = n => films[n].RunTimeTicks / 1e7; for (const n of ['Whole', 'Honest', 'Broken']) assert.ok(Math.abs(s(n) - 20) < 0.2, `${n}: ${s(n)}`); assert.ok(Math.abs(s('Late') - (TARGET === 'jellyfin' ? 25 : 20)) < 0.2, `${s('Late')}`)
+  })
+  test('DIFF-2021 a film that breaks off ends there', async () => {
+    const stream = async (name, turn = l => l) => {
+      const session = `${name}${Math.random()}`.replace('.', ''), { Id } = films[name], list = await api.get(`/Videos/${Id}/main.m3u8?mediaSourceId=${Id}&deviceId=${session}&playSessionId=${session}&videoCodec=h264&audioCodec=aac&videoBitRate=400000&maxHeight=120&allowVideoStreamCopy=false&segmentContainer=ts&ApiKey=${api.token}`); assert.equal(list.status, 200)
+      const all = list.text.split('\n').filter(l => l && !l.startsWith('#')), got = []; for (const l of turn(all)) { const r = await api.get(l.startsWith('/') ? l : `/videos/${Id}/${l}`); got.push({ status: r.status, buf: r.buf }) } return got
+    }
+    const pictures = (name, bufs) => { const f = join(tmp, `${name}.ts`); writeFileSync(f, Buffer.concat(bufs)); return +JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_packets', '-select_streams', 'v', '-show_streams', '-of', 'json', f])).streams[0].nb_read_packets }
+    const all = await stream('Broken'), nothing = all.filter(p => !p.buf.length).length; assert.ok(all.every(p => p.status === 200), all.map(p => p.status).join())
+    if (TARGET === 'jellyfin') return assert.ok(nothing > 1)
+    assert.equal(nothing, 0)
+    // What was there is there, and what comes after is next to nothing.
+    const n = pictures('broken', all.map(p => p.buf)); assert.ok(n > 24 * 7 && n < 24 * 10, `${n} pictures`); assert.ok(all.slice(-2).every(p => p.buf.length < 5000))
+    // Someone jumps past the end first, and then back.
+    const back = await stream('Broken', l => [l.at(-1), l[0], l.at(-2), l[1]]); assert.ok(back.every(p => p.status === 200)); assert.ok(pictures('first', [back[1].buf]) > 20); assert.equal(pictures('past', [back[0].buf]), 1)
+    assert.ok((await stream('Late')).every(p => p.status === 200 && p.buf.length > 5000))
+  })
+})
+
 describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
   const root = join(tmp, 'newer'), films = {}, sounds = 'aac,ac3,eac3,opus'
   const ts = { Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }, mp4 = { ...ts, Container: 'mp4', VideoCodec: 'av1,hevc,vp9,h264', AudioCodec: sounds }

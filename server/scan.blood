@@ -362,7 +362,7 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
     if !same {
-        i.media = peebee.header.read(i.path, st.len) ?? (peebee.probe.read(i.path, bell) ?? peebee.Media {})
+        i.media = measure(i.path, st.len, bell)
         if i.media.ticks == 0 && stuck(i.path) { out.again = true }
     }
     out.found.push(peebee.Found { item: move i, same })
@@ -536,11 +536,19 @@ priv fn takes_in(files: Vec<std.sys.DirEntry>, title: str, folder: str, season: 
     out
 }
 
+/// What is in a video, or nothing if it isn't one.
+priv fn measure(path: str, size: u64, bell: std.sync.Channel<()>) -> peebee.Media needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if peebee.header.read(path, size) is .Some(m) { return m }
+    let m = peebee.probe.read(path, bell) ?? return peebee.Media {}
+    if m.container == peebee.header.MATROSKA { m.ticks = peebee.header.lasting(m.ticks, peebee.header.late(path, size)) }
+    m
+}
+
 /// One of a film's other files, whose header is only read if the file has changed.
 priv fn version(path: str, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>) -> Option<peebee.Version> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
     let v = peebee.Version { key: job.secret.id("Version", path).hex(), path: path.clone(), size: st.len.to_i64(), modified: st.modified.ns, media: peebee.Media {}, beside: beside(path, texts, job) }
-    if job.versions.get_view(path) is .Some(old) && old.size == v.size && old.modified == v.modified { v.media = old.media.clone() } else { v.media = peebee.header.read(path, st.len) ?? (peebee.probe.read(path, bell) ?? peebee.Media {}) }
+    if job.versions.get_view(path) is .Some(old) && old.size == v.size && old.modified == v.modified { v.media = old.media.clone() } else { v.media = measure(path, st.len, bell) }
     .Some(v)
 }
 
