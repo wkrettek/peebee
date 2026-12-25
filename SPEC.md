@@ -549,6 +549,20 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-7 | If the token stops working, the client returns to the sign-in screen and says "Please sign in again". |
 | APP-8 | Peebee has its icon: in the browser's tab and on a phone's home screen for the web client, and in the desktop's menu and for its window for the native client. |
 
+### Finding the server
+
+For the clients that ask for a server. The web client comes from its own, so it has nothing to look for.
+
+| ID | Behaviour |
+|---|---|
+| APP-1540 | An address without a port, such as `nas`, is tried at all the places where a server could be, at the same time: ports 8096 to 8105, 8920 (HTTPS), 443 and 80. Who doesn't answer within two seconds isn't there, and keeps nobody waiting longer. If one server answers, it goes on with that. One that answers in several places is one server, and HTTPS is preferred. |
+| APP-1541 | If several answer, each is a button with its name, whether it is Jellyfin or Peebee, Jellyfin's version, and its address. No name or password is sent before one is chosen. Where they don't all fit in the window, "More servers" shows the next ones. |
+| APP-1542 | An address with a port means that port. If no server is there, the client says so, and offers those that it finds on the same computer. It never goes to one by itself. |
+| APP-1543 | The Linux client's sign-in screen lists the servers on the network and on this computer, without anything being typed. Choosing one fills in "Server". |
+| APP-1544 | A server that you are signed in to is found again if it has moved to another port, and you stay signed in. |
+| APP-1545 | The saved sign-in only goes to the server that it is from, which is known by its ID. Before that is certain, nothing of it is sent, not even your name. If another server is in its place, the client says so, and "Try again" looks again. |
+| APP-1546 | A server that was saved with HTTPS is never tried without it. |
+
 ### Setting up a server
 
 | ID | Behaviour |

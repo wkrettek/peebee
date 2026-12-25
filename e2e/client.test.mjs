@@ -1,7 +1,9 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
 import { test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
+import { createServer as createTcp } from 'node:net'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +14,7 @@ import { Server } from './server.mjs'
 let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
 class Door {
-  static async open(target) {
+  static async open(target, port = 0) {
     const d = new Door(); d.shut = false; d.log = []; d.sockets = new Set()
     d.http = createServer((req, res) => {
       if (d.shut) return req.socket.destroy()
@@ -22,7 +24,7 @@ class Door {
       up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
     })
     d.http.on('connection', s => { d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
-    await new Promise(r => d.http.listen(0, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
+    await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
   }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
@@ -103,6 +105,74 @@ scenario('APP-8 Peebee has its icon', async () => {
   }
   assert.deepEqual(kind, CLIENT === 'web' ? ['icon', 'icon', 'apple-touch-icon'] : ['menu', 'window'])
 })
+
+// --- finding the server -----------------------------------------------------------------------
+if (CLIENT === 'native') {
+  const PLACES = Array.from({ length: 10 }, (_, n) => 8096 + n), open = []
+  const free = async () => { for (const p of PLACES) if (!await new Promise(r => { const s = createTcp(); s.on('error', () => r(false)); s.listen(p, '127.0.0.1', () => s.close(() => r(true))) })) return false; return true }
+  /// The real server at one of the places, and another that only says who it is and notes what it hears.
+  const at = async port => { const d = await Door.open(server.url, port); open.push(d); return d }
+  const other = async (port, name = 'den') => { const s = createServer((q, r) => { s.heard.push({ url: q.url, headers: JSON.stringify(q.headers) }); r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ Id: 'b'.repeat(32), ServerName: name, Version: '12.4.0', ProductName: 'Jellyfin Server' })) }); s.heard = []; await new Promise(r => s.listen(port, '127.0.0.1', r)); const it = { heard: s.heard, close: () => { s.closeAllConnections(); return new Promise(r => s.close(r)) } }; open.push(it); return it }
+  const shut = async d => { open.splice(open.indexOf(d), 1); await d.close() }
+  // They need the ports for themselves.
+  const alone = f => async () => { if (!await free()) return console.log('# left out: a server is running here'); try { await f() } finally { for (const d of open.splice(0)) await d.close() } }
+
+  scenario('APP-1540 a server is found without its port', alone(async () => {
+    // One that takes connections and never says a word keeps nobody waiting.
+    const mute = createTcp(c => { c.on('error', () => {}); c.resume() }), ends = new Set(); mute.on('connection', c => ends.add(c)); await new Promise(r => mute.listen(8097, '127.0.0.1', r))
+    try {
+      await app.fill('Name', USER)
+      for (const port of [8096, 8101, 8105]) {
+        const d = await at(port); await app.fill('Server', 'localhost'); await app.fill('Password', 'wrong'); const from = Date.now(); await app.click('Sign in', 'button'); await app.see('Wrong name or password'); assert.ok(Date.now() - from < 4000, `${Date.now() - from} ms`)
+        assert.equal((await app.find('Server', 'textbox')).value, `http://localhost:${port}`); await shut(d)
+      }
+    } finally { for (const c of ends) c.destroy(); await new Promise(r => mute.close(r)) }
+    await app.fill('Server', 'localhost'); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see("Can't reach the server")
+    await at(8099); await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
+  }))
+  scenario('APP-1541 several servers to choose from', alone(async () => {
+    const den = await other(8096), d = await at(8098); await app.fill('Server', 'localhost'); await signIn(); await app.see('Several servers answer there. Choose yours.')
+    const name = 'Jellyfin 12.4.0, localhost:8096', mine = await until('both', async () => { const all = await app.buttons(); return all.some(b => b.endsWith(name)) && all.find(b => b.endsWith('localhost:8098')) }, 5000)
+    assert.ok(![...d.log, ...den.heard.map(h => h.url)].some(l => /Authenticate/i.test(l)), 'the name went out before anyone chose')
+    // In a small window, one after the other.
+    await app.resize(480, 480); await until('only one', async () => (await app.buttons()).filter(b => b.includes('localhost:')).length === 1); await app.click('More servers', 'button'); await app.see(mine, { role: 'button' }); await app.click(mine, 'button'); await app.see('Movies', { role: 'button' }); assert.ok(den.heard.every(h => h.url === '/System/Info/Public' && !/authorization|MediaBrowser/i.test(h.headers)))
+  }))
+  scenario('APP-1542 a port that was typed is meant', alone(async () => {
+    const d = await at(8098); await app.fill('Server', 'localhost:8103'); await signIn(); await app.see("Can't reach the server"); await sleep(500)
+    assert.ok(await app.find('Sign in', 'button')); assert.ok(!d.log.some(l => /Authenticate/i.test(l)))
+    await app.click((await app.buttons()).find(b => b.endsWith('localhost:8098')), 'button'); await app.see('Movies', { role: 'button' })
+  }))
+  scenario('APP-1543 servers near you', alone(async () => {
+    await app.close(); const d = await at(8098), far = await other(0, 'attic'), port = await new Promise(r => { const s = createSocket('udp4'); s.on('error', () => r(null)); s.bind(7359, () => r(s)) })
+    port?.on('message', (m, r) => { if (/who is JellyfinServer\?/i.test(m)) port.send(JSON.stringify({ Address: door.url, Id: 'x', Name: 'x' }), r.port, r.address) })
+    try {
+      // Nothing is saved, so this is a first start. `open` fills in "Server", which leaves the list alone.
+      const at = () => app.buttons().then(all => all.find(b => b.endsWith('localhost:8098'))); app = await person.open(); await until('the server here', at, 8000)
+      await app.click(await at(), 'button'); assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
+      if (!port) return
+      // Now only the network knows of it.
+      await app.click('Sign out', 'button'); await shut(d); await app.close(); app = await person.open(); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
+    } finally { port?.close() }
+  }))
+  scenario('APP-1544 a server that moved is found again', alone(async () => {
+    const d = await at(8096); await app.fill('Server', 'localhost'); await home(); await app.close(); await shut(d)
+    const den = await other(8097), now = await at(8101); app = await person.open(); await app.see('Movies', { role: 'button' }); assert.ok(den.heard.every(h => !/token|MediaBrowser/i.test(h.headers)))
+    // It is remembered, and it can move while the client is open too.
+    await app.close(); now.log.length = 0; app = await person.open(); await app.see('Movies', { role: 'button' }); assert.equal(now.log[0], 'GET /System/Info/Public')
+    await shut(now); await at(8104); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
+  }))
+  scenario('APP-1545 another server in its place gets no sign-in', alone(async () => {
+    const d = await at(8096); await app.fill('Server', 'localhost'); await home(); await app.close(); await shut(d)
+    const thief = await other(8096); app = await person.open(); await app.see('Another server is there now'); assert.ok(thief.heard.length)
+    for (const h of thief.heard) { assert.equal(h.url, '/System/Info/Public'); assert.ok(!/authorization|token|MediaBrowser/i.test(h.headers) && !h.headers.includes(USER), h.headers) }
+    await shut(thief); await at(8096); await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
+  }))
+  scenario('APP-1546 HTTPS stays HTTPS', alone(async () => {
+    const d = await at(8096); await app.fill('Server', 'localhost'); await home(); await app.close(); d.log.length = 0
+    const f = join(person.home, 'config/peebee/session.json'), saved = JSON.parse(readFileSync(f, 'utf8')); writeFileSync(f, JSON.stringify({ ...saved, server: 'https://localhost:8096' }))
+    app = await person.open(); await app.see("Can't reach the server"); assert.deepEqual(d.log, [])
+  }))
+}
 
 // --- setting up a server ----------------------------------------------------------------------
 /// One behaviour on a server that nobody has set up.
