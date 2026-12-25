@@ -208,7 +208,7 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
             }
             "locationtypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("FileSystem") }) { w.none = true }
             "videotypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("VideoFile") }) { w.none = true }
-            "mindatelastsaved" | "mindatelastsavedforuser" => w.since = (std.time.parse_rfc3339(v) catch { _ => fail peebee.Refuse { status: 400 } }).ns
+            "mindatelastsaved" | "mindatelastsavedforuser" => w.since = peebee.moment(v)?
             low => if listed_in(UNKNOWN, low) { w.none = true } else if listed_in(NEVER, low) { if v.eq_ignore_ascii_case("true") { w.none = true } } else { known = false }
         }
         w.any = w.any || known

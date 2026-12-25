@@ -26,7 +26,7 @@ priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer nee
     let user = a.user()?.id
     let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
     let when = std.sys.Clock.wall().ns
-    if a.q("datePlayed") is .Some(text) { when = (std.time.parse_rfc3339(text) catch { _ => fail peebee.Refuse { status: 400 } }).ns }
+    if a.q("datePlayed") is .Some(text) { when = peebee.moment(text)? }
     let changes: Vec<(peebee.Id, peebee.Watch)> = []
     for id in played_in(i, user, st) {
         let w = st.watch(user, id)
@@ -55,7 +55,7 @@ priv fn set_state(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> pee
     if switched(body, "IsFavorite")? is .Some(on) { w.favourite = on }
     let (played, at, plays) = (switched(body, "Played")?, whole(body, "PlaybackPositionTicks")?, whole(body, "PlayCount")?)
     let last = peebee.field(body, "LastPlayedDate")
-    let when = if last.is_empty() { w.last } else { (std.time.parse_rfc3339(last) catch { _ => fail peebee.Refuse { status: 400 } }).ns }
+    let when = if last.is_empty() { w.last } else { peebee.moment(last)? }
     // What is watched of a show comes from its episodes.
     if plays_itself {
         if at is .Some(n) && length > 0 && n > length { fail peebee.Refuse { status: 400 } }
@@ -270,7 +270,7 @@ priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pe
     let user = a.user()?.id
     let only = a.q_id("seriesId")?
     let resumable = !a.q_is("enableResumable", "false")
-    let since: Option<i64> = if a.q("nextUpDateCutoff") is .Some(d) && !d.is_empty() { .Some((std.time.parse_rfc3339(d) catch { _ => fail peebee.Refuse { status: 400 } }).ns) } else { .None }
+    let since: Option<i64> = if a.q("nextUpDateCutoff") is .Some(d) && !d.is_empty() { .Some(peebee.moment(d)?) } else { .None }
     let found: Vec<(peebee.Id, i64)> = []
     for show in st.shows_with_episodes() {
         if only is .Some(o) && o != show { continue }
