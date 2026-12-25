@@ -90,6 +90,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
 | DIFF-1183 | A file called `Film.mp4` that is really a list of other files | opens those, wherever they are, and offers to play them | nothing in it can be played | Whoever can put a file in a library, such as through a download, could otherwise see any film on the disk |
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
+| DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
+| DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -293,6 +295,7 @@ shares one address.
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
+| PICK-7 | AV1 is played as it is by a device that takes it, with that container and sound, and whose rules allow it. |
 
 ### Versions of a film
 
@@ -331,6 +334,9 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-6 | The playlist needs a sign-in. |
 | HLS-7 | A picture that the device can decode is copied into the stream, not encoded again. |
 | HLS-8 | Going back to an earlier place works, and so does asking for pieces in any order. |
+| HLS-9 | A device that takes AV1, HEVC or VP9 in fragmented MP4, but can't play the file, gets the picture as it is, wherever it lists that. So do Opus, FLAC and the sounds of MPEG-TS. The playlist has `#EXT-X-MAP`, and the list before it names the tracks and says whether they are HDR. |
+| HLS-10 | Each piece of such a stream is at its own place in the film, also when it is asked for first. |
+| HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 
 ### Subtitles
 

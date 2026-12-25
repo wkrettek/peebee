@@ -17,6 +17,8 @@ pub struct Plan {
     pub recipe: peebee.pick.Recipe
     /// How large the picture is, for drawing on it.
     pub size: (i64, i64)
+    /// What the picture is in the file.
+    pub codec: str
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -25,7 +27,12 @@ pub enum Order {
     /// The app is about to play from `at`, in microseconds. Starting now saves it a wait.
     Prepare { plan: Plan, at: i64 }
     Playlist(Plan)
+    /// The list that points to the playlist, in the words for a copied or for an encoded picture. Only here is
+    /// it known which it will be.
+    Master { plan: Plan, copied: str, encoded: str }
     Piece { plan: Plan, n: u64 }
+    /// What comes before any piece of MP4: which tracks there are.
+    Head(Plan)
     /// One of a film's subtitles. `all` are the ones to take out at once, and in which forms: reading a film
     /// takes as long for one as for all of them. `name` changes with the file. `loose` is for a subtitle that is
     /// a file of its own.
@@ -74,7 +81,8 @@ priv const PATIENCE: u64 = 60000
 
 @derive(Copy)
 priv struct Run { id: u64, pid: u64, from: u64, next: u64, paused: bool = false }
-priv struct Waiting { n: u64, since: u64, waiter: Waiter }
+/// `head` asks for what comes before the piece, and not for the piece.
+priv struct Waiting { n: u64, since: u64, waiter: Waiter, head: bool = false }
 
 priv struct Stream {
     plan: Plan, dir: str
@@ -224,15 +232,19 @@ priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.s
     Stream { plan: move plan, dir: dir.clone(), cuts, end, zero: if copy { keys[0] } else { 0 }, copy, made, touched: now }
 }
 
+/// Whether it is in pieces of MP4. A picture that has to be encoded after all goes into MPEG-TS, like any other.
+priv fn Stream.mp4(s: Stream) -> bool { s.plan.recipe.mp4 && s.copy }
+priv fn Stream.ending(s: Stream) -> str { if s.mp4() { "mp4" } else { "ts" } }
+
 priv fn Stream.playlist(s: Stream) -> http.Response {
     let longest: i64 = 0
     let list = ""
     for i in 0..s.cuts.len() {
         let lasts = (if i + 1 < s.cuts.len() { s.cuts[i + 1] } else { s.end }) - s.cuts[i]
         longest = std.num.max(longest, lasts)
-        list.push("#EXTINF:${seconds(lasts)},\nhls1/main/$i.ts?${s.plan.query}\n")
+        list.push("#EXTINF:${seconds(lasts)},\nhls1/main/$i.${s.ending()}?${s.plan.query}\n")
     }
-    let text = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${list}#EXT-X-ENDLIST\n"
+    let text = "#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${if s.mp4() { "#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.query}\"\n" } else { "" }}${list}#EXT-X-ENDLIST\n"
     http.Response.text(200, text).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store")
 }
 
@@ -273,6 +285,8 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     add(mut a, ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-copypriorss", "0"])
     if s.copy {
         add(mut a, ["-c:v", "copy"])
+        // Apple's players only take HEVC under this name.
+        if s.mp4() && s.plan.codec == "hevc" { add(mut a, ["-tag:v", "hvc1"]) }
     } else {
         let height = if r.height > 0 { "min(trunc(ih/2)*2,${r.height})" } else { "trunc(ih/2)*2" }
         add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0"])
@@ -280,10 +294,14 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
         if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
     }
-    if r.copy_audio { add(mut a, ["-c:a", "copy"]) } else { add(mut a, ["-c:a", "aac", "-ac", "${r.channels}", "-b:a", "${std.num.min(r.channels * 64000, 384000)}"]) }
+    // MPEG-TS may not carry a sound that was going to be in MP4.
+    if r.copy_audio && s.mp4() == r.mp4 { add(mut a, ["-c:a", "copy"]) } else { add(mut a, ["-c:a", "aac", "-ac", "${r.channels}", "-b:a", "${std.num.min(r.channels * 64000, 384000)}"]) }
+    // Each piece of MP4 says where in the film it is, and all have the same head, whichever ffmpeg made them.
+    let format: Vec<str> = if s.mp4() { ["-segment_format", "mp4", "-segment_format_options", "movflags=+frag_custom+delay_moov+default_base_moof+frag_discont"] } else { ["-segment_format", "mpegts"] }
     // Keyframes in encoded video are only where we put them, so there a cut may be off by a picture or two.
-    add(mut a, ["-avoid_negative_ts", "disabled", "-output_ts_offset", seconds(from + 1000000), "-max_muxing_queue_size", "4096",
-        "-f", "segment", "-segment_format", "mpegts", "-segment_times", if times.is_empty() { "1000000" } else { times }, "-segment_time_delta", if s.copy { "0.005" } else { "0.5" },
+    add(mut a, ["-avoid_negative_ts", "disabled", "-output_ts_offset", seconds(from + 1000000), "-max_muxing_queue_size", "4096", "-f", "segment"])
+    add(mut a, format)
+    add(mut a, ["-segment_times", if times.is_empty() { "1000000" } else { times }, "-segment_time_delta", if s.copy { "0.005" } else { "0.5" },
         "-segment_start_number", "$n", "-segment_list", "pipe:1", "-segment_list_type", "csv", "$run-%d.part"])
     cmd.args = a
     cmd
@@ -321,6 +339,20 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             let i = m.stream(move plan)
             if move waiter is .Some(w) { m.reply(move w, .Reply(m.streams[i].playlist())) }
         }
+        .Master { plan, copied, encoded } => {
+            let i = m.stream(move plan)
+            if move waiter is .Some(w) { m.reply(move w, .Reply(http.Response.text(200, if m.streams[i].mp4() { copied } else { encoded }).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))) }
+        }
+        .Head(plan) => {
+            let i = m.stream(move plan)
+            let .Some(w) = move waiter else { return }
+            if !m.streams[i].mp4() { return m.refuse(move w, 404) }
+            // Any piece has it, so take one that is there, or the next that will be.
+            let n = m.streams[i].made.find_index({ done => done }) ?? std.num.min(if m.streams[i].run is .Some(r) { r.next } else { m.streams[i].asked ?? 0 }, m.streams[i].cuts.len() - 1)
+            if m.streams[i].made[n] { return m.reply(move w, head(m.streams[i], n)) }
+            m.streams[i].waiting.push(Waiting { n, since: m.now, waiter: move w, head: true })
+            if !m.want(i, n, launches) { m.give_up(i, 503) }
+        }
         .Piece { plan, n } => {
             let i = m.stream(move plan)
             let .Some(w) = move waiter else { return }
@@ -350,7 +382,42 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
     }
 }
 
-priv fn piece(s: Stream, n: u64) -> peebee.Answer { .File(peebee.files.Sending { path: "${s.dir}/$n.ts", mime: "video/mp2t", more: "Cache-Control: no-store\r\n" }) }
+priv fn piece(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
+    let path = "${s.dir}/$n.${s.ending()}"
+    let skip = if s.mp4() { head_length(path) } else { 0 }
+    .File(peebee.files.Sending { path, mime: if s.mp4() { "video/mp4" } else { "video/mp2t" }, skip, more: "Cache-Control: no-store\r\n" })
+}
+
+/// What comes before the pieces of a stream in MP4, taken from piece `n`.
+priv fn head(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
+    let path = "${s.dir}/$n.mp4"
+    let bytes = start_of(path, 0, head_length(path))
+    if bytes.is_empty() { return peebee.status(500) }
+    .Reply(http.Response.bytes(200, bytes.into_vec()).with_content_type("video/mp4").with_header("Cache-Control", "no-store"))
+}
+
+/// How long the two boxes are that say what is in a piece of MP4: `ftyp` and `moov`. ffmpeg puts them in front of each.
+priv fn head_length(path: str) -> u64 needs { std.sys.Fs } {
+    let first = box_length(start_of(path, 0, 8), b"ftyp")
+    let second = if first > 0 { box_length(start_of(path, first, 8), b"moov") } else { 0 }
+    if second > 0 { first + second } else { 0 }
+}
+/// The length of a box of this kind, from its first 8 bytes. 0 if it is another.
+priv fn box_length(b: std.bytes.Bytes, kind: [u8]) -> u64 {
+    let v = b.view_of()
+    if v.len() < 8 || v[4..8] != kind { return 0 }
+    v[0].to_u64() << 24 | v[1].to_u64() << 16 | v[2].to_u64() << 8 | v[3].to_u64()
+}
+/// `n` bytes of a file, or none if they can't be read. A head is a few thousand, so it can't ask for much.
+priv fn start_of(path: str, at: u64, n: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    if n > 1000000 { return out }
+    let fd = std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => return out }
+    while out.len() < n && (std.sys.Fs.read_at(fd, at + out.len(), n - out.len(), mut out) ?? 0) > 0 {}
+    std.sys.Fs.close_quiet(move fd)
+    if out.len() < n { out.clear() }
+    out
+}
 
 /// Has piece `n` on its way. False if there is no room for another ffmpeg.
 priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Launch>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -420,7 +487,7 @@ priv fn Media.trim(mut m: Media, i: u64) needs { std.sys.Fs } {
     let at = m.streams[i].asked ?? 0
     for n in 0..m.streams[i].made.len() {
         if !m.streams[i].made[n] || (n + BEHIND >= at && n <= at + AHEAD * 2) { continue }
-        std.sys.Fs.remove("${m.streams[i].dir}/$n.ts") ?? ()
+        std.sys.Fs.remove("${m.streams[i].dir}/$n.${m.streams[i].ending()}") ?? ()
         m.streams[i].made[n] = false
     }
 }
@@ -430,12 +497,12 @@ priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.P
         let .Some(r) = m.streams[i].run else { continue }
         if r.id != run || n >= m.streams[i].made.len() { continue }
         let dir = m.streams[i].dir.clone()
-        if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.ts")).is_ok() { m.streams[i].made[n] = true }
+        if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
         m.streams[i].run = .Some(Run { next: n + 1, ..r })
         for w in move std.mem.take(mut m.streams[i].waiting) {
             if m.streams[i].made[w.n] {
-                let Waiting { n: which, since: _, waiter } = move w
-                m.reply(move waiter, piece(m.streams[i], which))
+                let Waiting { n: which, since: _, waiter, head: only_head } = move w
+                m.reply(move waiter, if only_head { head(m.streams[i], which) } else { piece(m.streams[i], which) })
             } else { m.streams[i].waiting.push(move w) }
         }
         m.pace(i)
@@ -550,7 +617,7 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
 
 priv fn Media.give_up(mut m: Media, i: u64, code: u16) {
     for w in move std.mem.take(mut m.streams[i].waiting) {
-        let Waiting { n: _, since: _, waiter } = move w
+        let Waiting { n: _, since: _, waiter, head: _ } = move w
         m.refuse(move waiter, code)
     }
 }

@@ -27,7 +27,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         if a.route.starts_with(start) && peebee.cues.Form.named(a.route[start.len()..a.route.len()]) is .Some(form) { return .Some(subtitle(a, form, st)?) }
     }
     let name = a.route.strip_prefix("GET videos/*/hls1/main/") ?? return .None
-    let number = name.strip_suffix(".ts") ?? return .None
+    if name == "-1.mp4" { return .Some(.Later(.Head(plan_of(a, st)?))) }
+    let number = name.strip_suffix(".ts") ?? name.strip_suffix(".mp4") ?? return .None
     let n = std.num.parse_u64(number) catch { _ => fail peebee.Refuse { status: 400 } }
     .Some(.Later(.Piece { plan: plan_of(a, st)?, n }))
 }
@@ -113,7 +114,7 @@ priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile:
             j.b("SupportsTranscoding", true)
             j.s("TranscodingUrl", "/videos/${i.file_id().hex()}/master.m3u8?${plan.query}")
             j.s("TranscodingSubProtocol", "hls")
-            j.s("TranscodingContainer", "ts")
+            j.s("TranscodingContainer", if recipe.mp4 { "mp4" } else { "ts" })
             if likely { st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 }) }
         }
     }
@@ -196,10 +197,10 @@ priv fn subtitle_form(p: std.json.Value, codec: str) -> Option<str> {
 priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: str, me: peebee.Me, st: peebee.State) -> peebee.media.Plan {
     let safe = ""
     std.url.encode_component(mut safe, session)
-    let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}${if r.draw is .Some(n) { "&SubtitleStreamIndex=${beside + n}&SubtitleMethod=Encode" } else { "" }}&ApiKey=${me.token.hex()}"
+    let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}${if r.mp4 { "&SegmentContainer=mp4" } else { "" }}${if r.draw is .Some(n) { "&SubtitleStreamIndex=${beside + n}&SubtitleMethod=Encode" } else { "" }}&ApiKey=${me.token.hex()}"
     peebee.media.Plan {
         key: st.secret.id("Stream", "${me.id.hex()} ${i.file_id().hex()} ${i.modified} $query"), user: me.id, session: session.clone()
-        path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, recipe: r, query
+        path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, codec: if find(i, "Video", r.video) is .Some(v) { v.codec.clone() } else { "" }, recipe: r, query
     }
 }
 
@@ -221,10 +222,11 @@ priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { pe
     if audio >= 0 && sound is .None { fail peebee.Refuse { status: 400 } }
     let draw = if a.q_is("SubtitleMethod", "Encode") { in_film(a.q_int("SubtitleStreamIndex")?, beside) } else { Option<i64>.None }
     if draw is .Some(n) && !(find(i, "Subtitle", n) is .Some(t) && peebee.tracks.is_picture(t)) { fail peebee.Refuse { status: 400 } }
+    let mp4 = a.q_is("SegmentContainer", "mp4") && draw is .None && a.q_is("VideoCodec", "copy") && peebee.pick.mp4_only(v.codec)
     let r = peebee.pick.Recipe {
-        draw
+        draw, mp4
         video, audio: if audio >= 0 { .Some(audio) } else { .None }
-        copy_video: draw is .None && a.q_is("VideoCodec", "copy") && v.codec == "h264", copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && peebee.pick.stream_carries(s.codec)
+        copy_video: draw is .None && (mp4 || a.q_is("VideoCodec", "copy") && v.codec == "h264"), copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && (peebee.pick.stream_carries(s.codec) || mp4 && peebee.pick.mp4_carries(s.codec))
         video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, 200000000), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, 8)
     }
     make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
@@ -250,7 +252,35 @@ priv fn master(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
         size = ",RESOLUTION=${v.width * height / v.height / 2 * 2}x${height / 2 * 2}"
     }
     let rate = if r.video_rate > 0 { r.video_rate + peebee.pick.SOUND_RATE } else if i.media.bitrate > 0 { i.media.bitrate } else { 8000000 }
-    .Reply(http.Response.text(200, "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size\nmain.m3u8?${p.query}\n").with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
+    let (start, end) = ("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$rate$size", "\nmain.m3u8?${p.query}\n")
+    if r.mp4 && find(i, "Video", r.video) is .Some(v) {
+        // A player goes by these words to decide whether it can play the stream at all.
+        let sound = if r.audio is .Some(n) && find(i, "Audio", n) is .Some(t) { ",${if r.copy_audio { sound_words(t.codec) } else { "mp4a.40.2" }}" } else { "" }
+        let range = match v.range { "HDR10" => "PQ", "HLG" => "HLG", _ => "SDR" }
+        return .Later(.Master { plan: p, copied: "$start,VIDEO-RANGE=$range,CODECS=\"${picture_words(v)}$sound\"$end", encoded: "$start$end" })
+    }
+    .Reply(http.Response.text(200, "$start$end").with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))
+}
+
+/// What a playlist calls a picture that is copied, such as `av01.0.12M.10` for AV1 at level 5.0 with 10 bits.
+/// Where the file doesn't say its level, it is one that is enough for the size.
+priv fn picture_words(v: peebee.Track) -> str {
+    let large = v.width > 1920 || v.height > 1088
+    let bits = if v.bits > 0 { v.bits } else { 8 }
+    match v.codec {
+        "av1" => "av01.${match v.profile { "High" => "1", "Professional" => "2", _ => "0" }}.${two(if v.level >= 0 { v.level } else if large { 13i64 } else { 9i64 })}M.${two(bits)}"
+        "hevc" => "hvc1.${if bits > 8 { "2.4" } else { "1.6" }}.L${if v.level > 0 { v.level } else if large { 153i64 } else { 123i64 }}.B0"
+        _ => "vp09.${two(if v.profile.starts_with("Profile ") { std.num.parse_i64(v.profile[8..]) ?? 0 } else { 0i64 })}.${if v.level > 0 { v.level } else if large { 51i64 } else { 41i64 }}.${two(bits)}"
+    }
+}
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+priv fn sound_words(codec: str) -> str { match codec { "ac3" => "ac-3", "eac3" => "ec-3", "opus" => "opus", "flac" => "fLaC", "mp3" => "mp4a.40.34", _ => "mp4a.40.2" } }
+
+test "what a playlist calls a picture" {
+    let v = peebee.Track { index: 0, kind: "Video", codec: "av1", profile: "Main", width: 3840, height: 2160, level: 12, bits: 10 }
+    assert picture_words(v) == "av01.0.12M.10" && picture_words(peebee.Track { level: 0, bits: 8, ..v }) == "av01.0.00M.08"
+    assert picture_words(peebee.Track { codec: "hevc", profile: "Main 10", level: 150, ..v }) == "hvc1.2.4.L150.B0"
+    assert picture_words(peebee.Track { codec: "vp9", profile: "Profile 2", level: 0, ..v }) == "vp09.02.51.10"
 }
 
 priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {

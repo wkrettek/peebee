@@ -616,6 +616,66 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
   })
 })
 
+describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
+  const root = join(tmp, 'newer'), films = {}, sounds = 'aac,ac3,eac3,opus'
+  const ts = { Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }, mp4 = { ...ts, Container: 'mp4', VideoCodec: 'av1,hevc,vp9,h264', AudioCodec: sounds }
+  const device = (transcode, direct = [], rules = []) => ({ DirectPlayProfiles: direct, TranscodingProfiles: transcode, CodecProfiles: rules })
+  before(async () => {
+    await filled()
+    const make = (name, ...how) => { const d = join(root, `${name} (2024)`); mkdirSync(d, { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '48', ...how, join(d, `${name} (2024).mkv`)], { stdio: 'ignore' }) }
+    make('Aurora', '-c:v', 'libsvtav1', '-preset', '12', '-pix_fmt', 'yuv420p10le', '-c:a', 'libopus')
+    make('Heron', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=48', '-pix_fmt', 'yuv420p10le', '-c:a', 'eac3')
+    make('Vireo', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus')
+    assert.equal((await addLibrary(api, 'Newer', 'movies', root)).status, 204)
+    const find = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root) && i.RunTimeTicks > 0)
+    await scan(api, 'the newer films', async () => (await find()).length === 3); for (const i of await find()) films[plain(i.Name)] = i.Id
+  })
+  after(() => api.del('/Library/VirtualFolders?name=Newer'))
+  const source = async (name, profile, more = {}) => (await api.post(`/Items/${films[name]}/PlaybackInfo`, { DeviceProfile: profile, ...more })).json.MediaSources[0]
+  /// The addresses in a stream, and what its lists say.
+  const follow = async url => {
+    const near = url.slice(0, url.lastIndexOf('/') + 1), at = l => l.startsWith('/') ? l : near + l, lines = t => t.split('\n').filter(l => l && !l.startsWith('#')).map(at)
+    const master = await api.get(url), list = await api.get(lines(master.text)[0]); assert.equal(list.status, 200)
+    return { master: master.text, list: list.text, head: list.text.includes('#EXT-X-MAP') ? at(list.text.match(/#EXT-X-MAP:URI="([^"]+)"/)[1]) : undefined, pieces: lines(list.text), lengths: [...list.text.matchAll(/#EXTINF:([\d.]+)/g)].map(m => +m[1]) }
+  }
+  const load = async (...at) => { const all = []; for (const a of at) { const r = await api.get(a); assert.equal(r.status, 200, a.split('?')[0]); all.push(r) } return all }
+  const look = (name, all) => { const f = join(tmp, name); writeFileSync(f, Buffer.concat(all.map(r => r.buf))); return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_packets', '-show_streams', '-show_format', '-of', 'json', f])) }
+  test('PICK-7 AV1 is played as it is by a device that takes it', async () => {
+    const direct = [{ Type: 'Video', Container: 'mkv', VideoCodec: 'av1', AudioCodec: 'opus' }]
+    assert.equal((await source('Aurora', device([ts], direct))).SupportsDirectPlay, true)
+    // One rule of the device's is enough to change that.
+    assert.equal((await source('Aurora', device([ts], direct, [{ Type: 'Video', Codec: 'av1', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: true }] }]))).SupportsDirectPlay, false)
+  })
+  for (const [name, codec, tag, sound, words] of [['Aurora', 'av1', 'av01', 'opus', /av01\.0\.\d\dM\.10,opus/i], ['Heron', 'hevc', 'hvc1', 'eac3', /hvc1\.2\.4\.L\d+\.B0,ec-3/], ['Vireo', 'vp9', 'vp09', 'opus', /vp09\.00\.\d\d\.08,opus/i]]) {
+    test(`HLS-9 ${codec} is repacked, not encoded`, async () => {
+      // Wherever the device lists it.
+      const s = await follow((await source(name, device([ts, mp4]))).TranscodingUrl), [head, ...pieces] = await load(s.head, ...s.pieces), out = look(`${name}.mp4`, [head, ...pieces])
+      assert.match(head.type, /video\/mp4/); assert.match(pieces[0].type, /video\/mp4/); assert.match(s.list, /#EXT-X-VERSION:7/)
+      const [v, a] = ['video', 'audio'].map(k => out.streams.find(t => t.codec_type === k)); assert.deepEqual([v.codec_name, v.codec_tag_string, a.codec_name], [codec, tag, sound])
+      assert.equal(+v.nb_read_packets, 480, 'every picture, once'); assert.ok(Math.abs(+v.start_time - +a.start_time) < 0.03, `${v.start_time} and ${a.start_time}`)
+      if (codec !== 'av1') assert.match(s.master, words)
+    })
+  }
+  test('HLS-10 a late piece of a repacked film can be asked for first', async () => {
+    const late = await follow((await source('Aurora', device([mp4]))).TranscodingUrl), n = late.pieces.length - 2, there = look('late.mp4', await load(late.head, late.pieces[n]))
+    const early = await follow((await source('Aurora', device([mp4]))).TranscodingUrl), first = look('first.mp4', await load(early.head, early.pieces[0]))
+    const start = o => +o.streams.find(t => t.codec_type === 'video').start_time, off = start(there) - start(first) - late.lengths.slice(0, n).reduce((x, y) => x + y, 0)
+    assert.ok(Math.abs(off) < 0.1, `${off} s out of place`)
+  })
+  test('DIFF-1500 what the list calls AV1', async () => {
+    const { master } = await follow((await source('Aurora', device([mp4]))).TranscodingUrl); assert.match(master, /VIDEO-RANGE=SDR/)
+    assert.equal(/CODECS="av01\.0\.\d\dM\.10,opus"/i.test(master), differs({ jellyfin: false, peebee: true }), master)
+  })
+  test('HLS-11 a device without the picture gets H.264', async () => {
+    const s = await follow((await source('Aurora', device([ts]))).TranscodingUrl), out = look('h264.ts', await load(s.pieces[0]))
+    assert.equal(s.head, undefined); assert.equal(out.streams.find(t => t.codec_type === 'video').codec_name, 'h264')
+  })
+  test('HLS-11 DIFF-1501 on a slow line the picture is made smaller', async () => {
+    const s = await follow((await source('Aurora', device([ts, mp4]), { MaxStreamingBitrate: 100000 })).TranscodingUrl), out = look('slow', await load(...[s.head, s.pieces[0]].filter(Boolean)))
+    assert.equal(out.streams.find(t => t.codec_type === 'video').codec_name, differs({ jellyfin: 'vp9', peebee: 'h264' }))
+  })
+})
+
 describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
   before(filled)
   const vtt = (id, i) => api.get(`/Videos/${id}/${id}/Subtitles/${i}/0/Stream.vtt`)
