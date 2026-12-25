@@ -42,6 +42,8 @@ struct Booth {
     /// The two ffmpegs, or 0.
     pictures: u64 = 0, sound: u64 = 0
     heard: Sound = .None
+    /// How loud it should be, from 0 to 1.
+    level: f64 = 1.0
     /// How far the sound was, in seconds, and when that was.
     sound_at: f64 = 0.0, sound_ns: u64 = 0
     /// Used pictures, whose memory can be used again.
@@ -63,7 +65,7 @@ fn command(r: Reel) -> std.sys.Command needs { std.sys.Fs } {
     let c = std.sys.command(if tied { "/usr/bin/setpriv" } else { "ffmpeg" })
     if tied { for a in ["--pdeathsig", "KILL", "ffmpeg"] { c.args.push(a.clone()) } }
     // A connection that drops is made again where it was. It never goes through a proxy: it stays here.
-    for a in ["-nostdin", "-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-http_proxy", "none"] { c.args.push(a.clone()) }
+    for a in ["-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-http_proxy", "none"] { c.args.push(a.clone()) }
     if r.at > 0.0 {
         c.args.push("-ss")
         c.args.push("${r.at}")
@@ -82,7 +84,7 @@ fn project(reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: 
         let cmd = command(r)
         // Pixels that aren't square are made so, and a turned film is turned back and fitted in.
         let shape = "fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
-        for a in ["-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { cmd.args.push(a.clone()) }
+        for a in ["-nostdin", "-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { cmd.args.push(a.clone()) }
         if (try std.sys.spawn_io(cmd, listened())) is .Ok(kid) {
             let pid = kid.pid().to_u64()
             let wanted = std.sync.Shared.with_mutex(booth) { mut b =>
@@ -122,11 +124,15 @@ fn speak(reels: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Bo
         for out in ["pulse", "alsa"] {
             let started = false
             let cmd = command(r)
-            for a in ["-map", "0:a:0", "-progress", "pipe:1", "-stats_period", "0.1", "-ac", "2", "-f", out.clone()] { cmd.args.push(a.clone()) }
+            let level = std.sync.Shared.with_mutex(booth) { mut b => b.level }
+            for a in ["-map", "0:a:0", "-af", "volume=volume=$level", "-progress", "pipe:1", "-stats_period", "0.1", "-ac", "2", "-f", out.clone()] { cmd.args.push(a.clone()) }
             if out == "pulse" { for a in ["-buffer_duration", "100", "Peebee"] { cmd.args.push(a.clone()) } } else { cmd.args.push("default") }
             let run = r.run
             if !wanted_still(booth, run) { break }
-            let kid = std.sys.spawn_io(cmd, listened()) catch { _ => break }
+            // It takes changes to the volume where a person would press its keys.
+            let ears = listened()
+            ears.stdin = .Pipe
+            let kid = std.sys.spawn_io(cmd, ears) catch { _ => break }
             let pid = kid.pid().to_u64()
             let wanted = std.sync.Shared.with_mutex(booth) { mut b =>
                 if b.run == run { b.sound = pid }
@@ -152,6 +158,12 @@ fn speak(reels: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Bo
                     }
                     if !started { wake(ring) }
                     started = true
+                }
+                // It says how far it is ten times a second, so this is soon enough.
+                let now = std.sync.Shared.with_mutex(booth) { mut b => b.level }
+                if now != level {
+                    level = now
+                    kid.write_all("cvolume -1 volume $level\n") ?? ()
                 }
             }
             std.sync.Shared.with_mutex(booth) { mut b => if b.sound == pid { b.sound = 0 } }

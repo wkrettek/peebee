@@ -87,6 +87,7 @@ export function player(v, hear) {
     Resume() { go() },
     Seek({ at }) { start = at; alert = -1; clearTimeout(alarm); v.currentTime = at },
     Alert({ at }) { alert = at; ring() },
+    Volume({ level }) { v.volume = level },
     Stop: clear,
   }
   /// Puts the picture where the app left room for it.
@@ -103,5 +104,9 @@ export function player(v, hear) {
   for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
   // A finger that taps doesn't move. The app has to know of it before the host does.
   addEventListener('pointerdown', e => { if (!v.hidden && e.pointerType !== 'mouse') hear('Touched') }, true)
-  return { jobs, place, shown: () => !v.hidden }
+  // On an iPhone this changes nothing: only its own buttons do.
+  v.volume = 0.5
+  const loud = v.volume === 0.5
+  v.volume = 1
+  return { jobs, place, loud, shown: () => !v.hidden }
 }
