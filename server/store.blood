@@ -197,6 +197,8 @@ pub struct State {
     pub late: Vec<Late> = []
     /// What `media.blood` should do. The serving thread passes it on after each request.
     pub orders: Vec<media.Order> = []
+    /// The sizes of pictures that were made since the start.
+    pub pictures: Map<Id, pictures.Shelf> = Map.new()
     /// Items that came, changed and went since open sockets last heard.
     pub came: Vec<Id> = [], pub altered: Vec<Id> = [], pub went: Vec<Id> = []
     /// Set to have the scanner started. What it should do: look at these places, or at everything, and whether

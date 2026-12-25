@@ -331,8 +331,9 @@ priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     if i.poster.is_empty() { fail peebee.Refuse { status: 404 } }
     // An address with the picture's own tag always means this picture. Without one, the app must ask again.
     let current = (a.q("tag") ?? "") == peebee.dto.picture_tag(i)
-    .File(peebee.files.Sending {
-        path: i.poster.clone(), mime: peebee.files.kind_of(i.poster)
-        more: if current { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" }
-    })
+    let more = if current { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" }
+    let .Some(size) = peebee.pictures.asked(a)? else { return peebee.pictures.send(i.poster, more) }
+    let tag = peebee.dto.picture_tag(i)
+    if peebee.pictures.known(st.pictures, i.id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
+    .Picture(peebee.pictures.Order { item: i.id, tag, path: i.poster.clone(), more, size })
 }

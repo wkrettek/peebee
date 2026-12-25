@@ -2,7 +2,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync, existsSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -1069,6 +1069,32 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     const pictured = async () => (await api.items('recursive=true&includeItemTypes=Movie,Series&searchTerm=pic')).Items
     await scan(api, 'the pictures', async () => (await pictured()).filter(i => i.ImageTags.Primary).length === 4)
     for (const i of await pictured()) { const r = await api.anon().get(`/Items/${i.Id}/Images/Primary`, { anonymous: true }); assert.equal(r.status, 200, i.Name); assert.match(r.type, i.Name.includes('Three') ? /png/ : /jpeg/, i.Name) }
+  })
+  test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
+    // 600 by 900, 900 by 500, and one with transparent parts.
+    const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])
+    const at = (n, f) => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, f) }
+    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
+    ff('testsrc=size=600x900', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); ff('testsrc=size=900x500', '-frames:v', '1', at('Sized Wide (2001)', 'poster.jpg')); ff('color=red@0.5:size=400x600,format=rgba', '-frames:v', '1', at('Sized Clear (2001)', 'poster.png'))
+    assert.equal((await addLibrary(api, 'Sized', 'movies', root)).status, 204)
+    const found = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=sized')).Items
+    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 3)
+    const all = await found(), get = async (n, q) => api.anon().get(`/Items/${all.find(i => i.Name.includes(n)).Id}/Images/Primary?${q}`, { anonymous: true })
+    const seen = async (n, q) => { const r = await get(n, q); assert.equal(r.status, 200, q); const f = join(tmp, 'sized'); writeFileSync(f, r.buf); const s = probe(f).streams[0]; return { size: `${s.width}x${s.height}`, type: r.type, format: s.pix_fmt, bytes: r.buf.length } }
+    for (const [n, q, want] of [
+      ['Tall', 'fillWidth=150&fillHeight=225&quality=90', '150x225'], ['Tall', 'fillWidth=150', '150x225'], ['Tall', 'fillHeight=225', '150x225'], ['Tall', 'fillWidth=300&fillHeight=300', '300x450'],
+      ['Tall', 'maxWidth=100', '100x150'], ['Tall', 'maxHeight=100', '67x100'], ['Tall', 'maxWidth=100&maxHeight=100', '67x100'], ['Tall', 'fillWidth=300&maxWidth=100', '100x150'],
+      ['Tall', 'width=120', '120x180'], ['Tall', 'height=120', '80x120'], ['Tall', 'width=120&height=120', '120x120'], ['Tall', 'width=1200', '600x900'], ['Tall', 'fillWidth=9000&fillHeight=9000', '600x900'],
+      ['Tall', 'fillWidth=0&fillHeight=-5', '600x900'], ['Wide', 'fillWidth=150&fillHeight=225', '405x225'], ['Wide', 'maxWidth=101', '101x56'], ['Clear', 'maxWidth=101', '101x152']]) assert.equal((await seen(n, q)).size, want, `${n} ${q}`)
+    for (const q of ['fillWidth=abc', 'maxWidth=99999999999']) assert.equal((await get('Tall', q)).status, 400, q)
+    const [low, high] = [await seen('Tall', 'fillWidth=150&quality=20'), await seen('Tall', 'fillWidth=150&quality=90')]
+    assert.ok(low.bytes < high.bytes / 1.5, `${low.bytes} and ${high.bytes}`); assert.match(low.type, /^image\/jpeg/)
+    const clear = await seen('Clear', 'fillWidth=150'); assert.match(clear.type, /^image\/png/); assert.match(clear.format, /a/)
+    // The same one again, and then another picture in its place.
+    const one = await get('Tall', 'fillWidth=150'), two = await get('Tall', 'fillWidth=150'); assert.ok(one.buf.equals(two.buf))
+    ff('color=blue:size=600x600', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); utimesSync(at('Sized Tall (2001)', 'poster.jpg'), new Date(), new Date(Date.now() + 5000))
+    await scan(api, 'the new picture', async () => (await found()).find(i => i.Name.includes('Tall')).ImageTags.Primary !== all.find(i => i.Name.includes('Tall')).ImageTags.Primary)
+    assert.equal((await seen('Tall', 'fillWidth=150')).size, '150x150')
   })
 })
 
