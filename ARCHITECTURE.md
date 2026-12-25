@@ -8,7 +8,8 @@ clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, 
 clients/native/    package peebee.native   runs app/ in a Linux window
 clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
 packaging/         the installer and the service for Linux. `tools/archive.sh` puts them in the archive, `tools/try-install.sh` tries it.
-                   The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it
+                   The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it.
+                   The desktop app: `tools/archive-app.sh`, `tools/try-app.sh`. `.github/workflows/release.yml` does all of it for a tag
 e2e/  perf/        tests and measurements
 ```
 
