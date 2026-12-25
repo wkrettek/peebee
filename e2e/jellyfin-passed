@@ -101,6 +101,7 @@ ab697419df8bd382 HLS-8 pieces in any order are the same film
 591e9e5618946154 PICK-8 AV1 is played as it is by a device that takes it
 d925f8dcdbb52728 HLS-9 a 4K film in HDR is repacked
 336d93742f366541 HLS-10 a late piece of a repacked film can be asked for first
+f01edebdcc7f8b78 HLS-10 no picture of a repacked film is early or late
 ea46b97c738ff483 DIFF-1500 what the list calls AV1
 2bab633819eef972 HLS-11 a device without the picture gets H.264
 a70c77fa4e68e0a3 HLS-11 DIFF-1501 on a slow line the picture is made smaller

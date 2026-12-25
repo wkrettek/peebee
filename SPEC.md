@@ -379,7 +379,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-7 | A picture that the device can decode is copied into the stream, not encoded again. |
 | HLS-8 | Going back to an earlier place works, and so does asking for pieces in any order. |
 | HLS-9 | A device that takes AV1, HEVC or VP9 in fragmented MP4, but can't play the file, gets the picture as it is, wherever it lists that. So do Opus, FLAC and the sounds of MPEG-TS. The playlist has `#EXT-X-MAP`, and the list before it names the tracks and says whether they are HDR. |
-| HLS-10 | Each piece of such a stream is at its own place in the film, also when it is asked for first. |
+| HLS-10 | Each piece of such a stream is at its own place in the film, also when it is asked for first. No picture is early or late, whatever order the film keeps them in. |
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 | HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
