@@ -83,12 +83,12 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
+| DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
-| DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
-| DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
