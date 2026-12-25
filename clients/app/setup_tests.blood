@@ -1,0 +1,57 @@
+namespace peebee.app
+
+/// A client that has just been started, with its first request still to be sent.
+fn started() -> App { App.start(Host { server: "http://s", client: "Test", device: "box", device_id: "d1", version: "1", saved: "" }) }
+
+test "a server that nobody has set up" {
+    let a = started()
+    let (id, _, url, _, _) = request(mut a)
+    assert url == "http://s/System/Info/Public"
+    a.hear(.Reply { id, status: 200, body: r#"{"StartupWizardCompleted":false}"# })
+    assert a.screen() == .Welcome
+    for (name, pass, again, says) in [("", "", "", "Choose a name"), ("fin", "", "", "Choose a password"), ("fin", "a", "b", "The passwords don't match")] {
+        a.name.set(name)
+        a.pass.set(pass)
+        a.again.set(again)
+        press(mut a, .CreateAccount)
+        assert a.note == says && a.take().is_empty()
+    }
+    a.again.set("a")
+    press(mut a, .CreateAccount)
+    press(mut a, .CreateAccount)
+    let (made, method, to, _, body) = request(mut a)
+    assert method == "POST" && to == "http://s/Startup/User" && body == r#"{"Name":"fin","Password":"a"}"#
+    a.hear(.Reply { id: made, status: 204, body: "" })
+    let (done, _, end, _, _) = request(mut a)
+    assert end == "http://s/Startup/Complete"
+    a.hear(.Reply { id: done, status: 204, body: "" })
+    let (signed, _, sign, _, _) = request(mut a)
+    assert sign == "http://s/Users/AuthenticateByName"
+    a.hear(.Reply { id: signed, status: 200, body: r#"{"User":{"Id":"u1","Name":"fin","Policy":{"IsAdministrator":true}},"AccessToken":"tok"}"# })
+    assert a.screen() == .AddLibrary && a.me.admin && a.pass.value == "" && a.again.value == ""
+}
+
+test "a server that is set up already" {
+    let a = started()
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: r#"{"StartupWizardCompleted":true}"# })
+    assert a.screen() == .SignIn
+    let b = started()
+    let (gone, _, _, _, _) = request(mut b)
+    b.hear(.Reply { id: gone, status: 0, body: "" })
+    assert b.screen() == .SignIn && b.note == ""
+}
+
+test "looking through folders" {
+    let d = Adding { folders: [Folder { name: "Films", path: "/a/Films" }, Folder { name: "old", path: "/a/old" }, Folder { name: ".films", path: "/a/.films" }] }
+    assert d.shown().len() == 2
+    d.sift.set(".f")
+    assert d.shown().len() == 1 && d.shown()[0].path == "/a/.films"
+    d.sift.set("film")
+    assert d.shown().len() == 1 && d.shown()[0].path == "/a/Films"
+}
+
+test "a sign-in that was saved before it said who is an administrator" {
+    let a = fresh("", r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#)
+    assert a.screen() == .Home && !a.me.admin
+}

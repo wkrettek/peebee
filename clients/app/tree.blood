@@ -34,7 +34,7 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
             else if n.role == ui.engine.Role.Embed.raw() { "img" }
             else { continue }
         if name.is_empty() { continue }
-        let secret = role == "textbox" && name == "Password"
+        let secret = role == "textbox" && name.starts_with("Password")
         let said = if role == "heading" || role == "img" || role == "alert" || role == "status" { "" } else { value }
         out.push(Seen {
             role, name, value: said, secret
