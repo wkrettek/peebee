@@ -8,6 +8,10 @@ priv const INDEX_MAX: u64 = 134217728
 /// No film has more keyframes than this.
 priv const KEYS_MAX: u64 = 1000000
 
+/// No film has more parts than this in front of its index. Each is a read, so a file full of empty ones could
+/// keep everyone's streams waiting for minutes.
+priv const PARTS_MAX: u64 = 1000
+
 /// When each keyframe of the first video track is shown, in microseconds of the file's own clock and
 /// in order. Nothing for other kinds of file, or for one without an index.
 pub fn read(path: str) -> Vec<i64> needs { std.sys.Fs } {
@@ -52,7 +56,10 @@ priv fn signed32(b: [u8], at: u64) -> i64 fails { Broken } { number(b, at, 4)?.t
 
 priv fn mp4(fd: std.os.Fd, size: u64) -> Vec<i64> needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
     let at: u64 = 0
+    let parts: u64 = 0
     while at + 8 <= size {
+        parts += 1
+        if parts > PARTS_MAX { fail Broken {} }
         let head = piece(fd, at, 16)?
         let len = number(head, 0, 4)?
         let skip: u64 = 8
@@ -240,8 +247,11 @@ priv fn matroska(fd: std.os.Fd, size: u64) -> Vec<i64> needs { std.sys.Fs } fail
     let step: u64 = 1000000
     let video: u64 = 0
     let cues_at: u64 = 0
+    let parts: u64 = 0
     // The film itself comes after all we need, except the index, and `SeekHead` says where that is.
     while at + 2 <= size {
+        parts += 1
+        if parts > PARTS_MAX { fail Broken {} }
         let t = tag(piece(fd, at, 16)?, 0)?
         match t.id {
             0x114d9b74 => {
@@ -332,4 +342,21 @@ test "numbers in Matroska" {
     assert t.id == 0x1c53bb6b && t.len == 2 && t.took == 6
     assert tag(b"\xbb\xff", 0)?.len == UNKNOWN
     assert (try tag(b"\x00\x00", 0)).is_err()
+}
+
+test "a file full of empty parts is given up on" {
+    let index = boxed("moov", [
+        boxed("mvhd", [words([0, 0, 0, 1000, 0])]),
+        boxed("trak", [boxed("mdia", [boxed("mdhd", [words([0, 0, 0, 1000, 0])]), boxed("hdlr", [words([0, 0]), std.bytes.Bytes.from_vec(b"vide")]), boxed("minf", [boxed("stbl", [boxed("stts", [words([0, 1, 2, 500])])])])])]),
+    ])
+    provide { std.sys.MemFs } {
+        for (empty, keys) in [(10u64, 2u64), (PARTS_MAX, 0)] {
+            let film = std.bytes.Bytes.new()
+            film.push_bytes(boxed("ftyp", [words([0, 0])]))
+            for _ in 0..empty { film.push_bytes(boxed("free", [])) }
+            film.push_bytes(index)
+            std.sys.Fs.write("film.mp4", std.bytes.Bytes.into_vec(move film))?
+            assert read("film.mp4").len() == keys
+        }
+    }
 }
