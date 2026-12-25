@@ -4,12 +4,13 @@ import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { bars, bright, lights, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
-import { request } from 'node:http'
-import { connect } from 'node:net'
+import { createServer as createHttp, request } from 'node:http'
+import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
-import { Server } from './server.mjs'
+import { Server, freePort } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
 let server, api
@@ -162,6 +163,67 @@ describe('existing apps', { concurrency: false }, () => {
     assert.equal((await api.get('/System/Info')).json.WebSocketPortNumber, +new URL(server.url).port)
     const s = await api.get(`/UserItems/${film}/UserData`); assert.deepEqual([s.status, s.json.Played, s.json.ItemId], [200, false, film])
   })
+})
+
+// These use the real ports, 8096 to 8105, and don't mind if something else on this computer has some of them.
+describe('which port', { concurrency: false, timeout: 60000 }, () => {
+  const held = [], started = [], dirs = [], ALL = Array.from({ length: 10 }, (_, n) => 8096 + n)
+  // Something that listens there, and says that it is Jellyfin if it has a name.
+  const hold = (port, { name, host = '127.0.0.1', deaf = false, loading = false } = {}) => new Promise(done => { const s = deaf ? createServer() : createHttp((_, r) => { if (loading) { r.statusCode = 503; return r.end('Jellyfin Server is loading. Please try again shortly.') } r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(name ? { ServerName: name, ProductName: 'Jellyfin Server', Id: 'a'.repeat(32) } : { hello: 1 })) }); s.on('connection', c => { c.on('error', () => {}); if (deaf) c.resume() }); s.on('error', () => done(null)); s.listen(port, host, () => { held.push(s); done(s) }) })
+  const free = port => new Promise(done => { const s = createServer(); s.on('error', () => done(false)); s.listen(port, '127.0.0.1', () => s.close(() => done(true))) })
+  const letGo = s => new Promise(r => { if (!s) return r(); s.close(r); s.closeAllConnections?.() })
+  const folder = () => { const d = mkdtempSync(join(tmp, 'port-')); dirs.push(d); return d }
+  // Starts a server and waits until it serves or has stopped: [port or null, what it said].
+  const start = async (dir, ...args) => {
+    const p = spawn(process.env.PEEBEE ?? join(dirname(dirname(fileURLToPath(import.meta.url))), 'build/peebee'), ['--data', dir, ...args], { stdio: ['ignore', 'ignore', 'pipe'] }), s = { p, said: '', port: null, code: null, over: new Promise(r => p.on('exit', c => { s.code = c; r() })) }; started.push(s)
+    p.stderr.on('data', d => { s.said += d; s.port ??= +(/^peebee: http:\/\/localhost:(\d+)$/m.exec(s.said)?.[1] ?? 0) || null }); await until('the server to start or stop', () => s.port || s.code !== null, 10000); return s
+  }
+  const stop = async s => { s.p.kill('SIGTERM'); await s.over }
+  // Makes sure that 8096 is taken, and says which port is the first free one after it.
+  const crowd = async (o = { name: 'den' }) => { const s = await hold(8096, o); for (const p of ALL.slice(1)) if (await free(p)) return [s, p]; throw Error('no free port to test with') }
+  after(async () => { for (const s of started) if (s.code === null) await stop(s); for (const s of held) await letGo(s) })
+  // About our own command, so there is nothing to try with Jellyfin.
+  const ours = f => TARGET === 'peebee' ? f : () => {}
+
+  test('DIFF-1540 the usual port is taken', async () => {
+    if (TARGET === 'jellyfin') { const s = new Server(); s.dir = folder(); s.port = (await hold(0)).address().port; s.url = `http://127.0.0.1:${s.port}`; await assert.rejects(s.start(), /exited|did not answer/); return }
+    const [other, next] = await crowd(), s = await start(folder()); assert.equal(s.port, next); assert.equal((await fetch(`http://127.0.0.1:${next}/System/Info/Public`)).status, 200); await stop(s); await letGo(other)
+  })
+  test('PORT-1 PORT-2 a port that is picked is said and kept', ours(async () => {
+    const [other, next] = await crowd(), dir = folder(); let s = await start(dir); assert.equal(s.port, next)
+    if (other) assert.match(s.said, /8096 is taken by Jellyfin/); assert.match(s.said, new RegExp(`http://localhost:${next}`)); await stop(s); await letGo(other)
+    // Jellyfin is gone, and apps still know this server by its own port. Two starts in a row must not see each other's ends.
+    for (let i = 0; i < 3; i++) { s = await start(dir); await fetch(`http://127.0.0.1:${s.port}/System/Info/Public`); assert.equal(s.port, next); assert.ok(!/taken/.test(s.said), s.said); await stop(s) }
+    if (!(await free(8096))) return
+    const first = folder(); s = await start(first); assert.equal(s.port, 8096); assert.ok(!/taken/.test(s.said)); await stop(s)
+    // 8096 is kept in the same way.
+    const late = await hold(8096, { name: 'den' }); s = await start(first); assert.equal(s.port, next); assert.match(s.said, /usual/); await stop(s); await letGo(late); s = await start(first); assert.equal(s.port, 8096); await stop(s)
+  }))
+  test('PORT-1 whatever is there', ours(async () => {
+    // A program that isn't Jellyfin, one that never says a word, and one that has the port only for another address.
+    for (const o of [{}, { deaf: true }, { host: '0.0.0.0' }]) { const [other, next] = await crowd(o), at = Date.now(), s = await start(folder()); assert.equal(s.port, next); assert.ok(Date.now() - at < 4000); if (other) assert.match(s.said, /8096 is taken by another program/); await stop(s); await letGo(other) }
+    // Jellyfin, while it starts
+    { const [other, next] = await crowd({ loading: true }), s = await start(folder()); assert.equal(s.port, next); if (other) assert.match(s.said, /taken by Jellyfin/); await stop(s); await letGo(other) }
+    // In a container, or with IPv6 only
+    const six = await hold(8096, { name: 'den', host: '::1' }); if (six) { const s = await start(folder()); assert.notEqual(s.port, 8096); await stop(s); await letGo(six) }
+  }))
+  test('PORT-3 its own port is taken', ours(async () => {
+    const [other, own] = await crowd(), dir = folder(); let s = await start(dir); assert.equal(s.port, own); await stop(s)
+    const thief = await hold(own); s = await start(dir); assert.ok(s.port && s.port !== own && s.port !== 8096); assert.match(s.said, new RegExp(`usual port ${own}`)); await stop(s); await letGo(thief)
+    s = await start(dir); assert.equal(s.port, own); await stop(s); await letGo(other)
+  }))
+  test('PORT-4 a port that was asked for', ours(async () => {
+    const [other, next] = await crowd(), dir = folder(); let s = await start(dir, '--port', '8096'); assert.deepEqual([s.port, s.code], [null, 1]); assert.match(s.said, other ? /port 8096 is taken by Jellyfin/ : /port 8096 is taken/)
+    const far = ALL.at(-1); if (next !== far && await free(far)) { s = await start(dir, '--port', `${far}`); assert.equal(s.port, far); await stop(s); s = await start(dir); assert.equal(s.port, next, 'it was kept'); await stop(s) } await letGo(other)
+  }))
+  test('PORT-5 no port is left', ours(async () => {
+    const mine = []; for (const p of ALL) mine.push(await hold(p)); const s = await start(folder()); assert.deepEqual([s.port, s.code], [null, 1]); assert.match(s.said, /8096 to 8105/); for (const h of mine) await letGo(h)
+  }))
+  test('PORT-6 one server for each folder', ours(async () => {
+    const dir = folder(), s = await start(dir); assert.ok(s.port); for (const args of [[], ['--port', `${await freePort()}`]]) { const two = await start(dir, ...args); assert.deepEqual([two.port, two.code], [null, 1]); assert.match(two.said, /already/) }
+    // One that was killed leaves nothing in the way.
+    s.p.kill('SIGKILL'); await s.over; const again = await start(dir); assert.equal(again.port, s.port); await stop(again)
+  }))
 })
 
 // On a server of its own, because it restarts it and changes how long Jellyfin waits.
@@ -737,6 +799,12 @@ describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
     const start = o => +o.streams.find(t => t.codec_type === 'video').start_time, off = start(there) - start(first) - late.lengths.slice(0, n).reduce((x, y) => x + y, 0)
     assert.ok(Math.abs(off) < 0.1, `${off} s out of place`)
   })
+  test('HLS-10 no picture of a repacked film is early or late', async () => {
+    // Here some pictures are shown before the keyframe that they come after.
+    const s = await follow((await source('Heron', device([mp4]))).TranscodingUrl), f = join(tmp, 'order.mp4'); writeFileSync(f, Buffer.concat((await load(s.head, ...s.pieces)).map(r => r.buf)))
+    const times = kind => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', kind, '-show_entries', 'packet=pts_time', '-of', 'json', f])).packets.map(p => +p.pts_time).sort((a, b) => a - b), v = times('v'), a = times('a')
+    assert.equal(v.length, 480); assert.deepEqual(v.map((t, i) => [i, t - v[0] - i / 24]).filter(([, off]) => Math.abs(off) > 0.01), []); assert.ok(Math.abs(v[0] - a[0]) < 0.03)
+  })
   test('DIFF-1500 what the list calls AV1', async () => {
     const { master } = await follow((await source('Aurora', device([mp4]))).TranscodingUrl); assert.match(master, /VIDEO-RANGE=SDR/)
     assert.equal(/CODECS="av01\.0\.\d\dM\.10,opus"/i.test(master), differs({ jellyfin: false, peebee: true }), master)
@@ -886,6 +954,11 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
     for (const none of [undefined, -1]) { const m = await ask('Disc', none, VTT); assert.deepEqual([m.SupportsDirectPlay, m.TranscodingUrl], [true, undefined]) }
     const [none, low, gone, high] = await shows('Disc', [0.5, 2, 3.5, 6]); near(none, null); near(low, [100, 140, 120, 20]); near(gone, null); near(high, [20, 10, 60, 20])
     const [wide, wider] = await shows('Wide', [2, 6]); near(wide, [114, 104, 90, 15]); near(wider, [55, 8, 45, 15]); near((await shows('Dvd', [6]))[0], [20, 10, 60, 20])
+  })
+  test('HLS-1190 DIFF-1191 a stream ends with the film', async () => {
+    // The last subtitle of this one doesn't say when it ends.
+    const p = await open(api, (await ask('Dvd', 2, VTT)).TranscodingUrl), last = +measure('last.ts', await segment(api, p.segments.at(-1))).format.duration
+    assert.equal(Math.abs(last - p.lengths.at(-1)) < 0.7, differs({ jellyfin: false, peebee: true }), `${last} s, not ${p.lengths.at(-1)}`)
   })
   test('DIFF-774 seeking to where a subtitle shows', async () => { near((await shows('Disc', [10]))[0], differs({ jellyfin: null, peebee: [20, 10, 60, 20] })) })
   test('SUB-11 subtitles with their styles', async () => {
