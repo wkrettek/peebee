@@ -67,7 +67,7 @@ priv const MOST_UNREAD: u64 = 4194304
 priv const REQUEST_MS: u64 = 75000
 /// For someone to take any of an answer.
 priv const ANSWER_MS: u64 = 30000
-/// The same for a file. A browser stops reading while its film is paused.
+/// The same for a file that needs a sign-in. A browser stops reading while its film is paused.
 priv const FILE_MS: u64 = 7200000
 /// For an app to say something on its WebSocket.
 priv const LIVE_MS: u64 = peebee.live.KEEP_ALIVE * 1000
@@ -99,6 +99,8 @@ priv struct Line {
     /// What is still to be sent: `out` from `sent` on, then `left` bytes of `file` from `at` on.
     out: std.bytes.Bytes = std.bytes.Bytes.new(), sent: u64 = 0
     file: i32 = -1, at: u64 = 0, left: u64 = 0
+    /// Whoever takes the file has signed in, and may take their time.
+    trusted: bool = false
     /// Whether the connection goes on after this answer.
     keep: bool = true
     /// Another thread has its request.
@@ -110,8 +112,8 @@ priv struct Line {
     /// Our last word is out.
     lingering: bool = false
     watch: Watch = .Nothing
-    /// When to give up, or 0.
-    due: u64 = 0
+    /// When to give up, or 0, and when the other side last did something to put that off.
+    due: u64 = 0, since: u64 = 0
 }
 
 /// Every connection, and what is waited for.
@@ -235,6 +237,7 @@ priv fn Loop.token(s: Loop, i: u64) -> u64 { (s.lines[i].gen.to_u64() << 32) | i
 
 priv fn Loop.give_until(mut s: Loop, i: u64, ms: u64) {
     s.lines[i].due = s.now + ms
+    s.lines[i].since = s.now
     s.next_due = std.num.min(s.next_due, s.now + ms)
 }
 
@@ -253,6 +256,7 @@ priv fn Loop.accept(mut s: Loop) needs { std.os.Libc, std.sys.Net, std.sys.Poll,
             }
             return
         } }
+        if s.open >= s.most { s.make_room() }
         if s.open >= s.most {
             shut(raw)
             continue
@@ -268,6 +272,19 @@ priv fn Loop.accept(mut s: Loop) needs { std.os.Libc, std.sys.Net, std.sys.Poll,
         s.give_until(i, REQUEST_MS)
         s.watch(i, .Read)
     }
+}
+
+/// Closes the connections that have kept us waiting longest, so that a crowd of silent strangers can't keep
+/// everyone else out. Never one that waits for us, a film or an app's socket. It ends a few at once, because
+/// finding them means looking at all.
+priv fn Loop.make_room(mut s: Loop) needs { std.sys.Poll, std.sys.Net, std.sys.Fs } {
+    let waiting: Vec<(u64, u64)> = []
+    for i in 0..s.lines.len() {
+        let film = s.lines[i].file >= 0 && s.lines[i].trusted
+        if s.lines[i].fd >= 0 && !s.lines[i].busy && s.lines[i].ear is .None && !film { waiting.push((s.lines[i].since, i)) }
+    }
+    waiting.sort()
+    for n in 0..std.num.min(waiting.len(), std.num.max(s.most / 64, 1)) { s.close(waiting[n].1) }
 }
 
 priv fn shut(raw: i32) needs { std.sys.Net } { std.sys.Net.close_quiet(std.os.from_raw(raw)) }
@@ -440,7 +457,7 @@ priv fn Loop.send_some(mut s: Loop, i: u64) -> Sent needs { Kernel, std.sys.Net,
     let fd = std.os.from_raw(s.lines[i].fd)
     defer { let _ = std.os.into_raw(move fd) }
     let turn: u64 = 0
-    let patience = if s.lines[i].file >= 0 { FILE_MS } else { ANSWER_MS }
+    let patience = if s.lines[i].file >= 0 && s.lines[i].trusted { FILE_MS } else { ANSWER_MS }
     while s.lines[i].sent < s.lines[i].out.len() {
         let n = if s.lines[i].file >= 0 {
             send_more(s.lines[i].fd, s.lines[i].out.view_of()[s.lines[i].sent..]) catch {
@@ -666,6 +683,7 @@ priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Re
                     if got != left { s.lines[i].keep = false }
                 } else {
                     s.lines[i].file = file
+                    s.lines[i].trusted = !f.open
                     s.lines[i].at = at
                     s.lines[i].left = left
                 }

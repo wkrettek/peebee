@@ -6,6 +6,8 @@ pub struct Sending {
     pub path: str, pub mime: str
     /// Whole header lines to add.
     pub more: str = ""
+    /// Nobody has to sign in for it, so whoever asks isn't trusted to hold a place while they don't read.
+    pub open: bool = false
 }
 
 pub fn route(a: peebee.Ask, _req: http.Request, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
@@ -28,9 +30,9 @@ pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answe
     // The names stay the same when the client is updated, so a browser asks each time whether its copy is current.
     let more = "Cache-Control: no-cache\r\nVary: Accept-Encoding\r\n"
     if wants_gzip(req.header("Accept-Encoding") ?? "") && (std.sys.Fs.exists("$path.gz") ?? false) {
-        return .Some(.File(Sending { path: "$path.gz", mime: kind_of(name), more: "${more}Content-Encoding: gzip\r\n" }))
+        return .Some(.File(Sending { path: "$path.gz", mime: kind_of(name), more: "${more}Content-Encoding: gzip\r\n", open: true }))
     }
-    .Some(.File(Sending { path, mime: kind_of(name), more }))
+    .Some(.File(Sending { path, mime: kind_of(name), more, open: true }))
 }
 
 priv fn wants_gzip(accepted: str) -> bool {

@@ -413,6 +413,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-5 | 5,000 films are found, listed without gaps or repeats, and ready again within 5 s of a restart, in under 80 MB. |
 | HARD-6 | 200 damaged films are all listed, and the scan ends. |
 | HARD-7 | Strangers who send long bodies in tiny chunks, and never finish, cost next to no CPU and hold up nobody. |
+| HARD-8 | When more strangers connect than there are places, and say nothing or don't read what they asked for, everyone else still gets in. Films and apps' live updates go on. |
 
 ---
 

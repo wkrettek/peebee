@@ -111,4 +111,23 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     const spent = ticks(server.proc.pid) - before; for (const s of all) s.destroy()
     assert.ok(spent < 90, `${spent} of 300 ticks`); assert.ok(worst < 100, `someone else waited ${worst} ms`)
   }))
+
+  test('HARD-8 a crowd of silent strangers', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-')), film = join(dir, 'Big (2020)'); mkdirSync(film); copyFileSync(clip, join(film, 'Big (2020).mp4')); truncateSync(join(film, 'Big (2020).mp4'), 100 << 20)
+    const most = Math.min(4096, (+readFileSync(`/proc/${server.proc.pid}/limits`, 'utf8').match(/open files\s+(\d+)/)[1] - 200) / 2 | 0), open = (first, read) => new Promise(ok => { const s = net.connect(server.port, '127.0.0.1', () => { if (first) s.write(first); if (!read) s.pause(); ok(s) }); s.on('error', () => ok(s)) })
+    const newcomer = () => new Promise(done => { let got = ''; const s = net.connect(server.port, '127.0.0.1', () => s.write(`GET /Users/Me?ApiKey=${api.token} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)); s.on('data', d => { got += d }); s.on('error', () => {}); s.setTimeout(3000, () => s.destroy()); s.on('close', () => done(got.slice(9, 12))) })
+    const web = (await api.get('/web/peebee.wasm')).status === 200 ? '/web/peebee.wasm' : '/web/'
+    try {
+      await addLibrary(api, 'Big', 'movies', dir); await api.post('/Library/Refresh'); await until('the film', async () => (await api.items('recursive=true&searchTerm=Big')).TotalRecordCount === 1)
+      const { Id } = (await api.items('recursive=true&searchTerm=Big')).Items[0]
+      const viewer = await open(`GET /Videos/${Id}/stream.mp4?static=true&ApiKey=${api.token} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n`)
+      const app = await open(`GET /socket?ApiKey=${api.token} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`, true); let left = false; app.on('data', () => {}).on('close', () => { left = true })
+      for (const [name, first] of [['silent', ''], ['half a head', 'GET /Sys'], ['a file they never read', `GET ${web} HTTP/1.1\r\nHost: x\r\n\r\n`]]) {
+        const all = []; while (all.length < most + 200) all.push(...await Promise.all(Array.from({ length: 200 }, () => open(first))))
+        for (let i = 0; i < 5; i++) assert.equal(await newcomer(), '200', name)
+        for (const s of all) s.destroy()
+      }
+      assert.ok(!left, 'the app lost its live updates'); let got = 0; await new Promise((ok, no) => { viewer.on('data', d => { got += d.length }).on('end', ok).on('error', no); viewer.resume() }); assert.ok(got > 100 << 20, `the film stopped after ${got} bytes`); app.destroy()
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
 })
