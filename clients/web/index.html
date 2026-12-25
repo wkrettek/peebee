@@ -17,7 +17,10 @@
   #words { position: absolute; inset: 0; pointer-events: none; overflow: hidden; color: transparent }
   #words > * { position: absolute; margin: 0; overflow: hidden; white-space: nowrap; font: inherit }
   #pictures { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
-  #pictures > img { position: absolute; object-fit: cover }
+  #pictures > div { position: absolute; overflow: hidden }
+  #pictures > div > div { position: absolute; left: 0; top: 0; will-change: transform }
+  #pictures img { position: absolute; object-fit: cover }
+  #surface > canvas[hidden] { display: none }
   #error { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center }
 </style>
 <video id="picture" playsinline hidden aria-hidden="true"></video>
