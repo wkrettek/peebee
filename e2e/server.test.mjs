@@ -1829,6 +1829,8 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
       CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT, "Name" TEXT NULL, "InheritedParentalRatingValue" INTEGER NULL, "InheritedParentalRatingSubValue" INTEGER NULL, "Tags" TEXT NULL); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
     const add = (t, ...v) => db.prepare(`INSERT INTO "${t}" VALUES (${v.map(() => '?').join()})`).run(...v); let n = 0
     for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
+    // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
+    for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
     add('Permissions', null, 2, dashed(ids.hank), 1); add('Permissions', null, 11, dashed(ids.dory), 0); add('Preferences', null, 5, dashed(ids.dory), dashed('9'.repeat(32))); add('Preferences', null, 0, dashed(ids.dory), 'scary, sad'); add('AccessSchedules', 1, dashed(ids.dory), 7, 0, 24)
     add('BaseItems', dashed('9'.repeat(32)), '/config/root/default/Films', 'x.CollectionFolder', 'Films', null, null, null)
     add('Devices', 1, dashed(ids.guppy), token, 'tv', '1', 'TV', 'tv', '2026-12-01 10:00:00'); add('Peoples', 'x', 'Somebody'); add('BaseItems', 'P', '/playlists/x', 'Jellyfin.Playlist', 'x', null, null, null)
@@ -1838,7 +1840,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     db.exec('ANALYZE'); db.close(); return d
   }
   const start = async (data, ...more) => {
-    port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
+    await stop(); port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
     const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
   }
   const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
@@ -1857,7 +1859,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
     const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
-    assert.match(log, /1 playlists stay behind/); assert.match(log, /Late \(2003\)/)
+    assert.match(log, /1 playlists stay behind/); assert.deepEqual(log.match(/\w+(?= could only use Jellyfin from home)/g), ['dory']); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)
     // A film that Jellyfin never saw could be anything.
