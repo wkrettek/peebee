@@ -687,12 +687,12 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
                 if p.failed {
                     v.space()
-                    v.text("cannot", "Can't play this", v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
+                    say(mut v, "cannot", "Can't play this", ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
                     v.describe(0, ALERT)
                     button(mut v, "once more", "Try again", .PlayAgain)
                     v.space()
                 } else if p.waiting { {
-                    v.text("wait", "Loading", v.style(ui.Style { color: .Some(t.text) }))
+                    say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text) })
                     v.describe(0, STATUS)
                 } }
                 // One way to try again is enough.
@@ -735,7 +735,7 @@ fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32) {
     let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.9 }
     let white = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
     v.col(key, ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0) }) }) { mut v =>
-        v.text("words", words, v.style(ui.Style { font: ui.Font.aligned(size, ui.FACE_MEDIUM, .Center), color: .Some(white) }))
+        say(mut v, "words", words, ui.Style { font: ui.Font.aligned(size, ui.FACE_MEDIUM, .Center), color: .Some(white) })
     }
 }
 

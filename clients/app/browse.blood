@@ -368,7 +368,7 @@ fn row_of(a: App, key: str, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 /// A line that isn't a control or a heading.
-fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { v.text(key, words, v.style(ui.Style { color: .Some(t.muted) })) }
+fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { say(mut v, key, words, ui.Style { color: .Some(t.muted) }) }
 
 /// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn,
 /// and the one with the focus.
