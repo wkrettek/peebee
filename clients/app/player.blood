@@ -18,6 +18,8 @@ const LOUDER: f64 = 0.05
 const QUIET: f64 = 0.05
 /// How often the server hears where the film is.
 const TELL: f64 = 10.0
+/// How far from the end a film may stop and still have been seen to the end.
+const NEARLY: f64 = 10.0
 
 /// What the host's player is doing.
 @derive(std.Json, Copy, Eq, Show)
@@ -283,7 +285,9 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         }
         .Paused => a.player.going = false
         .Ended => {
-            if a.player.length > 0.0 { a.player.at = a.player.length }
+            // A player may be a little off at the end. One that stops long before that has come to where the file
+            // breaks off, and the rest wasn't seen.
+            if a.player.length > 0.0 && a.player.at > a.player.length - NEARLY { a.player.at = a.player.length }
             a.stop_playing()
             return
         }
