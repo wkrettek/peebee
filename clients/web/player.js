@@ -104,9 +104,33 @@ export function player(v, hear) {
   for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
   // A finger that taps doesn't move. The app has to know of it before the host does.
   addEventListener('pointerdown', e => { if (!v.hidden && e.pointerType !== 'mouse') hear('Touched') }, true)
+  // What the lock screen, a headset and the media keys see. The browser shows it, and tells what is pressed.
+  const session = navigator.mediaSession, press = what => hear({ Remote: { press: what } })
+  const presses = {
+    play: () => press('Play'), pause: () => press('Pause'), stop: () => press('Stop'),
+    seekbackward: e => press({ Skip: { by: -(e.seekOffset || 10) } }), seekforward: e => press({ Skip: { by: e.seekOffset || 10 } }),
+    seekto: e => press({ Seek: { to: e.seekTime } }),
+  }
+  let about = null
+  function where() {
+    if (!about || !(about.length > 0)) return
+    try { session.setPositionState({ duration: about.length, playbackRate: v.playbackRate, position: Math.min(Math.max(at(), 0), about.length) }) } catch { /* Some have no such thing. */ }
+  }
+  function tell(film) {
+    if (!session) return
+    if (film?.title !== about?.title || film?.poster !== about?.poster) {
+      session.metadata = film && new MediaMetadata({ title: film.title, artist: film.by, artwork: film.poster ? [{ src: film.poster }] : [] })
+      // One that this browser doesn't know is an error.
+      for (const [name, fn] of Object.entries(presses)) try { session.setActionHandler(name, film ? fn : null) } catch { /* Then it has no such button. */ }
+    }
+    about = film
+    session.playbackState = !film ? 'none' : film.going ? 'playing' : 'paused'
+    where()
+  }
+  if (session) for (const e of ['playing', 'pause', 'seeked', 'durationchange']) v.addEventListener(e, where)
   // On an iPhone this changes nothing: only its own buttons do.
   v.volume = 0.5
   const loud = v.volume === 0.5
   v.volume = 1
-  return { jobs, place, loud, shown: () => !v.hidden }
+  return { jobs, place, tell, loud, shown: () => !v.hidden }
 }
