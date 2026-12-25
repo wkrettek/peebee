@@ -9,6 +9,8 @@ set -eu
 tools="${PEEBEE_TOOLS:-$HOME/.peebee}"
 mkdir -p "$tools/dl"
 [ "$(id -u)" = 0 ] && sudo='' || sudo=sudo
+# Refuses a push straight to main.
+git -C "$(dirname "$0")/.." config core.hooksPath .githooks
 
 pinned() { [ -f "$2" ] && [ "$(sha256sum < "$2" | cut -d" " -f1)" = "$1" ]; }
 fetch() { # URL SHA256 FILE: downloads once, and refuses anything but the pinned file

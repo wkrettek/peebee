@@ -18,6 +18,7 @@ fb513bc372cb210e APPS-8 fields that strict apps need
 d015c42040e41476 LIB-13 renamed, replaced and removed
 ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
 eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
+481212f0c396ff09 LIVE-6 open apps hear about films that come and go
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
 e94e496ca9a6d006 DIFF-26 films that came while it was off
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
