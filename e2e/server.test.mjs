@@ -1202,6 +1202,55 @@ describe('users', { concurrency: false }, () => {
   })
 })
 
+describe('files from strangers', { concurrency: false, timeout: 120000 }, () => {
+  before(filled)
+  const root = join(tmp, 'strangers'), away = join(tmp, 'private'), film = file('A Green Sea (2005)')
+  // As people and programs really write them, to be taken for a command, SQL, HTML, an option or an address.
+  const odd = ['$(touch pwned)', '`touch pwned`', "'; DROP TABLE items;--", '<img src=x onerror=alert(1)>', '-y', '%s%n', 'new\nline', 'a "quoted" \\ tab\t', 'concat:a|b', 'http:x', '${7*7} {{7*7}}']
+  const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root))
+  const ready = once(async () => {
+    mkdirSync(away, { recursive: true }); copyFileSync(film, join(away, 'secret.mp4'))
+    const put = (name, more = () => {}) => { const d = join(root, `${name} (2002)`); mkdirSync(d, { recursive: true }); more(d, join(d, `${name} (2002).mp4`)) }
+    for (const n of odd) put(n, (_, to) => copyFileSync(film, to))
+    const list = one => `ffconcat version 1.0\nfile ${one}\nduration 8\n`
+    put('Trap Link', (d, to) => { symlinkSync(join(away, 'secret.mp4'), join(d, 'part')); writeFileSync(to, list('part')) })
+    put('Trap List', (d, to) => { writeFileSync(join(d, 'part.m3u8'), `#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8,\n${join(away, 'secret.mp4')}\n#EXT-X-ENDLIST\n`); writeFileSync(to, list('part.m3u8')) })
+    assert.equal((await addLibrary(api, 'Strangers', 'movies', root)).status, 204)
+    await scan(api, 'the odd names', async () => (await here()).filter(i => i.RunTimeTicks > 0).length >= odd.length)
+  })
+  after(() => api.del('/Library/VirtualFolders?name=Strangers'))
+  test('LIB-19 names that look like commands, SQL or HTML', async () => {
+    await ready(); const all = await here()
+    for (const n of odd) {
+      const i = all.find(i => i.Path === join(root, `${n} (2002)`, `${n} (2002).mp4`)); assert.ok(i, n)
+      const r = await api.get(`/Videos/${i.Id}/stream?static=true`); assert.equal(r.status, 200, n); assert.equal(r.buf.length, statSync(film).size, n)
+    }
+    for (const d of ['.', root, server.dir]) assert.ok(!existsSync(join(d, 'pwned')))
+  })
+  test('DIFF-1183 a film that is really a list of other files', async () => {
+    await ready(); const traps = (await here()).filter(i => i.Name.startsWith('Trap')), seen = []
+    for (const i of traps) seen.push([plain(i.Name), i.RunTimeTicks > 0, (await api.post(`/Items/${i.Id}/PlaybackInfo`, {})).json.MediaSources[0].MediaStreams.map(t => t.Type).join()])
+    assert.deepEqual(seen, ['Trap Link', 'Trap List'].map(n => [n, ...differs({ jellyfin: [true, 'Video,Audio'], peebee: [false, ''] })]))
+  })
+  test('DIFF-1183 a film that is swapped for a list of other files', async () => {
+    // It is known as a film, and nobody has looked at it again when an app asks for what is made from it. Its twin stays a film.
+    const d = join(tmp, 'swapped'), long = file('Red Tide (2019)'), at = n => join(d, `${n} (2002)`, `${n} (2002).mp4`), put = n => { mkdirSync(dirname(at(n)), { recursive: true }); copyFileSync(long, at(n)) }
+    put('Swap'); put('Twin'); mkdirSync(away, { recursive: true }); copyFileSync(long, join(away, 'long.mp4')); symlinkSync(join(away, 'long.mp4'), join(dirname(at('Swap')), 'part'))
+    assert.equal((await api.post('/Library/VirtualFolders?name=Swapped&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: d }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204)
+    const find = async n => (await api.movies('fields=Path')).Items.find(i => i.Path === at(n) && i.RunTimeTicks > 0)
+    await scan(api, 'both films', async () => await find('Swap') && await find('Twin')); writeFileSync(at('Swap'), 'ffconcat version 1.0\nfile part\nduration 20\n')
+    const ask = { DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac' }] }, MaxStreamingBitrate: 200000 }, got = {}
+    for (const n of ['Swap', 'Twin']) {
+      const { Id } = await find(n), stream = (await api.post(`/Items/${Id}/PlaybackInfo`, ask)).json.MediaSources[0].TranscodingUrl.replace('master', 'main'), list = await api.get(stream), piece = list.text.split('\n').find(l => l && !l.startsWith('#'))
+      got[n] = [(await api.get(new URL(piece, server.url + stream).href.slice(server.url.length))).status === 200]
+      // Jellyfin makes these while it scans, or in a task, and not when they are asked for.
+      if (TARGET === 'peebee') for (const p of [`/Videos/${Id}/Trickplay/320/0.jpg`, `/Items/${Id}/Images/Primary`]) got[n].push((await api.get(p)).status === 200)
+    }
+    await api.del('/Library/VirtualFolders?name=Swapped')
+    assert.deepEqual(got, differs({ jellyfin: { Swap: [true], Twin: [true] }, peebee: { Swap: [false, false, false], Twin: [true, true, true] } }))
+  })
+})
+
 describe('who may call what', { concurrency: false }, () => {
   before(filled)
   test('AUTH-11 every call, by everybody', async () => {
@@ -1331,6 +1380,22 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       await scan(api, 'the seasons', async () => { const e = await episodes(); return e.some(e => e.ParentIndexNumber === 4) && e.every(e => e.RunTimeTicks > 0) })
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
+  })
+  test('SHOW-9 SHOW-11 SHOW-12 DIFF-1160 shows kept in other ways', async () => {
+    const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), want = {
+      Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
+      Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
+      Romeo: { '[Grp] Romeo - 05 [1080p][ABCD1234]': [differs({ jellyfin: undefined, peebee: 1 }), 5], 'Season 1/[Grp]_Romeo_-_06_(720p)': [1, 6], 'Season 1/[Grp] Romeo - 07v2': [1, 7] },
+      Tango: { 'Tango Season 2/03': [2, 3] },
+    }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
+    for (const [f] of flat) { mkdirSync(dirname(join(shows, f)), { recursive: true }); copyFileSync(clip, join(shows, f)) }
+    if (TARGET === 'peebee') symlinkSync(join(shows, 'Papa'), join(shows, 'Papa/Season 1/again'))
+    assert.equal((await addLibrary(api, 'Kept shows', 'tvshows', shows)).status, 204)
+    try {
+      const here = async () => (await api.items('recursive=true&includeItemTypes=Episode&fields=Path')).Items.filter(e => e.Path.startsWith(shows))
+      await scan(api, 'the kept shows', async () => { const e = await here(); return e.length >= listed.length && e.every(e => e.RunTimeTicks > 0) })
+      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber]])), plain(listed))
+    } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
   })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {
     await extraOne(); const n = 'Repainted (2009)', film = join(dir, n, `${n}.mp4`), poster = join(dir, n, 'poster.jpg'), red = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`
@@ -1497,18 +1562,18 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     // 600 by 900, 900 by 500, and one with transparent parts.
     const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])
     const at = (n, f) => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, f) }
-    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
-    ff('testsrc=size=600x900', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); ff('testsrc=size=900x500', '-frames:v', '1', at('Sized Wide (2001)', 'poster.jpg')); ff('color=red@0.5:size=400x600,format=rgba', '-frames:v', '1', at('Sized Clear (2001)', 'poster.png'))
+    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)', 'Sized Web (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
+    ff('testsrc=size=600x900', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); ff('testsrc=size=900x500', '-frames:v', '1', at('Sized Wide (2001)', 'poster.jpg')); ff('color=red@0.5:size=400x600,format=rgba', '-frames:v', '1', at('Sized Clear (2001)', 'poster.png')); ff('testsrc=size=400x600', '-frames:v', '1', at('Sized Web (2001)', 'poster.webp'))
     assert.equal((await addLibrary(api, 'Sized', 'movies', root)).status, 204)
     const found = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=sized')).Items
-    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 3)
+    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 4)
     const all = await found(), get = async (n, q) => api.anon().get(`/Items/${all.find(i => i.Name.includes(n)).Id}/Images/Primary?${q}`, { anonymous: true })
     const seen = async (n, q) => { const r = await get(n, q); assert.equal(r.status, 200, q); const f = join(tmp, 'sized'); writeFileSync(f, r.buf); const s = probe(f).streams[0]; return { size: `${s.width}x${s.height}`, type: r.type, format: s.pix_fmt, bytes: r.buf.length } }
     for (const [n, q, want] of [
       ['Tall', 'fillWidth=150&fillHeight=225&quality=90', '150x225'], ['Tall', 'fillWidth=150', '150x225'], ['Tall', 'fillHeight=225', '150x225'], ['Tall', 'fillWidth=300&fillHeight=300', '300x450'],
       ['Tall', 'maxWidth=100', '100x150'], ['Tall', 'maxHeight=100', '67x100'], ['Tall', 'maxWidth=100&maxHeight=100', '67x100'], ['Tall', 'fillWidth=300&maxWidth=100', '100x150'],
       ['Tall', 'width=120', '120x180'], ['Tall', 'height=120', '80x120'], ['Tall', 'width=120&height=120', '120x120'], ['Tall', 'width=1200', '600x900'], ['Tall', 'fillWidth=9000&fillHeight=9000', '600x900'],
-      ['Tall', 'fillWidth=0&fillHeight=-5', '600x900'], ['Wide', 'fillWidth=150&fillHeight=225', '405x225'], ['Wide', 'maxWidth=101', '101x56'], ['Clear', 'maxWidth=101', '101x152']]) assert.equal((await seen(n, q)).size, want, `${n} ${q}`)
+      ['Tall', 'fillWidth=0&fillHeight=-5', '600x900'], ['Wide', 'fillWidth=150&fillHeight=225', '405x225'], ['Wide', 'maxWidth=101', '101x56'], ['Clear', 'maxWidth=101', '101x152'], ['Web', 'fillWidth=150', '150x225'], ['Web', 'maxWidth=900', '400x600']]) assert.equal((await seen(n, q)).size, want, `${n} ${q}`)
     for (const q of ['fillWidth=abc', 'maxWidth=99999999999']) assert.equal((await get('Tall', q)).status, 400, q)
     const [low, high] = [await seen('Tall', 'fillWidth=150&quality=20'), await seen('Tall', 'fillWidth=150&quality=90')]
     assert.ok(low.bytes < high.bytes / 1.5, `${low.bytes} and ${high.bytes}`); assert.match(low.type, /^image\/jpeg/)

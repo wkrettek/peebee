@@ -183,12 +183,41 @@ function hold(id) {
   away = !button
 }
 
+// The browser's history has one entry for each screen from home on, and each keeps the way to it, which
+// a reload keeps too. So Back in the browser is the app's own Back, and the other way round.
+let trail = [], moving = 0, started = false
+const common = (a, b) => { let n = 0; while (n < a.length && n < b.length && a[n] === b[n]) n++; return n }
+const page = step => step ? `#/${step.replace(/^play\//, 'item/')}` : location.pathname + location.search
+function arrive() { clearTimeout(moving); moving = 0 }
+/// Makes the history fit the app. Going back in it takes a moment, and ends in `popstate`.
+function settle() {
+  if (moving) return
+  const have = history.state?.trail ?? [], n = common(have, trail)
+  if (n < have.length) {
+    // If there was nothing to go back to, this entry has to do.
+    moving = setTimeout(() => { moving = 0; history.replaceState({ trail }, '', page(trail.at(-1))) }, 1000)
+    history.go(n - have.length)
+  } else for (let i = n; i < trail.length; i++) history.pushState({ trail: trail.slice(0, i + 1) }, '', page(trail[i]))
+}
+addEventListener('popstate', () => {
+  if (!ui || ui.dead) return
+  if (moving) { arrive(); settle(); return }
+  // Someone wrote an address by hand.
+  if (!history.state) { location.reload(); return }
+  const to = history.state.trail, n = common(trail, to)
+  for (let i = trail.length; i > n; i--) send(EV.key, 0, 27)
+  if (to.length > n) hear({ Follow: { trail: to.slice(n) } })
+  settle()
+})
+
 function onFrame(frame) {
   if (!ui) return
   if (frame) bare(frame)
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
   hold(frame?.focus)
   work()
+  const now = take('app_trail')
+  if (now) { trail = now; if (started) settle() }
   guard()
   due ||= requestAnimationFrame(() => { due = 0; if (!ui.dead) mirror(take('app_seen') ?? []) })
 }
@@ -204,7 +233,12 @@ try {
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send, announce } = app)
   give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, overlays: true, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
-  send()
+  // Where this tab was before a reload, or where the address leads. A film doesn't start by itself.
+  let to = history.state?.trail
+  if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
+  give('app_hear', { Follow: { trail: to.filter(step => !step.startsWith('play/')) } })
+  started = true
+  send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
   // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
   const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }

@@ -37,7 +37,7 @@ e2e/  perf/        tests and measurements
 | `pick.blood` | choosing how a device plays a file |
 | `hls.blood` | what apps ask about playing: the choice, playlists, pieces, subtitles |
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
-| `look.blood` | not part of the server: says what we read from a file, for `e2e/run.sh files` |
+| `look.blood` | not part of the server: says what we read from a film, a picture or a subtitle, for `e2e/run.sh files` |
 | `light.blood` | the colours of HDR films on ordinary screens |
 | `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |

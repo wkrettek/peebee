@@ -166,6 +166,9 @@ cd63e3a7b8be6c91 DIFF-17 a user with no password
 b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 39d1d33f83591304 DIFF-1180 guessing the password of a device that is signed in
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
+ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
+55e703f352da8f34 DIFF-1183 a film that is really a list of other files
+dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
 608a9dc606c8e341 AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
@@ -178,6 +181,7 @@ e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
+3fabb7cec1a172ca SHOW-9 SHOW-11 SHOW-12 DIFF-1160 shows kept in other ways
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 50be9e7aef679f28 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
@@ -191,4 +195,6 @@ e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films tog
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
+84d8c653458cb608 IMG-10 DIFF-765 previews for seeking
+80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
