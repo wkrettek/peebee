@@ -192,6 +192,8 @@ pub struct State {
     pub late: Vec<Late> = []
     /// What `media.blood` should do. The serving thread passes it on after each request.
     pub orders: Vec<media.Order> = []
+    /// Items that came, changed and went since open sockets last heard.
+    pub came: Vec<Id> = [], pub altered: Vec<Id> = [], pub went: Vec<Id> = []
     /// Set to have the scanner started. What it should do: look at these places, or at everything, and whether
     /// a person asked. The scanner clears those three when it starts.
     pub scan_wanted: bool = false, pub look: Vec<str> = [], pub everything: bool = false, pub asked: bool = false
@@ -580,6 +582,10 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
             let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, poster, poster_modified) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${i.poster}, ${i.poster_modified})")?
         }
     }?
+    if !st.ears.is_empty() {
+        for i in changed { if st.item(i.id) is .Some(_) { st.altered.push(i.id) } else { st.came.push(i.id) } }
+        for id in gone { st.went.push(id) }
+    }
     for i in changed { gone.push(i.id) }
     let old: Set<Id> = Set.new()
     for id in gone { let _ = old.insert(id) }

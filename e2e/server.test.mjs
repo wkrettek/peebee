@@ -133,7 +133,7 @@ describe('noticing changes', { concurrency: false }, () => {
   const sees = (n, ms = 12000) => until(`${n} to be noticed`, async () => (await listed()).includes(n), ms), loses = n => until(`${n} to go`, async () => !(await listed()).includes(n), 12000)
   before(async () => {
     s = await Server.fresh(); await finishSetup(s.url); a = await new Api(s.url).as('e2e-notice')
-    if (TARGET === 'jellyfin') { const c = (await a.get('/System/Configuration')).json; await a.post('/System/Configuration', { ...c, LibraryMonitorDelay: 1 }) }
+    if (TARGET === 'jellyfin') { const c = (await a.get('/System/Configuration')).json; await a.post('/System/Configuration', { ...c, LibraryMonitorDelay: 1, LibraryUpdateDuration: 1 }) }
     ;[root, quiet, away] = ['watched', 'quiet', 'away'].map(n => { const d = join(tmp, n); mkdirSync(d); put(d, `First ${n} (2001)`); return d })
     for (const d of [root, quiet, away]) assert.equal((await addLibrary(a, d.split('/').at(-1), 'movies', d, d !== quiet)).status, 204)
     await scan(a, 'the first films', async () => (await listed()).length === 3); await sleep(TARGET === 'jellyfin' ? 3000 : 200)
@@ -163,6 +163,15 @@ describe('noticing changes', { concurrency: false }, () => {
     assert.deepEqual((await a.get('/Library/VirtualFolders')).json.map(l => [l.Name, l.LibraryOptions.EnableRealtimeMonitor]).sort(), [['away', true], ['quiet', false], ['watched', true]])
     put(quiet, 'Unasked (2004)'); put(root, 'Marker One (2004)'); await sees('Marker One'); await sleep(1500); assert.ok(!(await listed()).includes('Unasked'))
     await scan(a, 'the unasked one', async () => (await listed()).includes('Unasked'))
+  })
+  test('LIVE-6 open apps hear about films that come and go', async () => {
+    const w = new WebSocket(`${s.url.replace('http', 'ws')}/socket?ApiKey=${a.token}&deviceId=${a.device}`), heard = []; w.onmessage = m => heard.push(JSON.parse(m.data)); await new Promise((yes, no) => { w.onopen = yes; w.onerror = no })
+    const all = k => heard.filter(m => m.MessageType === 'LibraryChanged').flatMap(m => m.Data[k])
+    try {
+      put(root, 'Heard Of (2004)'); await sees('Heard Of'); const { Id } = await a.movie('Heard Of'); await until('the news', () => all('ItemsAdded').includes(Id), 12000)
+      rmSync(join(root, 'Heard Of (2004)'), { recursive: true }); await until('the film to go', () => all('ItemsRemoved').includes(Id), 12000)
+      if (process.env.SHOW) console.log(JSON.stringify(heard, null, 1))
+    } finally { w.close() }
   })
   test('DIFF-27 a folder that goes away and is made anew', async () => {
     renameSync(away, `${away}-gone`); const wait = TARGET === 'jellyfin' ? 2500 : 1300; await sleep(wait); assert.ok((await listed()).includes('First away'), 'what was there is kept')

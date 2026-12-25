@@ -273,6 +273,7 @@ An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes mad
 | LIVE-3 | When something is watched, stopped, marked or made a favourite, every socket of that user hears it, with the new state of the item and of its season. Nobody else does. |
 | LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
 | LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
+| LIVE-6 | When films or episodes come, change or go, every open socket hears which ones, in `LibraryChanged`. |
 
 ## Speed
 
@@ -403,6 +404,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
 online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; live updates about new films; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.
