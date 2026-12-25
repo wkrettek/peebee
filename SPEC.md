@@ -63,6 +63,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-28 | How soon a change is noticed | after a minute without changes | after a second | A minute is long when you are waiting for a film |
 | DIFF-29 | Someone tries one password after another | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, and twice as long a wait after each | Passwords can be guessed. The owner still gets in: see "Guessing" |
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
+| DIFF-31 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
+| DIFF-32 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
