@@ -679,13 +679,13 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         time(mut v, "length", clock(ticks(p.length)), t)
     }
     v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-        button(mut v, "less", "Back 10 seconds", .Skip(-SKIP))
+        short_button(mut v, "less", "Back 10 seconds", "−10 s", .Skip(-SKIP))
         button(mut v, "toggle", if p.going { "Pause" } else { "Play" }, .Toggle)
-        button(mut v, "more", "Forward 10 seconds", .Skip(SKIP))
+        short_button(mut v, "more", "Forward 10 seconds", "+10 s", .Skip(SKIP))
         if wide { loudness(a, t, mut v) }
         v.space()
-        ui.kit.button(mut v, "subtitles", "Subtitles", ui.kit.ButtonStyle { disabled: p.tracks.is_empty(), kind: if p.track is .Some(_) { .Primary } else { .Secondary } }, .Dark, .Subtitles)
-        if p.track is .Some(i) && i < p.tracks.len() { v.describe(0, p.tracks[i].name) }
+        let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
+        kind_button(mut v, "subtitles", "Subtitles", ui.kit.ButtonStyle { disabled: p.tracks.is_empty(), kind: if p.track is .Some(_) { .Primary } else { .Secondary } }, which, .Subtitles)
     }
     if !wide { v.row("sound", ui.Box { gap: 8.0, align: .Center }) { mut v => loudness(a, t, mut v) } }
 }

@@ -240,7 +240,7 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
             v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
                 for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows")] {
-                    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, .Dark, .Holds(kind.clone()))
+                    kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
                 }
                 quiet(mut v, "kind", if d.kind == "tvshows" { "It holds shows" } else { "It holds films" }, t)
             }
