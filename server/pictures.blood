@@ -119,7 +119,7 @@ pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks
                 std.sys.Stdio.eprintln("peebee: $path: $kind")
                 o.path.clone()
             }
-            _ => o.path.clone()
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => o.path.clone()
         }
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(peebee.serve.Done { line, answer: send(path, o.more), req: .Some(req.clone()) }) }
         peebee.finished(errands, 1, waker)
