@@ -4,7 +4,7 @@ namespace peebee.watch
 /// Nothing shorter than this has a resume point.
 priv const SHORT_TICKS: i64 = 3_000_000_000
 
-pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error } {
     match a.route {
         "POST userplayeditems/*" => .Some(mark(a, true, mut st)?)
         "DELETE userplayeditems/*" => .Some(mark(a, false, mut st)?)
@@ -56,7 +56,7 @@ priv fn played_in(i: peebee.Item, user: peebee.Id, st: peebee.State) -> Vec<peeb
 priv enum Moment { Start, Progress, Stop }
 
 /// A player says where it is. One about something we don't have is ignored, because the file may have gone while it played.
-priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error } {
     let user = a.user()?.id
     let body = peebee.body_of(req)?
     let at = position(body)?
@@ -89,7 +89,16 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
             w = moved(w, at ?? length, length)
         }
     }
-    if moment == .Progress && w.played == old.played { st.move_position(user, id, w) } else { st.set_watches(user, [(id, w)])? }
+    if moment == .Progress && w.played == old.played {
+        st.move_position(user, id, w)
+        return peebee.status(204)
+    }
+    st.set_watches(user, [(id, w)]) catch { e => {
+        // A player doesn't say it twice, so it waits in memory until it can be saved.
+        std.sys.Stdio.eprintln("peebee: could not save what was played, and will try again: $e")
+        st.move_position(user, id, w)
+        st.look_at_database()
+    } }
     peebee.status(204)
 }
 
