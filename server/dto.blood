@@ -295,7 +295,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
 
 test "what a list was asked for is never taken for the whole of an item" {
     let names: Vec<str> = []
-    for d in [Detail { full: true }, Detail { full: true, stay: true }, Detail {}, Detail { stay: true }, Detail { fields: ["*"] }, Detail { fields: ["!"] }, Detail { fields: ["full"] }, Detail { fields: ["stay full"] }] {
+    for d in [Detail { full: true }, Detail { full: true, stay: true }, Detail {}, Detail { stay: true }, Detail { fields: ["*"] }, Detail { fields: ["!"] }, Detail { fields: ["full"] }, Detail { fields: ["stay full"] }, Detail { bare: true }, Detail { fields: ["bare "] }, Detail { stay: true, bare: true }] {
         assert !names.contains(d.name())
         names.push(d.name())
     }
