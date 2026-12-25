@@ -2,12 +2,13 @@
 //
 //   . ~/.peebee/env && node tools/mutate.mjs [--for SECONDS] [--seed N] [--again] [FILE ...]
 //   node tools/mutate.mjs --list [FILE ...]      what it would change
+//   node tools/mutate.mjs --e2e [FILE ...]       whether the end-to-end tests notice it alone, a minute a change
 //   node tools/mutate.mjs --quick [FILE ...]     what the file's own unit tests don't notice, in minutes
 //
-// FILE is such as `guard` for server/guard.blood, or `guard:20-90` for some of its lines. It works in a copy, so you can go on editing. What it has
-// tried is kept in ~/.peebee/mutate/tried, and the next run goes on from there; --again starts afresh.
-// Each break that got past everything is a missing test or needless code. One that is neither goes in
-// tools/mutate-fine with the reason.
+// FILE is such as `guard` for server/guard.blood, or `guard:20-90` for some of its lines. It works in a copy, so you can go
+// on editing. What it has tried is kept in ~/.peebee/mutate/tried, and the next run goes on from there; --again starts afresh.
+// Each break that got past everything is needless code, or a line that an end-to-end test should have. AGENTS.md says
+// when it is worth a unit test. One that is none of these goes in tools/mutate-fine with the reason.
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,11 +16,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..'), home = join(process.env.PEEBEE_TOOLS ?? join(process.env.HOME, '.peebee'), 'mutate')
-const args = process.argv.slice(2), files = []; let seconds = 600, seed = Date.now() % 1e6, list = false, again = false, quick = false
-while (args.length) { const a = args.shift(); if (a === '--for') seconds = +args.shift(); else if (a === '--seed') seed = +args.shift(); else if (a === '--list') list = true; else if (a === '--again') again = true; else if (a === '--quick') quick = true; else files.push(a) }
+const args = process.argv.slice(2), files = []; let seconds = 600, seed = Date.now() % 1e6, list = false, again = false, quick = false, e2e = false
+while (args.length) { const a = args.shift(); if (a === '--for') seconds = +args.shift(); else if (a === '--seed') seed = +args.shift(); else if (a === '--list') list = true; else if (a === '--again') again = true; else if (a === '--quick') quick = true; else if (a === '--e2e') e2e = true; else files.push(a) }
 
 /** The tests most likely to notice a change to a file. They only go first: in the end all of them run. */
-const AREAS = { api: 'AUTH BROWSE', auth: 'AUTH', users: 'USER', guard: 'AUTH', rights: 'LIMIT USER', art: 'IMG', apps: 'SYS', tracks: 'PLAY PICK HLS', previews: 'IMG', environment: 'LIB', scan: 'LIB SHOW', names: 'LIB SHOW', beside: 'SUBS', store: 'WATCH LIB USER SYS', watch: 'WATCH', first: 'PICK', pick: 'PICK HLS',
+const AREAS = { api: 'AUTH LIMIT USER BROWSE', auth: 'AUTH', users: 'USER', guard: 'AUTH', rights: 'LIMIT USER', art: 'IMG', apps: 'SYS', tracks: 'PLAY PICK HLS', previews: 'IMG', environment: 'LIB', scan: 'LIB SHOW', names: 'LIB SHOW', beside: 'SUBS', store: 'WATCH LIB USER SYS', watch: 'WATCH', first: 'PICK', pick: 'PICK HLS',
   hls: 'HLS SUBS', media: 'HLS SUBS', keys: 'HLS', cues: 'SUBS', files: 'PLAY', serve: 'PLAY SYS', browse: 'BROWSE SHOW', dto: 'BROWSE SHOW IMG', ready: 'BROWSE', pictures: 'IMG', live: 'LIVE', notice: 'LIB', header: 'LIB PICK', probe: 'LIB PICK' }
 
 /** The code with the inside of comments, strings and characters blanked out. Every place stays where it was. */
@@ -110,22 +111,16 @@ const end = Date.now() + seconds * 1000, count = { noticed: 0, missed: 0, unbuil
 const changed = async (m, look) => { const file = join(copy, m.file), good = readFileSync(file, 'utf8'), lines = good.split('\n'); lines[m.line - 1] = m.whole; writeFileSync(file, lines.join('\n')); try { return await look() } finally { writeFileSync(file, good) } }
 const say = (m, what, by) => { count[what]++; appendFileSync(tried, `${what} | ${key(m)}\n`); if (what === 'missed' || by && !quick) console.log(`${what === 'missed' ? 'MISSED ' : 'noticed'} ${m.file}:${m.line}  ${m.was}  ->  ${m.now}${by ? `   (${by})` : ''}`) }
 // A file's own unit tests take a second, and all the others a minute or more. So those go first, for every change.
-// The quick engine can't run tests that need a database or a disk.
-const slower = new Set(), run = (f, engine) => { const r = blood('test', '--engine', engine, '-x', f); return r.stdout + r.stderr }
-const ownTests = f => { const o = run(f, 'vm'); return slower.has(f) && !/ failed=[1-9]/.test(o) ? run(f, 'native') : o }
-for (const f of new Set(todo.map(m => m.file))) {
-  if (/ refused=[1-9]/.test(ownTests(f))) slower.add(f)
-  const o = ownTests(f); if (/ failed=[1-9]|\] rejected /.test(o)) throw Error(`the tests in ${f} fail even without a change:\n${o}`)
-}
-for (let n = todo.length - 1; n >= 0 && Date.now() < end; n--) {
-  const m = todo[n], own = () => ownTests(m.file)
+if (!e2e) for (const f of new Set(todo.map(m => m.file))) { const r = blood('test', '--engine', 'vm', '-x', f), o = r.stdout + r.stderr; if (/ failed=[1-9]|\] rejected /.test(o)) throw Error(`the tests in ${f} fail even without a change:\n${o}`) }
+for (let n = todo.length - 1; !e2e && n >= 0 && Date.now() < end; n--) {
+  const m = todo[n], own = () => { const r = blood('test', '--engine', 'vm', '-x', m.file); return r.stdout + r.stderr }
   const said = await changed(m, own), what = / failed=[1-9]/.test(said) ? 'noticed' : /\] rejected /.test(said) ? 'unbuilt' : null
   if (what) { say(m, what); todo.splice(n, 1) } else if (quick) console.log(`${m.file}:${m.line}  ${m.was}  ->  ${m.now}`)
 }
-console.log(`${count.noticed} noticed by the files' own unit tests, ${todo.length} not.`); if (quick) process.exit()
+if (!e2e) console.log(`${count.noticed} noticed by the files' own unit tests, ${todo.length} not.`); if (quick) process.exit()
 while (todo.length && Date.now() < end) {
   const m = todo.splice(rnd(todo.length), 1)[0]; let by = null, what = 'unbuilt'
-  await changed(m, async () => { if (build()) { const areas = AREAS[m.file.match(/(\w+)\.blood/)[1]].split(' '); by = (await firstFailure(areas)) ?? unit() ?? (await elsewhere()); what = by ? 'noticed' : 'missed' } })
+  await changed(m, async () => { if (build()) { const areas = AREAS[m.file.match(/(\w+)\.blood/)[1]].split(' '); by = (await firstFailure(areas)) ?? (e2e ? null : unit()) ?? (await elsewhere()); what = by ? 'noticed' : 'missed' } })
   say(m, what, by)
 }
 console.log(`${count.noticed} noticed, ${count.missed} missed, ${count.unbuilt} that the compiler refused. ${todo.length} left.`)
