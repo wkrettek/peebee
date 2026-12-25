@@ -164,6 +164,7 @@ b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
 ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
 55e703f352da8f34 DIFF-1183 a film that is really a list of other files
+dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
 608a9dc606c8e341 AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later

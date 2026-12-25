@@ -1184,6 +1184,23 @@ describe('files from strangers', { concurrency: false, timeout: 120000 }, () => 
     for (const i of traps) seen.push([plain(i.Name), i.RunTimeTicks > 0, (await api.post(`/Items/${i.Id}/PlaybackInfo`, {})).json.MediaSources[0].MediaStreams.map(t => t.Type).join()])
     assert.deepEqual(seen, ['Trap Link', 'Trap List'].map(n => [n, ...differs({ jellyfin: [true, 'Video,Audio'], peebee: [false, ''] })]))
   })
+  test('DIFF-1183 a film that is swapped for a list of other files', async () => {
+    // It is known as a film, and nobody has looked at it again when an app asks for what is made from it. Its twin stays a film.
+    const d = join(tmp, 'swapped'), long = file('Red Tide (2019)'), at = n => join(d, `${n} (2002)`, `${n} (2002).mp4`), put = n => { mkdirSync(dirname(at(n)), { recursive: true }); copyFileSync(long, at(n)) }
+    put('Swap'); put('Twin'); mkdirSync(away, { recursive: true }); copyFileSync(long, join(away, 'long.mp4')); symlinkSync(join(away, 'long.mp4'), join(dirname(at('Swap')), 'part'))
+    assert.equal((await api.post('/Library/VirtualFolders?name=Swapped&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: d }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204)
+    const find = async n => (await api.movies('fields=Path')).Items.find(i => i.Path === at(n) && i.RunTimeTicks > 0)
+    await scan(api, 'both films', async () => await find('Swap') && await find('Twin')); writeFileSync(at('Swap'), 'ffconcat version 1.0\nfile part\nduration 20\n')
+    const ask = { DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac' }] }, MaxStreamingBitrate: 200000 }, got = {}
+    for (const n of ['Swap', 'Twin']) {
+      const { Id } = await find(n), stream = (await api.post(`/Items/${Id}/PlaybackInfo`, ask)).json.MediaSources[0].TranscodingUrl.replace('master', 'main'), list = await api.get(stream), piece = list.text.split('\n').find(l => l && !l.startsWith('#'))
+      got[n] = [(await api.get(new URL(piece, server.url + stream).href.slice(server.url.length))).status === 200]
+      // Jellyfin makes these while it scans, or in a task, and not when they are asked for.
+      if (TARGET === 'peebee') for (const p of [`/Videos/${Id}/Trickplay/320/0.jpg`, `/Items/${Id}/Images/Primary`]) got[n].push((await api.get(p)).status === 200)
+    }
+    await api.del('/Library/VirtualFolders?name=Swapped')
+    assert.deepEqual(got, differs({ jellyfin: { Swap: [true], Twin: [true] }, peebee: { Swap: [false, false, false], Twin: [true, true, true] } }))
+  })
 })
 
 describe('who may call what', { concurrency: false }, () => {
