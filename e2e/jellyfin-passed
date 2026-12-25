@@ -107,6 +107,11 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
+d88ab6366b1d65e2 VER-1 VER-2 one film with its versions
+963fde07bfc0e59e VER-3 each version by its own ID
+53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
+c972472d49903035 VER-5 previews of each version
+4936ca8e48b45536 DIFF-777 DIFF-778 versions named in other ways
 279ef5c8e3ec7c0c TRACK-1 DIFF-772 settings are kept
 6526541d8fff070e TRACK-2 the sound
 53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
@@ -156,11 +161,14 @@ cd63e3a7b8be6c91 DIFF-17 a user with no password
 b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 39d1d33f83591304 DIFF-1180 guessing the password of a device that is signed in
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
+608a9dc606c8e341 AUTH-11 every call, by everybody
+e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 32ea491f3e992f7d DIFF-11 a library name that is taken
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
+9bcfd44926b92055 LIB-18 a running time is how long a film plays
 e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films

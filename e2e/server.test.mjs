@@ -7,6 +7,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { CALLS, verdict } from './access.mjs'
 import { Server } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
@@ -740,6 +741,56 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
   })
 })
 
+describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
+  const dir = join(tmp, 'versions'), long = file('Long Drift (2010)'), short = file('A Green Sea (2005)'); let all
+  const put = (film, ...files) => { mkdirSync(join(dir, film), { recursive: true }); for (const [n, from] of files) copyFileSync(from, join(dir, film, `${n}.mp4`)) }
+  const film = n => all.find(i => i.Name.startsWith(n)), sources = async (id, body = {}, a = api) => (await a.post(`/Items/${id}/PlaybackInfo?userId=${a.userId}`, body)).json.MediaSources, called = l => l.map(m => m.Name)
+  const told = async (path, source, seconds) => { assert.equal((await api.post(`/Sessions/Playing${path}`, { ItemId: film('Dash').Id, MediaSourceId: source, PositionTicks: seconds * 1e7, PlaySessionId: 'e2e', CanSeek: true, PlayMethod: 'DirectPlay' })).status, 204); if (TARGET === 'jellyfin') await sleep(300) }
+  before(async () => {
+    await filled(); put('Dash (2001)', ['Dash (2001) - 720p', long], ['Dash (2001) - 1080p', long], ['Dash (2001) - 2160p', short], ['Dash (2001)-trailer', short]); writeFileSync(join(dir, 'Dash (2001)/Dash (2001) - 720p.en.srt'), '1\n00:00:01,000 --> 00:00:03,000\nsmall\n')
+    put('Mix (2002)', ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', short])
+    put('Space (2004)', ['Space (2004) Extended', short], ['Space (2004)', short]); put('Large (2005)', ['Large (2005) - 1080p', short], ['Large (2005) - 4K', short])
+    assert.equal((await addLibrary(api, 'Versions', 'movies', dir)).status, 204); const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Versions').ItemId
+    await scan(api, 'the versions', async () => { all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items; return all.length >= 5 && all.every(i => i.RunTimeTicks > 0) && film('Dash')?.MediaSources.length === 3 })
+    if (TARGET === 'jellyfin') { await sleep(2000); all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items }
+  })
+  after(async () => { await api.del('/Library/VirtualFolders?name=Versions') })
+  test('VER-1 VER-2 one film with its versions', async () => {
+    const d = film('Dash'); assert.deepEqual([called(d.MediaSources), d.MediaSourceCount, d.MediaSources[0].Id, d.Path], [['2160p', '1080p', '720p'], 3, d.Id, join(dir, 'Dash (2001)/Dash (2001) - 2160p.mp4')]); assert.equal(new Set(d.MediaSources.map(m => m.Id)).size, 3)
+    assert.deepEqual(d.MediaSources.map(m => [m.Path, m.Size, Math.round(m.RunTimeTicks / 1e7)]), [['2160p', short, 8], ['1080p', long, 400], ['720p', long, 400]].map(([n, f, s]) => [join(dir, `Dash (2001)/Dash (2001) - ${n}.mp4`), readFileSync(f).length, s]))
+    assert.deepEqual(called(film('Mix').MediaSources), ['Mix (2002)', '[1080p]', '480p', 'Alpha', 'Zeta']); assert.equal(film('Parts').MediaSources.length, 1); assert.equal(all.filter(i => i.Name.startsWith('Dash')).length, 1)
+  })
+  test('VER-3 each version by its own ID', async () => {
+    const d = film('Dash'), [big, , small] = d.MediaSources; assert.deepEqual(called(await sources(d.Id)), ['2160p', '1080p', '720p'])
+    for (const m of [big, small]) { const l = await sources(d.Id, { MediaSourceId: m.Id }); assert.deepEqual(l.map(x => x.Id), [m.Id]) }
+    const it = await api.item(small.Id); assert.deepEqual([plain(it.Name), it.Type, it.MediaSources.length], ['Dash', 'Movie', 3])
+    for (const [m, f] of [[big, short], [small, long]]) for (const at of [`/Videos/${d.Id}/stream?static=true&mediaSourceId=${m.Id}`, `/Videos/${m.Id}/stream?static=true`]) assert.equal(+(await api.call('HEAD', at)).headers.get('content-length'), readFileSync(f).length, at)
+    const [s] = await sources(d.Id, { MediaSourceId: small.Id, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] } }), t = s.MediaStreams.find(x => x.Type === 'Subtitle'); assert.match((await api.get(t.DeliveryUrl, { anonymous: true })).text, /small/)
+    const p = await open(api, s.TranscodingUrl); assert.ok(Math.abs(p.lengths.reduce((a, b) => a + b) - 400) < 1); await segment(api, p.segments[0])
+    const none = await api.post(`/Items/${d.Id}/PlaybackInfo?userId=${api.userId}`, { MediaSourceId: '00000000000000000000000000000001' }); assert.deepEqual([none.status, none.json.MediaSources, none.json.ErrorCode], [200, [], 'NoCompatibleStream'])
+    assert.equal((await api.get(`/Videos/${d.Id}/stream?static=true&mediaSourceId=00000000000000000000000000000001`)).status, 400)
+  })
+  test('VER-4 DIFF-776 going on with the version played last', async () => {
+    const d = film('Dash'), middle = d.MediaSources[1]; await told('', middle.Id, 0); await told('/Progress', middle.Id, 150); await told('/Stopped', middle.Id, 150)
+    assert.equal(called((await api.item(d.Id)).MediaSources)[0], '1080p'); assert.equal((await sources(d.Id))[0].Id, middle.Id); assert.equal((await api.state(middle.Id)).PlaybackPositionTicks, 150e7)
+    assert.equal((await api.state(d.Id)).PlaybackPositionTicks, differs({ jellyfin: 0, peebee: 150e7 })); assert.equal((await api.get(`/UserItems/Resume?userId=${api.userId}`)).json.Items.filter(i => i.Name.startsWith('Dash')).length, 1)
+    await api.watched(d.Id); for (const id of [d.Id, middle.Id]) assert.equal((await api.state(id)).Played, true); await api.watched(d.Id, false)
+  })
+  test('VER-5 previews of each version', async () => {
+    const root = mkdtempSync(join(tmp, 'cuts-')), name = 'Cuts (2001)', clip = (label, colour, seconds) => execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=${colour}:s=320x180:r=5:d=${seconds}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '5', '-pix_fmt', 'yuv420p', join(root, name, `${name}${label}.mp4`)]); mkdirSync(join(root, name)); clip('', 'red', 20); clip(' - Long', 'blue', 40)
+    assert.equal((await api.post('/Library/VirtualFolders?name=Cuts&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })).status, 204)
+    let id; const find = async () => { id ??= (await api.movies()).Items.find(i => plain(i.Name) === 'Cuts' && i.RunTimeTicks > 0)?.Id; return id && api.item(id) }; await scan(api, 'the cuts', async () => (await find())?.MediaSources.length === 2)
+    if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await find()).Trickplay).length === 2) }
+    const i = await find(); assert.deepEqual(i.MediaSources.map(m => i.Trickplay[m.Id][320].ThumbnailCount), [2, 4])
+    for (const [m, blue] of [[i.MediaSources[0], false], [i.MediaSources[1], true]]) { const r = await api.get(`/Videos/${i.Id}/Trickplay/320/0.jpg?mediaSourceId=${m.Id}`), f = join(tmp, 'cut.jpg'); assert.equal(r.status, 200); writeFileSync(f, r.buf); const [red, , b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,crop=300:160:10:10,scale=1:1:flags=area', '-f', 'rawvideo', '-']); assert.equal(b > red, blue) }
+    await api.del('/Library/VirtualFolders?name=Cuts')
+  })
+  test('DIFF-777 DIFF-778 versions named in other ways', async () => {
+    assert.deepEqual(all.filter(i => i.Name.startsWith('Space')).map(i => called(i.MediaSources)).sort(), differs({ jellyfin: [['Space (2004)'], ['Space (2004) Extended']], peebee: [['Space (2004)', 'Extended']] }))
+    assert.deepEqual(called(film('Large').MediaSources), differs({ jellyfin: ['1080p', '4K'], peebee: ['4K', '1080p'] }))
+  })
+})
+
 describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () => {
   const dir = join(tmp, 'tongues'), srt = '1\n00:00:01,000 --> 00:00:03,000\nx\n', id = {}; let usual
   // `*` is default and `!` forced. The last part are files beside the film.
@@ -1090,6 +1141,46 @@ describe('users', { concurrency: false }, () => {
   })
 })
 
+describe('who may call what', { concurrency: false }, () => {
+  before(filled)
+  test('AUTH-11 every call, by everybody', async () => {
+    const password = 'caller-Pass', { status, json: made } = await api.post('/Users/New', { Name: 'caller', Password: password }); assert.equal(status, 200)
+    const user = await api.as('caller', 'caller', password), admin = await api.as('caller-admin'), ended = await api.as('caller-ended')
+    assert.equal((await ended.post('/Sessions/Logout')).status, 204)
+    const about = { film: (await api.movie('Red Tide')).Id, show: (await api.show()).Id, none: NOWHERE }, madeUp = 'f'.repeat(32), wrong = [], jellyfin = TARGET === 'jellyfin'
+    for (const [call, { who: may, at, body = () => ({}) }] of Object.entries(CALLS)) {
+      const method = call.split(' ')[0]
+      const ask = async (what, a, who, { whose = a.userId ?? admin.userId, key, method: m = method, ...o } = {}) => {
+        const other = who !== 'stranger' && whose !== a.userId, c = { ...about, me: whose }, path = at(c)
+        // Jellyfin passes over a `userId` that a call has no use for.
+        if (jellyfin && other && !path.includes(whose)) return
+        const more = [...(other && !path.includes(whose) ? [`userId=${whose}`] : []), ...(key ? [`ApiKey=${key}`] : [])].join('&')
+        const r = await a.call(m, path + (more && (path.includes('?') ? '&' : '?') + more), m === 'POST' ? body() : undefined, o)
+        const got = [401, 403].includes(r.status) ? r.status : 'in', want = verdict(call, who, other, jellyfin)
+        if (got !== want || (r.status >= 500 && !jellyfin)) wrong.push(`${m} ${call.split(' ')[1]} by ${what}: ${r.status}, not ${want}`)
+      }
+      await ask('nobody', api.anon(), 'stranger', { anonymous: true })
+      if (method === 'GET' && !jellyfin) await ask('nobody', api.anon(), 'stranger', { anonymous: true, method: 'HEAD' })
+      await ask('a made-up sign-in', new Api(server.url, 'x', madeUp), 'stranger')
+      await ask('a made-up API key', api.anon(), 'stranger', { anonymous: true, key: madeUp })
+      await ask('a sign-in that has ended', new Api(server.url, 'caller-ended', ended.token), 'stranger')
+      // An empty password is no error to Jellyfin, and DIFF-1181 is about setup.
+      if (jellyfin && (may === 'setup' || / users\/.*password$/.test(call))) continue
+      if (may === 'user' || may === 'account') {
+        await ask('a user about another', user, 'user', { whose: admin.userId })
+        await ask('an administrator about another', admin, 'admin', { whose: user.userId })
+      }
+      await ask('a user', user, 'user')
+      await ask('an administrator', admin, 'admin')
+    }
+    assert.equal((await api.del(`/Users/${made.Id}`)).status, 204)
+    assert.deepEqual(wrong, [])
+  })
+  test('DIFF-1181 an administrator repeating a setup call', async () => {
+    assert.equal((await api.get('/Startup/User')).status, differs({ jellyfin: 200, peebee: 401 }))
+  })
+})
+
 describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
   before(filled)
   const dir = join(tmp, 'extra'), put = (name, from = 'A Green Sea (2005)') => { mkdirSync(join(dir, name), { recursive: true }); copyFileSync(file(from), join(dir, name, `${name}.mp4`)) }
@@ -1127,6 +1218,15 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await extraOne(); mkdirSync(join(dir, 'Broken (2000)'), { recursive: true }); writeFileSync(join(dir, 'Broken (2000)/Broken (2000).mp4'), 'this is not a video')
     put('Extra Three (2003)'); await scan(api, 'Extra Three', () => has('Extra Three')); assert.ok(server.running)
     const broken = (await api.movies()).Items.find(i => plain(i.Name) === 'Broken'); assert.ok(broken && !broken.RunTimeTicks)
+  })
+  test('LIB-18 a running time is how long a film plays', async () => {
+    await extraOne(); const long = file('Long Drift (2010)'), at = n => { mkdirSync(join(dir, n), { recursive: true }); return join(dir, n, `${n}.mp4`) }, ffmpeg = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a])
+    // A cut between two keyframes keeps the pictures from the one before, and an edit list says not to show them.
+    ffmpeg('-ss', '10.5', '-i', long, '-t', '6', '-c', 'copy', '-video_track_timescale', '1000', at('Cut Short (2008)'))
+    const words = join(tmp, 'late.srt'); writeFileSync(words, '1\n00:00:01,000 --> 00:00:03,000\nHello\n\n2\n00:01:00,000 --> 00:01:05,000\nToo late\n')
+    ffmpeg('-i', file('A Green Sea (2005)'), '-i', words, '-map', '0', '-map', '1', '-c', 'copy', '-c:s', 'mov_text', at('Late Words (2009)'))
+    await scan(api, 'both films', async () => await has('Cut Short') && await has('Late Words'))
+    for (const [name, seconds] of [['Cut Short', 6], ['Late Words', 8]]) { const got = (await has(name)).RunTimeTicks / 1e7; assert.ok(Math.abs(got - seconds) < 0.2, `${name}: ${got}`) }
   })
   test('DIFF-19 a film replaced by a better copy', async () => {
     put('Swap (2004)'); await scan(api, 'Swap', () => has('Swap')); const { Id } = await has('Swap'); await api.watched(Id); await api.favourite(Id)
