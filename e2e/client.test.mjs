@@ -128,6 +128,13 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
   await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
+unset('APP-1070 someone who already uses Jellyfin is told how to move', async s => {
+  await app.click('I already use Jellyfin', 'button'); await app.see('Move in from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin');
+  await app.click('I have done that', 'button'); await app.see('Nothing has moved in yet'); await app.click('Back', 'button'); await app.see('Welcome to Peebee', { role: 'heading' }); await app.click('I already use Jellyfin', 'button')
+  // It is set up now, as after a move.
+  await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' }); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
+  await app.click('I have done that', 'button'); await app.see('Sign in as you did in Jellyfin'); await app.fill('Name', 'fin'); await app.fill('Password', 'Reef-Pass'); await app.click('Sign in', 'button'); await app.see('Home', { role: 'heading' })
+})
 unset('APP-1230 setting up goes on from where it stopped', async s => {
   assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
@@ -358,7 +365,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position'], 'player') }
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume'], 'player') }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -396,6 +403,31 @@ scenario('APP-1220 the keys and the click that people know from other players', 
   // Pressing the film doesn't make it a stop for the Tab key. In a browser, the page itself is one after the last control.
   const tabs = async key => { const all = []; for (let i = 0; i < 8; i++) { await app.key(key); await sleep(120); all.push((await app.controls()).find(c => c.focused && c.role !== 'application')?.name) } return all }
   if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) { const all = await tabs(key); assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`) }
+})
+scenario('APP-1223 the volume stays as it was', async () => {
+  const level = async () => (await app.see('Volume', { role: 'slider' })).value, is = want => until(`the volume at ${want}`, async () => await level() === want, 3000)
+  // What the browser really plays. The native client's ffmpeg can't be asked.
+  const heard = async want => { if (CLIENT === 'web') assert.ok(Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001) }
+  await home(); await play('Long Drift'); await is('100%'); for (let i = 0; i < 6; i++) await app.key('down')
+  await is('70%'); await heard(0.7); await app.key('up'); await is('75%'); await app.key('m'); await is('0%'); await heard(0); await app.click('Unmute', 'button'); await is('75%'); await heard(0.75)
+  const c = await app.find('Volume'); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2); await is('50%'); await app.click('Mute', 'button'); await is('0%')
+  app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Red Tide'); await is('50%'); await heard(0.5)
+})
+scenario('APP-1224 subtitles that were on are on again', async () => {
+  await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
+  await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
+  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('the first words to be over', async () => (await app.position()) >= 3, 9000); assert.equal(await app.find('Still going down'), undefined)
+  for (let i = 0; i < 4; i++) { await sleep(400); assert.equal(await app.find('Hello from the trench'), undefined) }
+})
+scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
+  await home(); assert.equal(await app.outside(), undefined); await play('Red Tide'); await moves()
+  const is = (what, ok) => until(what, async () => { const o = await app.outside(); return o && ok(o) }, 5000)
+  const o = await app.outside(); assert.equal(o.title, 'Red Tide'); assert.equal(o.going, true); near(o.length, 20, 0.5, 'the length'); near(o.at, await app.position(), 2, 'the place')
+  const art = await fetch(o.poster); assert.equal(art.status, 200); assert.match(art.headers.get('content-type'), /^image/)
+  await app.press('toggle'); await app.see('Play', { role: 'button' }); await is('a pause', o => !o.going); await app.press('toggle'); await app.see('Pause', { role: 'button' }); await is('it to go on', o => o.going)
+  await app.press('seek', 5); await until('5 s', async () => Math.abs(await app.position() - 5) <= 1.5, 4000); await app.press('skip', 10); await until('15 s', async () => await app.position() >= 14, 4000); await is('the jump', o => o.at >= 14)
+  await app.press('stop'); await app.see('Mark watched', { role: 'button' }); await until('no film', async () => !(await app.outside()), 5000)
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

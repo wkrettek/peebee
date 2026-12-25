@@ -81,7 +81,7 @@ fn App.list(a: App) -> ui.Id {
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => ui.key("page").child("episodes")
         .AddLibrary => ui.key("add-library").child("folders")
-        .SignIn | .Welcome | .Player => ui.Id.none()
+        .SignIn | .Welcome | .Moving | .Player => ui.Id.none()
     }
 }
 
@@ -154,7 +154,7 @@ fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
 fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     let out: Vec<Vec<ui.Id>> = []
     match a.screen() {
-        .SignIn | .Welcome | .Player => {}
+        .SignIn | .Welcome | .Moving | .Player => {}
         .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
         .Home => {
             let rows = ui.key("home").child("rows")
@@ -263,7 +263,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn | .Welcome | .AddLibrary | .Player => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Player => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {

@@ -789,6 +789,8 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
         let _ = tx.exec(sql"INSERT INTO settings(name, value) VALUES('ready', '1')")?
+        // It may have had another one while Jellyfin was running, but now apps look for it where that was.
+        let _ = tx.exec(sql"DELETE FROM settings WHERE name = 'port'")?
     }?
     for (path, f) in old.facts { st.facts.insert(path.clone(), f.clone()) }
     for s in old.seen { st.await(s.path, s.user, s.watch) }
@@ -1107,10 +1109,10 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         // A folder linked into a library twice is still one item.
         if !kept.insert(item.id) { continue }
         if item.added == 0 || item.added > now { item.added = now }
+        st.dress(mut item)
         if st.item(item.id) is .Some(old) {
             item.added = old.added
             if same { item.media = old.media.clone() }
-            st.dress(mut item)
             if item == old { continue }
         }
         item.media.tracks = snug(std.mem.take(mut item.media.tracks))
@@ -1455,6 +1457,29 @@ test "a resume point is saved even if the date goes back" {
             std.sys.Clock.Test.advance(std.time.Duration { ns: 31_000_000_000 })
             st.settle()
             assert State.load()?.watch(me, film).position == 5
+        }
+    }
+}
+
+test "an uploaded picture outlives the item" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/"] })?
+        for (name, kind) in [("a", "png"), ("b", "")] {
+            st.late.push(.Scanned { libraries: [lib], found: [film(lib, name, 1)] })
+            st.settle()
+            let _ = st.set_picture(made(name), kind, 5)?
+            let shown = st.items[0].poster.clone()
+            // It is taken away, and put back.
+            st.late.push(.Scanned { libraries: [lib], found: [] })
+            st.settle()
+            assert st.items.is_empty()
+            let again = film(lib, name, 1)
+            again.item.still = true
+            st.late.push(.Scanned { libraries: [lib], found: [move again] })
+            st.settle()
+            assert st.items[0].poster == shown && st.items[0].poster_modified == 5 && !st.items[0].still
         }
     }
 }

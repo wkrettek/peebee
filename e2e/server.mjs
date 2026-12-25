@@ -1,4 +1,5 @@
 // Starts and stops the server under test. TARGET picks which one; tests don't otherwise know.
+import { createSocket } from 'node:dgram'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -10,6 +11,12 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const TARGET = process.env.TARGET ?? 'peebee'
 if (!['jellyfin', 'peebee'].includes(TARGET)) throw Error(`TARGET must be jellyfin or peebee, not ${TARGET}`)
 export const freePort = () => new Promise(r => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
+
+// Asks who is there, as apps do that look for servers. Gives the answers that came within `ms`.
+export const lookFor = (what = 'who is JellyfinServer?', { to = '127.0.0.1', from, ms = 400 } = {}) => new Promise((done, no) => {
+  const s = createSocket('udp4'), got = []; s.on('message', m => got.push(JSON.parse(m))).on('error', no)
+  s.bind(0, from, () => { s.setBroadcast(true); s.send(what, 7359, to, e => e && no(e)); setTimeout(() => { s.close(); done(got) }, ms) })
+})
 
 export class Server {
   static async fresh() {
@@ -25,7 +32,7 @@ export class Server {
       const bin = process.env.PEEBEE ?? join(root, 'build/peebee')
       if (!existsSync(bin)) throw Error(`no server at ${bin}: build it first, or set PEEBEE`)
       this.transcodes = join(this.dir, 'transcodes')
-      return [bin, ['--data', this.dir, '--port', `${this.port}`, '--web', process.env.PEEBEE_WEB ?? join(root, 'build/web')], {}]
+      return [bin, ['--data', this.dir, '--port', `${this.port}`, '--web', process.env.PEEBEE_WEB ?? join(root, 'build/web'), ...this.public ? ['--public'] : []], {}]
     }
     const bin = process.env.JELLYFIN
     if (!bin) throw Error('set JELLYFIN to the path of the jellyfin program')
@@ -35,14 +42,14 @@ export class Server {
     const at = n => { const d = join(this.dir, n); mkdirSync(d, { recursive: true }); return d }
     return [bin, ['--datadir', at('data'), '--cachedir', at('cache'), '--configdir', at('config'), '--logdir', at('log'),
       ...(existsSync(web) ? ['--webdir', web] : []), ...(process.env.JELLYFIN_FFMPEG ? ['--ffmpeg', process.env.JELLYFIN_FFMPEG] : [])],
-      { JELLYFIN_kestrel__socket: 'false', ASPNETCORE_URLS: this.url, JELLYFIN_PublishedServerUrl: this.url }]
+      { JELLYFIN_kestrel__socket: 'false', ASPNETCORE_URLS: this.public ? `http://0.0.0.0:${this.port}` : this.url, ...this.public ? {} : { JELLYFIN_PublishedServerUrl: this.url } }]
   }
   async start() {
     const [bin, args, env] = this.command()
     if (TARGET === 'jellyfin') {
       const { writeFileSync } = await import('node:fs')
       const f = join(this.dir, 'config/network.xml')
-      if (!existsSync(f)) writeFileSync(f, `<?xml version="1.0"?><NetworkConfiguration><InternalHttpPort>${this.port}</InternalHttpPort><PublicHttpPort>${this.port}</PublicHttpPort><AutoDiscovery>false</AutoDiscovery></NetworkConfiguration>`)
+      if (!existsSync(f)) writeFileSync(f, `<?xml version="1.0"?><NetworkConfiguration><InternalHttpPort>${this.port}</InternalHttpPort><PublicHttpPort>${this.port}</PublicHttpPort><AutoDiscovery>${!!this.public}</AutoDiscovery></NetworkConfiguration>`)
     }
     this.log = ''
     this.proc = spawn(bin, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })

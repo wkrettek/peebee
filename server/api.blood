@@ -20,6 +20,8 @@ pub struct Ask {
     pub query: Vec<(str, str)>
     pub caller: auth.Caller
     pub me: Option<Me> = .None
+    /// It doesn't come from home. Until that is known it doesn't.
+    pub outside: bool = true
 }
 
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
@@ -142,6 +144,7 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     }
     let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } }
     if !u.rights.now() { fail Refuse { status: 403 } }
+    if u.rights.home && a.outside { fail Refuse { status: 403 } }
     if u.rights.mute && a.route.contains(" videos/*") || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
     if listed(ACCOUNTS, a.route) { return }
     for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
@@ -184,9 +187,10 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
-priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<State>>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     try {
         let a = take_apart(req)?
+        a.outside = outside
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
         if a.route.contains(" environment/") { return environment.route(a, req)? }
@@ -226,7 +230,7 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
     while (try jobs.recv()) is .Ok(_) {
         let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }
         let guard.Ticket { job: j, who, turn: _ } = move t
-        let a = answer_slowly(j.req, state)
+        let a = answer_slowly(j.req, who.outside, state)
         if !who.name.is_empty() && a is .Reply(r) {
             let now = std.sys.Clock.now()
             let code = r.status
@@ -248,7 +252,7 @@ pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: st
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (move try folders.recv()) is .Ok(j) {
-        let a = answer_slowly(j.req, state)
+        let a = answer_slowly(j.req, j.outside, state)
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
         finished(errands, 1, waker)
     }
@@ -282,10 +286,12 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         if req.method() == .Options { return .Some(preflight()) }
         try {
             let a = take_apart(req)?
+            let through = peebee.guard.forwarded(req)
+            a.outside = peebee.guard.outside(peer, through)
             if a.route.contains(" environment/") {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
-                if folders.try_send(serve.Job { line, req: req.clone() }).is_ok() { return .None }
+                if folders.try_send(serve.Job { line, req: req.clone(), outside: a.outside }).is_ok() { return .None }
                 dropped(errands, 1)
                 return .Some(status(503))
             }
@@ -293,7 +299,8 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let who = std.sync.Shared.with_mutex(state) { mut st => visitor(a, req, st) }
                 let now = std.sys.Clock.now()
                 let verdict = std.sync.Shared.with_mutex(guard) { mut g =>
-                    who.address = g.address(peer, req.header("X-Forwarded-For") ?? "")
+                    who.address = g.address(peer, through)
+                    who.outside = a.outside
                     let v = g.ask(who, now)
                     if v is .Come { g.line_up(serve.Job { line, req: req.clone() }, who) }
                     v

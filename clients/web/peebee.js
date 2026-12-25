@@ -59,6 +59,7 @@ const jobs = {
   },
   Save({ text }) { mine = text; write('peebee.saved', text) },
   // Another tab may have signed in again since, and that isn't ours to forget.
+  Keep({ text }) { write('peebee.kept', text) },
   Forget() { if (read('peebee.saved') === mine) { mine = ''; write('peebee.saved', null) } },
   Picture({ url }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
@@ -159,7 +160,7 @@ function guard() {
     if (e.getAttribute('aria-label') === 'Name') e.autocomplete = 'username'
   }
   // The host only knows buttons.
-  for (const e of document.querySelectorAll('button[aria-label="Position"]')) {
+  for (const e of document.querySelectorAll('button[aria-label="Position"], button[aria-label="Volume"]')) {
     e.setAttribute('role', 'slider')
     e.setAttribute('aria-valuetext', e.getAttribute('aria-description') ?? '')
   }
@@ -229,6 +230,8 @@ function onFrame(frame) {
   work()
   const now = take('app_trail')
   if (now) { trail = now; if (started) settle() }
+  const plays = take('app_playing')
+  if (plays !== null) film.tell(plays || null)
   guard()
   due ||= requestAnimationFrame(() => { due = 0; if (!ui.dead) mirror(take('app_seen') ?? []) })
 }
@@ -246,7 +249,7 @@ try {
   // Where this tab was before a reload, or where the address leads.
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, trail: to, overlays: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, trail: to, overlays: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
@@ -260,10 +263,10 @@ try {
     }
     const key = moves[e.key], playing = film.shown()
     if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-    if (playing ? !/Left|Right/.test(e.key) : e.target.tagName === 'INPUT') return
+    if (playing ? /Home|End/.test(e.key) : e.target.tagName === 'INPUT') return
     e.preventDefault()
-    // Held down, it goes on through a list, but a film moves once.
-    if (!playing || !e.repeat) send(EV.key, 0, key)
+    // Held down, it goes on through a list, and louder, but a film moves once.
+    if (!playing || !e.repeat || /Up|Down/.test(e.key)) send(EV.key, 0, key)
   }, true)
   addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })

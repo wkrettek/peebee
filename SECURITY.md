@@ -34,8 +34,9 @@ test. This says what they add up to.
   up to date.
 - **Links in a library.** They are followed, because people link their drives. Whoever can make links there
   can show any film that the server's user can read.
-- **Limits that aren't there yet.** Someone can be kept from libraries, ratings and tags, but not yet from
-  signing in from outside your home. A film's poster has no such limit for whoever knows its address.
+- **Who is at home.** Someone can be limited to that, but the server only sees addresses. A proxy that doesn't
+  write `X-Forwarded-For`, or a container whose network hides where a call comes from, makes everyone look at home.
+- **Posters.** Whoever knows a poster's address can see it, whatever their limits.
 
 ## For whoever changes the server
 
