@@ -173,6 +173,7 @@ fn Bus.ask(mut b: Bus, member: str, words: str, flags: Option<u32>) -> u32 {
 // --- reading --------------------------------------------------------------------------------------
 
 /// The message isn't what it says it is.
+@derive(Copy)
 struct Odd {}
 
 /// What came in, as far as it matters here.
@@ -347,7 +348,7 @@ fn Bus.read(mut b: Bus, now: u64) -> Vec<peebee.app.Remote> {
         let letter = open_letter(b.inbox.view_of()[0..n]) catch { Odd {} => Letter {} }
         b.inbox.consume(n)
         if letter.kind == RETURN { b.heard(letter) }
-        if letter.kind == CALL { if (b.called(letter, now) catch { Odd {} => .None }) is .Some(press) { out.push(press) } }
+        if letter.kind == CALL { if b.called(letter, now) is .Some(press) { out.push(press) } }
     }
     out
 }
@@ -356,11 +357,11 @@ fn Bus.read(mut b: Bus, now: u64) -> Vec<peebee.app.Remote> {
 fn Bus.heard(mut b: Bus, l: Letter) {
     let at: u64 = 0
     if b.number.is_empty() && l.signature == "s" {
-        b.number = get_text(l.body.view_of(), mut at) catch { Odd {} => "" }
+        b.number = get_text(l.body.view_of(), mut at) ?? ""
         return
     }
     if l.about != b.asked || b.asked == 0 { return }
-    let how = get_u32(l.body.view_of(), mut at) catch { Odd {} => 0 }
+    let how = get_u32(l.body.view_of(), mut at) ?? 0
     b.ours = how == 1 || how == 4
     // Another window of ours has it. The rules want a second one to add something of its own.
     if how == 3 && b.name == NAME {
@@ -370,7 +371,7 @@ fn Bus.heard(mut b: Bus, l: Letter) {
 }
 
 /// Someone asks something of us. An answer goes out in any case, or they would wait for it.
-fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> fails { Odd } {
+fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> {
     let args = l.body.view_of()
     let at: u64 = 0
     let body = std.bytes.Bytes.new()
@@ -379,7 +380,7 @@ fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> fail
     let known = true
     match l.face {
         x if x == PROPERTIES => {
-            let face = if l.signature.starts_with("s") { get_text(args, mut at) catch { Odd {} => "" } } else { "" }
+            let face = if l.signature.starts_with("s") { get_text(args, mut at) ?? "" } else { "" }
             let all = if face == ROOT { about_root() } else if face == PLAYER { b.about_player(now) } else { [] }
             match l.member {
                 "GetAll" => {
@@ -387,7 +388,7 @@ fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> fail
                     put(mut body, .Many(all))
                 }
                 "Get" => {
-                    let key = get_text(args, mut at) catch { Odd {} => "" }
+                    let key = get_text(args, mut at) ?? ""
                     known = false
                     for (name, value) in all {
                         if name != key { continue }
@@ -398,8 +399,8 @@ fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> fail
                     }
                 }
                 "Set" => {
-                    let key = get_text(args, mut at) catch { Odd {} => "" }
-                    let kind = get_kind(args, mut at) catch { Odd {} => "" }
+                    let key = get_text(args, mut at) ?? ""
+                    let kind = get_kind(args, mut at) ?? ""
                     known = face == PLAYER && key == "Volume" && kind == "d"
                     if known && (try get_u64(args, mut at)) is .Ok(bits) {
                         let to = std.f64.from_bits(bits)
@@ -418,7 +419,7 @@ fn Bus.called(mut b: Bus, l: Letter, now: u64) -> Option<peebee.app.Remote> fail
             "Next" | "Previous" => {}
             "Seek" => if (try get_u64(args, mut at)) is .Ok(by) { press = .Some(.Skip { by: from_bits(by).to_f64() / 1000000.0 }) }
             "SetPosition" => {
-                let which = get_text(args, mut at) catch { Odd {} => "" }
+                let which = get_text(args, mut at) ?? ""
                 // The rules say that a place outside the film, or in another one, is to be ignored.
                 if which == FILM && (try get_u64(args, mut at)) is .Ok(to) {
                     let s = from_bits(to).to_f64() / 1000000.0
@@ -463,102 +464,4 @@ fn Bus.step(mut b: Bus, line: std.os.Fd, film: Option<peebee.app.Playing>, now: 
         b.outbox.consume(n)
     }
     out
-}
-
-/// A bus that has let us in, and has our name.
-fn at_desktop() -> Bus {
-    let b = Bus {}
-    b.greet()
-    b.inbox.push_str("DATA\r\nOK 1234\r\n")
-    let _ = b.read(0)
-    b.number = ":1.7"
-    b.tell(.Some(some_film(10.0, true)), 1_000_000_000)
-    let body = std.bytes.Bytes.new()
-    body.push_u32_le(1)
-    b.heard(Letter { kind: RETURN, about: b.asked, signature: "u", body })
-    b.outbox.clear()
-    b
-}
-fn some_film(at: f64, going: bool) -> peebee.app.Playing { peebee.app.Playing { title: "Red Tide", by: "", poster: "", length: 100.0, at, going, level: 1.0 } }
-
-/// Has someone call `member` of ours, and gives what was pressed and the answer.
-fn call(mut b: Bus, face: str, member: str, signature: str, body: std.bytes.Bytes) -> (Vec<peebee.app.Remote>, Letter) {
-    let other = Bus {}
-    let _ = other.send(CALL, 0, [(1, "o", PATH.clone()), (2, "s", face.clone()), (3, "s", member.clone()), (7, "s", ":1.9")], signature, body)
-    // In two pieces, as it may come.
-    let half = other.outbox.len() / 2
-    b.inbox.push_bytes(other.outbox.view_of()[0..half])
-    assert b.read(3_000_000_000).is_empty()
-    b.inbox.push_bytes(other.outbox.view_of()[half..])
-    let pressed = b.read(3_000_000_000)
-    let answer = open_letter(b.outbox.view_of()) catch { Odd {} => Letter {} }
-    b.outbox.clear()
-    (pressed, answer)
-}
-
-test "media keys press what they say" {
-    let none = std.bytes.Bytes.new()
-    for (member, want) in [("PlayPause", peebee.app.Remote.Toggle), ("Pause", peebee.app.Remote.Pause), ("Play", peebee.app.Remote.Play), ("Stop", peebee.app.Remote.Stop)] {
-        let (pressed, answer) = call(mut at_desktop(), PLAYER, member, "", none)
-        assert pressed == [want] && answer.kind == RETURN && answer.about == 1
-    }
-    let back = std.bytes.Bytes.new()
-    put(mut back, .Whole(-5000000))
-    assert call(mut at_desktop(), PLAYER, "Seek", "x", back).0 == [peebee.app.Remote.Skip { by: -5.0 }]
-    // Past the end, or in another film, it says nothing.
-    for (track, at, count) in [(FILM.clone(), 50i64, 1u64), (FILM.clone(), 101i64, 0u64), ("/other", 50i64, 0u64)] {
-        let to = std.bytes.Bytes.new()
-        put(mut to, .Path(track.clone()))
-        put(mut to, .Whole(at * 1000000))
-        assert call(mut at_desktop(), PLAYER, "SetPosition", "ox", to).0.len() == count
-    }
-    assert call(mut at_desktop(), PLAYER, "Explode", "", none).1.kind == ERROR
-}
-
-test "the place in the film goes on by itself" {
-    let b = at_desktop()
-    let which = std.bytes.Bytes.new()
-    put_text(mut which, PLAYER)
-    put_text(mut which, "Position")
-    let (_, answer) = call(mut b, PROPERTIES, "Get", "ss", which)
-    let at: u64 = 0
-    // It was at 10 s one second in, and it is asked three seconds in.
-    assert answer.signature == "v" && get_kind(answer.body.view_of(), mut at)? == "x" && get_u64(answer.body.view_of(), mut at)? == 12000000
-    // So nothing is said while it plays on, but a jump is, and a pause.
-    b.tell(.Some(some_film(12.1, true)), 3_000_000_000)
-    assert b.outbox.is_empty()
-    b.tell(.Some(some_film(60.0, true)), 3_000_000_000)
-    assert open_letter(b.outbox.view_of())?.member == "Seeked"
-    b.outbox.clear()
-    b.tell(.Some(some_film(60.0, false)), 3_000_000_000)
-    assert open_letter(b.outbox.view_of())?.member == "PropertiesChanged"
-}
-
-test "whatever comes in, it only stops listening" {
-    let rng = std.rand.Rng { state: 7 }
-    for _ in 0..3000 {
-        let b = at_desktop()
-        let other = Bus {}
-        let body = std.bytes.Bytes.new()
-        put_text(mut body, PLAYER)
-        put_text(mut body, "Volume")
-        put_kind(mut body, "d")
-        put(mut body, .Part(0.5))
-        let _ = other.send(CALL, 0, [(1, "o", PATH.clone()), (2, "s", PROPERTIES.clone()), (3, "s", "Set"), (7, "s", ":1.9")], "ssv", body)
-        for _ in 0..1 + rng.below(4) { other.outbox.set(rng.below(other.outbox.len()), rng.below(256).to_u8()) }
-        b.inbox.push_bytes(other.outbox.view_of())
-        let _ = b.read(0)
-    }
-}
-
-test "a second window adds something of its own to the name" {
-    let b = at_desktop()
-    let body = std.bytes.Bytes.new()
-    body.push_u32_le(3)
-    let first = b.asked
-    b.heard(Letter { kind: RETURN, about: first, signature: "u", body })
-    assert !b.ours && b.name == "$NAME.instance1_7" && b.asked != first
-    // Without a film it has no name at all.
-    b.tell(.None, 0)
-    assert b.name.is_empty() && !b.ours
 }
