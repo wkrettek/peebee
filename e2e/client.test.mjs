@@ -16,18 +16,24 @@ let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
 class Door {
   static async open(target, port = 0) {
-    const d = new Door(); d.shut = false; d.log = []; d.sockets = new Set()
+    const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set()
     d.http = createServer((req, res) => {
       if (d.shut) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
-      const u = new URL(target)
-      const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
-      up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
+      const pass = () => {
+        const u = new URL(target)
+        const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+        up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
+      }
+      if (d.held?.test(req.url)) d.queue.push(pass); else pass()
     })
     d.http.on('connection', s => { d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
   }
+  /// Keeps requests whose address looks like this waiting, until `open`.
+  hold(what) { this.held = what }
+  open() { this.held = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
   mend() { this.shut = false }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
@@ -35,7 +41,7 @@ class Door {
 
 before(async () => { ({ server, admin: api } = await readyServer()); door = await Door.open(server.url) }, { timeout: 120000 })
 after(async () => { await door?.close(); await server?.close() })
-afterEach(async () => { await person?.leave(); person = app = null; door.mend() })
+afterEach(async () => { await person?.leave(); person = app = null; door.mend(); door.open() })
 
 /// One behaviour, with a new person who has never used the client and nothing watched yet.
 const scenario = (title, fn, ms = 60000) => test(`${title} [${CLIENT}]`, { timeout: ms }, async () => {
@@ -360,9 +366,9 @@ scenario('APP-26 the end of a film marks it watched', async () => {
   await app.key('right')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
 })
-scenario('APP-27 subtitles can be turned on and off', async () => {
+scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await home(); await play('Deep Trench'); await app.click('Subtitles', 'button')
-  await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
+  await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); await boxed('Hello from the trench'); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
 })
@@ -408,24 +414,56 @@ scenario('APP-29 the controls get out of the way', async () => {
   await until('the controls to go again', async () => !(await words()), 8000)
 })
 
-scenario('APP-760 dragging the slider shows the film at that place', async () => {
-  const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)'; mkdirSync(join(dir, name), { recursive: true })
-  const part = c => ['-f', 'lavfi', '-t', '40', '-i', `color=${c}:size=320x180:rate=5`]
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...part('red'), ...part('lime'), ...part('blue'), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
+/// Plays a film that is red for 40 s, then green and then blue, and holds it in the red part. `most` seconds of it, if less.
+const striped = async (fn, most = 120, before = () => {}) => {
+  const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)', f = join(person.home, 'line.png'); mkdirSync(join(dir, name), { recursive: true })
+  const part = c => ['-f', 'lavfi', '-t', `${Math.min(most, 40)}`, '-i', `color=${c}:size=320x180:rate=5`], all = most < 120 ? ['red'] : ['red', 'lime', 'blue']
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...all.flatMap(part), '-filter_complex', `concat=n=${all.length}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
   assert.equal((await addLibrary(api, 'Stripes', 'movies', dir)).status, 204)
   try {
-    await scan(api, 'Striped', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0))
-    await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
-    const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await app.click('Pause', 'button')
-    const bar = await app.see('Position'), at = s => ({ x: bar.x + 7 + (bar.w - 14) * s / 120, y: bar.y + bar.h / 2 }), f = join(person.home, 'drag.png')
-    // The colours of a small box right above the pointer.
+    await scan(api, 'Striped', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0)); before()
+    const from = door.log.length; await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await moves(); await app.click('Pause', 'button'); await app.see('Play', { role: 'button' })
+    const bar = await app.see('Position'), at = s => ({ x: bar.x + 7 + (bar.w - 14) * s / most, y: bar.y + bar.h / 2 })
+    // The colours of a small box right above a place on the line.
     const above = async s => { await app.screenshot(f); const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=40:20:${Math.round(at(s).x) - 20}:${Math.round(bar.y) - 90},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-']); return { r, g, b } }
-    const asked = door.log.length; await app.hold(at(2), at(30), at(60)); await until('a green preview', async () => { const c = await above(60); return c.g > 150 && c.r < 90 && c.b < 90 }, 10000)
-    await app.pull(at(100)); await until('a blue preview', async () => { const c = await above(100); return c.b > 150 && c.r < 90 && c.g < 90 }, 2000)
-    assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(door.log.slice(asked).filter(l => /Trickplay/.test(l)).length, 1, 'one sheet is enough')
-    await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => { const c = await above(60); return !(c.g > 150) }, 3000)
-  } finally { await api.del('/Library/VirtualFolders?name=Stripes&refreshLibrary=true') }
+    const green = async s => { const c = await above(s); return c.g > 150 && c.r < 90 && c.b < 90 }, blue = async s => { const c = await above(s); return c.b > 150 && c.r < 90 && c.g < 90 }
+    await fn({ at, above, green, blue, red, bar, sheets: () => door.log.slice(from).filter(l => /Trickplay/.test(l)).length })
+  } finally { door.open(); await api.del('/Library/VirtualFolders?name=Stripes&refreshLibrary=true') }
+}
+/// Whether what is right before these words is dark, over a film with a strong colour.
+const boxed = async words => {
+  const { x, y, h } = await app.see(words), f = join(person.home, 'box.png'), { execFileSync } = await import('node:child_process'); await app.screenshot(f)
+  const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:4:${Math.round(x) - 7}:${Math.round(y + h / 2) - 2},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
+  assert.ok(Math.max(r, g, b) < 100, `before "${words}" it is ${r},${g},${b}`)
+}
+scenario('APP-760 dragging the slider shows the film at that place', () => striped(async ({ at, green, blue, red, sheets }) => {
+  await app.hold(at(2), at(30), at(60)); await until('a green preview', () => green(60), 10000)
+  await app.pull(at(100)); await until('a blue preview', () => blue(100), 2000)
+  assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(sheets(), 1, 'one sheet is enough')
+  await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => !(await green(60)), 3000)
+}))
+scenario('APP-1690 APP-1693 pointing at the time line shows the film at that place', () => striped(async ({ at, above, green, blue, red, bar }) => {
+  const was = await app.position(); await app.pull(at(60.5)); await until('a green preview', () => green(60), 10000); await boxed('1:00')
+  await app.pull(at(100.5)); await until('a blue preview', () => blue(100), 2000); assert.ok(await app.find('1:40')); assert.ok(!(await green(60)))
+  const { x, y, w, h } = await app.find('Position'); assert.deepEqual([x, y, w, h], [bar.x, bar.y, bar.w, bar.h], 'nothing moves'); assert.equal(await app.position(), was); assert.ok(red(await app.picture()))
+  await app.pull({ x: at(100).x, y: 300 }); await until('the preview to go', async () => red(await above(100)), 3000); await app.gone('1:40', 2000)
+}))
+scenario('APP-1691 jumping with the keys shows where to', () => striped(async ({ green }) => {
+  await app.pull({ x: 640, y: 200 }); const was = await app.position(); for (let n = 0; n < 5; n++) await app.key('right'); await until('the jump', async () => Math.abs(await app.position() - was - 50) <= 2, 5000)
+  await until('a green preview', () => green(was + 50), 10000)
+}))
+scenario('APP-1692 the time alone until there is a picture, and pictures that are asked for early', async () => {
+  await striped(async ({ at, above, green, red, bar, sheets }) => {
+    // The sheet around the start has been asked for already, and is held back here.
+    await until('the sheet to be asked for', () => sheets() === 1, 5000); await app.pull(at(60.5)); await app.see('1:00'); assert.ok(red(await above(60)), 'no empty box')
+    const time = await app.find('1:00'); door.open(); await until('a green preview', () => green(60), 10000)
+    const now = await app.find('1:00'); assert.deepEqual([now.x, now.y], [time.x, time.y], 'the time stays'); assert.equal((await app.find('Position')).y, bar.y); assert.equal(sheets(), 1)
+  }, 120, () => door.hold(/Trickplay/))
 })
+scenario('APP-1692 a film without pictures shows the time', () => striped(async ({ at, above, red, sheets }) => {
+  await app.pull(at(5.5)); await app.see('0:05'); await sleep(500); assert.ok(red(await above(5))); assert.equal(sheets(), 0)
+}, 9))
 
 // --- using it ---------------------------------------------------------------------------------
 /// Tabs until `name` has the focus. Without a window, Firefox has nothing of its own after the last
