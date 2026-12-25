@@ -252,4 +252,24 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       })
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
+
+  test('HARD-1206 HARD-1207 a network drive that hangs', async () => {
+    const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
+    try {
+      mkdirSync(join(far, 'Far (2001)')); copyFileSync(clip, join(far, 'Far (2001)/Far (2001).mp4'))
+      await withServer(async (api, server) => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), soon = p => Promise.race([p, sleep(3000).then(() => ({ status: 'nothing in 3 s' }))])
+        assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204)
+        // Someone looks through the drive, and a scan does.
+        disk('hanging'); await api.post('/Library/Refresh'); const looks = api.get(`/Environment/DirectoryContents?path=${encodeURIComponent(far)}&includeFiles=true`)
+        await sleep(200)
+        assert.equal((await soon(api.anon('tv').signIn())).status, 200); assert.equal((await soon(api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206)
+        disk(); assert.equal((await soon(looks)).status, 200); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
+        // It is told to stop while a scan is stuck, and killed when it doesn't.
+        disk('hanging'); await api.post('/Library/Refresh'); await sleep(500); assert.equal((await api.report('/Progress', film.Id, 123)).status, 204)
+        server.proc.kill('SIGTERM'); await sleep(3000); server.proc.kill('SIGKILL'); await server.exited; disk(); await server.start()
+        assert.equal((await api.state(film.Id)).PlaybackPositionTicks, 123e7)
+      })
+    } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
 })

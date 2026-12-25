@@ -485,6 +485,9 @@ fn App.sign_in(mut a: App) {
         a.note = "Enter your name"
         return
     }
+    // Pressed twice, only the last one counts. Or the first answer signs in, and the second one does it again
+    // later, wherever the person is by then.
+    a.waiting.retain { w => !(w.want is .SignIn) }
     if a.asks_server() && parts_of(a.server.value).port.is_empty() && a.me.server != a.picked {
         a.hunt_for(.SignIn, a.server.value, "")
         a.note = "Looking for the server…"
