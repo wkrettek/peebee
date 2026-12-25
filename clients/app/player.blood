@@ -787,6 +787,8 @@ fn along(e: ui.DragEvent) -> f64 {
 
 /// How wide a preview is drawn.
 const PREVIEW: f32 = 240.0
+/// Room for the time alone, also where letters count as wide, so that it stays on one line.
+const TIME_ROOM: f32 = 120.0
 
 /// What the film shows at `at`, and the time there, over that place on the slider. Until there is a picture it
 /// is the time alone.
@@ -800,7 +802,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let n = p.number(at)
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
-    let w = if picture is .Some(_) { std.num.min(std.num.min(PREVIEW, p.w.to_f32()), room) } else { TIME_WIDTH }
+    let w = if picture is .Some(_) { std.num.min(std.num.min(PREVIEW, p.w.to_f32()), room) } else { std.num.min(TIME_ROOM, room) }
     let left = std.num.min(std.num.max(middle - w / 2.0, 0.0), room - w)
     v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
@@ -856,14 +858,14 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
             let to = length * along(e)
             match e.kind { .Start | .Move => .Some(Msg.Drag(to)), .End => .Some(Msg.Jump(to)), .Cancel => .Some(Msg.Undrag) }
         })
+        // On the button too, because whatever hears the pointer is a stop for the Tab key.
+        v.on_input({ move e =>
+            let across = e.rect.w - THUMB
+            let r = if across > 0.0 { std.num.min(std.num.max((e.x - THUMB / 2.0) / across, 0.0), 1.0) } else { 0.0 }
+            match e.kind { .Move => .Send(Msg.Point(length * r.to_f64())), .Leave => .Send(Msg.Unpoint), _ => .Pass }
+        })
         looks(width, part, owner, t, mut v)
     }
-    // A finger only points while it drags.
-    v.on_input({ move e =>
-        let across = e.rect.w - THUMB
-        let r = if across > 0.0 { std.num.min(std.num.max((e.x - THUMB / 2.0) / across, 0.0), 1.0) } else { 0.0 }
-        match e.kind { .Move => .Send(Msg.Point(length * r.to_f64())), .Leave => .Send(Msg.Unpoint), _ => .Pass }
-    })
 }
 
 /// How a slider looks that is at `part`, from 0 to 1. `owner` is what has the focus.

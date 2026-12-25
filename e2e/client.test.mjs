@@ -465,7 +465,7 @@ scenario('APP-1692 the time alone until there is a picture, and pictures that ar
     // The sheet around the start has been asked for already, and is held back here.
     await until('the sheet to be asked for', () => sheets() === 1, 5000); await app.pull(at(60.5)); await app.see('1:00'); assert.ok(red(await above(60)), 'no empty box')
     const time = await app.find('1:00'); door.open(); await until('a green preview', () => green(60), 10000)
-    const now = await app.find('1:00'); assert.deepEqual([now.x, now.y], [time.x, time.y], 'the time stays'); assert.equal((await app.find('Position')).y, bar.y); assert.equal(sheets(), 1)
+    const now = await app.find('1:00'); near(now.x + now.w / 2, time.x + time.w / 2, 1, 'the time stays, across'); near(now.y, time.y, 1, 'the time stays, down'); assert.equal((await app.find('Position')).y, bar.y); assert.equal(sheets(), 1)
   }, 120, () => door.hold(/Trickplay/))
 })
 scenario('APP-1692 a film without pictures shows the time', () => striped(async ({ at, above, red, sheets }) => {
