@@ -214,7 +214,7 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
           const at = (150 + n) * 1e7; assert.equal((await api.report('/Stopped', film.Id, 150 + n)).status, 204)
           // Films go on playing.
           assert.equal((await api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-99' } })).status, 206)
-          disk(); await until('saving again', async () => (await save(`kept${n}`)).status === 204, 5000)
+          disk(); await until('saving again', async () => (await Promise.race([save(`kept${n}`), sleep(2000).then(() => ({}))])).status === 204, 5000)
           await server.restart()
           assert.equal((await bobs.get('/Users/Me')).status, 200, `${how}: signed out`)
           assert.equal((await api.state(film.Id)).PlaybackPositionTicks, at, `${how}: where the film was stopped`)
