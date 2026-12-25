@@ -1,9 +1,9 @@
 #!/bin/sh
 # For the maintainer: tries a pull request, or a branch, as it would be after merging into main.
-#   tools/review.sh 12 [APP-10 ...]     or     tools/review.sh some-branch
+#   tools/review.sh 12     or     tools/review.sh some-branch
 # Works in its own folder, so nothing here changes. It shows what to read, then builds and tests.
 set -eu
-what="${1:?usage: tools/review.sh PULL_REQUEST|BRANCH [CLIENT TEST ID ...]}"; shift
+what="${1:?usage: tools/review.sh PULL_REQUEST|BRANCH}"
 root=$(cd "$(dirname "$0")/.." && pwd); tools="${PEEBEE_TOOLS:-$HOME/.peebee}"; dir="$tools/review"
 # shellcheck disable=SC1091
 . "$tools/env"
@@ -23,29 +23,18 @@ bad=0
 step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; tail -40 "$tools/review.log"; return; }; grep -E '^ℹ (tests|pass|fail)|behaviours|not good' "$tools/review.log" || echo ok; }
 step e2e/run.sh spec
 [ -x build.sh ] && step ./build.sh
-# What nobody has written yet fails, so what counts is that nothing which passed on main stops passing.
-suite() { # NAME [ID ...]
-  name=$1; shift; new="$tools/passes-$name"; old="$tools/main-passes-$name"; touch "$old"
-  echo "== e2e/run.sh $name $*"
-  e2e/run.sh "$name" "$@" > "$tools/review.log" 2>&1 || true
-  sed -n 's/^ *✔ \([A-Z]*-[0-9].*\) (.*/\1/p' "$tools/review.log" | sort -u > "$new"
+# Everything has to pass. A behaviour that lost its test fails the spec check above.
+suite() {
+  echo "== e2e/run.sh $1"
+  e2e/run.sh "$1" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; grep -E '^ *✖|Error:|screen:' "$tools/review.log" | sort -u | head -20; }
   grep -E '^ℹ (tests|pass|fail)' "$tools/review.log" || bad=1
-  lost=$(comm -23 "$old" "$new"); [ -z "$lost" ] || { bad=1; echo "STOPPED PASSING:"; echo "$lost"; }
-  echo "newly passing:"; comm -13 "$old" "$new" | sed 's/^/  /'
 }
 [ -x build/peebee ] && suite peebee
-# A client test for a missing screen waits 10 s for it, so only run what passed before and what you name.
-if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^clients/'; then
-  for c in web native; do
-    ids=$( (grep -oE '^APP-[0-9]+' "$tools/main-passes-$c" 2>/dev/null || true; [ $# -eq 0 ] || printf '%s\n' "$@") | sort -u)
-    { [ "$c" = web ] && [ ! -d build/web ]; } || { [ "$c" = native ] && [ ! -x build/peebee-native ]; } || [ -z "$ids" ] && continue
-    # shellcheck disable=SC2086
-    suite "$c" $ids
-  done
+if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^(clients/|e2e/client)'; then
+  [ ! -d build/web ] || suite web
+  [ ! -x build/peebee-native ] || suite native
 fi
 echo "== $([ $bad = 0 ] && echo 'all passed' || echo 'NOT READY')"
 # Merges only the commit that was tested here. If someone has pushed since, GitHub refuses.
 case "$what" in *[!0-9]*) ;; *) [ $bad = 1 ] || echo "gh api -X PUT repos/wkrettek/peebee/pulls/$what/merge -f merge_method=squash -f sha=$(git rev-parse "refs/review/$what")" ;; esac
-# After merging, make this the new standard:
-#   for f in ~/.peebee/passes-*; do cp "$f" "$(dirname "$f")/main-$(basename "$f")"; done
 exit $bad
