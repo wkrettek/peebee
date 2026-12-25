@@ -612,6 +612,8 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
 | APP-1222 | On a touch screen, a tap while the controls are hidden only shows them, whatever is under the finger. |
+| APP-1223 | The player has "Mute" and "Volume". M and the up and down arrow keys do the same. The next film is as loud as the last, also after closing the client, which then never starts muted. Where only the device itself sets the volume, as on an iPhone, neither is there. |
+| APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 
 ---

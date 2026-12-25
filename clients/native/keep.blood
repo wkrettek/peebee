@@ -16,6 +16,10 @@ fn Keep.saved(k: Keep) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${k.d
 fn Keep.save(k: Keep, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_private("${k.dir}/session.json", text)? }
 fn Keep.forget(k: Keep) needs { std.sys.Fs } { std.sys.Fs.remove("${k.dir}/session.json") ?? () }
 
+/// What stays whoever is signed in, such as the volume.
+fn Keep.kept(k: Keep) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${k.dir}/likes.json") ?? "" }
+fn Keep.keep(k: Keep, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_private("${k.dir}/likes.json", text)? }
+
 /// This installation's random name, made the first time.
 fn Keep.device(k: Keep) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let path = "${k.dir}/device"
