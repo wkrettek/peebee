@@ -45,6 +45,8 @@ pub enum Event {
     Moved
     /// The window is closing. Do what [[App.take]] then gives before it does.
     Closing
+    /// Go on from this screen to each of these, as [[App.trail]] names them.
+    Follow { trail: Vec<str> }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
 }
@@ -244,7 +246,57 @@ pub fn App.hear(mut a: App, move e: Event) {
         }
         .Moved => a.player.awake = a.player.at + STAY
         .Closing => a.closing()
+        .Follow { trail } => a.follow_trail(trail)
     }
+}
+
+/// The screens from home to this one, for a browser's history and addresses. Home itself isn't in it.
+pub fn App.trail(a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in a.screens {
+        match s {
+            .SignIn | .Welcome | .Home => {}
+            .AddLibrary => out.push("add-library")
+            .Library { id, name: _ } => out.push("library/$id")
+            .Page { id } => out.push("item/$id")
+            .Player => out.push("play/${a.player.item}")
+        }
+    }
+    out
+}
+
+/// Opens screens by their names in [[App.trail]], up to the first that makes no sense. Anyone can write
+/// an address, so nothing in one is trusted.
+fn App.follow_trail(mut a: App, trail: Vec<str>) {
+    for step in trail {
+        if a.me.token.is_empty() || a.screen() is .Player { return }
+        if step == "add-library" {
+            if !a.me.admin || a.screen() is .AddLibrary { return }
+            a.new_library()
+            continue
+        }
+        let parts = step.split("/")
+        if parts.len() != 2 || !is_id(parts[1]) { return }
+        let id = parts[1].clone()
+        match parts[0] {
+            "library" => {
+                let name = if a.views.find_index({ v => v.id == id }) is .Some(n) { a.views[n].name.clone() } else { "" }
+                a.go(.Library { id, name })
+            }
+            "item" => a.go(.Page { id })
+            "play" => {
+                let from = if a.item(id) is .Some(i) { i.position } else { 0 }
+                a.play(id, from.to_f64() / 10000000.0)
+            }
+            _ => return
+        }
+    }
+}
+
+fn is_id(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if !(std.text.is_ascii_digit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-') { return false } }
+    b.len() > 0
 }
 
 /// The server's address as typed, with what people leave out filled in.
@@ -403,6 +455,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 for i in 0..items.len() {
                     if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
+                // One that was opened by its address has no name until now.
+                for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Found { term } => a.found(term, items_in(v), id)
