@@ -228,21 +228,38 @@ priv fn resume(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
 priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     let only = a.q_id("seriesId")?
+    let resumable = !a.q_is("enableResumable", "false")
+    let since: Option<i64> = if a.q("nextUpDateCutoff") is .Some(d) && !d.is_empty() { .Some((std.time.parse_rfc3339(d) catch { _ => fail peebee.Refuse { status: 400 } }).ns) } else { .None }
     let found: Vec<(peebee.Id, i64)> = []
     for show in st.shows_with_episodes() {
         if only is .Some(o) && o != show { continue }
         let places = st.watch_order(show)
         let next = Option<peebee.Id>.None
+        // An episode that was stopped halfway in a show of which none is finished.
+        let begun = Option<(peebee.Id, i64)>.None
+        let last: Option<i64> = .None
         for step in 0..places.len() {
             let e = st.items[places[places.len() - 1 - step]]
             if e.season_number == .Some(0) { continue }
             let w = st.watch(user, e.id)
             if w.played {
-                if next is .Some(n) { found.push((n, w.last)) }
+                last = .Some(w.last)
                 break
             }
             next = .Some(e.id)
+            if w.position > 0 { begun = .Some((e.id, w.last)) }
         }
+        if last is .None {
+            if begun is .Some(b) {
+                next = .Some(b.0)
+                last = .Some(b.1)
+            // On a show's own page there is always something to begin with.
+            } else if only is .Some(_) { last = .Some(0) } else { continue }
+        }
+        let (.Some(n), .Some(when)) = (next, last) else { continue }
+        if !resumable && st.watch(user, n).position > 0 { continue }
+        if since is .Some(s) && when < s { continue }
+        found.push((n, when))
     }
     page(a, mut found, mut st)?
 }

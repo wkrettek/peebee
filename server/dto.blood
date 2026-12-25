@@ -227,8 +227,9 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.full {
         unknown(mut j, i.id)
-        if plays { j.raw("Trickplay", "{}") }
+        if plays { peebee.previews.describe(mut j, i) }
     } else {
+        if plays && d.has("Trickplay") { peebee.previews.describe(mut j, i) }
         if d.has("ProviderIds") { j.raw("ProviderIds", "{}") }
         if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
         for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
