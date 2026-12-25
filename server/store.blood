@@ -340,12 +340,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         sql.exec_script(SCHEMA)?
         let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('shape', $SHAPE)".exec()?
     }
-    // Added later.
-    if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
-    if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
-    if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("rights") { sql.exec_script("ALTER TABLE users ADD COLUMN rights TEXT NOT NULL DEFAULT ''")? }
-    if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
-    if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
+    add_columns()?
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
@@ -406,6 +401,26 @@ pub fn State.own_port(_st: State) -> Option<u16> needs { sql.Db } fails { sql.Er
     if n > 0 && n < 65536 { .Some(n.to_u16()) } else { .None }
 }
 pub fn State.keep_port(_st: State, port: u16) needs { sql.Db } fails { sql.Error } { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('port', ${"$port"})".exec()? }
+
+/// What was added to the tables later.
+priv fn add_columns() needs { sql.Db } fails { sql.Error } {
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("rights") { sql.exec_script("ALTER TABLE users ADD COLUMN rights TEXT NOT NULL DEFAULT ''")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
+}
+
+/// Loads a copy of a database that can't be opened at the moment. That goes for one that is set up, and as this version keeps it.
+pub fn State.load_copy() -> State needs { sql.Db, std.sys.Random, std.sys.Clock, std.sys.Stdio } fails { sql.Error, std.os.Errno } {
+    if sql"SELECT value FROM settings WHERE name = 'shape'".scalar_opt<str>()? != .Some(SHAPE) { fail sql.Error.Usage }
+    let st = State.load()?
+    if !st.ready { fail sql.Error.Usage }
+    st.broken = true
+    st.still_broken()
+    st.tell_owner()
+    st
+}
 
 priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     if sql"SELECT value FROM settings WHERE name = $name".scalar_opt<str>()? is .Some(v) { return v }
@@ -604,6 +619,9 @@ pub fn State.look_at_database(mut st: State) needs { sql.Db, std.sys.Clock, std.
     if st.broken || !((try sql"SELECT 1".exec()) is .Err(.Transaction)) { return }
     st.broken = true
     st.next_try = std.sys.Clock.now() + TRY_AGAIN_NS
+    st.tell_owner()
+}
+priv fn State.tell_owner(mut st: State) needs { std.sys.Stdio } {
     if st.said { return }
     st.said = true
     std.sys.Stdio.eprintln("peebee: nothing can be saved at the moment. Is the disk full? Films go on playing, and it is tried again every second.")
@@ -655,6 +673,12 @@ pub fn State.closing(mut st: State) {
 /// Call it once the database is open again. Saves what has waited.
 pub fn State.mended(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     st.broken = false
+    // It may be the first time that this version opens it.
+    add_columns() catch { e => {
+        st.look_at_database()
+        if !st.broken { std.sys.Stdio.eprintln("peebee: the database is open again, but can't be brought up to date: $e") }
+        return
+    } }
     st.settle_soon()
     st.save_positions()
     // Something may be read and still not be written.
