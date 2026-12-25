@@ -116,6 +116,7 @@ export const CALLS = {
   'GET users': row('admin', '/Users', FOR_USERS),
   'POST users/new': row('admin', '/Users/New'),
   'DELETE users/*': row('admin', c => `/Users/${c.none}`),
+  'POST users/*/policy': row('admin', c => `/Users/${c.none}/Policy`),
   'GET library/virtualfolders': row('admin', '/Library/VirtualFolders'),
   'POST library/virtualfolders': row('admin', '/Library/VirtualFolders'),
   'DELETE library/virtualfolders': row('admin', '/Library/VirtualFolders?name=no-such-library'),

@@ -60,7 +60,7 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
     }
 }
 
-priv fn json(text: str) -> peebee.Answer {
+pub fn json(text: str) -> peebee.Answer {
     let out = std.bytes.Bytes.new()
     out.push_str(text)
     .Reply(http.Response.bytes(200, out.into_vec()).with_content_type("application/json; charset=utf-8"))
@@ -89,12 +89,12 @@ priv fn counts(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
     j.open("{")
     for (name, kind) in [("MovieCount", peebee.Kind.Movie), ("SeriesCount", peebee.Kind.Series), ("EpisodeCount", peebee.Kind.Episode)] {
         let n: i64 = 0
-        for i in st.items { if i.kind == kind && counted(i.id, liked, user, st) { n += 1 } }
+        for i in st.items { if i.kind == kind && st.sees(user, i.id) && counted(i.id, liked, user, st) { n += 1 } }
         j.n(name, n)
     }
     for name in ["ArtistCount", "ProgramCount", "TrailerCount", "SongCount", "AlbumCount", "MusicVideoCount", "BoxSetCount", "BookCount"] { j.n(name, 0) }
-    let all: i64 = if liked == .Some(true) { 0 } else { st.libraries.len().to_i64() }
-    for i in st.items { if counted(i.id, liked, user, st) { all += 1 } }
+    let all: i64 = if liked == .Some(true) { 0 } else { st.libraries_of(user).len().to_i64() }
+    for i in st.items { if st.sees(user, i.id) && counted(i.id, liked, user, st) { all += 1 } }
     j.n("ItemCount", all)
     j.close("}")
     j.reply()
@@ -104,12 +104,13 @@ priv fn counts(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
 /// languages, which only the second does. Those are of the kinds asked for, where a show stands for its episodes.
 priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let parent = a.q_id("parentId")?
+    let user = a.user()?.id
     let j = peebee.J.new()
     j.open("{")
     j.lists(["Genres", "Tags"])
     if first {
         let years: Vec<i64> = []
-        for i in st.items { if (parent is .None || parent == .Some(i.library)) && i.year is .Some(y) && !years.contains(y) { years.push(y) } }
+        for i in st.items { if (parent is .None || parent == .Some(i.library)) && st.sees(user, i.id) && i.year is .Some(y) && !years.contains(y) { years.push(y) } }
         years.sort_by { x, y => x.cmp(y) }
         j.lists(["OfficialRatings"])
         j.raw("Years", std.json.encode<Vec<i64>>(years))
@@ -120,7 +121,7 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
         let sounds: Set<str> = Set.new()
         let words: Set<str> = Set.new()
         for i in st.items {
-            if !(if i.kind == .Movie { films } else { i.kind == .Episode && episodes }) || !(parent is .None || parent == .Some(i.library)) { continue }
+            if !(if i.kind == .Movie { films } else { i.kind == .Episode && episodes }) || !(parent is .None || parent == .Some(i.library)) || !st.sees(user, i.id) { continue }
             for b in i.beside { let _ = words.insert(peebee.tracks.language_of(b.track)) }
             for t in i.media.tracks { if t.kind == "Audio" { let _ = sounds.insert(peebee.tracks.language_of(t)) } else if t.kind == "Subtitle" { let _ = words.insert(peebee.tracks.language_of(t)) } }
         }
