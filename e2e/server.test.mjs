@@ -182,13 +182,14 @@ describe('which port', { concurrency: false, timeout: 60000 }, () => {
   // Makes sure that 8096 is taken, and says which port is the first free one after it.
   const crowd = async (o = { name: 'den' }) => { const s = await hold(8096, o); for (const p of ALL.slice(1)) if (await free(p)) return [s, p]; throw Error('no free port to test with') }
   after(async () => { for (const s of started) if (s.code === null) await stop(s); for (const s of held) await letGo(s) })
-  const only = TARGET === 'peebee' ? {} : { skip: 'about our own command' }
+  // About our own command, so there is nothing to try with Jellyfin.
+  const ours = f => TARGET === 'peebee' ? f : () => {}
 
   test('DIFF-1540 the usual port is taken', async () => {
     if (TARGET === 'jellyfin') { const s = new Server(); s.dir = folder(); s.port = (await hold(0)).address().port; s.url = `http://127.0.0.1:${s.port}`; await assert.rejects(s.start(), /exited|did not answer/); return }
     const [other, next] = await crowd(), s = await start(folder()); assert.equal(s.port, next); assert.equal((await fetch(`http://127.0.0.1:${next}/System/Info/Public`)).status, 200); await stop(s); await letGo(other)
   })
-  test('PORT-1 PORT-2 a port that is picked is said and kept', only, async () => {
+  test('PORT-1 PORT-2 a port that is picked is said and kept', ours(async () => {
     const [other, next] = await crowd(), dir = folder(); let s = await start(dir); assert.equal(s.port, next)
     if (other) assert.match(s.said, /8096 is taken by Jellyfin/); assert.match(s.said, new RegExp(`http://localhost:${next}`)); await stop(s); await letGo(other)
     // Jellyfin is gone, and apps still know this server by its own port. Two starts in a row must not see each other's ends.
@@ -197,32 +198,32 @@ describe('which port', { concurrency: false, timeout: 60000 }, () => {
     const first = folder(); s = await start(first); assert.equal(s.port, 8096); assert.ok(!/taken/.test(s.said)); await stop(s)
     // 8096 is kept in the same way.
     const late = await hold(8096, { name: 'den' }); s = await start(first); assert.equal(s.port, next); assert.match(s.said, /usual/); await stop(s); await letGo(late); s = await start(first); assert.equal(s.port, 8096); await stop(s)
-  })
-  test('PORT-1 whatever is there', only, async () => {
+  }))
+  test('PORT-1 whatever is there', ours(async () => {
     // A program that isn't Jellyfin, one that never says a word, and one that has the port only for another address.
     for (const o of [{}, { deaf: true }, { host: '0.0.0.0' }]) { const [other, next] = await crowd(o), at = Date.now(), s = await start(folder()); assert.equal(s.port, next); assert.ok(Date.now() - at < 4000); if (other) assert.match(s.said, /8096 is taken by another program/); await stop(s); await letGo(other) }
     // Jellyfin, while it starts
     { const [other, next] = await crowd({ loading: true }), s = await start(folder()); assert.equal(s.port, next); if (other) assert.match(s.said, /taken by Jellyfin/); await stop(s); await letGo(other) }
     // In a container, or with IPv6 only
     const six = await hold(8096, { name: 'den', host: '::1' }); if (six) { const s = await start(folder()); assert.notEqual(s.port, 8096); await stop(s); await letGo(six) }
-  })
-  test('PORT-3 its own port is taken', only, async () => {
+  }))
+  test('PORT-3 its own port is taken', ours(async () => {
     const [other, own] = await crowd(), dir = folder(); let s = await start(dir); assert.equal(s.port, own); await stop(s)
     const thief = await hold(own); s = await start(dir); assert.ok(s.port && s.port !== own && s.port !== 8096); assert.match(s.said, new RegExp(`usual port ${own}`)); await stop(s); await letGo(thief)
     s = await start(dir); assert.equal(s.port, own); await stop(s); await letGo(other)
-  })
-  test('PORT-4 a port that was asked for', only, async () => {
+  }))
+  test('PORT-4 a port that was asked for', ours(async () => {
     const [other, next] = await crowd(), dir = folder(); let s = await start(dir, '--port', '8096'); assert.deepEqual([s.port, s.code], [null, 1]); assert.match(s.said, other ? /port 8096 is taken by Jellyfin/ : /port 8096 is taken/)
     const far = ALL.at(-1); if (next !== far && await free(far)) { s = await start(dir, '--port', `${far}`); assert.equal(s.port, far); await stop(s); s = await start(dir); assert.equal(s.port, next, 'it was kept'); await stop(s) } await letGo(other)
-  })
-  test('PORT-5 no port is left', only, async () => {
+  }))
+  test('PORT-5 no port is left', ours(async () => {
     const mine = []; for (const p of ALL) mine.push(await hold(p)); const s = await start(folder()); assert.deepEqual([s.port, s.code], [null, 1]); assert.match(s.said, /8096 to 8105/); for (const h of mine) await letGo(h)
-  })
-  test('PORT-6 one server for each folder', only, async () => {
+  }))
+  test('PORT-6 one server for each folder', ours(async () => {
     const dir = folder(), s = await start(dir); assert.ok(s.port); for (const args of [[], ['--port', `${await freePort()}`]]) { const two = await start(dir, ...args); assert.deepEqual([two.port, two.code], [null, 1]); assert.match(two.said, /already/) }
     // One that was killed leaves nothing in the way.
     s.p.kill('SIGKILL'); await s.over; const again = await start(dir); assert.equal(again.port, s.port); await stop(again)
-  })
+  }))
 })
 
 // On a server of its own, because it restarts it and changes how long Jellyfin waits.

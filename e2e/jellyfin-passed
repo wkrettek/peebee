@@ -19,6 +19,12 @@ fad756a6b54dc158 APPS-5 what a film does not have is an empty list
 b078f911a9dcbe53 APPS-7 counts, years, and what an item is in
 fb513bc372cb210e APPS-8 fields that strict apps need
 cc365231c562b823 DIFF-1540 the usual port is taken
+d8524628925d01e7 PORT-1 PORT-2 a port that is picked is said and kept
+bc4f0366910f07ef PORT-1 whatever is there
+902cf56af0e55102 PORT-3 its own port is taken
+8922add09bf6c3a2 PORT-4 a port that was asked for
+b60bf09bf983c8b2 PORT-5 no port is left
+1d32b450b488e43f PORT-6 one server for each folder
 393629595ab2fadd LIB-12 DIFF-28 a film is noticed once it is whole
 d015c42040e41476 LIB-13 renamed, replaced and removed
 ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
