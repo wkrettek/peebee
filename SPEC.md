@@ -305,7 +305,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-4 | A scan adds new files and removes deleted ones. |
 | LIB-5 | A rescan keeps the ID and watch state of files that haven't changed. |
 | LIB-6 | A file that isn't really a video doesn't stop the scan. It is listed without a running time, so its owner can see that something is wrong. |
-| LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
+| LIB-7 | Without a title or year in an NFO file, a film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
 | LIB-28 | A year is also found elsewhere in a name, as in `Red.Tide.2019.1080p.WEB`, `Red Tide [2019]` or `Red Tide (2019) [1080p]`. The last one counts, and a name that starts with a number, such as `1917`, has none. |
 | LIB-29 | Films without years that lie together in a folder without a year are listed one by one, like those in LIB-11. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
@@ -322,6 +322,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-18 | A film's running time is how long it plays. What was cut from it without encoding it again doesn't count, though it is still in the file, and neither does a last subtitle that ends after the film. |
 | LIB-19 | A file or folder may have any name. One that looks like a command, SQL, HTML, an option or an address is listed as it is written, plays, and does nothing else. |
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
+| LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
+| LIB-781 | Without a plot, the description inside an MP4 supplies it. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
 
 ### Browsing
 
