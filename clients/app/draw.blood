@@ -123,7 +123,7 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 }
 
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.key(.Enter, ui.Mods {}, .SignIn)
+    v.key(.Enter, ui.Mods {}, .Enter)
     v.col("sign-in", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
         v.col("form", ui.Box { w: .Fill, max_w: 340.0, gap: 8.0 }) { mut v =>
             heading(mut v, "title", "Peebee")
