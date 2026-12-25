@@ -201,7 +201,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         }
         if !keys.dead && knock is .Some(k) { let _ = k.rearm() }
         if app.follow(mut scene) { scene.invalidate() }
-        let kind = scene.step_with(app, mut window, text, peebee.app.draw)
+        // With the widths of the font that it draws with, and not a guess from how many letters there are.
+        let kind = scene.step_host_with(app, mut window, peebee.app.draw)
         if !(kind is .Idle) { let _ = window.present(mut scene, kind, scene.wants_frame()) }
         if !o.tree.is_empty() {
             let now = std.json.encode<Vec<peebee.app.Seen>>(peebee.app.seen(scene))

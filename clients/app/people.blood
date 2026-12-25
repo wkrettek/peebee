@@ -180,7 +180,7 @@ fn tick(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme, move m
                     v.decorative()
                 }
             }
-            v.text("words", label, v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+            say(mut v, "words", label, ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
             v.decorative()
         }
     }

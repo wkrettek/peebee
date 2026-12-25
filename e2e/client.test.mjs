@@ -459,6 +459,16 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
   await app.press('seek', 5); await until('5 s', async () => Math.abs(await app.position() - 5) <= 1.5, 4000); await app.press('skip', 10); await until('15 s', async () => await app.position() >= 14, 4000); await is('the jump', o => o.at >= 14)
   await app.press('stop'); await app.see('Mark watched', { role: 'button' }); await until('no film', async () => !(await app.outside()), 5000)
 })
+scenario('APP-1227 words get the room they need', async () => {
+  // The same number of letters, so whoever only counts them makes both alike.
+  const names = ['WWWWWW', 'iiiiii'], dir = join(person.home, 'nothing'); mkdirSync(dir)
+  try {
+    for (const n of names) assert.equal((await addLibrary(api, n, 'movies', dir)).status, 204)
+    await home(); app = await person.reopen(); const widths = []
+    for (const n of names) { await app.see(n, { role: 'button' }); const button = (await app.find(n, 'button')).w; await app.click(n, 'button'); widths.push([button, (await app.see(n, { role: 'heading' })).w]); await app.click('Back', 'button') }
+    const [[wide, title], [narrow, thin]] = widths; assert.ok(wide - narrow > 30, `buttons of ${wide} and ${narrow}`); assert.ok(title > 2 * thin, `headings of ${title} and ${thin}`)
+  } finally { for (const n of names) await api.del(`/Library/VirtualFolders?name=${n}&refreshLibrary=false`) }
+})
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
