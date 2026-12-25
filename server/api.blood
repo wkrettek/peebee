@@ -328,6 +328,8 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
     }
 
     fn woken(mut out: Vec<serve.Done>, mut news: Vec<live.News>) {
+        // First the answers, then saving, so that none goes out before what it says is on the disk.
+        std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
         let more = std.sync.Shared.with_mutex(state) { mut st =>
             if st.is_saving() { st.save_more() }
             st.settle_soon()
@@ -340,7 +342,6 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         }
         // The loop looks after whoever is waiting before it comes back here.
         if more { waker.wake() }
-        std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
     }
 
     fn silent(token: Id) { std.sync.Shared.with_mutex(state) { mut st => st.ears.retain { t => t != token } } }
