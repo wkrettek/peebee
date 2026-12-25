@@ -1,0 +1,26 @@
+namespace peebee.app
+
+test "letters that need another font are found once, also in JSON's own way of writing them" {
+    assert new_letters("Amélie, Šašek, Дом, Ωμέγα — “so”… ½ ♥ 🎬", 0).is_empty()
+    assert new_letters("七人の侍 기생충 七", 0) == [(1, 0x4e03), (2, 0xae30)]
+    assert new_letters(r#"{"Name":"\u6620\u753b","Path":"C:\\u6620"}"#, 0) == [(1, 0x6620)]
+    assert new_letters("七人の侍", 2).is_empty()
+    assert new_letters("שלום مرحبا नमस्ते สวัสดี", 0) == [(3, 0x5e9), (4, 0x645), (5, 0x928), (15, 0xe2a)]
+    // Cut off in the middle of a letter.
+    assert new_letters(r#"\u66"#, 0).is_empty()
+}
+
+test "every kind of letters has fonts of its own" {
+    let seen: Vec<u8> = []
+    for kind in 1..KINDS + 1 { for w in 0u8..3 {
+        let f = face_of_letters(kind, w)
+        assert f >= ui.FACE_USER && !seen.contains(f)
+        seen.push(f)
+    } }
+    for c in [0x590u64, 0x6ff, 0x900, 0xdff, 0xe00, 0xeff, 0xfff, 0x1100, 0x17ff, 0x18af, 0x2e80, 0xac00, 0x20000] { assert letters_of(c) > 0 && letters_of(c) <= KINDS }
+    if std.os.target() is .Linux {
+        let bold = ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
+        assert lettered(bold, "Home").face == ui.FACE_SEMIBOLD
+        assert lettered(bold, "Akira アキラ").face == face_of_letters(1, 2)
+    }
+}

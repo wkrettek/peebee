@@ -104,6 +104,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 | DIFF-1163 | `S01E07-S01E08`, and `S01E09-x264` | one episode, and the episodes 9 to 264 | the episodes 7 and 8, and one episode | That is what they mean |
 | DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
+| DIFF-1165 | A folder inside a film's folder that has a year, when the inner one names no year or the same film, such as `Red Tide (2019)/Bonus Disc` or `Red Tide (2019)/Red.Tide.2019.1080p` | is a film called "Bonus Disc", or the same film once more | isn't listed | It goes with the film. A sequel in there says its own year |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
@@ -118,12 +119,12 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
 | DIFF-1880 | A film whose file has a name that isn't UTF-8 | lists it if its folder's name is good, but can't play it, and says nothing | not listed, and the log says so (LIB-1880) | Its owner can see what is wrong and rename it |
+| DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
+| DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
-| DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
-| DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -232,6 +233,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
+| APPS-170 | A date in a request may leave out the time, the seconds or the zone: `2025-12-25`, `2025-12-25T10:00`. Without a zone it is UTC. Anything that isn't a date is 400. |
 
 ### Signing in
 
@@ -281,7 +283,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | ID | Behaviour |
 |---|---|
 | LIMIT-1 | Someone who sees only some libraries finds nothing of the others: not in lists, searches, counts, filters, "latest", "next up" or "continue watching", and not by its ID. Asking for it, its picture, its file, its subtitles or its stream is 404, as if it weren't there, and so is marking it. |
-| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. |
+| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. `isDisabled` lists only those who are, or only the others. |
 | LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
 | LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
@@ -307,6 +309,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
+| LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
 | LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
 | LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. What is listed and hasn't changed stays listed all the while. |
@@ -341,7 +344,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. Whatever `fields` says, it changes no other answer. |
 | BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
-| BROWSE-19 | A parameter with nothing after it, such as `limit=`, counts as not given. |
+| BROWSE-19 | A parameter with nothing after it, such as `limit=`, or nothing but spaces, counts as not given. |
 | BROWSE-20 | A list asked for something that nothing here has, such as a genre, an actor or a rating, is empty. It never ignores the question. |
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
@@ -585,9 +588,9 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1208 | While a network drive hangs, films, posters and a new library on it wait or are refused, and nobody else notices: what is elsewhere plays, and people sign in. When a few wait already, whoever else asks for something on that drive gets 503 at once. After a minute, those who wait do too. |
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
 | HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and so are its subtitles. They can watch another. |
-| HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. The same goes for subtitles that have to be taken out of a film. |
-| HARD-1212 | If the copy of the day falls due while nothing can be saved, the server answers everybody as before once the disk works again, and makes the copy then. |
 | HARD-1880 | If a scan ends the server twice at the same file or folder, the next start leaves that one out, says so in the log, and lists the rest. What was listed from there stays listed. Another name for it, or another version of Peebee, tries it again. Ending once, as in a power cut, leaves nothing out, and neither does a server that was told to stop and had to be killed, because a drive hung. |
+| HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. Whoever runs out of film soonest comes first. The same goes for subtitles that have to be taken out of a film. |
+| HARD-1212 | If the copy of the day falls due while nothing can be saved, the server answers everybody as before once the disk works again, and makes the copy then. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 
@@ -718,7 +721,9 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1991 | When part of a screen can't be had, the app says so until it is there, and "Try again" asks for all that is missing. However late or in whatever order answers come, the screen ends up showing what the server has. |
 | APP-1226 | A place in a film isn't lost by one wrong press. After "Mark watched" on a film that you were in the middle of, and after "Play" where "Resume" was meant, its page says where you were, with "Undo", which brings the place back. It stays until you do something else there or leave the page. |
 | APP-1227 | Words are as wide as their letters need. In headings, buttons, messages and subtitles they are neither cut short nor squeezed while there is room for them. |
+| APP-1228 | Names and subtitles can be in any writing that the system has a font for: Japanese, Korean, Hindi, Thai, Arabic and so on. None is drawn as empty boxes. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
+| APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 ---
 

@@ -554,6 +554,7 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('BROWSE-19 parameters left empty', async () => {
     const r = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=&startIndex=&parentId=&searchTerm=`)
     assert.equal(r.status, 200); assert.equal(r.json.Items.length, 5)
+    const blank = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=%20&startIndex=%20&parentId=%20`); assert.deepEqual([blank.status, blank.json.Items?.length], [200, 5])
   })
   test('BROWSE-20 what nothing here has', async () => {
     const none = [...['genres', 'tags', 'studios', 'artists', 'person', 'officialRatings'].map(k => `${k}=x`), ...['genreIds', 'studioIds', 'personIds', 'artistIds', 'albumArtistIds', 'albumIds'].map(k => `${k}=${NOWHERE}`), 'minCommunityRating=2', 'maxPremiereDate=2030-01-01T00:00:00Z', 'seriesStatus=Ended', 'locationTypes=Virtual', 'videoTypes=Dvd',
@@ -1378,6 +1379,7 @@ describe('watch state', { concurrency: false }, () => {
     assert.deepEqual(kinds(await some('&mediaType=Video')), ['Episode', 'Movie']); assert.deepEqual(kinds(await some('')).filter(k => k !== 'Folder' && k !== 'CollectionFolder'), differs({ jellyfin: ['Episode', 'Movie', 'Season', 'Series'], peebee: ['Movie', 'Series'] }))
     const orders = new Set(); for (let i = 0; i < 12; i++) orders.add(names({ Items: await some('&type=Movie') }).join()); assert.ok(orders.size > 1, 'always the same order')
     assert.equal((await api.get(`/Users/${api.userId}/Suggestions?limit=1`)).json.Items.length, 1)
+    assert.equal((await api.get(`/Users/${api.userId}/Items/${films[0].Id}/UserData`)).json.ItemId.replaceAll('-', ''), films[0].Id)
   })
   T('BROWSE-1131 BROWSE-1132 what an app asks for, and what it doesn\'t want', async () => {
     const lists = [`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie`, `/Shows/${(await api.show()).Id}/Episodes?userId=${api.userId}`, `/Items/Latest?userId=${api.userId}&isPlayed=false`]
@@ -1651,6 +1653,7 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
   })
   test('LIMIT-2 switching someone off', async () => {
     assert.equal((await limit(kid.userId, { IsDisabled: true })).status, 204); assert.deepEqual([(await kid.get('/Users/Me')).status, await enter('kid')], [401, 403])
+    const which = async q => (await api.get(`/Users?isDisabled=${q}`)).json.map(u => u.Id === kid.userId); assert.deepEqual([await which(true), (await which(false)).includes(true)], [[true], false])
     await limit(kid.userId, { IsDisabled: false }); assert.deepEqual([(await kid.get('/Users/Me')).status, await enter('kid')], [401, 200])
   })
   test('DIFF-802 a film whose rating nobody knows', async () => {
@@ -1951,6 +1954,19 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       assert.deepEqual(order((await here()).map(i => [plain(i.Name), i.ProductionYear])), order(want))
     } finally { await api.del('/Library/VirtualFolders?name=Odd%20films&refreshLibrary=true') }
   })
+  test('LIB-30 DIFF-1165 films inside and beside the folders of others', async () => {
+    const films = join(tmp, 'nested-films'), clip = file('A Green Sea (2005)')
+    const want = { 'Tern (2003)/Tern (2003)': 'Tern (2003) 2003', 'Tern (2003)/Tern 2 (2009)/Tern 2 (2009)': 'Tern 2 (2009) 2009', 'Tern (2003)/Bonus Disc/Interview': differs({ jellyfin: 'Bonus Disc undefined', peebee: undefined }),
+      'Tern (2003)/Tern.2003.720p/Tern.2003.720p': differs({ jellyfin: 'Tern.2003.720p 2003', peebee: undefined }), 'Skua/Skua': 'Skua undefined', 'Skua/Dunlin/Dunlin': 'Dunlin undefined', 'Skua/Sample/skua-sample': undefined,
+      'Waders/Godwit': 'Godwit undefined', 'Waders/Knot/Knot': 'Knot undefined', 'Box (1990)/Ruff (1991)': 'Ruff 1991', 'Box (1990)/Avocet (1992)/Avocet (1992)': 'Avocet (1992) 1992', 'Grey.Plover.2011.1080p.WEB': 'Grey.Plover 2011' }
+    for (const f of Object.keys(want)) { mkdirSync(dirname(join(films, f)), { recursive: true }); copyFileSync(clip, join(films, `${f}.mp4`)) }
+    assert.equal((await addLibrary(api, 'Nested films', 'movies', films)).status, 204)
+    try {
+      const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(films)), all = Object.entries(want).filter(([, n]) => n).map(([f, n]) => `${f}: ${n}`).sort()
+      await scan(api, 'the nested films', async () => { const l = await here(); return l.length >= all.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual((await here()).map(i => `${i.Path.slice(films.length + 1, -4)}: ${i.Name} ${i.ProductionYear}`).sort(), all)
+    } finally { await api.del('/Library/VirtualFolders?name=Nested%20films&refreshLibrary=true') }
+  })
   test('LIB-8 removing a library leaves the files alone', async () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))
@@ -1966,6 +1982,11 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     const kinds = r => [...new Set((r.json.Items ?? r.json).map(i => i.Type))].sort(); assert.deepEqual(kinds(await api.get(`/UserItems/Resume?userId=${api.userId}&parentId=${lib}`)), differs({ jellyfin: ['Episode', 'Season', 'Series'], peebee: ['Episode'] }))
     await api.watched(await id('Halfway S01E01'), false); await api.watched(await id('Under Way S01E01'), false);
     assert.equal((await api.del('/Library/VirtualFolders?name=Begun')).status, 204)
+  })
+  test('APPS-170 dates that leave something out', async () => {
+    const ask = d => Promise.all([`/Shows/NextUp?userId=${api.userId}&nextUpDateCutoff=`, '/Items?recursive=true&includeItemTypes=Movie&minDateLastSaved='].map(async u => { const r = await api.get(u + encodeURIComponent(d)); return r.status === 200 ? r.json.Items.length > 0 : r.status })), [first] = await api.episodes(); await api.watched(first.Id)
+    for (const d of ['2001-12-25', '2001-12-25T10:00', '2001-12-25T10:00:00', '2001-12-25T10:00:00.123', '2001-12-25 10:00:00']) assert.deepEqual(await ask(d), [true, true], d)
+    assert.deepEqual(await ask('2099-01-01'), [false, false]); for (const d of ['junk', '2001-13-45', '2001']) assert.deepEqual(await ask(d), [400, 400], d); await api.watched(first.Id, false)
   })
   // Last, because its libraries stay.
   test('IMG-3 pictures of shows, and by other names', async () => {

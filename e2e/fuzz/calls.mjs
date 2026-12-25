@@ -1,7 +1,8 @@
 // Makes every call with odd values in the address and the body, one after another and at the same time.
 //   e2e/run.sh calls [--for SECONDS] [--seed N]
 // The calls are those in access.mjs, and the names of what they take are read from the server's code, so new
-// ones are tried by themselves. Nothing may crash, answer 500, hang or send what isn't JSON as JSON.
+// ones are tried by themselves. Nothing may crash, answer 500, hang or send what isn't JSON as JSON. And whatever
+// anyone asks, what a player needs to know about each film is still there.
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { CALLS } from '../access.mjs'
@@ -24,7 +25,7 @@ const film = (await admin.movie('Long Drift')).Id, show = (await admin.show()).I
 await admin.post('/Users/New', { Name: 'guest', Password: PASS }); const guest = await admin.as('guest', 'guest')
 
 const whole = ['0', '-1', '1', '2', '99', '2147483647', '2147483648', '-2147483649', '4294967296', '9223372036854775807', '-9223372036854775808', '9223372036854775808', '-9223372036854775809', '18446744073709551615', '1'.repeat(400)]
-const texts = ['', ' ', 'true', 'false', 'null', 'x', '%', '%00', '\0', '\u202e', 'É', '東京', '\ud83d\ude00', 'a'.repeat(5000), ',', ',,,', '../../etc/passwd', "'; DROP TABLE users; --", '<b>', '"', '\\', '\n', 'NaN', '1e400', '0x10', 'Movie', 'Series,Episode', 'SortName', 'DateCreated,Random', 'Descending', 'IsPlayed', 'h264', 'copy', 'Encode', '2020-13-45T99:99:99Z', '9999-12-31T23:59:59Z', '0000-01-01T00:00:00Z', '1970-01-01T00:00:00.123456789123Z']
+const texts = ['', ' ', '*', '!', '-', ':', 'true', 'false', 'null', 'x', '%', '%00', '\0', '\u202e', 'É', '東京', '\ud83d\ude00', 'a'.repeat(5000), ',', ',,,', '../../etc/passwd', "'; DROP TABLE users; --", '<b>', '"', '\\', '\n', 'NaN', '1e400', '0x10', 'Movie', 'Series,Episode', 'SortName', 'DateCreated,Random', 'Descending', 'IsPlayed', 'h264', 'copy', 'Encode', '2020-13-45T99:99:99Z', '9999-12-31T23:59:59Z', '0000-01-01T00:00:00Z', '1970-01-01T00:00:00.123456789123Z']
 const ids = () => pick([film, show, ...views, NOWHERE, admin.userId, guest.userId, 'f'.repeat(32), film.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')])
 const loose = () => pick([() => pick(whole), () => pick(whole), () => pick(texts), ids, () => Array.from({ length: below(30) }, ids).join(',')])()
 const value = deep => pick([() => pick(whole.slice(0, 14).map(n => new Raw(n))), () => new Raw(pick(['1.5', '-0', '1e308', '1e400', '1e-400', '0.1e1'])), () => pick(texts), ids, () => pick([true, false, null]), () => deep > 3 ? null : Array.from({ length: below(5) }, () => value(deep + 1)), () => deep > 3 ? {} : object(deep + 1)])()
@@ -45,7 +46,7 @@ const risky = [['POST users/new', '/Users/New'], ['POST users/authenticatebyname
 const seen = {}, bad = new Map()
 async function one() {
   const [call, at] = often(15) ? (([c, r]) => [c, r.at({ film: often(6) ? film : ids(), show: often(6) ? show : ids(), me: admin.userId, none: NOWHERE })])(pick(calls)) : pick(risky)
-  const method = call.split(' ')[0], more = Array.from({ length: below(7) }, () => `${pick(asked)}=${encodeURIComponent(loose())}`).join('&')
+  const method = call.split(' ')[0], more = Array.from({ length: below(7) }, () => `${pick(asked)}=${encodeURIComponent(loose())}`).concat(often(8) ? [] : `fields=${encodeURIComponent(pick(texts))}`).join('&')
   const path = `${at}${more && (at.includes('?') ? '&' : '?')}${more}`, sent = method === 'POST' && call !== 'POST users/authenticatebyname' ? body() : undefined, who = often(4) ? admin : guest
   const r = await fetch(server.url + path, { method, redirect: 'manual', signal: AbortSignal.timeout(20000), headers: { Authorization: `MediaBrowser Client="f", Device="f", DeviceId="fuzz", Version="1", Token="${who.token}"`, 'Content-Type': 'application/json' }, body: sent }).then(async r => ({ status: r.status, type: r.headers.get('content-type') ?? '', text: await r.text() }), e => ({ status: 0, type: '', text: `${e.cause ?? e}` }))
   seen[r.status] = (seen[r.status] ?? 0) + 1
@@ -54,9 +55,16 @@ async function one() {
   if (why && server.running && (bad.get(call) ?? 0) < 2) { bad.set(call, (bad.get(call) ?? 0) + 1); console.log(`${why}\n  ${method} ${path.slice(0, 700)}\n  ${(sent ?? '').slice(0, 500)}`) }
   last[slot++ % last.length] = `${method} ${path.slice(0, 700)}  ${(sent ?? '').slice(0, 1500)}`
 }
+const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+/// What is missing in the answers that players start from. Answers are kept until something changes, so a new picture
+/// afterwards has them all made again, by whichever call comes first.
+async function spoiled() {
+  for (const { Id, Name } of (await admin.movies()).Items) for (const who of [admin, guest]) { const i = await who.item(Id), gone = ['Path', 'MediaSources', 'MediaStreams', 'CanDownload', 'UserData'].filter(k => i?.[k] === undefined); if (gone.length) return `${Name} has no ${gone.join(', ')} any more` }
+  const r = await admin.call('POST', `/Items/${film}/Images/Primary`, dot, { raw: true, headers: { 'Content-Type': 'image/png' } }); if (r.status !== 204) return `a new picture is ${r.status}`
+}
 const last = Array(8); let slot = 0, made = 0
 const end = Date.now() + seconds * 1000
-await Promise.all(Array.from({ length: 4 }, async () => { while (Date.now() < end && server.running) { await one(); made++ } }))
+await Promise.all(Array.from({ length: 4 }, async () => { while (Date.now() < end && server.running && !bad.size) { for (let i = 0; i < 100 && server.running; i++) { await one(); made++ } const why = server.running && await spoiled().catch(e => `${e}`); if (why && !bad.size) { bad.set('films', 1); console.log(`${why}\nThe last calls:\n${last.join('\n')}`) } } }))
 if (!server.running) console.log(`it stopped:\n${server.log.slice(-6000)}\nThe last calls:\n${last.join('\n')}`)
 console.log(`${made} calls with --seed ${seed}. Answers: ${Object.entries(seen).map(([c, n]) => `${c} ${n} times`).join(', ')}`)
 const ok = server.running && !bad.size

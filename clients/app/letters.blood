@@ -1,0 +1,86 @@
+/// Fonts for letters that the usual one lacks.
+///
+/// A browser and an iPhone look for another font by themselves. On Linux `ui` tries one other, which knows
+/// nothing of Japanese, for example, and draws empty boxes. So there the host gives `ui` a font for each
+/// kind of letters that turns up, under the numbers from [[face_of_letters]], and words with such letters use it.
+namespace peebee.app
+
+/// Which kind of letters `c` is one of, counted from 1. Zero is for what every font for screens has,
+/// or no font needs.
+pub fn letters_of(c: u64) -> u8 {
+    // Of nearly everything that people write in, and quick to tell.
+    if c < 0x590 { return 0 }
+    // Chinese characters and kana, with their own full stops and wide letters.
+    if (c >= 0x2e80 && c < 0x3130) || (c >= 0x3190 && c < 0xa000) || (c >= 0xf900 && c < 0xfb00) || (c >= 0xff00 && c < 0xffa0) || (c >= 0x20000 && c < 0x32000) { return 1 }
+    // Korean.
+    if (c >= 0x1100 && c < 0x1200) || (c >= 0x3130 && c < 0x3190) || (c >= 0xac00 && c < 0xd800) { return 2 }
+    // Hebrew, and Arabic with what is written like it.
+    if c < 0x600 || (c >= 0xfb1d && c < 0xfb50) { return 3 }
+    if c < 0x900 || (c >= 0xfb50 && c < 0xfe00) || (c >= 0xfe70 && c < 0xff00) { return 4 }
+    // From here to Tibetan each has 128 numbers: Devanagari, Bengali and so on, Thai and Lao.
+    if c < 0xf00 { return 5 + ((c - 0x900) / 0x80).to_u8() }
+    if c < 0x1000 { return 17 }
+    // Burmese, Georgian, Ethiopic, Khmer, Mongolian.
+    if c < 0x10a0 { return 18 }
+    if c < 0x1100 { return 19 }
+    if c < 0x13a0 { return 20 }
+    if c >= 0x1780 && c < 0x1800 { return 21 }
+    if c >= 0x1800 && c < 0x18b0 { return 22 }
+    0
+}
+/// How many kinds [[letters_of]] tells apart.
+pub const KINDS: u8 = 22
+
+/// The number under which `ui` has the font for the letters of `kind`: `weight` is 0 for regular, 1 for
+/// medium and 2 for semibold.
+pub fn face_of_letters(kind: u8, weight: u8) -> u8 { ui.FACE_USER + (kind - 1) * 3 + weight }
+
+/// Every kind of letters in `text` that `known` hasn't, a bit for each kind, with the first letter of it.
+/// JSON may have letters as "\u6620".
+pub fn new_letters(text: str, known: u64) -> Vec<(u8, u64)> {
+    let out: Vec<(u8, u64)> = []
+    let had = known
+    let b: [u8] = text
+    let at: u64 = 0
+    while at < b.len() {
+        let first = b[at]
+        let c: u64 = 0
+        if first == '\\' && at + 5 < b.len() && b[at + 1] == 'u' {
+            for d in b[at + 2..at + 6] { c = c * 16 + hex(d) }
+            at += 6
+        } else if first < 0xe0 {
+            // One or two bytes, which no kind but Hebrew and Arabic has.
+            if first >= 0xd6 && at + 1 < b.len() { c = (first.to_u64() & 0x1f) << 6 | (b[at + 1].to_u64() & 0x3f) }
+            at += if first == '\\' { 2 } else { 1 }
+        } else if first < 0xf0 {
+            if at + 2 < b.len() { c = (first.to_u64() & 0x0f) << 12 | (b[at + 1].to_u64() & 0x3f) << 6 | (b[at + 2].to_u64() & 0x3f) }
+            at += 3
+        } else {
+            if at + 3 < b.len() { c = (first.to_u64() & 0x07) << 18 | (b[at + 1].to_u64() & 0x3f) << 12 | (b[at + 2].to_u64() & 0x3f) << 6 | (b[at + 3].to_u64() & 0x3f) }
+            at += 4
+        }
+        let kind = letters_of(c)
+        if kind == 0 { continue }
+        let bit = 1u64 << kind.to_u64()
+        if had & bit != 0 { continue }
+        had = had | bit
+        out.push((kind, c))
+    }
+    out
+}
+
+fn hex(d: u8) -> u64 {
+    if d >= '0' && d <= '9' { (d - '0').to_u64() } else if d >= 'a' && d <= 'f' { (d - 'a').to_u64() + 10 } else if d >= 'A' && d <= 'F' { (d - 'A').to_u64() + 10 } else { 0 }
+}
+
+/// `font`, or the one that has the first special letter in `words`.
+fn lettered(font: ui.Font, words: str) -> ui.Font {
+    if !(std.os.target() is .Linux) { return font }
+    for c in words.chars() {
+        let kind = letters_of(c.to_u64())
+        if kind == 0 { continue }
+        let weight: u8 = if font.face == ui.FACE_MEDIUM { 1 } else if font.face == ui.FACE_SEMIBOLD || font.face == ui.FACE_BOLD { 2 } else { 0 }
+        return ui.Font { face: face_of_letters(kind, weight), ..font }
+    }
+    font
+}

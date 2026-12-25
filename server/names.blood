@@ -12,14 +12,25 @@ pub fn split_year(name: str) -> (str, Option<i64>) {
 
 /// The year that `name` says: `Red Tide (2019)`, `Red.Tide.2019.1080p`, `Red Tide [2019]`. The last one counts,
 /// because a title may have one too. A name that is or starts with a number, such as `1917`, doesn't say.
-pub fn year_in(name: str) -> Option<i64> {
-    if split_year(name).1 is .Some(y) { return .Some(y) }
+pub fn year_in(name: str) -> Option<i64> { dated(name).0 }
+
+/// What a loose film is called, without the year and what follows it: `Red.Tide` for `Red.Tide.2019.1080p.WEB`.
+pub fn title_in(name: str) -> str {
     let bs: [u8] = name
-    let found: Option<i64> = .None
+    let end = dated(name).1
+    while end > 0 && end < bs.len && parts(bs[end - 1]) { end -= 1 }
+    if end == 0 { name.clone() } else { name[0..end].clone() }
+}
+
+/// The year in `name`, and where it starts, or the name's length.
+priv fn dated(name: str) -> (Option<i64>, u64) {
+    let bs: [u8] = name
+    if split_year(name).1 is .Some(y) { return (.Some(y), bs.len - 5) }
+    let found: (Option<i64>, u64) = (.None, bs.len)
     for i in 1..bs.len {
         if i + 4 > bs.len || !parts(bs[i - 1]) || !(i + 4 == bs.len || parts(bs[i + 4])) { continue }
         let .Some((n, end)) = number_at(bs, i) else { continue }
-        if end == i + 4 && n >= 1900 && n < 2100 { found = .Some(n) }
+        if end == i + 4 && n >= 1900 && n < 2100 { found = (.Some(n), i) }
     }
     found
 }
@@ -366,6 +377,24 @@ pub fn is_extras_folder(name: str) -> bool {
     let low = std.text.ascii_lower_str(name).trim()
     for known in EXTRAS_FOLDERS { if low == known { return true } }
     false
+}
+
+/// Whether the folder `inner`, inside a film's own folder, is for another film, such as a sequel, and not for
+/// extras or another copy of the same one. If the film's folder says a year, the other has to as well: people
+/// put all kinds of things beside a film.
+pub fn is_another(folder: str, inner: str) -> bool {
+    if is_extras_folder(inner) || version(folder, inner) is .Some(_) { return false }
+    if year_in(inner) is .None { return year_in(folder) is .None }
+    year_in(folder) != year_in(inner) || fold(title_in(folder).replace(".", " ")) != fold(title_in(inner).replace(".", " "))
+}
+
+test "films inside a film's folder" {
+    for (folder, inner) in [("Red (2019)", "Blue (2020)"), ("Red (2019)", "Red 2 (2021)"), ("Red (2019)", "Red (1984)"), ("Red", "Blue"), ("Red", "Red 2"), ("Red.2019.1080p", "Blue.2019.720p")] { assert is_another(folder, inner) }
+    for (folder, inner) in [("Red (2019)", "Bonus Disc"), ("Red (2019)", "Extras"), ("Red", "Sample"), ("Red Tide (2019)", "Red.Tide.2019.1080p.WEB"), ("Red (2019)", "Red (2019) - 1080p"), ("Red", "Red - 1080p")] { assert !is_another(folder, inner) }
+}
+
+test "titles of loose films" {
+    for (name, title) in [("Red.Tide.2019.1080p.WEB", "Red.Tide"), ("Red Tide (2019)", "Red Tide"), ("Red Tide [2019] x", "Red Tide"), ("Red 2049 (2017)", "Red 2049"), ("1917", "1917"), ("Red", "Red"), ("Red -", "Red -"), ("(2019) x", "(2019) x"), ("", "")] { assert title_in(name) == title }
 }
 
 test "extras folders" {

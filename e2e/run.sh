@@ -33,7 +33,7 @@ run() { # FILE
   if [ -n "$pattern" ]; then node --test --test-reporter=spec --test-name-pattern="\\b($pattern)\\b" "$1"; else node --test --test-reporter=spec "$1"; fi
 }
 case "$what" in
-  spec) node check-spec.mjs ;;
+  spec) node check-spec.mjs && ../tools/version.sh >/dev/null ;;
   compare) node fuzz/compare.mjs "$@" ;;
   line) node fuzz/line.mjs "$@" ;;
   answers) node fuzz/answers.mjs "$@" ;;
