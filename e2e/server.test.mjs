@@ -255,7 +255,9 @@ describe('noticing changes', { concurrency: false }, () => {
     copyFileSync(other, f); await until('the longer copy', async () => (await a.movie('New Name')).RunTimeTicks > was, 12000)
     rmSync(join(root, 'New Name (2003)'), { recursive: true }); await loses('New Name'); assert.ok((await listed()).includes('First watched'))
   })
-  test('DIFF-19 a film stays listed while a better copy of it is written', { skip: TARGET === 'jellyfin' && 'there it is a new film' }, async () => {
+  test('DIFF-19 a film stays listed while a better copy of it is written', async () => {
+    // There it is a new film.
+    if (TARGET === 'jellyfin') return
     const n = 'Better Copy (2004)', d = join(root, n); put(root, n); await sees('Better Copy'); const { Id } = await a.movie('Better Copy'), { DateCreated } = await a.item(Id)
     rmSync(join(d, `${n}.mp4`)); const f = openSync(join(d, `${n} 1080p.mp4`), 'w'), whole = readFileSync(other)
     for (let i = 0; i < 9; i++) { writeSync(f, whole, i * 1000, 1000); await sleep(250); assert.ok((await listed()).includes('Better Copy'), `gone after ${i * 250} ms`) }
@@ -1406,6 +1408,10 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await api.del(`/Users/${id}`)).status, 204)
     assert.equal((await guest.get('/Users/Me')).status, 401)
     assert.equal((await new Api(server.url, 'gone').signIn('guppy', differs({ jellyfin: '', peebee: 'third-Pass' }))).status, 401)
+    if (TARGET === 'jellyfin') return
+    // Also one that is just changing its password, which takes a moment.
+    const made = (await api.post('/Users/New', { Name: 'leaving', Password: PASS })).json, leaving = await new Api(api.url).as('leaving', 'leaving', PASS)
+    const change = leaving.post(`/Users/Password?userId=${made.Id}`, { CurrentPw: PASS, NewPw: 'another' }); await sleep(30); assert.equal((await api.del(`/Users/${made.Id}`)).status, 204); assert.equal((await change).status, 401)
   })
   test('DIFF-1180 guessing the password of a device that is signed in', async () => {
     const r = await add('lender', 'lender-Pass'), lent = await api.as('lent', 'lender', 'lender-Pass'), own = await api.as('own', 'lender', 'lender-Pass'), seen = []
