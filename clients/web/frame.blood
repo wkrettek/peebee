@@ -6,6 +6,8 @@ namespace peebee.web
 struct State {
     app: peebee.app.App
     surface: ui.web.Surface<peebee.app.Msg>
+    /// What `app_trail` last gave.
+    trail: str = ""
     /// Text waiting for JavaScript to copy it out.
     out: str
 }
@@ -82,7 +84,19 @@ pub fn app_seen(handle: u64) -> u32 {
     s.out.len().to_u32()
 }
 
-/// Copies out what the last of the two calls above readied.
+/// Readies the screens from home to this one, as a JSON list, and gives its length, or 0 if it is still the same.
+@export("app_trail")
+pub fn app_trail(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let now = std.json.encode<Vec<str>>(s.app.trail())
+    if now == s.trail { return 0 }
+    s.trail = now.clone()
+    s.out = now
+    s.out.len().to_u32()
+}
+
+/// Copies out what the last of the calls above readied.
 @export("app_read")
 pub fn app_read(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }

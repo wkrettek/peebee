@@ -1,7 +1,9 @@
-// Reads films as strangers make them, and damaged ones, with the server's own readers (server/look.blood).
+// Reads films, pictures and subtitles as strangers make them, and damaged ones, with the server's own readers
+// (server/look.blood).
 //   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]
 // First, odd but whole films: what we read has to be what ffprobe says, or be left to ffprobe. mkvmerge and MP4Box
-// make some too, if they are installed. Then damaged copies of them, for as long as was asked: none may end the
+// make some too, if they are installed. Pictures made smaller have to look as ffmpeg makes them, and subtitles keep
+// their lines. Then damaged copies of them all, for as long as was asked: none may end the
 // reader or keep it busy, and AddressSanitizer watches it where it is installed. The ones that do are kept, and
 // named. With FILEs, only those are compared.
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -25,8 +27,8 @@ if (!process.env.LOOK) {
 let bad = 0; const complain = text => { bad++; console.log(text) }
 
 /// What `look` says of each file, and the file it stopped at if it did. A trap ends it, so the last name it wrote is to blame.
-function ask(files, probe) {
-  const p = spawnSync(look, [...(probe ? ['--probe'] : []), ...files], { encoding: 'utf8', timeout: 60000, maxBuffer: 1 << 28 }), lines = p.stdout.split('\n'), said = new Map()
+function ask(files, how) {
+  const p = spawnSync(look, [...(how ? [how] : []), ...files], { encoding: 'utf8', timeout: 60000, maxBuffer: 1 << 28 }), lines = p.stdout.split('\n'), said = new Map()
   let last
   for (const l of lines) if (l.startsWith('/')) last = l; else if (l) { try { said.set(last, JSON.parse(l)) } catch { /* cut off by the end */ } }
   return { said, stopped: p.status === 0 ? undefined : last ?? files[0], why: p.error?.code === 'ETIMEDOUT' ? 'took too long' : `ended with ${p.signal ?? p.status}: ${p.stderr.trim().split('\n')[0].slice(0, 300)}` }
@@ -98,8 +100,8 @@ function compare(files) {
   let same = 0, left = 0
   for (const f of files) {
     // Alone first, because ffprobe takes its own time.
-    const start = Date.now(); ask([f], false); const took = Date.now() - start; if (took > 1500) complain(`${basename(f)}: took us ${took} ms to read`)
-    const { said, stopped, why } = ask([f], true), s = said.get(f)
+    const start = Date.now(); ask([f]); const took = Date.now() - start; if (took > 1500) complain(`${basename(f)}: took us ${took} ms to read`)
+    const { said, stopped, why } = ask([f], '--probe'), s = said.get(f)
     if (stopped) complain(`${basename(f)}: the reader ${why}`)
     else if (!s.ours) left++
     else { const d = differences(s.ours, s.theirs); if (d.length) complain(`${basename(f)}: ${d.join('; ')}`); else same++ }
@@ -107,11 +109,50 @@ function compare(files) {
   console.log(`${files.length} whole films: ${same} read as ffprobe does, ${left} left to ffprobe`)
 }
 
-// --- Damaged films ---
+// --- Pictures and subtitles ---
+
+const others = { '--pictures': [], '--subtitles': [] }
+function oddPictures() {
+  const list = others['--pictures'], add = (name, ...a) => { ff(name, ...a); films.pop(); list.push(name) }, smooth = (w, h) => ['-f', 'lavfi', '-i', `gradients=s=${w}x${h}:c0=red:c1=yellow:c2=blue:n=3:x0=0:y0=0:x1=${w}:y1=${h}:seed=1:d=0.04`, '-frames:v', '1']
+  for (const [n, f] of [['420', 'yuvj420p'], ['422', 'yuvj422p'], ['444', 'yuvj444p'], ['grey', 'gray']]) add(`${n}.jpg`, ...smooth(600, 900), '-pix_fmt', f, '-q:v', '2')
+  add('odd-size.jpg', ...smooth(601, 899), '-q:v', '2'); add('wide.jpg', ...smooth(3000, 200), '-q:v', '2'); add('large.jpg', ...smooth(4000, 6000), '-q:v', '2')
+  for (const f of ['rgb24', 'rgba', 'gray', 'ya8', 'pal8', 'monob', 'rgb48be', 'rgba64be', 'gray16be']) add(`${f}.png`, ...smooth(600, 900), '-pix_fmt', f)
+  add('lossy.webp', ...smooth(600, 900), '-c:v', 'libwebp', '-quality', '95'); add('lossless.webp', ...smooth(600, 900), '-c:v', 'libwebp', '-lossless', '1')
+}
+/// The colours of a picture in 4 by 6 parts. In two steps, because ffmpeg smears a JPEG's colours in one.
+const colours = f => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', f, '-vf', 'scale=40:60:flags=area,format=rgb24,scale=4:6:flags=area', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'])
+function comparePictures() {
+  let same = 0
+  for (const n of others['--pictures']) {
+    const f = at(n), { said, stopped, why } = ask([f], '--pictures'), ext = said.get(f)
+    if (stopped) { complain(`${n}: the reader ${why}`); continue }
+    // Formats that the server leaves alone are sent as they are.
+    if (ext === null) { console.log(`${n}: left as it is`); continue }
+    const a = colours(f), b = colours(`${f}.small.${ext}`), worst = Math.max(...a.map((v, i) => Math.abs(v - b[i])))
+    if (worst > 14) complain(`${n}: a colour is off by ${worst} of 255 when it is made smaller`); else same++
+  }
+  console.log(`${others['--pictures'].length} pictures: ${same} right when made smaller`)
+}
+function oddSubtitles() {
+  const add = (name, text) => { writeFileSync(at(name), text); others['--subtitles'].push(name) }, two = 'WEBVTT\n\n00:01.000 --> 00:02.000\nHello &amp; <i>you</i>\n\n01:00:05.000 --> 01:00:07.250 align:start\nçedilla 東京\n"two"\n'
+  add('plain.vtt', two); add('returns.vtt', two.replaceAll('\n', '\r\n')); add('wide-letters.vtt', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(two, 'utf16le')])); add('old-letters.vtt', Buffer.from(two.replace('東京', 'é'), 'latin1'))
+  // As much as one file may hold, in captions as long as ffmpeg lets through. It takes 1.2 s, and AddressSanitizer
+  // makes that 4 s. Copying the caption for each line took 14 s without it.
+  add('long-captions.vtt', `WEBVTT\n\n${Array.from({ length: 60 }, (_, i) => `00:${String(i).padStart(2, '0')}.000 --> 00:${String(i).padStart(2, '0')}.900\n${'ab\n'.repeat(50000)}\n`).join('')}`)
+  for (const n of others['--subtitles']) {
+    const start = Date.now(), { said, stopped, why } = ask([at(n)], '--subtitles'), took = Date.now() - start, [size, whole] = said.get(at(n)) ?? []
+    if (stopped) complain(`${n}: the reader ${why}`); else if (!whole || size < 50) complain(`${n}: the lines are lost, or the list isn't JSON`); else if (took > 8000) complain(`${n}: took us ${took} ms to read`)
+  }
+  console.log(`${others['--subtitles'].length} subtitles`)
+}
+
+// --- Damaged files ---
 
 const NUMBERS = [0n, 1n, 7n, 8n, 15n, 16n, 0x7fn, 0x80n, 0xffn, 0x7fffffffn, 0x80000000n, 0xffffffffn, 1n << 32n, 1n << 62n, (1n << 63n) - 1n, (1n << 64n) - 1n]
 /// The parts of a file that our readers look at, so that the damage isn't all in the pictures.
 function heads(b, name) {
+  if (/\.(jpg|png|webp)$/.test(name)) return [[0, 1200], [0, b.length]]
+  if (/\.vtt$/.test(name)) return [[0, b.length]]
   if (/\.(mkv|webm)$/.test(name)) return [[0, 6000], [Math.max(0, b.length - 3000), b.length]]
   const m = b.indexOf('moov'); return m < 0 ? [[0, b.length]] : [[Math.max(0, m - 8), m + 12000]]
 }
@@ -129,21 +170,24 @@ function damage(whole, places) {
   return b
 }
 function hurt() {
-  const whole = films.filter(n => statSync(at(n)).size < 4e6).map(n => { const b = readFileSync(at(n)); return { n, b, places: heads(b, n) } }), end = Date.now() + seconds * 1000
+  const read = names => names.filter(n => statSync(at(n)).size < 4e6).map(n => { const b = readFileSync(at(n)); return { n, b, places: heads(b, n) } }), end = Date.now() + seconds * 1000
+  // Films get as many turns as the rest together. Pictures take longer each, so they come in smaller lots.
+  const kinds = [['', read(films), 200], ['--pictures', read(others['--pictures']), 40], ['', read(films), 200], ['--subtitles', read(others['--subtitles']), 200]]
   // Each kind of end is said once: the same mistake turns up again and again.
   const known = new Set()
-  let tried = 0; mkdirSync(at('damaged'))
-  while (Date.now() < end && bad < 10) {
-    let batch = Array.from({ length: 200 }, (_, i) => { const w = pick(whole), f = at(`damaged/${i}${extname(w.n)}`); writeFileSync(f, damage(w.b, w.places)); return f })
-    tried += batch.length
+  let turn = 0; const tried = {}; mkdirSync(at('damaged'))
+  while (Date.now() < end && known.size < 10) {
+    const [how, whole, many] = kinds[turn++ % kinds.length]
+    let batch = Array.from({ length: many }, (_, i) => { const w = pick(whole), f = at(`damaged/${i}${extname(w.n)}`); writeFileSync(f, damage(w.b, w.places)); return f })
+    const kind = how.slice(2) || 'films'; tried[kind] = (tried[kind] ?? 0) + batch.length
     while (batch.length) {
-      const { stopped, why } = ask(batch, false); if (!stopped) break
+      const { stopped, why } = ask(batch, how); if (!stopped) break
       batch = batch.slice(batch.indexOf(stopped) + 1); if (known.has(why)) continue; known.add(why)
       mkdirSync(kept, { recursive: true }); const keep = join(kept, `${seed}-${bad}${extname(stopped)}`); copyFileSync(stopped, keep); complain(`${keep}: the reader ${why}`)
     }
   }
-  console.log(`${tried} damaged films, seed ${seed}`)
+  console.log(`damaged: ${Object.entries(tried).map(([k, n]) => `${n} ${k}`).join(', ')}, seed ${seed}`)
 }
 
-if (only.length) compare(only); else { odd(); compare(films.map(at)); hurt() }
+if (only.length) compare(only); else { odd(); compare(films.map(at)); oddPictures(); comparePictures(); oddSubtitles(); hurt() }
 if (bad) { console.log(`${bad} to look at`); process.exitCode = 1 }

@@ -102,6 +102,9 @@ fn smaller(bytes: [u8], s: Size) -> Option<(Vec<u8>, str)> fails { image.Error }
     if head.has_alpha { .Some((image.png_encode(out)?, "png")) } else { .Some((image.jpeg_encode_420(out, s.quality.to_u32())?, "jpg")) }
 }
 
+/// A picture as a list of films shows it. For `look.blood`.
+pub fn poster(bytes: [u8]) -> std.Result<Option<(Vec<u8>, str)>, image.Error> { try smaller(bytes, Size { fill_w: 60, fill_h: 90 }) }
+
 /// Whether a photo says that it has to be turned. The smaller one couldn't say so, so it is left as it is.
 fn turned(b: [u8]) -> bool {
     // A JPEG is a row of parts, each with its length. What the camera noted is in one of the first.
@@ -230,9 +233,9 @@ priv fn still(dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>) -> Opt
     let path = "$dir/${o.tag}-still.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address. `V` is video that isn't a cover.
-    let cover = taken(["-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], asks)?
+    let cover = taken(["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], asks)?
     // The nearest picture that stands on its own will do, and saves working out the ones up to it.
-    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-i", "file:${o.path}", "-map", "0:V:0"], asks)? } else { cover }
+    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:V:0"], asks)? } else { cover }
     if out.is_empty() { return .None }
     let _ = make_room(dir, o.tag)?
     keep(path, out)?

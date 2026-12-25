@@ -81,7 +81,10 @@ priv fn read(vtt: str) -> Vec<Cue> {
             inside = false
         } else if inside {
             let plain = l.replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").replace("&amp;", "&")
-            words = if words.is_empty() { plain } else { "$words\n$plain" }
+            // Added to in place. Copying what is there for each line would take seconds for a long caption, and
+            // everyone's streams would wait.
+            if !words.is_empty() { words.push("\n") }
+            words.push(plain)
         } else {
             let sides = l.split(" --> ")
             if sides.len() != 2 { continue }
