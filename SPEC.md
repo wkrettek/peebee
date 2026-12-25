@@ -515,6 +515,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1203 | If the database can't even be read at the start, or the server isn't set up yet, it says where the database is and what to look at, and stops. |
 | HARD-1204 | While the disk is full, a piece of a film that has to be converted is 500, never an empty answer. Once there is room, the same player gets the real one. |
 | HARD-1205 | On a full or read-only disk the server starts all the same. People sign in and films play, and the log says that nothing can be saved. What waits is saved once the disk works, without a restart. |
+| HARD-1206 | While a network drive hangs, a scan of it or looking through its folders keeps nobody else from signing in or watching what is elsewhere. |
+| HARD-1207 | A server that is told to stop saves everything first, and only then waits for what is still at work, which may be stuck with a drive that is gone. |
 
 ---
 
