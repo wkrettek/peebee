@@ -82,6 +82,7 @@ bc109b8a4b101b18 PICK-1 a playable file is played directly
 36318c43fe891258 PICK-3 too high a bitrate is transcoded
 b2018dd061e08464 PICK-4 a device can insist on transcoding
 75c8cf206a92ad61 PICK-6 rules for a codec are kept
+e63c17024272eb30 PICK-7 a device that claims to take anything
 771504cb597f8a8a PICK-5 a device that accepts nothing is told so
 9179457bc14f81a7 HLS-1 the stream is H.264 and AAC for the whole film
 e12c3f7d55d678df HLS-2 the playlist is complete from the start

@@ -9,7 +9,10 @@
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh network [--for SECONDS] [--seed N]   odd and broken requests, whole and in pieces
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
+#   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
+#   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
+#   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
 set -u
@@ -23,9 +26,17 @@ run() { # FILE
 case "$what" in
   spec) node check-spec.mjs ;;
   compare) node fuzz/compare.mjs "$@" ;;
+  calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
   libraries) node fuzz/library.mjs "$@" ;;
   files) FROM="$OLDPWD" node fuzz/files.mjs "$@" ;;
+  tonight)
+    # Days since 1970, so that a month's end changes nothing.
+    day="${1:-$(($(date +%s) / 86400))}"
+    turns=$(grep -c '^[a-z]' fuzz/nightly); turn=$(grep '^[a-z]' fuzz/nightly | sed -n "$((day % turns + 1))p")
+    echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
+    # shellcheck disable=SC2086
+    exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
   perf) node ../perf/check.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;

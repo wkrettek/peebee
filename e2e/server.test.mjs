@@ -548,6 +548,12 @@ describe('choosing how to play', { concurrency: false }, () => {
     assert.equal((await pick(api, id, rule('41'))).SupportsDirectPlay, true)
     const s = await pick(api, id, rule('10')); assert.equal(s.SupportsDirectPlay, false); assert.ok(s.TranscodingUrl)
   })
+  test('PICK-7 a device that claims to take anything', async () => {
+    const id = (await api.movie('Deep Trench')).Id, s = await pick(api, id, { ...BROWSER, MaxStreamingBitrate: 2147483647 })
+    const { segments } = await open(api, s.TranscodingUrl); await segment(api, segments[0])
+    for (const n of [2147483648, 9200000000000000000]) for (const body of [{ DeviceProfile: { ...BROWSER, MaxStreamingBitrate: n } }, { DeviceProfile: BROWSER, MaxStreamingBitrate: n }]) assert.equal((await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, body)).status, 400, `${n}`)
+    assert.equal((await api.get('/Users/Me')).status, 200)
+  })
   test('PICK-5 a device that accepts nothing is told so', async () => {
     const s = await pick(api, (await api.movie('Deep Trench')).Id, { DirectPlayProfiles: [], TranscodingProfiles: [] })
     assert.deepEqual([s.SupportsDirectPlay, s.SupportsTranscoding], [false, false])

@@ -1,9 +1,14 @@
 // Sends broken and odd requests, and watches what comes back and what everyone else notices.
-//   e2e/run.sh network [--for SECONDS] [--seed N]
+//   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]
 // Each round sends a few requests on one connection, all at once and then the same bytes in random pieces.
 // How bytes arrive must make no difference. Nothing may crash, answer 500 or make another viewer wait.
+// Behind another program, which sends many people's requests on over the same connections, nobody may get an
+// answer that was meant for somebody else. That happens when the two disagree on where a request ends.
 import net from 'node:net'
-import { readFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Api, NOWHERE, finishSetup, sleep } from '../lib.mjs'
 import { Server } from '../server.mjs'
 
@@ -14,6 +19,16 @@ const next = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ s
 const below = n => Math.floor(next() * n), pick = a => a[below(a.length)], often = n => below(n) > 0
 
 const server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('fuzz')
+const front = process.argv.includes('--behind') ? process.argv[process.argv.indexOf('--behind') + 1] : ''
+let port = server.port, before
+if (front) {
+  const dir = mkdtempSync(join(tmpdir(), 'front-')); port = await new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)) }) })
+  const [file, text, args] = { nginx: ['nginx.conf', `daemon off; master_process off; pid ${dir}/pid; error_log ${dir}/log; events {} http { access_log off; client_body_temp_path ${dir}/a; proxy_temp_path ${dir}/b; fastcgi_temp_path ${dir}/c; uwsgi_temp_path ${dir}/d; scgi_temp_path ${dir}/e;
+    upstream peebee { server 127.0.0.1:${server.port}; keepalive 4; } server { listen 127.0.0.1:${port}; location / { proxy_pass http://peebee; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_request_buffering off; proxy_ignore_client_abort on; } } }`, ['-c', `${dir}/nginx.conf`, '-e', `${dir}/log`]],
+  caddy: ['Caddyfile', `{\n admin off\n auto_https off\n}\nhttp://:${port} {\n bind 127.0.0.1\n reverse_proxy 127.0.0.1:${server.port}\n}\n`, ['run', '--config', `${dir}/Caddyfile`, '--adapter', 'caddyfile']] }[front]
+  writeFileSync(join(dir, file), text); before = spawn(front, args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, HOME: dir } }); let said = ''; before.stderr.on('data', d => { said = (said + d).slice(-3000) })
+  for (let i = 0; ; i++) { if (await fetch(`http://127.0.0.1:${port}/System/Ping`).then(r => r.ok, () => false)) break; if (i > 50) throw Error(`${front} did not start: ${said}`); await sleep(100) }
+}
 const sign = `Authorization: MediaBrowser Client="f", Device="f", DeviceId="fuzz", Version="1", Token="${api.token}"\r\n`
 const chunk = b => { let out = ''; for (let at = 0; at < b.length;) { const n = 1 + below(pick([1, 5, 40, b.length])), part = b.slice(at, at + n); out += `${pick(['', '0', '000'])}${part.length.toString(16)}${pick(['', '', ';a=b', ';a="\\""'])}\r\n${part}\r\n`; at += n } return `${out}0\r\n${pick(['', '', 'X-Trailer: 1\r\n'])}\r\n` }
 const deep = n => '['.repeat(n) + ']'.repeat(n)
@@ -33,8 +48,8 @@ function request() {
 }
 /// The answers' first lines, however the pieces fall. The connection ends by itself, or after a quiet moment.
 const send = (bytes, pieces) => new Promise(done => {
-  const got = [], s = net.connect({ port: server.port, host: '127.0.0.1', noDelay: true }, async () => { for (const p of pieces) { if (s.destroyed) return; s.write(p); if (pieces.length > 1) await new Promise(setImmediate) } s.end() })
-  s.on('data', d => got.push(d)); s.on('error', () => {}); s.setTimeout(5000, () => { got.push(Buffer.from('HTTP/1.1 HANG\r\n')); s.destroy() })
+  const got = [], s = net.connect({ port, host: '127.0.0.1', noDelay: true }, async () => { for (const p of pieces) { if (s.destroyed) return; s.write(p); if (pieces.length > 1) await new Promise(setImmediate) } if (!front) s.end() })
+  s.on('data', d => got.push(d)); s.on('error', () => {}); s.setTimeout(front ? 250 : 5000, () => { if (!front) got.push(Buffer.from('HTTP/1.1 HANG\r\n')); s.destroy() })
   s.on('close', () => done([...Buffer.concat(got).toString('latin1').matchAll(/HTTP\/1\.1 (\d{3}|HANG)/g)].map(m => m[1]).filter(c => c !== '100')))
 })
 function cut(bytes) {
@@ -43,22 +58,33 @@ function cut(bytes) {
   return ends.map(to => { const p = bytes.subarray(from, to); from = to; return p }).filter(p => p.length)
 }
 
+// Caddy gives up on a request when its sender hangs up, so behind it the last one asks for the end instead.
+const LAST = 'GET /System/Ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'
 const refusal = c => ['400', '431', '501', '505'].includes(c) ? 'refused' : c
 const seen = {}, bad = [], fail = (why, round, bytes) => { bad.push(why); console.log(`${why}\n  round ${round} of seed ${seed}: ${JSON.stringify(bytes.toString('latin1').slice(0, 600))}`) }
 const memory = () => +readFileSync(`/proc/${server.proc.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
 const end = Date.now() + seconds * 1000; let round = 0, worst = 0, watching = true
-const watcher = (async () => { while (watching && server.running) { const t = performance.now(); await fetch(`${server.url}/System/Ping`).then(r => r.text()).catch(() => {}); worst = Math.max(worst, performance.now() - t); await sleep(20) } })()
+// Someone else, who can tell each answer from any other.
+const watcher = async (_, who) => { for (let n = 0; watching && server.running; n++) {
+  const t = performance.now(), mark = `w${who}n${n}`, r = await fetch(`http://127.0.0.1:${port}/DisplayPreferences/x?client=${mark}&ApiKey=${api.token}`).then(async r => ({ status: r.status, text: await r.text() }), () => ({}))
+  worst = Math.max(worst, performance.now() - t); asked++
+  if (r.status !== 200 || !r.text.includes(`"${mark}"`)) fail(`someone else asked for ${mark} and got ${r.status}: ${r.text}`, round, Buffer.from(''))
+  await sleep(front ? 1 : 20)
+} }
+let asked = 0; const watchers = Promise.all(Array.from({ length: front ? 4 : 1 }, watcher))
 while (Date.now() < end && bad.length < 10) {
   round++
-  const bytes = Buffer.from(Array.from({ length: 1 + below(4) }, request).join(''), 'latin1')
+  const bytes = Buffer.from(Array.from({ length: 1 + below(4) }, request).join('') + (front ? LAST : ''), 'latin1')
   const whole = await send(bytes, [bytes]), split = await send(bytes, cut(bytes))
   for (const c of whole) seen[c] = (seen[c] ?? 0) + 1
   if (!server.running) { fail(`it stopped: ${server.log}`, round, bytes); break }
+  // What the program in front refuses, and when, is its own business.
+  if (front) { if (process.env.SHOW502 && whole.includes('502')) console.log(whole.join(), JSON.stringify(bytes.toString('latin1').replace(/(.)\1{50,}/g, '$1…').replaceAll(sign, '').slice(0, 900))); continue }
   if (whole.some(c => c === 'HANG' || c === '500') || split.some(c => c === 'HANG' || c === '500')) fail(`answers ${whole} and ${split}`, round, bytes)
   // What is wrong in two ways may be refused for either. After that the connection ends.
   else if (`${whole.map(refusal)}` !== `${split.map(refusal)}`) fail(`all at once ${whole || 'nothing'}, in pieces ${split || 'nothing'}`, round, bytes)
 }
-watching = false; await watcher
-console.log(`${round} rounds with --seed ${seed}. Answers: ${Object.entries(seen).map(([c, n]) => `${c} ${n} times`).join(', ')}. Longest ping ${worst.toFixed(0)} ms, memory ${server.running ? memory().toFixed(0) : '-'} MB`)
+watching = false; await watchers; before?.kill()
+console.log(`${round} rounds with --seed ${seed}. Answers: ${Object.entries(seen).map(([c, n]) => `${c} ${n} times`).join(', ')}. Someone else asked ${asked} times and waited ${worst.toFixed(0)} ms at most, memory ${server.running ? memory().toFixed(0) : '-'} MB`)
 if (server.running) await server.close()
 process.exit(bad.length ? 1 : 0)
