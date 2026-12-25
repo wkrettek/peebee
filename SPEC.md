@@ -288,6 +288,20 @@ is the distance to the floor, because all of it is overhead.
 | PERF-9 | First picture of a transcode, and a seek where the video can be copied | 419 ms, 198 ms | 153, 120 | within 10%, and the floor |
 | PERF-10 | Installed size, without ffmpeg | 234 MB | | 10 MB |
 
+`perf/client.mjs` measures the web client with its own server behind it, in Chrome, as a person would
+use it. The library has 2,000 films with posters. The floor is the same Chrome with a page that has only
+the boxes, the posters or the film, and no app. Times are from the press to the frame that shows it.
+CPU and memory are for all of Chrome's processes, so most of the floor is Chrome itself.
+
+| ID | Behaviour | Jellyfin | Floor | First target |
+|---|---|---|---|---|
+| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 2,115 KB, 1,340 and 1,144 ms | 1 KB, 43 and 37 ms | 400 KB, 100 and 70 ms |
+| PERF-12 | From a press to the library, to a film, and back | 1,168, 164 and 360 ms | 136, 29 and 50 ms | one frame more than the floor |
+| PERF-13 | Scrolling 6,000 pixels of posters: late frames, and CPU | 23%, 4.2 s | 0%, 1.7 s | 1%, 1.5 times the floor |
+| PERF-14 | Memory after scrolling, and while playing | 784 and 610 MB | 597 and 593 MB | 100 MB more than the floor |
+| PERF-15 | CPU when nobody touches it | 1,530 ms a minute | 270 ms | 60 ms more than the floor |
+| PERF-16 | From "Play" to the first picture, and CPU while playing | 705 ms, 16.3% | 88 ms, 13.5% | one frame more, 1.2 times the floor |
+
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
 

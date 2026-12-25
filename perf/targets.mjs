@@ -20,3 +20,21 @@ export const TARGETS = [
   { id: 'PERF-9', what: 'seek, copied, ms', key: 'hls_copy_seek_ms', limit: f => f },
   { id: 'PERF-10', what: 'installed size, MB', key: 'install_mb', limit: () => 10 },
 ]
+
+// The web client's. A frame is 17 ms, and times only come in whole frames, so `noise` allows for one.
+const FRAME = 17, soon = f => f + FRAME
+export const CLIENT_TARGETS = [
+  { id: 'PERF-11', what: 'sign-in screen, KB', key: 'start_kb', limit: () => 400 },
+  { id: 'PERF-11', what: 'sign-in screen, ms', key: 'start_ms', limit: () => 100, noise: FRAME },
+  { id: 'PERF-11', what: 'sign-in screen again, ms', key: 'start_again_ms', limit: () => 70, noise: FRAME },
+  { id: 'PERF-12', what: 'opening a library, ms', key: 'library_ms', limit: soon, noise: FRAME },
+  { id: 'PERF-12', what: 'opening a film, ms', key: 'film_ms', limit: soon, noise: FRAME },
+  { id: 'PERF-12', what: 'going back, ms', key: 'back_ms', limit: soon, noise: FRAME },
+  { id: 'PERF-13', what: 'late frames scrolling, %', key: 'scroll_late_percent', limit: () => 1, noise: 1 },
+  { id: 'PERF-13', what: 'CPU scrolling, ms', key: 'scroll_cpu_ms', limit: f => Math.round(f * 1.5), noise: 200 },
+  { id: 'PERF-14', what: 'memory after scrolling, MB', key: 'memory_mb', limit: f => Math.round(f + 100), noise: 20 },
+  { id: 'PERF-14', what: 'memory playing, MB', key: 'play_memory_mb', limit: f => Math.round(f + 100), noise: 20 },
+  { id: 'PERF-15', what: 'idle CPU, ms per minute', key: 'idle_cpu_ms_per_min', limit: f => f + 60, noise: 60 },
+  { id: 'PERF-16', what: 'first picture, ms', key: 'play_ms', limit: soon, noise: FRAME },
+  { id: 'PERF-16', what: 'CPU playing, %', key: 'play_cpu_percent', limit: f => +(f * 1.2).toFixed(1), noise: 1 },
+]
