@@ -1,6 +1,7 @@
 // A crowd that does everything at the same moment, while films come and go.
 //   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]
-// Steady: it is never restarted. Verbose: how each call was answered.
+// Steady: it is never restarted. Long steady runs also check for slow leaks in the second half.
+// Verbose: how each call was answered.
 // Nobody may get a 500, wait for ever or bring the server down. After each rush everybody goes home, and then
 // open files, threads, ffmpegs and memory have to be what they were after the first, and the server has to sleep.
 // Whether each answer is right is for other tests: here nobody knows what the others are doing.
@@ -156,16 +157,49 @@ async function weather(d) {
 
 const ticks = () => { const f = readFileSync(`/proc/${server.proc.pid}/stat`, 'utf8').split(') ')[1].split(' '); return +f[11] + +f[12] }
 const children = () => { try { return execFileSync('pgrep', ['-P', `${server.proc.pid}`], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
-const used = () => { const at = `/proc/${server.proc.pid}`; return { files: readdirSync(`${at}/fd`).length, threads: readdirSync(`${at}/task`).length, ffmpegs: children(), mb: Math.round(+readFileSync(`${at}/smaps_rollup`, 'utf8').match(/^Pss:\s+(\d+)/m)[1] / 1024) } }
+const used = () => {
+  const at = `/proc/${server.proc.pid}`, kb = +readFileSync(`${at}/smaps_rollup`, 'utf8').match(/^Pss:\s+(\d+)/m)[1]
+  return { files: readdirSync(`${at}/fd`).length, threads: readdirSync(`${at}/task`).length, ffmpegs: children(), mb: Math.round(kb / 1024), kb }
+}
+
+// Fit a line through the second half of a steady run. Give equal time equal
+// weight even if some rushes took longer. Medians keep single spikes out.
+function checkGrowth(samples, duration, report) {
+  const bins = Array.from({ length: 8 }, () => []), width = duration / 2 / bins.length
+  for (const sample of samples) {
+    const i = Math.floor((sample.elapsed - duration / 2) / width)
+    if (i >= 0) bins[Math.min(i, bins.length - 1)].push(sample)
+  }
+  if (bins.some(bin => bin.length < 3)) {
+    console.log('Too few quiet measurements to check for slow leaks')
+    return
+  }
+  const x = bins.map((_, i) => i - (bins.length - 1) / 2)
+  const xx = x.reduce((sum, t) => sum + t * t, 0)
+  for (const [key, unit] of [['kb', 'KiB'], ['files', 'files'], ['threads', 'threads']]) {
+    const y = bins.map(bin => bin.map(s => s[key]).sort((a, b) => a - b)[bin.length >> 1])
+    // Require a rise in both halves. A one-off step to a new level isn't a leak.
+    if (y[3] <= y[0] || y[7] <= y[4]) continue
+    const mean = y.reduce((a, b) => a + b) / y.length
+    const slope = y.reduce((sum, v, i) => sum + x[i] * (v - mean), 0) / xx
+    const variation = y.reduce((sum, v) => sum + (v - mean) ** 2, 0)
+    // A trend must explain at least 80% of the variation (R²).
+    if (slope > 0 && slope * slope * xx >= 0.8 * variation) {
+      report(`steady growth in ${key === 'kb' ? 'memory' : key}`,
+        `${(slope * 3600000 / width).toPrecision(3)} ${unit}/h, second-half medians: ${y.join(', ')}`)
+    }
+  }
+}
 
 for (let n = 0; n < many; n++) { const r = await owner.post('/Users/New', { Name: `person${n}`, Password: 'first-Pass' }); if (r.status !== 200) throw Error(`adding a person: ${r.status}`) }
-const ids = (await owner.get('/Users')).json.filter(u => u.Name.startsWith('person')).map(u => u.Id), people = await Promise.all(Array.from({ length: many }, (_, n) => person(n))), d = dice(seed), end = Date.now() + seconds * 1000
+const ids = (await owner.get('/Users')).json.filter(u => u.Name.startsWith('person')).map(u => u.Id), people = await Promise.all(Array.from({ length: many }, (_, n) => person(n))), d = dice(seed)
+const steady = process.argv.includes('--steady'), samples = [], start = performance.now(), end = start + seconds * 1000
 let first, last, rushes = 0
 try {
-  while (Date.now() < end && server.running) {
+  while (performance.now() < end && server.running) {
     open = true; const rush = [...people.map(p => p.rush()), ...(process.env.CALM ? [] : [weather(d)])]
-    await sleep(Math.min(RUSH * 1000, Math.max(3000, end - Date.now()))); rushes++
-    if (!process.argv.includes('--steady') && d.one_in(3)) {
+    await sleep(Math.min(RUSH * 1000, Math.max(3000, end - performance.now()))); rushes++
+    if (!steady && d.one_in(3)) {
       // It is stopped in the middle of everything. It has to end by itself, and come back with everyone still signed in.
       away = true; server.proc.kill('SIGTERM'); const code = await Promise.race([server.exited, sleep(PATIENCE).then(() => 'never')])
       if (code !== 0) find(`asked to stop, it ended with ${code}`, said.slice(-3000)); open = false; await Promise.all(rush); reports()
@@ -184,8 +218,10 @@ try {
     // Blood keeps a few for the next time.
     if (now.threads > 12) find('threads stay', JSON.stringify(now))
     if (first && now.mb > first.mb + 20) find('memory does not come back', `${JSON.stringify(first)} and then ${JSON.stringify(now)}`)
+    if (steady) samples.push({ elapsed: performance.now() - start, ...now })
     first ??= now; last = now
   }
+  if (steady && server.running) checkGrowth(samples, end - start, find)
   if (!server.running) find('the server stopped', said.slice(-6000) || server.log)
   // The helpers leave half a minute after their last work, and the server gives back what they used.
   else if (first) { await sleep(45000); last = used(); console.log(`after a rest: ${JSON.stringify(last)}`); if (last.mb > 30 && !process.env.PEEBEE?.includes('san')) find('it holds more than PERF-3 allows after everyone has gone', JSON.stringify(last)) }
