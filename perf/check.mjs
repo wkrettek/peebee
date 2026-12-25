@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { CLIENT_TARGETS, TARGETS } from './targets.mjs'
+import { CLIENT_TARGETS, JUMP_TARGETS, TARGETS } from './targets.mjs'
 const at = n => join(dirname(fileURLToPath(import.meta.url)), 'results', n), read = n => existsSync(at(n)) ? JSON.parse(readFileSync(at(n), 'utf8')) : null
 const keep = process.argv.includes('--keep')
 const line = (...c) => console.log(c.map((x, i) => i === 1 ? x.padEnd(34) : String(x).padStart(i ? 10 : 8)).join(' '))
@@ -26,4 +26,5 @@ function compare(name, targets, ours, theirs, floor, bests) {
 const ours = read('peebee.json'), theirs = read('jellyfin.json'), least = read('client-floor.json')
 const bad = compare('the server', TARGETS, ours, theirs, ours ?? theirs, 'best.json')
   + compare('the web client', CLIENT_TARGETS, read('client-peebee.json'), read('client-jellyfin.json'), { ...least, floor: least.results }, 'client-best.json')
+  + ['web', 'native'].reduce((n, c) => n + compare(`jumps, ${c}, ms`, JUMP_TARGETS, read(`jump-${c}.json`), read('jump-jellyfin.json'), { ...read('jump-jellyfin.json'), floor: {} }, `jump-${c}-best.json`), 0)
 process.exit(bad ? 1 : 0)

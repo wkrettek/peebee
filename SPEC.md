@@ -555,6 +555,17 @@ CPU and memory are for all of Chrome's processes, so most of the floor is Chrome
 | PERF-15 | CPU when nobody touches it | 1,530 ms a minute | 270 ms | 60 ms more than the floor |
 | PERF-16 | From "Play" to the first picture, and CPU while playing | 705 ms, 16.3% | 88 ms, 13.5% | one frame more, 1.2 times the floor |
 
+`perf/jump.mjs` measures a jump in our web and Linux clients, and in Jellyfin's own web client: from the press
+on the slider to the frame that shows the right second. The films are 4 minutes in 1080p and show which second
+it is. Each time is the middle one of 20 jumps, and then what 1 in 20 is slower than. A jump that hasn't come
+after 20 s counts as 20 s. The files are on the same machine, which has two cores and no graphics chip.
+
+| ID | Behaviour | Jellyfin | First target |
+|---|---|---|---|
+| PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
+| PERF-18 | A jump in a film that needs no encoding: the file as it is, repacked, and a recording without an index | 201 and 405 ms; 187 and 509 ms; 196 and 368 ms | 200 and 400 ms |
+| PERF-19 | A jump in a film whose picture has to be encoded | 1,812 ms, and 1 in 20 never comes | 500 ms and 1 s |
+
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
 

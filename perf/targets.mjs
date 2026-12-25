@@ -21,6 +21,14 @@ export const TARGETS = [
   { id: 'PERF-10', what: 'installed size, MB', key: 'install_mb', limit: () => Infinity }, // Only watched. The owner is happy with 13.5.
 ]
 
+// A jump in our own players, in ms: the middle one, and what 1 in 20 is slower than. 20 jumps differ from run to run.
+const jump = (kind, what, mid, slow) => [{ what, key: `${kind}_ms`, limit: () => mid, noise: 60 }, { what: `${what}, 1 in 20`, key: `${kind}_slow_ms`, limit: () => slow, noise: 300 }]
+export const JUMP_TARGETS = [
+  { id: 'PERF-17', rows: jump('near', 'loaded already', 50, 100) },
+  { id: 'PERF-18', rows: [...jump('direct', 'the file as it is', 200, 400), ...jump('repack', 'repacked', 200, 400), ...jump('record', 'without an index', 200, 400)] },
+  { id: 'PERF-19', rows: jump('convert', 'encoded', 500, 1000) },
+].flatMap(({ id, rows }) => rows.map(r => ({ id, ...r })))
+
 // The web client's. A frame is 17 ms, and times only come in whole frames, so `noise` allows for one.
 const FRAME = 17, soon = f => f + FRAME
 export const CLIENT_TARGETS = [

@@ -1,15 +1,17 @@
 // Measures a jump in our own players: from the press on the slider to the right picture in the window.
 //   CLIENT=web|native|jellyfin node perf/jump.mjs [--jumps N] [--seed N] [KIND ...]
+// Keeps what it measures in perf/results, which `e2e/run.sh perf` compares with the targets, unless DRY is set.
 // With jellyfin it is real Jellyfin and its own web client, watched in the same way.
 // Kinds: near (what the player holds already), direct (the file as it is), repack (its picture, in a stream),
 // convert (encoded again), record (the same, from a file without an index).
 // The films show which second they are in, as black and white blocks, so the first right picture can't be mistaken.
 // Nothing else may run meanwhile. The first run makes the films, 4 minutes in full HD, in $JUMPS or /tmp/peebee-jumps.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpus, tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 process.env.CLIENT ??= 'web'; const theirs = process.env.CLIENT === 'jellyfin'
 if (theirs) { process.env.TARGET = 'jellyfin'; process.env.CLIENT = 'web'; process.env.PEEBEE_WEB = join(dirname(process.env.JELLYFIN), 'jellyfin-web') }
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../e2e/lib.mjs')
@@ -82,7 +84,10 @@ async function open(film, api) {
 }
 
 const KINDS = ['near', 'direct', 'repack', 'convert', 'record'], unknown = args.filter(a => !KINDS.includes(a)); if (unknown.length) { console.error(`jump: no kind ${unknown.join(', ')}. There are ${KINDS.join(', ')}.`); process.exit(2) }
-const kinds = args.length ? args : KINDS, root = mkdtempSync(join(tmpdir(), 'jump-')), server = await Server.fresh(), all = {}
+const kinds = args.length ? args : KINDS, root = mkdtempSync(join(tmpdir(), 'jump-')), cpu = cpus()[0].model
+const saved = join(dirname(fileURLToPath(import.meta.url)), `results/jump-${NAME}.json`), old = existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { cpu, results: {} }, { results } = old
+if (old.cpu !== cpu && !process.env.DRY) throw Error(`the saved results are from another machine (${old.cpu}): remove them and measure everything again, or set DRY`)
+const server = await Server.fresh()
 try {
   for (const k in FILMS) { mkdirSync(join(root, k)); linkSync(join(store, `${k}.${FILMS[k]}`), join(root, k, `${k}.${FILMS[k]}`)) }
   await finishSetup(server.url); const api = await new Api(server.url).as('jump'); await addLibrary(api, 'Films', 'movies', root)
@@ -97,10 +102,11 @@ try {
         let to; do to = kind === 'near' ? now - 3 : 5 + random(LONG - 15); while (kind !== 'near' && Math.abs(to - now) < 12)
         if (kind === 'near') { await sleep(4000); to = seen.at(-1).second - 3 }
         const from = seen.length, at = await jump(app, to + 0.5)
-        const hit = await until(`second ${to}`, () => seen.slice(from).find(s => s.at > at && Math.abs(s.second - to) <= 1), 20000).catch(e => { throw Error(`${e.message}; seen ${seen.slice(from).map(s => s.second).join(' ')}`) })
+        const hit = await until(`second ${to}`, () => seen.slice(from).find(s => s.at > at && Math.abs(s.second - to) <= 1), 20000).catch(e => { console.log(`${NAME} ${kind}: never came to ${to}: ${e.message.slice(0, 60)}; seen ${seen.slice(from).map(s => s.second).slice(0, 12).join(' ')}`); return { at: at + 20000 } })
         took.push(Math.round(hit.at - at)); now = to; await sleep(700 + random(600))
       }
-      all[kind] = took; console.log(`${NAME} ${kind.padEnd(8)} middle ${String(middle(took)).padStart(5)} ms, one in 20 over ${String(slow(took)).padStart(5)} ms   (${Math.min(...took)} to ${Math.max(...took)}, ${took.length} jumps; ${first} ms from Play to the first picture)`)
+      results[`${kind}_ms`] = middle(took); results[`${kind}_slow_ms`] = slow(took); if (!process.env.DRY) writeFileSync(saved, JSON.stringify({ target: NAME, cpu, results }, null, 2) + '\n')
+      console.log(`${NAME} ${kind.padEnd(8)} middle ${String(middle(took)).padStart(5)} ms, one in 20 over ${String(slow(took)).padStart(5)} ms   (${Math.min(...took)} to ${Math.max(...took)}, ${took.length} jumps; ${first} ms from Play to the first picture)`)
     } catch (e) { console.log(`${NAME} ${kind}: ${e.message.slice(0, 300)}`); process.exitCode = 1 } finally { stop(); seen.length = 0; await leave() }
   }
 } finally { await server.close(); rmSync(root, { recursive: true, force: true }) }
