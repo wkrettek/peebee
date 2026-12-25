@@ -26,7 +26,8 @@ pub enum Do {
     /// Stop playing and let go of it.
     Stop
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
-    Picture { url: str }
+    /// `whole` is a sheet of previews, which must keep its size. Others are posters.
+    Picture { url: str, whole: bool }
     /// The picture that was given this number isn't needed any more.
     Drop { id: u32 }
 }
@@ -98,6 +99,8 @@ enum Want {
     Drives, Folder { path: str }, Added, Scanned
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
+    /// Which previews there are of the film that is playing.
+    Previews
     /// A list of items, kept on the shelf `key`.
     Shelf { key: str }
     /// What was found for `term`.
@@ -407,6 +410,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     // This only helps to choose the first screen, and signing in says what is wrong.
     if w.want is .About && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
+    // Without previews the slider works all the same, so nobody is told.
+    if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
     if w.want is .Stopped {
         // What was watched may have changed what belongs on this screen.
         a.enter()
@@ -503,7 +508,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to: _ } => a.marked(item, what, v)
             .Stream => a.got_stream(v)
-            .Account | .Finish | .Added | .Cues | .Stopped | .Ignored => {}
+            .Account | .Finish | .Added | .Cues | .Stopped | .Ignored | .Previews => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -619,7 +624,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Toggle => a.toggle()
         .Skip(by) => a.jump(a.player.at + by)
         .Jump(to) => a.jump(to)
-        .Drag(to) => a.player.drag = .Some(to)
+        .Drag(to) => a.drag(to)
         .Undrag => a.player.drag = .None
         .Subtitles => a.next_subtitle()
     }

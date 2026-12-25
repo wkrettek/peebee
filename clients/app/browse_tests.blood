@@ -168,7 +168,7 @@ fn followed(mut a: App) -> (Vec<str>, Vec<u32>) {
     let wanted: Vec<str> = []
     let dropped: Vec<u32> = []
     for d in a.take() {
-        if d is .Picture { url } { wanted.push(url.clone()) }
+        if d is .Picture { url, .. } { wanted.push(url.clone()) }
         if d is .Drop { id } { dropped.push(id) }
     }
     (wanted, dropped)
