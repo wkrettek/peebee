@@ -86,6 +86,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
 | DIFF-802 | A film whose rating nobody has looked up, and someone with an age limit, or with tags that they may or may not see | shows it | hides it. A film that Jellyfin knew and had no rating for is still shown, unless its kind is blocked | It could be anything, and Peebee looks up no ratings yet |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
+| DIFF-804 | Films, for someone who may only use the server from home and isn't there | sends the file and the stream | 403 | That is what the limit is for |
+| DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -213,7 +215,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-7 | Signing out ends that token at once. |
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
 | AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
-| AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
+| AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`, in the last such line if there are several. From anyone else that header means nothing. |
 | AUTH-11 | `e2e/access.mjs` says of every call who may make it: anyone, a user, or only an administrator. Everyone else gets 401 without a sign-in, or with one that has ended or never was, and 403 with one. A call that isn't in that table fails the checks. |
 | AUTH-12 | No password or sign-in is ever in the server's log, or in the arguments of the programs it starts, which everyone on the computer can read. |
 
@@ -253,6 +255,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
 | LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
 | LIMIT-7 | Open apps hear only of new films that their user may see. |
+| LIMIT-8 | Someone who may only use the server from home gets 403 for every call from anywhere else, and for signing in. Home is this computer and the private addresses of a home network. Behind a proxy, every address in `X-Forwarded-For` has to be one of those. |
 
 ### Libraries
 

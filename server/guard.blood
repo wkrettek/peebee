@@ -32,6 +32,8 @@ pub struct Visitor {
     pub address: str
     /// Folded, so that capitals don't make it another name. Empty for calls that aren't a sign-in.
     pub name: str = ""
+    /// Not at home: see [[outside]].
+    pub outside: bool = false
     /// Signed in already, by this device's sign-in or by the call's own token.
     pub known: bool = false, pub device: str = ""
     /// The sign-in that wants to change its user's password. Never from what a device says about itself.
@@ -135,6 +137,55 @@ priv fn Guard.forget(mut g: Guard, now: u64) {
     g.tallies.retain { _, t => now - std.num.min(t.last, now) <= MEMORY_NS }
     if g.tallies.len() >= MOST_TALLIES { g.tallies.retain { _, t => t.until > now } }
     if g.tallies.len() >= MOST_TALLIES { g.tallies.clear() }
+}
+
+/// All of a request's `X-Forwarded-For`. A proxy may add a line of its own after one that a stranger wrote, and
+/// `Request.header` only gives the first.
+pub fn forwarded(req: http.Request) -> str {
+    if req.header("X-Forwarded-For") is .None { return "" }
+    let head = req.head.headers
+    let out = ""
+    for line in std.text.from_utf8_lossy(req.rx.view_of()[head.off.to_u64()..head.off.to_u64() + head.len.to_u64()]).split("\n") {
+        let colon = line.find(":") ?? continue
+        if !line[..colon].eq_ignore_ascii_case("X-Forwarded-For") { continue }
+        if !out.is_empty() { out.push(",") }
+        out.push(line[colon + 1..].trim())
+    }
+    out
+}
+
+/// Whether a request comes from somewhere other than home. It is from home if the other end is, and every address
+/// that a proxy wrote down as well. Someone outside can write more in front of those, but take nothing away. So
+/// this needs no list of proxies. What isn't an address is not from home.
+pub fn outside(peer: u32, forwarded: str) -> bool {
+    if !at_home(peer) { return true }
+    for part in forwarded.split(",") {
+        let one = part.trim()
+        if one.is_empty() { continue }
+        if (try std.sys.Ipv4Addr.parse(one)) is .Ok(v4) {
+            if !at_home(v4.bits()) { return true }
+        } else if (try std.sys.Ipv6Addr.parse(one)) is .Ok(v6) {
+            let b = v6.octets()
+            let empty = true
+            for i in 0..10 { if b[i] != 0 { empty = false } }
+            if empty && b[10] == 255 && b[11] == 255 {
+                if !at_home(b[12].to_u32() << 24 | b[13].to_u32() << 16 | b[14].to_u32() << 8 | b[15].to_u32()) { return true }
+                continue
+            }
+            // This computer, addresses that only count at home, and those of one cable.
+            if !(v6 == std.sys.Ipv6Addr.LOCALHOST || b[0] & 0xfe == 0xfc || b[0] == 0xfe && b[1] & 0xc0 == 0x80) { return true }
+        } else { return true }
+    }
+    false
+}
+/// This computer, and the addresses that home networks use.
+priv fn at_home(ip: u32) -> bool { ip >> 24 == 127 || ip >> 24 == 10 || ip >> 20 == 0xac1 || ip >> 16 == 0xc0a8 || ip >> 16 == 0xa9fe }
+
+test "who is at home" {
+    let home = 0xc0a80105u32
+    for near in ["", " ", "192.168.1.5", "10.1.2.3, 172.31.0.1", "127.0.0.1", "::1", "fd00::1", "fe80::1", "::ffff:192.168.1.5"] { assert !outside(home, near) }
+    for far in ["203.0.113.7", "203.0.113.7, 192.168.1.5", "192.168.1.5,203.0.113.7", "172.32.0.1", "100.64.1.1", "2001:db8::1", "::ffff:203.0.113.7", "unknown", "192.168.1.5:80"] { assert outside(home, far) }
+    assert outside(0xcb007107, "") && outside(0xcb007107, "192.168.1.5") && !outside(0x7f000001, "") && !outside(0xac100001, "") && outside(0xac200001, "")
 }
 
 /// Where a request is really from. `peer` is the other end of the connection. A proxy on this computer
