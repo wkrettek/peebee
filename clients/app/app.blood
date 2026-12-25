@@ -43,8 +43,7 @@ pub enum Do {
     Drop { id: u32 }
 }
 
-/// Something the host tells the app.
-@derive(std.Json)
+/// Something the host tells the app. As JSON, [[event_in]] reads it.
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
@@ -72,7 +71,7 @@ pub enum Event {
 }
 
 /// What can be asked of the player from outside the window. Times are in seconds.
-@derive(std.Json, Copy, Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Remote {
     Play, Pause, Toggle, Stop
     Skip { by: f64 }
@@ -86,7 +85,6 @@ pub enum Remote {
 pub struct Saved { pub server: str, pub token: str, pub user: str, pub name: str, pub admin: bool = false, pub id: str = "" }
 
 /// How this copy of the client presents itself.
-@derive(std.Json)
 pub struct Host {
     /// Where the web client came from. Empty in the native client, which asks for it.
     pub server: str
@@ -316,11 +314,10 @@ pub struct App {
 
 pub fn App.start(move host: Host) -> App {
     let a = App { host }
-    a.likes = std.json.decode<Likes>(a.host.kept) catch { std.json.Bad { .. } => Likes {} }
+    a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
-    let saved = try std.json.decode<Saved>(a.host.saved)
-    if saved is .Ok(s) && !s.token.is_empty() {
+    if saved_in(a.host.saved) is .Some(s) && !s.token.is_empty() {
         a.me = s.clone()
         a.name.set(a.me.name)
         a.server.set(a.me.server)

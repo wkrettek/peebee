@@ -571,6 +571,14 @@ if (CLIENT === 'web') {
     await until('the name', async () => (await app.find('Name', 'textbox')).value === USER); assert.equal((await app.find('Name', 'textbox')).focused, true)
     await app.key('enter'); await app.see('Movies', { role: 'button' })
   })
+  scenario("APP-150 the app can't be had", async () => {
+    const at = '**/surface.wasm'
+    for (const [answer, why] of [[r => r.fulfill({ status: 502, contentType: 'text/html', body: '502' }), /could not start: .*HTTP/], [r => r.abort(), /could not start: ./]]) {
+      await app.page.route(at, answer); await app.page.reload(); await app.page.getByRole('alert').filter({ hasText: why }).waitFor(); await app.page.unroute(at)
+    }
+    // The page tells its console too, which `check` would take for a mistake.
+    app.errors.length = 0; await app.page.reload(); await signIn(); await app.see('Movies', { role: 'button' })
+  })
   scenario('APP-1750 a browser that stores nothing', async () => {
     await app.page.addInitScript(() => Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('refused', 'SecurityError') } }))
     await app.page.reload(); await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })

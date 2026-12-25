@@ -176,6 +176,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
+| `told.blood` | reads what a host says as JSON, in far less code than `std.Json` makes |
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
 | `setup.blood` | the first account, and adding a library |
 | `browse.blood` | library, search, film and show screens, and posters |
