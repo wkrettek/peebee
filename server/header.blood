@@ -467,6 +467,7 @@ priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
             0x536e => t.title = words(b, e)?
             0x88 => t.default = whole(b, e)? != 0
             0x55aa => t.forced = whole(b, e)? != 0
+            0x55ab => t.hearing = whole(b, e)? != 0
             0x23e383 => frame = whole(b, e)?
             // The setup data may be packed.
             0x6d80 => return .None

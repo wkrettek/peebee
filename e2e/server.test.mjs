@@ -596,6 +596,72 @@ describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
+describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
+  const dir = join(tmp, 'subtitled'), at = (film, end) => join(dir, film, `${film}${end}`), srt = words => `1\n00:00:01,000 --> 00:00:03,000\n${words}\n`
+  const ass = `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Signs\n`
+  const put = (film, files) => { mkdirSync(join(dir, film), { recursive: true }); for (const [end, words] of Object.entries(files)) writeFileSync(at(film, end), words) }
+  const only = Format => ({ DirectPlayProfiles: [{ Type: 'Video' }], TranscodingProfiles: [], SubtitleProfiles: [{ Format, Method: 'External' }] })
+  const tracks = async (name, kind = 'Subtitle') => (await api.item((await api.movie(name)).Id)).MediaStreams.filter(t => t.Type === kind)
+  const sent = async (name, format = 'vtt') => (await pick(api, (await api.movie(name)).Id, only(format))).MediaStreams.filter(t => t.Type === 'Subtitle' && t.IsExternal)
+  const count = n => async () => (await tracks('Kelp')).length === n
+  before(async () => {
+    await filled()
+    put('Kelp (2020)', { '.srt': srt('plain'), '.en.srt': srt('english'), '.eng.forced.srt': srt('forced'), '.fr.sdh.srt': srt('sourds'), '.German.default.srt': srt('deutsch'), '.nl.vtt': 'WEBVTT\n\n00:01.000 --> 00:03.000\nhollands\n',
+      '.pt-BR.srt': srt('brasil'), '.Notes.srt': srt('titled'), '.sv.ass': ass, '-en.srt': srt('a dash'), ' more.fi.srt': srt('more'), '.da.srt': '', '.no.srt': 'nothing', '.txt': srt('text') })
+    writeFileSync(join(dir, 'Kelp (2020)/other.srt'), srt('another name')); copyFileSync(file('Deep Trench (2023)').replace(/\.mp4$/, '.mkv'), at('Kelp (2020)', '.mkv'))
+    put('Old Words (2001)', { '.cs.srt': Buffer.concat([Buffer.from('1\r\n00:00:01,000 --> 00:00:03,000\r\n'), Buffer.from([0xe8, 0x65, 0x9a, 0x74, 0x69, 0x6e, 0x61, 13, 10])]), '.ru.srt': Buffer.from('\uFEFF' + srt('юникод'), 'utf16le') })
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file('A Green Sea (2005)'), '-f', 'lavfi', '-i', 'sine=frequency=2000:duration=8', '-map', '0:v', '-map', '0:a', '-map', '1:a', '-c', 'copy', '-c:a:1', 'aac', '-ac:a:1', '1', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fre', at('Old Words (2001)', '.mkv')])
+    put('Country (2002)', { '.en-US.srt': srt('color') }); copyFileSync(file('A Green Sea (2005)'), at('Country (2002)', '.mp4'))
+    assert.equal((await addLibrary(api, 'Subtitled', 'movies', dir)).status, 204)
+    await scan(api, 'the subtitled films', async () => { const all = (await api.movies()).Items; return ['Kelp', 'Old Words', 'Country'].every(n => all.some(i => plain(i.Name) === n && i.RunTimeTicks > 0)) })
+  })
+  after(async () => { await api.del('/Library/VirtualFolders?name=Subtitled') })
+  test('SUB-4 SUB-5 files beside a film are its subtitles', async () => {
+    const t = (await tracks('Kelp')).filter(x => x.IsExternal)
+    assert.deepEqual(t.map(x => [x.Language, x.Title, x.IsDefault, x.IsForced, x.IsHearingImpaired, x.Codec]), [
+      ['eng', undefined, false, false, false, 'subrip'], ['eng', undefined, false, true, false, 'subrip'], ['fra', undefined, false, false, true, 'subrip'], ['deu', undefined, true, false, false, 'subrip'], ['nld', undefined, false, false, false, 'webvtt'],
+      [undefined, 'Notes', false, false, false, 'subrip'], ['pt-br', undefined, false, false, false, 'subrip'], [undefined, undefined, false, false, false, 'subrip'], ['swe', undefined, false, false, false, 'ass']])
+    assert.deepEqual(t.map(x => x.DisplayTitle), ['English - SUBRIP - External', 'English - Forced - SUBRIP - External', 'French - Hearing Impaired - SUBRIP - External', 'German - Default - SUBRIP - External', 'Dutch - WEBVTT - External',
+      'Notes - Undefined - SUBRIP - External', 'Portuguese (Brazil) - SUBRIP - External', 'Undefined - SUBRIP - External', 'Swedish - ASS - External'])
+    assert.ok(t.every(x => x.SupportsExternalStream && x.Path.startsWith(join(dir, 'Kelp (2020)'))))
+  })
+  test('SUB-6 subtitle files come before what is in the film', async () => {
+    const i = await api.item((await api.movie('Kelp')).Id), all = i.MediaStreams
+    assert.deepEqual(all.map(t => [t.Index, t.Type]), [...Array(9).keys()].map(n => [n, 'Subtitle']).concat([[9, 'Video'], [10, 'Audio'], [11, 'Subtitle']]))
+    assert.deepEqual([i.HasSubtitles, i.MediaSources[0].DefaultAudioStreamIndex, i.MediaSources[0].DefaultSubtitleStreamIndex], [true, 10, 3])
+    assert.equal((await pick(api, (await api.movie('Old Words')).Id)).DefaultSubtitleStreamIndex, 0)
+  })
+  test('SUB-7 DIFF-31 the words are right in each form', async () => {
+    const words = { vtt: /00:01\.000 --> 00:0?0?:?03\.000/, srt: /^\uFEFF?1\r?\n00:00:01,000 --> 00:00:03,000/ }
+    for (const form of ['vtt', 'srt']) {
+      const got = []
+      for (const t of await sent('Kelp', form)) { if (!t.DeliveryUrl) { got.push(null); continue } const r = await api.get(t.DeliveryUrl, { anonymous: true }); assert.equal(r.status, 200); assert.match(r.text, words[form]); got.push(r.text.trim().split('\n').at(-1)) }
+      assert.deepEqual(got, ['english', 'forced', 'sourds', 'deutsch', 'hollands', 'titled', 'brasil', 'plain', differs({ jellyfin: null, peebee: 'Signs' })])
+    }
+    const old = await sent('Old Words'); assert.deepEqual(await Promise.all(old.map(async t => (await api.get(t.DeliveryUrl)).text.trim().split('\n').at(-1))), ['čeština', 'юникод'])
+    const inside = (await pick(api, (await api.movie('Kelp')).Id, only('vtt'))).MediaStreams.at(-1); assert.match((await api.get(inside.DeliveryUrl)).text, /Hello from the trench/)
+  })
+  test('DIFF-32 a language with a country', async () => {
+    const [t] = await tracks('Country'); assert.deepEqual([t.Language, t.Title], differs({ jellyfin: [undefined, 'en-US'], peebee: ['eng', 'en-US'] }))
+  })
+  test('SUB-9 choosing the sound by its number in the list', async () => {
+    const { Id } = await api.movie('Old Words'), sounds = await tracks('Old Words', 'Audio'); assert.deepEqual(sounds.map(t => [t.Index, t.Language]), [[3, 'eng'], [4, 'fra']])
+    const pitch = async n => {
+      const s = (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { AudioStreamIndex: n, MediaSourceId: Id, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] } })).json.MediaSources[0], p = await open(api, s.TranscodingUrl)
+      const f = join(tmp, 'sound.ts'); writeFileSync(f, await segment(api, p.segments[0]))
+      const raw = execFileSync('ffmpeg', ['-v', 'error', '-ss', '1', '-i', f, '-map', '0:a', '-t', '1', '-ac', '1', '-ar', '48000', '-f', 's16le', '-']); let up = 0
+      for (let i = 2; i < raw.length; i += 2) if (raw.readInt16LE(i - 2) < 0 && raw.readInt16LE(i) >= 0) up++
+      return up / (raw.length / 96000)
+    }
+    const [first, second] = [await pitch(3), await pitch(4)]; assert.ok(Math.abs(first - 660) < 30 && Math.abs(second - 2000) < 60, `${first} and ${second} Hz`)
+  })
+  test('SUB-8 subtitle files that come and go', async () => {
+    const { Id } = await api.movie('Kelp'); put('Kelp (2020)', { '.it.srt': srt('italiano') }); await scan(api, 'the new subtitle', count(11))
+    const t = (await sent('Kelp')).find(x => x.Language === 'ita'); assert.match((await api.get(t.DeliveryUrl)).text, /italiano/)
+    rmSync(at('Kelp (2020)', '.it.srt')); await scan(api, 'it to go', count(10)); assert.equal((await api.movie('Kelp')).Id, Id)
+  })
+})
+
 describe('watch state', { concurrency: false }, () => {
   let long, red, views
   before(async () => { await filled(); views = (await api.get('/UserViews')).json.Items; long = (await api.movie('Long Drift')).Id; red = (await api.movie('Red Tide')).Id })
