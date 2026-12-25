@@ -82,8 +82,9 @@ fn project(reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: 
         let run = r.run
         if !wanted_still(booth, run) { continue }
         let cmd = command(r)
+        // A picture from television is two halves of different moments, and moving things would have ragged edges.
         // Pixels that aren't square are made so, and a turned film is turned back and fitted in.
-        let shape = "fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
+        let shape = "bwdif=mode=send_frame:deint=interlaced,fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
         for a in ["-nostdin", "-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { cmd.args.push(a.clone()) }
         if (try std.sys.spawn_io(cmd, listened())) is .Ok(kid) {
             let pid = kid.pid().to_u64()
