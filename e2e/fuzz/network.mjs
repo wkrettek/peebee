@@ -61,9 +61,32 @@ function cut(bytes) {
 // Caddy gives up on a request when its sender hangs up, so behind it the last one asks for the end instead.
 const LAST = 'GET /System/Ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'
 const refusal = c => ['400', '431', '501', '505'].includes(c) ? 'refused' : c
-const seen = {}, bad = [], fail = (why, round, bytes) => { bad.push(why); console.log(`${why}\n  round ${round} of seed ${seed}: ${JSON.stringify(bytes.toString('latin1').slice(0, 600))}`) }
+/// What an app might say on its WebSocket: mostly what is right, in frames that may be anything.
+const SOCKET = Buffer.from(`GET /socket?ApiKey=${api.token} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`)
+function frame() {
+  const say = pick(['{"MessageType":"KeepAlive"}', '{"MessageType":"KeepAlive"}', '{"MessageType":"SessionsStart","Data":"0,1500"}', '{}', '', '[', deep(3000), '{"MessageType":7}', '\xff\xfe', 'x'.repeat(below(70000))])
+  const body = Buffer.from(say, 'latin1'), op = often(6) ? pick([1, 1, 1, 9]) : below(16), said = often(15) ? body.length : pick([125, 126, 65535, 65536, 65537, 2 ** 31, 2 ** 53 - 1]), key = often(20) ? Buffer.from([below(256), below(256), below(256), below(256)]) : null
+  const wide = often(15) ? said < 126 ? 0 : said < 65536 ? 2 : 8 : pick([2, 8]), size = Buffer.alloc(wide); if (wide === 2) size.writeUInt16BE(said & 65535); if (wide === 8) size.writeBigUInt64BE(BigInt(said))
+  const first = (often(8) ? 128 : 0) | (often(25) ? 0 : 1 + below(7) << 4) | op, second = (key ? 128 : 0) | (wide === 2 ? 126 : wide === 8 ? 127 : said & 127)
+  return Buffer.concat([Buffer.from([first, second]), size, key ?? Buffer.alloc(0), key ? body.map((b, i) => b ^ key[i & 3]) : body])
+}
+/// What comes back: the status, and each frame's kind and text. It waits for the rest of a frame that says it is
+/// longer than it is, which is right, and has to do so however the bytes came.
+const talk = pieces => new Promise(done => {
+  let got = Buffer.alloc(0), waits = false
+  const s = net.connect({ port, host: '127.0.0.1', noDelay: true }, async () => { for (const p of pieces) { if (s.destroyed) return; s.write(p); if (pieces.length > 1) await new Promise(setImmediate) } })
+  s.on('data', d => { got = Buffer.concat([got, d]) }); s.on('error', () => {}); s.setTimeout(300, () => { waits = true; s.destroy() })
+  s.on('close', () => {
+    let at = got.indexOf('\r\n\r\n') + 4; const out = [got.subarray(9, 12).toString()]
+    while (at + 2 <= got.length) { let n = got[at + 1] & 127, from = at + 2; if (n === 126) { n = got.readUInt16BE(from); from += 2 } else if (n === 127) { n = Number(got.readBigUInt64BE(from)); from += 8 } const text = got.subarray(from, from + n); out.push(`${got[at] & 15}:${(got[at] & 15) === 8 ? text.toString('hex') : text.toString('latin1')}`); at = from + n }
+    done(waits ? [...out, 'waits'] : out)
+  })
+})
+const CLOSE = Buffer.from([0x88, 0x82, 0, 0, 0, 0, 3, 232])
+
+const spoken = {}, seen = {}, bad = [], fail = (why, round, bytes) => { bad.push(why); console.log(`${why}\n  round ${round} of seed ${seed}: ${JSON.stringify(bytes.toString('latin1').slice(0, 600))}`) }
 const memory = () => +readFileSync(`/proc/${server.proc.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
-const end = Date.now() + seconds * 1000; let round = 0, worst = 0, watching = true
+const end = Date.now() + seconds * 1000; let sockets = 0, round = 0, worst = 0, watching = true
 // Someone else, who can tell each answer from any other.
 const watcher = async (_, who) => { for (let n = 0; watching && server.running; n++) {
   const t = performance.now(), mark = `w${who}n${n}`, r = await fetch(`http://127.0.0.1:${port}/DisplayPreferences/x?client=${mark}&ApiKey=${api.token}`).then(async r => ({ status: r.status, text: await r.text() }), () => ({}))
@@ -74,6 +97,15 @@ const watcher = async (_, who) => { for (let n = 0; watching && server.running; 
 let asked = 0; const watchers = Promise.all(Array.from({ length: front ? 4 : 1 }, watcher))
 while (Date.now() < end && bad.length < 10) {
   round++
+  if (!front && !often(5)) {
+    // The frames go out after the sign-in has been answered, or together with it.
+    const bytes = Buffer.concat([SOCKET, ...Array.from({ length: 1 + below(8) }, frame), CLOSE]), whole = await talk([bytes]), split = await talk(cut(bytes)); sockets++
+    if (!server.running) { fail(`it stopped: ${server.log}`, round, bytes); break }
+    if (whole[0] !== '101' || split[0] !== '101') fail(`the socket answers ${whole.join().slice(0, 200)} and ${split.join().slice(0, 200)}`, round, bytes)
+    else if (`${whole}` !== `${split}`) fail(`the socket says all at once ${whole.join().slice(-300)}, in pieces ${split.join().slice(-300)}`, round, bytes)
+    for (const f of whole.slice(1)) { const k = f === 'waits' ? 'nothing more' : f.startsWith('8:') ? `hung up ${parseInt(f.slice(2, 6), 16)}` : { 1: 'text', 10: 'pong' }[f.split(':')[0]] ?? f.split(':')[0]; spoken[k] = (spoken[k] ?? 0) + 1 }
+    continue
+  }
   const bytes = Buffer.from(Array.from({ length: 1 + below(4) }, request).join('') + (front ? LAST : ''), 'latin1')
   const whole = await send(bytes, [bytes]), split = await send(bytes, cut(bytes))
   for (const c of whole) seen[c] = (seen[c] ?? 0) + 1
@@ -85,6 +117,6 @@ while (Date.now() < end && bad.length < 10) {
   else if (`${whole.map(refusal)}` !== `${split.map(refusal)}`) fail(`all at once ${whole || 'nothing'}, in pieces ${split || 'nothing'}`, round, bytes)
 }
 watching = false; await watchers; before?.kill()
-console.log(`${round} rounds with --seed ${seed}. Answers: ${Object.entries(seen).map(([c, n]) => `${c} ${n} times`).join(', ')}. Someone else asked ${asked} times and waited ${worst.toFixed(0)} ms at most, memory ${server.running ? memory().toFixed(0) : '-'} MB`)
+console.log(`${round} rounds with --seed ${seed}. ${sockets} of them on a socket, which said ${Object.entries(spoken).map(([c, n]) => `${c} ${n} times`).join(', ')}. Answers: ${Object.entries(seen).map(([c, n]) => `${c} ${n} times`).join(', ')}. Someone else asked ${asked} times and waited ${worst.toFixed(0)} ms at most, memory ${server.running ? memory().toFixed(0) : '-'} MB`)
 if (server.running) await server.close()
 process.exit(bad.length ? 1 : 0)

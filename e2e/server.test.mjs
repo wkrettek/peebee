@@ -2,7 +2,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { bright, sup } from './boxes.mjs'
+import { bars, bright, lights, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
 import { connect } from 'node:net'
@@ -372,6 +372,8 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('BROWSE-8 an item describes its file and tracks', async () => {
     const m = await api.item((await api.movie('Deep Trench')).Id), src = m.MediaSources[0]
     assert.equal(src.Path, `${MEDIA}/movies/Deep Trench (2023)/Deep Trench (2023).mkv`)
+    // Matroska's header doesn't say this. It is in the sound.
+    assert.equal(src.MediaStreams.find(t => t.Type === 'Audio').BitRate, +probe(src.Path).streams.find(t => t.codec_type === 'audio').bit_rate)
     assert.match(m.Container, /mkv|matroska/)
     assert.ok(Math.abs(m.RunTimeTicks / 1e7 - 14) < 0.2, `${m.RunTimeTicks}`)
     assert.deepEqual(src.MediaStreams.map(t => [t.Index, t.Type, t.Codec]), [[0, 'Video', 'hevc'], [1, 'Audio', 'ac3'], [2, 'Subtitle', 'subrip']])
@@ -626,10 +628,93 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     const pictures = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'json', f])).streams[0].nb_read_frames
     assert.ok(Math.abs(pictures - 14 * 24) <= 2, `${pictures} pictures`)
   })
+  test('HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens', async () => {
+    // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue.
+    const dir = mkdtempSync(join(tmp, 'light-')), raw = join(tmp, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
+    for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
+      writeFileSync(raw, lights(kind, 640, 64, colours)); mkdirSync(join(dir, name))
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', '-1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', '640x64', '-r', '24', '-i', raw, '-f', 'lavfi', '-i', 'sine', '-t', '12', '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '10', '-x265-params', `log-level=error:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc`, '-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc', '-c:a', 'aac', join(dir, name, `${name}.mkv`)])
+    }
+    assert.equal((await api.post('/Library/VirtualFolders?name=Light&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableTrickplayImageExtraction: true, PathInfos: [{ Path: dir }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204); const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the HDR films', async () => await find('Bright') && await find('Broadcast'))
+    if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => { for (const n of ['Bright', 'Broadcast']) if (!Object.keys((await api.item((await find(n)).Id)).Trickplay).length) return false; return true }) }
+    for (const [name, type] of [['Bright', 'HDR10'], ['Broadcast', 'HLG']]) {
+      const { Id } = await find(name), from = async (at, crop) => { const r = await api.get(at), f = join(tmp, 'light.jpg'); assert.equal(r.status, 200, at); writeFileSync(f, r.buf); return bars(f, 8, crop) }
+      // Bars of a small picture run into each other a little, so only the greys are looked at there.
+      const poster = await from(`/Items/${Id}/Images/Primary`), sheet = await from(`/Videos/${Id}/Trickplay/320/0.jpg`, 'crop=320:32:0:0,')
+      assert.ok(poster[3][0] > 195 && poster[4][0] > 225 && poster[5][0] - poster[5][1] > 100, `${name}: ${poster}`); if (TARGET === 'jellyfin') { if (type === 'HDR10') assert.ok(sheet[4][0] < 205, `${sheet}`) } else for (const [n, low, high] of [[1, 76, 100], [2, 168, 196], [3, 236, 255], [4, 248, 255]]) assert.ok(sheet[n].every(c => c >= low && c <= high), `${name}: ${sheet}`)
+      const m = await pick(api, Id), v = m.MediaStreams.find(t => t.Type === 'Video'); assert.deepEqual([v.VideoRange, v.VideoRangeType], ['HDR', type])
+      const f = join(tmp, 'light.ts'), p = await open(api, m.TranscodingUrl); writeFileSync(f, await segment(api, p.segments[0])); const s = probe(f).streams.find(x => x.codec_type === 'video'); assert.deepEqual([s.color_transfer, s.color_primaries, s.color_space, s.pix_fmt], ['bt709', 'bt709', 'bt709', 'yuv420p'])
+      const [black, dark, middle, light, white, red, green, blue] = bars(f, 8), grey = (got, low, high) => assert.ok(got.every(c => c >= low && c <= high), `${name}: ${got} is not from ${low} to ${high}`); grey(black, 0, 4)
+      if (TARGET === 'jellyfin') { if (type === 'HDR10') { grey(middle, 120, 140); grey(white, 180, 205) } assert.ok(Math.max(...red) - Math.min(...red) < 115, `${red}`); continue }
+      grey(dark, 78, 98); grey(middle, 170, 194); grey(light, 238, 254); grey(white, 250, 255)
+      for (const [n, c] of [red, green, blue].entries()) assert.ok(c[n] > 220 && c.every((x, i) => i === n || x < 140), `${name}: ${c}`)
+    }
+    await api.del('/Library/VirtualFolders?name=Light')
+  })
   test('DIFF-4 a segment past the end', async () => {
     const p = await open(api, (await pick(api, deep.Id)).TranscodingUrl)
     const past = p.segments[0].replace(/\/0\.ts/, '/99.ts'); assert.notEqual(past, p.segments[0])
     assert.equal((await api.get(past)).status, differs({ jellyfin: 200, peebee: 404 }))
+  })
+})
+
+describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
+  const root = join(tmp, 'newer'), films = {}, sounds = 'aac,ac3,eac3,opus'
+  const ts = { Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }, mp4 = { ...ts, Container: 'mp4', VideoCodec: 'av1,hevc,vp9,h264', AudioCodec: sounds }
+  const device = (transcode, direct = [], rules = []) => ({ DirectPlayProfiles: direct, TranscodingProfiles: transcode, CodecProfiles: rules })
+  before(async () => {
+    await filled()
+    const make = (name, ...how) => { const d = join(root, `${name} (2024)`); mkdirSync(d, { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '48', ...how, join(d, `${name} (2024).mkv`)], { stdio: 'ignore' }) }
+    make('Aurora', '-c:v', 'libsvtav1', '-preset', '12', '-pix_fmt', 'yuv420p10le', '-c:a', 'libopus')
+    make('Heron', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=48', '-pix_fmt', 'yuv420p10le', '-c:a', 'eac3')
+    make('Vireo', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus')
+    assert.equal((await addLibrary(api, 'Newer', 'movies', root)).status, 204)
+    const find = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root) && i.RunTimeTicks > 0)
+    await scan(api, 'the newer films', async () => (await find()).length === 3); for (const i of await find()) films[plain(i.Name)] = i.Id
+  })
+  after(() => api.del('/Library/VirtualFolders?name=Newer'))
+  const source = async (name, profile, more = {}) => (await api.post(`/Items/${films[name]}/PlaybackInfo`, { DeviceProfile: profile, ...more })).json.MediaSources[0]
+  /// The addresses in a stream, and what its lists say.
+  const follow = async url => {
+    const near = url.slice(0, url.lastIndexOf('/') + 1), at = l => l.startsWith('/') ? l : near + l, lines = t => t.split('\n').filter(l => l && !l.startsWith('#')).map(at)
+    const master = await api.get(url), list = await api.get(lines(master.text)[0]); assert.equal(list.status, 200)
+    return { master: master.text, list: list.text, head: list.text.includes('#EXT-X-MAP') ? at(list.text.match(/#EXT-X-MAP:URI="([^"]+)"/)[1]) : undefined, pieces: lines(list.text), lengths: [...list.text.matchAll(/#EXTINF:([\d.]+)/g)].map(m => +m[1]) }
+  }
+  const load = async (...at) => { const all = []; for (const a of at) { const r = await api.get(a); assert.equal(r.status, 200, a.split('?')[0]); all.push(r) } return all }
+  const look = (name, all) => { const f = join(tmp, name); writeFileSync(f, Buffer.concat(all.map(r => r.buf))); return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_packets', '-show_streams', '-show_format', '-of', 'json', f])) }
+  test('PICK-8 AV1 is played as it is by a device that takes it', async () => {
+    const direct = [{ Type: 'Video', Container: 'mkv', VideoCodec: 'av1', AudioCodec: 'opus' }]
+    assert.equal((await source('Aurora', device([ts], direct))).SupportsDirectPlay, true)
+    // One rule of the device's is enough to change that.
+    assert.equal((await source('Aurora', device([ts], direct, [{ Type: 'Video', Codec: 'av1', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: true }] }]))).SupportsDirectPlay, false)
+  })
+  for (const [name, codec, tag, sound, words] of [['Aurora', 'av1', 'av01', 'opus', /av01\.0\.\d\dM\.10,opus/i], ['Heron', 'hevc', 'hvc1', 'eac3', /hvc1\.2\.4\.L\d+\.B0,ec-3/], ['Vireo', 'vp9', 'vp09', 'opus', /vp09\.00\.\d\d\.08,opus/i]]) {
+    test(`HLS-9 ${codec} is repacked, not encoded`, async () => {
+      // Wherever the device lists it.
+      const s = await follow((await source(name, device([ts, mp4]))).TranscodingUrl), [head, ...pieces] = await load(s.head, ...s.pieces), out = look(`${name}.mp4`, [head, ...pieces])
+      assert.match(head.type, /video\/mp4/); assert.match(pieces[0].type, /video\/mp4/); assert.match(s.list, /#EXT-X-VERSION:7/)
+      const [v, a] = ['video', 'audio'].map(k => out.streams.find(t => t.codec_type === k)); assert.deepEqual([v.codec_name, v.codec_tag_string, a.codec_name], [codec, tag, sound])
+      assert.equal(+v.nb_read_packets, 480, 'every picture, once'); assert.ok(Math.abs(+v.start_time - +a.start_time) < 0.03, `${v.start_time} and ${a.start_time}`)
+      if (codec !== 'av1') assert.match(s.master, words)
+    })
+  }
+  test('HLS-10 a late piece of a repacked film can be asked for first', async () => {
+    const late = await follow((await source('Aurora', device([mp4]))).TranscodingUrl), n = late.pieces.length - 2, there = look('late.mp4', await load(late.head, late.pieces[n]))
+    const early = await follow((await source('Aurora', device([mp4]))).TranscodingUrl), first = look('first.mp4', await load(early.head, early.pieces[0]))
+    const start = o => +o.streams.find(t => t.codec_type === 'video').start_time, off = start(there) - start(first) - late.lengths.slice(0, n).reduce((x, y) => x + y, 0)
+    assert.ok(Math.abs(off) < 0.1, `${off} s out of place`)
+  })
+  test('DIFF-1500 what the list calls AV1', async () => {
+    const { master } = await follow((await source('Aurora', device([mp4]))).TranscodingUrl); assert.match(master, /VIDEO-RANGE=SDR/)
+    assert.equal(/CODECS="av01\.0\.\d\dM\.10,opus"/i.test(master), differs({ jellyfin: false, peebee: true }), master)
+  })
+  test('HLS-11 a device without the picture gets H.264', async () => {
+    const s = await follow((await source('Aurora', device([ts]))).TranscodingUrl), out = look('h264.ts', await load(s.pieces[0]))
+    assert.equal(s.head, undefined); assert.equal(out.streams.find(t => t.codec_type === 'video').codec_name, 'h264')
+  })
+  test('HLS-11 DIFF-1501 on a slow line the picture is made smaller', async () => {
+    const s = await follow((await source('Aurora', device([ts, mp4]), { MaxStreamingBitrate: 100000 })).TranscodingUrl), out = look('slow', await load(...[s.head, s.pieces[0]].filter(Boolean)))
+    assert.equal(out.streams.find(t => t.codec_type === 'video').codec_name, differs({ jellyfin: 'vp9', peebee: 'h264' }))
   })
 })
 
@@ -852,7 +937,9 @@ describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () 
   })
   after(async () => { await set({}); await api.del('/Library/VirtualFolders?name=Tongues'); for (const u of (await api.get('/Users')).json) if (u.Name === 'Tongue') await api.del(`/Users/${u.Id}`) })
   test('TRACK-1 DIFF-772 settings are kept', async () => {
-    const mine = async () => (await api.get('/Users/Me')).json.Configuration, want = { ...usual, SubtitleMode: 'Smart', SubtitleLanguagePreference: 'fre', AudioLanguagePreference: 'eng', PlayDefaultAudioTrack: false, RememberAudioSelections: false, HidePlayedInLatest: false }
+    const mine = async () => (await api.get('/Users/Me')).json.Configuration, library = (await api.get('/UserViews')).json.Items[0].Id
+    // Every one is changed, so that none can be forgotten.
+    const want = { ...Object.fromEntries(Object.entries(usual).map(([k, v]) => [k, typeof v === 'boolean' ? !v : Array.isArray(v) ? [library] : v])), SubtitleMode: 'Smart', SubtitleLanguagePreference: 'fre', AudioLanguagePreference: 'eng' }
     assert.equal((await set(want)).status, 204); assert.deepEqual(await mine(), want)
     for (const bad of [{ SubtitleMode: 'Whatever' }, { PlayDefaultAudioTrack: 'yes' }]) assert.equal((await set(bad)).status, 400)
     assert.deepEqual(await mine(), want); assert.equal((await api.post('/Users/Configuration', { SubtitleMode: 'Always' })).status, 204); assert.deepEqual(await mine(), { ...usual, SubtitleMode: 'Always' })

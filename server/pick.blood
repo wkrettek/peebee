@@ -25,6 +25,8 @@ pub struct Recipe {
     pub channels: i64 = 2
     /// The subtitle to draw into the picture.
     pub draw: Option<i64> = .None
+    /// The picture is copied into pieces of MP4, because MPEG-TS can't carry it, or not for this device.
+    pub mp4: bool = false
 }
 
 /// What an app asks for, apart from what its device can do.
@@ -157,6 +159,7 @@ pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> 
     if w.direct && !too_much && (w.draw is .None || w.shows) && plays(p, container, v, audio, second) { return .Direct }
     if !w.stream { return .Nothing }
     let .Some(list) = p.get_view("TranscodingProfiles") else { return .Nothing }
+    if repack(p, list, v, audio, w, too_much) is .Some(r) { return .Stream(r) }
     for n in 0..list.len() {
         let .Some(t) = list.at_view(n) else { continue }
         // Our streams are HLS with H.264 and AAC, or with the file's own tracks where those fit.
@@ -175,6 +178,35 @@ pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> 
     }
     .Nothing
 }
+
+/// A stream in MP4 with AV1, HEVC or VP9 as it is in the file, for a device that takes that. It is looked for
+/// first, wherever the device lists it: the only other way is to encode the picture, which takes far more work
+/// and loses its colours.
+priv fn repack(p: std.json.Value, list: view std.json.Value, v: peebee.Track, audio: Option<view peebee.Track>, w: Wish, too_much: bool) -> Option<Recipe> {
+    if !mp4_only(v.codec) || !w.copy_video || w.draw is .Some(_) || too_much || !allowed(p, "Video", "mp4", v) { return .None }
+    for n in 0..list.len() {
+        let .Some(t) = list.at_view(n) else { continue }
+        if peebee.field(t, "Type") != "Video" || !peebee.field(t, "Protocol").eq_ignore_ascii_case("hls") || !has(peebee.field(t, "Container"), "mp4") { continue }
+        let sounds = peebee.field(t, "AudioCodec")
+        if !has(peebee.field(t, "VideoCodec"), v.codec) { continue }
+        let r = plan(v, audio, w, false, std.num.max(std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2, 1))
+        r.mp4 = true
+        r.copy_video = true
+        r.height = 0
+        r.video_rate = 0
+        if audio is .Some(a) {
+            r.copy_audio = w.copy_audio && mp4_carries(a.codec) && a.channels <= r.channels && has(sounds, a.codec) && allowed(p, "VideoAudio", "mp4", a)
+            if !r.copy_audio && !has(sounds, "aac") { continue }
+        }
+        return .Some(r)
+    }
+    .None
+}
+
+/// Pictures that we only copy into MP4.
+pub fn mp4_only(codec: str) -> bool { match codec { "av1" | "hevc" | "vp9" => true, _ => false } }
+/// Whether pieces of MP4 can carry this sound as it is.
+pub fn mp4_carries(codec: str) -> bool { stream_carries(codec) || codec == "opus" || codec == "flac" }
 
 /// A stream for a device that said nothing about itself but doesn't want the file.
 priv fn plain(i: peebee.Item, w: Wish) -> Way {
@@ -270,6 +302,24 @@ test "a subtitle made of pictures" {
     let i = film("h264", "aac", "/a.mp4")?
     assert way(i, Wish { draw: .Some(3) })? == "encode 0 0, copy 2 2" && way(i, Wish { draw: .Some(3), shows: true })? == "direct"
     assert way(i, Wish { draw: .Some(3), stream: false })? == "nothing" && way(i, Wish { draw: .Some(3), shows: true, direct: false })? == "encode 0 0, copy 2 2"
+}
+priv fn repacked(codec: str, sound: str, lists: str, rules: str, w: Wish) -> str fails { std.json.Bad, std.NotFound } {
+    let p = std.json.Value.parse("{\"DirectPlayProfiles\":[],\"TranscodingProfiles\":[$lists],\"CodecProfiles\":[$rules]}")?
+    let i = film(codec, sound, "/a.mkv")?
+    i.media.tracks[0].bits = 10
+    match choose(i, .Some(p), w) { .Stream(r) => "${if r.mp4 { "mp4" } else { "ts" }} ${r.copy_video} ${r.copy_audio}", _ => "no" }
+}
+test "newer pictures are repacked for a device that takes them" {
+    let mp4 = r#"{"Type":"Video","Container":"mp4","Protocol":"hls","VideoCodec":"av1,hevc,h264","AudioCodec":"aac,opus","MaxAudioChannels":"2"}"#
+    let ts = r#"{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac"}"#
+    assert repacked("av1", "opus", mp4, "", Wish {})? == "mp4 true true" && repacked("hevc", "dts", mp4, "", Wish {})? == "mp4 true false"
+    // Wherever it is in the list, because the other way is to encode.
+    assert repacked("av1", "opus", "$ts,$mp4", "", Wish {})? == "mp4 true true"
+    assert repacked("av1", "opus", ts, "", Wish {})? == "ts false false" && repacked("vp9", "opus", mp4, "", Wish {})? == "ts false false"
+    // A limit, a subtitle to draw, a wish, and a device's own rule.
+    assert repacked("av1", "opus", mp4, "", Wish { rate: 1000000 })? == "ts false false" && repacked("av1", "opus", mp4, "", Wish { draw: .Some(3) })? == "ts false false"
+    assert repacked("av1", "opus", mp4, "", Wish { copy_video: false })? == "ts false false"
+    assert repacked("av1", "opus", mp4, r#"{"Type":"Video","Codec":"av1","Conditions":[{"Condition":"LessThanEqual","Property":"VideoBitDepth","Value":"8"}]}"#, Wish {})? == "ts false false"
 }
 test "a codec's rules" {
     let i = film("h264", "aac", "/a.mp4")?

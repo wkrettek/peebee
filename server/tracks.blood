@@ -113,6 +113,12 @@ pub fn is_text(t: peebee.Track) -> bool {
 /// Whether a subtitle is made of pictures, which can be drawn into a stream.
 pub fn is_picture(t: peebee.Track) -> bool { t.kind == "Subtitle" && (match t.codec { "hdmv_pgs_subtitle" | "dvd_subtitle" | "dvb_subtitle" => true, _ => false }) }
 
+/// Which kind of light a film has, such as `SDR` or `HDR10`.
+pub fn range(i: peebee.Item) -> str {
+    for t in i.media.tracks { if t.kind == "Video" { return t.range.clone() } }
+    "SDR"
+}
+
 /// A codec as apps know it. Most of them go by ffmpeg's names.
 priv fn known_as(codec: str) -> str { match codec { "hdmv_pgs_subtitle" => "PGSSUB", "dvd_subtitle" => "DVDSUB", "dvb_subtitle" => "DVBSUB", _ => codec.clone() } }
 
