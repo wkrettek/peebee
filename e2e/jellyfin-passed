@@ -98,6 +98,14 @@ b1dccdee8d9c2567 SUB-6 subtitle files come before what is in the film
 ef1dcb4484b69aa1 DIFF-32 a language with a country
 13bd1d7d12eb719f SUB-9 choosing the sound by its number in the list
 9a7346236a8411c1 SUB-8 subtitle files that come and go
+279ef5c8e3ec7c0c TRACK-1 DIFF-772 settings are kept
+6526541d8fff070e TRACK-2 the sound
+53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
+d05d3615f904f2cb DIFF-770 all the words for someone who does not follow the sound
+fc307f565f29e31f TRACK-5 what was chosen last
+4dfa5e9990b5520e DIFF-773 remembering one of the two
+2b0c9495920d49a1 TRACK-6 TRACK-7 what an app asks for
+b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 2cddecd46b0ea215 WATCH-2 favourites

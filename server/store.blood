@@ -13,7 +13,7 @@ priv const PAGE: i64 = 128
 
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL, prefers TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS items(
 CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, PRIMARY KEY(user, item)) WITHOUT ROWID;
 """
 
 /// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
@@ -82,7 +83,7 @@ pub struct Secret { priv key: Vec<u8> }
 /// The same `kind` and `text` always give the same ID here, so links survive a rescan, and never on another server.
 pub fn Secret.id(s: Secret, kind: str, text: str) -> Id { Id.of_bytes(std.crypto.hmac_sha256(s.key, "$kind:$text")) }
 
-pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool }
+pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub prefers: first.Settings = first.Settings {} }
 
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
@@ -199,6 +200,8 @@ pub struct State {
     /// The part of `order` that is each show's.
     priv shows: Map<Id, (u64, u64)> = Map.new()
     priv watches: Map<Seen, Watch> = Map.new()
+    /// The tracks that viewers chose last.
+    priv choices: Map<Seen, first.Choice> = Map.new()
     /// Resume points that are only in memory, and when the first of them came.
     priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: i64 = 0
     /// Lists and JSON made from `items`.
@@ -229,7 +232,9 @@ pub struct State {
 }
 
 @derive(sql.Row)
-priv struct UserRow { id: str, name: str, hash: str, admin: i64 }
+priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str }
+@derive(sql.Row)
+priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str }
 @derive(sql.Row)
 priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str }
 @derive(sql.Row)
@@ -260,13 +265,14 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     }
     // Added later.
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
     st.ready = sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .Some(_)
-    for r in move sql"SELECT id, name, hash, admin FROM users".query_as<UserRow>()? {
-        st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0 })
+    for r in move sql"SELECT id, name, hash, admin, prefers FROM users".query_as<UserRow>()? {
+        st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {} })
     }
     for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
@@ -298,6 +304,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.watches.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, w)
     }
     for r in move sql"SELECT item, kind, modified FROM uploads".query_as<UploadRow>()? { st.uploads.insert(stored(r.item)?, Upload { kind: r.kind, modified: r.modified }) }
+    for r in move sql"SELECT user, item, sound, subtitle FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle }) }
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
@@ -434,6 +441,31 @@ pub fn State.set_watches(mut st: State, user: Id, changes: Vec<(Id, Watch)>) nee
     if st.ears.any({ t => st.sessions.get_view(t) is .Some(s) && s.user == user }) { for (item, _) in changes { st.changed.push((user, item)) } }
 }
 
+/// The sound and the subtitle that `user` starts this item with.
+pub fn State.first(st: State, user: Id, i: Item) -> first.First {
+    let .Some(u) = st.user(user) else { return first.First { sound: .None, subtitle: .None } }
+    if st.choices.get_view(Seen { user, item: i.id }) is .Some(c) { first.choose(i, u.prefers, c) } else { first.choose(i, u.prefers, first.Choice {}) }
+}
+
+/// Keeps which tracks `user` chose, by the numbers in a player's report. Players say it every few seconds,
+/// and only a change is written.
+pub fn State.choose(mut st: State, user: Id, item: Id, sound: Option<i64>, subtitle: Option<i64>) needs { sql.Db } fails { sql.Error } {
+    let (.Some(u), .Some(i)) = (st.user(user), st.item(item)) else { return }
+    let old = if st.choices.get_view(Seen { user, item }) is .Some(c) { c.to_owned() } else { first.Choice {} }
+    let new = old.clone()
+    if !u.prefers.keep_sound { new.sound = "" } else if sound is .Some(n) { new.sound = first.mark(i, "Audio", n) }
+    if !u.prefers.keep_subtitle { new.subtitle = "" } else if subtitle is .Some(n) { new.subtitle = first.mark(i, "Subtitle", n) }
+    if new == old { return }
+    let _ = sql"INSERT OR REPLACE INTO choices(user, item, sound, subtitle) VALUES(${user.hex()}, ${item.hex()}, ${new.sound}, ${new.subtitle})".exec()?
+    st.choices.insert(Seen { user, item }, new)
+}
+
+pub fn State.set_prefers(mut st: State, user: Id, move s: first.Settings) needs { sql.Db } fails { sql.Error } {
+    let .Some(at) = st.users.find_index({ u => u.id == user }) else { return }
+    let _ = sql"UPDATE users SET prefers = ${std.json.encode<first.Settings>(s)} WHERE id = ${user.hex()}".exec()?
+    st.users[at].prefers = move s
+}
+
 /// Moves a resume point while something plays. This is the one change that memory has before the database.
 pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { std.sys.Clock } {
     if st.unsaved.is_empty() { st.unsaved_since = std.sys.Clock.wall().ns }
@@ -509,10 +541,12 @@ pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Err
         let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM watches WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM app_settings WHERE user = ${id.hex()}")?
+        let _ = tx.exec(sql"DELETE FROM choices WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
     }?
     st.sessions.retain { _, s => s.user != id }
     st.watches.retain { k, _ => k.user != id }
+    st.choices.retain { k, _ => k.user != id }
     st.users.retain { u => u.id != id }
 }
 

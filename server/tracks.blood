@@ -103,15 +103,6 @@ priv fn shape(width: i64, height: i64) -> str {
     if a == 0 { "" } else { "${width / a}:${height / a}" }
 }
 
-/// The subtitle to start with: a file beside the film before one inside it, and there the one marked for it.
-priv fn first_subtitle(i: peebee.Item) -> Option<i64> {
-    for n in 0..i.beside.len() { if i.beside[n].track.default { return .Some(n.to_i64()) } }
-    if !i.beside.is_empty() { return .Some(0) }
-    for t in i.media.tracks { if t.kind == "Subtitle" && t.default { return .Some(t.index) } }
-    for t in i.media.tracks { if t.kind == "Subtitle" && t.forced { return .Some(t.index) } }
-    .None
-}
-
 /// One entry of `MediaStreams`, left open so that a caller can say how a subtitle is delivered. Apps count
 /// the subtitle files beside a film first and then what is in it, so `index` isn't the track's number in
 /// the film. `path` is the subtitle's own file, if it has one.
@@ -196,24 +187,27 @@ pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.all(["IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream", "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping", "HasSegments"], false)
     j.lists(["MediaAttachments", "Formats"])
     j.raw("RequiredHttpHeaders", "{}")
-    for t in i.media.tracks {
-        if t.kind != "Audio" { continue }
-        j.n("DefaultAudioStreamIndex", i.beside.len().to_i64() + t.index)
-        break
-    }
-    j.n_opt("DefaultSubtitleStreamIndex", first_subtitle(i))
+}
+
+/// The fields of a `MediaSource` that say which tracks to start with.
+pub fn starts(mut j: peebee.J, f: peebee.first.First) {
+    j.n_opt("DefaultAudioStreamIndex", f.sound)
+    j.n_opt("DefaultSubtitleStreamIndex", f.subtitle)
 }
 
 /// The value of `MediaSources`: every way to play the file is open until a device has said what it can do.
-pub fn sources(mut j: peebee.J, i: peebee.Item) {
+/// Gives back where [[starts]] belongs, which depends on the user.
+pub fn sources(mut j: peebee.J, i: peebee.Item) -> u64 {
     j.open("[")
     begin_source(mut j, i)
+    let at = j.len()
     j.all(["SupportsTranscoding", "SupportsDirectStream", "SupportsDirectPlay"], true)
     j.s("TranscodingSubProtocol", "http")
     j.key("MediaStreams")
     list(mut j, i)
     j.close("}")
     j.close("]")
+    at
 }
 
 test "track titles" {
