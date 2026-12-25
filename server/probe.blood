@@ -78,7 +78,8 @@ pub const CONTAINERS: str = "mov,mp4,matroska,webm,avi,mpegts,mpeg,mpegvideo,asf
 priv const PATIENCE: u64 = 30
 
 /// What `path` holds, or `.None` if it isn't a video that can be read. Gives up when `bell` closes.
-pub fn read(path: str, bell: std.sync.Channel<()>) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
+/// `again` is set when that says nothing about the film, because ffprobe was stopped.
+pub fn read(path: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command("ffprobe")
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
     cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", CONTAINERS, "-i", "file:$path"]
@@ -87,13 +88,19 @@ pub fn read(path: str, bell: std.sync.Channel<()>) -> Option<peebee.Media> needs
         if m.ticks > 0 { .Some(m) } else { .None }
     } catch {
         std.sys.IoError { path: what, kind } => {
-            std.sys.Stdio.eprintln("peebee: could not read $path: $what: $kind")
+            std.sys.Stdio.eprintln(if kind == NO_MEMORY { "peebee: could not read $path: $KILLED" } else { "peebee: could not read $path: $what: $kind" })
+            again = again || kind == NO_MEMORY || kind is .TimedOut
             .None
         }
         // ffprobe says nothing of use: it isn't a video.
         std.Malformed { .. } | std.json.Bad { .. } => .None
     }
 }
+
+/// What happened when somebody else ends ffmpeg with force. That is what the system does when it has no memory left.
+pub const KILLED: str = "the system ended ffmpeg, most likely because it ran out of memory"
+/// What [[output]] fails with then.
+pub const NO_MEMORY: std.sys.IoKind = .Other { code: 12 }
 
 /// Runs `cmd` and gives what it wrote. It looks up every second, so a file on a drive that no longer
 /// answers can't keep the server from stopping.
@@ -115,9 +122,12 @@ pub fn output(cmd: std.sys.Command, over: () -> bool) -> std.bytes.Bytes needs {
             }
         }
     }
-    // Ends it if it's still there.
-    kid.abort()
-    if failed is .Some(e) { fail e }
+    if failed is .Some(e) {
+        kid.abort()
+        fail e
+    }
+    // What it wrote before may be half of it, or nothing, and says nothing about the film.
+    if kid.wait()? is .Signal(n) && n.to_i32() == std.sys.SIGKILL { fail std.sys.IoError { kind: NO_MEMORY, path: cmd.program.clone() } }
     out
 }
 
