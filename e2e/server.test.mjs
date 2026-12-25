@@ -140,8 +140,12 @@ describe('existing apps', { concurrency: false }, () => {
     for (const size of [16, 500000, 10000000]) { const r = await api.get(`/Playback/BitrateTest?size=${size}`); assert.equal(r.status, 200); assert.ok(TARGET === 'jellyfin' ? r.buf.length >= size : r.buf.length === size, `${r.buf.length} for ${size}`) }
     assert.equal((await api.get('/Playback/BitrateTest?size=0')).status, 400); assert.equal((await api.anon().get('/Playback/BitrateTest?size=10')).status, 401)
   })
+  test('APPS-1130 a paused player is still there', async () => {
+    assert.equal((await api.post('/Sessions/Playing/Ping?playSessionId=paused')).status, 204)
+  })
   test('APPS-5 what a film does not have is an empty list', async () => {
-    for (const p of [`/Items/${film}/Similar`, `/Items/${film}/Intros`, `/Items/${film}/Collections`, `/MediaSegments/${film}`, '/Artists', '/Persons', '/Studios', '/Genres', '/LiveTv/Programs']) assert.deepEqual((await api.get(p)).json, { Items: [], TotalRecordCount: 0, StartIndex: 0 }, p)
+    for (const p of [`/Items/${film}/Similar`, `/Items/${film}/Intros`, `/Items/${film}/Collections`, `/MediaSegments/${film}`, '/Artists', '/Persons', '/Studios', '/Genres', '/LiveTv/Programs', '/Shows/Upcoming']) assert.deepEqual((await api.get(p)).json, { Items: [], TotalRecordCount: 0, StartIndex: 0 }, p)
+    assert.equal((await api.get('/Studios?startIndex=3')).json.StartIndex, 3)
     for (const p of [`/Items/${film}/SpecialFeatures`, `/Items/${film}/LocalTrailers`, '/SyncPlay/List']) assert.deepEqual((await api.get(p)).json, [], p)
     const theme = (await api.get(`/Items/${film}/ThemeMedia`)).json; for (const k of ['ThemeVideosResult', 'ThemeSongsResult', 'SoundtrackSongsResult']) assert.deepEqual([theme[k].Items, theme[k].TotalRecordCount], [[], 0], k)
   })
@@ -1306,6 +1310,11 @@ describe('watch state', { concurrency: false }, () => {
     await api.watchTo(long, 100); assert.deepEqual(await resumable(), ['Long Drift'])
     await api.watchTo(long, 399); assert.deepEqual(await resumable(), [])
   })
+  T('BROWSE-1133 files or folders only, and a search in what to go on with', async () => {
+    const kinds = async f => [...new Set((await api.items(`recursive=true&includeItemTypes=Movie,Series,Season,Episode&filters=${f}`)).Items.map(i => i.Type))].sort()
+    assert.deepEqual([await kinds('IsNotFolder'), await kinds('IsFolder')], [['Episode', 'Movie'], ['Season', 'Series']])
+    await api.watchTo(long, 100); const found = async q => names((await api.get(`/UserItems/Resume?userId=${api.userId}&mediaTypes=Video&searchTerm=${q}`)).json); assert.deepEqual([await found('drift'), await found('tide')], [['Long Drift'], []]); await api.watched(long, false)
+  })
   T('WATCH-7 each play counts once', async () => {
     assert.equal((await api.watchTo(long, 100)).PlayCount, 1); assert.equal((await api.watchTo(long, 200)).PlayCount, 2)
   })
@@ -1329,6 +1338,19 @@ describe('watch state', { concurrency: false }, () => {
     const e = await api.episodes(); await api.watched(e[0].Id); assert.deepEqual(await left(), [2, false])
     await api.watched(e[1].Id); await api.watched(e[2].Id); assert.deepEqual(await left(), [0, true])
   })
+  T('BROWSE-1130 DIFF-1133 suggestions', async () => {
+    const some = async q => { const r = await api.get(`/Items/Suggestions?userId=${api.userId}${q}`); assert.equal(r.status, 200); return r.json.Items }, kinds = l => [...new Set(l.map(i => i.Type))].sort(), all = async q => (await api.items(`recursive=true&includeItemTypes=${q}`)).Items.length
+    const films = await some('&type=Movie'); assert.deepEqual([kinds(films), films.length], [['Movie'], await all('Movie')]); assert.equal((await some('&type=Movie&limit=2')).length, 2)
+    assert.deepEqual(kinds(await some('&mediaType=Video')), ['Episode', 'Movie']); assert.deepEqual(kinds(await some('')).filter(k => k !== 'Folder' && k !== 'CollectionFolder'), differs({ jellyfin: ['Episode', 'Movie', 'Season', 'Series'], peebee: ['Movie', 'Series'] }))
+    const orders = new Set(); for (let i = 0; i < 12; i++) orders.add(names({ Items: await some('&type=Movie') }).join()); assert.ok(orders.size > 1, 'always the same order')
+    assert.equal((await api.get(`/Users/${api.userId}/Suggestions?limit=1`)).json.Items.length, 1)
+  })
+  T('BROWSE-1131 BROWSE-1132 what an app asks for, and what it doesn\'t want', async () => {
+    const lists = [`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie`, `/Shows/${(await api.show()).Id}/Episodes?userId=${api.userId}`, `/Items/Latest?userId=${api.userId}&isPlayed=false`]
+    for (const l of lists) for (const [on, n] of [['false', 0], ['true', 1]]) { const r = (await api.get(`${l}&enableUserData=${on}&fields=PlayAccess,Settings`)).json, items = r.Items ?? r; assert.ok(items.length); for (const i of items) assert.deepEqual([i.UserData ? 1 : 0, i.PlayAccess, i.LockData], [n, 'Full', false], `${l} ${on}`) }
+    const [, second] = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items; assert.deepEqual((await api.episodes(`season=1&seasonId=${second.Id}`)).map(i => i.ParentIndexNumber), [2])
+    for (const [q, n] of [['isSpecialSeason=true', 0], ['isSpecialSeason=false', 2]]) assert.equal((await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}&${q}`)).json.Items.length, n, q)
+  })
   T('BROWSE-24 what is new to this user', async () => {
     const latest = async (q = '') => (await api.get(`/Items/Latest?userId=${api.userId}${q}`)).json.map(i => `${i.Type} ${plain(i.Name)}`).sort(), e = await api.episodes(), films = ['Movie A Green Sea', 'Movie Blue Reef', 'Movie Deep Trench', 'Movie Long Drift'], red = (await api.movie('Red Tide')).Id
     await api.watched(red); await api.watched(e[0].Id); assert.deepEqual(await latest(), [...films, 'Series Fin Tales']); assert.deepEqual(await latest('&isPlayed=true'), ['Episode Fin Tales S01E01', 'Movie Red Tide'])
@@ -1345,6 +1367,12 @@ describe('watch state', { concurrency: false }, () => {
   T('SHOW-5 next up skips unstarted and finished shows', async () => {
     assert.deepEqual(await nextUp(), [])
     await api.watched((await api.show()).Id); assert.deepEqual(await nextUp(), [])
+  })
+  T('SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole', async () => {
+    const all = await api.episodes(), next = async () => names((await api.get(`/Shows/NextUp?userId=${api.userId}`)).json); for (const e of all) await api.watched(e.Id, false); assert.deepEqual(await next(), [])
+    await api.report('', all[1].Id, 0); await until('the show', async () => (await next()).length === 1); assert.deepEqual(await next(), differs({ jellyfin: [all[0].Name], peebee: [all[1].Name] })); await api.watched(all[1].Id, false); assert.deepEqual(await next(), [])
+    await api.watched(all[0].SeasonId); await api.favourite(all[0].Id); assert.equal((await api.state(all[0].Id)).Played, differs({ jellyfin: false, peebee: true }))
+    await api.favourite(all[0].Id, false); for (const e of all) await api.watched(e.Id, false)
   })
 })
 

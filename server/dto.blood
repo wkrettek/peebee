@@ -58,10 +58,10 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-/// `stay` is for someone who may not download.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false }
+/// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it.
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false }
 /// Two with the same name say the same about every item.
-pub fn Detail.name(d: Detail) -> str { "${if d.stay { "stay " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
+pub fn Detail.name(d: Detail) -> str { "${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -191,6 +191,7 @@ priv fn write(mut j: peebee.J, n: u64, i: peebee.Item, user: peebee.Id, st: peeb
         peebee.tracks.starts(mut j, st.first(user, i))
         j.rest(all[one.source..one.cut])
     } else { j.put(all[..one.cut]) }
+    if one.cut == all.len { return }
     peebee.watch.fields(mut j, n, one.id, one.plays, user, st)
     j.rest(all[one.cut..])
 }
@@ -251,12 +252,15 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         if d.has("RecursiveItemCount") { j.n("RecursiveItemCount", st.episodes_of(i.id)) }
         if d.has("CanDownload") { j.b("CanDownload", false) }
     }
-    j.key("UserData")
-    j.open("{")
-    j.id("Key", i.id)
-    j.id("ItemId", i.id)
-    let cut = j.len()
-    j.close("}")
+    let cut: u64 = 0
+    if !d.bare {
+        j.key("UserData")
+        j.open("{")
+        j.id("Key", i.id)
+        j.id("ItemId", i.id)
+        cut = j.len()
+        j.close("}")
+    }
     pictures(mut j, i, st)
     if i.kind is .Series { j.lists(["AirDays"]) }
     if d.has("ParentId") { j.id("ParentId", i.parent) }
@@ -273,15 +277,25 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         if plays && d.has("Trickplay") { peebee.previews.describe(mut j, i) }
         if d.has("ProviderIds") { j.raw("ProviderIds", "{}") }
         if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
+        if d.has("PlayAccess") { j.s("PlayAccess", "Full") }
+        if d.has("Settings") {
+            j.lists(["LockedFields"])
+            j.b("LockData", false)
+        }
+        if d.has("EnableMediaSourceDisplay") { j.b("EnableMediaSourceDisplay", true) }
+        if d.has("DisplayPreferencesId") { j.id("DisplayPreferencesId", i.id) }
+        for name in ["SpecialFeatureCount", "LocalTrailerCount"] { if d.has(name) { j.n(name, 0) } }
         for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
     }
     j.close("}")
+    // Nothing goes in anywhere, so all of it comes before the cut.
+    if d.bare { cut = j.len() }
     peebee.ready.Piece { id: i.id, plays, json: j.bytes(), cut, source }
 }
 
 test "what a list was asked for is never taken for the whole of an item" {
     let names: Vec<str> = []
-    for d in [Detail { full: true }, Detail { full: true, stay: true }, Detail {}, Detail { stay: true }, Detail { fields: ["*"] }, Detail { fields: ["!"] }, Detail { fields: ["full"] }, Detail { fields: ["stay full"] }] {
+    for d in [Detail { full: true }, Detail { full: true, stay: true }, Detail {}, Detail { stay: true }, Detail { fields: ["*"] }, Detail { fields: ["!"] }, Detail { fields: ["full"] }, Detail { fields: ["stay full"] }, Detail { bare: true }, Detail { fields: ["bare "] }, Detail { stay: true, bare: true }] {
         assert !names.contains(d.name())
         names.push(d.name())
     }
