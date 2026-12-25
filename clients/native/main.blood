@@ -126,7 +126,7 @@ priv const LAST_WORD_NS: u64 = 1_500_000_000
 
 /// What the app says this device can play: everything, because ffmpeg can. If it can't after all, the
 /// app asks the server to convert.
-priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
+priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
 
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,

@@ -13,8 +13,9 @@ priv const PIECE: u64 = 64
 /// through memory. Each ends with a zero byte, which no file name can have.
 priv struct Shelf { places: Vec<u64> = [], names: std.bytes.Bytes = std.bytes.Bytes.new(), starts: Vec<u64> = [] }
 
-/// An item's JSON. What a user has done with it goes in at `cut`.
-pub struct Piece { pub id: peebee.Id, pub plays: bool, pub json: std.bytes.Bytes, pub cut: u64 }
+/// An item's JSON. What a user has done with it goes in at `cut`, and the
+/// tracks that they start with at `source`, unless that is 0.
+pub struct Piece { pub id: peebee.Id, pub plays: bool, pub json: std.bytes.Bytes, pub cut: u64, pub source: u64 = 0 }
 
 /// The JSON of every item for one level of detail, made as it is needed. An item's is at `spots` less one, or not made yet.
 pub struct Pieces { priv key: str, priv list: Vec<Piece> = [], priv spots: Vec<u32>, priv size: u64, priv before: u64, priv longest: u64 }

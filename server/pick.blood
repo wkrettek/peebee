@@ -63,23 +63,24 @@ priv fn tracks_of(i: peebee.Item, wanted: Option<i64>) -> (Option<view peebee.Tr
 }
 
 /// The value a device's condition is about, or nothing if we don't know it.
-priv fn property(name: str, t: peebee.Track) -> Option<str> {
+priv fn property(name: str, t: peebee.Track, second: bool) -> Option<str> {
     let number = match std.text.ascii_lower_str(name) {
         "width" => t.width, "height" => t.height, "videobitdepth" => t.bits, "videolevel" => t.level
         "videobitrate" | "audiobitrate" => t.bitrate, "audiochannels" => t.channels, "audiosamplerate" => t.rate
         "videoframerate" => t.fps.ceil().to_i64()
         "videoprofile" | "audioprofile" => return if t.profile.is_empty() { .None } else { .Some(t.profile.clone()) }
         "videorangetype" => return .Some(t.range.clone())
-        "isanamorphic" | "isinterlaced" | "issecondaryaudio" => return .Some("false")
+        "isanamorphic" | "isinterlaced" => return .Some("false")
+        "issecondaryaudio" => return .Some(if second { "true" } else { "false" })
         _ => 0
     }
     if number > 0 { .Some("$number") } else { .None }
 }
 
 /// Whether `t` meets one condition, such as `VideoLevel LessThanEqual 41`.
-priv fn meets(c: std.json.Value, t: peebee.Track) -> bool {
+priv fn meets(c: std.json.Value, t: peebee.Track, second: bool) -> bool {
     let want = said(c, "Value")
-    let .Some(is) = property(peebee.field(c, "Property"), t) else {
+    let .Some(is) = property(peebee.field(c, "Property"), t, second) else {
         // Unknown is good enough, unless the device insists.
         return !flag(c, "IsRequired", false)
     }
@@ -104,20 +105,21 @@ priv fn said(v: std.json.Value, key: str) -> str {
 }
 pub fn flag(v: std.json.Value, key: str, otherwise: bool) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? otherwise } else { otherwise } }
 
-priv fn all_met(v: std.json.Value, key: str, t: peebee.Track) -> bool {
+priv fn all_met(v: std.json.Value, key: str, t: peebee.Track, second: bool) -> bool {
     let .Some(list) = v.get_view(key) else { return true }
-    for n in 0..list.len() { if list.at_view(n) is .Some(c) && !meets(c, t) { return false } }
+    for n in 0..list.len() { if list.at_view(n) is .Some(c) && !meets(c, t, second) { return false } }
     true
 }
 
 /// Whether the device's rules for this codec allow this track. `kind` is `Video` or `VideoAudio`.
-priv fn allowed(profile: std.json.Value, kind: str, container: str, t: peebee.Track) -> bool {
+/// `second` says that it isn't the first sound in what is sent.
+priv fn allowed(profile: std.json.Value, kind: str, container: str, t: peebee.Track, second: bool = false) -> bool {
     let .Some(list) = profile.get_view("CodecProfiles") else { return true }
     for n in 0..list.len() {
         let .Some(rule) = list.at_view(n) else { continue }
         if peebee.field(rule, "Type") != kind || !has(peebee.field(rule, "Codec"), t.codec) || !has(peebee.field(rule, "Container"), container) { continue }
-        if !all_met(rule, "ApplyConditions", t) { continue }
-        if !all_met(rule, "Conditions", t) { return false }
+        if !all_met(rule, "ApplyConditions", t, second) { continue }
+        if !all_met(rule, "Conditions", t, second) { return false }
     }
     true
 }
@@ -141,8 +143,9 @@ pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> 
     let (video, audio) = tracks_of(i, w.audio)
     let .Some(v) = video else { return if w.direct { .Direct } else { .Nothing } }
     let container = peebee.tracks.container(i)
+    let second = audio is .Some(a) && i.media.tracks.any({ t => t.kind == "Audio" && t.index < a.index })
     let too_much = w.rate > 0 && i.media.bitrate > w.rate
-    if w.direct && !too_much && plays(p, container, v, audio) { return .Direct }
+    if w.direct && !too_much && plays(p, container, v, audio, second) { return .Direct }
     if !w.stream { return .Nothing }
     let .Some(list) = p.get_view("TranscodingProfiles") else { return .Nothing }
     for n in 0..list.len() {
@@ -190,14 +193,14 @@ priv fn plan(v: peebee.Track, audio: Option<view peebee.Track>, w: Wish, too_muc
 }
 
 /// Whether the device can play the file as it is.
-priv fn plays(p: std.json.Value, container: str, v: peebee.Track, audio: Option<view peebee.Track>) -> bool {
+priv fn plays(p: std.json.Value, container: str, v: peebee.Track, audio: Option<view peebee.Track>, second: bool) -> bool {
     let .Some(list) = p.get_view("DirectPlayProfiles") else { return false }
     for n in 0..list.len() {
         let .Some(d) = list.at_view(n) else { continue }
         if peebee.field(d, "Type") != "Video" || !fits_container(peebee.field(d, "Container"), container) || !has(peebee.field(d, "VideoCodec"), v.codec) { continue }
         if audio is .Some(a) && !has(peebee.field(d, "AudioCodec"), a.codec) { continue }
         if !allowed(p, "Video", container, v) { return false }
-        if audio is .Some(a) && !allowed(p, "VideoAudio", container, a) { return false }
+        if audio is .Some(a) && !allowed(p, "VideoAudio", container, a, second) { return false }
         return true
     }
     false

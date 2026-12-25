@@ -10,11 +10,13 @@ pub fn user(mut j: peebee.J, u: peebee.User, server: peebee.Id) {
     j.all(["HasConfiguredEasyPassword", "EnableAutoLogin"], false)
     j.key("Configuration")
     j.open("{")
-    j.s("SubtitleLanguagePreference", "")
-    j.s("SubtitleMode", "Default")
-    j.all(["PlayDefaultAudioTrack", "HidePlayedInLatest", "RememberAudioSelections", "RememberSubtitleSelections", "EnableNextEpisodeAutoPlay"], true)
-    j.all(["DisplayMissingEpisodes", "DisplayCollectionsView", "EnableLocalPassword"], false)
-    j.lists(["GroupedFolders", "OrderedViews", "LatestItemsExcludes", "MyMediaExcludes"])
+    let s = u.prefers.clone()
+    if s.sound is .Some(l) { j.s("AudioLanguagePreference", l) }
+    j.s("SubtitleLanguagePreference", s.subtitle)
+    j.s("SubtitleMode", s.mode)
+    if s.cast is .Some(c) { j.s("CastReceiverId", c) }
+    for (name, on) in [("PlayDefaultAudioTrack", s.default_sound), ("HidePlayedInLatest", s.hide_played), ("RememberAudioSelections", s.keep_sound), ("RememberSubtitleSelections", s.keep_subtitle), ("EnableNextEpisodeAutoPlay", s.next_episode), ("DisplayMissingEpisodes", s.missing), ("DisplayCollectionsView", s.collections), ("EnableLocalPassword", s.local_password)] { j.b(name, on) }
+    for (name, list) in [("GroupedFolders", s.grouped), ("OrderedViews", s.ordered), ("LatestItemsExcludes", s.not_latest), ("MyMediaExcludes", s.not_mine)] { j.raw(name, std.json.encode<Vec<str>>(list)) }
     j.close("}")
     j.key("Policy")
     j.open("{")
@@ -127,7 +129,11 @@ pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detai
     if made.at(n) is .None { made.put(n, make(st.items[n], st, d)) }
     let .Some(one) = made.at(n) else { return }
     let all = one.json.view_of()
-    j.put(all[..one.cut])
+    if one.source > 0 {
+        j.put(all[..one.source])
+        peebee.tracks.starts(mut j, st.first(user, st.items[n]))
+        j.rest(all[one.source..one.cut])
+    } else { j.put(all[..one.cut]) }
     peebee.watch.fields(mut j, n, one.id, one.plays, user, st)
     j.rest(all[one.cut..])
 }
@@ -136,6 +142,7 @@ pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detai
 priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece {
     let j = peebee.J.new()
     let plays = i.kind.plays()
+    let source: u64 = 0
     j.open("{")
     j.s("Name", i.name)
     j.id("ServerId", st.server)
@@ -162,7 +169,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
         j.b("HasSubtitles", !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }))
         if d.has("MediaSources") {
             j.key("MediaSources")
-            peebee.tracks.sources(mut j, i)
+            source = peebee.tracks.sources(mut j, i)
         }
         if d.has("MediaStreams") {
             j.key("MediaStreams")
@@ -213,5 +220,5 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
         for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
     }
     j.close("}")
-    peebee.ready.Piece { id: i.id, plays, json: j.bytes(), cut }
+    peebee.ready.Piece { id: i.id, plays, json: j.bytes(), cut, source }
 }

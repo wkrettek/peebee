@@ -58,8 +58,12 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     let profile = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { body.get_view("DeviceProfile") } else { Option<view std.json.Value>.None }
     let rate = asked_number(a, body, "MaxStreamingBitrate")?
     if rate is .None && profile is .Some(p) && p.get_view("MaxStreamingBitrate") is .Some(v) { rate = v.as_i64() }
+    // What the app asks for, if there is such a track, or else what the viewer's settings say.
+    let start = st.first(me.id, i)
+    if asked_number(a, body, "AudioStreamIndex")? is .Some(n) && !peebee.first.mark(i, "Audio", n).is_empty() { start.sound = .Some(n) }
+    if asked_number(a, body, "SubtitleStreamIndex")? is .Some(n) && !peebee.first.mark(i, "Subtitle", n).is_empty() { start.subtitle = .Some(n) }
     let w = peebee.pick.Wish {
-        audio: in_film(asked_number(a, body, "AudioStreamIndex")?, i.beside.len().to_i64()), rate: std.num.max(rate ?? 0, 0)
+        audio: in_film(start.sound, i.beside.len().to_i64()), rate: std.num.max(rate ?? 0, 0)
         direct: asked_flag(a, body, "EnableDirectPlay"), stream: asked_flag(a, body, "EnableTranscoding")
         copy_video: asked_flag(a, body, "AllowVideoStreamCopy"), copy_audio: asked_flag(a, body, "AllowAudioStreamCopy")
     }
@@ -71,6 +75,7 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     j.key("MediaSources")
     j.open("[")
     peebee.tracks.begin_source(mut j, i)
+    peebee.tracks.starts(mut j, start)
     match way {
         .Direct => {
             j.all(["SupportsDirectPlay", "SupportsDirectStream", "SupportsTranscoding"], true)

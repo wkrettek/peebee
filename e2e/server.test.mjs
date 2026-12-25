@@ -662,6 +662,81 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
+describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () => {
+  const dir = join(tmp, 'tongues'), srt = '1\n00:00:01,000 --> 00:00:03,000\nx\n', id = {}; let usual
+  // `*` is default and `!` forced. The last part are files beside the film.
+  const films = { 'Both (2001)': ['eng* fre', 'eng fre', ''], 'Dubbed (2002)': ['jpn eng*', 'eng eng! fre! fre', ''], 'Plain (2003)': ['ger fre', 'ger', ''], 'Marked (2004)': ['jpn*', 'fre! eng* fre', ''], 'Beside (2005)': ['eng', 'fre* eng', '.de .en .fr .fr.forced'], 'Signs (2006)': ['eng', 'fre eng', '.fr.forced'] }
+  const set = (c, a = api) => a.post(`/Users/Configuration?userId=${a.userId}`, { ...usual, ...c })
+  const first = async (n, a = api, body = {}) => { const m = (await a.post(`/Items/${id[n]}/PlaybackInfo?userId=${a.userId}`, { MediaSourceId: id[n], ...body })).json.MediaSources[0]; return [m.DefaultAudioStreamIndex, m.DefaultSubtitleStreamIndex ?? null] }
+  const says = async (c, want) => { assert.equal((await set(c)).status, 204); for (const [n, w] of Object.entries(want)) assert.deepEqual(await first(n), w, `${n} ${JSON.stringify(c)}`) }
+  const chose = async (n, AudioStreamIndex, SubtitleStreamIndex) => { assert.equal((await api.post('/Sessions/Playing/Progress', { ItemId: id[n], MediaSourceId: id[n], PositionTicks: 1e7, PlaySessionId: 'e2e', CanSeek: true, PlayMethod: 'DirectPlay', AudioStreamIndex, SubtitleStreamIndex })).status, 204); if (TARGET === 'jellyfin') await sleep(200) }
+  before(async () => {
+    await filled(); const one = join(tmp, 'one.srt'); writeFileSync(one, srt)
+    for (const [name, [sounds, texts, files]] of Object.entries(films)) {
+      const A = sounds.split(' '), S = texts.split(' '), flags = t => [t.includes('*') && 'default', t.includes('!') && 'forced'].filter(Boolean).join('+') || '0'; mkdirSync(join(dir, name), { recursive: true })
+      const each = (kind, list) => list.flatMap((t, i) => [`-metadata:s:${kind}:${i}`, `language=${t.slice(0, 3)}`, `-disposition:${kind}:${i}`, flags(t)])
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file('A Green Sea (2005)'), '-i', one, '-map', '0:v', ...A.flatMap(() => ['-map', '0:a']), ...S.flatMap(() => ['-map', '1:s']), '-c', 'copy', ...each('a', A), ...each('s', S), '-default_mode', 'passthrough', join(dir, name, `${name}.mkv`)])
+      for (const f of files.split(' ').filter(Boolean)) writeFileSync(join(dir, name, `${name}${f}.srt`), srt)
+    }
+    assert.equal((await addLibrary(api, 'Tongues', 'movies', dir)).status, 204); usual = (await api.get('/Users/Me')).json.Configuration
+    await scan(api, 'the films with many tracks', async () => { for (const i of (await api.movies()).Items) if (i.RunTimeTicks > 0) id[plain(i.Name)] = i.Id; return Object.keys(films).every(n => id[plain(n)]) }); if (TARGET === 'jellyfin') await sleep(1000)
+  })
+  after(async () => { await set({}); await api.del('/Library/VirtualFolders?name=Tongues'); for (const u of (await api.get('/Users')).json) if (u.Name === 'Tongue') await api.del(`/Users/${u.Id}`) })
+  test('TRACK-1 DIFF-772 settings are kept', async () => {
+    const mine = async () => (await api.get('/Users/Me')).json.Configuration, want = { ...usual, SubtitleMode: 'Smart', SubtitleLanguagePreference: 'fre', AudioLanguagePreference: 'eng', PlayDefaultAudioTrack: false, RememberAudioSelections: false, HidePlayedInLatest: false }
+    assert.equal((await set(want)).status, 204); assert.deepEqual(await mine(), want)
+    for (const bad of [{ SubtitleMode: 'Whatever' }, { PlayDefaultAudioTrack: 'yes' }]) assert.equal((await set(bad)).status, 400)
+    assert.deepEqual(await mine(), want); assert.equal((await api.post('/Users/Configuration', { SubtitleMode: 'Always' })).status, 204); assert.deepEqual(await mine(), { ...usual, SubtitleMode: 'Always' })
+    assert.equal((await api.post(`/Users/${api.userId}/Configuration`, {})).status, 204); assert.deepEqual(await mine(), usual)
+    await api.post('/Users/New', { Name: 'Tongue', Password: 'tongue' }); const other = await new Api(server.url).as('e2e-tongue', 'Tongue', 'tongue')
+    assert.equal((await other.post(`/Users/Configuration?userId=${api.userId}`, {})).status, 403); assert.equal((await api.post(`/Users/Configuration?userId=${other.userId}`, usual)).status, differs({ jellyfin: 204, peebee: 403 }))
+    assert.equal((await api.call('POST', '/Users/Configuration', {}, { anonymous: true })).status, 401)
+  })
+  test('TRACK-2 the sound', async () => {
+    const sound = async (c, want) => { await set(c); for (const [n, w] of Object.entries(want)) assert.equal((await first(n))[0], w, `${n} ${JSON.stringify(c)}`) }
+    await sound({}, { Both: 1, Dubbed: 2, Plain: 1 }); await sound({ AudioLanguagePreference: 'fre' }, { Both: 1, Dubbed: 2, Plain: 2 })
+    for (const AudioLanguagePreference of ['fre', 'fra']) await sound({ AudioLanguagePreference, PlayDefaultAudioTrack: false }, { Both: 2, Dubbed: 2, Plain: 2 })
+    await sound({ AudioLanguagePreference: 'jpn', PlayDefaultAudioTrack: false }, { Both: 1, Dubbed: 1, Plain: 1 })
+  })
+  test('TRACK-3 TRACK-4 the subtitle', async () => {
+    await says({}, { Both: [1, null], Dubbed: [2, 4], Plain: [1, null], Marked: [1, 3], Beside: [5, 0] })
+    await says({ SubtitleLanguagePreference: 'fre' }, { Both: [1, null], Dubbed: [2, 5], Marked: [1, 3], Beside: [5, 3] })
+    await says({ SubtitleMode: 'None', SubtitleLanguagePreference: 'eng' }, { Both: [1, null], Dubbed: [2, null], Marked: [1, null], Beside: [5, null] })
+    await says({ SubtitleMode: 'OnlyForced' }, { Both: [1, null], Dubbed: [2, 4], Marked: [1, 2], Beside: [5, 2] })
+    await says({ SubtitleMode: 'OnlyForced', SubtitleLanguagePreference: 'eng' }, { Dubbed: [2, 4], Marked: [1, null], Beside: [5, null] })
+    await says({ SubtitleMode: 'Always' }, { Both: [1, 3], Dubbed: [2, 3], Plain: [1, 3], Marked: [1, 3], Beside: [5, 0] })
+    await says({ SubtitleMode: 'Always', SubtitleLanguagePreference: 'fre' }, { Both: [1, 4], Dubbed: [2, 6], Plain: [1, null], Marked: [1, 4], Beside: [5, 3] })
+    await says({ SubtitleMode: 'Smart', SubtitleLanguagePreference: 'eng' }, { Both: [1, null], Dubbed: [2, 4], Plain: [1, null], Marked: [1, 3], Beside: [5, null] })
+    const i = await api.item(id.Marked); assert.deepEqual([i.MediaSources[0].DefaultAudioStreamIndex, i.MediaSources[0].DefaultSubtitleStreamIndex], [1, 3])
+  })
+  test('DIFF-770 all the words for someone who does not follow the sound', async () => {
+    await set({ SubtitleMode: 'Smart', SubtitleLanguagePreference: 'fre' }); assert.deepEqual(await first('Beside'), [5, 3]); assert.deepEqual(await first('Signs'), [2, differs({ jellyfin: 0, peebee: 3 })])
+  })
+  test('TRACK-5 what was chosen last', async () => {
+    await set({}); await chose('Both', 2, 4); assert.deepEqual(await first('Both'), [2, 4]); assert.deepEqual(await first('Dubbed'), [2, 4])
+    const i = await api.item(id.Both); assert.deepEqual([i.MediaSources[0].DefaultAudioStreamIndex, i.MediaSources[0].DefaultSubtitleStreamIndex], [2, 4])
+    const other = await new Api(server.url).as('e2e-tongue', 'Tongue', 'tongue'); assert.deepEqual(await first('Both', other), [1, null])
+    await set({ RememberAudioSelections: false }); assert.deepEqual(await first('Both'), [1, 4]); await set({ RememberSubtitleSelections: false }); assert.deepEqual(await first('Both'), [2, null])
+    await set({ SubtitleMode: 'None' }); assert.deepEqual(await first('Both'), [2, null]); await set({ SubtitleMode: 'Always' }); await chose('Both', 2, -1); assert.deepEqual(await first('Both'), [2, -1])
+    await api.report('/Progress', id.Both, 2); assert.deepEqual(await first('Both'), [2, -1], 'a report without tracks'); await set({ RememberAudioSelections: false, RememberSubtitleSelections: false }); await chose('Both', 2, 4); await set({}); assert.deepEqual(await first('Both'), [1, null], 'chosen while it is off')
+  })
+  test('DIFF-773 remembering one of the two', async () => {
+    for (const [c, want] of [[{ RememberAudioSelections: false }, [1, 4]], [{ RememberSubtitleSelections: false }, [2, null]]]) { await set(c); await chose('Both', 2, 4); await set({}); assert.deepEqual(await first('Both'), differs({ jellyfin: [1, null], peebee: want })) }
+  })
+  test('TRACK-6 TRACK-7 what an app asks for', async () => {
+    await set({}); const DeviceProfile = BROWSER, HLS_ONLY = { ...BROWSER, DirectPlayProfiles: [] }, one = { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] }
+    assert.deepEqual(await first('Plain', api, { DeviceProfile, AudioStreamIndex: 2, SubtitleStreamIndex: 3 }), [2, 3]); assert.deepEqual(await first('Plain', api, { DeviceProfile, AudioStreamIndex: 77 }), [1, null])
+    const way = async (n, device, AudioStreamIndex) => { const m = (await api.post(`/Items/${id[n]}/PlaybackInfo?userId=${api.userId}`, { MediaSourceId: id[n], AudioStreamIndex, DeviceProfile: device })).json.MediaSources[0]; return m.TranscodingUrl ? +/AudioStreamIndex=(\d+)/.exec(m.TranscodingUrl)[1] : m.SupportsDirectPlay }
+    assert.equal(await way('Dubbed', HLS_ONLY), 2); assert.equal(await way('Plain', HLS_ONLY, 2), 2); await set({ AudioLanguagePreference: 'fre' }); assert.equal(await way('Plain', HLS_ONLY), 2); await set({})
+    const file = { ...BROWSER, DirectPlayProfiles: [{ Type: 'Video', Container: 'mkv' }] }, first_only = { ...file, CodecProfiles: [one] }
+    assert.deepEqual([await way('Plain', file, 1), await way('Plain', file, 2), await way('Plain', first_only, 1), await way('Plain', first_only, 2)], [true, true, true, 2])
+  })
+  test('DIFF-771 a subtitle file that comes later', async () => {
+    await set({}); await chose('Both', 2, 4); const f = join(dir, 'Both (2001)/Both (2001).de.srt'); writeFileSync(f, srt)
+    await scan(api, 'the new subtitle', async () => (await api.item(id.Both)).MediaStreams.length === 6); assert.deepEqual(await first('Both'), differs({ jellyfin: [2, 4], peebee: [3, 5] }))
+  })
+})
+
 describe('watch state', { concurrency: false }, () => {
   let long, red, views
   before(async () => { await filled(); views = (await api.get('/UserViews')).json.Items; long = (await api.movie('Long Drift')).Id; red = (await api.movie('Red Tide')).Id })

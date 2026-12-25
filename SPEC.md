@@ -67,6 +67,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
+| DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
+| DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
+| DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
+| DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -253,6 +257,21 @@ shares one address.
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
+
+### Which tracks a film starts with
+
+`GET /Items/ID` and `PlaybackInfo` say it in `DefaultAudioStreamIndex` and `DefaultSubtitleStreamIndex`. These
+rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
+
+| ID | Behaviour |
+|---|---|
+| TRACK-1 | A user's settings are kept as they were sent. What is left out goes back to what it is for a new user. A value of the wrong kind is 400, and nothing changes. Another user's are 403. |
+| TRACK-2 | The sound is the file's default one, unless `PlayDefaultAudioTrack` is off. Then, or without one, it is the first in `AudioLanguagePreference`, however that is written (`fr`, `fre`, `fra`). Failing that it is the default one, or the first. |
+| TRACK-3 | The subtitle follows `SubtitleMode`. `None`: none. `OnlyForced`: a forced one. `Always`: a full one, or else a forced one. `Smart`: like `OnlyForced` if the sound is in the user's language, and otherwise like `Always`. These keep to `SubtitleLanguagePreference` if there is one. `Default`: any that is a file of its own, default or forced, and the language only decides between equals. |
+| TRACK-4 | Of several that would do, a file of its own comes first, and then a default one. |
+| TRACK-5 | What a viewer last chose for a film, as told in progress reports, comes before all that, also no subtitles (`-1`). It is theirs alone. `RememberAudioSelections` and `RememberSubtitleSelections` turn it off, and `None` still means none. |
+| TRACK-6 | An app can ask for other tracks in `PlaybackInfo`. A track that isn't there is ignored. A stream has the sound that was settled on. |
+| TRACK-7 | A device that only plays a file's first sound (`IsSecondaryAudio`) gets a stream when another is wanted. |
 
 ### Transcoding (HLS)
 
