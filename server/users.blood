@@ -155,3 +155,17 @@ test "names an app can show" {
     for good in ["guppy", "Åsa", "東京", "o'neil +1"] { assert is_name(good) }
     for bad in ["", " ", " guppy", "guppy ", "a/b", "a\nb", "<b>"] { assert !is_name(bad) }
 }
+
+test "settings that make no sense are a bad request" {
+    let bad = ["[]", "1", "{\"SubtitleMode\":\"x\"}", "{\"SubtitleMode\":99}", "{\"PlayDefaultAudioTrack\":1}", "{\"AudioLanguagePreference\":5}", "{\"OrderedViews\":{}}", "{\"OrderedViews\":[1]}", "{\"OrderedViews\":[\"x\"]}"]
+    for text in bad {
+        let status = try {
+            let _ = read(std.json.Value.parse_bytes(text)?)?
+            200
+        } catch {
+            peebee.Refuse { status } => status.to_u64()
+            _ => 0
+        }
+        assert status == 400
+    }
+}
