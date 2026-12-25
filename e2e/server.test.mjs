@@ -403,6 +403,12 @@ describe('libraries and browsing', { concurrency: false }, () => {
     const f = join(tmp, 'poster.jpg'); writeFileSync(f, r.buf)
     const { width, height } = probe(f).streams[0]; assert.deepEqual([width, height], [200, 300])
   })
+  test('DIFF-760 DIFF-761 the quality and the kind of a smaller picture', async () => {
+    const at = `/Items/${(await api.movie('Red Tide')).Id}/Images/Primary?maxWidth=150`, bytes = async q => (await api.get(at + q)).buf
+    assert.ok((await bytes('')).equals(await bytes(differs({ jellyfin: '&quality=100', peebee: '&quality=90' })))); assert.ok(!(await bytes('&quality=90')).equals(await bytes('&quality=100')))
+    const r = await fetch(api.url + at, { headers: { Accept: 'image/avif,image/webp,*/*' } }); await r.arrayBuffer()
+    assert.match(r.headers.get('content-type'), differs({ jellyfin: /webp/, peebee: /jpeg/ }))
+  })
   test('DIFF-13 item IDs on another server with the same files', { timeout: 120000 }, async () => {
     const other = await readyServer()
     try {
@@ -1147,7 +1153,7 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await scan(api, 'the pictures', async () => (await pictured()).filter(i => i.ImageTags.Primary).length === 4)
     for (const i of await pictured()) { const r = await api.anon().get(`/Items/${i.Id}/Images/Primary`, { anonymous: true }); assert.equal(r.status, 200, i.Name); assert.match(r.type, i.Name.includes('Three') ? /png/ : /jpeg/, i.Name) }
   })
-  test('IMG-5 IMG-6 IMG-7 DIFF-760 DIFF-761 pictures in the size that is asked for', async () => {
+  test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
     // 600 by 900, 900 by 500, and one with transparent parts.
     const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])
     const at = (n, f) => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, f) }
@@ -1167,11 +1173,6 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     const [low, high] = [await seen('Tall', 'fillWidth=150&quality=20'), await seen('Tall', 'fillWidth=150&quality=90')]
     assert.ok(low.bytes < high.bytes / 1.5, `${low.bytes} and ${high.bytes}`); assert.match(low.type, /^image\/jpeg/)
     const clear = await seen('Clear', 'fillWidth=150'); assert.match(clear.type, /^image\/png/); assert.match(clear.format, /a/)
-    // DIFF-760, DIFF-761
-    const said = async q => (await seen('Tall', `fillWidth=300${q}`)).bytes
-    assert.equal(await said(''), await said(differs({ jellyfin: '&quality=100', peebee: '&quality=90' }))); assert.ok(await said('&quality=90') < await said('&quality=100') / 1.5)
-    const web = await fetch(`${api.url}/Items/${all.find(i => i.Name.includes('Tall')).Id}/Images/Primary?fillWidth=150`, { headers: { Accept: 'image/avif,image/webp,*/*' } })
-    assert.match(web.headers.get('content-type'), differs({ jellyfin: /webp/, peebee: /jpeg/ })); await web.arrayBuffer()
     // The same one again, and then another picture in its place.
     const one = await get('Tall', 'fillWidth=150'), two = await get('Tall', 'fillWidth=150'); assert.ok(one.buf.equals(two.buf))
     ff('color=blue:size=600x600', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); utimesSync(at('Sized Tall (2001)', 'poster.jpg'), new Date(), new Date(Date.now() + 5000))

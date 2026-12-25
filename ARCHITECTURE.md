@@ -137,6 +137,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
+| `setup.blood` | the first account, and adding a library |
 | `browse.blood` | library, search, film and show screens, and posters |
 | `player.blood` | the player (issue 10) |
 

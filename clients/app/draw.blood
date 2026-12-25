@@ -7,6 +7,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
+        .Welcome => welcome(a, t, page, mut v)
+        .AddLibrary => add_library(a, t, page, mut v)
         .Library { id, name } => library(a, id, name, t, page, mut v)
         .Page { id } => page_of(a, id, t, page, mut v)
         .Player => player(a, t, mut v)
@@ -178,7 +180,10 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             }
         }
         v.space()
-        if a.screens.len() == 1 { button(mut v, "out", "Sign out", .SignOut) }
+        if a.screens.len() == 1 {
+            if a.me.admin { button(mut v, "add", "Add library", .NewLibrary) }
+            button(mut v, "out", "Sign out", .SignOut)
+        }
     }
 }
 
@@ -196,6 +201,10 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, t, .Open(i)) }
                 }
             }
+        }
+        if a.finding {
+            quiet(mut v, "finding", "Looking for what is in the new library…", t)
+            v.describe(0, STATUS)
         }
         search_box(a, t, mut v)
         rows(a, t, mut v)

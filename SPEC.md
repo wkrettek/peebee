@@ -409,6 +409,19 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-7 | If the token stops working, the client returns to the sign-in screen and says "Please sign in again". |
 | APP-8 | Peebee has its icon: in the browser's tab and on a phone's home screen for the web client, and in the desktop's menu and for its window for the native client. |
 
+### Setting up a server
+
+| ID | Behaviour |
+|---|---|
+| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Password again" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
+| APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
+| APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
+| APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
+| APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+
+Until films can be looked up online, a library added here has all online lookups off, whatever the server.
+The warning about privacy comes with that choice (see "Who can see what").
+
 ### Finding something to watch
 
 | ID | Behaviour |
