@@ -508,6 +508,9 @@ What people do without thinking about it, in the web client.
 | APP-50 | The browser or a password manager can fill in "Name" and "Password", also a box that doesn't have the focus. |
 | APP-51 | A pasted password leaves out line ends, as in any password box. |
 | APP-52 | Tabs of one browser share a sign-in. Signing out in one shows the sign-in screen in the others at once, and signing in again signs them in too. |
+| APP-53 | The browser's Back does what "Back" does, on every screen and out of the player, and Forward undoes it. "Back" in the app also goes back in the browser, so the two never disagree. |
+| APP-54 | Reloading stays on the same library or page, with Back as before. In the player it leads to the film's page, which offers to resume. |
+| APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
 
 ---
 
