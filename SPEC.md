@@ -584,7 +584,6 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
 | HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and so are its subtitles. They can watch another. |
 | HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. The same goes for subtitles that have to be taken out of a film. |
-| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
 | HARD-1880 | If a scan ends the server twice at the same file or folder, the next start leaves that one out, says so in the log, and lists the rest. What was listed from there stays listed. Another name for it, or another version of Peebee, tries it again. Ending once, as in a power cut, leaves nothing out, and neither does a server that was told to stop and had to be killed, because a drive hung. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
@@ -671,6 +670,10 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
 | APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
+| APP-1690 | Pointing at the time line, without pressing, shows that place above it: the picture and the time. It follows the pointer and goes when the pointer does. Nothing else on the screen moves. |
+| APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
+| APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
+| APP-1693 | Subtitles, and the time above the time line, are on a dark box, so they can be read over a white picture too. |
 | APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. |
 
 ### Using it

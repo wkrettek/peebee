@@ -92,6 +92,10 @@ pub struct Player {
     taps: u64 = 0, tapped: bool = false
     /// Where the slider is being dragged.
     drag: Option<f64> = .None
+    /// Where on the time line the pointer is.
+    over: Option<f64> = .None
+    /// Someone jumped by a few seconds, and sees where to until the film gets here.
+    hop: f64 = 0.0
     previews: Previews = Previews {}
 }
 
@@ -103,11 +107,16 @@ struct Previews {
     /// 0 while they aren't known, or if there are none.
     count: u64 = 0
     w: u64 = 0, h: u64 = 0, across: u64 = 1, down: u64 = 1, every: f64 = 1.0
-    /// The address of the sheet that was asked for last, and its picture once it is here. Only one is kept: it can be 20 MB.
-    sheet: str = "", picture: u32 = 0
-    /// Whether the host is still fetching it.
-    coming: bool = false
+    /// The sheets that are here, by their numbers. One can take 20 MB, so there are only [[SHEETS]]. One that
+    /// can't be had stays in the list with no picture, or it would be asked for again and again.
+    sheets: Vec<Sheet> = []
+    /// Which one the host is fetching.
+    coming: Option<u64> = .None
 }
+
+struct Sheet { number: u64, picture: u32 }
+/// How many sheets are kept: the one that is shown and the next.
+const SHEETS: u64 = 2
 
 fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0).to_i64() }
 
@@ -267,7 +276,11 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     if at >= 0.0 { a.player.at = at }
     a.player.waiting = now is .Waiting
     match now {
-        .Playing => a.player.going = true
+        .Playing => {
+            a.player.going = true
+            // Not before, so that nothing slows down the start.
+            a.ask_previews()
+        }
         .Paused => a.player.going = false
         .Ended => {
             if a.player.length > 0.0 { a.player.at = a.player.length }
@@ -333,7 +346,7 @@ fn App.stop_playing(mut a: App) {
     let before = std.mem.take(mut a.player.before)
     // Whoever got further than that has a better place now.
     if told && before is .Some(l) && ticks(a.player.at) < l.position { a.lost = .Some(l.clone()) }
-    if a.player.previews.picture != 0 { a.todo.push(.Drop { id: a.player.previews.picture }) }
+    for s in a.player.previews.sheets { if s.picture != 0 { a.todo.push(.Drop { id: s.picture }) } }
     a.player = Player {}
     a.fill_screen(false)
     a.note = ""
@@ -425,6 +438,8 @@ fn App.jump(mut a: App, to: f64) {
     a.player.at = if to < 0.0 { 0.0 } else if to > last { last } else { to }
     a.player.awake = a.player.at + STAY
     a.player.drag = .None
+    a.player.over = .None
+    a.player.hop = 0.0
     a.player.alert = -1.0
     if a.player.started { a.todo.push(.Seek { at: a.player.at }) }
     a.show_line()
@@ -432,16 +447,40 @@ fn App.jump(mut a: App, to: f64) {
 }
 
 /// Turns on the next subtitle, or none after the last.
-/// The slider is held at `to`. What is asked for is only asked for now, as most films play without it.
+/// Jumps, and shows where to.
+fn App.skip(mut a: App, by: f64) {
+    if !a.player.open || a.player.failed { return }
+    a.jump(a.player.at + by)
+    a.player.hop = a.player.at + STAY
+    a.want_sheet()
+}
+/// The slider is held at `to`.
 fn App.drag(mut a: App, to: f64) {
     if !a.player.open { return }
     a.player.drag = .Some(to)
-    if !a.player.previews.asked && !a.player.source.is_empty() {
-        a.player.previews.asked = true
-        let path = "/Items/${a.player.item}?userId=${a.me.user}"
-        a.ask(.Previews, "GET", path, "")
-    }
     a.want_sheet()
+}
+/// The pointer is over `to`.
+fn App.point(mut a: App, to: f64) {
+    if !a.player.open || a.player.failed { return }
+    a.player.over = .Some(to)
+    a.player.awake = a.player.at + STAY
+    a.want_sheet()
+}
+
+/// The place that someone wants to see a picture of.
+fn Player.looked_at(p: Player) -> Option<f64> {
+    if p.drag is .Some(at) { return .Some(at) }
+    if p.over is .Some(at) { return .Some(at) }
+    if p.at < p.hop { .Some(p.at) } else { .None }
+}
+
+/// Asks once which previews there are of this film.
+fn App.ask_previews(mut a: App) {
+    if a.player.previews.asked || a.player.source.is_empty() { return }
+    a.player.previews.asked = true
+    let path = "/Items/${a.player.item}?userId=${a.me.user}"
+    a.ask(.Previews, "GET", path, "")
 }
 
 fn App.got_previews(mut a: App, body: str) {
@@ -465,31 +504,53 @@ fn Previews.number(p: Previews, at: f64) -> u64 {
     std.num.min((at / p.every).to_u64(), p.count - 1)
 }
 
-/// The address of the sheet that shows `at`.
-fn App.sheet_for(a: App, at: f64) -> str {
+fn App.sheet_url(a: App, number: u64) -> str {
     let p = a.player.previews
-    "${a.me.server}/Videos/${a.player.item}/Trickplay/${p.w}/${p.number(at) / (p.across * p.down)}.jpg?mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
+    "${a.me.server}/Videos/${a.player.item}/Trickplay/${p.w}/$number.jpg?mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
+}
+/// The picture of a sheet, if it is here.
+fn Previews.picture(p: Previews, number: u64) -> Option<u32> {
+    for s in p.sheets { if s.number == number && s.picture != 0 { return .Some(s.picture) } }
+    .None
 }
 
-/// Asks for the sheet that the slider is over. One at a time: the server may have to make it first, and
-/// a quick drag goes over many.
+/// Asks for the sheet with the place that someone looks at, or else with the place where the film is. When that is here
+/// and the place is near its end or its start, asks for the one beside it. One at a time: the server may
+/// have to make it first, and a quick pointer goes over many.
 fn App.want_sheet(mut a: App) {
-    let .Some(at) = a.player.drag else { return }
-    if a.player.previews.count == 0 || a.player.previews.coming { return }
-    let url = a.sheet_for(at)
-    if url == a.player.previews.sheet { return }
-    if a.player.previews.picture != 0 { a.todo.push(.Drop { id: a.player.previews.picture }) }
-    a.player.previews.sheet = url.clone()
-    a.player.previews.picture = 0
-    a.player.previews.coming = true
+    let p = a.player.previews
+    if p.count == 0 || p.coming is .Some(_) { return }
+    let each = p.across * p.down
+    let last = (p.count - 1) / each
+    let n = p.number(a.player.looked_at() ?? a.player.at)
+    let (here, inside) = (n / each, n % each)
+    let next = here
+    if p.sheets.any({ s => s.number == here }) {
+        // Within a fifth of a sheet.
+        if a.player.looked_at() is .None { return }
+        if inside * 5 >= each * 4 && here < last { next = here + 1 } else if inside * 5 < each && here > 0 { next = here - 1 } else { return }
+        if p.sheets.any({ s => s.number == next }) { return }
+    }
+    // The one that is farthest away makes room.
+    if p.sheets.len() >= SHEETS {
+        let out = 0u64
+        for k in 0..p.sheets.len() { if distance(p.sheets[k].number, here) > distance(p.sheets[out].number, here) { out = k } }
+        let picture = p.sheets[out].picture
+        let _ = a.player.previews.sheets.remove(out) ?? Sheet { number: 0, picture: 0 }
+        if picture != 0 { a.todo.push(.Drop { id: picture }) }
+    }
+    a.player.previews.coming = .Some(next)
+    let url = a.sheet_url(next)
     a.todo.push(.Picture { url, whole: true })
 }
+fn distance(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
 
 /// Takes a picture if it is the sheet that was asked for.
 fn App.got_sheet(mut a: App, url: str, id: u32) -> bool {
-    if !a.player.previews.coming || url != a.player.previews.sheet { return false }
-    a.player.previews.picture = id
-    a.player.previews.coming = false
+    let .Some(n) = a.player.previews.coming else { return false }
+    if url != a.sheet_url(n) { return false }
+    a.player.previews.sheets.push(Sheet { number: n, picture: id })
+    a.player.previews.coming = .None
     a.want_sheet()
     true
 }
@@ -643,7 +704,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if !p.failed { note(a, t, mut v) }
                 let lines = p.line.split("\n")
                 if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
-                if p.drag is .Some(at) && p.previews.count > 0 { preview(a, at, mut v) }
+                // It sticks out at the top of a box without any height, over the words, so that nothing moves for it.
+                v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
+                    if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 { preview(a, at, mut v) }
+                }
             }
             if !p.failed { v.col("below", ui.Box { gap: 12.0, style: bar(shown, mut v) }) { mut v => controls(a, t, mut v) } }
         }
@@ -667,10 +731,17 @@ fn bar(shown: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }), opacity: if shown { 1.0 } else { 0.004 }, pad: ui.Insets.xy(SIDE, 16.0) })
 }
 
-fn subtitle(mut v: ui.View<Msg>, key: str, words: str) {
-    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }
+fn subtitle(mut v: ui.View<Msg>, key: str, words: str) { on_black(mut v, key, words, 24.0) }
+
+/// White words on a dark box, to be read over any picture. The box is one of its own, because `ui` draws none
+/// behind words.
+fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32) {
+    // Through a window that mixes colours by their light, as on Linux, much more of the film shines through.
+    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.9 }
     let white = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
-    say(mut v, key, words, ui.Style { font: ui.Font.aligned(24.0, ui.FACE_MEDIUM, .Center), color: .Some(white), bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 4.0) })
+    v.col(key, ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0) }) }) { mut v =>
+        say(mut v, "words", words, ui.Style { font: ui.Font.aligned(size, ui.FACE_MEDIUM, .Center), color: .Some(white) })
+    }
 }
 
 fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
@@ -721,36 +792,46 @@ fn along(e: ui.DragEvent) -> f64 {
 
 /// How wide a preview is drawn.
 const PREVIEW: f32 = 240.0
+/// Room for the time alone, also where letters count as wide, so that it stays on one line.
+const TIME_ROOM: f32 = 120.0
 
-/// What the film shows at `at`, over that place on the slider. The sheet it is on lies behind a window of
-/// one picture's size. The window is there before the sheet is, so that nothing jumps when it comes.
+/// What the film shows at `at`, and the time there, over that place on the slider. Until there is a picture it
+/// is the time alone.
 fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let p = a.player.previews
     let room = v.width() - 2.0 * SIDE
-    let w = std.num.min(std.num.min(PREVIEW, p.w.to_f32()), room)
-    let by = w / p.w.to_f32()
-    let h = p.h.to_f32() * by
     // The middle of the thumb, from where this row starts.
     let from = TIME_WIDTH + 12.0 + THUMB / 2.0
-    let part = if a.player.length > 0.0 { std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0) } else { 0.0 }
-    let left = std.num.min(std.num.max(from + (room - 2.0 * from) * part - w / 2.0, 0.0), room - w)
-    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }
+    let part = std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0)
+    let middle = from + (room - 2.0 * from) * part
+    let n = p.number(at)
+    let each = p.across * p.down
+    let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
+    let w = if picture is .Some(_) { std.num.min(std.num.min(PREVIEW, p.w.to_f32()), room) } else { std.num.min(TIME_ROOM, room) }
+    let left = std.num.min(std.num.max(middle - w / 2.0, 0.0), room - w)
     v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.stack("window", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(black), clip_children: true }) }) { mut v =>
-            v.decorative()
-            if p.picture == 0 || p.sheet != a.sheet_for(at) { return }
-            let n = p.number(at) % (p.across * p.down)
-            let (x, y) = ((n % p.across).to_f32() * w, (n / p.across).to_f32() * h)
-            let size = ui.Size { w: p.across.to_f32() * w, h: p.down.to_f32() * h }
-            // `ui` takes no negative padding. But what is centred and too large sticks out evenly on both sides, so
-            // padding on one side moves it the other way, by half as much.
-            let (right, below) = (2.0 * x + w - size.w, 2.0 * y + h - size.h)
-            let pad = ui.Insets { left: std.num.max(-right, 0.0), top: std.num.max(-below, 0.0), right: std.num.max(right, 0.0), bottom: std.num.max(below, 0.0) }
-            v.row("place", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
-                v.stack("sheet", ui.Box { w: .Fixed(size.w + pad.left + pad.right), h: .Fixed(size.h + pad.top + pad.bottom), pad }) { mut v =>
-                    if a.host.overlays { v.surface("all", p.picture, .Fixed(size.w), .Fixed(size.h)) } else { v.image("all", size, ui.ImageId { raw: p.picture }) }
-                    v.decorative()
-                }
+        v.col("both", ui.Box { w: .Fixed(w), gap: 4.0, align: .Center }) { mut v =>
+            if picture is .Some(id) { cell(id, n % each, w, p, a.host.overlays, mut v) }
+            on_black(mut v, "time", clock(ticks(at)), 14.0)
+        }
+    }
+}
+
+/// One picture of a sheet, `w` wide: the sheet lies behind a window of one picture's size.
+fn cell(picture: u32, n: u64, w: f32, p: Previews, overlays: bool, mut v: ui.View<Msg>) {
+    let h = p.h.to_f32() * w / p.w.to_f32()
+    v.stack("window", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.decorative()
+        let (x, y) = ((n % p.across).to_f32() * w, (n / p.across).to_f32() * h)
+        let size = ui.Size { w: p.across.to_f32() * w, h: p.down.to_f32() * h }
+        // `ui` takes no negative padding. But what is centred and too large sticks out evenly on both sides, so
+        // padding on one side moves it the other way, by half as much.
+        let (right, below) = (2.0 * x + w - size.w, 2.0 * y + h - size.h)
+        let pad = ui.Insets { left: std.num.max(-right, 0.0), top: std.num.max(-below, 0.0), right: std.num.max(right, 0.0), bottom: std.num.max(below, 0.0) }
+        v.row("place", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+            v.stack("sheet", ui.Box { w: .Fixed(size.w + pad.left + pad.right), h: .Fixed(size.h + pad.top + pad.bottom), pad }) { mut v =>
+                if overlays { v.surface("all", picture, .Fixed(size.w), .Fixed(size.h)) } else { v.image("all", size, ui.ImageId { raw: picture }) }
+                v.decorative()
             }
         }
     }
@@ -781,6 +862,12 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
         v.on_drag({ e: ui.DragEvent =>
             let to = length * along(e)
             match e.kind { .Start | .Move => .Some(Msg.Drag(to)), .End => .Some(Msg.Jump(to)), .Cancel => .Some(Msg.Undrag) }
+        })
+        // On the button too, because whatever hears the pointer is a stop for the Tab key.
+        v.on_input({ move e =>
+            let across = e.rect.w - THUMB
+            let r = if across > 0.0 { std.num.min(std.num.max((e.x - THUMB / 2.0) / across, 0.0), 1.0) } else { 0.0 }
+            match e.kind { .Move => .Send(Msg.Point(length * r.to_f64())), .Leave => .Send(Msg.Unpoint), _ => .Pass }
         })
         looks(width, part, owner, t, mut v)
     }

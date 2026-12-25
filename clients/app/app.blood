@@ -218,6 +218,9 @@ pub enum Msg {
     Toggle
     Skip(f64)
     Jump(f64)
+    /// The pointer is over this place on the time line, or has left it.
+    Point(f64)
+    Unpoint
     /// The slider is held at this place.
     Drag(f64)
     Undrag
@@ -820,8 +823,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
         .Toggle => a.toggle()
-        .Skip(by) => a.jump(a.player.at + by)
+        .Skip(by) => a.skip(by)
         .Jump(to) => a.jump(to)
+        .Point(to) => a.point(to)
+        .Unpoint => a.player.over = .None
         .Drag(to) => a.drag(to)
         .Undrag => a.player.drag = .None
         .Subtitles => a.next_subtitle()
