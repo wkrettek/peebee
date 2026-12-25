@@ -164,7 +164,7 @@ test "settings that make no sense are a bad request" {
             200
         } catch {
             peebee.Refuse { status } => status.to_u64()
-            _ => 0
+            std.json.Bad { .. } => 0
         }
         assert status == 400
     }
