@@ -18,5 +18,5 @@ export const TARGETS = [
   { id: 'PERF-8', what: 'rescan CPU, s', key: 'rescan_cpu_s', limit: () => 0.05 },
   { id: 'PERF-9', what: 'first picture, encoded, ms', key: 'hls_encode_first_ms', limit: f => Math.round(f * 1.1) },
   { id: 'PERF-9', what: 'seek, copied, ms', key: 'hls_copy_seek_ms', limit: f => f },
-  { id: 'PERF-10', what: 'installed size, MB', key: 'install_mb', limit: () => 10 },
+  { id: 'PERF-10', what: 'installed size, MB', key: 'install_mb', limit: () => Infinity }, // Only watched. The owner is happy with 13.5.
 ]

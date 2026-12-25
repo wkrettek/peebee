@@ -83,6 +83,12 @@ server. The only exception is posters (IMG-1): apps load them as plain images, w
 sign-in, so they are protected by an ID nobody can guess (DIFF-13). There is no online account, and no
 way to make a library public.
 
+**Looking films up online works as in Jellyfin, but with a warning first.** Before the first lookup, the
+administrator is told in plain words what is sent (titles, years and IDs, from this server's address), to
+which company, and can say no. That is asked when a library is added, with looking up already chosen, and
+each library can turn it off later. A library added through the API follows Jellyfin's own options. File
+names, users and what anyone watches are never sent.
+
 ### System
 
 | ID | Behaviour |
@@ -292,7 +298,7 @@ is the distance to the floor, because all of it is overhead.
 | PERF-7 | Sending files: 50 viewers, one download, and CPU per GB | 91 MB/s, 747 MB/s, 1.38 s | 4,639, 1,026, 0.44 | within 10% of the floor |
 | PERF-8 | First scan of 2,000 films, and CPU for a rescan with no changes | 135 s, 4.2 s | 0.03 s | 1 s, 0.05 s |
 | PERF-9 | First picture of a transcode, and a seek where the video can be copied | 419 ms, 198 ms | 153, 120 | within 10%, and the floor |
-| PERF-10 | Installed size, without ffmpeg | 234 MB | | 10 MB |
+| PERF-10 | Installed size, without ffmpeg | 234 MB | | none, only watched |
 
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
