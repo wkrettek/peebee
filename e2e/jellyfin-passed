@@ -89,6 +89,12 @@ ab697419df8bd382 HLS-8 pieces in any order are the same film
 3f13606cc7987654 SUB-2 a subtitle comes with its address
 851918bb448897a1 SUB-3 subtitles as SRT and as a list
 17ca7cc3f2472212 DIFF-3 a subtitle track that does not exist
+249d2735dc8797b5 SUB-4 SUB-5 files beside a film are its subtitles
+b1dccdee8d9c2567 SUB-6 subtitle files come before what is in the film
+ef5b8b3f1dd289e3 SUB-7 DIFF-30 the words are right in each form
+e6ee55dcddc28707 DIFF-31 a language with a country
+13bd1d7d12eb719f SUB-9 choosing the sound by its number in the list
+9a7346236a8411c1 SUB-8 subtitle files that come and go
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 2cddecd46b0ea215 WATCH-2 favourites
