@@ -136,6 +136,9 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.ask_stream()
 }
 
+/// Whether files of this kind have no index, such as recordings from television.
+fn indexless(container: str) -> bool { match std.text.ascii_lower_str(container) { "ts" | "m2ts" | "mpegts" | "mpg" | "mpeg" => true, _ => false } }
+
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
@@ -197,7 +200,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             rate = if t.get_view("RealFrameRate") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
         }
     }
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate })
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate, guessed: a.player.direct && indexless(text(s, "Container")) })
     // After a film that had to be converted after all, they are here or on their way.
     if a.player.cues.is_empty() && !a.expects(.Cues) { a.fetch_cues() }
 }
