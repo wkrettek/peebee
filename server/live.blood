@@ -34,13 +34,14 @@ pub fn reply(text: str) -> Option<str> {
 }
 
 /// Whether there is anything for [[news]] to say.
-pub fn due(st: peebee.State) -> bool { !st.changed.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
+pub fn due(st: peebee.State) -> bool { !st.changed.is_empty() || !st.came.is_empty() || !st.altered.is_empty() || !st.went.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
 
 /// Everything that open sockets haven't heard yet.
 pub fn news(mut st: peebee.State, mut out: Vec<News>) {
     for t in st.ears { if st.sessions.get_view(t) is .None { out.push(.HangUp { token: t }) } }
     let open = st.ears.filter({ t => st.sessions.get_view(t) is .Some(_) })
     st.ears = open
+    library(mut st, mut out)
     let changed = std.mem.take(mut st.changed)
     let users: Vec<peebee.Id> = []
     for (user, _) in changed { if !users.contains(user) { users.push(user) } }
@@ -56,13 +57,7 @@ pub fn news(mut st: peebee.State, mut out: Vec<News>) {
             }
         }
         if places.is_empty() { continue }
-        let j = peebee.J.new()
-        j.open("{")
-        j.s("MessageType", "UserDataChanged")
-        st.told += 1
-        j.id("MessageId", st.secret.id("Message", "${st.told}"))
-        j.key("Data")
-        j.open("{")
+        let j = message("UserDataChanged", mut st)
         j.id("UserId", user)
         j.key("UserDataList")
         j.open("[")
@@ -71,6 +66,51 @@ pub fn news(mut st: peebee.State, mut out: Vec<News>) {
         j.close("}")
         j.close("}")
         out.push(.Tell { user, text: j.text_of() })
+    }
+}
+
+/// The start of a message, up to what is in its `Data`.
+priv fn message(kind: str, mut st: peebee.State) -> peebee.J {
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("MessageType", kind)
+    st.told += 1
+    j.id("MessageId", st.secret.id("Message", "${st.told}"))
+    j.key("Data")
+    j.open("{")
+    j
+}
+
+/// Films and episodes that came, changed or went. Everyone sees every library, so everyone hears.
+priv fn library(mut st: peebee.State, mut out: Vec<News>) {
+    let (came, altered, went) = (std.mem.take(mut st.came), std.mem.take(mut st.altered), std.mem.take(mut st.went))
+    if came.is_empty() && altered.is_empty() && went.is_empty() { return }
+    let into: Vec<peebee.Id> = []
+    let libraries: Vec<peebee.Id> = []
+    for list in [came.clone(), altered.clone()] {
+        for id in list {
+            let .Some(i) = st.item(id) else { continue }
+            if !into.contains(i.parent) { into.push(i.parent) }
+            if !libraries.contains(i.library) { libraries.push(i.library) }
+        }
+    }
+    let j = message("LibraryChanged", mut st)
+    for (name, ids) in [("FoldersAddedTo", into), ("FoldersRemovedFrom", []), ("ItemsAdded", came), ("ItemsRemoved", went), ("ItemsUpdated", altered), ("CollectionFolders", libraries)] {
+        j.key(name)
+        j.open("[")
+        for id in ids { j.text(id.hex()) }
+        j.close("]")
+    }
+    j.b("IsEmpty", false)
+    j.close("}")
+    j.close("}")
+    let text = j.text_of()
+    let told: Vec<peebee.Id> = []
+    for t in st.ears {
+        let .Some(s) = st.sessions.get_view(t) else { continue }
+        if told.contains(s.user) { continue }
+        told.push(s.user)
+        out.push(.Tell { user: s.user, text: text.clone() })
     }
 }
 

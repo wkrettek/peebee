@@ -61,6 +61,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-26 | Films that came while the server was off | finds them at its next full scan, up to 12 hours later | finds them when it starts | People copy films in, then start the server |
 | DIFF-27 | A library's folder that goes away and is made anew, as when a drive is mounted again | hears nothing from it any more | goes on noticing new films | Otherwise it needs a restart that nobody thinks of |
 | DIFF-28 | How soon a change is noticed | after a minute without changes | after a second | A minute is long when you are waiting for a film |
+| DIFF-29 | Someone tries one password after another | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, and twice as long a wait after each | Passwords can be guessed. The owner still gets in: see "Guessing" |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -82,6 +83,12 @@ Every library is private. Browsing, playing, downloading and subtitles all need 
 server. The only exception is posters (IMG-1): apps load them as plain images, with no way to send a
 sign-in, so they are protected by an ID nobody can guess (DIFF-13). There is no online account, and no
 way to make a library public.
+
+**Looking films up online works as in Jellyfin, but with a warning first.** Before the first lookup, the
+administrator is told in plain words what is sent (titles, years and IDs, from this server's address), to
+which company, and can say no. That is asked when a library is added, with looking up already chosen, and
+each library can turn it off later. A library added through the API follows Jellyfin's own options. File
+names, users and what anyone watches are never sent.
 
 ### System
 
@@ -122,6 +129,17 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-6 | The token is read from the `Authorization` header or the `ApiKey` query parameter. |
 | AUTH-7 | Signing out ends that token at once. |
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
+| AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
+| AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
+
+**Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
+(20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
+for a name. The server forgets them after 15 minutes. A device that is signed in, or an address that a
+name has signed in from, isn't held up by what others do. **What this can't prevent:** while many addresses
+at once guess at one name, a new device in a new place may have to try a few times.
+
+A proxy on another computer has to be named with `--proxy ADDRESS`. Without that, everyone behind it
+shares one address.
 
 ### Users
 
@@ -273,6 +291,7 @@ An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes mad
 | LIVE-3 | When something is watched, stopped, marked or made a favourite, every socket of that user hears it, with the new state of the item and of its season. Nobody else does. |
 | LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
 | LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
+| LIVE-6 | When films or episodes come, change or go, every open socket hears which ones, in `LibraryChanged`. |
 
 ## Speed
 
@@ -292,7 +311,7 @@ is the distance to the floor, because all of it is overhead.
 | PERF-7 | Sending files: 50 viewers, one download, and CPU per GB | 91 MB/s, 747 MB/s, 1.38 s | 4,639, 1,026, 0.44 | within 10% of the floor |
 | PERF-8 | First scan of 2,000 films, and CPU for a rescan with no changes | 135 s, 4.2 s | 0.03 s | 1 s, 0.05 s |
 | PERF-9 | First picture of a transcode, and a seek where the video can be copied | 419 ms, 198 ms | 153, 120 | within 10%, and the floor |
-| PERF-10 | Installed size, without ffmpeg | 234 MB | | 10 MB |
+| PERF-10 | Installed size, without ffmpeg | 234 MB | | none, only watched |
 
 `perf/client.mjs` measures the web client with its own server behind it, in Chrome, as a person would
 use it. The library has 2,000 films with posters. The floor is the same Chrome with a page that has only
@@ -417,6 +436,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
 online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; live updates about new films; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.

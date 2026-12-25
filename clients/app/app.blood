@@ -307,6 +307,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         if w.want is .SignIn && status == 401 {
             a.note = "Wrong name or password"
             a.pass.set("")
+        } else if w.want is .SignIn && status == 429 {
+            // The password box keeps what was typed, because it may well be right.
+            a.note = "Too many tries. Wait a little, then try again."
         } else if w.want is .Stream {
             a.cannot_play()
         } else {
