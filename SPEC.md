@@ -83,6 +83,10 @@ server. The only exception is posters (IMG-1): apps load them as plain images, w
 sign-in, so they are protected by an ID nobody can guess (DIFF-13). There is no online account, and no
 way to make a library public.
 
+**Nothing about a library leaves the server.** It never sends a film's title, a file's name or an ID to
+another company, not even to look up a poster or a description. It may use a database that was downloaded
+whole and is searched here, because then nobody learns what is being looked for.
+
 ### System
 
 | ID | Behaviour |
@@ -292,7 +296,7 @@ is the distance to the floor, because all of it is overhead.
 | PERF-7 | Sending files: 50 viewers, one download, and CPU per GB | 91 MB/s, 747 MB/s, 1.38 s | 4,639, 1,026, 0.44 | within 10% of the floor |
 | PERF-8 | First scan of 2,000 films, and CPU for a rescan with no changes | 135 s, 4.2 s | 0.03 s | 1 s, 0.05 s |
 | PERF-9 | First picture of a transcode, and a seek where the video can be copied | 419 ms, 198 ms | 153, 120 | within 10%, and the floor |
-| PERF-10 | Installed size, without ffmpeg | 234 MB | | 10 MB |
+| PERF-10 | Installed size, without ffmpeg | 234 MB | | none, only watched |
 
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
@@ -402,7 +406,7 @@ client, and never includes a password.
 ## Not specified yet
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
-online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
+descriptions, cast and genres from files or from a downloaded database; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; live updates about new films; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.
