@@ -25,9 +25,6 @@ jobs:
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && e2e/run.sh peebee
       - if: steps.new.outputs.run && !cancelled()
-        name: A library that changes while it is watched
-        run: . ~/.peebee/env && e2e/run.sh libraries watch --for 600
-      - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh native

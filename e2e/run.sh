@@ -7,7 +7,6 @@
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server)
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
-#   e2e/run.sh network [--for SECONDS] [--seed N]   odd and broken requests, whole and in pieces
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
@@ -44,6 +43,5 @@ case "$what" in
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
   web | native) TARGET="${TARGET:-peebee}" CLIENT="$what" run client.test.mjs ;;
-  *) sed -n '2,15s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
-  *) sed -n '2,14s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
+  *) sed -n '2,16s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
 esac

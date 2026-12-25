@@ -178,7 +178,6 @@ ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 9bcfd44926b92055 LIB-18 a running time is how long a film plays
-8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
@@ -196,7 +195,6 @@ e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films tog
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
-9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
-84d8c653458cb608 IMG-10 DIFF-765 previews for seeking
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
+8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
