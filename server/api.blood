@@ -141,7 +141,7 @@ priv fn admit(mut a: Ask, st: State) fails { Refuse } {
         fail Refuse { status: 401 }
     }
     if listed(ACCOUNTS, a.route) { return }
-    if a.q_id("userId")? is .Some(id) && id != me.id { fail Refuse { status: 403 } }
+    for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
 }
 
@@ -152,9 +152,11 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 {
     st.settle()
     if files.web(a, req, st.web) is .Some(o) { return o }
-    if auth.setup(a, mut st)? is .Some(o) { return o }
+    if auth.setup(a, req, mut st)? is .Some(o) { return o }
     admit(mut a, st)?
     apps.update(mut a)
+    // What is said of a version is said of its film. Only what plays it cares which one it is.
+    if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }

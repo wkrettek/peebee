@@ -57,11 +57,31 @@ pub fn check_password(password: str, hash: str) -> bool {
     } catch { std.Malformed { .. } | std.Overflow { .. } => false }
 }
 
+/// Whether a call can be from our own web client, or from no web page at all. A browser says in `Origin`
+/// where the page is from, and a page can't change that. Setup has no other protection: anyone may do it,
+/// so a page from elsewhere could, in the browser of someone at home.
+///
+/// Only the names have to match, because a proxy may leave out the port or add HTTPS.
+priv fn from_our_page(origin: Option<str>, host: str) -> bool {
+    let .Some(o) = origin else { return true }
+    let at = o.find("://") catch { std.NotFound { .. } => return false }
+    let page: str = o[at + 3..].clone()
+    let name = without_port(page)
+    !name.is_empty() && name.eq_ignore_ascii_case(without_port(host))
+}
+priv fn without_port(host: str) -> str {
+    // The address in `[::1]:80` has colons of its own.
+    let from = std.bytes.rfind_byte(host, ']') ?? 0
+    let at = host.find_from(":", from) catch { std.NotFound { .. } => return host.clone() }
+    host[..at].clone()
+}
+
 /// Setup's calls, which are open to anyone until it is finished and closed to everyone afterwards.
-pub fn setup(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+pub fn setup(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     let .Some(first) = a.parts.get_view(0) else { return .None }
     if !first.eq_ignore_ascii_case("startup") { return .None }
     if st.ready { fail peebee.Refuse { status: 401 } }
+    if !from_our_page(req.header("Origin"), req.header("Host") ?? "") { fail peebee.Refuse { status: 403 } }
     match a.route {
         "GET startup/user" => {
             let j = peebee.J.new()
@@ -122,6 +142,7 @@ pub fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebe
     needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno }
 {
     if std.sync.Shared.with_mutex(state, { mut st => st.ready }) { fail peebee.Refuse { status: 401 } }
+    if !from_our_page(req.header("Origin"), req.header("Host") ?? "") { fail peebee.Refuse { status: 403 } }
     let body = peebee.body_of(req)?
     let name = peebee.field(body, "Name").trim()
     let password = peebee.field(body, "Password")
@@ -144,6 +165,12 @@ test "the header is read apart" {
     assert read_caller("MediaBrowser Device=\"a Token=$token\"", []).token is .None
     assert read_caller("MediaBrowser Token=\"$token", []).token is .None
     assert read_caller("", [("apikey", token)]).token is .Some(_)
+}
+
+test "only our own page sets the server up" {
+    assert from_our_page(.None, "nas:8096")
+    for (origin, host) in [("http://nas:8096", "nas:8096"), ("https://Films.example", "films.example"), ("https://films.example:8443", "films.example"), ("http://[fe80::1]:8096", "[fe80::1]:8096"), ("http://[fe80::1]", "[fe80::1]:80")] { assert from_our_page(.Some(origin.clone()), host) }
+    for (origin, host) in [("http://elsewhere.test", "nas:8096"), ("http://nas.elsewhere.test", "nas"), ("http://elsewhere.test/nas", "nas"), ("null", "nas"), ("", ""), ("http://", ""), ("http://[fe80::2]", "[fe80::1]")] { assert !from_our_page(.Some(origin.clone()), host) }
 }
 
 test "a password only matches its own hash" {

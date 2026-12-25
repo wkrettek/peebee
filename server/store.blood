@@ -6,7 +6,7 @@ namespace peebee
 
 /// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
 /// everything in it comes from the files.
-priv const SHAPE: str = "4"
+priv const SHAPE: str = "5"
 
 /// How many items are read from the database at once.
 priv const PAGE: i64 = 128
@@ -25,11 +25,11 @@ CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
   path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
-  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL);
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, versions TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
 """
 
 /// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
@@ -120,8 +120,12 @@ pub struct Track {
 pub struct Beside { pub path: str, pub size: i64, pub modified: i64, pub track: Track }
 
 /// What a file's header says. `ticks` is the running time in tenths of a microsecond, or 0 if the file can't be read.
-@derive(Eq)
+@derive(std.Json, Eq)
 pub struct Media { pub ticks: i64 = 0, pub container: str = "", pub bitrate: i64 = 0, pub tracks: Vec<Track> = [] }
+
+/// Another file with the same film. `key` is its ID.
+@derive(std.Json, Eq)
+pub struct Version { pub key: str, pub path: str, pub size: i64, pub modified: i64, pub media: Media, pub beside: Vec<Beside> }
 
 /// A film, show, season or episode. `number` is a season's or an episode's own number.
 @derive(Eq)
@@ -141,7 +145,30 @@ pub struct Item {
     pub still: bool = false
     pub media: Media = Media {}
     pub beside: Vec<Beside> = []
+    /// The film's other files, the best first. The one it is played from by default is not among them.
+    pub versions: Vec<Version> = []
+    /// The ID of the file, if it is one of those: see [[Item.turned]].
+    pub source: Option<Id> = .None
 }
+
+/// The film as it is when it is played from one of its versions, which then changes places with the first file.
+pub fn Item.turned(i: Item, n: u64) -> Item {
+    let out = i.clone()
+    let v = i.versions[n].clone()
+    let old = Version { key: i.file_id().hex(), path: i.path.clone(), size: i.size, modified: i.modified, media: i.media.clone(), beside: i.beside.clone() }
+    out.versions = [old]
+    for k in 0..i.versions.len() { if k != n { out.versions.push(i.versions[k].clone()) } }
+    out.source = Id.parse(v.key)
+    out.path = v.path.clone()
+    out.size = v.size
+    out.modified = v.modified
+    out.media = v.media.clone()
+    out.beside = v.beside.clone()
+    out
+}
+
+/// The ID that apps know the item's file by. The first file has the film's own.
+pub fn Item.file_id(i: Item) -> Id { i.source ?? i.id }
 
 /// What one user has done with one item. It stays when the item goes, because a file that comes back has the same ID.
 @derive(Copy, Eq, Show)
@@ -237,7 +264,7 @@ pub struct State {
 @derive(sql.Row)
 priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str }
 @derive(sql.Row)
-priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str }
+priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str, version: str }
 @derive(sql.Row)
 priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str }
 @derive(sql.Row)
@@ -245,7 +272,7 @@ priv struct LibraryRow { id: str, name: str, kind: str, folders: str, watched: i
 @derive(sql.Row)
 priv struct ItemRow {
     place: i64, id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
-    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, poster: str, poster_modified: i64, still: i64
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, versions: str, poster: str, poster_modified: i64, still: i64
 }
 
 @derive(sql.Row)
@@ -271,6 +298,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
@@ -289,7 +317,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     st.items.reserve((sql"SELECT count(*) FROM items".scalar<i64>()?).to_u64())
     let last: i64 = std.i64.MIN
     loop {
-        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, poster, poster_modified, still FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
+        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
         if page.is_empty() { break }
         last = page[page.len() - 1].place
         for r in move page {
@@ -299,6 +327,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
                 size: r.size, modified: r.modified, added: r.added
                 media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: snug(std.json.decode<Vec<Track>>(r.tracks) ?? []), container: r.container }
                 beside: if r.beside == "[]" { [] } else { snug(std.json.decode<Vec<Beside>>(r.beside) ?? []) }
+                versions: if r.versions == "[]" { [] } else { snug(std.json.decode<Vec<Version>>(r.versions) ?? []) }
                 search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified, still: r.still != 0
             })
         }
@@ -308,7 +337,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.watches.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, w)
     }
     for r in move sql"SELECT item, kind, modified FROM uploads".query_as<UploadRow>()? { st.uploads.insert(stored(r.item)?, Upload { kind: r.kind, modified: r.modified }) }
-    for r in move sql"SELECT user, item, sound, subtitle FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle }) }
+    for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
@@ -345,6 +374,7 @@ priv fn State.arrange(mut st: State) {
     for i in 0..st.items.len() {
         let it = st.items[i]
         st.places.insert(it.id, i)
+        for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
         add_one(mut st.children, it.parent)
         if !(it.kind is .Episode) { continue }
         order.push(i)
@@ -394,6 +424,7 @@ pub fn State.watch_order(st: State, series: Id) -> [u64] from { st } {
 /// Every show that has episodes.
 pub fn State.shows_with_episodes(st: State) -> [Id] from { st } { st.shows.keys_view() }
 
+/// The item with this ID. A version's ID gives its film.
 pub fn State.item(st: State, id: Id) -> Option<view Item> from { st } {
     let .Some(i) = st.places.get_view(id) else { return .None }
     st.items.get_view(i)
@@ -453,22 +484,41 @@ pub fn State.set_watches(mut st: State, user: Id, changes: Vec<(Id, Watch)>) nee
     if st.ears.any({ t => st.sessions.get_view(t) is .Some(s) && s.user == user }) { for (item, _) in changes { st.changed.push((user, item)) } }
 }
 
+/// A film as it is when played from the file that `source` names, or else `id`. `None` if it has no such file.
+pub fn State.file(st: State, id: Id, source: Option<Id>) -> Option<Item> {
+    let i = st.item(id)?
+    let want = source ?? id
+    if want == i.id { return .Some(i.to_owned()) }
+    let key = want.hex()
+    for n in 0..i.versions.len() { if i.versions[n].key == key { return .Some(i.turned(n)) } }
+    .None
+}
+
+/// A film with the version first that `user` played last.
+pub fn State.arranged(st: State, user: Id, i: Item) -> Item {
+    if !i.versions.is_empty() && st.choices.get_view(Seen { user, item: i.id }) is .Some(c) {
+        for n in 0..i.versions.len() { if i.versions[n].key == c.version { return i.turned(n) } }
+    }
+    i.clone()
+}
+
 /// The sound and the subtitle that `user` starts this item with.
 pub fn State.first(st: State, user: Id, i: Item) -> first.First {
     let .Some(u) = st.user(user) else { return first.First { sound: .None, subtitle: .None } }
     if st.choices.get_view(Seen { user, item: i.id }) is .Some(c) { first.choose(i, u.prefers, c) } else { first.choose(i, u.prefers, first.Choice {}) }
 }
 
-/// Keeps which tracks `user` chose, by the numbers in a player's report. Players say it every few seconds,
+/// Keeps which file and tracks `user` chose, by the numbers in a player's report. Players say it every few seconds,
 /// and only a change is written.
-pub fn State.choose(mut st: State, user: Id, item: Id, sound: Option<i64>, subtitle: Option<i64>) needs { sql.Db } fails { sql.Error } {
-    let (.Some(u), .Some(i)) = (st.user(user), st.item(item)) else { return }
+pub fn State.choose(mut st: State, user: Id, item: Id, source: Option<Id>, sound: Option<i64>, subtitle: Option<i64>) needs { sql.Db } fails { sql.Error } {
+    let (.Some(u), .Some(i)) = (st.user(user), st.file(item, source)) else { return }
     let old = if st.choices.get_view(Seen { user, item }) is .Some(c) { c.to_owned() } else { first.Choice {} }
     let new = old.clone()
     if !u.prefers.keep_sound { new.sound = "" } else if sound is .Some(n) { new.sound = first.mark(i, "Audio", n) }
     if !u.prefers.keep_subtitle { new.subtitle = "" } else if subtitle is .Some(n) { new.subtitle = first.mark(i, "Subtitle", n) }
+    if !i.versions.is_empty() { new.version = i.file_id().hex() }
     if new == old { return }
-    let _ = sql"INSERT OR REPLACE INTO choices(user, item, sound, subtitle) VALUES(${user.hex()}, ${item.hex()}, ${new.sound}, ${new.subtitle})".exec()?
+    let _ = sql"INSERT OR REPLACE INTO choices(user, item, sound, subtitle, version) VALUES(${user.hex()}, ${item.hex()}, ${new.sound}, ${new.subtitle}, ${new.version})".exec()?
     st.choices.insert(Seen { user, item }, new)
 }
 
@@ -691,6 +741,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         }
         item.media.tracks = snug(std.mem.take(mut item.media.tracks))
         item.beside = snug(std.mem.take(mut item.beside))
+        item.versions = snug(std.mem.take(mut item.versions))
         changed.push(move item)
     }
     if !unread.is_empty() {
@@ -708,7 +759,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     sql.tx_write { mut tx =>
         for id in gone { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? }
         for i in changed {
-            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, poster, poster_modified, still) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)})")?
+            let _ = tx.exec(sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)})")?
         }
     }?
     if !st.ears.is_empty() {

@@ -1,5 +1,6 @@
 3e02d225b047e5f8 SETUP-1 a new server says it is not set up
 e486dbde61c4c2b9 DIFF-30 the folders are not for strangers
+7492c13b8817458d DIFF-1182 a web page from elsewhere cannot set the server up
 021afe54c37c0082 SETUP-2 the first user is named without signing in, and is an administrator
 132d43a45e52e204 SETUP-3 setup is closed afterwards
 0cfa334d3adf3f59 SYS-1 public info has what apps look for
@@ -107,6 +108,11 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
+d88ab6366b1d65e2 VER-1 VER-2 one film with its versions
+963fde07bfc0e59e VER-3 each version by its own ID
+53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
+c972472d49903035 VER-5 previews of each version
+4936ca8e48b45536 DIFF-777 DIFF-778 versions named in other ways
 279ef5c8e3ec7c0c TRACK-1 DIFF-772 settings are kept
 6526541d8fff070e TRACK-2 the sound
 53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
@@ -155,6 +161,8 @@ da3444ae08d44b44 USER-5 changing a password needs the current one
 cd63e3a7b8be6c91 DIFF-17 a user with no password
 b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
+608a9dc606c8e341 AUTH-11 every call, by everybody
+e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 32ea491f3e992f7d DIFF-11 a library name that is taken
