@@ -127,6 +127,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in |
 | `poster.blood` | fetching pictures and making them the right size |
 | `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
+| `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 
 | File in `clients/ios/` | Owns |
