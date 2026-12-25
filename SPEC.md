@@ -509,6 +509,16 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
 | APP-36 | In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
 
+### Habits
+
+What people do without thinking about it, in the web client.
+
+| ID | Behaviour |
+|---|---|
+| APP-50 | The browser or a password manager can fill in "Name" and "Password", also a box that doesn't have the focus. |
+| APP-51 | A pasted password leaves out line ends, as in any password box. |
+| APP-52 | Tabs of one browser share a sign-in. Signing out in one shows the sign-in screen in the others at once, and signing in again signs them in too. |
+
 ---
 
 ## How the tests see the clients
