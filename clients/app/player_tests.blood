@@ -29,6 +29,7 @@ fn wishes(mut a: App) -> Vec<str> {
                 let v = std.json.Value.parse(body) catch { _ => { out.push(url.clone()); continue } }
                 out.push("$url ${number(v, "PositionTicks")}")
             }
+            .FullScreen { on } => out.push("full $on")
             .Save { .. } | .Forget | .Picture { .. } | .Drop { .. } => {}
         }
     }
@@ -169,4 +170,33 @@ test "the controls get out of the way but can still be found" {
         assert s.x >= 0.0 && s.x + s.w <= 480.5 && s.y >= 0.0 && s.y + s.h <= 640.5
     }
     assert names == ["Back", "Position", "Back 10 seconds", "Pause", "Forward 10 seconds", "Subtitles"]
+}
+
+test "two presses on the film fill the screen and leave it playing" {
+    let a = watching(0.0, FILE)
+    a.host.windowed = true
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    let _ = wishes(mut a)
+    press(mut a, .Tap)
+    assert !a.player.going
+    press(mut a, .Tap)
+    assert a.player.going && a.full && wishes(mut a).contains("full true")
+    // Long after, it is a press like any other.
+    press(mut a, .Settle { nth: a.player.taps })
+    press(mut a, .Tap)
+    assert a.full && !a.player.going
+    press(mut a, .Back)
+    assert !a.full && wishes(mut a).contains("full false")
+}
+
+test "a finger on hidden controls only shows them" {
+    let a = watching(0.0, FILE)
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    a.hear(.Media { now: .Playing, at: 9.0 })
+    a.hear(.Touched)
+    press(mut a, .Back)
+    assert a.player.open && a.player.going && a.controls_shown()
+    a.hear(.Touched)
+    press(mut a, .Tap)
+    assert !a.player.going
 }

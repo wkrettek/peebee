@@ -25,6 +25,8 @@ pub enum Do {
     Alert { at: f64 }
     /// Stop playing and let go of it.
     Stop
+    /// Fill the screen with the window, or stop that. Only for hosts that said they can.
+    FullScreen { on: bool }
     /// Fetch a picture, make it ready to draw, and answer with [[Event.Picture]].
     Picture { url: str }
     /// The picture that was given this number isn't needed any more.
@@ -43,6 +45,10 @@ pub enum Event {
     Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
     Moved
+    /// A finger came down in the player. Send it before what the finger does.
+    Touched
+    /// The window fills the screen now, or no longer does, whoever did that.
+    FullScreen { on: bool }
     /// The window is closing. Do what [[App.take]] then gives before it does.
     Closing
     /// Go on from this screen to each of these, as [[App.trail]] names them.
@@ -72,6 +78,8 @@ pub struct Host {
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
     /// a picture's number is one `ui` can draw.
     pub overlays: bool = false
+    /// Whether it can fill the screen and doesn't always.
+    pub windowed: bool = false
     /// Where to go once signed in, as [[App.trail]] names it: where a browser's tab was, or an address leads.
     pub trail: Vec<str> = []
     /// How many of the screen's dots make up one unit of the page, across. Posters are asked for in that size.
@@ -155,6 +163,11 @@ pub enum Msg {
     Drag(f64)
     Undrag
     Subtitles
+    /// The film itself was pressed. A second time soon after makes it a double click.
+    Tap
+    /// It is too late for that, if nothing was pressed since the `nth` time.
+    Settle { nth: u64 }
+    FullScreen
 }
 
 pub struct App {
@@ -187,6 +200,8 @@ pub struct App {
     /// How many cards fit side by side.
     across: u64 = 1
     pub player: Player = Player {}
+    /// Whether the window fills the screen.
+    pub full: bool = false
     /// The control that has the focus from the keyboard, and how far down its list it is.
     focus: ui.Id = ui.Id.none(), focus_y: f32 = 0.0
     /// Where the person was on each screen behind the current one.
@@ -255,6 +270,11 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.film_h = h
         }
         .Moved => a.player.awake = a.player.at + STAY
+        .Touched => {
+            a.player.waking = !a.controls_shown()
+            a.player.awake = a.player.at + STAY
+        }
+        .FullScreen { on } => a.full = on
         .Closing => a.closing()
         .Follow { trail } => a.follow_trail(trail)
     }
@@ -354,6 +374,7 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
 
 fn App.leave(mut a: App, note: str) {
     if a.player.open { a.todo.push(.Stop) }
+    a.fill_screen(false)
     a.player = Player {}
     a.me.token = ""
     a.me.user = ""
@@ -536,6 +557,11 @@ fn App.come_back(mut a: App) {
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
+    // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Drag(_) | .Undrag | .Subtitles | .FullScreen | .Back {
+        a.player.waking = msg is .Drag(_)
+        return move cmds
+    }
     match move msg {
         .Server(c) => { let _ = a.server.apply_change(c) }
         .Name(c) => { let _ = a.name.apply_change(c) }
@@ -622,6 +648,16 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Drag(to) => a.player.drag = .Some(to)
         .Undrag => a.player.drag = .None
         .Subtitles => a.next_subtitle()
+        .Tap => if a.player.open {
+            // Pressed twice, it goes on as it was.
+            a.toggle()
+            if a.player.tapped && a.host.windowed { a.fill_screen(!a.full) }
+            a.player.tapped = !a.player.tapped
+            a.player.taps += 1
+            cmds.after(std.time.millis(DOUBLE_MS), .Settle { nth: a.player.taps })
+        }
+        .Settle { nth } => if nth == a.player.taps { a.player.tapped = false }
+        .FullScreen => a.fill_screen(!a.full)
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
     move cmds

@@ -70,7 +70,7 @@ priv fn run(o: Options) -> u8
         return 1
     }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -166,6 +166,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Resume => film.resume(voices, booth)
                 .Seek { at } => film.cut(.Some(at), reels, shots, booth)
                 .Alert { at } => film.alert = at
+                .FullScreen { on: _ } => ui.engine.Backend.fullscreen(mut window)
                 .Stop => {
                     film.cut(.None, reels, shots, booth)
                     std.sync.Shared.with_mutex(booth, { mut b => b.pass = Pass {} })

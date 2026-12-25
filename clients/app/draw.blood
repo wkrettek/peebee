@@ -161,12 +161,13 @@ fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
 pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         if a.screens.len() > 1 {
-            v.key(.Escape, ui.Mods {}, .Back)
+            v.key(.Escape, ui.Mods {}, if a.full && a.player.open { Msg.FullScreen } else { Msg.Back })
             button(mut v, "back", "Back", .Back)
         }
         // Beside "Back".
         let font = ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
-        let lines = wrap(mut v, title, font, std.num.max(v.width() - 130.0, 120.0), 5)
+        let fills = a.player.open && a.host.windowed
+        let lines = wrap(mut v, title, font, std.num.max(v.width() - (if fills { 290.0 } else { 130.0 }), 120.0), 5)
         if lines.len() == 1 { heading(mut v, "title", title) } else {
             v.col("title", ui.Box { w: .Hug }) { mut v =>
                 // The whole of it is the heading, and the lines are only how it looks.
@@ -180,6 +181,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             }
         }
         v.space()
+        if fills { button(mut v, "full", if a.full { "Leave full screen" } else { "Full screen" }, .FullScreen) }
         if a.screens.len() == 1 {
             if a.me.admin { button(mut v, "add", "Add library", .NewLibrary) }
             button(mut v, "out", "Sign out", .SignOut)

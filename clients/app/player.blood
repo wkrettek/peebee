@@ -11,6 +11,8 @@ pub const FILM: u32 = 2_000_000_000
 const SKIP: f64 = 10.0
 /// How long the controls stay after the pointer or a key was last used.
 const STAY: f64 = 3.0
+/// How soon a second press on the film makes it a double click.
+const DOUBLE_MS: i64 = 400
 /// How often the server hears where the film is.
 const TELL: f64 = 10.0
 
@@ -67,6 +69,10 @@ pub struct Player {
     film: u32 = 0, film_w: f32 = 0.0, film_h: f32 = 0.0
     /// The controls are shown until the film gets here.
     awake: f64 = 0.0
+    /// Whether a finger came down while they were hidden, so that it only brings them back.
+    waking: bool = false
+    /// How often the film was pressed, and whether the last time was only just now.
+    taps: u64 = 0, tapped: bool = false
     /// Where the slider is being dragged.
     drag: Option<f64> = .None
 }
@@ -226,6 +232,7 @@ fn App.stop_playing(mut a: App) {
     let last = a.player.report()
     let told = a.player.told
     a.player = Player {}
+    a.fill_screen(false)
     a.note = ""
     a.failed = .None
     if a.screen() is .Player {
@@ -246,6 +253,18 @@ fn App.closing(mut a: App) {
     let body = a.player.report()
     a.todo.push(.Pause)
     a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", body)
+}
+
+/// Has the host fill the screen, or stop that.
+fn App.fill_screen(mut a: App, on: bool) {
+    if a.full == on || !a.host.windowed { return }
+    a.full = on
+    a.todo.push(.FullScreen { on })
+}
+
+fn App.controls_shown(a: App) -> bool {
+    let p = a.player
+    p.failed || !p.going || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
 
 fn App.toggle(mut a: App) {
@@ -374,12 +393,23 @@ const SIDE: f32 = 24.0
 
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
-    let shown = p.failed || !p.going || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
+    let shown = a.controls_shown()
     v.key(.Space, ui.Mods {}, .Toggle)
     v.key(.Left, ui.Mods {}, .Skip(-SKIP))
     v.key(.Right, ui.Mods {}, .Skip(SKIP))
+    // With Caps Lock they are capitals, which come 32 before.
+    for up in [0u32, 32u32] {
+        v.key(.Char { ch: 'k' - up }, ui.Mods {}, .Toggle)
+        v.key(.Char { ch: 'j' - up }, ui.Mods {}, .Skip(-SKIP))
+        v.key(.Char { ch: 'l' - up }, ui.Mods {}, .Skip(SKIP))
+        if a.host.windowed { v.key(.Char { ch: 'f' - up }, ui.Mods {}, .FullScreen) }
+    }
     v.stack("player", ui.Box.fill()) { mut v =>
         if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else { screen(p, mut v) }
+        // Behind the words, which a screen reader has to find. For this, it has the buttons.
+        v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.Tap)
+        v.decorative()
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(shown, mut v) }) { mut v => top(a, p.title, mut v) }
             v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
