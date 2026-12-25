@@ -9,7 +9,7 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
         "GET items" => {
             // The top of everything is the libraries themselves.
             let top = !a.q_is("recursive", "true") && a.q("parentId") is .None && a.q("ids") is .None && term(a).is_empty()
-            .Some(if top { views(st) } else { window(a, select(a, st)?, mut st)? })
+            .Some(if top { page_of_views(a, st)? } else { window(a, select(a, st)?, mut st)? })
         }
         "GET items/latest" => .Some(latest(a, mut st)?)
         "GET items/*" => .Some(one(a.ids[0], a.user()?.id, mut st)?)
@@ -23,15 +23,26 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
     }
 }
 
-priv fn views(st: peebee.State) -> peebee.Answer {
+priv fn views(st: peebee.State) -> peebee.Answer { listed(st, 0, st.libraries.len(), 0) }
+
+/// The libraries as a list like any other. Nothing that narrows a list fits one, but a name.
+priv fn page_of_views(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
+    let limit = a.q_int("limit")? ?? -1
+    let narrow = Narrow.of(a)?
+    let total = if narrow.none { 0 } else { st.libraries.len() }
+    let from = std.num.min(start, total)
+    listed(st, from, if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }, start, .Some(total))
+}
+priv fn listed(st: peebee.State, from: u64, to: u64, start: u64, total: Option<u64> = .None) -> peebee.Answer {
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
     j.open("[")
-    for l in st.libraries { peebee.dto.view(mut j, l, st) }
+    for l in st.libraries.view_of()[from..to] { peebee.dto.view(mut j, l, st) }
     j.close("]")
-    j.n("TotalRecordCount", st.libraries.len().to_i64())
-    j.n("StartIndex", 0)
+    j.n("TotalRecordCount", (total ?? st.libraries.len()).to_i64())
+    j.n("StartIndex", start.to_i64())
     j.close("}")
     j.reply()
 }
@@ -109,6 +120,9 @@ priv fn kinds(a: peebee.Ask) -> Vec<peebee.Kind> {
     all
 }
 
+/// More dots than any picture has.
+priv const MANY: i64 = 1000000000
+
 /// What else a list can be narrowed by. Names are compared as they sort, so "A Green Sea" is under G.
 priv struct Narrow {
     any: bool = false, none: bool = false
@@ -116,7 +130,27 @@ priv struct Narrow {
     starts: str = "", from: str = "", below: str = ""
     /// Whether files are wanted, and whether what holds them is.
     files: bool = true, folders: bool = true
+    /// The least and the most dots that a picture has, across and down. 0 for what isn't a file.
+    wide: i64 = 0, wide_most: i64 = MANY, high: i64 = 0, high_most: i64 = MANY
+    hd: Option<bool> = .None, uhd: Option<bool> = .None
+    number: Option<i64> = .None, season: Option<i64> = .None
+    /// Whether it has subtitles or a poster, and in which languages the sound or the subtitles have to be.
+    words: Option<bool> = .None, poster: bool = false
+    sounds: Vec<str> = [], tongues: Vec<str> = []
+    since: i64 = 0
 }
+
+/// Lists can be narrowed by these, and nothing here has any of them yet. Asked for one, a list is empty.
+/// Jellyfin follows some others only in name, so those are left out: `albums`, `personTypes`,
+/// `minCriticRating`, `minOfficialRating`, `maxOfficialRating` and `hasParentalRating`.
+priv const UNKNOWN: [str; 17] = ["genres", "genreids", "tags", "studios", "studioids", "person", "personids", "artists", "artistids", "albumartistids", "contributingartistids", "albumids", "officialratings", "mincommunityrating", "minpremieredate", "maxpremieredate", "seriesstatus"]
+/// The same for questions with yes or no: nothing is, so "no" is everything.
+priv const NEVER: [str; 18] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasofficialrating", "hasoverview", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
+priv fn listed_in(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+priv fn number(v: str) -> i64 fails { peebee.Refuse } { std.num.parse_i64(v) catch { _ => fail peebee.Refuse { status: 400 } } }
 
 /// Reads them all in one pass, because most lists have none.
 priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
@@ -140,9 +174,22 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
                     w.folders = asked.any({ m => m.eq_ignore_ascii_case("Unknown") })
                 }
             }
-            // Every episode we know of is a file, so none is missing.
-            "ismissing" => w.none = v.eq_ignore_ascii_case("true")
-            _ => known = false
+            "minwidth" => w.wide = number(v)?
+            "maxwidth" => w.wide_most = number(v)?
+            "minheight" => w.high = number(v)?
+            "maxheight" => w.high_most = number(v)?
+            "ishd" => w.hd = .Some(v.eq_ignore_ascii_case("true"))
+            "is4k" => w.uhd = .Some(v.eq_ignore_ascii_case("true"))
+            "indexnumber" => w.number = .Some(number(v)?)
+            "parentindexnumber" => w.season = .Some(number(v)?)
+            "hassubtitles" => w.words = .Some(v.eq_ignore_ascii_case("true"))
+            "audiolanguages" => w.sounds = tongues(a.q_all(k))
+            "subtitlelanguages" => w.tongues = tongues(a.q_all(k))
+            "imagetypes" => if a.q_all(k).any({ x => x.eq_ignore_ascii_case("Primary") }) { w.poster = true } else { w.none = true }
+            "locationtypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("FileSystem") }) { w.none = true }
+            "videotypes" => if !a.q_all(k).any({ x => x.eq_ignore_ascii_case("VideoFile") }) { w.none = true }
+            "mindatelastsaved" | "mindatelastsavedforuser" => w.since = (std.time.parse_rfc3339(v) catch { _ => fail peebee.Refuse { status: 400 } }).ns
+            low => if listed_in(UNKNOWN, low) { w.none = true } else if listed_in(NEVER, low) { if v.eq_ignore_ascii_case("true") { w.none = true } } else { known = false }
         }
         w.any = w.any || known
     }
@@ -152,8 +199,52 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
 priv fn Narrow.has(w: Narrow, i: peebee.Item) -> bool {
     if w.none || !(if i.kind.plays() { w.files } else { w.folders }) { return false }
     if !w.years.is_empty() && !(i.year is .Some(y) && w.years.contains(y)) { return false }
+    if w.wide > 0 || w.high > 0 || w.wide_most < MANY || w.high_most < MANY {
+        let (across, down) = size(i)
+        if across < w.wide || across > w.wide_most || down < w.high || down > w.high_most { return false }
+    }
+    if w.hd == .Some(true) && !is_hd(size(i)) { return false }
+    // As in Jellyfin, a 4K film is neither.
+    if w.hd == .Some(false) && (is_hd(size(i)) || is_uhd(size(i))) { return false }
+    if w.uhd is .Some(yes) && is_uhd(size(i)) != yes { return false }
+    if w.number is .Some(_) && i.number != w.number { return false }
+    if w.season is .Some(_) && i.season_number != w.season { return false }
+    if w.words is .Some(yes) && has_track(i, "Subtitle", []) != yes { return false }
+    if !w.sounds.is_empty() && !has_track(i, "Audio", w.sounds) { return false }
+    if !w.tongues.is_empty() && !has_track(i, "Subtitle", w.tongues) { return false }
+    if w.poster && i.poster.is_empty() && !i.still { return false }
+    if w.since > 0 && std.num.max(i.added, i.modified) < w.since { return false }
     if !i.sort.starts_with(w.starts) || i.sort < w.from || (!w.below.is_empty() && i.sort >= w.below) { return false }
     !w.but.contains(i.id)
+}
+
+/// What Jellyfin calls 4K, and HD, which is what is large and not 4K. Measured, so the height may be off by a few.
+priv fn is_uhd(size: (i64, i64)) -> bool { size.0 >= 3800 || size.1 >= 2100 }
+priv fn is_hd(size: (i64, i64)) -> bool { size.0 >= 1200 && !is_uhd(size) }
+
+priv fn size(i: peebee.Item) -> (i64, i64) {
+    for t in i.media.tracks { if t.kind == "Video" { return (t.width, t.height) } }
+    (0, 0)
+}
+/// Language codes as tracks have them. One that nobody has said is `und`.
+priv fn tongues(asked: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in asked { out.push(if x.eq_ignore_ascii_case("und") { "" } else { peebee.tracks.language_code(std.text.ascii_lower_str(x)) ?? x.clone() }) }
+    out
+}
+/// Whether an item has a track of this kind, in one of these languages if there are any.
+priv fn has_track(i: peebee.Item, kind: str, languages: Vec<str>) -> bool {
+    i.media.tracks.any({ t => speaks(t, kind, languages) }) || i.beside.any({ b => speaks(b.track, kind, languages) })
+}
+priv fn speaks(t: peebee.Track, kind: str, languages: Vec<str>) -> bool { t.kind == kind && (languages.is_empty() || languages.contains(if t.lang == "und" { "" } else { t.lang })) }
+
+/// Leaves only an item and those beside it.
+priv fn neighbours(mut found: Vec<u64>, middle: peebee.Id, st: peebee.State) {
+    let .Some(at) = found.find_index({ n => st.items[n].id == middle }) else {
+        found.clear()
+        return
+    }
+    found = found.slice(at - std.num.min(at, 1), std.num.min(at + 2, found.len()))
 }
 
 /// Finds the items a request asks for, in the order it asks for.
@@ -181,6 +272,7 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     if narrow.any { out.retain { n => narrow.has(st.items[n]) } }
     if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
     sort(a, mut out, term, user, st)
+    if a.q_id("adjacentTo")? is .Some(middle) { neighbours(mut out, middle, st) }
     out
 }
 
@@ -263,20 +355,42 @@ priv fn compare(key: Key, x: u64, y: u64, seed: u64, user: peebee.Id, st: peebee
     }
 }
 
-/// The newest films and shows. An episode counts for its show.
+/// What is new to this user: the newest films, and the shows with episodes they haven't seen. One such
+/// episode is shown itself.
 priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let library = a.q_id("parentId")?
     let limit = std.num.max(a.q_int("limit")? ?? 20, 0).to_u64()
     let kinds = kinds(a)
     let films = kinds.contains(.Movie)
-    let shows = kinds.contains(.Series) || kinds.contains(.Episode)
+    let shows = kinds.contains(.Episode)
+    // Asked for shows or seasons alone, it lists those themselves.
+    let whole = !films && !shows
+    let grouped = !a.q_is("groupItems", "false")
+    let me = a.user()?.id
+    let hides = if st.user(me) is .Some(u) { u.prefers.hide_played } else { true }
+    let seen: Option<bool> = if a.q("isPlayed") is .Some(v) && !v.is_empty() { .Some(v.eq_ignore_ascii_case("true")) } else if hides { .Some(false) } else { .None }
     let found: Vec<u64> = []
     for n in st.made.latest() {
         if found.len() >= limit { break }
         let i = st.items[n]
         if library is .Some(l) && i.library != l { continue }
-        if if i.kind is .Movie { films } else { shows } { found.push(n) }
+        if i.kind is .Movie {
+            if films && fits(i.id, seen, me, st) { found.push(n) }
+            continue
+        }
+        if whole {
+            if kinds.contains(.Series) && (seen is .None || seen == .Some(peebee.watch.watched(i, me, st))) { found.push(n) }
+            if kinds.contains(.Season) { for s in 0..st.items.len() { if st.items[s].kind is .Season && st.items[s].series == .Some(i.id) && (seen is .None || seen == .Some(peebee.watch.watched(st.items[s], me, st))) { found.push(s) } } }
+            continue
+        }
+        if !shows { continue }
+        let new: Vec<u64> = []
+        for p in st.watch_order(i.id) { if fits(st.items[p].id, seen, me, st) { new.push(p) } }
+        if new.len() > 1 && grouped { found.push(n) } else { found.append_copy(new) }
     }
+    if found.len() > limit { found = found.slice(0, limit) }
+    // By itself an episode may be older than its show's newest.
+    if !grouped { found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) } }
     let user = a.user()?.id
     let d = peebee.dto.Detail { fields: a.q_all("fields") }
     let j = peebee.J.new()
@@ -285,6 +399,9 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     j.close("]")
     j.reply()
 }
+
+/// Whether this user has watched it or not, as asked.
+priv fn fits(id: peebee.Id, seen: Option<bool>, user: peebee.Id, st: peebee.State) -> bool { seen is .None || seen == .Some(st.watch(user, id).played) }
 
 /// The show a request names, or 404.
 priv fn show(a: peebee.Ask, st: peebee.State) -> peebee.Id fails { peebee.Refuse } {
@@ -319,8 +436,7 @@ priv fn episodes(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Ref
         out = out.slice(at, out.len())
     }
     if a.q_id("adjacentTo")? is .Some(middle) {
-        let .Some(at) = out.find_index({ n => st.items[n].id == middle }) else { return [] }
-        out = out.slice(at - std.num.min(at, 1), std.num.min(at + 2, out.len()))
+        neighbours(mut out, middle, st)
     }
     out
 }
@@ -339,4 +455,10 @@ priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee
     let tag = peebee.dto.picture_tag(i)
     if peebee.pictures.known(st.pictures, i.id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
     .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, sheet: .None, more, size })
+}
+
+test "what is HD, and what is 4K" {
+    for s in [(1200i64, 600i64), (1278, 720), (1280, 720), (2000, 2000), (3798, 1600)] { assert is_hd(s) && !is_uhd(s) }
+    for s in [(2880i64, 2160i64), (3800, 1600), (3840, 1000)] { assert is_uhd(s) && !is_hd(s) }
+    for s in [(1198i64, 600i64), (960, 1080), (0, 0)] { assert !is_hd(s) && !is_uhd(s) }
 }

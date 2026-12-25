@@ -53,7 +53,7 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
         // An app looking for others it could control. None can be, yet.
         "GET sessions" => if a.q("controllableByUserId") is .Some(_) { .Some(json("[]")) } else { .None }
         "GET syncplay/list" => .Some(json("[]"))
-        "GET items/counts" => .Some(counts(st))
+        "GET items/counts" => .Some(counts(a, st)?)
         "GET items/filters" => .Some(filters(a, true, st)?)
         "GET items/filters2" => .Some(filters(a, false, st)?)
         _ => if a.parts.len() == 2 && a.parts[0].eq_ignore_ascii_case("displaypreferences") { settings(a, req, st)? } else { .None }
@@ -79,16 +79,23 @@ priv fn theme(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.R
     j.reply()
 }
 
-priv fn counts(st: peebee.State) -> peebee.Answer {
+/// Whether an item belongs in a count that may be limited to favourites, or to the rest.
+priv fn counted(id: peebee.Id, liked: Option<bool>, user: peebee.Id, st: peebee.State) -> bool { liked is .None || liked == .Some(st.watch(user, id).favourite) }
+
+priv fn counts(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    let liked: Option<bool> = if a.q("isFavorite") is .Some(v) && !v.is_empty() { .Some(v.eq_ignore_ascii_case("true")) } else { .None }
     let j = peebee.J.new()
     j.open("{")
     for (name, kind) in [("MovieCount", peebee.Kind.Movie), ("SeriesCount", peebee.Kind.Series), ("EpisodeCount", peebee.Kind.Episode)] {
         let n: i64 = 0
-        for i in st.items { if i.kind == kind { n += 1 } }
+        for i in st.items { if i.kind == kind && counted(i.id, liked, user, st) { n += 1 } }
         j.n(name, n)
     }
     for name in ["ArtistCount", "ProgramCount", "TrailerCount", "SongCount", "AlbumCount", "MusicVideoCount", "BoxSetCount", "BookCount"] { j.n(name, 0) }
-    j.n("ItemCount", (st.items.len() + st.libraries.len()).to_i64())
+    let all: i64 = if liked == .Some(true) { 0 } else { st.libraries.len().to_i64() }
+    for i in st.items { if counted(i.id, liked, user, st) { all += 1 } }
+    j.n("ItemCount", all)
     j.close("}")
     j.reply()
 }
