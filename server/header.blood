@@ -197,6 +197,7 @@ priv fn movie(b: [u8]) -> Option<peebee.Media> {
     let all = Part { name: 0, from: 0, to: b.len() }
     // In fragments: the lengths here are not the whole of it.
     if inside(b, all, "mvex") is .Some(_) { return .None }
+    let clock = clock_of(b, inside(b, all, "mvhd")?)?
     let trak = number(b"trak", 0, 4)?
     let at: u64 = 0
     let index: i64 = 0
@@ -204,27 +205,36 @@ priv fn movie(b: [u8]) -> Option<peebee.Media> {
         let x = box_at(b, at, b.len())?
         at = x.to
         if x.name != trak { continue }
-        let (t, length) = mp4_track(b, x, index)?
+        let (t, length) = mp4_track(b, x, index, clock)?
         index += 1
-        out.ticks = std.num.max(out.ticks, length)
+        // A last line of words may end long after the film.
+        if t.kind != "Subtitle" { out.ticks = std.num.max(out.ticks, length) }
         out.tracks.push(move t)
     }
     .Some(out)
 }
 
-/// One track, and how long it is.
-priv fn mp4_track(b: [u8], trak: Part, index: i64) -> Option<(peebee.Track, i64)> {
+/// How many units a second has in `mvhd` or `mdhd`, which start alike.
+priv fn clock_of(b: [u8], head: Part) -> Option<u64> { number(b, head.from + (if number(b, head.from, 1)? == 1 { 20 } else { 12 }), 4) }
+
+/// One track, and how long it plays. `clock` is what the film's own times count in.
+priv fn mp4_track(b: [u8], trak: Part, index: i64, clock: u64) -> Option<(peebee.Track, i64)> {
     let tkhd = inside(b, trak, "tkhd")?
     let mdia = inside(b, trak, "mdia")?
     let mdhd = inside(b, mdia, "mdhd")?
     let hdlr = inside(b, mdia, "hdlr")?
     let stbl = inside(b, inside(b, mdia, "minf")?, "stbl")?
     let stsd = inside(b, stbl, "stsd")?
-    // An edit may cut or delay the track. The usual one skips the encoder's own start.
-    if inside(b, trak, "edts") is .Some(e) && !plain_edit(b, e) { return .None }
     let long = number(b, mdhd.from, 1)? == 1
-    let (scale, length) = if long { (number(b, mdhd.from + 20, 4)?, number(b, mdhd.from + 24, 8)?) } else { (number(b, mdhd.from + 12, 4)?, number(b, mdhd.from + 16, 4)?) }
+    let scale = clock_of(b, mdhd)?
+    let length = if long { number(b, mdhd.from + 24, 8)? } else { number(b, mdhd.from + 16, 4)? }
+    // All that is in the file. An edit may leave some of it out, such as the encoder's own start, or what was
+    // cut off without encoding again.
     let time = ticks(length, scale)?
+    let plays = time
+    if inside(b, trak, "edts") is .Some(e) {
+        if inside(b, e, "elst") is .Some(list) { plays = std.num.min(time, one_edit(b, list, clock)?) }
+    }
     let code = number(b, mdhd.from + (if long { 32 } else { 20 }), 2)?
     // One description, or the track changes on the way.
     if number(b, stsd.from + 4, 4)? != 1 { return .None }
@@ -263,13 +273,16 @@ priv fn mp4_track(b: [u8], trak: Part, index: i64) -> Option<(peebee.Track, i64)
     }
     // A name of its own is rare, and written in more than one way.
     if inside(b, trak, "udta") is .Some(_) || inside(b, trak, "meta") is .Some(_) { return .None }
-    .Some((t, time))
+    .Some((t, plays))
 }
 
-/// Whether an edit list is a single one that starts at most a second in and plays at normal speed.
-priv fn plain_edit(b: [u8], edts: Part) -> bool {
-    let .Some(e) = inside(b, edts, "elst") else { return true }
-    number(b, e.from, 1) == .Some(0) && number(b, e.from + 4, 4) == .Some(1) && (number(b, e.from + 12, 4) ?? std.u64.MAX) <= 65536 && number(b, e.from + 16, 4) == .Some(0x10000)
+/// How long the only edit in a list plays. `.None` if there are more, or if it is a pause, has another speed or
+/// doesn't say.
+priv fn one_edit(b: [u8], list: Part, clock: u64) -> Option<i64> {
+    if number(b, list.from, 1)? != 0 || number(b, list.from + 4, 4)? != 1 { return .None }
+    let length = number(b, list.from + 8, 4)?
+    if length == 0 || number(b, list.from + 12, 4)? > 0x7fff_ffff || number(b, list.from + 16, 4)? != 0x10000 { return .None }
+    ticks(length, clock)
 }
 
 /// Three letters in 15 bits. Smaller numbers are the Macintosh's own codes.
@@ -567,4 +580,17 @@ test "colours, languages and frame rates" {
     assert letters(0x15c7) == .Some("eng") && letters(0x55c4) == .Some("und") && letters(0) is .None
     assert tidy(23.976) == 24000.0 / 1001.0 && tidy(24.001) == 24.0 && tidy(12.5) == 12.5
     assert ticks(20, 1) == .Some(200_000_000) && ticks(1, 0) is .None && ticks(std.u64.MAX, 1) is .None
+}
+
+test "an edit says how long a track plays" {
+    let whole = Part { name: 0, from: 0, to: 20 }
+    // 9 s of a film that counts in thousandths, from a minute in.
+    assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23\x28\0\0\xea\x60\0\x01\0\0", whole, 1000) == .Some(90_000_000)
+    // A pause, half speed, two edits, no length, no clock, and one cut short.
+    assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23\x28\xff\xff\xff\xff\0\x01\0\0", whole, 1000) is .None
+    assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23\x28\0\0\0\0\0\0\x80\0", whole, 1000) is .None
+    assert one_edit(b"\0\0\0\0\0\0\0\x02\0\0\x23\x28\0\0\0\0\0\x01\0\0", whole, 1000) is .None
+    assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0", whole, 1000) is .None
+    assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23\x28\0\0\0\0\0\x01\0\0", whole, 0) is .None
+    assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23", whole, 1000) is .None
 }

@@ -31,6 +31,25 @@ pub fn language_code(word: str) -> Option<str> {
     if word.contains("-") { language_code(word.split("-")[0]) } else { .None }
 }
 
+/// The code for a track's language as apps get it, or nothing if the file doesn't say.
+pub fn language_of(t: peebee.Track) -> str { if t.lang == "und" { "" } else { language_code(t.lang) ?? t.lang.clone() } }
+
+/// The languages of some tracks, to choose from.
+pub fn languages(mut j: peebee.J, name: str, codes: Set<str>) {
+    let all: Vec<(str, str)> = []
+    for code in codes.items_view() { all.push(if code.is_empty() { ("Undetermined (und)", "und") } else { ("${language(code)} ($code)", code.clone()) }) }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    j.key(name)
+    j.open("[")
+    for (shown, code) in all {
+        j.open("{")
+        j.s("Name", shown)
+        j.s("Value", code)
+        j.close("}")
+    }
+    j.close("]")
+}
+
 priv fn language(code: str) -> str {
     if code.is_empty() || code == "und" { return "" }
     let known = language_code(code) ?? return std.text.ascii_upper_str(code)
@@ -179,12 +198,12 @@ pub fn container(i: peebee.Item) -> str {
 pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.open("{")
     j.s("Protocol", "File")
-    j.id("Id", i.id)
+    j.id("Id", i.file_id())
     j.s("Path", i.path)
     j.s("Type", "Default")
     j.s("Container", container(i))
     j.n("Size", i.size)
-    j.s("Name", i.name)
+    j.s("Name", called(i))
     j.s("ETag", peebee.dto.etag(i))
     if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
     if i.media.bitrate > 0 { j.n("Bitrate", i.media.bitrate) }
@@ -195,6 +214,14 @@ pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.raw("RequiredHttpHeaders", "{}")
 }
 
+/// What a film's file is called among its versions: what its name adds to the folder's.
+priv fn called(i: peebee.Item) -> str {
+    let stem = peebee.names.split_ext(std.path.file_name(i.path) ?? "").0
+    if i.versions.is_empty() { return stem }
+    let label = peebee.names.version(std.path.file_name(std.path.parent(i.path) ?? "") ?? "", stem) ?? ""
+    if label.is_empty() { stem } else { label }
+}
+
 /// The fields of a `MediaSource` that say which tracks to start with.
 pub fn starts(mut j: peebee.J, f: peebee.first.First) {
     j.n_opt("DefaultAudioStreamIndex", f.sound)
@@ -202,18 +229,27 @@ pub fn starts(mut j: peebee.J, f: peebee.first.First) {
 }
 
 /// The value of `MediaSources`: every way to play the file is open until a device has said what it can do.
-/// Gives back where [[starts]] belongs, which depends on the user.
-pub fn sources(mut j: peebee.J, i: peebee.Item) -> u64 {
+/// `others` are the film's other versions, and `first` says what each starts with. Gives back where [[starts]]
+/// belongs for the first, which depends on the user.
+pub fn sources(mut j: peebee.J, i: peebee.Item, others: Vec<peebee.Item>, first: (peebee.Item) -> peebee.first.First) -> u64 {
     j.open("[")
     begin_source(mut j, i)
     let at = j.len()
+    end_source(mut j, i)
+    for o in others {
+        begin_source(mut j, o)
+        starts(mut j, first(o))
+        end_source(mut j, o)
+    }
+    j.close("]")
+    at
+}
+priv fn end_source(mut j: peebee.J, i: peebee.Item) {
     j.all(["SupportsTranscoding", "SupportsDirectStream", "SupportsDirectPlay"], true)
     j.s("TranscodingSubProtocol", "http")
     j.key("MediaStreams")
     list(mut j, i)
     j.close("}")
-    j.close("]")
-    at
 }
 
 test "track titles" {

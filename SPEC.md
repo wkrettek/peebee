@@ -75,10 +75,15 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
 | DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
+| DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
+| DIFF-775 | Files that write one language in two ways, such as `fre` and `fra` | two languages called French to choose from, and each finds only its own | one, which finds them all | Nobody knows which of the two their films use |
+| DIFF-776 | Stopping part-way in a version that isn't the film's first | the film has no resume point, only that version does | the film has it, and so does each version | It is one film, and people go on with it on another screen |
+| DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
+| DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
-| DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
+| DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -148,6 +153,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
 | AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
 | AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
+| AUTH-11 | `e2e/access.mjs` says of every call who may make it: anyone, a user, or only an administrator. Everyone else gets 401 without a sign-in, or with one that has ended or never was, and 403 with one. A call that isn't in that table fails the checks. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
@@ -192,6 +198,7 @@ shares one address.
 | LIB-15 | A rescan only reads files whose size or date has changed, so a large library stays quick. |
 | LIB-16 | A trailer or a sample beside a film or an episode is never taken for it, nor listed. |
 | LIB-17 | An administrator can look through the server's folders to choose one: its drives, what a folder holds (folders, files or both, in name order), the folder above, and whether a path is there. A folder that isn't there is 404, and no path is 400. Others get 403. |
+| LIB-18 | A film's running time is how long it plays. What was cut from it without encoding it again doesn't count, though it is still in the file, and neither does a last subtitle that ends after the film. |
 
 ### Browsing
 
@@ -275,6 +282,16 @@ shares one address.
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
 
+### Versions of a film
+
+| ID | Behaviour |
+|---|---|
+| VER-1 | Files in a film's folder that are named after the folder, with ` - ` or `.` or brackets and a few words more, are versions of it: `Film (2001) - 1080p.mkv`. The film is listed once, with a `MediaSource` for each, called by those words. Trailers and parts, such as `cd2`, are not versions. |
+| VER-2 | The file that has only the folder's name comes first, then the others by the resolution in their names, the highest first, and then by name. |
+| VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
+| VER-4 | The version that a viewer played last comes first for them the next time. |
+| VER-5 | Each version has its own previews for seeking, because a longer cut has other pictures at the same time. |
+
 ### Which tracks a film starts with
 
 `GET /Items/ID` and `PlaybackInfo` say it in `DefaultAudioStreamIndex` and `DefaultSubtitleStreamIndex`. These
@@ -313,12 +330,13 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | SUB-4 | An SRT, WebVTT or ASS file next to a video is one of its subtitles if its name starts with the video's, up to a dot: `Film (2020).en.srt` for `Film (2020).mkv`. Files with nothing to show in them are left out. |
 | SUB-5 | The rest of the file's name says the language (`en`, `eng` or `english`), and whether it is `default`, `forced` (or `foreign`), or for the hearing impaired (`sdh`, `cc` or `hi`). Other words are its title. |
 | SUB-6 | Subtitle files come first in the list of tracks, by name, and the video's own tracks are numbered after them. A subtitle file is the one to start with: the one marked `default`, or else the first. |
-| SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. |
+| SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. Two apps can ask for it in two forms at once. |
 | SUB-8 | A scan finds subtitle files that were added, and forgets those that were removed. The film keeps its ID. |
 | SUB-9 | Choosing a sound track goes by the numbers in the list, also when there are subtitle files. |
 | SUB-10 | A picture subtitle (PGS from a Blu-ray, VobSub from a DVD) that a device can't show is drawn into the stream, at its place and time. One made for a larger or taller picture is made to fit, with nothing cut off. Without it, the device still gets the file. |
 | SUB-11 | A device that shows ASS itself is given it with its styles, from a file or from inside the film. |
 | SUB-12 | A device that shows PGS itself is given it as a file of its own, and plays the film directly. |
+| SUB-13 | `/Items/Filters2` lists the languages of the sound and of the subtitles in a library's films or episodes, by name, with `und` for a track that doesn't say. Each of them narrows a list to what has it. An item without subtitles has no `HasSubtitles`. |
 
 ### Watch state
 

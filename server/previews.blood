@@ -27,24 +27,30 @@ pub fn strip(i: peebee.Item) -> Option<Strip> {
     .Some(Strip { width, height, count: ((i.media.ticks + APART / 2) / APART).to_u64() })
 }
 
-/// What an item's JSON says about them.
+/// What an item's JSON says about them, for each of a film's versions.
 pub fn describe(mut j: peebee.J, i: peebee.Item) {
-    let .Some(s) = strip(i) else { return j.raw("Trickplay", "{}") }
+    j.key("Trickplay")
+    j.open("{")
+    strip_of(mut j, i)
+    for n in 0..i.versions.len() { strip_of(mut j, i.turned(n)) }
+    j.close("}")
+}
+priv fn strip_of(mut j: peebee.J, i: peebee.Item) {
+    let .Some(s) = strip(i) else { return }
     // Players only use `Bandwidth` to choose among several widths, and there is one.
-    j.raw("Trickplay", "{\"${i.id.hex()}\":{\"${s.width}\":{\"Width\":${s.width},\"Height\":${s.height},\"TileWidth\":$SIDE,\"TileHeight\":$SIDE,\"ThumbnailCount\":${s.count},\"Interval\":${APART / 10000},\"Bandwidth\":8000}}}")
+    j.raw(i.file_id().hex(), "{\"${s.width}\":{\"Width\":${s.width},\"Height\":${s.height},\"TileWidth\":$SIDE,\"TileHeight\":$SIDE,\"ThumbnailCount\":${s.count},\"Interval\":${APART / 10000},\"Bandwidth\":8000}}")
 }
 
 pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
     let name = a.route.strip_prefix("GET videos/*/trickplay/#/") ?? return .None
-    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
-    if a.q_id("mediaSourceId")? is .Some(id) && id != i.id { fail peebee.Refuse { status: 404 } }
+    let i = st.file(a.ids[0], a.q_id("mediaSourceId")?) ?? fail peebee.Refuse { status: 404 }
     let .Some(s) = strip(i) else { fail peebee.Refuse { status: 404 } }
     if a.numbers[0] != s.width.to_u64() { fail peebee.Refuse { status: 404 } }
     if name == "tiles.m3u8" { return .Some(playlist(i, s, a.user()?)) }
     let n = std.num.parse_u64(name.strip_suffix(".jpg") ?? return .None) catch { _ => fail peebee.Refuse { status: 400 } }
     if n >= sheets(s) { fail peebee.Refuse { status: 404 } }
     .Some(.Picture(peebee.pictures.Order {
-        item: i.id, tag: std.enc.hex_str(std.crypto.md5("${i.size} ${i.modified}")), path: i.path.clone(), still: .None, sheet: .Some((n, s))
+        item: i.file_id(), tag: std.enc.hex_str(std.crypto.md5("${i.size} ${i.modified}")), path: i.path.clone(), still: .None, sheet: .Some((n, s))
         more: "Cache-Control: private, no-cache\r\n", size: peebee.pictures.Size {}
     }))
 }
@@ -55,7 +61,7 @@ priv fn playlist(i: peebee.Item, s: Strip, me: peebee.Me) -> peebee.Answer {
     let list = "#EXTM3U\n#EXT-X-TARGETDURATION:${sheets(s)}\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:1\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-IMAGES-ONLY\n"
     for n in 0..sheets(s) {
         let here = std.num.min(s.count - n * SIDE * SIDE, SIDE * SIDE)
-        list.push("#EXTINF:${here.to_i64() * SECONDS},\n#EXT-X-TILES:RESOLUTION=${s.width}x${s.height},LAYOUT=${SIDE}x${SIDE},DURATION=$SECONDS\n$n.jpg?MediaSourceId=${i.id.hex()}&ApiKey=${me.token.hex()}\n")
+        list.push("#EXTINF:${here.to_i64() * SECONDS},\n#EXT-X-TILES:RESOLUTION=${s.width}x${s.height},LAYOUT=${SIDE}x${SIDE},DURATION=$SECONDS\n$n.jpg?MediaSourceId=${i.file_id().hex()}&ApiKey=${me.token.hex()}\n")
     }
     list.push("#EXT-X-ENDLIST\n")
     .Reply(http.Response.text(200, list).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store"))

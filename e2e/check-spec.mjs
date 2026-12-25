@@ -1,8 +1,10 @@
-// Fails unless every behaviour in SPEC.md has a test, and every test cites a behaviour that exists.
+// Fails unless every behaviour in SPEC.md has a test, every test cites a behaviour that exists, and
+// access.mjs says of every call who may make it.
 import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CLIENT_TARGETS, TARGETS } from '../perf/targets.mjs'
+import { CALLS, unlisted } from './access.mjs'
 const here = dirname(fileURLToPath(import.meta.url)), ID = /\b[A-Z]+-\d+\b/g
 const spec = [...readFileSync(join(here, '../SPEC.md'), 'utf8').matchAll(/^\| ([A-Z]+-\d+) \|/gm)].map(m => m[1])
 const bad = spec.filter((id, i) => spec.indexOf(id) !== i).map(id => `${id} is in SPEC.md twice`)
@@ -16,5 +18,6 @@ for (const f of readdirSync(here).filter(f => f.endsWith('.test.mjs'))) {
   }
 }
 for (const id of spec) if (!tested.has(id)) bad.push(`${id} has no test`)
+bad.push(...unlisted(join(here, '../server')))
 if (bad.length) { console.error(bad.join('\n')); process.exit(1) }
-console.log(`${spec.length} behaviours, all tested`)
+console.log(`${spec.length} behaviours, all tested. ${Object.keys(CALLS).length} calls, each with who may make it.`)
