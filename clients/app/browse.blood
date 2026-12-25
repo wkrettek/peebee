@@ -489,6 +489,13 @@ fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("about", ui.Box { gap: 20.0 }) { mut v =>
         if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
         actions(i, mut v)
+        if a.lost is .Some(l) && l.id == i.id {
+            v.row("lost", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                quiet(mut v, "words", l.words, t)
+                v.describe(0, STATUS)
+                button(mut v, "undo", "Undo", .Undo)
+            }
+        }
     }
 }
 

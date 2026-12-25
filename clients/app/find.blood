@@ -103,9 +103,10 @@ fn rank(address: str) -> u64 {
     if parts_of(address).port.is_empty() { 3 } else { 2 }
 }
 
-/// Adds a server to a list, unless it is there already by a better address.
+/// Adds a server to a list, unless it is there already by a better address. Someone who moved in from Jellyfin
+/// has two with the same ID if both are running, and those have different names.
 fn note_down(mut list: Vec<Found>, f: Found) {
-    if list.find_index({ x => x.id == f.id }) is .Some(n) {
+    if list.find_index({ x => x.id == f.id && x.name == f.name }) is .Some(n) {
         if rank(f.address) >= rank(list[n].address) { return }
         let _ = try list.remove(n)
     }
