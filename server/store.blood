@@ -6,7 +6,7 @@ namespace peebee
 
 /// Raised whenever the `items` table changes. It is emptied then and filled by a new scan, because
 /// everything in it comes from the files.
-priv const SHAPE: str = "5"
+priv const SHAPE: str = "6"
 
 /// How many items are read from the database at once.
 priv const PAGE: i64 = 128
@@ -117,6 +117,8 @@ pub struct Track {
     pub channels: i64 = 0, pub rate: i64 = 0, pub bitrate: i64 = 0, pub default: bool = false, pub forced: bool = false, pub hearing: bool = false
     /// How bright pictures are stored: `SDR`, `HDR10` or `HLG`.
     pub range: str = "SDR"
+    /// Whether each picture is two halves of different moments, as in recordings from television.
+    pub laced: bool = false
 }
 
 /// A subtitle file that goes with a film, and when it was last changed.
@@ -217,11 +219,12 @@ pub enum Late {
     PasswordSet { user: Id, hash: str, keep: Option<Id> }
     /// `unread` are the files and folders that couldn't be read, so nobody knows whether what was in them is still there.
     /// `only` are the places that were looked at, or nothing if it was everywhere.
-    Scanned { libraries: Vec<Id>, found: Vec<Found>, unread: Vec<str> = [], only: Vec<str> = [] }
+    /// `again` says that something went wrong that may go right in a while.
+    Scanned { libraries: Vec<Id>, found: Vec<Found>, unread: Vec<str> = [], only: Vec<str> = [], again: bool = false }
 }
 
 /// What a scan changed, on its way into the database. `State.items` follows once all of it is there.
-priv struct Saving { gone: Vec<Id>, changed: Vec<Item>, removed: u64 = 0, written: u64 = 0 }
+priv struct Saving { only: Vec<str> = [], gone: Vec<Id>, changed: Vec<Item>, removed: u64 = 0, written: u64 = 0 }
 
 pub struct State {
     /// This server's own ID, which anyone may ask for.
@@ -264,8 +267,12 @@ pub struct State {
     /// Whether the database has to be opened again, and when that is tried next. After a write that failed, as on a
     /// full disk, SQLite's connection may refuse everything from then on.
     priv broken: bool = false, priv next_try: u64 = 0
-    /// Whether the owner knows, and whether a scan was lost.
-    priv said: bool = false, priv scan_lost: bool = false
+    /// Whether the owner knows.
+    priv said: bool = false
+    /// When to look again at `again_in`, or at everything if that is empty, and how often that was done in a row.
+    priv again_at: Option<u64> = .None, priv again_in: Vec<str> = [], priv again_times: u64 = 0
+    /// Whether the scan that is being saved could read everything.
+    priv went_well: bool = false
     /// The scan that is being saved, a little at a time. Another one waits in `late` until it is done.
     priv saving: Option<Saving> = .None
     /// Whether the server is kept awake for that: see `woken` in `api.blood`.
@@ -591,6 +598,8 @@ pub fn State.settle(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio 
 
 /// How long to wait between two tries to open the database again.
 priv const TRY_AGAIN_NS: u64 = 1_000_000_000
+/// How often a scan is repeated in a row: after 1, 2, 4 seconds and so on.
+priv const AGAIN_MOST: u64 = 10
 
 /// Call it when the database has refused something, to find out whether it will take anything again.
 pub fn State.look_at_database(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
@@ -602,11 +611,40 @@ pub fn State.look_at_database(mut st: State) needs { sql.Db, std.sys.Clock, std.
     std.sys.Stdio.eprintln("peebee: nothing can be saved at the moment. Is the disk full? Films go on playing, and it is tried again every second.")
 }
 
-/// How long until the database should be opened again, in nanoseconds. `None` if nothing is wrong with it.
+/// Whether the database has to be opened again.
+pub fn State.is_broken(st: State) -> bool { st.broken }
+
+/// How long until the database should be opened again or a scan be repeated, in nanoseconds. `None` if nothing is wrong.
 pub fn State.trouble(st: State) -> Option<u64> needs { std.sys.Clock } {
-    if !st.broken { return .None }
+    let at: Option<u64> = if st.broken { Option.Some(st.next_try) } else { st.again_at }
+    if st.broken && st.again_at is .Some(a) { at = .Some(std.num.min(a, st.next_try)) }
     let now = std.sys.Clock.now()
-    .Some(if st.next_try > now { st.next_try - now } else { 0 })
+    let due = at?
+    .Some(if due > now { due - now } else { 0 })
+}
+
+/// Plans to look again at the places in `only`, or at everything if there are none. Each time in a row it waits
+/// longer, up to a quarter of an hour in all. After that it needs a new change, or someone who asks.
+priv fn State.scan_again(mut st: State, only: Vec<str>) needs { std.sys.Clock } {
+    if st.again_at is .Some(_) {
+        // Everything is more than some places.
+        if only.is_empty() || st.again_in.is_empty() { st.again_in = [] } else { for o in only { if !st.again_in.contains(o) { st.again_in.push(o.clone()) } } }
+        return
+    }
+    if st.again_times == AGAIN_MOST { return }
+    st.again_at = .Some(std.sys.Clock.now() + (TRY_AGAIN_NS << st.again_times))
+    st.again_in = only.clone()
+    st.again_times += 1
+}
+
+/// Whether it is time for that scan. If so, it is asked for.
+pub fn State.takes_again(mut st: State) -> bool needs { std.sys.Clock } {
+    let .Some(at) = st.again_at else { return false }
+    if at > std.sys.Clock.now() { return false }
+    st.again_at = .None
+    let places = std.mem.take(mut st.again_in)
+    if places.is_empty() { st.everything = true } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
+    true
 }
 /// It could not be opened, so it is tried again in a while.
 pub fn State.still_broken(mut st: State) needs { std.sys.Clock } { st.next_try = std.sys.Clock.now() + TRY_AGAIN_NS }
@@ -630,7 +668,11 @@ pub fn State.mended(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio 
     if st.broken || st.behind { return }
     if st.said { std.sys.Stdio.eprintln("peebee: saving works again") }
     st.said = false
-    if std.mem.take(mut st.scan_lost) { st.scan_wanted = true }
+    // A scan that couldn't be saved needn't wait any longer.
+    if st.again_at is .Some(_) {
+        st.again_at = .Some(0)
+        st.again_times = 0
+    }
 }
 
 /// Whether a scan is still being saved.
@@ -644,12 +686,13 @@ pub fn State.save_more(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Std
     let .Some(s) = std.mem.take(mut st.saving) else { return }
     try { s.write(std.sys.Clock.now() + SAVE_NS)? } catch { e => {
         std.sys.Stdio.eprintln("peebee: could not save the scan: $e")
-        st.scan_lost = true
+        st.scan_again(s.only)
         st.look_at_database()
         return
     } }
     if s.removed == s.gone.len() && s.written == s.changed.len() {
         st.take_in(move s)
+        if st.went_well && st.again_at is .None { st.again_times = 0 }
         st.recall() catch { e => std.sys.Stdio.eprintln("peebee: could not save what was watched in Jellyfin: $e") }
     } else { st.saving = .Some(move s) }
 }
@@ -826,7 +869,11 @@ pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { 
 }
 
 priv fn State.save_scanned(mut st: State, move l: Late) needs { std.sys.Clock } {
-    if move l is .Scanned { libraries, found, unread, only } { st.save_scan(libraries, move found, unread, only) }
+    if move l is .Scanned { libraries, found, unread, only, again } {
+        st.save_scan(libraries, move found, unread, only)
+        if again { st.scan_again(only) } else if st.saving is .None && st.again_at is .None { st.again_times = 0 }
+        if st.saving is .Some(_) { st.went_well = !again }
+    }
 }
 
 /// Saves one change. It may be a while ago, so what has been undone since is left out, and a user is saved as they are now.
@@ -1058,7 +1105,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     }
     let gone: Vec<Id> = []
     for it in st.items { if libraries.contains(it.library) && !kept.contains(it.id) && (only.is_empty() || within(it.path, only)) { gone.push(it.id) } }
-    if !gone.is_empty() || !changed.is_empty() { st.saving = .Some(Saving { gone, changed }) }
+    if !gone.is_empty() || !changed.is_empty() { st.saving = .Some(Saving { only: only.clone(), gone, changed }) }
 }
 
 priv fn item_row(i: Item) -> sql.Query {

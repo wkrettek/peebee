@@ -1,5 +1,6 @@
 // Lets the disk under our server fail. disk.mjs builds this and loads it into the server with LD_PRELOAD.
-// The file that FAULTS names holds two bytes: what fails, and how many of 100 calls do.
+// The file that FAULTS names holds two bytes: what fails, and how many of 100 calls do. A capital letter means
+// ffmpeg's calls too, not only the server's.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -13,15 +14,16 @@
 #include <unistd.h>
 static volatile unsigned char *say;
 static unsigned int turn = 1;
+static int server;
 __attribute__((constructor)) static void begin(void) {
   char exe[4096]; ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1); const char *f = getenv("FAULTS");
   if (n < 0 || !f) return;
-  exe[n] = 0; if (!strstr(exe, "peebee")) return; // not ffmpeg
+  exe[n] = 0; server = strstr(exe, "peebee") != NULL;
   int fd = open(f, O_RDONLY); if (fd < 0) return;
   void *p = mmap(NULL, 2, PROT_READ, MAP_SHARED, fd, 0); close(fd); if (p != MAP_FAILED) say = p;
 }
 static int now(char what) {
-  if (!say || say[0] != what) return 0;
+  if (!say || (say[0] | 32) != what || (!server && (say[0] & 32))) return 0;
   unsigned int x = __atomic_add_fetch(&turn, 0x9e3779b9u, __ATOMIC_RELAXED); x ^= x >> 15; x *= 0x85ebca6bu; x ^= x >> 13;
   return x % 100 < say[1];
 }

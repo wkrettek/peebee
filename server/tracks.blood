@@ -173,7 +173,8 @@ pub fn begin(mut j: peebee.J, t: peebee.Track, index: i64, path: str) {
     j.b("IsForced", t.forced)
     j.b("IsHearingImpaired", t.hearing)
     j.b("IsExternal", !path.is_empty())
-    j.all(["IsInterlaced", "IsOriginal"], false)
+    j.b("IsInterlaced", t.laced)
+    j.b("IsOriginal", false)
     j.b("IsTextSubtitleStream", is_text(t))
     j.b("SupportsExternalStream", is_text(t) || is_picture(t))
 }
