@@ -6,6 +6,7 @@
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server)
+#   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
 set -u
@@ -18,6 +19,7 @@ run() { # FILE
 }
 case "$what" in
   spec) node check-spec.mjs ;;
+  compare) node fuzz/compare.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;
@@ -25,5 +27,5 @@ case "$what" in
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
   web | native) TARGET="${TARGET:-peebee}" CLIENT="$what" run client.test.mjs ;;
-  *) sed -n '2,12s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
+  *) sed -n '2,13s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
 esac

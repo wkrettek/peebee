@@ -325,15 +325,18 @@ priv fn episodes(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Ref
     out
 }
 
-/// The picture beside an item, which anyone who knows the ID may have. The scan made sure that it is one.
+/// The picture beside an item or from its file, which anyone who knows the ID may have. The scan made sure that
+/// one beside it is a picture.
 priv fn picture(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
-    if i.poster.is_empty() { fail peebee.Refuse { status: 404 } }
+    if i.poster.is_empty() && !i.still { fail peebee.Refuse { status: 404 } }
     // An address with the picture's own tag always means this picture. Without one, the app must ask again.
     let current = (a.q("tag") ?? "") == peebee.dto.picture_tag(i)
     let more = if current { "Cache-Control: private, max-age=31536000, immutable\r\n" } else { "Cache-Control: private, no-cache\r\n" }
-    let .Some(size) = peebee.pictures.asked(a)? else { return peebee.pictures.send(i.poster, more) }
+    let size = peebee.pictures.asked(a)?
+    if size is .None && !i.still { return peebee.pictures.send(i.poster, more) }
+    let size = size ?? peebee.pictures.Size {}
     let tag = peebee.dto.picture_tag(i)
     if peebee.pictures.known(st.pictures, i.id, tag, size) is .Some(path) { return peebee.pictures.send(path, more) }
-    .Picture(peebee.pictures.Order { item: i.id, tag, path: i.poster.clone(), more, size })
+    .Picture(peebee.pictures.Order { item: i.id, tag, path: if i.still { i.path.clone() } else { i.poster.clone() }, still: if i.still { .Some(i.media.ticks / 100) } else { .None }, more, size })
 }

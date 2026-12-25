@@ -124,10 +124,11 @@ fn App.add_library(mut a: App) {
     if !a.note.is_empty() { return }
     let part = ""
     std.url.encode_component(mut part, name)
-    // Nothing is looked up online, because nobody was asked about that.
+    // Nothing is looked up online, because nobody was asked about that. These two take a picture from the film itself.
     let none: Vec<str> = []
     let types: Vec<Lookups> = []
-    for kind in ["Movie", "Series", "Season", "Episode"] { types.push(Lookups { kind: kind.clone(), words: none.clone(), pictures: none.clone() }) }
+    let own: Vec<str> = ["Embedded Image Extractor", "Screen Grabber"]
+    for kind in ["Movie", "Series", "Season", "Episode"] { types.push(Lookups { kind: kind.clone(), words: none.clone(), pictures: if kind == "Movie" || kind == "Episode" { own.clone() } else { none.clone() } }) }
     let body = std.json.encode<NewLibrary>(NewLibrary { options: Options { watched: true, paths: [Place1 { path: a.adding.path.clone() }], types } })
     a.adding.sent = true
     a.ask(.Added, "POST", "/Library/VirtualFolders?name=$part&collectionType=${a.adding.kind}&refreshLibrary=true", body)
