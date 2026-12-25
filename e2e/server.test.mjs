@@ -1277,17 +1277,21 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     // Red, then green from 5 s and blue from 15 s, so that what belongs to 0, 10 and 20 s is told apart.
     const root = mkdtempSync(join(tmp, 'seek-')), name = 'Seek Me (2001)', path = join(root, name, `${name}.mp4`), clip = (c, t) => ['-f', 'lavfi', '-t', `${t}`, '-i', `color=${c}:size=480x200:rate=5`]; mkdirSync(join(root, name))
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('red', 5), ...clip('green', 10), ...clip('blue', 10), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '5', '-pix_fmt', 'yuv420p', path])
+    // One that can only be cut at its start, in the other common kind of file.
+    const still = "Seek That's White (2001)"; mkdirSync(join(root, still)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('white', 35), '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '1000', '-pix_fmt', 'yuv420p', join(root, still, `${still}.mkv`)])
     const add = on => api.post('/Library/VirtualFolders?name=Seek&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: on, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })
-    assert.equal((await add(true)).status, 204); const find = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=seek&fields=Trickplay')).Items[0]
-    await scan(api, 'the film', async () => (await find())?.RunTimeTicks > 0)
+    assert.equal((await add(true)).status, 204); const both = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=seek&fields=Trickplay')).Items, find = async () => (await both()).find(i => i.Name.includes('Me'))
+    await scan(api, 'both films', async () => (await both()).filter(i => i.RunTimeTicks > 0).length === 2)
     assert.equal(Object.keys((await find()).Trickplay).length, differs({ jellyfin: 0, peebee: 1 }))
-    if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await find()).Trickplay).length) }
+    if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => (await both()).every(i => Object.keys(i.Trickplay).length)) }
     const i = await find(), { Bandwidth, ...says } = i.Trickplay[i.Id][320]; assert.ok(Bandwidth > 0); assert.deepEqual(says, { Width: 320, Height: 132, TileWidth: 10, TileHeight: 10, ThumbnailCount: 3, Interval: 10000 })
     assert.deepEqual((await api.get(`/Items/${i.Id}`)).json.Trickplay, i.Trickplay); assert.equal((await api.items(`ids=${i.Id}`)).Items[0].Trickplay, undefined)
     const at = `/Videos/${i.Id}/Trickplay`, list = await api.get(`${at}/320/tiles.m3u8`); assert.equal(list.status, 200); assert.match(list.type, /mpegurl/); assert.match(list.text, /#EXT-X-IMAGES-ONLY/); assert.match(list.text, /#EXTINF:30,\s+#EXT-X-TILES:RESOLUTION=320x132,LAYOUT=10x10,DURATION=10\s+0\.jpg\?/)
     const r = await fetch(new URL(list.text.split('\n').find(l => l.startsWith('0.jpg')).trim(), `${api.url}${at}/320/`)), f = join(tmp, 'sheet.jpg'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /^image\/jpeg/); writeFileSync(f, Buffer.from(await r.arrayBuffer()))
     const { width, height } = probe(f).streams[0]; assert.deepEqual([width, height], [3200, 1320])
-    const dots = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,scale=10:10:flags=area', '-f', 'rawvideo', '-']); assert.deepEqual([0, 1, 2].map(n => [...dots.subarray(n * 3, n * 3 + 3)].map(c => c > 90 ? 1 : 0).join('')), ['100', '010', '001'])
+    const colours = (f, n) => { const dots = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,scale=10:10:flags=area', '-f', 'rawvideo', '-']); return Array.from({ length: n }, (_, i) => [...dots.subarray(i * 3, i * 3 + 3)].map(c => c > 90 ? 1 : 0).join('')) }
+    assert.deepEqual(colours(f, 3), ['100', '010', '001'])
+    const white = (await both()).find(i => i.Name.includes('White')), w = await api.get(`/Videos/${white.Id}/Trickplay/320/0.jpg`); assert.equal(w.status, 200); assert.equal(white.Trickplay[white.Id][320].ThumbnailCount, 4); writeFileSync(f, w.buf); assert.deepEqual(colours(f, 4), Array(4).fill('111'))
     for (const p of ['320/1.jpg', '200/0.jpg', '200/tiles.m3u8', `320/0.jpg?mediaSourceId=${NOWHERE}`]) assert.equal((await api.get(`${at}/${p}`)).status, 404, p)
     assert.equal((await api.anon().get(`${at}/320/0.jpg`, { anonymous: true })).status, 401)
   })
