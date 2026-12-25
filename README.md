@@ -12,6 +12,8 @@ anything yet, and there are no clients. [SPEC.md](SPEC.md) says what it must do,
 [AGENTS.md](AGENTS.md) explains setup, how to take an issue, and the rules.
 [ARCHITECTURE.md](ARCHITECTURE.md) says where things go. [SECURITY.md](SECURITY.md) says what it protects against, and what not.
 
+[Moving from Jellyfin](docs/moving-from-jellyfin.md) is for people who use it already.
+
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 
 For the desktop client to have its icon and be in the menu on Linux, put `build/peebee-native` on your
