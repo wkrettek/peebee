@@ -297,6 +297,11 @@ describe('noticing changes', { concurrency: false }, () => {
     writeSync(f, whole, 9000); closeSync(f)
     const now = await until('the better copy', async () => { const m = await a.item(Id); return m.RunTimeTicks > 3e9 && m }, 12000); assert.equal(now.DateCreated, DateCreated)
   })
+  test('LIB-13 a new version stays listed after a restart', async () => {
+    const n = 'Two Kinds (2005)', count = async () => (await a.item((await a.movie('Two Kinds')).Id)).MediaSources.length; put(root, n); await sees('Two Kinds')
+    copyFileSync(clip, join(root, n, `${n} - 720p.mp4`)); await until('both versions', async () => (await count()) === 2, 12000)
+    await s.restart(); for (const end = Date.now() + 1000; Date.now() < end; await sleep(50)) assert.equal(await count(), 2)
+  })
   test('LIB-13 a picture put beside a film that is listed', async () => {
     const has = async () => !!(await a.movie('First watched')).ImageTags?.Primary; assert.equal(await has(), false)
     copyFileSync(`${MEDIA}/movies/Red Tide (2019)/poster.jpg`, join(root, 'First watched (2001)/poster.jpg'))
@@ -1442,6 +1447,24 @@ describe('users', { concurrency: false }, () => {
     const r = await add('nopass', ''); assert.equal(r.status, differs({ jellyfin: 200, peebee: 400 }))
     if (TARGET === 'jellyfin') { assert.equal((await new Api(server.url, 'open').signIn('nopass', '')).status, 200); await api.del(`/Users/${r.json.Id}`) }
     assert.equal((await guest.post('/Users/Password', { CurrentPw: 'third-Pass', NewPw: '' })).status, differs({ jellyfin: 204, peebee: 400 }))
+  })
+  test('USER-760 DIFF-7600 DIFF-7601 pictures of users', async () => {
+    const pic = (c, f) => { const p = join(tmp, f); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc=size=${c}x${c}`, '-frames:v', '1', p]); return readFileSync(p) }, one = pic(200, 'u1.png'), two = pic(240, 'u2.jpg'), [ann, bob] = ['Pic Ann', 'Pic Bob']
+    const make = async n => { const r = await api.post('/Users/New', { Name: n, Password: PASS }); assert.equal(r.status, 200); return new Api(api.url).as(n.replace(' ', ''), n, PASS) }, a = await make(ann), b = await make(bob)
+    const send = (who, path, body, type = 'image/png') => fetch(api.url + path, { method: 'POST', headers: { Authorization: `MediaBrowser Token="${who.token}"`, ...(type ? { 'Content-Type': type } : {}) }, body: body.toString('base64') }).then(async r => { await r.arrayBuffer(); return r.status })
+    const shown = async path => { const r = await api.anon().get(path, { anonymous: true }); return r.status === 200 ? r.buf : r.status }, at = `/UserImage?userId=${a.userId}`, tag = async (who = a) => (await who.get(`/Users/${a.userId}`)).json.PrimaryImageTag
+    assert.equal(await shown(at), 404); assert.equal(await shown('/UserImage'), 400); assert.equal(await tag(), undefined); assert.equal(await send(a, '/UserImage', one), 204)
+    const first = await tag(); assert.ok(first); assert.equal(await tag(api), first); assert.equal((await api.anon().signIn(ann)).json.User.PrimaryImageTag, first)
+    for (const p of [at, `${at}&tag=${first}`, `/Users/${a.userId}/Images/Primary`, `/Users/${a.userId}/Images/Primary/0`]) assert.ok((await shown(p)).equals(one), p)
+    assert.equal((await b.get(at)).status, 200); assert.ok((await a.get('/UserImage')).buf.equals(one)); assert.equal((await b.get('/UserImage')).status, 404)
+    const f = join(tmp, 'u-small'); writeFileSync(f, await shown(`${at}&maxWidth=50`)); assert.equal(probe(f).streams[0].width, differs({ jellyfin: 200, peebee: 50 }))
+    // Others may not touch it, but an administrator may.
+    assert.equal(await send(b, at, two, 'image/jpeg'), 403); assert.equal(await send(b, `/Users/${a.userId}/Images/Primary`, two, 'image/jpeg'), 403); assert.equal((await b.del(at)).status, 403); assert.ok((await shown(at)).equals(one))
+    assert.equal(await send(api, at, two, 'image/jpeg'), 204); assert.ok((await shown(at)).equals(two)); assert.notEqual(await tag(), first)
+    for (const type of ['', 'text/plain']) assert.equal(await send(a, '/UserImage', one, type), 400); assert.equal(await send(api, `/UserImage?userId=${NOWHERE}`, one), 404)
+    assert.equal(await send(a, '/UserImage', Buffer.from('root:x:0:0:root:/root:/bin/sh')), differs({ jellyfin: 204, peebee: 400 })); if (TARGET === 'peebee') assert.ok((await shown(at)).equals(two))
+    for (let n = 0; n < 2; n++) assert.equal((await a.del('/UserImage')).status, 204); assert.equal(await shown(at), 404); assert.equal(await tag(), undefined)
+    assert.equal(await send(a, `/Users/${a.userId}/Images/Primary`, one), 204); assert.ok((await shown(at)).equals(one)); assert.equal((await api.del(`/Users/${a.userId}`)).status, 204); assert.equal(await shown(at), 404); await api.del(`/Users/${b.userId}`)
   })
   test('USER-6 deleting a user ends their sign-ins', async () => {
     assert.equal((await api.del(`/Users/${NOWHERE}`)).status, 404)

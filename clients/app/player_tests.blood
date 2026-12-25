@@ -32,7 +32,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Volume { level } => out.push("volume $level")
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
-            .Save { .. } | .Forget | .Picture { .. } | .Drop { .. } => {}
+            .Save { .. } | .Forget | .LookAround | .Picture { .. } | .Drop { .. } => {}
         }
     }
     out

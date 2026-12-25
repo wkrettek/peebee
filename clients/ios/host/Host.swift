@@ -139,6 +139,8 @@ final class Host {
         var r = URLRequest(url: url)
         r.httpMethod = d["method"] as? String
         r.setValue(d["auth"] as? String, forHTTPHeaderField: "Authorization")
+        // A place that may have no server gets less time than usual.
+        if let within = d["within"] as? NSNumber, within.doubleValue > 0 { r.timeoutInterval = within.doubleValue / 1000 }
         if let body = d["body"] as? String, !body.isEmpty {
             r.httpBody = Data(body.utf8)
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")

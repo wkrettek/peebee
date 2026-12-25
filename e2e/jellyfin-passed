@@ -32,6 +32,7 @@ b60bf09bf983c8b2 PORT-5 no port is left
 393629595ab2fadd LIB-12 DIFF-28 a film is noticed once it is whole
 d015c42040e41476 LIB-13 renamed, replaced and removed
 5419fcec46632c1d DIFF-19 a film stays listed while a better copy of it is written
+b0430bc2bd4fa6bd LIB-13 a new version stays listed after a restart
 ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
 eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
@@ -188,6 +189,7 @@ c675f733c2857cc7 USER-4 another user is refused however they are named
 da3444ae08d44b44 USER-5 changing a password needs the current one
 310173708ed5c4ef USER-8 an administrator sets a password for someone
 cd63e3a7b8be6c91 DIFF-17 a user with no password
+60a6c489a720aef2 USER-760 DIFF-7600 DIFF-7601 pictures of users
 3190b8102ab8d568 USER-6 deleting a user ends their sign-ins
 39d1d33f83591304 DIFF-1180 guessing the password of a device that is signed in
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
