@@ -1,16 +1,17 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn, spawnSync, execFileSync } from 'node:child_process'
+import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
-import { tmpdir } from 'node:os'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
-import { Server, freePort } from './server.mjs'
+import { Server, freePort, lookFor } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
 let server, api
@@ -227,6 +228,38 @@ describe('which port', { concurrency: false, timeout: 60000 }, () => {
 })
 
 // On a server of its own, because it restarts it and changes how long Jellyfin waits.
+describe('being found', { concurrency: false, timeout: 90000 }, () => {
+  // Only one program on a computer can be found, so these need the port for themselves, and ours 8096 as well.
+  const open = (kind, port, host) => new Promise(done => { const s = kind === 'udp' ? createSocket('udp4') : createServer(); s.on('error', () => done(null)); kind === 'udp' ? s.bind(port, host, () => done(s)) : s.listen(port, host, () => done(s)) })
+  const free = async () => { for (const [kind, port] of [['udp', 7359], ...TARGET === 'peebee' ? [['tcp', 8096]] : []]) { const s = await open(kind, port, '0.0.0.0'); if (!s) return false; await new Promise(r => s.close(r)) } return true }
+  const withServer = async (open, f) => {
+    const s = new Server(); s.dir = mkdtempSync(join(tmp, 'found-')); s.port = TARGET === 'peebee' ? 8096 : await freePort(); s.url = `http://127.0.0.1:${s.port}`; s.public = open
+    try { await s.start(); await f(s) } finally { s.proc.kill('SIGTERM'); await s.exited }
+  }
+  const alone = f => async t => await free() ? f(t) : t.skip('another server is running here')
+
+  test('FOUND-1 apps find the server', alone(() => withServer(true, async s => {
+    let got = []; await until('an answer', async () => (got = await lookFor()).length, 20000)
+    const { Id, ServerName } = await (await fetch(`${s.url}/System/Info/Public`)).json(), mine = a => ({ Address: `http://${a}:${s.port}`, Id, Name: ServerName, EndpointAddress: null }); assert.deepEqual(got, [mine('127.0.0.1')])
+    // Everybody on the network is asked at once. The address is the one that the asker can reach.
+    const lan = Object.values(networkInterfaces()).flat().find(a => a.family === 'IPv4' && !a.internal && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(a.address))
+    if (lan) assert.deepEqual(await lookFor(undefined, { to: '255.255.255.255' }), [mine(lan.address)])
+    const [loud, more, ...none] = await Promise.all(['WHO IS JELLYFINSERVER?', 'Hello! Who is JellyfinServer? I am a television', 'who is JellyfinServer', 'who is EmbyServer?', '', '\xff\0'].map(w => lookFor(w)))
+    assert.equal(loud.length, 1); assert.equal(more.length, 1); assert.deepEqual(none, [[], [], [], []])
+    assert.deepEqual((await Promise.all(Array.from({ length: 50 }, () => lookFor()))).map(a => a.length), Array(50).fill(1))
+  })))
+  test('FOUND-2 not when nobody else could open it', alone(() => withServer(false, async () => assert.deepEqual(await lookFor(), []))))
+  test('FOUND-4 another program answers already', alone(async () => {
+    const other = await open('udp', 7359, '0.0.0.0'); other.on('message', (m, r) => other.send('{"Name":"den"}', r.port, r.address))
+    try { await withServer(true, async s => { assert.deepEqual(await lookFor(), [{ Name: 'den' }]); assert.equal((await fetch(`${s.url}/System/Info/Public`)).status, 200); if (TARGET === 'peebee') assert.match(s.log, /won't find this one.*port 8096/s) }) } finally { other.close() }
+  }))
+  test('DIFF-1541 a question from the internet', async t => {
+    if (spawnSync('unshare', ['-rn', 'true']).status !== 0) return t.skip('no network of its own to be had here')
+    const p = spawnSync('unshare', ['-rn', process.execPath, join(dirname(fileURLToPath(import.meta.url)), 'found.mjs')], { encoding: 'utf8' }); assert.equal(p.status, 0, p.stderr)
+    const { home, away } = JSON.parse(p.stdout); assert.equal(home[0].Address, 'http://192.168.7.5:8096'); assert.equal(away.length, TARGET === 'jellyfin' ? 1 : 0)
+  })
+})
+
 describe('noticing changes', { concurrency: false }, () => {
   let s, a, root, quiet, away
   const clip = file('A Green Sea (2005)'), other = file('Long Drift (2010)'), listed = async () => names(await a.movies())

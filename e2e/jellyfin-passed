@@ -25,6 +25,10 @@ bc4f0366910f07ef PORT-1 whatever is there
 8922add09bf6c3a2 PORT-4 a port that was asked for
 b60bf09bf983c8b2 PORT-5 no port is left
 1d32b450b488e43f PORT-6 one server for each folder
+775de4871571a984 FOUND-1 apps find the server
+635523bda2e94ade FOUND-2 not when nobody else could open it
+5d625d87968e1a79 FOUND-4 another program answers already
+2d71075348295b54 DIFF-1541 a question from the internet
 393629595ab2fadd LIB-12 DIFF-28 a film is noticed once it is whole
 d015c42040e41476 LIB-13 renamed, replaced and removed
 5419fcec46632c1d DIFF-19 a film stays listed while a better copy of it is written

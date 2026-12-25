@@ -21,6 +21,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `port.blood` | which port to listen on, when others are there too |
+| `found.blood` | answering apps that look for servers on the network |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `fragment.blood` | putting each piece of a repacked stream at its right time |
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
