@@ -255,6 +255,13 @@ describe('noticing changes', { concurrency: false }, () => {
     copyFileSync(other, f); await until('the longer copy', async () => (await a.movie('New Name')).RunTimeTicks > was, 12000)
     rmSync(join(root, 'New Name (2003)'), { recursive: true }); await loses('New Name'); assert.ok((await listed()).includes('First watched'))
   })
+  test('DIFF-19 a film stays listed while a better copy of it is written', { skip: TARGET === 'jellyfin' && 'there it is a new film' }, async () => {
+    const n = 'Better Copy (2004)', d = join(root, n); put(root, n); await sees('Better Copy'); const { Id } = await a.movie('Better Copy'), { DateCreated } = await a.item(Id)
+    rmSync(join(d, `${n}.mp4`)); const f = openSync(join(d, `${n} 1080p.mp4`), 'w'), whole = readFileSync(other)
+    for (let i = 0; i < 9; i++) { writeSync(f, whole, i * 1000, 1000); await sleep(250); assert.ok((await listed()).includes('Better Copy'), `gone after ${i * 250} ms`) }
+    writeSync(f, whole, 9000); closeSync(f)
+    const now = await until('the better copy', async () => { const m = await a.item(Id); return m.RunTimeTicks > 3e9 && m }, 12000); assert.equal(now.DateCreated, DateCreated)
+  })
   test('LIB-13 a picture put beside a film that is listed', async () => {
     const has = async () => !!(await a.movie('First watched')).ImageTags?.Primary; assert.equal(await has(), false)
     copyFileSync(`${MEDIA}/movies/Red Tide (2019)/poster.jpg`, join(root, 'First watched (2001)/poster.jpg'))

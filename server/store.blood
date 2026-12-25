@@ -1083,10 +1083,10 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         // A folder linked into a library twice is still one item.
         if !kept.insert(item.id) { continue }
         if item.added == 0 || item.added > now { item.added = now }
+        st.dress(mut item)
         if st.item(item.id) is .Some(old) {
             item.added = old.added
             if same { item.media = old.media.clone() }
-            st.dress(mut item)
             if item == old { continue }
         }
         item.media.tracks = snug(std.mem.take(mut item.media.tracks))
@@ -1409,6 +1409,29 @@ test "what can't be saved is saved later, and only what still counts" {
         let back = State.load()?
         assert back.users.len() == 1 && back.users[0].hash == "new" && back.sessions.len() == 1 && back.sessions.contains(made("phone"))
         assert back.watch(user, made("film")).position == 5
+    }
+}
+
+test "an uploaded picture outlives the item" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let st = State.load()?
+        let lib = made("Films")
+        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/"] })?
+        for (name, kind) in [("a", "png"), ("b", "")] {
+            st.late.push(.Scanned { libraries: [lib], found: [film(lib, name, 1)] })
+            st.settle()
+            let _ = st.set_picture(made(name), kind, 5)?
+            let shown = st.items[0].poster.clone()
+            // It is taken away, and put back.
+            st.late.push(.Scanned { libraries: [lib], found: [] })
+            st.settle()
+            assert st.items.is_empty()
+            let again = film(lib, name, 1)
+            again.item.still = true
+            st.late.push(.Scanned { libraries: [lib], found: [move again] })
+            st.settle()
+            assert st.items[0].poster == shown && st.items[0].poster_modified == 5 && !st.items[0].still
+        }
     }
 }
 
