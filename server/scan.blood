@@ -138,10 +138,12 @@ struct Job {
     /// The films, shows and letters to look at, or nothing for everything. Whether someone asked for this.
     only: Vec<str>, asked: bool
     now: i64
+    stumble: peebee.stumble.Stumble
 }
 
 /// What a scan brings back. `unread` and `again` are in [[peebee.Late]].
-struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "" }
+/// `nameless` is what has a name that isn't UTF-8.
+struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "", nameless: Vec<str> = [] }
 
 /// Scans whenever `bell` rings, until it is closed.
 pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
@@ -154,12 +156,17 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
         let ids: Vec<peebee.Id> = []
         for l in job.libraries { ids.push(l.id) }
         walk(job, bell, mut haul)
+        job.stumble.rest()
         // The server is stopping, so what was found is not the whole of it.
         if bell.is_closed() { return }
         std.sync.Shared.with_mutex(state) { mut st =>
             st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut haul.found), unread: std.mem.take(mut haul.unread), only: job.only.clone(), again: haul.again })
             st.scanning = false
             if job.only.is_empty() { st.untidy = true }
+            if job.only.is_empty() && haul.nameless.len() != st.nameless {
+                st.nameless = haul.nameless.len()
+                if st.nameless > 0 { std.sys.Stdio.eprintln("peebee: not listed, because the names aren't UTF-8: ${haul.nameless[0]}${if st.nameless > 1 { " and ${st.nameless - 1} more" } else { "" }}. Give them other names; convmv does many at once") }
+            }
             if st.notice.learn(haul.seen, job.only.is_empty(), st.libraries, haul.mounts, std.sys.Clock.now() / 1000000) is .Some(advice) { std.sys.Stdio.eprintln("peebee: $advice") }
         }
         peebee.finished(errands, 1, waker)
@@ -198,7 +205,7 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
         if !i.poster.is_empty() { pictures.insert(i.poster.clone(), i.poster_modified) }
         for p in i.images { pictures.insert(p.path.clone(), p.modified) }
     }
-    .Some(Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns })
+    .Some(Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
 }
 
 /// Whether `path` is in what is to be looked at.
@@ -208,6 +215,8 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee
     if job.only.is_empty() { out.mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? "" }
     let fd = out.seen.fd
     for l in job.libraries {
+        // What was looked at last was in another library.
+        job.stumble.rest()
         out.seen.fd = if l.watched { fd } else { -1 }
         for root in l.folders {
             if !job.only.is_empty() && !job.only.any({ o => peebee.notice.within(o, root) }) { continue }
@@ -254,11 +263,12 @@ priv fn stuck(path: str) -> bool needs { std.sys.Fs } {
 /// What a folder holds in name order, without hidden files. Notes the folder, or a link in it, if it can't be read.
 priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee.notice.Kernel, std.sys.Fs } {
     out.seen.watch(dir)
-    let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { kind, .. } => {
+    let std.os.DirListing { entries: all, invalid } = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { kind, .. } => {
         out.unread.push(dir.clone())
         if passing(kind) { out.again = true }
         return []
     } }
+    for raw in invalid { out.nameless.push("${std.path.join(dir, std.text.from_utf8_lossy(raw))}") }
     all.retain { e => !e.name.starts_with(".") }
     for e in mut all {
         if !(e.kind is .Symlink) { continue }
@@ -342,6 +352,10 @@ priv fn film_in(files: Vec<std.sys.DirEntry>) -> Option<u64> {
 
 /// Adds a file with what its header says, which is only read if the file has changed.
 priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if job.stumble.passes(i.path) {
+        out.unread.push(i.path.clone())
+        return
+    }
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { kind, .. } => {
         out.unread.push(i.path.clone())
         if passing(kind) { out.again = true }
@@ -383,6 +397,10 @@ priv const DEEPEST: u64 = 16
 /// `above` says which folders this one is in. Gives back whether it found anything.
 priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str, Vec<str>>, art: peebee.art.Folder, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) -> bool needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let path = std.path.join(root, e.name)
+    if job.stumble.passes(path) {
+        out.unread.push(path)
+        return true
+    }
     // A film in a folder of its own is known by the folder, so a better copy with another name is the
     // same film (DIFF-19).
     let id = job.secret.id("Movie", path)
@@ -596,6 +614,10 @@ priv struct Show { library: peebee.Id, at: str, title: str, series: peebee.Id, s
 priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if !(e.kind is .Dir) { return }
     let at = std.path.join(root, e.name)
+    if job.stumble.passes(at) {
+        out.unread.push(at)
+        return
+    }
     let name = peebee.names.split_year(e.name).0
     let year = peebee.names.year_in(e.name)
     let series = job.secret.id("Series", at)
