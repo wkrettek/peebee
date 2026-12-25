@@ -32,6 +32,7 @@ b60bf09bf983c8b2 PORT-5 no port is left
 393629595ab2fadd LIB-12 DIFF-28 a film is noticed once it is whole
 d015c42040e41476 LIB-13 renamed, replaced and removed
 5419fcec46632c1d DIFF-19 a film stays listed while a better copy of it is written
+b0430bc2bd4fa6bd LIB-13 a new version stays listed after a restart
 ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
 eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
@@ -188,6 +189,7 @@ c675f733c2857cc7 USER-4 another user is refused however they are named
 da3444ae08d44b44 USER-5 changing a password needs the current one
 310173708ed5c4ef USER-8 an administrator sets a password for someone
 cd63e3a7b8be6c91 DIFF-17 a user with no password
+60a6c489a720aef2 USER-760 DIFF-7600 DIFF-7601 pictures of users
 3190b8102ab8d568 USER-6 deleting a user ends their sign-ins
 39d1d33f83591304 DIFF-1180 guessing the password of a device that is signed in
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
@@ -197,6 +199,9 @@ ab0920d216f96179 DIFF-800 DIFF-803 a hidden film by its ID, and what is in a hid
 9fb8725642fd1817 DIFF-801 someone who may not play
 6b2a34d3e2648fec LIMIT-4 who may change limits
 49ec698717949f6a LIMIT-3 hours
+88122aa1c276d451 LIMIT-9 DIFF-806 only so many devices at once
+def55b34d38113a6 LIMIT-10 only certain devices
+0baa96e0767e231e DIFF-807 wrong passwords lock nobody out
 dc82edffd424bfec LIMIT-2 switching someone off
 a80dcb382eb3821e DIFF-802 a film whose rating nobody knows
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
@@ -233,6 +238,7 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 7fcfe4a13f158fe4 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+c01e07f1d2f68b01 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 4f9d29d411225400 UPDATE-1090 UPDATE-1091 from every older version

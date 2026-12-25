@@ -151,14 +151,28 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
     }
     // The disk is full or read-only. Films can be played all the same, from what the database says now.
     let (loaded, own) = read_copy(database) catch { _ => fail why }
-    // Nothing is kept in this one. All that is to be saved waits until the real one opens.
-    provide { sql.sqlite.Memory } { serve_state(o, move loaded, own, signals)? }
+    // Nothing is kept in this one, which is empty and in memory. All that is to be saved waits until the real one
+    // opens. It isn't `sql.sqlite.Memory`, because with a second kind of database Blood builds everything that
+    // uses one a second time: 2 MB of program, and of memory.
+    let dir = private_folder()?
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    provide { sql.sqlite.Open("$dir/none.db", .{}) } {
+        // Open files stay usable without a name, and so nothing is left if the server is killed.
+        std.sys.Fs.remove_tree(dir) ?? ()
+        serve_state(o, move loaded, own, signals)?
+    }
+}
+
+/// Makes a folder in memory that nobody else may look into.
+priv fn private_folder() -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let dir = "/dev/shm/peebee-${std.enc.hex_str(std.sys.Random.bytes(8)?)}"
+    std.sys.Fs.create_dir_mode(dir, 448)?
+    dir
 }
 
 /// Reads a database that can't be opened, by way of a copy in memory that nobody else may read. It is gone again at once.
 priv fn read_copy(database: str) -> (State, Option<u16>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, sql.Error, std.os.Errno } {
-    let dir = "/dev/shm/peebee-${std.enc.hex_str(std.sys.Random.bytes(8)?)}"
-    std.sys.Fs.create_dir_mode(dir, 448)?
+    let dir = private_folder()?
     defer std.sys.Fs.remove_tree(dir) ?? ()
     for end in ["", "-wal"] { if std.sys.Fs.exists("$database$end")? { let _ = std.sys.Fs.copy_file("$database$end", "$dir/copy.db$end")? } }
     provide { sql.sqlite.Open("$dir/copy.db", .{}) } {
