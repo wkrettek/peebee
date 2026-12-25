@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Peebee
+Comment=Watch the films on your own server
+Exec=peebee-native
+Icon=peebee
+Categories=AudioVideo;Video;Player;
+StartupWMClass=Peebee-native

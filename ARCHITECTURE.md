@@ -22,9 +22,12 @@ e2e/  perf/        tests and measurements
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `notice.blood` | noticing files that come, change and go |
+| `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `pictures.blood` | posters in the size that an app asks for: making them once and keeping them |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
@@ -89,6 +92,11 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   in until the app asks for one, and 20 pieces ahead of the viewer after that.
 - **A stream's address says all about it.** After a restart, or a long pause, it is made again.
 
+**Pictures.** An app that asks for a size gets `Answer.Picture`, unless `State.pictures` knows that it is made
+already. One thread makes them with Blood's `image` package, because starting ffmpeg for each would take
+longer than the work. They are files under `pictures` in the data folder, one folder for each item, with at
+most 24 in it. Posters need no sign-in, so without a limit anyone could fill the disk.
+
 **Decisions**
 
 - **Reads come from memory, and SQLite is the record of changes.** A database query for every answer
@@ -139,6 +147,11 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
 | `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
+
+`clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
+because the full one blurs at 16 pixels. The PNGs, and the one in `clients/ios/host/Assets.xcassets`, are
+made from them with square corners where the system rounds them itself. A Linux window can't bring its own
+icon, so `native/peebee.desktop` names it: Wayland matches that file's name and X11 its `StartupWMClass`.
 
 | File in `clients/ios/` | Owns |
 |---|---|

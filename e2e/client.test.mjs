@@ -95,6 +95,14 @@ scenario('APP-7 an ended sign-in asks you to sign in again', async () => {
   await app.click('Movies', 'button'); await app.see('Please sign in again'); await app.see('Sign in', { role: 'button' })
 })
 
+scenario('APP-8 Peebee has its icon', async () => {
+  const { kind, icons } = await app.icons()
+  for (const { type, bytes } of icons) {
+    if (type === 'image/png') assert.equal(bytes.subarray(1, 4).toString(), 'PNG'); else { assert.equal(type, 'image/svg+xml'); assert.match(bytes.toString(), /^<svg [^]*<\/svg>\s*$/) }
+  }
+  assert.deepEqual(kind, CLIENT === 'web' ? ['icon', 'icon', 'apple-touch-icon'] : ['menu', 'window'])
+})
+
 // --- finding something to watch ---------------------------------------------------------------
 scenario('APP-10 home shows only rows that have something', async () => {
   await home(); await app.see('Recently added', { role: 'heading' })

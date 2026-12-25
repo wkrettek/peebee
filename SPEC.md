@@ -62,6 +62,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-27 | A library's folder that goes away and is made anew, as when a drive is mounted again | hears nothing from it any more | goes on noticing new films | Otherwise it needs a restart that nobody thinks of |
 | DIFF-28 | How soon a change is noticed | after a minute without changes | after a second | A minute is long when you are waiting for a film |
 | DIFF-29 | Someone tries one password after another | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, and twice as long a wait after each | Passwords can be guessed. The owner still gets in: see "Guessing" |
+| DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
+| DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
+| DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -174,6 +177,7 @@ shares one address.
 | LIB-14 | A library added with `EnableRealtimeMonitor: false` only changes when a scan is asked for. |
 | LIB-15 | A rescan only reads files whose size or date has changed, so a large library stays quick. |
 | LIB-16 | A trailer or a sample beside a film or an episode is never taken for it, nor listed. |
+| LIB-17 | An administrator can look through the server's folders to choose one: its drives, what a folder holds (folders, files or both, in name order), the folder above, and whether a path is there. A folder that isn't there is 404, and no path is 400. Others get 403. |
 
 ### Browsing
 
@@ -221,6 +225,9 @@ shares one address.
 | IMG-3 | A show's folder may have a picture too. It may also be called `folder.jpg` or `cover.jpg`, or be a PNG. |
 | IMG-4 | A picture that has changed gets a new tag at the next scan, so apps don't go on showing the old one. |
 | IMG-2 | An image that doesn't exist, or an unknown item, is 404. |
+| IMG-5 | An app may ask for a picture in a size. `width` and `height` are exact, `fillWidth` and `fillHeight` are what it must at least cover, and `maxWidth` and `maxHeight` are what it must fit in. It keeps its shape, unless both `width` and `height` are given, and is never made larger. A number that isn't one is 400. |
+| IMG-6 | A smaller `quality`, from 0 to 100, makes a smaller file. A picture with transparent parts keeps them. |
+| IMG-7 | A size is made once and kept, and made again when the picture changes. |
 
 ### Playing the original file
 
@@ -265,6 +272,12 @@ shares one address.
 | SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
 | SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
+| SUB-4 | An SRT, WebVTT or ASS file next to a video is one of its subtitles if its name starts with the video's, up to a dot: `Film (2020).en.srt` for `Film (2020).mkv`. Files with nothing to show in them are left out. |
+| SUB-5 | The rest of the file's name says the language (`en`, `eng` or `english`), and whether it is `default`, `forced` (or `foreign`), or for the hearing impaired (`sdh`, `cc` or `hi`). Other words are its title. |
+| SUB-6 | Subtitle files come first in the list of tracks, by name, and the video's own tracks are numbered after them. A subtitle file is the one to start with: the one marked `default`, or else the first. |
+| SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. |
+| SUB-8 | A scan finds subtitle files that were added, and forgets those that were removed. The film keeps its ID. |
+| SUB-9 | Choosing a sound track goes by the numbers in the list, also when there are subtitle files. |
 
 ### Watch state
 
@@ -373,6 +386,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-5 | After signing in, closing and reopening the client goes straight to the home screen. |
 | APP-6 | "Sign out" returns to the sign-in screen, ends the token on the server, and is remembered after reopening. |
 | APP-7 | If the token stops working, the client returns to the sign-in screen and says "Please sign in again". |
+| APP-8 | Peebee has its icon: in the browser's tab and on a phone's home screen for the web client, and in the desktop's menu and for its window for the native client. |
 
 ### Finding something to watch
 

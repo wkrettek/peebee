@@ -57,6 +57,7 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
             if int_at(d, "attached_pic") == 1 { continue }
             t.default = int_at(d, "default") == 1
             t.forced = int_at(d, "forced") == 1
+            t.hearing = int_at(d, "hearing_impaired") == 1
         }
         out.tracks.push(move t)
     }
