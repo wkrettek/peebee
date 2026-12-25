@@ -525,6 +525,8 @@ What people do without thinking about it, in the web client.
 | APP-53 | The browser's Back does what "Back" does, on every screen and out of the player, and Forward undoes it. "Back" in the app also goes back in the browser, so the two never disagree. |
 | APP-54 | Reloading stays on the same library or page, with Back as before. In the player it leads to the film's page, which offers to resume. |
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
+| APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
+| APP-57 | In the player, a tap brings the controls back. |
 
 ---
 

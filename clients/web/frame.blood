@@ -84,6 +84,14 @@ pub fn app_seen(handle: u64) -> u32 {
     s.out.len().to_u32()
 }
 
+/// How far the list on the screen is scrolled.
+@export("app_scrolled")
+pub fn app_scrolled(handle: u64) -> f32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.app.scrolled(s.surface.win)
+}
+
 /// Readies the screens from home to this one, as a JSON list, and gives its length, or 0 if it is still the same.
 @export("app_trail")
 pub fn app_trail(handle: u64) -> u32 {
