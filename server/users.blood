@@ -28,11 +28,21 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             if a.ids[0] != a.user()?.id { let _ = a.admin()? }
             .Some(one(st, a.ids[0])?)
         }
+        "POST users/*/policy" => {
+            let _ = a.admin()?
+            let id = a.ids[0]
+            if st.user(id) is .None { fail peebee.Refuse { status: 404 } }
+            let (admin, rights) = peebee.rights.read(peebee.body_of(req)?)?
+            // The last administrator stays one, and can sign in.
+            if (!admin || rights.off) && !st.users.any({ o => o.id != id && o.admin && !o.rights.off }) { fail peebee.Refuse { status: 403 } }
+            st.set_rights(id, admin, rights)?
+            .Some(peebee.status(204))
+        }
         "DELETE users/*" => {
             let _ = a.admin()?
             let .Some(u) = st.user(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
             // Without an administrator, nobody could look after the server again.
-            if u.admin && !st.users.any({ o => o.admin && o.id != a.ids[0] }) { fail peebee.Refuse { status: 400 } }
+            if u.admin && !st.users.any({ o => o.admin && !o.rights.off && o.id != a.ids[0] }) { fail peebee.Refuse { status: 400 } }
             st.remove_user(a.ids[0])?
             .Some(peebee.status(204))
         }
