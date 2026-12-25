@@ -378,6 +378,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-5 | After signing in, closing and reopening the client goes straight to the home screen. |
 | APP-6 | "Sign out" returns to the sign-in screen, ends the token on the server, and is remembered after reopening. |
 | APP-7 | If the token stops working, the client returns to the sign-in screen and says "Please sign in again". |
+| APP-8 | Peebee has its icon: in the browser's tab and on a phone's home screen for the web client, and in the desktop's menu and for its window for the native client. |
 
 ### Finding something to watch
 
