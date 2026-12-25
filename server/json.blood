@@ -70,6 +70,9 @@ pub fn J.new() -> J { J {} }
 /// Makes room for `size` more bytes, so that a long answer isn't moved as it grows.
 pub fn J.reserve(mut j: J, size: u64) { j.out.reserve(size) }
 
+/// The finished JSON, as text.
+pub fn J.text_of(j: J) -> str { j.out.to_str() ?? "" }
+
 /// The finished JSON, as an answer.
 pub fn J.reply(move j: J) -> peebee.Answer {
     .Reply(http.Response.bytes(200, j.out.into_vec()).with_content_type("application/json; charset=utf-8"))

@@ -595,6 +595,59 @@ describe('watch state', { concurrency: false }, () => {
   })
 })
 
+describe('live updates', { concurrency: false, timeout: 60000 }, () => {
+  let guest, film
+  const all = []
+  before(async () => { await filled(); film = (await api.movie('Long Drift')).Id; await api.post('/Users/New', { Name: 'listener', Password: 'listen-Pass' }); guest = await api.as('listener', 'listener', 'listen-Pass') })
+  after(() => { for (const w of all) w.close() })
+  /// Opens a socket, or fails. `heard` fills with its messages.
+  const listen = (who, query = `?ApiKey=${who.token}&deviceId=${who.device}`) => new Promise((done, fail) => {
+    const w = new WebSocket(`${server.url.replace('http', 'ws')}/socket${query}`); all.push(w); w.heard = []
+    w.onmessage = m => w.heard.push(JSON.parse(m.data)); w.onopen = () => done(w); w.onerror = () => fail(Error('refused')); w.onclose = () => { w.shut = true }
+  })
+  const news = (w, id) => w.heard.filter(m => m.MessageType === 'UserDataChanged').flatMap(m => m.Data.UserDataList).filter(d => d.ItemId === id)
+  test('LIVE-1 the socket needs a sign-in', async () => {
+    await assert.rejects(listen(null, '')); await assert.rejects(listen(null, `?ApiKey=${NOWHERE}`)); await listen(api)
+    assert.equal((await api.get('/socket')).status, 404)
+  })
+  test('LIVE-2 keeping it open', async () => {
+    const w = await listen(api); const [first] = await until('the first message', () => w.heard.length && w.heard)
+    assert.equal(first.MessageType, 'ForceKeepAlive'); assert.ok(first.Data >= 10)
+    w.send('{"MessageType":"KeepAlive"}'); await until('the answer', () => w.heard.some(m => m.MessageType === 'KeepAlive'))
+  })
+  test('LIVE-3 what is watched on one device is heard on the others', async () => {
+    const phone = await api.as('phone'), mine = [await listen(api), await listen(phone)], theirs = await listen(guest)
+    const hears = async (what, id, is) => { for (const w of mine) await until(what, () => { const d = news(w, id).at(-1); return d && is(d) }) }
+    await phone.watched(film, true); await hears('watched', film, d => d.Played === true)
+    await phone.watched(film, false); await hears('unwatched', film, d => d.Played === false)
+    await phone.favourite(film, true); await hears('a favourite', film, d => d.IsFavorite === true); await phone.favourite(film, false)
+    await phone.watchTo(film, 100); await hears('the resume point', film, d => d.PlaybackPositionTicks === 1e9); await phone.watched(film, false)
+    const [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
+    await phone.watched(e.Id, true); await hears('the season', e.SeasonId, d => d.UnplayedItemCount === 1); await phone.watched(e.Id, false)
+    await sleep(800); assert.equal(theirs.heard.filter(m => m.MessageType === 'UserDataChanged').length, 0)
+  })
+  test('DIFF-25 a show hears that its episode was watched', async () => {
+    const w = await listen(api), [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
+    await api.watched(e.Id, true); await until('the season', () => news(w, e.SeasonId).length); await sleep(300)
+    assert.deepEqual(news(w, e.SeriesId).map(d => d.UnplayedItemCount), differs({ jellyfin: [], peebee: [2] })); await api.watched(e.Id, false)
+  })
+  test('LIVE-4 signing out closes the socket', async () => {
+    const tablet = await api.as('tablet'), w = await listen(tablet), other = await listen(api)
+    await tablet.post('/Sessions/Logout'); await until('the socket to close', () => w.shut); assert.ok(!other.shut)
+    const theirs = await listen(guest); assert.equal((await api.del(`/Users/${guest.userId}`)).status, 204); await until('the deleted user to be cut off', () => theirs.shut)
+  })
+  test('LIVE-5 broken messages harm nobody else', async () => {
+    const { connect } = await import('node:net'), good = await listen(api), { hostname, port } = new URL(server.url)
+    const raw = bytes => new Promise(done => {
+      const s = connect(+port, hostname, () => s.write(`GET /socket?ApiKey=${api.token} HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`))
+      s.once('data', d => { assert.match(d.toString('latin1'), /^HTTP\/1.1 101 [^]*s3pPLMBiTxaQ9kYGzzhZRbK\+xOo=/); s.write(Buffer.from(bytes)); setTimeout(() => { s.destroy(); done() }, 200) }); s.on('error', () => done())
+    })
+    // Not masked; a length nobody could send; an unknown kind; half a frame; masked nonsense.
+    for (const bytes of [[0x81, 2, 65, 66], [0x81, 0xff, 0x7f, 255, 255, 255, 255, 255, 255, 255, 1, 2, 3, 4], [0x83, 0x80, 0, 0, 0, 0], [0x81], [0x81, 0x83, 0, 0, 0, 0, 1, 2, 3]]) await raw(bytes)
+    good.send('{"MessageType":"KeepAlive"}'); await until('the answer', () => good.heard.some(m => m.MessageType === 'KeepAlive')); assert.equal((await api.get('/System/Info')).status, 200)
+  })
+})
+
 describe('users', { concurrency: false }, () => {
   let guest, id
   before(filled)

@@ -131,7 +131,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
         // An older version's items have to be read again.
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { ring(bell, errands) }
-        provide { Api(state, bell, jobs, desk, events, errands) } {
+        provide { Api(state, bell, jobs, desk, events, errands, waker) } {
             lines.run(signals, false)?
             if lines.over() { return }
             let served = scope {

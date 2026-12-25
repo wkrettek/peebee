@@ -33,6 +33,7 @@ e2e/  perf/        tests and measurements
 | `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
+| `live.blood` | telling open apps what changed, over their WebSockets |
 | `watch.blood` | watched, favourites, resume points, next up |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
@@ -69,6 +70,10 @@ The other threads only exist while they have work. `serve_all` in `main.blood` s
 something is asked of them and ends them when `errands` is back to 0, because a server that waits beside
 them wakes every second (see below). To give another thread work, count it with `started` first, and
 have the thread call `finished` when its result is where the first one will look.
+
+**Live updates.** A WebSocket is one more connection in the loop of `serve.blood`, without a thread or a
+timer of its own. `State.changed` notes what changed for users who have one open. The request that did
+it wakes the loop, which has `live.blood` write the message once and sends it to each of their sockets.
 
 **Streams.** `hls.blood` turns a request into an `Order`, and `media.blood` answers it with
 `Answer.Later`. That thread sleeps on one channel. ffmpeg says on its output when a piece is finished,

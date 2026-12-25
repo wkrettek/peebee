@@ -57,6 +57,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
 | DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
 | DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
+| DIFF-25 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -255,6 +256,18 @@ running time.
 
 ---
 
+### Live updates
+
+An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes made elsewhere.
+
+| ID | Behaviour |
+|---|---|
+| LIVE-1 | The socket needs a sign-in. An ordinary request to its address is 404. |
+| LIVE-2 | The first message, `ForceKeepAlive`, says within how many seconds the app must send something. A `KeepAlive` is answered with one. |
+| LIVE-3 | When something is watched, stopped, marked or made a favourite, every socket of that user hears it, with the new state of the item and of its season. Nobody else does. |
+| LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
+| LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
+
 ## Speed
 
 Speed is a requirement, not a hope. `perf/bench.mjs` measures a server holding 2,000 films, pinned to
@@ -383,6 +396,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
 online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; live updates over WebSocket; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; live updates about new films; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.

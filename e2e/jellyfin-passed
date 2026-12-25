@@ -96,6 +96,12 @@ dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 af92c82dbba72b22 SHOW-3 shows count what is left to watch
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
+22654deade6ba1ba LIVE-1 the socket needs a sign-in
+1a249121eeebcbaa LIVE-2 keeping it open
+c3cff13cd662a231 LIVE-3 what is watched on one device is heard on the others
+05744f97c50c02b7 DIFF-25 a show hears that its episode was watched
+27336fd7fbf4113f LIVE-4 signing out closes the socket
+6d8674d80aa60483 LIVE-5 broken messages harm nobody else
 40c11f832a4ad613 USER-1 an administrator adds a user who is not one
 f73a36156f9939a8 USER-2 empty and taken names are refused
 acbc2a5d2ac68137 USER-3 others cannot administer
