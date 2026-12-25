@@ -567,9 +567,10 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1205 | On a full or read-only disk the server starts all the same. People sign in and films play, and the log says that nothing can be saved. What waits is saved once the disk works, without a restart. |
 | HARD-1206 | While a network drive hangs, a scan of it or looking through its folders keeps nobody else from signing in or watching what is elsewhere. |
 | HARD-1207 | A server that is told to stop saves everything first, and only then waits for what is still at work, which may be stuck with a drive that is gone. |
-| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
 | HARD-1208 | While a network drive hangs, films, posters and a new library on it wait or are refused, and nobody else notices: what is elsewhere plays, and people sign in. When a few wait already, whoever else asks for something on that drive gets 503 at once. After a minute, those who wait do too. |
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
+| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and so are its subtitles. They can watch another. |
+| HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. The same goes for subtitles that have to be taken out of a film. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 
