@@ -1,0 +1,191 @@
+/// Pictures in the size that an app asks for. One thread makes them, one after another, so that a
+/// screen full of posters leaves the other cores to whoever is watching something.
+///
+/// A size is made once and kept under `pictures` in the data folder. Nobody has to sign in to ask for
+/// one, so each picture keeps only so many.
+namespace peebee.pictures
+
+/// What an app asks for. 0 stands for "not asked".
+@derive(Copy, Eq, Show)
+pub struct Size { w: u64 = 0, h: u64 = 0, fill_w: u64 = 0, fill_h: u64 = 0, max_w: u64 = 0, max_h: u64 = 0, quality: u64 = 90 }
+
+/// A size to make of the picture at `path`. `tag` changes when the picture does.
+pub struct Order { pub item: peebee.Id, pub tag: str, pub path: str, pub more: str, pub size: Size }
+pub struct Asked { pub order: Order, pub line: u64, pub req: http.Request }
+/// A size that was made, or the picture itself where that will do.
+pub struct Made { pub size: Size, pub path: str }
+
+/// How many sizes of one picture are kept. Apps ask for a handful.
+priv const KEPT: u64 = 24
+/// Larger ones are sent as they are. It takes 4 bytes a dot to make one smaller.
+priv const DOTS: u64 = 40000000
+
+/// The size asked for, if any. A number too large for Jellyfin's 32 bits is refused, like no number at all.
+pub fn asked(a: peebee.Ask) -> Option<Size> fails { peebee.Refuse } {
+    let size = Size {
+        w: number(a, "width")?, h: number(a, "height")?, fill_w: number(a, "fillWidth")?, fill_h: number(a, "fillHeight")?
+        max_w: number(a, "maxWidth")?, max_h: number(a, "maxHeight")?
+    }
+    if size == (Size {}) { return .None }
+    if (a.q_int("quality")? ?? -1) >= 0 { size.quality = std.num.min(std.num.max(number(a, "quality")?, 1), 100) }
+    .Some(size)
+}
+priv fn number(a: peebee.Ask, name: str) -> u64 fails { peebee.Refuse } {
+    let n = a.q_int(name)? ?? 0
+    if n > 2147483647 || n < -2147483648 { fail peebee.Refuse { status: 400 } }
+    if n > 0 { n.to_u64() } else { 0 }
+}
+
+/// How large a `w` by `h` picture has to be. Never larger than it is.
+fn shape(w: u64, h: u64, s: Size) -> (u64, u64) {
+    if s.w > 0 && s.h > 0 { return if s.w > w || s.h > h { (w, h) } else { (s.w, s.h) } }
+    let by = 1.0
+    if s.w > 0 || s.h > 0 { by = std.num.max(part(s.w, w), part(s.h, h)) } else if s.fill_w > 0 || s.fill_h > 0 { by = std.num.max(part(s.fill_w, w), part(s.fill_h, h)) }
+    if s.max_w > 0 { by = std.num.min(by, part(s.max_w, w)) }
+    if s.max_h > 0 { by = std.num.min(by, part(s.max_h, h)) }
+    if by >= 1.0 { return (w, h) }
+    (whole(w, by), whole(h, by))
+}
+priv fn part(of: u64, all: u64) -> f64 { of.to_f64() / all.to_f64() }
+priv fn whole(n: u64, by: f64) -> u64 { std.num.max((n.to_f64() * by + 0.5).to_u64(), 1) }
+
+/// Makes a size of the picture in `bytes`, and says what kind of file it is. Nothing if the picture will do as it is.
+fn smaller(bytes: [u8], s: Size) -> Option<(Vec<u8>, str)> fails { image.Error } {
+    let caps = image.Caps { max_pixels: DOTS }
+    let head = image.inspect(bytes, caps)?
+    let (w, h) = shape(head.w.to_u64(), head.h.to_u64(), s)
+    if w == head.w.to_u64() && h == head.h.to_u64() || turned(bytes) { return .None }
+    let full = if head.format == .Jpeg {
+        // A JPEG can be read at an eighth, a quarter or half its size, which saves most of the work.
+        let scale: u32 = 8
+        for n in [1u32, 2, 4] { if head.w.to_u64() * n.to_u64() >= w * 8 && head.h.to_u64() * n.to_u64() >= h * 8 { scale = n; break } }
+        image.jpeg_decode_with(bytes, caps, image.JpegOptions { scale })?
+    } else { image.decode(bytes, caps)? }
+    let out = image.resample(full, w.to_u32(), h.to_u32(), .Bicubic)?
+    if head.has_alpha { .Some((image.png_encode(out)?, "png")) } else { .Some((image.jpeg_encode_420(out, s.quality.to_u32())?, "jpg")) }
+}
+
+/// Whether a photo says that it has to be turned. The smaller one couldn't say so, so it is left as it is.
+fn turned(b: [u8]) -> bool {
+    // A JPEG is a row of parts, each with its length. What the camera noted is in one of the first.
+    let at: u64 = 2
+    while at + 18 < b.len() && b[at] == 0xff && b[at + 1] != 0xda {
+        let next = at + 2 + int(b, at + 2, 2, false)
+        if b[at + 1] == 0xe1 && b[at + 4..at + 8] == b"Exif" {
+            let notes = at + 10
+            let little = b[notes] == b"I"[0]
+            let list = notes + int(b, notes + 4, 4, little)
+            for n in 0..int(b, list, 2, little) {
+                let note = list + 2 + n * 12
+                if note + 12 > b.len() { break }
+                if int(b, note, 2, little) == 0x112 { return int(b, note + 8, 2, little) > 1 }
+            }
+            return false
+        }
+        at = next
+    }
+    false
+}
+/// The number in the `n` bytes at `at`, or 0 past the end.
+priv fn int(b: [u8], at: u64, n: u64, little: bool) -> u64 {
+    if at + n > b.len() { return 0 }
+    let out: u64 = 0
+    for i in 0..n { out = out * 256 + b[at + if little { n - 1 - i } else { i }].to_u64() }
+    out
+}
+
+/// What was made of one item's picture.
+pub struct Shelf { tag: str, made: Vec<Made> }
+
+/// The file to send for `size`, if that is known already.
+pub fn known(shelves: Map<peebee.Id, Shelf>, item: peebee.Id, tag: str, size: Size) -> Option<str> {
+    let .Some(s) = shelves.get_view(item) else { return .None }
+    if s.tag != tag { return .None }
+    for m in s.made { if m.size == size { return .Some(m.path.clone()) } }
+    .None
+}
+
+pub fn send(path: str, more: str) -> peebee.Answer { .File(peebee.files.Sending { path: path.clone(), mime: peebee.files.kind_of(path), more: more.clone() }) }
+
+/// The thread that makes them.
+pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+    needs { std.sys.Fs, std.sys.Stdio }
+{
+    while (try asks.recv()) is .Ok(a) {
+        let Asked { order: o, line, req } = move a
+        // A picture that can't be read as one is sent as it is.
+        let path = make(data, o, state) catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("peebee: $path: $kind")
+                o.path.clone()
+            }
+            _ => o.path.clone()
+        }
+        std.sync.Shared.with_mutex(desk) { mut d => d.done.push(peebee.serve.Done { line, answer: send(path, o.more), req: .Some(req.clone()) }) }
+        peebee.finished(errands, 1, waker)
+    }
+}
+
+/// Finds or makes the file for an order.
+priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> str needs { std.sys.Fs } fails { image.Error, std.sys.IoError } {
+    // The one before it may have asked for the same.
+    if std.sync.Shared.with_mutex(state, { mut st => known(st.pictures, o.item, o.tag, o.size) }) is .Some(path) { return path }
+    let dir = "$data/pictures/${o.item.hex()}"
+    let s = o.size
+    let name = "$dir/${o.tag}-${s.w}.${s.h}.${s.fill_w}.${s.fill_h}.${s.max_w}.${s.max_h}.${s.quality}"
+    let afresh = false
+    let path = if std.sys.Fs.exists("$name.jpg")? { "$name.jpg" } else if std.sys.Fs.exists("$name.png")? { "$name.png" } else {
+        let bytes = std.sys.Fs.read(o.path)?
+        match smaller(bytes, s)? {
+            .None => o.path.clone()
+            .Some((out, ext)) => {
+                // Those of a picture that is gone go with it, and so do all when there are too many.
+                let there = std.sys.Fs.list(dir) ?? []
+                afresh = there.len() >= KEPT || there.any({ e => !e.name.starts_with(o.tag) })
+                if afresh { std.sys.Fs.remove_tree(dir)? }
+                std.sys.Fs.make_dir_all(dir)?
+                // In one step, so that a server that is killed leaves no half of one.
+                std.sys.Fs.write("$name.part", out)?
+                std.sys.Fs.rename("$name.part", "$name.$ext")?
+                "$name.$ext"
+            }
+        }
+    }
+    std.sync.Shared.with_mutex(state) { mut st =>
+        let shelf = st.pictures.remove(o.item) ?? Shelf { tag: "", made: [] }
+        if afresh || shelf.tag != o.tag || shelf.made.len() >= KEPT { shelf = Shelf { tag: o.tag.clone(), made: [] } }
+        shelf.made.push(Made { size: s, path: path.clone() })
+        st.pictures.insert(o.item, move shelf)
+        st.untidy = true
+    }
+    path
+}
+
+test "sizes keep the shape and never grow" {
+    assert shape(600, 900, Size { fill_w: 150, fill_h: 225 }) == (150, 225) && shape(600, 900, Size { fill_w: 300, fill_h: 300 }) == (300, 450)
+    assert shape(600, 900, Size { max_h: 100 }) == (67, 100) && shape(900, 500, Size { max_w: 101 }) == (101, 56) && shape(400, 600, Size { max_w: 101 }) == (101, 152)
+    assert shape(600, 900, Size { w: 120, h: 120 }) == (120, 120) && shape(600, 900, Size { w: 1200 }) == (600, 900) && shape(600, 900, Size { h: 120, max_w: 40 }) == (40, 60)
+    assert shape(5000, 2, Size { max_w: 10 }) == (10, 1)
+}
+
+test "a smaller picture has the right size and colours, and a photo that has to be turned is left alone" {
+    let dots: Vec<u8> = []
+    for y: u64 in 0..300 { for x: u64 in 0..200 { for c in if x < 100 { [250u8, 10, 10, 255] } else { [10u8, 10, 250, 255] } { dots.push(c) } } }
+    let big = image.jpeg_encode_420(image.Image { w: 200, h: 300, pixels: move dots }, 90)?
+    for (w, h) in [(100u64, 150u64), (50, 75), (30, 45), (150, 225)] {
+        let .Some((small, ext)) = smaller(big, Size { fill_w: w, fill_h: h })? else {
+            assert false
+            return
+        }
+        let out = image.decode(small, image.Caps {})?
+        assert ext == "jpg" && out.w.to_u64() == w && out.h.to_u64() == h
+        let left = out.pixels.view_of()[(h / 2 * w + w / 8) * 4..]
+        let right = out.pixels.view_of()[(h / 2 * w + w - w / 8) * 4..]
+        assert left[0] > 200 && left[2] < 60 && right[0] < 60 && right[2] > 200
+    }
+    assert smaller(big, Size { fill_w: 200 })? is .None
+    let photo: Vec<u8> = []
+    photo.push_bytes(b"\xff\xd8\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00")
+    photo.push_bytes(big.view_of()[2..])
+    assert turned(photo) && !turned(big) && !turned([]) && !turned(photo.view_of()[0..24])
+}

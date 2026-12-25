@@ -76,6 +76,8 @@ pub enum Answer {
     File(files.Sending)
     /// `media.blood` will answer.
     Later(media.Order)
+    /// `pictures.blood` will.
+    Picture(pictures.Order)
     /// The connection becomes a WebSocket. `accept` proves to the other side that we understood.
     Live { user: Id, token: Id, accept: str }
 }
@@ -237,7 +239,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request, peer: u32) -> Option<Answer> {
@@ -274,6 +276,11 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             match move out {
                 .Later(order) => {
                     ask_media(media, errands, move order, .Some(peebee.media.Waiter { line, req: req.clone() }))
+                    .None
+                }
+                .Picture(order) => {
+                    started(errands)
+                    let _ = sizes.send(peebee.pictures.Asked { order: move order, line, req: req.clone() })
                     .None
                 }
                 now => .Some(move now)
