@@ -116,6 +116,8 @@ export const CALLS = {
   // The addresses of older apps, which `apps.update` turns into those above.
   'GET users/*/views': row('user', mine('/Views')),
   'GET users/*/items': row('user', mine('/Items')),
+  'GET users/*/items/*/userdata': row('user', c => `/Users/${c.me}/Items/${c.film}/UserData`),
+  'POST users/*/items/*/userdata': row('user', c => `/Users/${c.me}/Items/${c.film}/UserData`),
   'GET users/*/suggestions': row('user', mine('/Suggestions')),
   'GET users/*/items/latest': row('user', mine('/Items/Latest')),
   'GET users/*/items/resume': row('user', mine('/Items/Resume')),

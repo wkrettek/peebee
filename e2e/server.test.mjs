@@ -554,6 +554,7 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('BROWSE-19 parameters left empty', async () => {
     const r = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=&startIndex=&parentId=&searchTerm=`)
     assert.equal(r.status, 200); assert.equal(r.json.Items.length, 5)
+    const blank = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=%20&startIndex=%20&parentId=%20`); assert.deepEqual([blank.status, blank.json.Items?.length], [200, 5])
   })
   test('BROWSE-20 what nothing here has', async () => {
     const none = [...['genres', 'tags', 'studios', 'artists', 'person', 'officialRatings'].map(k => `${k}=x`), ...['genreIds', 'studioIds', 'personIds', 'artistIds', 'albumArtistIds', 'albumIds'].map(k => `${k}=${NOWHERE}`), 'minCommunityRating=2', 'maxPremiereDate=2030-01-01T00:00:00Z', 'seriesStatus=Ended', 'locationTypes=Virtual', 'videoTypes=Dvd',
@@ -1378,6 +1379,7 @@ describe('watch state', { concurrency: false }, () => {
     assert.deepEqual(kinds(await some('&mediaType=Video')), ['Episode', 'Movie']); assert.deepEqual(kinds(await some('')).filter(k => k !== 'Folder' && k !== 'CollectionFolder'), differs({ jellyfin: ['Episode', 'Movie', 'Season', 'Series'], peebee: ['Movie', 'Series'] }))
     const orders = new Set(); for (let i = 0; i < 12; i++) orders.add(names({ Items: await some('&type=Movie') }).join()); assert.ok(orders.size > 1, 'always the same order')
     assert.equal((await api.get(`/Users/${api.userId}/Suggestions?limit=1`)).json.Items.length, 1)
+    assert.equal((await api.get(`/Users/${api.userId}/Items/${films[0].Id}/UserData`)).json.ItemId.replaceAll('-', ''), films[0].Id)
   })
   T('BROWSE-1131 BROWSE-1132 what an app asks for, and what it doesn\'t want', async () => {
     const lists = [`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie`, `/Shows/${(await api.show()).Id}/Episodes?userId=${api.userId}`, `/Items/Latest?userId=${api.userId}&isPlayed=false`]
@@ -1651,6 +1653,7 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
   })
   test('LIMIT-2 switching someone off', async () => {
     assert.equal((await limit(kid.userId, { IsDisabled: true })).status, 204); assert.deepEqual([(await kid.get('/Users/Me')).status, await enter('kid')], [401, 403])
+    const which = async q => (await api.get(`/Users?isDisabled=${q}`)).json.map(u => u.Id === kid.userId); assert.deepEqual([await which(true), (await which(false)).includes(true)], [[true], false])
     await limit(kid.userId, { IsDisabled: false }); assert.deepEqual([(await kid.get('/Users/Me')).status, await enter('kid')], [401, 200])
   })
   test('DIFF-802 a film whose rating nobody knows', async () => {
