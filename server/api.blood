@@ -468,7 +468,7 @@ test "dates as apps write them" {
     let same: Vec<str> = ["2025-12-25", "2025-12-25T00:00", "2025-12-25T00:00:00", "2025-12-25 00:00:00", "2025-12-25T00:00:00.0000000", "2025-12-25T00:00:00Z", " 2025-12-25T02:00:00+02:00", "2025-12-24T19:00:00-05:00"]
     for s in same { assert moment(s)? == 1_766_620_800_000_000_000 }
     let none: Vec<str> = ["", "junk", "2025", "2025-13-45", "2025-12-25T", "2025-12-25T25:00", "T10:00", "1766700000", "Ä5-12-25", "2025-12-25TÄ:00"]
-    for s in none { assert (try moment(s)).is_err() }
+    for s in none { assert (try moment(s)) is .Err(e) && e.status == 400 }
 }
 
 /// A request as it comes off the wire: `GET /path?query`, and who sends it.
