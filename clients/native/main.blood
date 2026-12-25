@@ -149,7 +149,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         for d in app.take() {
             match d {
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
-                .Picture { url } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
+                .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
                 .Forget => keep.forget()
@@ -222,7 +222,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         if !answers.is_empty() || !posters.is_empty() {
             for a in move answers { app.hear(move a) }
             for p in posters {
-                let id = if p.pixels.is_empty() { 0 } else { window.upload_image(p.pixels, POSTER_W, POSTER_H).raw }
+                let id = if p.pixels.is_empty() { 0 } else { window.upload_image(p.pixels, p.w, p.h).raw }
                 app.hear(.Picture { url: p.url.clone(), id })
             }
             scene.invalidate()
