@@ -49,9 +49,12 @@ fi
 
 if [ -n "$jellyfin" ]; then
   if [ -e /var/lib/peebee/in-use ]; then stop 'the Peebee here is set up already, so nothing can move in any more. Its data is in /var/lib/peebee'; fi
-  if systemctl is-active --quiet jellyfin; then stop 'Jellyfin is still running. Stop it, and keep it from starting again: systemctl disable --now jellyfin'; fi
   [ -e "$jellyfin/data/jellyfin.db" ] || jellyfin="$jellyfin/data"
   [ -e "$jellyfin/data/jellyfin.db" ] || stop "there is no data/jellyfin.db in ${jellyfin%/data}. Give the folder that Jellyfin calls its data path"
+  # It keeps its database open as long as it runs. That can be seen from here, also when it runs in a container.
+  if systemctl is-active --quiet jellyfin || find -L /proc/[0-9]*/fd -maxdepth 1 -samefile "$jellyfin/data/jellyfin.db" 2>/dev/null | grep -q .; then
+    stop 'Jellyfin is still running. Stop it, and keep it from starting again: systemctl disable --now jellyfin, or if it is in a container, stop that'
+  fi
 fi
 
 nologin="$(command -v nologin || echo /usr/sbin/nologin)"
@@ -59,30 +62,55 @@ id peebee >/dev/null 2>&1 || useradd --system --user-group --home-dir /var/lib/p
 # For the graphics chip.
 for g in render video; do if getent group "$g" >/dev/null; then usermod -aG "$g" peebee; fi; done
 
+moved() { rm -rf /run/systemd/system/peebee.service.d /var/lib/peebee/from-jellyfin; systemctl daemon-reload; }
+# Jellyfin's folders of films, by their names here.
+folders() {
+  find /var/lib/peebee/from-jellyfin/root/default -name '*.mblink' | while read -r link; do
+    folder="$(tr -d '\357\273\277\r\n' <"$link")"
+    for r in $(echo "$once" | sed 's/--folder//g'); do case "$folder/" in "${r%%=*}"/*) folder="${r#*=}${folder#"${r%%=*}"}" ;; esac; done
+    [ ! -d "$folder" ] || echo "$folder"
+  done
+}
+# What keeps the user peebee out of a folder: that one, or one above it. Nothing if it may read it.
+shut() {
+  on='' rest="${1#/}/"
+  while [ -n "$rest" ]; do on="$on/${rest%%/*}" rest="${rest#*/}"; runuser -u peebee -- test -x "$on" || { echo "$on"; return; }; done
+  runuser -u peebee -- test -r "$1" || echo "$1"
+}
 if [ -n "$jellyfin" ]; then
-  # Films that Jellyfin could read because of its groups, Peebee can read too.
-  if id jellyfin >/dev/null 2>&1; then for g in $(id -Gn jellyfin); do [ "$g" = root ] || usermod -aG "$g" peebee; done; fi
+  # Everybody's passwords are in the copy, so it goes away however this ends.
+  trap 'systemctl stop peebee 2>/dev/null || true; moved' EXIT
+  trap 'exit 1' HUP INT TERM
   # Peebee may not look into Jellyfin's folder, so it gets a copy of what it needs, for as long as the move takes.
   install -d -m 700 -o peebee -g peebee /var/lib/peebee
   rm -rf /var/lib/peebee/from-jellyfin
   mkdir -p /var/lib/peebee/from-jellyfin/data /var/lib/peebee/from-jellyfin/root
   for f in jellyfin.db jellyfin.db-wal device.txt; do if [ -e "$jellyfin/data/$f" ]; then cp "$jellyfin/data/$f" /var/lib/peebee/from-jellyfin/data/; fi; done
   cp -R "$jellyfin/root/default" /var/lib/peebee/from-jellyfin/root/
+  # A folder of films that is closed to others: Peebee joins its group if Jellyfin is in it, and no other group. Never one
+  # that can do more than read files, such as those that can become root.
+  theirs=" $(id -Gn jellyfin 2>/dev/null || true) "
+  folders | while read -r folder; do
+    while at="$(shut "$folder")"; [ -n "$at" ]; do
+      group="$(stat -c %G "$at")"
+      case "$theirs" in *" $group "*) ;; *) break ;; esac
+      case " $(id -Gn peebee) root sudo wheel admin docker podman lxd incus incus-admin libvirt libvirt-qemu kvm disk adm shadow staff systemd-journal " in *" $group "*) break ;; esac
+      usermod -aG "$group" peebee; say "joined the group $group, to read $folder"
+    done
+  done
   chown -R peebee:peebee /var/lib/peebee/from-jellyfin
   chmod -R u=rwX,go= /var/lib/peebee/from-jellyfin
   # Only for this start. It would be gone after a restart of the computer too.
   mkdir -p /run/systemd/system/peebee.service.d
   printf '[Service]\nEnvironment="PEEBEE_ONCE=--jellyfin /var/lib/peebee/from-jellyfin%s"\nRestart=no\n' "$once" >/run/systemd/system/peebee.service.d/move.conf
 fi
-# Folders of films that it can't look into. The scan would only find them empty.
+# Folders of films that it still can't look into. The scan would only find them empty.
 closed() {
-  find /var/lib/peebee/from-jellyfin/root/default -name '*.mblink' | while read -r link; do
-    folder="$(tr -d '\357\273\277\r\n' <"$link")"
-    for r in $(echo "$once" | sed 's/--folder//g'); do case "$folder/" in "${r%%=*}"/*) folder="${r#*=}${folder#"${r%%=*}"}" ;; esac; done
-    runuser -u peebee -- ls "$folder" >/dev/null 2>&1 || say "it may not read $folder. That belongs to $(stat -c '%U and the group %G' "$folder" 2>/dev/null || echo 'someone else'). Give the user peebee that right, for example with its group, and then: systemctl restart peebee"
+  folders | while read -r folder; do
+    at="$(shut "$folder")"
+    [ -z "$at" ] || say "it may not read $folder, because $at belongs to $(stat -c '%U and the group %G' "$at"). Give the user peebee that right, and then: systemctl restart peebee"
   done
 }
-moved() { if [ -n "$jellyfin" ]; then rm -rf /run/systemd/system/peebee.service.d /var/lib/peebee/from-jellyfin; systemctl daemon-reload; fi; }
 
 # The new one is put together beside the old, so that only the last step stops the server.
 rm -rf /opt/peebee.new
@@ -126,7 +154,6 @@ if [ -z "$at" ]; then
   if [ -n "$jellyfin" ]; then
     systemctl disable --quiet --now peebee 2>/dev/null || true
     closed >&2
-    moved
     stop "nothing was moved, and nothing in Jellyfin's folder has changed. Put right what it says above, and run this again"
   fi
   if [ -d /opt/peebee.old ]; then stop "$new doesn't start. $old is in /opt/peebee.old: see docs/updating.md for going back"; fi
@@ -136,6 +163,7 @@ if [ -n "$jellyfin" ]; then
   said | grep -v '^peebee: http\|^Started' || true
   closed
   moved
+  trap - EXIT HUP INT TERM
 fi
 rm -rf /opt/peebee.old
 if [ -n "$old" ]; then say "updated from $old to $new"; else say "installed $new"; fi
