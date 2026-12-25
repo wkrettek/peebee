@@ -81,6 +81,7 @@ priv const SIGNAL: u64 = 0xffff_ffff_0000_0002
 pub const WAKE: u64 = 0xffff_ffff_0000_0003
 priv const CHANGES: u64 = 0xffff_ffff_0000_0004
 priv const MOUNTS: u64 = 0xffff_ffff_0000_0005
+priv const FOUND: u64 = 0xffff_ffff_0000_0006
 
 @derive(Copy, std.Eq)
 priv enum Watch { Nothing, Read, Write }
@@ -129,6 +130,8 @@ pub struct Loop {
     priv resume: u64 = 0
     /// When to call [[Answers.notice]].
     priv look: u64 = 0
+    /// For apps that look for servers, and when to begin with that, or 0.
+    priv sign: Option<peebee.found.Sign> = .None, priv sign_at: u64 = 0
     priv stopping: bool = false
     /// Sign-ins that lost a socket since [[Answers.silent]] was last told.
     priv lost: Vec<peebee.Id> = []
@@ -144,8 +147,8 @@ priv fn lend<T>(raw: i32, f: |std.os.Fd| -> T) -> T {
 
 /// Starts to listen. `poll` already has a waker with the token [[WAKE]]. `changes` is where the system tells
 /// of changed folders, or -1.
-pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher, changes: i32) -> Loop
-    needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher, changes: i32, sign: Option<peebee.found.Sign>) -> Loop
+    needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError }
 {
     std.sys.Net.set_nonblocking(listener, true)?
     let s = Loop { poll: move poll, listener: listener.borrow().raw_fd(), most: room(std.sys.Fs.read_text("/proc/self/limits") ?? "") }
@@ -158,7 +161,25 @@ pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sy
         std.sys.Poll.register(mut s.poll, mounts, std.sys.Token { raw: MOUNTS }, std.sys.Interest.of(.Readable).with(.Edge))?
     }
     s.tell_time()
+    s.sign = sign.clone()
+    if sign is .Some(it) {
+        s.sign_at = s.now + it.wait
+        if it.wait == 0 { s.put_up_sign() } else { s.next_due = std.num.min(s.next_due, s.sign_at) }
+    }
     s
+}
+
+priv fn Loop.put_up_sign(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
+    s.sign_at = 0
+    if s.sign is .Some(planned) {
+        let it = planned
+        it.put_up()
+        if it.fd >= 0 && (try std.sys.Poll.register(mut s.poll, it.fd, std.sys.Token { raw: FOUND }, std.sys.Interest.of(.Readable))).is_err() {
+            it.take_down()
+            it.fd = -1
+        }
+        s.sign = .Some(it)
+    }
 }
 
 /// Whether a signal has arrived and the last connection is closed.
@@ -169,7 +190,7 @@ pub fn Loop.end(mut s: Loop) needs { std.sys.Poll } { std.sys.Poll.close(mut s.p
 
 /// Serves until it is over, or until [[Answers.busy]] is no longer `busy`.
 pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
-    needs { Answers, Kernel, std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
+    needs { Answers, Kernel, std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError }
 {
     let events: Vec<std.sys.PollEvent> = []
     let done: Vec<Done> = []
@@ -192,6 +213,7 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
                 }
                 CHANGES => s.look_out(true, false)
                 MOUNTS => s.look_out(false, true)
+                FOUND => if s.sign is .Some(it) && it.fd >= 0 { it.answer() }
                 token => if s.find(token) is .Some(i) {
                     if e.error || (e.hangup && !e.readable) { s.close(i) } else {
                         if e.writable { s.push(i) }
@@ -328,9 +350,10 @@ priv fn Loop.drop_file(mut s: Loop, i: u64) needs { std.sys.Fs } {
 }
 
 /// Ends what is overdue, and finds the next deadline.
-priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Stdio } {
     s.next_due = std.u64.MAX
     if s.look <= s.now && !s.stopping { s.look_out(false, false) } else { s.next_due = s.look }
+    if s.sign_at != 0 { if s.sign_at <= s.now { s.put_up_sign() } else { s.next_due = std.num.min(s.next_due, s.sign_at) } }
     for i in 0..s.lines.len() {
         let due = s.lines[i].due
         if s.lines[i].fd < 0 || due == 0 { continue }
@@ -359,6 +382,12 @@ priv fn Loop.look_out(mut s: Loop, told: bool, remounted: bool) needs { Answers 
 priv fn Loop.stop(mut s: Loop) needs { std.sys.Net, std.sys.Fs, std.sys.Poll } {
     if s.stopping { return }
     s.stopping = true
+    s.sign_at = 0
+    if s.sign is .Some(it) && it.fd >= 0 {
+        std.sys.Poll.deregister(mut s.poll, it.fd) ?? ()
+        it.take_down()
+        s.sign = .None
+    }
     std.sys.Poll.deregister(mut s.poll, s.listener) ?? ()
     for i in 0..s.lines.len() {
         if s.lines[i].fd < 0 { continue }

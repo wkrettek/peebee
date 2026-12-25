@@ -10,7 +10,7 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [
   --web DIR    serve the web client from here
   --port N     listen here and nowhere else. Without it, on 8096, or on the first free port up to 8105
                if that is taken, for example by Jellyfin. The server then keeps the one it got
-  --public     listen on every address, not only this machine
+  --public     listen on every address, not only this machine, and let apps at home find this server
   --proxy ADDRESS
                believe the X-Forwarded-For of a proxy there. One on this machine is always believed
   --jellyfin DIR
@@ -161,6 +161,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         loaded.port = at
         loaded.notice = notice.start()
         let changes = loaded.notice.fd
+        let sign: Option<found.Sign> = if o.public { .Some(found.Sign.new(at, loaded.server)) } else { .None }
         let state = std.sync.Shared.new_mutex(move loaded)
         defer std.sync.Shared.release_mutex(move state)
         let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
@@ -173,7 +174,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
         defer waker.release()
         media.tidy_up(o.data)
-        let lines = serve.Loop.open(listener, move poll, signals, changes)?
+        let lines = serve.Loop.open(listener, move poll, signals, changes, sign)?
         std.sys.Stdio.eprintln("peebee: http://localhost:$at")
         let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
         lines.end()

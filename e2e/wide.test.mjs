@@ -5,10 +5,11 @@ import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync } from 'node:fs'
+import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
-import { Server } from './server.mjs'
+import { Server, freePort, lookFor } from './server.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
 const withServer = async f => { const s = await readyServer(); try { await f(s.admin, s.server) } finally { if (s.server.running) await s.server.close() } }
@@ -156,5 +157,18 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
     assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
     assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
+  })
+
+  test('FOUND-3 Jellyfin goes first', { timeout: 200000 }, async t => {
+    const jellyfin = () => new Promise(done => { const s = createSocket('udp4'); s.on('error', () => done(null)); s.on('message', (m, r) => s.send('{"Name":"den"}', r.port, r.address)); s.bind(7359, '0.0.0.0', () => done(s)) })
+    let other = await jellyfin(); if (!other) return t.skip('another server is running here'); await new Promise(r => other.close(r))
+    const s = new Server(); s.dir = mkdtempSync(join(tmpdir(), 'wide-')); s.port = await freePort(); s.url = `http://127.0.0.1:${s.port}`; s.public = true
+    const run = async f => { try { await s.start(); await f() } finally { s.proc.kill('SIGTERM'); await s.exited } }
+    try {
+      // Nobody else comes, so after a minute it answers.
+      await run(async () => { await sleep(50000); assert.deepEqual(await lookFor(), []); await sleep(12000); const [a] = await lookFor(); assert.equal(a?.Address, s.url) })
+      // Jellyfin comes later than we do, and keeps the port.
+      await run(async () => { await sleep(30000); other = await jellyfin(); assert.ok(other, 'the port was taken'); await sleep(33000); assert.deepEqual(await lookFor(), [{ Name: 'den' }]); assert.match(s.log, new RegExp(`won't find this one.*port ${s.port}`)); other.close() })
+    } finally { rmSync(s.dir, { recursive: true, force: true }) }
   })
 })

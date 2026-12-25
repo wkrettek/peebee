@@ -104,6 +104,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
+| DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -131,6 +132,19 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | PORT-4 | `--port N` means N. If that is taken, the server stops and says by whom. It is not kept. |
 | PORT-5 | If all of them are taken, the server stops and says so. |
 | PORT-6 | Two servers never use the same data folder: the second one stops, whatever its port. |
+
+### Being found
+
+Apps look for servers by sending `who is JellyfinServer?` to everyone on the network, on UDP port 7359.
+
+| ID | Behaviour |
+|---|---|
+| FOUND-1 | With `--public`, the server answers with its name, its ID and its address as the asker can reach it, with the port that it really has. Capitals don't matter, nor does what stands before or after the question. Anything else gets no answer. |
+| FOUND-2 | Without `--public` it doesn't answer, because nobody else could open it. |
+| FOUND-3 | Only one program on a computer can answer, and Jellyfin tries just once, when it starts. So a server on another port than 8096 waits a minute first, and Jellyfin gets there before it. |
+| FOUND-4 | If another program answers already, the server says so in its log, with the port to type in apps, and works as ever. |
+
+If Jellyfin is started more than a minute after such a server, apps don't find Jellyfin by themselves until both are restarted. Its address works as ever.
 
 ### Moving in from Jellyfin
 
