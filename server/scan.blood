@@ -2,7 +2,7 @@
 namespace peebee.scan
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
-    needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error }
+    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error }
 {
     match a.route {
         "GET library/virtualfolders" => {
@@ -61,7 +61,7 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
         j.s("AllowEmbeddedSubtitles", "AllowAll")
         j.lists(["TypeOptions", "DisabledLocalMetadataReaders", "DisabledSubtitleFetchers", "SubtitleFetcherOrder", "DisabledMediaSegmentProviders", "MediaSegmentProviderOrder", "DisabledLyricFetchers", "LyricFetcherOrder", "CustomTagDelimiters", "DelimiterWhitelist"])
         j.close("}")
-        j.s("RefreshStatus", if st.scanning { "Active" } else { "Idle" })
+        j.s("RefreshStatus", if st.scanning || st.is_saving() { "Active" } else { "Idle" })
         j.close("}")
     }
     j.close("]")
@@ -505,7 +505,7 @@ priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
         // The same film in another format, or its next part.
         if titles.contains(title) { continue }
         titles.push(title)
-        if peebee.names.named_after(folder, stem) {
+        if peebee.names.version(folder, stem) is .Some(_) {
             after += 1
             // Another version of the folder's own film.
             if after > 1 && peebee.names.split_year(stem).1 is .None { continue }

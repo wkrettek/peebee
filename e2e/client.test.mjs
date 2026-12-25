@@ -128,6 +128,14 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
   await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
+unset('APP-1230 setting up goes on from where it stopped', async s => {
+  assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
+  await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
+})
+unset('APP-1230 someone else made the account', async s => {
+  assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
+  await create('ann', 'Other-Pass'); await app.see('Wrong name or password'); await app.see('Sign in', { role: 'button' })
+})
 unset('APP-42 APP-43 the first library', async s => {
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await walk(`${MEDIA}/movies`); await app.see(`Folder: ${MEDIA}/movies`)
   await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`); await app.click('shows', 'button'); await app.see(`Folder: ${MEDIA}/shows`); await app.click('Up', 'button'); await app.click('movies', 'button')
