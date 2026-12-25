@@ -24,7 +24,9 @@ export function abilities() {
     CodecProfiles: [
       // A browser plays a file's first sound and offers no other.
       { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] },
-      { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false }] },
+      { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false },
+        // Browsers show both halves of such a picture at once, so moving things have ragged edges.
+        { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] },
       ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
     ],
     SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }],

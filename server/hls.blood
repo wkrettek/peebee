@@ -204,6 +204,7 @@ priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: s
     peebee.media.Plan {
         key: st.secret.id("Stream", "${me.id.hex()} ${i.file_id().hex()} ${i.modified} $query"), user: me.id, session: session.clone()
         path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, codec: if find(i, "Video", r.video) is .Some(v) { v.codec.clone() } else { "" }, range: if find(i, "Video", r.video) is .Some(v) { v.range.clone() } else { "SDR" }, recipe: r, query
+        laced: find(i, "Video", r.video) is .Some(v) && v.laced
         guessed: i.media.container == "mpegts" || i.media.container.starts_with("mpeg")
     }
 }

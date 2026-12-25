@@ -1,9 +1,9 @@
 // Lets the disk under the server fail while people use it, and checks that nothing is lost and all of it recovers.
 //   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]
-// In each round several users change things while the disk is full, broken, read-only or out of file handles. Then it
+// In each round several users change things, and films come and go, while the disk is full, broken, read-only or out of file handles. Then it
 // works again. After a request that was answered with success, the change is there, now and after a restart. After one
 // that failed, it may be there or not, but a restart changes nothing. The server never stops by itself.
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Api, MEDIA, PASS, addLibrary, finishSetup, scan, sleep } from '../lib.mjs'
@@ -19,17 +19,24 @@ const below = n => Math.floor(next() * n), pick = a => a[below(a.length)]
 const set = failingDisk(), dir = mkdtempSync(join(tmpdir(), 'faults-')), films = join(dir, 'films')
 cpSync(join(MEDIA, 'movies'), films, { recursive: true })
 const server = await Server.fresh(); await finishSetup(server.url); const admin = await new Api(server.url).as('faults')
-for (const [name, kind, path] of [['Films', 'movies', films], ['Shows', 'tvshows', `${MEDIA}/shows`]]) await addLibrary(admin, name, kind, path)
+for (const [name, kind, path] of [['Films', 'movies', films], ['Shows', 'tvshows', `${MEDIA}/shows`]]) await addLibrary(admin, name, kind, path, name === 'Films')
 await scan(admin, 'the first scan', async () => { const l = (await admin.items('recursive=true&includeItemTypes=Movie,Episode')).Items; return l.length === 8 && l.every(i => i.RunTimeTicks > 0) })
 const items = (await admin.items('recursive=true&includeItemTypes=Movie,Episode')).Items.map(i => ({ id: i.Id, ticks: i.RunTimeTicks }))
 
-let log = [], finds = 0, rounds = 0, steps = 0, refused = 0, made = 0, slowest = 0
+let log = [], finds = 0, rounds = 0, steps = 0, refused = 0, made = 0, slowest = 0, late = 0
 const find = text => { finds++; process.exitCode = 1; console.log(`\nRound ${rounds}: ${text}\n${log.map(l => `   ${l}`).join('\n')}\n   The server said: ${server.log.trim().split('\n').slice(-6).join('\n      ')}`) }
 /// What is known: a value that was answered with success, or several that may be there after a failure.
 const know = new Map(); const sure = (k, v) => know.set(k, [v]), unsure = (k, v) => know.set(k, [...(know.get(k) ?? [undefined]), v])
 const people = [{ name: 'fin', pass: [PASS], api: admin, owner: true }]
 const put = (r, k, v) => { if (r.status < 300) sure(k, v); else unsure(k, v) }
+/// Films that come and go. Nobody watches them, because their places change.
+const coming = () => readdirSync(films).filter(n => n.startsWith('New ')).sort(), clip = join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), done = text => [{ status: 200 }, text]
 const STEPS = {
+  // Long enough for a scan to run into what fails.
+  wait: async () => { await sleep(1500); return done('') },
+  'film comes': async () => { const n = `New ${made++} (2001)`; mkdirSync(join(films, n)); copyFileSync(clip, join(films, n, `${n}.mp4`)); return done(n) },
+  'film goes': async () => { const n = pick(coming()); if (!n) return; rmSync(join(films, n), { recursive: true }); return done(n) },
+  'film moves': async () => { const n = pick(coming()); if (!n) return; const to = `New ${made++} (2002)`; renameSync(join(films, n), join(films, to)); return done(`${n} -> ${to}`) },
   watched: async p => { const i = pick(items), on = below(2) === 1, r = await p.api.watched(i.id, on); put(r, `${p.name} watched ${i.id}`, on); know.delete(`${p.name} place ${i.id}`); return [r, `${i.id.slice(0, 6)} ${on}`] },
   favourite: async p => { const i = pick(items), on = below(2) === 1, r = await p.api.favourite(i.id, on); put(r, `${p.name} favourite ${i.id}`, on); return [r, `${i.id.slice(0, 6)} ${on}`] },
   place: async p => { const i = pick(items.filter(i => i.ticks > 3e9)) ?? items[0], at = Math.round(i.ticks * (0.1 + 0.7 * next())), kind = pick(['/Progress', '/Stopped']); const r = await p.api.report(kind, i.id, at / 1e7); if (i.ticks > 3e9) put(r, `${p.name} place ${i.id}`, at); return [r, `${kind} ${i.id.slice(0, 6)} ${at}`] },
@@ -74,6 +81,10 @@ try {
     while (!saves && Date.now() < from + 5000) { saves = (await admin.post(`/DisplayPreferences/again?userId=${admin.userId}&client=f`, { CustomPrefs: { v: `${rounds}` } }).catch(() => ({}))).status < 300; if (!saves) await sleep(50) }
     if (!saves) { find('the disk works again, but 5 s later nothing can be saved'); break }
     slowest = Math.max(slowest, Date.now() - from); await sleep(50)
+    const listed = async () => (await admin.movies('fields=Path')).Items.filter(i => i.Path.startsWith(join(films, 'New ')) && i.RunTimeTicks > 0).map(i => i.Path.slice(films.length + 1).split('/')[0]).sort().join(', ')
+    const since = Date.now(); while (await listed() !== coming().join(', ') && Date.now() < since + 20000) await sleep(50)
+    if (await listed() !== coming().join(', ')) { find(`20 s later the films are ${await listed()}, not ${coming().join(', ')}`); break }
+    late = Math.max(late, Date.now() - since)
     const before = await told(); if (wrong(before, 'now')) break
     await server.restart()
     const after = await told(); if (wrong(after, 'after a restart')) break
@@ -82,6 +93,6 @@ try {
     for (const p of people) if (!p.owner && p.pass.length === 1) { const r = await new Api(server.url, `check-${p.name}`).signIn(p.name, p.pass[0]); if (r.status !== 200) find(`after a restart ${p.name} can't sign in with ${p.pass[0]}: ${r.status}`) }
     if (verbose) console.log(log.join('\n'))
   }
-  console.log(`\n${rounds} rounds, ${steps} steps, ${refused} refused, saving again after ${slowest} ms at most, ${finds} finds (seed ${seed})`)
+  console.log(`\n${rounds} rounds, ${steps} steps, ${refused} refused, saving again after ${slowest} ms at most, films right after ${late} ms at most, ${finds} finds (seed ${seed})`)
 } finally { set(null, 0); await server.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
 process.exit()

@@ -94,7 +94,7 @@ pub fn main() -> u8 {
             std.os.Errno { code } => "system error $code"
             move_in.Cannot { why } => why
             port.Taken { why } => why
-            e => "database: $e"
+            e => "the database in ${o.data} can't be opened ($e). Is the disk full or broken, or may peebee not write there?"
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
         1
@@ -179,7 +179,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         lines.end()
         // Something may have finished after the last request.
         std.sync.Shared.with_mutex(state) { mut st =>
-            if st.trouble() is .None {
+            if !st.is_broken() {
                 st.settle()
                 st.save_positions()
             }
@@ -190,6 +190,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
 }
 
 /// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
+/// When a scan has to be repeated, it asks for one.
 priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
@@ -197,13 +198,17 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
     loop {
         lines.run(signals, busy)?
         if lines.over() || std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) != .Some(0) { return }
+        if std.sync.Shared.with_mutex(state, { mut st => st.takes_again() }) {
+            ring(bell, errands)
+            continue
+        }
         keep_private(database)
         let served = try {
             provide { sql.sqlite.Open(database, .{}) } {
                 std.sync.Shared.with_mutex(state) { mut st => st.mended() }
                 let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, errands, waker) } { lines.run(signals, busy)? } }
                 // It closes here, and the one from before is still of no use.
-                std.sync.Shared.with_mutex(state) { mut st => if st.trouble() is .None { st.closing() } }
+                std.sync.Shared.with_mutex(state) { mut st => if !st.is_broken() { st.closing() } }
                 ended
             }
         }
@@ -218,7 +223,7 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
 
 /// Opens the database again if something is wrong with it, only to save what has waited.
 priv fn reopen(database: str, state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
-    if std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) is .None { return }
+    if !std.sync.Shared.with_mutex(state, { mut st => st.is_broken() }) { return }
     keep_private(database)
     provide { sql.sqlite.Open(database, .{}) } { std.sync.Shared.with_mutex(state) { mut st => st.mended() } }
 }
