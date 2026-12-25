@@ -27,10 +27,12 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 14] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
+priv const OPEN: [str; 26] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#",
+    "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
+    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, or ask a disk that may be asleep, so they run on another thread.
-priv const SLOW: [str; 10] = ["GET environment/drives", "GET environment/defaultdirectorybrowser", "GET environment/directorycontents", "GET environment/parentpath", "POST environment/validatepath", "POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
+priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
 
 /// Calls about an account, which `users` checks for itself. Any other call that names a user is refused
 /// unless that is who is asking, so an area never has to look.
@@ -244,6 +246,21 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
     }
 }
 
+/// How many may wait to look through the server's folders.
+pub const FOLDERS: u64 = 16
+
+/// The thread that looks through the server's folders. A network drive that is gone may keep it waiting for minutes,
+/// and nobody else should wait with it.
+pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+{
+    while (move try folders.recv()) is .Ok(j) {
+        let a = answer_slowly(j.req, j.outside, state)
+        std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
+        finished(errands, 1, waker)
+    }
+}
+
 /// Counts one more thing for another thread to do. It comes before the thread is told, so that the count never runs short.
 priv fn started(errands: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = std.sync.Shared.with(errands) { n => n.fetch_add(1, .AcqRel) } }
 priv fn dropped(errands: std.sync.Shared<std.sync.Atomic<u64>>, many: u64) { let _ = std.sync.Shared.with(errands) { n => n.fetch_sub(many, .AcqRel) } }
@@ -265,7 +282,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Job>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request, peer: u32) -> Option<Answer> {
@@ -274,6 +291,13 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let a = take_apart(req)?
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
+            if a.route.contains(" environment/") {
+                std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
+                started(errands)
+                if folders.try_send(serve.Job { line, req: req.clone(), outside: a.outside }).is_ok() { return .None }
+                dropped(errands, 1)
+                return .Some(status(503))
+            }
             if listed(SLOW, a.route) {
                 let who = std.sync.Shared.with_mutex(state) { mut st => visitor(a, req, st) }
                 let now = std.sys.Clock.now()

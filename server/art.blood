@@ -1,0 +1,136 @@
+/// The pictures that lie beside films, shows and episodes: which of the files are for what, by their names.
+namespace peebee.art
+
+/// The pictures in a folder, by their names in lower case without the ending. `apart` are those in the folder
+/// `extrafanart`.
+pub struct Folder { dir: str = "", files: Map<str, str> = Map.new(), apart: Vec<str> = [] }
+
+/// When each picture was last changed, as far as an earlier scan knows it for one.
+pub struct Known { pub seen: Map<str, i64> }
+
+/// `extra` and `metadata` are what the folders of those names in it hold, if there are any.
+pub fn folder(dir: str, files: Vec<std.sys.DirEntry>, extra: Vec<std.sys.DirEntry>, metadata: Vec<std.sys.DirEntry>) -> Folder {
+    let out = Folder { dir: dir.clone() }
+    for n in 0..files.len() + metadata.len() {
+        let own = n < files.len()
+        let f = if own { files[n].clone() } else { metadata[n - files.len()].clone() }
+        let .Some(stem) = stem_of(f) else { continue }
+        if !out.files.contains(stem) { out.files.insert(stem, if own { f.name.clone() } else { "metadata/${f.name}" }) }
+    }
+    for f in extra { if stem_of(f) is .Some(_) { out.apart.push("extrafanart/${f.name}") } }
+    out.apart.sort_by_key({ n => std.text.ascii_lower_str(n) })
+    out
+}
+priv fn stem_of(f: std.sys.DirEntry) -> Option<str> {
+    let (stem, ext) = peebee.names.split_ext(f.name)
+    if f.kind is .File && peebee.names.is_picture(ext) { .Some(std.text.ascii_lower_str(stem)) } else { .None }
+}
+/// Which folder inside `files` is called `name`, whatever the case.
+pub fn inside(files: Vec<std.sys.DirEntry>, name: str) -> Option<str> {
+    for f in files { if f.kind is .Dir && f.name.eq_ignore_ascii_case(name) { return .Some(f.name.clone()) } }
+    .None
+}
+
+/// The poster of what is called one of `names`, in lower case, and when it was changed. If the folder is all
+/// its `own`, general names count as well. With `thumb`, so does one called `NAME-thumb`.
+pub fn poster(f: Folder, names: Vec<str>, own: bool, thumb: bool, known: Known) -> (str, i64) needs { std.sys.Fs } {
+    if f.files.is_empty() { return ("", 0) }
+    let stems: Vec<str> = []
+    for n in names {
+        stems.push(n.clone())
+        stems.push("$n-${if thumb { "thumb" } else { "poster" }}")
+    }
+    if own { for n in ["poster", "folder", "cover", "default", "movie"] { stems.push(n.clone()) } }
+    if first(f, stems, known) is .Some(p) { p } else { ("", 0) }
+}
+
+/// The other pictures, by the same rules. Backdrops come in the order to show them.
+pub fn others(f: Folder, names: Vec<str>, own: bool, known: Known) -> Vec<peebee.Image> needs { std.sys.Fs } {
+    let out: Vec<peebee.Image> = []
+    if f.files.is_empty() && f.apart.is_empty() { return out }
+    for base in ["fanart", "background", "art", "", "backdrop"] {
+        if base.is_empty() {
+            if own { for n in f.apart { add(mut out, .Backdrop, look(f, n, known)) } }
+            continue
+        }
+        for n in names { backdrops(f, "$n-$base", own, known, mut out) }
+        if own { backdrops(f, base, true, known, mut out) }
+    }
+    for (kind, words) in [(peebee.Shows.Logo, ["logo", "clearlogo", ""]), (.Thumb, ["landscape", "thumb", ""]), (.Banner, ["banner", "", ""]), (.Art, ["clearart", "", ""]), (.Disc, ["disc", "cdart", "discart"])] {
+        let stems: Vec<str> = []
+        for n in names { for w in words { if !w.is_empty() { stems.push("$n-$w") } } }
+        if own { for w in words { if !w.is_empty() { stems.push(w.clone()) } } }
+        add(mut out, kind, first(f, stems, known))
+    }
+    out
+}
+
+/// The one called `base`, and the numbered ones after it: `fanart1` or `fanart-1`. Only a film's own folder is
+/// gone through for those, because one with thousands of films in it would take long.
+priv fn backdrops(f: Folder, base: str, own: bool, known: Known, mut out: Vec<peebee.Image>) needs { std.sys.Fs } {
+    if f.files.get_cloned(base) is .Some(name) { add(mut out, .Backdrop, look(f, name, known)) }
+    if !own { return }
+    let more: Vec<(u64, str)> = []
+    for (stem, name) in f.files.entries() {
+        if stem.len() <= base.len() || !stem.starts_with(base) { continue }
+        let rest = stem[base.len()..]
+        if rest.starts_with("-") { rest = rest[1..] }
+        if rest.is_empty() || !std.text.is_ascii_digit(rest.byte(0)) { continue }
+        let n = std.num.parse_u64(rest) ?? continue
+        more.push((n, name.clone()))
+    }
+    more.sort_by { a, b => a.0.cmp(b.0).then_with({ => a.1.cmp(b.1) }) }
+    for (_, name) in more { add(mut out, .Backdrop, look(f, name, known)) }
+}
+
+priv fn add(mut out: Vec<peebee.Image>, kind: peebee.Shows, p: Option<(str, i64)>) {
+    if p is .Some(x) { out.push(peebee.Image { kind, path: x.0.clone(), modified: x.1 }) }
+}
+priv fn first(f: Folder, stems: Vec<str>, known: Known) -> Option<(str, i64)> needs { std.sys.Fs } {
+    for s in stems {
+        let .Some(name) = f.files.get_cloned(s) else { continue }
+        let p = look(f, name, known)
+        if p is .Some(_) { return p }
+    }
+    .None
+}
+/// Where the file is and when it was changed, if it is a picture. An earlier scan may have looked already.
+priv fn look(f: Folder, name: str, known: Known) -> Option<(str, i64)> needs { std.sys.Fs } {
+    let path = std.path.join(f.dir, name)
+    let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
+    if known.seen.get_cloned(path) == .Some(st.modified.ns) || is_picture(path) { .Some((path, st.modified.ns)) } else { .None }
+}
+
+/// Whether a file is what its name says, by its first bytes. Pictures need no sign-in, so a link to
+/// something else must not pass for one.
+priv fn is_picture(path: str) -> bool needs { std.sys.Fs } {
+    let start = std.bytes.Bytes.new()
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let _ = std.sys.Fs.read_at(fd, 0, 12, mut start)?
+    } catch { std.sys.IoError { .. } => return false }
+    looks_like_picture(start)
+}
+pub fn looks_like_picture(b: [u8]) -> bool {
+    if b.len() < 12 { return false }
+    (b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff) || b[0..4] == b"\x89PNG" || (b[0..4] == b"RIFF" && b[8..12] == b"WEBP")
+}
+
+test "only pictures are pictures" {
+    assert looks_like_picture(b"\xff\xd8\xff\xe0aaaaaaaaaaaa") && looks_like_picture(b"\x89PNG\r\n\x1a\naaaaaaaa")
+    assert !looks_like_picture(b"root:x:0:0:root:/root") && !looks_like_picture(b"\xff\xd8\xff")
+}
+
+priv fn files(names: Vec<str>) -> Vec<std.sys.DirEntry> {
+    let out: Vec<std.sys.DirEntry> = []
+    for n in names { out.push(std.sys.DirEntry { name: n.clone(), kind: .File }) }
+    out
+}
+test "pictures by their names" {
+    let f = folder("/f", files(["Red.mp4", "FANART.JPG", "red-logo.png", "fanart.txt", "x.jpg"]), files(["b.jpg", "A.jpg", "c.txt"]), files(["x.jpg", "y.jpg"]))
+    assert f.files.get_cloned("fanart") == .Some("FANART.JPG") && f.files.get_cloned("red") is .None && f.files.get_cloned("red-logo") == .Some("red-logo.png")
+    // A file of the folder itself comes before one in `metadata`.
+    assert f.files.get_cloned("x") == .Some("x.jpg") && f.files.get_cloned("y") == .Some("metadata/y.jpg")
+    assert f.apart == ["extrafanart/A.jpg", "extrafanart/b.jpg"]
+}
