@@ -44,6 +44,16 @@ describe('setup', { concurrency: false }, () => {
       for (const from of [own.url, `https://${hostname}:${port}`, `https://${hostname}`]) assert.equal(await as('GET', '/Startup/User', undefined, from), 200, from)
     } finally { await own.close() }
   })
+  test('SETUP-4 the first user cannot be named again', async () => {
+    const own = await Server.fresh(), nobody = new Api(own.url), name = Name => nobody.post('/Startup/User', { Name, Password: 'x' }), named = async () => (await nobody.get('/Startup/User')).json.Name
+    try {
+      await until('the setup wizard', async () => (await nobody.get('/Startup/User')).status === 200)
+      assert.equal((await name('fin')).status, 204); assert.equal(await named(), 'fin')
+      assert.equal((await name('mallory')).status, 403); assert.equal(await named(), 'fin')
+      assert.equal((await nobody.post('/Startup/Complete')).status, 204)
+      assert.deepEqual([(await nobody.signIn('mallory', 'x')).status, (await nobody.signIn('fin', 'x')).status], [401, 200])
+    } finally { await own.close() }
+  })
   test('SETUP-2 the first user is named without signing in, and is an administrator', async () => {
     await signedIn()
     assert.equal((await api.get('/System/Info/Public')).json.StartupWizardCompleted, true)
@@ -593,12 +603,13 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
   })
   test('HLS-5 stopping clears the temporary files', async () => {
     const a = await api.as('hls-5'), s = await pick(a, deep.Id), p = await open(a, s.TranscodingUrl)
-    const others = server.segmentFiles().length
+    // Only its own: a stream from the test before may still be writing.
+    const stream = f => f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : f.replace(/-?\d*\.\w+$/, ''), others = new Set(server.segmentFiles().map(stream)), mine = () => server.segmentFiles().filter(f => !others.has(stream(f))).length
     await a.report('', deep.Id, 0, s.session); await segment(a, p.segments[0])
-    assert.ok(server.segmentFiles().length > others, 'transcoding should have written files')
+    assert.ok(mine() > 0, 'transcoding should have written files')
     await a.report('/Stopped', deep.Id, 3, s.session)
     await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=hls-5&playSessionId=${s.session}`)
-    await until('the files to go', () => server.segmentFiles().length <= others, 15000)
+    await until('the files to go', () => mine() === 0, 15000)
   })
   test('HLS-6 the playlist needs a sign-in', async () => {
     assert.equal((await api.get(`/Videos/${deep.Id}/main.m3u8?MediaSourceId=${deep.Id}&PlaySessionId=x`, { anonymous: true })).status, 401)

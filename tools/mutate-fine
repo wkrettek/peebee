@@ -1,0 +1,2 @@
+# Changes that tools/mutate.mjs may make without a test noticing, because they change nothing that matters.
+# file | the line | the changed line | why

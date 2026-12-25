@@ -1,6 +1,7 @@
 3e02d225b047e5f8 SETUP-1 a new server says it is not set up
 e486dbde61c4c2b9 DIFF-30 the folders are not for strangers
 7492c13b8817458d DIFF-1182 a web page from elsewhere cannot set the server up
+4409805bd218a541 SETUP-4 the first user cannot be named again
 021afe54c37c0082 SETUP-2 the first user is named without signing in, and is an administrator
 132d43a45e52e204 SETUP-3 setup is closed afterwards
 0cfa334d3adf3f59 SYS-1 public info has what apps look for
@@ -89,7 +90,7 @@ e12c3f7d55d678df HLS-2 the playlist is complete from the start
 d1ba27df3bd21792 HLS-3 a late segment can be asked for first
 a5df0bba40027377 DIFF-5 seeking straight to the last segment
 46abd50f0f9ce951 HLS-4 two viewers do not disturb each other
-f91c43a989be8370 HLS-5 stopping clears the temporary files
+b1d429bdf275864e HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film

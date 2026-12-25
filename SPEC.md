@@ -105,6 +105,7 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | SETUP-1 | A new server reports `StartupWizardCompleted: false`, with no sign-in needed. |
 | SETUP-2 | Until setup finishes, anyone who can reach the server may name the first user and finish setup. That user is an administrator. |
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
+| SETUP-4 | Until setup finishes, `/Startup/User` says what the first user is called. Naming them again is refused with 403, so a stranger can't take the place of the owner. |
 
 ### Who can see what
 
@@ -475,6 +476,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+| APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
 
 Until films can be looked up online, a library added here has all online lookups off, whatever the server.
 The warning about privacy comes with that choice (see "Who can see what").
