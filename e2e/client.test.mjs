@@ -156,6 +156,17 @@ scenario('APP-44 only administrators add libraries', async () => {
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
   try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
+scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
+  const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
+  try {
+    await home(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits'); await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' })
+    await turns('Can download', p => !p.EnableContentDownloading); await turns('Can use it away from home', p => !p.EnableRemoteAccess); await turns('Sees every library', p => !p.EnableAllFolders); await turns('Sees Shows', p => p.EnabledFolders.length === 1)
+    await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
+    await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    // They see it at once, and have no such button.
+    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
+  } finally { await api.del(`/Users/${kid.Id}`) }
+})
 
 // --- finding something to watch ---------------------------------------------------------------
 scenario('APP-10 home shows only rows that have something', async () => {
