@@ -1,0 +1,160 @@
+/// Fetches films for ffmpeg, so that the sign-in token never leaves this program.
+///
+/// Everyone with an account on a computer can read the arguments of its programs, and a film's address
+/// has the token in it. So ffmpeg gets an address on this computer instead, with a random word that is
+/// good for one film. Others can reach that port as well, but they can't guess the word.
+///
+/// A film is asked for in parts, each as large as about a quarter of a second can bring.
+namespace peebee.native
+
+/// ffmpeg uses two at a time, and two more while a jump replaces them.
+const RELAYS: u64 = 6
+const LEAST_PART: u64 = 131072
+const MOST_PART: u64 = 4194304
+/// How long a part should take.
+const PART_NS: u64 = 250_000_000
+/// The longest request from ffmpeg, and how long it may take to send it.
+const MOST_ASKED: u64 = 16384
+const ASK_NS: u64 = 2_000_000_000
+
+/// What ffmpeg may fetch now, and the word that opens it.
+@derive(Eq)
+struct Pass { word: str = "", url: str = "", hls: bool = false }
+
+/// A request from ffmpeg.
+@derive(Eq, Show)
+struct Wish { word: str, rest: str, from: Option<u64> }
+
+/// Reads a request. Only what ffmpeg sends is understood.
+fn read_wish(head: str) -> Option<Wish> {
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || first[0] != "GET" || !first[1].starts_with("/") { return .None }
+    let path = first[1][1..first[1].len()].clone()
+    let cut = path.find("/") ?? return .None
+    let from: Option<u64> = .None
+    for l in lines {
+        let at = l.find(":") ?? continue
+        if !l[0..at].trim().eq_ignore_ascii_case("range") { continue }
+        // ffmpeg asks for everything from a place on, and hangs up when it has enough.
+        let value = l[at + 1..l.len()].trim()
+        let range = value.strip_prefix("bytes=") ?? return .None
+        from = .Some(std.num.parse_u64(range.split("-")[0]) ?? return .None)
+    }
+    .Some(Wish { word: path[0..cut].clone(), rest: path[cut + 1..path.len()].clone(), from })
+}
+
+/// The real address of what is asked for, or nothing if it isn't part of the film.
+fn real(p: Pass, rest: str) -> Option<str> {
+    if rest == "film" || rest == "film.m3u8" { return .Some(p.url.clone()) }
+    // A playlist names its pieces from where it is itself.
+    if !p.hls || rest.contains("..") || rest.contains("//") || rest.contains("\\") || rest.contains("%") { return .None }
+    let plain = p.url.split("?")[0].clone()
+    let slash = plain.rfind("/") ?? return .None
+    .Some("${plain[0..slash]}/$rest")
+}
+
+/// Makes a word for `url`, and gives the address for ffmpeg.
+fn admit(url: str, hls: bool, port: u16, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let word = std.enc.hex_str(std.sys.Random.bytes(16)?)
+    std.sync.Shared.with_mutex(booth, { mut b => b.pass = Pass { word: word.clone(), url: url.clone(), hls } })
+    "http://127.0.0.1:$port/$word/${if hls { "film.m3u8" } else { "film" }}"
+}
+
+/// Answers ffmpeg until the window closes.
+fn relay(listener: std.os.Fd, booth: std.sync.Shared<std.sync.Mutex<Booth>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        loop {
+            let line = std.sys.Net.accept(listener) catch { _ => break }
+            let (closing, pass) = std.sync.Shared.with_mutex(booth, { mut b => (b.closing, Pass { word: b.pass.word.clone(), url: b.pass.url.clone(), hls: b.pass.hls }) })
+            if !closing { serve(line, pass) ?? () }
+            std.sys.Net.close_quiet(move line)
+            if closing { break }
+        }
+    }
+}
+
+/// The head of a request, or nothing if it doesn't come soon.
+fn hear_head(line: std.os.Fd) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let poll = std.sys.Poll.open() catch { _ => return .None }
+    defer std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Poll.register(mut poll, line.borrow().raw_fd(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable)) catch { _ => return .None }
+    let until = std.sys.Clock.now() + ASK_NS
+    let bytes = std.bytes.Bytes.new()
+    let events: Vec<std.sys.PollEvent> = []
+    while bytes.len() < MOST_ASKED {
+        let now = std.sys.Clock.now()
+        if now >= until || (std.sys.Poll.wait(mut poll, mut events, .Some(until - now)) ?? 0) == 0 { return .None }
+        if (std.sys.Net.recv_upto(line, mut bytes, 4096) ?? 0) == 0 { return .None }
+        let text = std.bytes.to_str(bytes.view_of()) ?? return .None
+        if text.contains("\r\n\r\n") { return .Some(text) }
+    }
+    .None
+}
+
+fn refuse(line: std.os.Fd, status: str) needs { std.sys.Net } { std.sys.Net.send(line, "HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") ?? () }
+
+fn serve(line: std.os.Fd, pass: Pass) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, http.Client } fails { std.sys.IoError, http.ClientError, http.InvalidHeader } {
+    let .Some(head) = hear_head(line) else { return }
+    let .Some(w) = read_wish(head) else { return refuse(line, "400 Bad Request") }
+    let known = !pass.word.is_empty() && w.word == pass.word
+    let .Some(url) = (if known { real(pass, w.rest) } else { Option<str>.None }) else { return refuse(line, "404 Not Found") }
+    if pass.hls {
+        // Playlists and pieces are small, and the server makes them when asked.
+        let r = http.Client.execute(http.ClientRequest.get(url).with_max_response_bytes(268435456).with_timeout(http.ClientTimeout.streaming()))?
+        if r.status != 200 { return refuse(line, "${r.status} Refused") }
+        let kind = r.headers.get("Content-Type") ?? "application/octet-stream"
+        std.sys.Net.send(line, "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${r.body.len()}\r\nConnection: close\r\n\r\n")?
+        return std.sys.Net.send(line, r.body.view_of())?
+    }
+    let at = w.from ?? 0
+    let part = LEAST_PART
+    let size: Option<u64> = .None
+    while size is .None || at < (size ?? 0) {
+        let began = std.sys.Clock.now()
+        let r = http.Client.execute(http.ClientRequest.get(url).with_header("Range", "bytes=$at-${at + part - 1}")?.with_max_response_bytes(MOST_PART * 2).with_timeout(http.ClientTimeout.streaming()))?
+        if size is .None {
+            if r.status != 206 { return refuse(line, if r.status == 416 { "416 Range Not Satisfiable" } else { "${r.status} Refused" }) }
+            let whole = length_in(r.headers.get("Content-Range") ?? "") ?? return refuse(line, "502 Bad Gateway")
+            let (status, range) = if w.from is .Some(_) { ("206 Partial Content", "Content-Range: bytes $at-${whole - 1}/$whole\r\n") } else { ("200 OK", "") }
+            std.sys.Net.send(line, "HTTP/1.1 $status\r\nContent-Type: ${r.headers.get("Content-Type") ?? "video/mp4"}\r\nContent-Length: ${whole - at}\r\nAccept-Ranges: bytes\r\n${range}Connection: close\r\n\r\n")?
+            size = .Some(whole)
+        }
+        // The film went away. Hanging up early tells ffmpeg to ask again.
+        if r.status != 206 || r.body.is_empty() { return }
+        let took = std.num.max(std.sys.Clock.now() - began, 1000000)
+        std.sys.Net.send(line, r.body.view_of())?
+        at += r.body.len()
+        part = std.num.min(std.num.max(r.body.len() * (PART_NS / 1000) / (took / 1000), LEAST_PART), MOST_PART)
+    }
+}
+
+/// The whole length in `bytes 0-9/1000`.
+fn length_in(range: str) -> Option<u64> {
+    let slash = range.find("/") ?? return .None
+    let n = std.num.parse_u64(range[slash + 1..range.len()].trim()) ?? return .None
+    if n == 0 { .None } else { .Some(n) }
+}
+
+test "requests from ffmpeg" {
+    assert read_wish("GET /w0/film HTTP/1.1\r\nUser-Agent: Lavf\r\nRange: bytes=500-\r\nHost: x\r\n\r\n") == .Some(Wish { word: "w0", rest: "film", from: .Some(500) })
+    assert read_wish("GET /w0/hls1/main/0.ts?a=1&b=/x HTTP/1.1\r\n\r\n") == .Some(Wish { word: "w0", rest: "hls1/main/0.ts?a=1&b=/x", from: .None })
+    for bad in ["", "GET", "POST /w0/film HTTP/1.1\r\n\r\n", "GET film HTTP/1.1\r\n\r\n", "GET /film HTTP/1.1\r\n\r\n", "GET /w/film HTTP/1.1\r\nRange: bytes=-5\r\n\r\n"] { assert read_wish(bad) is .None }
+}
+
+test "only the film's own files are fetched" {
+    let one = Pass { word: "w", url: "http://s/Videos/f1/stream?static=true&ApiKey=tok" }
+    assert real(one, "film") == .Some("http://s/Videos/f1/stream?static=true&ApiKey=tok")
+    for other in ["", "x", "../../System/Info", "hls1/main/0.ts"] { assert real(one, other) is .None }
+    let list = Pass { word: "w", url: "http://s/videos/f1/master.m3u8?a=/b&ApiKey=tok", hls: true }
+    assert real(list, "film.m3u8") == .Some("http://s/videos/f1/master.m3u8?a=/b&ApiKey=tok")
+    assert real(list, "hls1/main/0.ts?x=1") == .Some("http://s/videos/f1/hls1/main/0.ts?x=1")
+    for other in ["../../Users", "%2e%2e/x", "a//b"] { assert real(list, other) is .None }
+}
+
+test "the length in a range" {
+    assert length_in("bytes 0-9/1000") == .Some(1000)
+    for bad in ["", "bytes 0-9/*", "bytes 0-9/0", "x/"] { assert length_in(bad) is .None }
+}
