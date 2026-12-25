@@ -157,7 +157,7 @@ async function agree(api, user, mine, seen) {
   const kinds = 'recursive=true&includeItemTypes=Movie,Episode&fields=Path', filters = { IsFavorite: d => d.IsFavorite, IsPlayed: d => d.Played, IsUnplayed: d => !d.Played, IsResumable: d => d.PlaybackPositionTicks > 0 }
   const f = Object.keys(filters)[rounds % 4]; same(f, await ask(`/Items?${u}&${kinds}&filters=${f}`), films.filter(n => filters[f](mine[n])))
   // The episode after the last one watched, or one that was begun in a show of which none is watched.
-  const episodes = films.filter(n => /^S\d/.test(n)).sort(), last = episodes.findLastIndex(e => mine[e].Played), next = last < 0 ? episodes.find(e => mine[e].PlaybackPositionTicks > 0) : episodes[last + 1]
+  const episodes = films.filter(n => /^S\d/.test(n)).sort(), last = episodes.findLastIndex(e => mine[e].Played), next = last < 0 ? episodes.find(e => mine[e].PlaybackPositionTicks > 0 || mine[e].LastPlayedDate) : episodes[last + 1]
   same('next up', await ask(`/Shows/NextUp?${u}&fields=Path`), next ? [next] : [], true)
 }
 

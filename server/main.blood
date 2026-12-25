@@ -243,7 +243,10 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
             for n in notes { std.sys.Stdio.eprintln("peebee: $n") }
         }
     }
-    if loaded.ready { copies.mark_used(o.data) }
+    if loaded.ready {
+        copies.mark_used(o.data)
+        loaded.copy_at = .Some(std.sys.Clock.now() + copies.due_in(o.data))
+    }
     let own = loaded.own_port()?
     (move loaded, own)
 }
@@ -254,6 +257,8 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
 {
     loaded.web = o.web.clone()
     loaded.data = o.data.clone()
+    let program = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/self/exe"))) is .Ok(me) { "${me.len} ${me.modified.ns}" } else { "" }
+    loaded.stumble = stumble.begin(o.data, program)
     let (listener, at) = port.open(o.port, own, o.public)?
     defer std.sys.Net.close_quiet(move listener)
     if o.port is .None && own is .None && !loaded.is_broken() { loaded.keep_port(at)? }
@@ -285,6 +290,14 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
 
 /// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
 /// When a scan has to be repeated, it asks for one.
+/// The copy of the day. What went wrong is in words.
+priv fn copy_now(data: str) needs { std.sys.Fs, std.sys.Clock } fails { copies.Lost } {
+    copies.daily(data) catch {
+        copies.Lost { why } => fail copies.Lost { why }
+        std.sys.IoError { path, kind } => fail copies.Lost { why: "$path: $kind" }
+    }
+}
+
 priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Job>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
@@ -292,6 +305,13 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
     loop {
         lines.run(signals, busy)?
         if lines.over() || std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) != .Some(0) { return }
+        if std.sync.Shared.with_mutex(state, { mut st => st.copy_is_due() }) {
+            copy_now(data) catch { copies.Lost { why } => std.sys.Stdio.eprintln("peebee: there is no copy of the database for today: $why") }
+            std.sync.Shared.with_mutex(state) { mut st => st.copy_at = .Some(std.sys.Clock.now() + copies.DAY_NS) }
+            // Reading it through took memory that isn't needed again for a day.
+            let _ = std.mem.trim_heap()
+            continue
+        }
         if std.sync.Shared.with_mutex(state, { mut st => st.takes_again() }) {
             ring(bell, errands)
             continue
@@ -378,7 +398,10 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
                 let ended = try { serve_on(mut lines, signals, true, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)? }
                 // One of the others may be stuck with a drive that is gone, and then the system soon ends us.
-                if lines.over() { save_all(state) }
+                if lines.over() {
+                    save_all(state)
+                    stumble.end(data)
+                }
                 bell.close()
                 folders.close()
                 calls.close()

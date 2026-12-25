@@ -71,7 +71,7 @@ test "with several servers someone has to choose" {
 test "nobody is there" {
     let a = typed("nas")
     answer(mut a, [])
-    assert a.note == "Can't reach the server" && a.failed is .Some(_)
+    assert a.note == "Can't reach the server" && !a.failed.is_empty()
     press(mut a, .Retry)
     assert sent_by(mut a).len() == 13
 }
@@ -94,7 +94,7 @@ test "an address with a port is taken at its word" {
     a.hear(.Reply { id: sent[0].0, status: 0, body: "" })
     answer(mut a, [("http://nas:8096", "aa", "den")])
     // Even the only one isn't used without being asked for.
-    assert sent_by(mut a).is_empty() && a.found.len() == 1 && a.note == "Can't reach the server" && a.failed is .Some(_)
+    assert sent_by(mut a).is_empty() && a.found.len() == 1 && a.note == "Can't reach the server" && !a.failed.is_empty()
 }
 
 test "servers nearby are asked who they are" {
@@ -165,7 +165,7 @@ test "a server that goes away in the middle has to show who it is" {
     let again = sent_by(mut a)
     assert again.len() == 1 && again[0].2.contains("tok")
     a.hear(.Reply { id: again[0].0, status: 0, body: "" })
-    assert sent_by(mut a).is_empty() && a.note == "Can't reach the server" && a.failed is .Some(_)
+    assert sent_by(mut a).is_empty() && a.note == "Can't reach the server" && !a.failed.is_empty()
 }
 
 test "HTTPS stays HTTPS" {
@@ -181,4 +181,17 @@ test "a sign-in that was saved without the server's ID learns it" {
     let (id, _, _, _) = sent_by(mut a)[0]
     a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies","CollectionType":"movies","ServerId":"aa"}]}"# })
     assert a.me.id == "aa" && a.take().any({ d => d is .Save { .. } })
+}
+
+test "two presses while it makes sure of the server are still one change at a time" {
+    let a = lone(SAVED)
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    let first = sent_by(mut a)
+    for q in first { if q.1.contains("/Items/Latest") { a.hear(.Reply { id: q.0, status: 200, body: r#"[{"Id":"f1","Name":"Red Tide","Type":"Movie"}]"# }) } }
+    for q in first { if q.1.contains("/Resume") { a.hear(.Reply { id: q.0, status: 0, body: "" }) } }
+    let ask = sent_by(mut a)
+    press(mut a, .Flip { id: "f1", what: .Played })
+    press(mut a, .Flip { id: "f1", what: .Played })
+    a.hear(.Reply { id: ask[0].0, status: 200, body: info("aa", "den") })
+    assert sent_by(mut a).filter({ q => q.1.contains("/UserPlayedItems/") }).len() == 1
 }

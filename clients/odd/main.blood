@@ -4,11 +4,11 @@
 /// must never stop, never show nothing, always leave a way on, and never ask without end.
 namespace peebee.odd
 
-priv const USAGE: str = "usage: odd [--seed N] [--for SECONDS] [--round N]   (--round repeats one, and says what happens)"
+priv const USAGE: str = "usage: odd [--seed N] [--for SECONDS] [--round N] [--truth 1]   (--round repeats one, and says what happens; --truth has a server that is slow, but honest)"
 
-priv struct Asked { id: u64, url: str }
+struct Asked { id: u64, url: str }
 
-priv struct Round {
+struct Round {
     rng: std.rand.Rng
     say: bool
     asked: Vec<Asked> = []
@@ -260,7 +260,7 @@ fn Round.play(mut r: Round) -> str needs { std.sys.Stdio } {
         if !out && !seen.any({ s => s.name == "Back" }) { return "no way back at step $step from ${where_in(a)}" }
     }
     // Once everything has been answered, it has to come to rest.
-    let left: u64 = 400
+    let left: u64 = 400 + r.asked.len()
     while r.asked.len() > 0 {
         if left == 0 { return "it never stops asking: ${r.asked[0].url}" }
         left -= 1
@@ -329,6 +329,7 @@ fn word_for(m: peebee.app.Msg) -> str {
         .Toggle => "toggle"
         .Tap => "tap"
         .Retry => "retry"
+        .Undo => "undo"
         .SignOut => "sign out"
         .Subtitles => "subtitles"
         .NewLibrary => "new library"
@@ -343,6 +344,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
         let (seed, seconds, only): (u64, u64, Option<u64>) = (1, 10, .None)
+        let truth = false
         let i: u64 = 0
         while i + 1 < args.len() {
             let n = std.num.parse_u64(args[i + 1]) ?? 0
@@ -350,6 +352,7 @@ pub fn main() -> u8 {
                 "--seed" => seed = n
                 "--for" => seconds = n
                 "--round" => only = .Some(n)
+                "--truth" => truth = n == 1
                 _ => {
                     std.sys.Stdio.eprintln(USAGE)
                     return 2
@@ -363,7 +366,7 @@ pub fn main() -> u8 {
             // Before it starts, because one that stops the program can't say so afterwards.
             std.sys.Stdio.eprintln("round $n")
             let r = Round { rng: std.rand.seeded(seed * 1_000_003 + n), say: only is .Some(_) }
-            let wrong = r.play()
+            let wrong = if truth { r.truth() } else { r.play() }
             if !wrong.is_empty() {
                 bad += 1
                 std.sys.Stdio.eprintln("wrong $wrong")

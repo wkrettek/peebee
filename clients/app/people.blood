@@ -85,7 +85,7 @@ fn App.ask_people(mut a: App) {
 }
 fn App.got_people(mut a: App, v: std.json.Value) {
     // What was changed since is newer than this.
-    if a.waiting.any({ w => w.want is .Limited }) { return }
+    if a.expects(.Limited) { return }
     a.people = []
     for i in 0..v.len() { if v.at_view(i) is .Some(x) && x.get_view("Policy") is .Some(p) { a.people.push(Person { id: text(x, "Id"), name: text(x, "Name"), policy: p.to_owned() }) } }
 }
@@ -101,8 +101,8 @@ fn App.limit(mut a: App, id: str, what: Limit) {
     if a.people[at].id == a.me.user && what is .SignIn | .Admin { return }
     a.people[at].turn(what)
     a.note = ""
-    a.failed = .None
-    if a.waiting.any({ w => w.want is .Limited }) {
+    a.failed = []
+    if a.expects(.Limited) {
         if !a.unsaved.contains(id) { a.unsaved.push(id.clone()) }
     } else { a.save_limits(id) }
 }

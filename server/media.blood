@@ -99,6 +99,9 @@ priv struct Stream {
     cuts: Vec<i64>, end: i64, zero: i64
     copy: bool
     made: Vec<bool>
+    /// The first piece that there is nothing for, because the film ends earlier than its header says, and
+    /// whether what stands for all of those is made.
+    stops: Option<u64> = .None, rest: bool = false
     run: Option<Run> = .None
     /// The piece asked for last.
     asked: Option<u64> = .None
@@ -272,6 +275,22 @@ priv const RUN_UP: i64 = 10000000
 /// How long before a piece a subtitle that shows in it may have come up, in microseconds.
 priv const LEAD: i64 = 30000000
 
+/// What all pieces after the end are answered with. Its place in the film is where the first of them would be.
+priv const REST: str = "rest.ts"
+
+priv fn Stream.after_end(s: Stream, n: u64) -> bool { s.stops is .Some(end) && n >= end }
+
+/// The ffmpeg that makes [[REST]]: one black picture. A browser that is given nothing waits for ever, though the
+/// film is over, and with this it finds the end. It has no sound, because that needs none.
+priv fn Stream.rest_command(s: Stream, run: u64, n: u64) -> std.sys.Command {
+    let (wide, high): (i64, i64) = if s.plan.size.0 > 0 { s.plan.size } else { (320, 180) }
+    let cmd = std.sys.command("ffmpeg")
+    cmd.cwd = s.dir.clone()
+    cmd.args = ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:size=${wide}x$high:rate=25", "-map", "0:v", "-frames:v", "1", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+        "-output_ts_offset", seconds(s.cuts[s.stops ?? n] + 1000000), "-f", "segment", "-segment_format", "mpegts", "-segment_start_number", "$n", "-segment_list", "pipe:1", "-segment_list_type", "csv", "$run-%d.part"]
+    cmd
+}
+
 /// The ffmpeg that makes pieces from `n` on. Each piece lands at its own place in the film however
 /// many ffmpegs made the ones before it: times count from the piece it starts with, and are then
 /// moved by where that piece belongs, plus a second so that none is below zero.
@@ -399,6 +418,7 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             if n >= m.streams[i].cuts.len() { return m.refuse(move w, 404) }
             m.streams[i].asked = .Some(n)
             m.trim(i)
+            if m.streams[i].rest && m.streams[i].after_end(n) { return m.reply(move w, piece(m.streams[i], n)) }
             if m.streams[i].made[n] {
                 m.reply(move w, piece(m.streams[i], n))
                 // The viewer moved on, so the ffmpeg may too. If there is none, what comes next is still needed.
@@ -423,7 +443,7 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
 }
 
 priv fn piece(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
-    let path = "${s.dir}/$n.${s.ending()}"
+    let path = if s.after_end(n) { "${s.dir}/$REST" } else { "${s.dir}/$n.${s.ending()}" }
     let skip = if s.mp4() { head_length(path) } else { 0 }
     .File(peebee.files.Sending { path, mime: if s.mp4() { "video/mp4" } else { "video/mp2t" }, skip, more: "Cache-Control: no-store\r\n" })
 }
@@ -461,7 +481,7 @@ priv fn start_of(path: str, at: u64, n: u64) -> std.bytes.Bytes needs { std.sys.
 
 /// Has piece `n` on its way. False if there is no room for another ffmpeg.
 priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Launch>) -> Help needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    if m.streams[i].made[n] { return .Now }
+    if m.streams[i].made[n] || (m.streams[i].rest && m.streams[i].after_end(n)) { return .Now }
     if m.streams[i].run is .Some(r) {
         if n >= r.from && n < r.next + REACH {
             m.pace(i)
@@ -476,7 +496,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
     try {
         std.sys.Fs.make_dir_all(m.streams[i].dir)?
         if !m.streams[i].copy { peebee.light.prepare("${m.data}/light", m.streams[i].plan.range)? }
-        let pid = m.launch(id, m.streams[i].command(id, n), launches)?
+        let pid = m.launch(id, if m.streams[i].after_end(n) { m.streams[i].rest_command(id, n) } else { m.streams[i].command(id, n) }, launches)?
         m.streams[i].run = .Some(Run { id, pid, from: n, next: n })
         .Now
     } catch { std.sys.IoError { path, kind } => {
@@ -569,18 +589,24 @@ priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.P
         if r.id != run || n >= m.streams[i].made.len() { continue }
         let dir = m.streams[i].dir.clone()
         if m.streams[i].mp4() && !peebee.fragment.settle("$dir/$run-$n.part") { std.sys.Stdio.eprintln("peebee: piece $n of a film isn't as expected, so its picture may be a little late") }
-        // On a full disk ffmpeg says that a piece is finished though nothing is in it. It ends soon, and then whoever waits hears of it.
+        // On a full disk, and past the film's end, ffmpeg says that a piece is finished though nothing is in it. It ends soon, and then whoever waits hears of it.
         let empty = match try std.sys.Fs.stat("$dir/$run-$n.part") { .Ok(f) => f.len == 0, .Err(_) => true }
-        if empty { std.sys.Fs.remove("$dir/$run-$n.part") ?? () } else if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
-        m.streams[i].run = .Some(Run { next: n + 1, ..r })
-        for w in move std.mem.take(mut m.streams[i].waiting) {
-            if m.streams[i].made[w.n] {
-                let Waiting { n: which, since: _, waiter, head: only_head } = move w
-                m.reply(move waiter, if only_head { head(m.streams[i], which) } else { piece(m.streams[i], which) })
-            } else { m.streams[i].waiting.push(move w) }
-        }
+        let rest = m.streams[i].after_end(n)
+        if empty { std.sys.Fs.remove("$dir/$run-$n.part") ?? () } else if rest { m.streams[i].rest = (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$REST")).is_ok() } else if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
+        m.streams[i].run = .Some(Run { next: if empty { r.next } else { n + 1 }, ..r })
+        m.hand_out(i)
         m.pace(i)
         return
+    }
+}
+
+/// Answers those whose piece is there.
+priv fn Media.hand_out(mut m: Media, i: u64) needs { std.sys.Fs } {
+    for w in move std.mem.take(mut m.streams[i].waiting) {
+        if m.streams[i].made[w.n] || (m.streams[i].rest && m.streams[i].after_end(w.n)) {
+            let Waiting { n: which, since: _, waiter, head: only_head } = move w
+            m.reply(move waiter, if only_head { head(m.streams[i], which) } else { piece(m.streams[i], which) })
+        } else { m.streams[i].waiting.push(move w) }
     }
 }
 
@@ -601,7 +627,20 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: st
         let n = m.streams[i].waiting[0].n
         if ok && n >= r.from + BATCH && !(m.want(i, n, launches) is .Never) { return }
         // The film ended before its header said it would, or it isn't there any more, or it can't be read.
-        m.give_up(i, if ok || !there(m.streams[i].plan.path) { 404 } else { 500 })
+        let there = there(m.streams[i].plan.path)
+        // Not for a copied picture: ours would be of another kind. It hardly happens there, because the places come from
+        // the film's index, and most kinds of file have that at the end.
+        if ok && there && !m.streams[i].copy && !m.streams[i].after_end(r.from) && n >= r.next {
+            m.streams[i].stops = .Some(r.next)
+            if !(m.want(i, n, launches) is .Never) {
+                m.hand_out(i)
+                return
+            }
+        }
+        // Not even that could be made, so something else is wrong, such as a full disk. Later it may be right.
+        let unsure = m.streams[i].stops is .Some(_) && !m.streams[i].rest
+        if unsure { m.streams[i].stops = .None }
+        m.give_up(i, if (ok && !unsure) || !there { 404 } else { 500 })
         return
     }
     for i in 0..m.extracts.len() {
