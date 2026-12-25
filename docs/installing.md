@@ -3,6 +3,8 @@
 For computers with systemd and an Intel or AMD processor (x86-64). Tried on Debian 12 and 13 and on Ubuntu 24.04. The
 program also runs on Fedora 43 and Arch. Ubuntu 22.04 is too old.
 
+Rather a container? See [Running it in a container](container.md).
+
 ## What you need
 
 **ffmpeg**, from your system: `sudo apt install ffmpeg`, or `sudo pacman -S ffmpeg`. Fedora's own can't make H.264, so

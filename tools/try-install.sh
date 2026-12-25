@@ -21,7 +21,7 @@ for what in "$@"; do
   sleep 3
   # Newer ones need version 2 of the kernel's control groups. Where that is missing, only the program is tried.
   if ! docker exec "$box" true 2>/dev/null; then box="$(docker run -d --rm -v "$MEDIA:/srv/films:ro" "peebee-try-$what" sleep 600)"; fi
-  docker cp -q "$archive" "$box:/root/peebee.tar.gz"; docker cp -q packaging/try.sh "$box:/root/try.sh"
+  docker cp -q "$archive" "$box:/root/peebee.tar.gz"; docker cp -q packaging/try.sh "$box:/root/try.sh"; docker cp -q packaging/play.sh "$box:/root/play.sh"
   if [ -n "$left" ]; then for f in jellyfin token media; do docker cp -q "$left/$f" "$box:/root/$f"; done; fi
   if docker exec "$box" sh ${TRACE:+-x} /root/try.sh; then echo "✔ $what"; else bad=1; echo "✖ $what"; docker exec "$box" journalctl -u peebee -o cat --no-pager 2>/dev/null | tail -15; fi
   docker stop -t 2 "$box" >/dev/null
