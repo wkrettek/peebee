@@ -91,6 +91,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
 | DIFF-804 | Films, for someone who may only use the server from home and isn't there | sends the file and the stream | 403 | That is what the limit is for |
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
+| DIFF-806 | Signing in again on a device that is signed in, at the most devices that someone may have | 403 | a new sign-in, and the old one ends | It isn't one more device |
+| DIFF-807 | Wrong passwords, for a user with `LoginAttemptsBeforeLockout` | switches the user off after so many | goes on as in DIFF-29, and the policy says -1 | Otherwise any stranger could lock someone out |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -160,7 +162,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 |---|---|
 | MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
-| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
 
@@ -259,6 +261,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
 | LIMIT-7 | Open apps hear only of new films that their user may see. |
 | LIMIT-8 | Someone who may only use the server from home gets 403 for every call from anywhere else, and for signing in. Home is this computer and the private addresses of a home network. Behind a proxy, every address in `X-Forwarded-For` has to be one of those. |
+| LIMIT-9 | Someone who may only be signed in on so many devices at once gets 403 on one more, until they sign out on another. |
+| LIMIT-10 | Someone who may only use certain devices gets 403 when signing in on another, and sign-ins on others end. |
 
 ### Libraries
 
