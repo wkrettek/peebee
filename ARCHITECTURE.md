@@ -25,7 +25,7 @@ e2e/  perf/        tests and measurements
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `notice.blood` | noticing files that come, change and go |
 | `environment.blood` | the computer's folders, for choosing one |
-| `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
+| `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `previews.blood` | sheets of small pictures for seeking |
