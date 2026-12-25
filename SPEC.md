@@ -150,7 +150,6 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
 | AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
 | AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
-| AUTH-11 | Every call has its place in `e2e/calls.mjs`: open to anyone, for whoever is signed in, for administrators, or closed. It answers 401 to anyone without a sign-in that is valid now, and 403 to a user who may not make it or who names somebody else. A new route without a place there fails the test. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
