@@ -32,7 +32,7 @@ priv const SLOW: [str; 10] = ["GET environment/drives", "GET environment/default
 
 /// Calls about an account, which `users` checks for itself. Any other call that names a user is refused
 /// unless that is who is asking, so an area never has to look.
-priv const ACCOUNTS: [str; 4] = ["GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password"]
+priv const ACCOUNTS: [str; 5] = ["GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password", "POST users/*/policy"]
 
 /// A query parameter, whatever the case of its name.
 pub fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
@@ -131,8 +131,8 @@ priv fn digits(text: str) -> Option<u64> {
 /// The API's collections: what follows one of these names is an ID, unless an area says otherwise.
 priv const COLLECTIONS: [str; 7] = ["items", "videos", "shows", "users", "useritems", "userplayeditems", "userfavoriteitems"]
 
-/// Finds out who is asking, and refuses them if they may not. Fills in `a.me`.
-priv fn admit(mut a: Ask, st: State) fails { Refuse } {
+/// Finds out who is asking, and refuses them if they may not. Fills in `a.me`. Something that they may not see isn't there.
+priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     if a.caller.token is .Some(t) && st.sessions.get_view(t) is .Some(s) && st.user(s.user) is .Some(u) {
         a.me = .Some(Me { id: u.id, admin: u.admin, token: t })
     }
@@ -140,9 +140,19 @@ priv fn admit(mut a: Ask, st: State) fails { Refuse } {
         if listed(OPEN, a.route) { return }
         fail Refuse { status: 401 }
     }
+    let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } }
+    if !u.rights.now() { fail Refuse { status: 403 } }
+    if u.rights.mute && a.route.contains(" videos/*") || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
     if listed(ACCOUNTS, a.route) { return }
     for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
+    if !u.rights.narrow() { return }
+    for id in a.ids { if !st.sees(me.id, id) { fail Refuse { status: 404 } } }
+    for (k, v) in a.query {
+        // These hold several, and a list leaves out what isn't there.
+        if k.eq_ignore_ascii_case("ids") || k.eq_ignore_ascii_case("excludeItemIds") { continue }
+        if Id.parse(v) is .Some(id) && !st.sees(me.id, id) { fail Refuse { status: 404 } }
+    }
 }
 
 /// Answers one request. Each area says `.None` to a request that isn't its own.

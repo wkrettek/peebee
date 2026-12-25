@@ -448,8 +448,11 @@ priv fn State.bar(mut st: State) {
             let show = if i.series is .Some(s) && st.item(s) is .Some(x) { st.facts.get_cloned(x.path) } else { Option<rights.Fact>.None }
             // A season has its show's folder.
             let own = if i.kind is .Season { Option<rights.Fact>.None } else { st.facts.get_cloned(i.path) }
+            if own is .None { for v in i.versions { if own is .None { own = st.facts.get_cloned(v.path) } } }
             if !u.rights.library(i.library) || !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
         }
+        // Nothing is left of a show that is out of sight.
+        for i in st.items { if i.series is .Some(s) && out.contains(s) { let _ = out.insert(i.id) } }
         st.barred.insert(u.id, out)
     }
 }
@@ -485,6 +488,13 @@ priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
 }
 
 /// How many things are directly in a library, a show or a season.
+/// How many of them `user` may see.
+pub fn State.children_seen(st: State, user: Id, id: Id) -> i64 {
+    if !st.barred.contains(user) { return st.children_of(id) }
+    let n: i64 = 0
+    for i in st.items { if i.parent == id && st.sees(user, i.id) { n += 1 } }
+    n
+}
 pub fn State.children_of(st: State, id: Id) -> i64 { st.children.get_cloned(id) ?? 0 }
 /// How many episodes a show or a season has.
 pub fn State.episodes_of(st: State, id: Id) -> i64 { st.episodes.get_cloned(id) ?? 0 }
@@ -643,6 +653,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
     st.ready = true
     st.moving = true
+    st.bar()
     st.scan_all()
 }
 

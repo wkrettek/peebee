@@ -65,6 +65,7 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     // One version, if the app names it, or else all of them.
     let one = peebee.field(body, "MediaSourceId")
     if one.is_empty() { one = a.q("mediaSourceId") ?? "" }
+    if st.user(me.id) is .Some(u) && u.rights.mute { return peebee.apps.json(r#"{"MediaSources":[],"ErrorCode":"NotAllowed"}"#) }
     let files: Vec<peebee.Item> = []
     if one.is_empty() {
         let i = if a.ids[0] == asked.id { st.arranged(me.id, asked) } else { st.file(a.ids[0], .None) ?? asked.to_owned() }

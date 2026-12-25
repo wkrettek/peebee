@@ -15,6 +15,8 @@ pub struct Rights {
     pub off: bool = false
     /// Can see films, but not play them.
     pub mute: bool = false
+    /// Can play films, but not download them.
+    pub stay: bool = false
     /// Sees only `libraries`, by their IDs.
     pub some: bool = false, pub libraries: Vec<str> = []
     /// The highest rating they may see, and the kinds of which they may see none without a rating: `Movie`, `Series`.
@@ -69,8 +71,9 @@ priv const DAYS: [str; 10] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thurs
 
 /// Reads Jellyfin's `UserPolicy`: whether they are an administrator, and the rest.
 pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
-    if !v.is_object() { fail peebee.Refuse { status: 400 } }
-    let r = Rights { off: yes(v, "IsDisabled", false)?, mute: !yes(v, "EnableMediaPlayback", true)?, some: !yes(v, "EnableAllFolders", true)?, age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
+    // An app sends all of it. Something short must not lift every limit. Jellyfin looks for the same.
+    if !v.is_object() || peebee.field(v, "AuthenticationProviderId").is_empty() { fail peebee.Refuse { status: 400 } }
+    let r = Rights { off: yes(v, "IsDisabled", false)?, mute: !yes(v, "EnableMediaPlayback", true)?, stay: !yes(v, "EnableContentDownloading", true)?, some: !yes(v, "EnableAllFolders", true)?, age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
     for one in words(v, "EnabledFolders")? { r.libraries.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
     r.unrated = words(v, "BlockUnratedItems")?
     r.never = words(v, "BlockedTags")?
@@ -114,10 +117,14 @@ priv fn words(v: std.json.Value, name: str) -> Vec<str> fails { peebee.Refuse } 
 pub fn write(mut j: peebee.J, r: Rights) {
     j.b("IsDisabled", r.off)
     j.b("EnableMediaPlayback", !r.mute)
+    j.b("EnableContentDownloading", !r.stay)
     j.b("EnableAllFolders", !r.some)
     if r.age is .Some(a) { j.n("MaxParentalRating", a) }
     if r.finer is .Some(f) { j.n("MaxParentalSubRating", f) }
-    for (name, list) in [("EnabledFolders", r.libraries), ("BlockUnratedItems", r.unrated), ("BlockedTags", r.never), ("AllowedTags", r.only)] { j.raw(name, std.json.encode<Vec<str>>(list)) }
+    j.raw("EnabledFolders", std.json.encode<Vec<str>>(r.libraries))
+    j.raw("BlockUnratedItems", std.json.encode<Vec<str>>(r.unrated))
+    j.raw("BlockedTags", std.json.encode<Vec<str>>(r.never))
+    j.raw("AllowedTags", std.json.encode<Vec<str>>(r.only))
     j.key("AccessSchedules")
     j.open("[")
     for h in r.hours {
@@ -130,18 +137,18 @@ pub fn write(mut j: peebee.J, r: Rights) {
     j.close("]")
 }
 
-priv fn film(r: Rights, f: Option<Fact>) -> bool { r.item("Movie", f, .None) }
+priv fn film(r: Rights, f: Option<Fact>) -> bool { r.item("Movie", f.clone(), .None) }
 test "ages, ratings and tags" {
     let (grown, kids, none) = (Fact { age: .Some(17), tags: ["Scary"] }, Fact { age: .Some(0), tags: ["kids"] }, Fact {})
-    assert film(Rights {}, .None) && film(Rights {}, .Some(grown))
+    assert film(Rights {}, .None) && film(Rights {}, .Some(grown.clone()))
     let ten = Rights { age: .Some(10) }
     // Without a rating it may be seen, unless that is said. What nobody knows may not.
-    assert film(ten, .Some(kids)) && !film(ten, .Some(grown)) && film(ten, .Some(none)) && !film(ten, .None)
-    assert !film(Rights { age: .Some(10), unrated: ["movie"] }, .Some(none)) && film(Rights { age: .Some(10), unrated: ["Series"] }, .Some(none))
-    assert !film(Rights { never: ["scary"] }, .Some(grown)) && film(Rights { never: ["scary"] }, .Some(kids)) && !film(Rights { never: ["scary"] }, .None)
-    assert film(Rights { only: ["kids"] }, .Some(kids)) && !film(Rights { only: ["kids"] }, .Some(none))
+    assert film(ten, .Some(kids.clone())) && !film(ten, .Some(grown.clone())) && film(ten, .Some(none.clone())) && !film(ten, .None)
+    assert !film(Rights { age: .Some(10), unrated: ["movie"] }, .Some(none.clone())) && film(Rights { age: .Some(10), unrated: ["Series"] }, .Some(none.clone()))
+    assert !film(Rights { never: ["scary"] }, .Some(grown.clone())) && film(Rights { never: ["scary"] }, .Some(kids.clone())) && !film(Rights { never: ["scary"] }, .None)
+    assert film(Rights { only: ["kids"] }, .Some(kids.clone())) && !film(Rights { only: ["kids"] }, .Some(none.clone()))
     // An episode goes by its show, unless it has a rating of its own.
-    assert !ten.item("Series", .Some(none), .Some(grown)) && ten.item("Series", .Some(kids), .Some(Fact { age: .Some(17) })) && !ten.item("Series", .None, .None)
+    assert !ten.item("Series", .Some(none.clone()), .Some(grown.clone())) && ten.item("Series", .Some(kids.clone()), .Some(Fact { age: .Some(17) })) && !ten.item("Series", .None, .None)
     let finer = Rights { age: .Some(7), finer: .Some(0) }
     assert film(finer, .Some(Fact { age: .Some(7) })) && !film(finer, .Some(Fact { age: .Some(7), finer: 1 }))
 }

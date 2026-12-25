@@ -34,7 +34,8 @@ test. This says what they add up to.
   up to date.
 - **Links in a library.** They are followed, because people link their drives. Whoever can make links there
   can show any film that the server's user can read.
-- **Who may see which film.** Every user sees every library, until #80.
+- **Limits that aren't there yet.** Someone can be kept from libraries, ratings and tags, but not yet from
+  signing in from outside your home. A film's poster has no such limit for whoever knows its address.
 
 ## For whoever changes the server
 
