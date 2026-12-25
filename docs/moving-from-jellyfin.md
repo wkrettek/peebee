@@ -53,14 +53,14 @@ From then on, start it without `--jellyfin`. If you forget, it says so and leave
 | `Jellyfin is still running, or it was killed` | Stop it. If it is stopped already, start it once more and stop it. |
 | `there is no data/jellyfin.db in ...` | It is another folder. See "What you need". |
 | `NAME has no password that Peebee can use` | They can't sign in yet. An administrator has to give them a new password. |
-| `NAME could only use Jellyfin from home` | Peebee can't limit that yet, so they can sign in from anywhere. |
 
 If something is wrong, Peebee doesn't start, and nothing has been begun. Try again when it is put right.
 
 ## What comes along, and what doesn't
 
 Libraries of films and shows, users, passwords, sign-ins, settings, what was watched and when, resume points,
-favourites, and limits: libraries, ages, tags, hours, playing, downloading and being switched off.
+favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, and being
+switched off.
 
 **Films that come after the move** have no rating yet, because Peebee can't look ratings up. People with an age limit
 don't see them.

@@ -13,6 +13,8 @@ pub struct Hours { pub day: i64, pub from: f64, pub to: f64 }
 pub struct Rights {
     /// Can't sign in.
     pub off: bool = false
+    /// Can use the server only from home.
+    pub home: bool = false
     /// Can see films, but not play them.
     pub mute: bool = false
     /// Can play films, but not download them.
@@ -73,7 +75,7 @@ priv const DAYS: [str; 10] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thurs
 pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
     // An app sends all of it. Something short must not lift every limit. Jellyfin looks for the same.
     if !v.is_object() || peebee.field(v, "AuthenticationProviderId").is_empty() { fail peebee.Refuse { status: 400 } }
-    let r = Rights { off: yes(v, "IsDisabled", false)?, mute: !yes(v, "EnableMediaPlayback", true)?, stay: !yes(v, "EnableContentDownloading", true)?, some: !yes(v, "EnableAllFolders", true)?, age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
+    let r = Rights { off: yes(v, "IsDisabled", false)?, home: !yes(v, "EnableRemoteAccess", true)?, mute: !yes(v, "EnableMediaPlayback", true)?, stay: !yes(v, "EnableContentDownloading", true)?, some: !yes(v, "EnableAllFolders", true)?, age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
     for one in words(v, "EnabledFolders")? { r.libraries.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
     r.unrated = words(v, "BlockUnratedItems")?
     r.never = words(v, "BlockedTags")?
@@ -116,6 +118,7 @@ priv fn words(v: std.json.Value, name: str) -> Vec<str> fails { peebee.Refuse } 
 /// The part of a user's `Policy` that is about this.
 pub fn write(mut j: peebee.J, r: Rights) {
     j.b("IsDisabled", r.off)
+    j.b("EnableRemoteAccess", !r.home)
     j.b("EnableMediaPlayback", !r.mute)
     j.b("EnableContentDownloading", !r.stay)
     j.b("EnableAllFolders", !r.some)
