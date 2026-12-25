@@ -67,6 +67,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
+| DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
+| DIFF-763 | A scan after someone uploaded a picture for a film with a `poster.jpg` | goes back to `poster.jpg` | keeps the one that was uploaded | Whoever uploaded it wants to see it |
+| DIFF-764 | Deleting the picture of a film with a `poster.jpg` | deletes the file from the library | leaves the file, and shows none | Peebee never changes the films' folders. Without a copy, the file would be lost |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -231,6 +234,7 @@ shares one address.
 | IMG-6 | A smaller `quality`, from 0 to 100, makes a smaller file. A picture with transparent parts keeps them. |
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
+| IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
 
 ### Playing the original file
 

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash T
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS uploads(item TEXT PRIMARY KEY, kind TEXT NOT NULL, modified INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
@@ -158,6 +159,11 @@ priv struct Seen { user: Id, item: Id }
 /// It is also the most that a crash can lose.
 priv const POSITION_WAIT_NS: i64 = 30_000_000_000
 
+/// A picture that someone uploaded: what kind of file it is, and when. Without a kind the item shall have none.
+priv struct Upload { kind: str, modified: i64 }
+@derive(sql.Row)
+priv struct UploadRow { item: str, kind: str, modified: i64 }
+
 /// Something a scan found. `same` means the file is as it was, so its header wasn't read again.
 pub struct Found { pub item: Item, pub same: bool = false }
 
@@ -202,6 +208,10 @@ pub struct State {
     pub orders: Vec<media.Order> = []
     /// The sizes of pictures that were made since the start.
     pub pictures: Map<Id, pictures.Shelf> = Map.new()
+    /// Pictures that someone uploaded, which come before any other, by item.
+    priv uploads: Map<Id, Upload> = Map.new()
+    /// The data folder.
+    pub data: str = ""
     /// Items that came, changed and went since open sockets last heard.
     pub came: Vec<Id> = [], pub altered: Vec<Id> = [], pub went: Vec<Id> = []
     /// Set to have the scanner started. What it should do: look at these places, or at everything, and whether
@@ -287,6 +297,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         let w = Watch { played: r.played != 0, position: r.position, plays: r.plays, favourite: r.favourite != 0, last: r.last }
         st.watches.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, w)
     }
+    for r in move sql"SELECT item, kind, modified FROM uploads".query_as<UploadRow>()? { st.uploads.insert(stored(r.item)?, Upload { kind: r.kind, modified: r.modified }) }
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
@@ -534,6 +545,63 @@ pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails 
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
 }
 
+/// Where an uploaded picture is. The name changes with the picture, so that nobody gets half of each.
+pub fn State.upload_path(st: State, id: Id, kind: str, modified: i64) -> str { "${st.data}/uploads/${id.hex()}-$modified.$kind" }
+
+/// Gives an item the picture that was uploaded for it, if there is one.
+priv fn State.dress(st: State, mut i: Item) {
+    let .Some(u) = st.uploads.get_view(i.id) else { return }
+    i.poster = if u.kind.is_empty() { "" } else { st.upload_path(i.id, u.kind, u.modified) }
+    i.poster_modified = u.modified
+    i.still = false
+}
+
+/// Notes that a picture of this kind was uploaded, or with no kind that the item shall have none. Gives back
+/// the file that isn't needed any more, or nothing.
+pub fn State.set_picture(mut st: State, id: Id, kind: str, modified: i64) -> str needs { sql.Db } fails { sql.Error } {
+    let old = st.uploaded(id)
+    let _ = sql"INSERT OR REPLACE INTO uploads(item, kind, modified) VALUES(${id.hex()}, $kind, $modified)".exec()?
+    st.uploads.insert(id, Upload { kind: kind.clone(), modified })
+    st.redress(id)?
+    old
+}
+/// Goes back to the picture that the item would have by itself, which the next scan finds. Gives back the file as [[State.set_picture]] does.
+pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db } fails { sql.Error } {
+    let old = st.uploaded(id)
+    let _ = sql"DELETE FROM uploads WHERE item = ${id.hex()}".exec()?
+    let _ = st.uploads.remove(id)
+    for i in mut st.items {
+        if i.id != id { continue }
+        i.poster = ""
+        i.poster_modified = 0
+        // A scan looks at whole entries of a library's folder.
+        for l in st.libraries { for f in l.folders { if l.id == i.library && notice.within(i.path, f) {
+            let rest = i.path[f.len()..].clone()
+            let from: u64 = if rest.starts_with("/") { 1 } else { 0 }
+            let name = rest[from..].clone()
+            let entry = name.split("/")[0].clone()
+            st.look.push(std.path.join(f, entry))
+        } } }
+    }
+    st.scan_wanted = true
+    st.redress(id)?
+    old
+}
+/// The file that was uploaded for an item, or nothing.
+pub fn State.uploaded(st: State, id: Id) -> str {
+    let .Some(u) = st.uploads.get_view(id) else { return "" }
+    if u.kind.is_empty() { "" } else { st.upload_path(id, u.kind, u.modified) }
+}
+priv fn State.redress(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    let .Some(at) = st.items.find_index({ i => i.id == id }) else { return }
+    let i = st.items[at].clone()
+    st.dress(mut i)
+    let _ = sql"UPDATE items SET poster = ${i.poster}, poster_modified = ${i.poster_modified}, still = ${bit(i.still)} WHERE id = ${id.hex()}".exec()?
+    st.items[at] = move i
+    if !st.ears.is_empty() { st.altered.push(id) }
+    st.arrange()
+}
+
 /// Forgets a library and its items. The files stay, and so do their IDs if it's added again.
 pub fn State.remove_library(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx =>
@@ -572,6 +640,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         if st.item(item.id) is .Some(old) {
             item.added = old.added
             if same { item.media = old.media.clone() }
+            st.dress(mut item)
             if item == old { continue }
         }
         changed.push(move item)
