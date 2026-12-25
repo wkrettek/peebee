@@ -78,6 +78,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
 | DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
+| DIFF-1160 | Episodes without a season, right in a show's folder | puts them in "Season Unknown" | puts them in season 1 (SHOW-6) | A show with one season is often kept like that |
+| DIFF-1161 | A season's folder that starts with the show's name, such as `Kilo Season 2` | a season without a number, after the others | season 2 | The folder says which it is |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -234,7 +236,9 @@ shares one address.
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
-| SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name` or `Series 4`. |
+| SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name`, `Series 4`, `5`, `6th Season`, `Show.S07.1080p.WEB`, or the word for it in another language, such as `Staffel 8` or `Säsong 9`. |
+| SHOW-11 | Episodes are found in folders of their own, inside a season's or right in the show's. A video that is alone in such a folder may leave its number to the folder's name. In a folder that names no season, only files that name season and episode count. |
+| SHOW-12 | Episodes named as anime usually is, `[Group] Name - 05 [1080p]`, are numbered, also as `05v2` and with `_` for spaces. |
 
 ### Images
 

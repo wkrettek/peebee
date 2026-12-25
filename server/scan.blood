@@ -448,52 +448,69 @@ priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
     if out.len() == 1 && peebee.names.split_year(folder).1 is .Some(_) { [] } else { out }
 }
 
-/// A show is a folder of season folders, or of episodes, or of both.
+/// A show while its folders are gone through.
+priv struct Show { library: peebee.Id, at: str, title: str, series: peebee.Id, seasons: Vec<i64> = [], taken: Set<peebee.Id> = Set.new() }
+
+/// A show is a folder with episodes, in folders for its seasons or not.
 priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if !(e.kind is .Dir) { return }
     let at = std.path.join(root, e.name)
     let (name, year) = peebee.names.split_year(e.name)
     let series = job.secret.id("Series", at)
-    let seasons: Vec<i64> = []
-    let taken: Set<peebee.Id> = Set.new()
-    let title = peebee.names.fold(name)
+    let s = Show { library, at: at.clone(), title: peebee.names.fold(name), series }
     let inside = listing(at, mut out)
     let (poster, poster_modified) = picture_in(job, at, inside)
-    let beside_seasons = texts_in(inside)
-    for part in inside {
-        let files: Vec<std.sys.DirEntry> = [part.clone()]
-        let dir = at.clone()
-        let own: Option<Map<str, Vec<str>>> = .None
-        let folder: Option<i64> = .None
-        if part.kind is .Dir {
-            folder = peebee.names.season_number(part.name)
-            if folder is .None { continue }
-            dir = std.path.join(at, part.name)
-            files = listing(dir, mut out)
-            own = .Some(texts_in(files))
-        }
-        for f in files {
-            if !is_film(f) || peebee.names.is_extra(peebee.names.split_ext(f.name).0) { continue }
-            let stem = peebee.names.split_ext(f.name).0
-            let (in_name, number) = peebee.names.episode_numbers(stem, title)
-            // Beside the seasons, a video without a number is more likely a trailer than an episode.
-            if folder is .None && number is .None { continue }
-            let n = folder ?? in_name ?? 1
-            let season = job.secret.id("Season", "$at#$n")
-            if !seasons.contains(n) { seasons.push(n) }
-            let path = std.path.join(dir, f.name)
-            // Known by its number, so a better copy is the same episode (DIFF-20). A second file with the
-            // same number, or one without, is known by its path.
-            let id = if number is .Some(e) { job.secret.id("Episode", "$at#$n#$e") } else { job.secret.id("Episode", path) }
-            if !taken.insert(id) { id = job.secret.id("Episode", path) }
-            add(peebee.Item { id, kind: .Episode, library, parent: season, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(stem)}", search: peebee.names.fold(stem), name: stem, number, season_number: .Some(n), series: .Some(series), season: .Some(season), path }, if own is .Some(t) { t } else { beside_seasons }, job, bell, mut out)
-        }
-    }
-    if seasons.is_empty() { return }
+    show_part(mut s, at, inside, "", .None, [], job, bell, mut out)
+    if s.seasons.is_empty() { return }
     out.found.push(peebee.Found { item: peebee.Item { id: series, kind: .Series, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), name, year, path: at.clone(), poster, poster_modified } })
-    for n in seasons {
+    for n in s.seasons {
         let title = if n == 0 { "Specials" } else { "Season $n" }
         out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: padded(n), search: peebee.names.fold(title), name: title, number: .Some(n), series: .Some(series), path: at.clone() } })
+    }
+}
+
+/// Goes through `dir`, a show's own folder or one inside it called `folder`. `season` is what the folders so
+/// far say, and `above` are those that this one is in.
+priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: str, season: Option<i64>, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let texts = texts_in(inside)
+    // One episode in a folder of its own may leave its number to the folder.
+    let alone = inside.filter({ f => is_film(f) && !is_aside(f) }).len() == 1
+    let chain = above.clone()
+    if inside.any({ f => f.kind is .Dir }) { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(dir))) is .Ok(st) { chain.push(st) } }
+    for f in inside {
+        if bell.is_closed() { return }
+        let path = std.path.join(dir, f.name)
+        if f.kind is .Dir {
+            if peebee.names.is_extras_folder(f.name) || chain.len() >= DEEPEST { continue }
+            let here = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => {
+                out.unread.push(path)
+                continue
+            } }
+            // A link may lead back to a folder that this one is in.
+            if chain.any({ a => a.dev == here.dev && a.inode == here.inode }) { continue }
+            let own = peebee.names.season_number(f.name) ?? (if folder.is_empty() { peebee.names.bare_number(f.name) } else { .None })
+            let files = listing(path, mut out)
+            show_part(mut s, path, files, f.name, if own is .Some(_) { own } else { season }, chain, job, bell, mut out)
+            continue
+        }
+        let stem = peebee.names.split_ext(f.name).0
+        if !is_film(f) || peebee.names.is_extra(stem) { continue }
+        let (in_name, number) = peebee.names.episode_numbers(stem, s.title)
+        if number is .None && alone && !folder.is_empty() {
+            let (a, b) = peebee.names.episode_numbers(folder, s.title)
+            if a is .Some(_) { (in_name, number) = (a, b) }
+        }
+        // Beside the seasons, a video without a number is more likely a trailer than an episode. In a folder
+        // that says nothing, it has to name its season too.
+        if season is .None && (number is .None || (!folder.is_empty() && in_name is .None)) { continue }
+        let n = season ?? in_name ?? 1
+        let part = job.secret.id("Season", "${s.at}#$n")
+        if !s.seasons.contains(n) { s.seasons.push(n) }
+        // Known by its number, so a better copy is the same episode (DIFF-20). A second file with the
+        // same number, or one without, is known by its path.
+        let id = if number is .Some(e) { job.secret.id("Episode", "${s.at}#$n#$e") } else { job.secret.id("Episode", path) }
+        if !s.taken.insert(id) { id = job.secret.id("Episode", path) }
+        add(peebee.Item { id, kind: .Episode, library: s.library, parent: part, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(stem)}", search: peebee.names.fold(stem), name: stem, number, season_number: .Some(n), series: .Some(s.series), season: .Some(part), path }, texts, job, bell, mut out)
     }
 }
 
