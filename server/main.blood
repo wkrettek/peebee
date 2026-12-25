@@ -1,7 +1,7 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: u16 = 8096, public: bool = false, help: bool = false, proxies: Vec<u32> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: u16 = 8096, public: bool = false, help: bool = false, check_video: bool = false, proxies: Vec<u32> = [] }
 priv struct BadOption { text: str }
 
 priv const USAGE: str = """
@@ -12,6 +12,9 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS]
   --public     listen on every address, not only this machine
   --proxy ADDRESS
                believe the X-Forwarded-For of a proxy there. One on this machine is always believed
+
+peebee --check-video
+               try what the graphics chip here can do, and print a report. Starts no server
 
 There is no HTTPS. Put Caddy or nginx in front of it before opening it to the internet.
 """
@@ -25,6 +28,10 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
         match name {
             "--public" => {
                 o.public = true
+                continue
+            }
+            "--check-video" => {
+                o.check_video = true
                 continue
             }
             "--help" | "-h" => {
@@ -64,6 +71,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 0
         }
+        if o.check_video { return if check.run() { 0 } else { 1 } }
         let why = try {
             run(o)?
             return 0

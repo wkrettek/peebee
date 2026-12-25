@@ -1,0 +1,356 @@
+/// `peebee --check-video`: finds out by trying what the graphics chip of this computer can do for films.
+///
+/// Drivers claim things that then fail, and nobody who works on Peebee has every chip. So this makes short
+/// films of its own, converts each in software and in every way that the chip might do it, looks whether the
+/// right pictures come out, and prints a report to send us. It never looks at anyone's films.
+namespace peebee.check
+
+/// Raise it when the report changes, so that two can be told apart.
+priv const EDITION: str = "1"
+/// How long each film is, in seconds, and how often it is played over while the time is taken.
+priv const LENGTH: u64 = 4
+priv const ROUNDS: u64 = 5
+/// How long one ffmpeg may take, in seconds.
+priv const PATIENCE: u64 = 300
+/// How far two pictures' points may lie apart on average, from 0 to 255, and still count as the same.
+/// Ways to turn HDR into ordinary colours differ more: ffmpeg's OpenCL is 21 from ours, and a film whose
+/// colours nobody changed is 37 from it.
+priv const SAME: f64 = 6.0
+priv const ALIKE: f64 = 30.0
+/// Six small pictures are compared, half a second apart: 16 by 9 points of three colours.
+priv const SAMPLE: u64 = 6 * 16 * 9 * 3
+
+/// A kind of film. `make` is how ffmpeg makes it, and `w` by `h` what it is converted to.
+priv struct Kind { name: str, file: str, make: Vec<str>, w: u64, h: u64, hdr: bool = false }
+
+/// A way to convert a film: what comes before `-i`, and what after.
+priv struct Way { name: str, before: Vec<str>, after: Vec<str> }
+
+/// How a try went. `speed` is how much faster than it plays, `busy` how many processors it kept busy, and
+/// `watts` what the processor and the chip in it took meanwhile, or 0 if that can't be read.
+@derive(Eq, Show)
+priv struct Went { speed: f64 = 0.0, busy: f64 = 0.0, watts: f64 = 0.0, off: f64 = -1.0, why: Vec<str> = [] }
+
+priv struct Chip { path: str, name: str, usable: bool }
+
+/// Prints the report. False if this computer can't be checked at all.
+pub fn run() -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.os.Libc, std.tasks.Tasks } {
+    let dir = std.os.temp_dir("/tmp", "peebee-check") catch { std.os.Errno { code } => {
+        std.sys.Stdio.eprintln("peebee: no folder in /tmp to work in: system error $code")
+        return false
+    } }
+    defer std.sys.Fs.remove_tree(dir) ?? ()
+    let version = ffmpeg(dir, ["-version"])
+    if !version.why.is_empty() {
+        std.sys.Stdio.eprintln("peebee: ffmpeg doesn't start: ${version.why[0]}")
+        return false
+    }
+    say("Peebee's check of video, edition $EDITION. It takes some minutes, and everything it prints is safe to share.\n")
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list("/sys/devices/system/cpu") catch { std.sys.IoError { .. } => [] }
+    let threads: u64 = 0
+    for e in entries { if is_processor(e.name) { threads += 1 } }
+    say("Processor: ${field(read("/proc/cpuinfo"), "model name")}, $threads threads")
+    say("System: ${read("/proc/sys/kernel/osrelease").trim()}, ${first_line(version.said)}")
+    let chips = found(dir)
+    for c in chips { say("Chip: ${c.name}${if c.usable { "" } else { ". Can't be used" }}") }
+    if chips.is_empty() { say("Chip: none, there is no /dev/dri/renderD*") }
+    if joules() is .None { say("Power: can't be read. Run this once more with sudo to have it measured") } else {
+        let (_, watts) = measured({ => std.sys.Clock.sleep(std.time.seconds(3)) })
+        say("Power: ${tenths(watts)} W while nothing is converted")
+    }
+    peebee.light.prepare(dir, "HDR10") catch { std.sys.IoError { path, kind } => {
+        std.sys.Stdio.eprintln("peebee: $path: $kind")
+        return false
+    } }
+    for k in kinds() { one(dir, k, chips) }
+    say("\nThat is all. Please send us the whole of it.")
+    true
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+priv fn is_processor(name: str) -> bool { name.len() > 3 && name.starts_with("cpu") && (std.num.parse_u64(name[3..]) ?? std.u64.MAX) != std.u64.MAX }
+
+priv fn kinds() -> Vec<Kind> {
+    let x265 = ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none"]
+    // The test picture has the strongest colours there are, at 10,000 nits. No film has that, and each way makes
+    // something else of it. So it is made about as pale and dim as films are.
+    let hdr: Vec<str> = ["-vf", "hue=s=0.5,lutyuv=y=(val-minval)*0.6+minval", "-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "bt2020nc"
+        "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=none:hdr10=1:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50):max-cll=1000,300"]
+    [
+        Kind { name: "H.264, 1080p", file: "h264.mkv", make: ["-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast"], w: 1280, h: 720 }
+        Kind { name: "HEVC, 1080p", file: "hevc.mkv", make: both(["-pix_fmt", "yuv420p"], x265), w: 1280, h: 720 }
+        Kind { name: "HEVC 10 bit, 1080p", file: "hevc10.mkv", make: both(["-pix_fmt", "yuv420p10le"], x265), w: 1280, h: 720 }
+        Kind { name: "AV1, 1080p", file: "av1.mkv", make: ["-pix_fmt", "yuv420p", "-c:v", "libsvtav1", "-preset", "12"], w: 1280, h: 720 }
+        Kind { name: "AV1 10 bit, 1080p", file: "av110.mkv", make: ["-pix_fmt", "yuv420p10le", "-c:v", "libsvtav1", "-preset", "12"], w: 1280, h: 720 }
+        Kind { name: "VP9, 1080p", file: "vp9.mkv", make: ["-pix_fmt", "yuv420p", "-c:v", "libvpx-vp9", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "8M"], w: 1280, h: 720 }
+        Kind { name: "HEVC 10 bit in HDR, 4K", file: "hdr.mkv", make: hdr, w: 1920, h: 1080, hdr: true }
+    ]
+}
+priv fn both(a: [str], b: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in a { out.push(x.clone()) }
+    for x in b { out.push(x.clone()) }
+    out
+}
+
+/// What the server does today, without the chip.
+priv fn software(k: Kind) -> Way {
+    let scale = "scale=${k.w}:${k.h}"
+    let light = if k.hdr { ":in_color_matrix=bt2020,${peebee.light.filters(peebee.light.table("HDR10") ?? "")}" } else { ",format=yuv420p" }
+    Way { name: "in software", before: [], after: ["-vf", "$scale$light", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21"] }
+}
+
+/// Every way that the chip at `path` might convert this kind of film. All but the last few never have the
+/// pictures leave the chip.
+priv fn ways(k: Kind, path: str) -> Vec<Way> {
+    let device: Vec<str> = ["-init_hw_device", "drm=card:$path", "-init_hw_device", "vaapi=chip@card", "-filter_hw_device", "chip"]
+    let on = both(device, ["-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"])
+    let encode = ["-c:v", "h264_vaapi", "-rc_mode", "CQP", "-qp", "23"]
+    let size = "w=${k.w}:h=${k.h}"
+    let out: Vec<Way> = []
+    if !k.hdr {
+        out.push(Way { name: "all on the chip", before: on.clone(), after: both(["-vf", "scale_vaapi=$size:format=nv12"], encode) })
+        if k.file == "h264.mkv" {
+            out.push(Way { name: "all on the chip, to HEVC", before: on.clone(), after: ["-vf", "scale_vaapi=$size:format=nv12", "-c:v", "hevc_vaapi", "-rc_mode", "CQP", "-qp", "25"] })
+            out.push(Way { name: "all on the chip, to AV1", before: on.clone(), after: ["-vf", "scale_vaapi=$size:format=nv12", "-c:v", "av1_vaapi", "-rc_mode", "CQP", "-qp", "110"] })
+            out.push(Way { name: "all on the chip, at a set bitrate", before: on.clone(), after: ["-vf", "scale_vaapi=$size:format=nv12", "-c:v", "h264_vaapi", "-rc_mode", "VBR", "-b:v", "4M", "-maxrate", "6M", "-bufsize", "12M"] })
+        }
+        out.push(Way { name: "read in software, the rest on the chip", before: device, after: both(["-vf", "format=nv12,hwupload,scale_vaapi=$size"], encode) })
+        out.push(Way { name: "read and made smaller on the chip, the rest in software", before: on.clone(), after: ["-vf", "scale_vaapi=$size:format=nv12,hwdownload,format=nv12,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "21"] })
+        return out
+    }
+    let plain = "color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    let vulkan = both(["-init_hw_device", "drm=card:$path", "-init_hw_device", "vaapi=chip@card", "-init_hw_device", "vulkan=draw@card", "-filter_hw_device", "draw"], ["-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"])
+    let opencl = both(["-init_hw_device", "drm=card:$path", "-init_hw_device", "vaapi=chip@card", "-init_hw_device", "opencl=draw@chip", "-filter_hw_device", "draw"], ["-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"])
+    let placebo = "libplacebo=$size:format=nv12:tonemapping=bt.2390:$plain"
+    let cl = "tonemap_opencl=tonemap=hable:desat=0:t=bt709:p=bt709:m=bt709:r=tv:format=nv12"
+    let small = "scale_vaapi=$size:format=p010"
+    for (name, before, filters) in [
+        ("colours by VA-API", on.clone(), "tonemap_vaapi=format=nv12:t=bt709:p=bt709:m=bt709,scale_vaapi=$size"),
+        ("colours by Vulkan", vulkan.clone(), "$small,hwmap,$placebo,hwmap=derive_device=vaapi:reverse=1,format=vaapi"),
+        ("colours by Vulkan, mapped the other way", vulkan.clone(), "$small,hwmap=derive_device=vulkan,$placebo,hwmap=derive_device=vaapi,format=vaapi"),
+        ("colours by Vulkan, by way of memory", vulkan.clone(), "$small,hwdownload,format=p010,hwupload,$placebo,hwdownload,format=nv12,hwupload=derive_device=vaapi"),
+        ("colours by OpenCL", opencl.clone(), "$small,hwmap,$cl,hwmap=derive_device=vaapi:reverse=1,format=vaapi"),
+        ("colours by OpenCL, by way of memory", opencl.clone(), "$small,hwdownload,format=p010,hwupload,$cl,hwdownload,format=nv12,hwupload=derive_device=vaapi"),
+        ("colours in software, the rest on the chip", on.clone(), "$small,hwdownload,format=p010,scale=in_color_matrix=bt2020,${peebee.light.filters(peebee.light.table("HDR10") ?? "")},format=nv12,hwupload"),
+    ] { out.push(Way { name: name.clone(), before: before.clone(), after: both(["-vf", filters.clone()], encode) }) }
+    out
+}
+
+/// Makes a film of kind `k`, and says how each way to convert it goes.
+priv fn one(dir: str, k: Kind, chips: Vec<Chip>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
+    say("\n${k.name} to ${k.h}p")
+    let from = "testsrc2=size=${if k.hdr { "3840x2160" } else { "1920x1080" }}:rate=24:duration=$LENGTH"
+    let made = ffmpeg(dir, both(both(["-f", "lavfi", "-i", from], k.make), ["-g", "48", "-y", k.file.clone()]))
+    if !made.why.is_empty() {
+        say("  can't be tried, this ffmpeg doesn't make such films: ${made.why[made.why.len() - 1]}")
+        return
+    }
+    let way = software(k)
+    let went = converted(dir, k, way, "right.mkv")
+    say(told(way.name, went, false))
+    if !went.why.is_empty() { return }
+    let right = sample(dir, "right.mkv")
+    let best: Option<Way> = .None
+    for c in chips {
+        if !c.usable { continue }
+        if chips.len() > 1 { say("  with ${c.name}") }
+        for w in ways(k, c.path) {
+            let went = converted(dir, k, w, "out.mkv")
+            if went.why.is_empty() {
+                went.off = apart(right, sample(dir, "out.mkv"))
+                if best is .None && went.off >= 0.0 && went.off <= (if k.hdr { ALIKE } else { SAME }) { best = .Some(w.clone()) }
+            }
+            say(told(w.name, went, k.hdr))
+        }
+        std.sys.Fs.remove("$dir/out.mkv") ?? ()
+    }
+    if k.file == "h264.mkv" { subtitles(dir, k, chips) }
+    // How many viewers there may be at once. The three kinds stand for easy, usual and hard films.
+    if best is .Some(w) && (k.file == "h264.mkv" || k.file == "hevc10.mkv" || k.hdr) {
+        for many in [2u64, 4] {
+            let all = together(dir, k, w, many)
+            say("  $many at once, ${w.name}: ${if all < 0.0 { "failed" } else { "each ${tenths(all)} times as fast as it plays" }}")
+        }
+    }
+    std.sys.Fs.remove("$dir/${k.file}") ?? ()
+}
+
+/// The same with a picture laid over a quarter of the film that half shows what is under it, as subtitles are drawn in.
+priv fn subtitles(dir: str, k: Kind, chips: Vec<Chip>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    let picture = ["-f", "lavfi", "-i", "color=c=white@0.5:size=640x360:rate=24:duration=${LENGTH * ROUNDS},format=bgra"]
+    let end = ["-map", "[v]"]
+    let plain = software(k)
+    let w = Way { name: "subtitles drawn in, in software", before: [], after: both(both(picture, ["-filter_complex", "[0:v]scale=${k.w}:${k.h}[p];[p][1:v]overlay=320:180,format=yuv420p[v]"]), both(end, plain.after.view_of()[2..])) }
+    let went = converted(dir, k, w, "drawn.mkv")
+    say(told(w.name, went, false))
+    let right = sample(dir, "drawn.mkv")
+    for c in chips {
+        if !c.usable { continue }
+        let on = ways(k, c.path)[0].clone()
+        let w = Way { name: "subtitles drawn in, all on the chip", before: on.before, after: both(both(picture, ["-filter_complex", "[0:v]scale_vaapi=w=${k.w}:h=${k.h}:format=nv12[p];[1:v]hwupload[s];[p][s]overlay_vaapi=x=320:y=180[v]"]), both(end, on.after.view_of()[2..])) }
+        let went = converted(dir, k, w, "out.mkv")
+        if went.why.is_empty() { went.off = apart(right, sample(dir, "out.mkv")) }
+        say(told(w.name, went, false))
+    }
+}
+
+priv fn command(k: Kind, w: Way, to: str) -> Vec<str> {
+    both(both(both(["-benchmark"], w.before), ["-stream_loop", "${ROUNDS - 1}", "-i", k.file.clone()]), both(w.after, ["-an", "-y", to.clone()]))
+}
+priv fn converted(dir: str, k: Kind, w: Way, to: str) -> Went needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let (said, watts) = measured({ => ffmpeg(dir, command(k, w, to)) })
+    if !said.why.is_empty() { return Went { why: said.why } }
+    let went = read_times(said.said, (LENGTH * ROUNDS).to_f64())
+    went.watts = watts
+    went
+}
+
+/// How fast the slowest of `many` at once is, or below 0 if one fails.
+priv fn together(dir: str, k: Kind, w: Way, many: u64) -> f64 needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let runs = Vec.new_linear<std.tasks.Task<Went, std.tasks.NoError>>()
+        for n in 0..many { runs.push_linear(fork { converted(dir, k, w, "many$n.mkv") }) }
+        let least: f64 = 1000000.0
+        Vec.drain_with(move runs) { move t =>
+            let went = std.tasks.Task.join_ok(move t)
+            least = std.f64.min(least, if went.why.is_empty() { went.speed } else { -1.0 })
+        }
+        for n in 0..many { std.sys.Fs.remove("$dir/many$n.mkv") ?? () }
+        least
+    }
+}
+
+priv fn told(name: str, w: Went, hdr: bool) -> str {
+    if !w.why.is_empty() {
+        let out = "  $name: failed"
+        for l in w.why { out.push("\n    $l") }
+        return out
+    }
+    let out = "  $name: ${tenths(w.speed)} times as fast as it plays, ${tenths(w.busy)} processors busy"
+    if w.watts > 0.0 { out.push(", ${tenths(w.watts)} W") }
+    if w.off >= 0.0 { out.push(if w.off <= (if hdr { ALIKE } else { SAME }) { ", right pictures (${tenths(w.off)} off)" } else { ", WRONG PICTURES (${tenths(w.off)} off)" }) }
+    out
+}
+
+/// The graphics chips that Linux lets programs work with.
+priv fn found(dir: str) -> Vec<Chip> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<Chip> = []
+    let all = std.sys.Fs.list("/dev/dri") catch { std.sys.IoError { .. } => return out }
+    for e in all {
+        if !e.name.starts_with("renderD") { continue }
+        let path = "/dev/dri/${e.name}"
+        let maker = match read("/sys/class/drm/${e.name}/device/vendor").trim() { "0x1002" => "AMD", "0x8086" => "Intel", "0x10de" => "NVIDIA", "" => "maker unknown", v => "maker $v" }
+        // ffmpeg says which driver it found, and what the driver calls the chip.
+        let said = ffmpeg(dir, ["-v", "level+verbose", "-init_hw_device", "drm=card:$path", "-init_hw_device", "vaapi=chip@card", "-f", "lavfi", "-i", "nullsrc=size=64x64", "-frames:v", "1", "-f", "null", "-"])
+        let driver = ""
+        for l in said.said.split("\n") { if l.contains("VA-API driver: ") || l.contains("VAAPI driver: ") { driver = after(l, "driver: ") } }
+        let why = if said.why.is_empty() { "" } else { ", ${said.why[0]}" }
+        out.push(Chip { path, name: "${e.name}, $maker${if driver.is_empty() { "" } else { ", $driver" }}$why", usable: said.why.is_empty() })
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+priv fn after(l: str, word: str) -> str { let at = l.find(word) ?? return ""; l[at + word.len()..].clone() }
+
+/// What an ffmpeg said. `why` is empty if it did what it was asked.
+priv struct Said { said: str, why: Vec<str> = [] }
+
+priv fn ffmpeg(dir: str, args: [str]) -> Said needs { std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.cwd = dir.clone()
+    // In its own folder and with short names, so that nothing it says names a person's folders.
+    cmd.args = both(["-nostdin", "-hide_banner", "-nostats", "-v", "level+info"], args)
+    cmd.timeout_ns = PATIENCE * 1000000000
+    try {
+        let out = std.sys.Process.run(cmd)?
+        Said { said: "${out.stdout}${out.stderr}" }
+    } catch {
+        std.sys.Nonzero { output } => Said { said: output.stderr, why: reasons(output.stderr) }
+        std.sys.IoError { kind, .. } => Said { said: "", why: [if kind is .TimedOut { "took longer than $PATIENCE s" } else { "could not start: $kind" }] }
+    }
+}
+
+/// The first few errors in what ffmpeg said. The later ones only follow from them.
+priv fn reasons(said: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in said.split("\n") {
+        let at = l.find("[error] ") ?? l.find("[fatal] ") ?? continue
+        let what = l[at + 8..].trim()
+        if !what.is_empty() && !out.contains(what) && out.len() < 4 { out.push(what.clone()) }
+    }
+    if out.is_empty() { out.push("ffmpeg didn't say why") }
+    out
+}
+
+/// Reads `bench: utime=1.500s stime=0.500s rtime=4.000s` for a film of `length` seconds.
+priv fn read_times(said: str, length: f64) -> Went {
+    let real = seconds_at(said, "rtime=")
+    if real <= 0.0 { return Went { why: ["ffmpeg didn't say how long it took"] } }
+    Went { speed: length / real, busy: (seconds_at(said, "utime=") + seconds_at(said, "stime=")) / real }
+}
+priv fn seconds_at(said: str, key: str) -> f64 {
+    let rest = after(said, key)
+    std.num.parse_f64(rest[0..rest.find("s") ?? return 0.0]) ?? 0.0
+}
+
+/// Six small pictures from a film, as bytes. Read in software, so that the chip doesn't judge itself.
+priv fn sample(dir: str, film: str) -> Vec<u8> needs { std.sys.Process, std.sys.Fs } {
+    let said = ffmpeg(dir, ["-i", film.clone(), "-vf", "fps=2,scale=16:9:flags=area,format=rgb24", "-frames:v", "6", "-f", "rawvideo", "-y", "sample"])
+    if !said.why.is_empty() { return [] }
+    std.sys.Fs.read("$dir/sample") catch { std.sys.IoError { .. } => [] }
+}
+
+/// How far the points of two samples lie apart on average, up to 255.
+priv fn apart(a: Vec<u8>, b: Vec<u8>) -> f64 {
+    if a.len() != SAMPLE || b.len() != SAMPLE { return 255.0 }
+    let sum: u64 = 0
+    for i in 0..a.len() { sum += (if a[i] > b[i] { a[i] - b[i] } else { b[i] - a[i] }).to_u64() }
+    sum.to_f64() / SAMPLE.to_f64()
+}
+
+/// The energy that the processor, with a chip that is part of it, has used so far. Only root may read it.
+priv fn joules() -> Option<f64> needs { std.sys.Fs } {
+    let n = std.num.parse_u64(read("/sys/class/powercap/intel-rapl:0/energy_uj").trim()) ?? return .None
+    .Some(n.to_f64() / 1000000.0)
+}
+/// What `work` gives, and how many watts were used meanwhile, or 0 if that can't be known.
+priv fn measured<T>(work: || -> T) -> (T, f64) needs { std.sys.Fs, std.sys.Clock } {
+    let (from, began) = (joules(), std.sys.Clock.now())
+    let out = work()
+    let (to, ended) = (joules(), std.sys.Clock.now())
+    // The counter starts over now and then.
+    let watts = if from is .Some(a) && to is .Some(b) && b > a && ended > began { (b - a) / ((ended - began).to_f64() / 1000000000.0) } else { 0.0 }
+    (out, watts)
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" } }
+priv fn first_line(s: str) -> str { s.split("\n")[0].clone() }
+/// What stands after `name` and a colon in a file such as `/proc/cpuinfo`.
+priv fn field(s: str, name: str) -> str {
+    for l in s.split("\n") { if l.starts_with(name) { return after(l, ": ") } }
+    "unknown"
+}
+/// `v` with one digit after the point.
+priv fn tenths(v: f64) -> str {
+    let n = (v * 10.0 + 0.5).to_u64()
+    "${n / 10}.${n % 10}"
+}
+
+test "what ffmpeg says is understood" {
+    let w = read_times("frame=1\n[info] bench: utime=1.500s stime=0.500s rtime=4.000s\n[info] bench: maxrss=1KiB", 20.0)
+    assert w == Went { speed: 5.0, busy: 0.5 } && !read_times("nothing", 20.0).why.is_empty()
+    let said = "[info] Input\n[AVHWDeviceContext @ 0x55] [error] No VA display found for device\n[error] No VA display found for device\n[fatal] Error parsing\n[warning] x"
+    assert reasons(said) == ["No VA display found for device", "Error parsing"] && reasons("") == ["ffmpeg didn't say why"]
+    assert tenths(12.34) == "12.3" && tenths(0.96) == "1.0" && is_processor("cpu12") && !is_processor("cpufreq")
+}
+
+test "wrong pictures are noticed" {
+    let a: Vec<u8> = std.Vec.filled(SAMPLE, 100u8)
+    let b: Vec<u8> = std.Vec.filled(SAMPLE, 103u8)
+    assert apart(a, a) == 0.0 && apart(a, b) == 3.0 && apart(b, a) == 3.0 && apart(a, []) == 255.0
+    assert told("x", Went { speed: 2.0, busy: 0.5, off: 3.0 }, false) == "  x: 2.0 times as fast as it plays, 0.5 processors busy, right pictures (3.0 off)"
+    assert told("x", Went { speed: 2.0, off: 30.0 }, false).contains("WRONG") && !told("x", Went { speed: 2.0, off: 30.0 }, true).contains("WRONG")
+    assert told("x", Went { why: ["a", "b"] }, false) == "  x: failed\n    a\n    b"
+}
