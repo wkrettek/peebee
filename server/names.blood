@@ -163,6 +163,38 @@ pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
     (season, .None)
 }
 
+/// The last episode in a file that starts with `number` and holds more than one, as in `S01E01-E02`,
+/// `S01E01E02`, `1x01-02` or `S01E01-S01E02`. What stands after a dash may be something else, such as `1080p`.
+pub fn last_episode(stem: str, number: i64) -> Option<i64> {
+    let low = fold(stem)
+    let bs: [u8] = low
+    for i in 1..bs.len {
+        let .Some((n, end)) = number_at(bs, i) else { continue }
+        if n != number { continue }
+        let marked = match bs[i - 1] { 'e' => i == 1 || std.text.is_ascii_digit(bs[i - 2]) || edge(bs, i - 2), 'x' => i > 1 && std.text.is_ascii_digit(bs[i - 2]), _ => !std.text.is_ascii_digit(bs[i - 1]) && low[0..i].trim().ends_with("episode") }
+        if !marked { continue }
+        let last = number
+        while end < bs.len {
+            let dash = bs[end] == '-'
+            let at = if dash { end + 1 } else { end }
+            // The season again, in `S01E01-S01E02` and `1x01-1x02`
+            if dash && at < bs.len {
+                let from = if bs[at] == 's' { at + 1 } else { at }
+                if number_at(bs, from) is .Some((_, to)) && to + 1 < bs.len && bs[to] == (if from > at { 'e' } else { 'x' }) && std.text.is_ascii_digit(bs[to + 1]) { at = to }
+            }
+            let named = at < bs.len && (bs[at] == 'e' || bs[at] == 'x') && (bs[at] == 'e' || at > end + 1)
+            if !dash && !named { break }
+            let .Some((next, to)) = number_at(bs, if named { at + 1 } else { at }) else { break }
+            // No file holds so many that this is one of them.
+            if next <= last || next > last + 50 || !(edge(bs, to) || bs[to] == 'e') { break }
+            last = next
+            end = to
+        }
+        return if last > number { .Some(last) } else { .None }
+    }
+    .None
+}
+
 /// "Season" as folders say it, folded: in English, German, French, Spanish and Portuguese, Danish, Swedish,
 /// Norwegian, Italian, Dutch, Polish and Turkish, Russian, Finnish, Japanese and Korean.
 priv const SEASONS: [str; 15] = ["season", "series", "staffel", "saison", "temporada", "saeson", "sasong", "sesong", "stagione", "seizoen", "sezon", "сезон", "kausi", "シーズン", "시즌"]
@@ -331,6 +363,11 @@ test "episode numbers are found in file names" {
     for name in ["plain", "Yes1e2", "The 100", "2001 A Name", "Name Part 2", "Kilo 1080p", "Kilo 1920x1080", "3 Friends", "100% Name", "Kilo", "Kilometre 5", ""] {
         assert episode_numbers(name, "kilo") == (.None, .None)
     }
+}
+test "several episodes in one file" {
+    for name in ["Kilo S01E01-E02", "Kilo S01E01E02", "Kilo S01E01-02 - Name", "Kilo S01E01-S01E02", "Kilo 1x01-1x02", "Kilo 1x01-02", "Kilo Episode 1-2", "Kilo.s01e01-e02.1080p"] { assert last_episode(name, 1) == .Some(2) }
+    assert last_episode("S01E01-E02-E03", 1) == .Some(3) && last_episode("S01E01E02E03", 1) == .Some(3) && last_episode("S01E09-11", 9) == .Some(11)
+    for name in ["Kilo S01E01", "Kilo S01E01-1080p", "Kilo S01E01-720p", "Kilo S01E01-x264", "Kilo S01E01-264", "Kilo S01E01 - 02 Again", "Kilo S01E01-E01", "Kilo S01E01-", "Kilo S01E01-S01", "01-02", "Kilo 1", ""] { assert last_episode(name, 1) is .None }
 }
 test "season folders" {
     assert season_number("Season 02") == .Some(2)
