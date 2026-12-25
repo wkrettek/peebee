@@ -13,6 +13,7 @@
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
+#   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
 set -u
@@ -37,6 +38,7 @@ case "$what" in
     echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
+  play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
