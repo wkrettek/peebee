@@ -22,7 +22,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         "POST library/refresh" => {
             let _ = a.admin()?
-            st.scan_wanted = true
+            st.scan_all()
             .Some(peebee.status(204))
         }
         _ => .None
@@ -53,8 +53,9 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
         }
         j.close("]")
         // Peebee has none of these choices. Apps with strict types still need each one.
+        j.b("EnableRealtimeMonitor", l.watched)
         j.all(["EnableAutomaticSeriesGrouping"], true)
-        j.all(["EnablePhotos", "EnableRealtimeMonitor", "EnableLUFSScan", "EnableChapterImageExtraction", "ExtractChapterImagesDuringLibraryScan", "EnableTrickplayImageExtraction", "ExtractTrickplayImagesDuringLibraryScan", "SaveLocalMetadata", "EnableEmbeddedTitles", "EnableEmbeddedExtrasTitles", "EnableEmbeddedEpisodeInfos", "SkipSubtitlesIfEmbeddedSubtitlesPresent", "SkipSubtitlesIfAudioTrackMatches", "RequirePerfectSubtitleMatch", "SaveSubtitlesWithMedia", "SaveLyricsWithMedia", "SaveTrickplayWithMedia", "PreferNonstandardArtistsTag", "UseCustomTagDelimiters", "AutomaticallyAddToCollection"], false)
+        j.all(["EnablePhotos", "EnableLUFSScan", "EnableChapterImageExtraction", "ExtractChapterImagesDuringLibraryScan", "EnableTrickplayImageExtraction", "ExtractTrickplayImagesDuringLibraryScan", "SaveLocalMetadata", "EnableEmbeddedTitles", "EnableEmbeddedExtrasTitles", "EnableEmbeddedEpisodeInfos", "SkipSubtitlesIfEmbeddedSubtitlesPresent", "SkipSubtitlesIfAudioTrackMatches", "RequirePerfectSubtitleMatch", "SaveSubtitlesWithMedia", "SaveLyricsWithMedia", "SaveTrickplayWithMedia", "PreferNonstandardArtistsTag", "UseCustomTagDelimiters", "AutomaticallyAddToCollection"], false)
         j.n("AutomaticRefreshIntervalDays", 0)
         j.s("SeasonZeroDisplayName", "Specials")
         j.s("AllowEmbeddedSubtitles", "AllowAll")
@@ -74,16 +75,18 @@ priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> p
     if name.is_empty() || (kind != "movies" && kind != "tvshows") { fail peebee.Refuse { status: 400 } }
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
     let folders: Vec<str> = []
+    let watched = true
     for (k, v) in a.query { if k.eq_ignore_ascii_case("paths") { folders.push(v.clone()) } }
     if req.body_bytes().len() > 0 {
         let body = peebee.body_of(req)?
-        if body.get_view("LibraryOptions") is .Some(o) && o.get_view("PathInfos") is .Some(list) {
-            for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } }
+        if body.get_view("LibraryOptions") is .Some(o) {
+            if o.get_view("EnableRealtimeMonitor") is .Some(.Bool(on)) { watched = on }
+            if o.get_view("PathInfos") is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } } }
         }
     }
     for f in folders { if !(kind_of(f) is .Dir) { fail peebee.Refuse { status: 400 } } }
-    st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders })?
-    if a.q_is("refreshLibrary", "true") { st.scan_wanted = true }
+    st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders, watched })?
+    if a.q_is("refreshLibrary", "true") { st.scan_all() }
     peebee.status(204)
 }
 
@@ -100,58 +103,89 @@ struct Job {
     known: Map<str, (i64, i64, peebee.Id)>
     /// When each picture was last changed.
     pictures: Map<str, i64>
+    /// The films, shows and letters to look at, or nothing for everything. Whether someone asked for this.
+    only: Vec<str>, asked: bool
+    now: i64
 }
 
 /// What a scan brings back. `unread` is in [[peebee.Late]].
-struct Haul { found: Vec<peebee.Found> = [], unread: Vec<str> = [] }
+struct Haul { found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "" }
 
 /// Scans whenever `bell` rings, until it is closed.
-pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
     while (try bell.recv()).is_ok() {
-        let job = std.sync.Shared.with_mutex(state) { mut st => begin(mut st) }
+        let haul = Haul {}
+        let Some(job) = std.sync.Shared.with_mutex(state, { mut st => begin(mut st, mut haul) }) else {
+            peebee.finished(errands, 1, waker)
+            continue
+        }
         let ids: Vec<peebee.Id> = []
         for l in job.libraries { ids.push(l.id) }
-        let haul = walk(job, bell)
+        walk(job, bell, mut haul)
         // The server is stopping, so what was found is not the whole of it.
         if bell.is_closed() { return }
         std.sync.Shared.with_mutex(state) { mut st =>
-            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut haul.found), unread: std.mem.take(mut haul.unread) })
+            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut haul.found), unread: std.mem.take(mut haul.unread), only: job.only.clone() })
             st.scanning = false
+            if job.only.is_empty() { st.untidy = true }
+            if st.notice.learn(haul.seen, job.only.is_empty(), st.libraries, haul.mounts, std.sys.Clock.now() / 1000000) is .Some(advice) { std.sys.Stdio.eprintln("peebee: $advice") }
         }
         peebee.finished(errands, 1, waker)
     }
 }
 
-priv fn begin(mut st: peebee.State) -> Job {
+/// `None` if an earlier scan has done it all.
+priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sys.Clock } {
+    let all = std.mem.take(mut st.everything)
+    let asked = std.mem.take(mut st.asked)
+    let only = std.mem.take(mut st.look)
+    if all { only = [] } else if only.is_empty() { return .None }
     st.scanning = true
+    out.seen = st.notice.brief()
     let known: Map<str, (i64, i64, peebee.Id)> = Map.new()
     // A file that couldn't be read is tried again.
-    for i in st.items { if i.media.ticks > 0 { known.insert(i.path.clone(), (i.size, i.modified, i.id)) } }
+    for i in st.items { if i.media.ticks > 0 && wanted(i.path, only) { known.insert(i.path.clone(), (i.size, i.modified, i.id)) } }
     let pictures: Map<str, i64> = Map.new()
     for i in st.items { if !i.poster.is_empty() { pictures.insert(i.poster.clone(), i.poster_modified) } }
-    Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, pictures }
+    .Some(Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, pictures, only, asked, now: std.sys.Clock.wall().ns })
 }
 
-priv fn walk(job: Job, bell: std.sync.Channel<()>) -> Haul needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let out = Haul {}
+/// Whether `path` is in what is to be looked at.
+priv fn wanted(path: str, only: Vec<str>) -> bool { only.is_empty() || only.any({ o => peebee.notice.within(path, o) }) }
+
+priv fn walk(job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if job.only.is_empty() { out.mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? "" }
+    let fd = out.seen.fd
     for l in job.libraries {
+        out.seen.fd = if l.watched { fd } else { -1 }
         for root in l.folders {
+            if !job.only.is_empty() && !job.only.any({ o => peebee.notice.within(o, root) }) { continue }
             let inside = listing(root, mut out)
             // A drive that isn't mounted leaves an empty folder.
-            if inside.is_empty() { out.unread.push(root.clone()) }
+            if inside.is_empty() {
+                out.unread.push(root.clone())
+                if l.watched { out.seen.await_folder(root) }
+            }
+            if l.watched && job.only.is_empty() {
+                let real = std.sys.Fs.resolve(root) ?? root.clone()
+                if peebee.notice.is_far(out.mounts, real) { out.seen.far = true }
+                out.seen.places.push(root.clone())
+                out.seen.places.push(move real)
+            }
             let top: Vec<std.sys.Stat> = []
             if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))) is .Ok(st) { top.push(st) }
             for e in inside {
-                if bell.is_closed() { return out }
+                if bell.is_closed() { return }
+                if !wanted(std.path.join(root, e.name), job.only) { continue }
                 if l.kind == "tvshows" { show(l.id, root, e, job, bell, mut out) } else { let _ = film(l.id, root, e, top, job, bell, mut out) }
             }
         }
     }
-    out
 }
 
 /// What a folder holds in name order, without hidden files. Notes the folder, or a link in it, if it can't be read.
-priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee.notice.Kernel, std.sys.Fs } {
+    out.seen.watch(dir)
     let all: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => {
         out.unread.push(dir.clone())
         return []
@@ -180,13 +214,18 @@ priv fn film_in(files: Vec<std.sys.DirEntry>) -> Option<u64> {
 }
 
 /// Adds a file with what its header says, which is only read if the file has changed.
-priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn add(move i: peebee.Item, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(i.path)) catch { std.sys.IoError { .. } => {
         out.unread.push(i.path.clone())
         return
     } }
     i.size = st.len.to_i64()
     i.modified = st.modified.ns
+    // What was there before it stays until the new one is whole.
+    if out.seen.growing(i.path, i.modified, job.now, job.asked) {
+        out.unread.push(i.path.clone())
+        return
+    }
     // When this copy of the file came here. Its own date may be years older.
     i.added = std.num.max(st.changed.ns, st.modified.ns)
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
@@ -241,7 +280,7 @@ priv const DEEPEST: u64 = 16
 /// A film is a folder with a video in it, or a video on its own. A folder without a video of its own, or
 /// with several films side by side, is a box set, a letter or the like, so what is inside it counts too.
 /// `above` says which folders this one is in. Gives back whether it found anything.
-priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) -> bool needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let path = std.path.join(root, e.name)
     // A film in a folder of its own is known by the folder, so a better copy with another name is the
     // same film (DIFF-19).
@@ -293,7 +332,7 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, above: Vec<std.
     true
 }
 
-priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, picture: (str, i64), job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, picture: (str, i64), job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name: name.clone(), path: path.clone(), poster: picture.0.clone(), poster_modified: picture.1 }, job, bell, mut out)
 }
 
@@ -327,7 +366,7 @@ priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
 }
 
 /// A show is a folder of season folders, or of episodes, or of both.
-priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if !(e.kind is .Dir) { return }
     let at = std.path.join(root, e.name)
     let (name, year) = peebee.names.split_year(e.name)
