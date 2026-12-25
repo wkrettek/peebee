@@ -402,6 +402,23 @@ scenario('APP-1190 a film from television has its shape and clean edges', async 
     assert.ok(left < 60 && right > width - 60, `from ${left} to ${right} of ${width}`)
   } finally { await api.del('/Library/VirtualFolders?name=Television'); rmSync(dir, { recursive: true, force: true }) }
 })
+scenario('APP-1970 a jump in a recording goes where it should', async () => {
+  // Each second is brighter than the last. Between two keyframes are 8 s, and only there can a player start.
+  const dir = mkdtempSync(join(tmpdir(), 'recorded-')); mkdirSync(join(dir, 'Recorded (2005)'))
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=320x180:r=25:d=40,geq=lum='20+5*floor(N/25)':cb=128:cr=128", '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '200', '-keyint_min', '200', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', join(dir, 'Recorded (2005)/Recorded (2005).ts')])
+  assert.equal((await addLibrary(api, 'Recordings', 'movies', dir)).status, 204)
+  try {
+    await scan(api, 'the recording', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Recorded' && i.RunTimeTicks > 0)); await home(); await library('Recordings'); await app.click('Recorded', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+    await app.key('space'); await app.see('Play', { role: 'button' })
+    const { width } = await app.size(), f = join(dir, 'shot.png')
+    // A window shows black as 0 and white as 255, and the film has them at 16 and 235.
+    const shown = async () => { await app.screenshot(f); const d = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=40:40:${width / 2 - 20}:240`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-']); return ((d.reduce((a, b) => a + b) / d.length) * 219 / 255 + 16 - 20) / 5 }
+    for (let n = 0; n < 2; n++) {
+      const from = await app.position(); await app.key('right'); await until('the jump', async () => (await app.position()) >= from + 5, 8000)
+      const at = await app.position(); let last; await until(`the picture at ${at} s`, async () => { last = await shown(); return Math.abs(last - at) <= 1.5 }, 6000).catch(() => assert.fail(`${at} s was asked for, and ${last.toFixed(1)} s is shown`))
+    }
+  } finally { await api.del('/Library/VirtualFolders?name=Recordings'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-28 a film that cannot be played says so', async () => {
   const dir = join(person.home, 'broken'), name = 'Lost Reel (1999)'; mkdirSync(join(dir, name), { recursive: true })
   const f = join(dir, name, `${name}.mp4`); writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`))
@@ -526,7 +543,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'People', 'Add library', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume'], 'player') }
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -628,6 +645,18 @@ scenario('APP-1228 words in any writing', async () => {
     const look = async n => { const b = await app.find(n, 'button'); return execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', shot, '-vf', `crop=16:22:${Math.round(b.x + b.w / 2 - 8)}:${Math.round(b.y + 5)},format=gray`, '-f', 'rawvideo', '-']) }
     for (const [one, other] of pairs) { const a = await look(one), b = await look(other), off = a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 60 ? 1 : 0), 0); assert.ok(off > 20, `${one} and ${other} look the same (${off} dots differ)`) }
   } finally { for (const n of pairs.flat()) await api.del(`/Library/VirtualFolders?name=${encodeURIComponent(n)}&refreshLibrary=false`) }
+})
+scenario('APP-1229 faster and slower', async () => {
+  const is = want => until(`the speed at ${want}`, async () => (await app.see('Speed', { role: 'button' })).value === want, 3000)
+  // How many seconds of film go by in one.
+  const pace = async () => { const from = await app.position(), t = Date.now(); await sleep(3000); return (await app.position() - from) / ((Date.now() - t) / 1000) }
+  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
+  await is('2×'); await app.key(']'); await is('2×'); await moves(); await sleep(500); near(await pace(), 2, 0.4, 'twice as fast is')
+  await app.key('right'); await moves(); await is('2×')
+  if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
+  // Round to the slowest, also while it is paused.
+  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); await moves(); await sleep(500); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); await moves(); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

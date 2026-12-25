@@ -34,7 +34,8 @@ pub struct Plan {
 pub enum Order {
     /// The app is about to play from `at`, in microseconds. Starting now saves it a wait.
     Prepare { plan: Plan, at: i64 }
-    Playlist(Plan)
+    /// `small` if the app takes it compressed.
+    Playlist { plan: Plan, small: bool }
     /// The list that points to the playlist, in the words for a copied or for an encoded picture. Only here is
     /// it known which it will be.
     Master { plan: Plan, copied: str, encoded: str }
@@ -68,8 +69,13 @@ pub const RUNS: u64 = 6
 
 /// The usual length of a piece, in microseconds.
 priv const PIECE: i64 = 3000000
+/// The same for a picture that is encoded. A player waits for a whole one after a jump, and encoding it takes most of
+/// that time, so they are as short as they can be without costing much more to send.
+priv const SHORT: i64 = 1000000
 /// Copied video can only be cut where the film allows. With gaps longer than this it is encoded instead.
 priv const LONGEST: i64 = 30000000
+/// The counts of pieces below are for the usual length. Of short ones there are this many more.
+priv const THRICE: u64 = 3
 /// How many pieces ffmpeg may be ahead of the viewer before it is paused.
 priv const AHEAD: u64 = 20
 /// The same before the viewer has asked for any.
@@ -212,14 +218,13 @@ priv fn piece_number(line: [u8]) -> Option<u64> {
 
 priv fn kill(pid: u64) needs { std.sys.Process } { std.sys.Process.kill(pid, std.sys.SIGKILL) ?? () }
 
-/// Where to cut a film that is encoded: a short piece first, so that the picture is there sooner.
+/// Where to cut a film that is encoded.
 priv fn even_cuts(end: i64) -> Vec<i64> {
     let out: Vec<i64> = [0]
-    if end > 1000000 { out.push(1000000) }
-    let at = PIECE
+    let at = SHORT
     while at < end {
         out.push(at)
-        at += PIECE
+        at += SHORT
     }
     tidy(mut out, end)
     out
@@ -257,11 +262,15 @@ priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.s
     Stream { plan: move plan, dir: dir.clone(), cuts, end, zero: if copy { keys[0] } else { 0 }, copy, made, touched: now }
 }
 
+/// `count` usual pieces, in pieces of this stream.
+priv fn Stream.pieces(s: Stream, count: u64) -> u64 { if s.copy { count } else { count * THRICE } }
+
 /// Whether it is in pieces of MP4. A picture that has to be encoded after all goes into MPEG-TS, like any other.
 priv fn Stream.mp4(s: Stream) -> bool { s.plan.recipe.mp4 && s.copy }
 priv fn Stream.ending(s: Stream) -> str { if s.mp4() { "mp4" } else { "ts" } }
 
-priv fn Stream.playlist(s: Stream) -> http.Response {
+/// Every line repeats the query, so for a long film this is 2 MB, or a hundredth of that when it is `small`.
+priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
     let longest: i64 = 0
     let list = ""
     for i in 0..s.cuts.len() {
@@ -270,7 +279,8 @@ priv fn Stream.playlist(s: Stream) -> http.Response {
         list.push("#EXTINF:${seconds(lasts)},\nhls1/main/$i.${s.ending()}?${s.plan.query}\n")
     }
     let text = "#EXTM3U\n#EXT-X-VERSION:${if s.mp4() { "7" } else { "3" }}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:${(longest + 999999) / 1000000}\n#EXT-X-MEDIA-SEQUENCE:0\n${if s.mp4() { "#EXT-X-MAP:URI=\"hls1/main/-1.mp4?${s.plan.query}\"\n" } else { "" }}${list}#EXT-X-ENDLIST\n"
-    http.Response.text(200, text).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store")
+    let r = if small { http.Response.bytes(200, std.compress.gzip.compress_level(text, 1)).with_header("Content-Encoding", "gzip") } else { http.Response.text(200, text) }
+    r.with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store").with_header("Vary", "Accept-Encoding")
 }
 
 /// How long before a piece ffmpeg starts to read a file without an index, in microseconds. It lands anywhere
@@ -399,9 +409,9 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             while n + 1 < m.streams[i].cuts.len() && m.streams[i].cuts[n + 1] <= at { n += 1 }
             let _ = m.want(i, n, launches)
         }
-        .Playlist(plan) => {
+        .Playlist { plan, small } => {
             let i = m.stream(move plan)
-            if move waiter is .Some(w) { m.reply(move w, .Reply(m.streams[i].playlist())) }
+            if move waiter is .Some(w) { m.reply(move w, .Reply(m.streams[i].playlist(small))) }
         }
         .Master { plan, copied, encoded } => {
             let i = m.stream(move plan)
@@ -456,7 +466,7 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
 priv fn piece(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
     let path = if s.after_end(n) { "${s.dir}/$REST" } else { "${s.dir}/$n.${s.ending()}" }
     let skip = if s.mp4() { head_length(path) } else { 0 }
-    .File(peebee.files.Sending { path, mime: if s.mp4() { "video/mp4" } else { "video/mp2t" }, skip, more: "Cache-Control: no-store\r\n" })
+    .File(peebee.files.Sending { path, mime: if s.mp4() { "video/mp4" } else { "video/mp2t" }, skip, more: if s.after_end(n) { "Cache-Control: no-store\r\nX-Film-Over: 1\r\n" } else { "Cache-Control: no-store\r\n" } })
 }
 
 /// What comes before the pieces of a stream in MP4, taken from piece `n`.
@@ -614,8 +624,8 @@ priv fn Media.make_room(mut m: Media, need: i64) -> bool needs { std.sys.Process
 /// Pauses an ffmpeg that is far ahead of its viewer, and wakes it when the viewer comes near.
 priv fn Media.pace(mut m: Media, i: u64) needs { std.sys.Process } {
     let .Some(r) = m.streams[i].run else { return }
-    let limit = if m.streams[i].asked is .Some(n) { std.num.max(n, r.from) + AHEAD } else { r.from + AHEAD_UNASKED }
-    let hold = if r.paused { r.next + AHEAD / 4 > limit } else { r.next >= limit }
+    let limit = if m.streams[i].asked is .Some(n) { std.num.max(n, r.from) + m.streams[i].pieces(AHEAD) } else { r.from + AHEAD_UNASKED }
+    let hold = if r.paused { r.next + m.streams[i].pieces(AHEAD) / 4 > limit } else { r.next >= limit }
     if hold == r.paused { return }
     std.sys.Process.kill(r.pid, if hold { std.os.SIGSTOP } else { std.os.SIGCONT }) ?? ()
     m.streams[i].run = .Some(Run { paused: hold, ..r })
@@ -625,7 +635,7 @@ priv fn Media.pace(mut m: Media, i: u64) needs { std.sys.Process } {
 priv fn Media.trim(mut m: Media, i: u64) needs { std.sys.Fs } {
     let at = m.streams[i].asked ?? 0
     for n in 0..m.streams[i].made.len() {
-        if !m.streams[i].made[n] || (n + BEHIND >= at && n <= at + AHEAD * 2) { continue }
+        if !m.streams[i].made[n] || (n + m.streams[i].pieces(BEHIND) >= at && n <= at + m.streams[i].pieces(AHEAD) * 2) { continue }
         std.sys.Fs.remove("${m.streams[i].dir}/$n.${m.streams[i].ending()}") ?? ()
         m.streams[i].made[n] = false
     }
@@ -849,8 +859,8 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process } {
 }
 
 test "cuts of an encoded film" {
-    assert even_cuts(14000000) == [0, 1000000, 3000000, 6000000, 9000000, 12000000]
-    assert even_cuts(12200000).len() == 5
+    assert even_cuts(3700000) == [0, 1000000, 2000000, 3000000]
+    assert even_cuts(3400000).len() == 3
     assert even_cuts(300000) == [0]
 }
 test "cuts of a copied film" {
@@ -869,7 +879,9 @@ test "times and reports" {
 priv fn viewer(asked: Option<u64>, ahead: u64, began: u64) -> Stream fails { std.NotFound } {
     let id = peebee.Id.parse("00000000000000000000000000000001") ?? fail std.NotFound {}
     let plan = Plan { key: id, user: id, session: "", path: "", ticks: 3000000000, recipe: peebee.pick.Recipe { video: 0, audio: .None, copy_video: false, copy_audio: false }, size: (0, 0), codec: "h264", range: "SDR", laced: false, stretched: .None, guessed: false, query: "" }
-    let cuts = even_cuts(300000000)
+    // As in a film that is copied: 3 s each, after a first one of 1 s.
+    let cuts: Vec<i64> = [0, 1000000]
+    while cuts[cuts.len() - 1] < 297000000 { cuts.push((cuts[cuts.len() - 1] / PIECE + 1) * PIECE) }
     let made = Vec.filled(cuts.len(), false)
     if asked is .Some(n) { for i in 10..n + ahead + 1 { made[i] = true } }
     Stream { plan, dir: "", cuts, end: 300000000, zero: 0, copy: false, made, touched: 0, asked, first: 10, began, run: .Some(Run { id: 1, pid: 0, from: 10, next: 10 }) }

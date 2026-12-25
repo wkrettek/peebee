@@ -35,7 +35,7 @@ export function abilities() {
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
 export function player(v, hear) {
-  let on = false, hls = null, turn = 0, late = 0, alarm = 0, alert = -1, start = 0
+  let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, alert = -1, start = 0
   // Until the film is open the element says 0, whatever was asked of it.
   const at = () => v.readyState ? v.currentTime : start
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
@@ -51,7 +51,7 @@ export function player(v, hear) {
   }
   function clear() {
     on = false; turn++; alert = -1; ready(); clearTimeout(alarm)
-    hls?.destroy(); hls = null
+    hls?.destroy(); hls = null; over = false
     v.pause(); v.removeAttribute('src'); v.load()
   }
   const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
@@ -59,19 +59,25 @@ export function player(v, hear) {
   v.addEventListener('timeupdate', () => { if (!v.paused && !v.seeking && !v.ended && late !== -1) say('Playing') })
   v.addEventListener('pause', () => { if (!v.ended) say('Paused') })
   v.addEventListener('seeked', () => { if (v.paused && !v.ended) say('Paused') })
-  v.addEventListener('waiting', wait)
+  v.addEventListener('waiting', () => { wait(); finish() })
   v.addEventListener('ended', () => say('Ended'))
   v.addEventListener('error', () => { if (v.error) say('Failed') })
+  // Nothing comes after what is loaded, and that has been shown.
+  const finish = () => { if (over && on && !v.paused && v.readyState < 3) { over = false; say('Ended') } }
   const jobs = {
     async Play({ url, hls: list, at, going }) {
       clear(); on = true; start = at; wait()
       const mine = turn
-      // For pieces of MP4 it was `hls.js` and not the browser that said yes, in `abilities`.
-      if (!list || (v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url))) {
+      // Chrome can play a playlist by itself, and starts a film sooner than `hls.js`. But a jump first waits for the
+      // piece that is on its way, which takes long if it has to be encoded. Safari does it well, and only that way
+      // can the film go on on a television. For pieces of MP4 it was `hls.js` and not the browser that said yes, in
+      // `abilities`.
+      const own = v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url) && (v.webkitSetPresentationMode || /[?&]VideoCodec=copy\b/.test(url))
+      if (!list || own) {
         v.src = url
         if (at > 0) v.currentTime = at
       } else {
-        // Only fetched when it is needed. Browsers such as Firefox need it for every playlist.
+        // Only fetched when it is needed.
         const Hls = await import('./hls.js').then(m => m.default, () => null)
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
@@ -79,7 +85,11 @@ export function player(v, hear) {
         // A server that can't convert the film says 500 each time. By itself this would go on asking for a
         // minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0
-        hls.on(Hls.Events.FRAG_LOADED, () => { refused = 0 })
+        hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
+          refused = 0
+          // The film ended before its header said so. `hls.js` would ask for every place up to there, and never finish.
+          if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
+        })
         hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal || e.response?.code >= 500 && ++refused === 3) say('Failed') })
         hls.loadSource(url); hls.attachMedia(v)
       }
@@ -87,9 +97,19 @@ export function player(v, hear) {
     },
     Pause() { v.pause() },
     Resume() { go() },
-    Seek({ at }) { start = at; alert = -1; clearTimeout(alarm); v.currentTime = at },
+    Seek({ at }) {
+      start = at; alert = -1; clearTimeout(alarm)
+      // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
+      const held = Array.from({ length: v.buffered.length }, (_, i) => i).some(i => at >= v.buffered.start(i) && at < v.buffered.end(i) - 0.1)
+      const again = hls && (!held || over); over = false
+      if (again) hls.stopLoad()
+      v.currentTime = at
+      if (again) hls.startLoad(at)
+    },
     Alert({ at }) { alert = at; ring() },
     Volume({ level }) { v.volume = level },
+    // Opening a film sets it back to the usual one, which is this.
+    Speed({ rate }) { v.defaultPlaybackRate = v.playbackRate = rate; ring() },
     Stop: clear,
   }
   /// Puts the picture where the app left room for it.
@@ -129,7 +149,7 @@ export function player(v, hear) {
     session.playbackState = !film ? 'none' : film.going ? 'playing' : 'paused'
     where()
   }
-  if (session) for (const e of ['playing', 'pause', 'seeked', 'durationchange']) v.addEventListener(e, where)
+  if (session) for (const e of ['playing', 'pause', 'seeked', 'durationchange', 'ratechange']) v.addEventListener(e, where)
   // On an iPhone this changes nothing: only its own buttons do.
   v.volume = 0.5
   const loud = v.volume === 0.5

@@ -44,6 +44,8 @@ struct Track { index: i64, name: str, url: str, language: str }
 @derive(std.Json)
 pub struct Likes {
     pub volume: f64 = 1.0
+    /// How fast films go, where 1 is the usual speed.
+    pub speed: f64 = 1.0
     /// The language of the subtitles that were on last, or empty if they were turned off.
     pub subtitles: str = ""
 }
@@ -134,6 +136,9 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.ask_stream()
 }
 
+/// Whether files of this kind have no index, such as recordings from television.
+fn indexless(container: str) -> bool { match std.text.ascii_lower_str(container) { "ts" | "m2ts" | "mpegts" | "mpg" | "mpeg" => true, _ => false } }
+
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
@@ -181,6 +186,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         a.player.track = on
     }
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
+    if a.host.quick { a.todo.push(.Speed { rate: a.likes.speed }) }
     a.player.started = true
     let (width, height, rate): (i64, i64, f64) = (0, 0, 0.0)
     if s.get_view("MediaStreams") is .Some(streams) {
@@ -194,7 +200,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             rate = if t.get_view("RealFrameRate") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
         }
     }
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate })
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate, guessed: a.player.direct && indexless(text(s, "Container")) })
     // After a film that had to be converted after all, they are here or on their way.
     if a.player.cues.is_empty() && !a.expects(.Cues) { a.fetch_cues() }
 }
@@ -399,7 +405,7 @@ pub struct Playing {
     pub poster: str
     pub length: f64, pub at: f64
     pub going: bool
-    pub level: f64
+    pub level: f64, pub speed: f64
 }
 
 pub fn App.playing(a: App) -> Option<Playing> {
@@ -408,8 +414,37 @@ pub fn App.playing(a: App) -> Option<Playing> {
     let (by, poster) = if a.item(p.item) is .Some(i) { (i.series.clone(), i.poster.clone()) } else { ("", "") }
     .Some(Playing {
         title: p.title.clone(), by, poster: if poster.is_empty() { "" } else { "${a.me.server}$poster&fillWidth=512&fillHeight=768&quality=90" }
-        length: p.length, at: p.at, going: p.going, level: a.volume()
+        length: p.length, at: p.at, going: p.going, level: a.volume(), speed: if a.host.quick { a.likes.speed } else { 1.0 }
     })
+}
+
+/// ">", "]", "<" and "[".
+const FASTER_KEYS: [(u32, bool); 4] = [(62u32, true), (93u32, true), (60u32, false), (91u32, false)]
+const SLOWEST: f64 = 0.5
+const FASTEST: f64 = 2.0
+/// The nearest speed that there is to `s`, which can come from anywhere. Zero is one that nobody chose.
+fn sound_speed(s: f64) -> f64 { if s >= SLOWEST && s <= FASTEST { s } else if s > FASTEST { FASTEST } else if s > 0.0 { SLOWEST } else { 1.0 } }
+
+fn App.set_speed(mut a: App, to: f64) {
+    if !a.host.quick { return }
+    a.likes.speed = sound_speed(to)
+    a.todo.push(.Speed { rate: a.likes.speed })
+    a.keep_likes()
+}
+
+/// To the next quarter, up or down.
+fn App.faster(mut a: App, up: bool, around: bool) {
+    let quarters = a.likes.speed * 4.0
+    let to = (if up { (quarters + 0.01).floor() + 1.0 } else { (quarters - 0.01).ceil() - 1.0 }) / 4.0
+    if around && to > FASTEST { return a.set_speed(SLOWEST) }
+    a.set_speed(to)
+}
+
+/// "1.25×"
+fn times(speed: f64) -> str {
+    let n = (speed * 100.0 + 0.5).to_i64()
+    let part = n % 100
+    if part == 0 { "${n / 100}×" } else if part % 10 == 0 { "${n / 100}.${part / 10}×" } else if part < 10 { "${n / 100}.0$part×" } else { "${n / 100}.$part×" }
 }
 
 fn App.remote(mut a: App, press: Remote) {
@@ -422,6 +457,8 @@ fn App.remote(mut a: App, press: Remote) {
         .Skip { by } => a.jump(a.player.at + by)
         .Seek { to } => a.jump(to)
         .Volume { to } => a.set_volume(to, true)
+        // That is how a desktop asks for a pause this way.
+        .Speed { to } => if to > 0.0 { a.set_speed(to) } else if a.player.going { a.toggle() }
     }
 }
 
@@ -677,6 +714,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.key(.Up, ui.Mods {}, .Louder(LOUDER))
         v.key(.Down, ui.Mods {}, .Louder(-LOUDER))
     }
+    // Those on a "<" and ">" need Shift on some keyboards, and none on others.
+    if a.host.quick { for (ch, up) in FASTER_KEYS { for shift in [false, true] {
+        v.key(.Char { ch }, ui.Mods { shift }, .Faster { up, around: false })
+    } } }
     // With Caps Lock they are capitals, which come 32 before.
     for up in [0u32, 32u32] {
         v.key(.Char { ch: 'k' - up }, ui.Mods {}, .Toggle)
@@ -762,17 +803,30 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         short_button(mut v, "less", "Back 10 seconds", "−10 s", .Skip(-SKIP))
         button(mut v, "toggle", if p.going { "Pause" } else { "Play" }, .Toggle)
         short_button(mut v, "more", "Forward 10 seconds", "+10 s", .Skip(SKIP))
-        if wide { loudness(a, t, mut v) }
+        if wide {
+            loudness(a, t, mut v)
+            swiftness(a, mut v)
+        }
         v.space()
         let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
         kind_button(mut v, "subtitles", "Subtitles", ui.kit.ButtonStyle { disabled: p.tracks.is_empty(), kind: if p.track is .Some(_) { .Primary } else { .Secondary } }, which, .Subtitles)
     }
-    if !wide { v.row("sound", ui.Box { gap: 8.0, align: .Center }) { mut v => loudness(a, t, mut v) } }
+    if !wide { v.row("sound", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        loudness(a, t, mut v)
+        v.space()
+        swiftness(a, mut v)
+    } }
 }
 
 const LOUD_WIDTH: f32 = 110.0
 /// The name of the other slider.
 pub const VOLUME: str = "Volume"
+
+fn swiftness(a: App, mut v: ui.View<Msg>) {
+    if !a.host.quick { return }
+    let now = times(a.likes.speed)
+    shown_button(mut v, "speed", "Speed", now, a.likes.speed != 1.0, now, .Faster { up: true, around: true })
+}
 
 fn loudness(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if !a.host.loud { return }

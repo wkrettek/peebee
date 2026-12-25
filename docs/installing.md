@@ -3,6 +3,8 @@
 For computers with systemd and an Intel or AMD processor (x86-64). Tried on Debian 12 and 13 and on Ubuntu 24.04. The
 program also runs on Fedora 43 and Arch. Ubuntu 22.04 is too old.
 
+Rather a container? See [Running it in a container](container.md).
+
 ## What you need
 
 **ffmpeg**, from your system: `sudo apt install ffmpeg`, or `sudo pacman -S ffmpeg`. Fedora's own can't make H.264, so
@@ -10,19 +12,23 @@ take the one from [RPM Fusion](https://rpmfusion.org).
 
 ## Install
 
-There is no release to download yet. Until then, `tools/archive.sh` builds the archive from this repository.
+If you already use Jellyfin, start with [Moving from Jellyfin](moving-from-jellyfin.md).
+
+There is no release to download yet. Until then, run `tools/archive.sh` in the repository, then `cd build`.
 
 ```sh
 tar xzf peebee-0.1.0-linux-x86-64.tar.gz
 cd peebee-0.1.0-linux-x86-64
-sudo ./install.sh --public
+sudo ./install.sh
 ```
 
-`--public` lets other devices at home reach it. Without it, only this computer can. The script is short, so read it
-first if you like. It says at which address to open Peebee. **Make your account right away:** until then, anyone who can
-reach the server can make the first one, and that is the administrator.
+On a fresh install, only this computer can reach Peebee. Keep it that way until you have made your account.
+Anyone who can reach a new server can make the first account, which is the administrator.
 
 Peebee starts with the computer from now on.
+
+**Coming from Jellyfin?** Don't make an account. Read [Moving from Jellyfin](moving-from-jellyfin.md) first: the installer
+takes everything over, but only into a Peebee that nobody has set up yet.
 
 **Your films** may be anywhere, but the user `peebee` has to be allowed to read them. If a folder shows up empty:
 `sudo -u peebee ls /path/to/films`. A common reason is a home folder that is closed to others.
@@ -33,6 +39,33 @@ Peebee starts with the computer from now on.
 | Options | `/etc/peebee.conf`, then `sudo systemctl restart peebee` |
 | What it says | `journalctl -u peebee` |
 | Stop and start | `sudo systemctl stop peebee`, `sudo systemctl start peebee` |
+
+## Your first library
+
+1. On the server, open the address the installer printed, usually `http://localhost:8096`. If another program
+   uses that port, Peebee picks a different one.
+2. On **Welcome to Peebee**, fill in **Name**, **Password** and **Password again**. Choose **Create account**.
+3. On **Add a library**, choose **Films** or **Shows** and give the library a name. Open folders until **Folder**
+   shows the path on the server, for example `/srv/films`. Only folders are listed, so you won't see the films here.
+4. Choose **Add library**. Your films or shows appear on **Home** as Peebee finds them. If you chose **Back**,
+   you can start again with **Add library** on **Home**.
+
+**No browser on the server?** If you use SSH, run this on your own computer, replacing `nas` with your SSH
+host and `8096` with the port the installer printed.
+
+```sh
+ssh -N -L 127.0.0.1:18096:127.0.0.1:8096 nas
+```
+
+Leave it running, open `http://127.0.0.1:18096` and follow steps 2 to 4. Press Ctrl+C in the terminal to finish.
+
+## Other devices at home
+
+Once you have your account, add `--public` to `PEEBEE_OPTIONS` in `/etc/peebee.conf`. If the line was empty
+after the equals sign, it now reads `PEEBEE_OPTIONS=--public`. Keep any other options you have.
+
+Run `sudo systemctl restart peebee`. On another device at home, use the server's name or IP address and the
+port the installer printed, for example `http://192.168.1.20:8096`. Sign in with the account you made.
 
 ## Update
 
