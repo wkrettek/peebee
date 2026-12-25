@@ -203,6 +203,7 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
             checked = .Some(scan.has_folders(a, req)?)
             return status(500)
         }
+        if a.route == "GET items/*/images" { return pictures.list(a, state)? }
         if a.route == "POST users/authenticatebyname" { auth.sign_in(a, req, state)? } else { users.slow(a, req, state)? }
     } catch {
         Refuse { status: code } => status(code)
@@ -310,7 +311,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
             a.has_folders = checked ?? false
-            if a.route.contains(" environment/") || (a.route == NEW_LIBRARY && checked is .None) {
+            if a.route.contains(" environment/") || (a.route == NEW_LIBRARY && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(serve.Job { line, req: req.clone(), outside: a.outside }).is_ok() { return .None }
