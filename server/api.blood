@@ -91,6 +91,16 @@ pub enum Answer {
 
 pub fn status(code: u16) -> Answer { .Reply(http.Response.empty(code)) }
 
+/// A date as apps write it, in nanoseconds since 1970, or 400. It may leave out the time, the seconds and the zone.
+pub fn moment(text: str) -> i64 fails { Refuse } {
+    let t = text.trim().replace(" ", "T")
+    let at = t.find("T") ?? t.len()
+    let time: str = if at < t.len() { t[at + 1..].clone() } else { "00:00:00Z" }
+    let zone = !time.is_empty() && (time.ends_with("Z") || time.ends_with("z") || time.contains("+") || time.contains("-"))
+    if !zone { time = if time.len() == 5 { "$time:00Z" } else { "${time}Z" } }
+    (std.time.parse_rfc3339("${t[..at]}T$time") catch { _ => fail Refuse { status: 400 } }).ns
+}
+
 /// The body as JSON, or 400.
 pub fn body_of(req: http.Request) -> std.json.Value fails { Refuse } {
     std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail Refuse { status: 400 } }
@@ -100,6 +110,8 @@ pub fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x
 
 priv fn take_apart(req: http.Request) -> Ask fails { Refuse } {
     let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? fail Refuse { status: 400 }) catch { _ => fail Refuse { status: 400 } }
+    // Nothing but spaces is nothing, as in Jellyfin.
+    for q in mut query { if q.1.trim_view().is_empty() { q.1 = "" } }
     let path = std.bytes.to_str(req.path()) ?? fail Refuse { status: 400 }
     let route = match req.method() { .Get | .Head => "GET ", .Post => "POST ", .Delete => "DELETE ", _ => "OTHER " }
     let a = Ask { route: "", parts: [], ids: [], numbers: [], caller: auth.read_caller(req.header("Authorization") ?? "", query), query }
@@ -452,6 +464,13 @@ test "numbers in a path" {
     assert digits("99999999999999999999999") is .None
 }
 
+test "dates as apps write them" {
+    let same: Vec<str> = ["2025-12-25", "2025-12-25T00:00", "2025-12-25T00:00:00", "2025-12-25 00:00:00", "2025-12-25T00:00:00.0000000", "2025-12-25T00:00:00Z", " 2025-12-25T02:00:00+02:00", "2025-12-24T19:00:00-05:00"]
+    for s in same { assert moment(s)? == 1_766_620_800_000_000_000 }
+    let none: Vec<str> = ["", "junk", "2025", "2025-13-45", "2025-12-25T", "2025-12-25T25:00", "T10:00", "1766700000", "Ä5-12-25", "2025-12-25TÄ:00"]
+    for s in none { assert (try moment(s)).is_err() }
+}
+
 /// A request as it comes off the wire: `GET /path?query`, and who sends it.
 priv fn sent(what: str, token: Option<Id>, body: str) -> Option<http.Request> {
     let raw = std.bytes.Bytes.new()
@@ -467,16 +486,26 @@ priv fn all_of(digit: str) -> Id fails { std.NotFound } { Id.parse(digit.repeat(
 
 test "a request, taken apart" {
     let (a, b) = (all_of("a")?, all_of("b")?)
-    let one = apart("GET /Items/${a.hex()}/Images//Primary/7?UserID=${b.hex()}&Tag=x%20y&n=5&empty=&TAGS=p,%20q,,&tags=r&yes=TRUE")?
+    let one = apart("GET /Items/${a.hex()}/Images//Primary/7?UserID=${b.hex()}&Tag=x%20y&n=5&empty=&spaces=%20%20&TAGS=p,%20q,,&tags=r&yes=TRUE")?
     assert one.route == "GET items/*/images/primary/#" && one.ids == [a] && one.numbers == [7] && one.parts == ["Items", a.hex(), "Images", "Primary", "7"]
     assert one.me is .None && one.outside && !one.has_folders && one.caller.token is .None
-    assert one.q("tag") == .Some("x y") && one.q("nothing") is .None && one.q("empty") == .Some("")
+    assert one.q("tag") == .Some("x y") && one.q("nothing") is .None && one.q("empty") == .Some("") && one.q("spaces") == .Some("")
     assert one.q_all("Tags") == ["p", "q", "r"] && one.q_all("nothing").is_empty()
     assert one.q_int("N")? == .Some(5) && one.q_int("empty")? is .None && one.q_int("nothing")? is .None && (try one.q_int("tag")) is .Err(e) && e.status == 400
     assert one.q_id("userId")? == .Some(b) && one.q_id("empty")? is .None && one.q_id("nothing")? is .None && (try one.q_id("tag")) is .Err(e) && e.status == 400
     assert one.q_is("yes", "true") && !one.q_is("yes", "false") && !one.q_is("nothing", "true")
     for (what, route) in [("HEAD /a", "GET a"), ("POST /A/B/", "POST a/b"), ("DELETE /a", "DELETE a"), ("PUT /a", "OTHER a"), ("GET /", "GET "), ("GET /a%2Fb/%41", "GET a/b/a")] { assert apart(what)?.route == route }
     for bad in ["GET /%ff", "GET /a?b=%ff"] { assert apart(bad) is .Err(e) && e.status == 400 }
+    // Letters that nobody wrote as `%XX` may be anything.
+    for start in ["GET /a", "GET /a?b="] {
+        let raw = std.bytes.Bytes.new()
+        raw.push_str(start)
+        raw.push_byte(255)
+        raw.push_str(" HTTP/1.1\r\nHost: x\r\n\r\n")
+        let scan: u64 = 0
+        let .Whole { req } = http.next_request_with_limits(raw.view_of(), mut scan, http.ConnLimits { max_head: 2000, max_headers: 10, max_body: 1000 }) else { fail std.NotFound {} }
+        assert (try take_apart(http.Request.from_wire(req, raw))) is .Err(e) && e.status == 400
+    }
 }
 
 test "what a body says" {
@@ -522,6 +551,9 @@ test "who gets in" {
             for open in ["GET /", "GET /web", "GET /System/Info/Public", "GET /Users/Public", "POST /Users/AuthenticateByName", "GET /Items/$f/Images/Primary", "GET /Items/$f/Images/Backdrop/2"] { assert turned_away(st, open, who, true) == 0 }
             for shut in ["GET /System/Info", "GET /Items", "GET /Users/${me.hex()}", "POST /Users/Public", video.clone(), "GET /Items/$f/Download", "DELETE /Items/$f/Images/Primary"] { assert turned_away(st, shut, who, true) == 401 }
         }
+        // Somebody who is gone has a sign-in for as long as it takes to end it.
+        st.sign_in(Session { token: film, user: film, device_id: "old", device: "", client: "", version: "" })
+        assert turned_away(st, "GET /Items", .Some(film), true) == 401
         // Nobody can call themselves somebody else, not even an administrator. `users` looks at accounts itself.
         for who in [me, boss] {
             assert turned_away(st, "GET /Items?userId=${who.hex()}", .Some(who), false) == 0 && turned_away(st, "GET /Users/${who.hex()}/Items", .Some(who), false) == 0 && turned_away(st, "GET /Items", .Some(who), false) == 0

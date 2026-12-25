@@ -1,4 +1,4 @@
-// Copies the browser host that comes with Blood's `ui`, and opens it in the four places we need.
+// Copies the browser host that comes with Blood's `ui`, and opens it in the places we need.
 // It is pinned to 0.0.22, so each edit must fit exactly once, or the build stops.
 //   node adapt-ui.mjs FROM TO
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
@@ -14,8 +14,13 @@ function edit(file, edits) {
   writeFileSync(join(to, file), text)
 }
 // Our own exports need the instance and the window's handle.
-edit('window.js', [['  return {\n    get dead() { return dead },', '  return {\n    exports: e, handle,\n    get dead() { return dead },']])
+edit('window.js', [
+  // The page has the app compiled already.
+  ['const { module, instance: { exports: e } } = await WebAssembly.instantiate(bytes, {})', 'const module = bytes, { exports: e } = await WebAssembly.instantiate(module, {})'],
+  ['  return {\n    get dead() { return dead },', '  return {\n    exports: e, handle,\n    get dead() { return dead },'],
+])
 edit('host.js', [
+  ["    load('surface.wasm').then(r => r.arrayBuffer()),\n", '    globalThis.app,\n'],
   // We start it ourselves, and hear about every frame.
   ["if (typeof document !== 'undefined' && document.getElementById('surface')) {\n  start().catch(fail)\n}", ''],
   ['      sync(frame, type === ev.down)\n', '      sync(frame, type === ev.down)\n      opts.onFrame?.(frame)\n'],

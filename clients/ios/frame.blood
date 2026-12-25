@@ -83,7 +83,7 @@ priv fn inside(b: u8) -> bool { b & 0xc0 == 0x80 }
 pub fn start(handle: u64, data: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    let host = std.json.decode<peebee.app.Host>(std.text.from_utf8_slice(data) ?? "") catch { _ => return false }
+    let host = peebee.app.host_in(std.text.from_utf8_slice(data) ?? "") ?? return false
     s.app = peebee.app.App.start(move host)
     s.surface.window.invalidate()
     true
@@ -94,7 +94,7 @@ pub fn start(handle: u64, data: [u8]) -> bool {
 pub fn hear(handle: u64, data: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    let e = std.json.decode<peebee.app.Event>(std.text.from_utf8_slice(data) ?? "") catch { _ => return false }
+    let e = peebee.app.event_in(std.text.from_utf8_slice(data) ?? "") ?? return false
     s.app.hear(move e)
     s.surface.window.invalidate()
     true
