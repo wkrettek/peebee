@@ -249,9 +249,10 @@ scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
 
 // --- finding something to watch ---------------------------------------------------------------
 scenario('APP-10 home shows only rows that have something', async () => {
+  const list = (await api.post('/Playlists', { Name: 'Mine', Ids: [(await movie('Long Drift')).Id], UserId: api.userId })).json.Id
   await home(); await app.see('Recently added', { role: 'heading' })
   assert.equal(await app.find('Continue watching'), undefined); assert.equal(await app.find('Next up'), undefined)
-  await app.see('Shows', { role: 'button' })
+  await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Playlists'), undefined); assert.equal((await api.del(`/Items/${list}`)).status, 204)
   await api.watchTo((await movie('Long Drift')).Id, 100); await api.watched((await api.episodes())[0].Id)
   app = await person.reopen()
   const rows = []; for (const n of ['Continue watching', 'Next up', 'Recently added']) rows.push((await app.see(n, { role: 'heading' })).y)

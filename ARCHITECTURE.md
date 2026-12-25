@@ -38,6 +38,7 @@ e2e/  perf/        tests and measurements
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `lists.blood` | playlists and collections |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
