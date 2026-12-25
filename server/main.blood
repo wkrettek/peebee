@@ -1,17 +1,22 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: u16 = 8096, public: bool = false, help: bool = false, proxies: Vec<u32> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: u16 = 8096, public: bool = false, help: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", renamed: Vec<move_in.Renamed> = [] }
 priv struct BadOption { text: str }
 
 priv const USAGE: str = """
-usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS]
+usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [--jellyfin DIR]
   --data DIR   where the database lives (default: peebee-data)
   --web DIR    serve the web client from here
   --port N     default 8096
   --public     listen on every address, not only this machine
   --proxy ADDRESS
                believe the X-Forwarded-For of a proxy there. One on this machine is always believed
+  --jellyfin DIR
+               on a new server: take over from Jellyfin, whose data folder this is, such as
+               /var/lib/jellyfin. Stop Jellyfin first. Nothing in the folder is changed
+  --folder OLD=NEW
+               with --jellyfin: a folder has another name here, such as /media=/mnt/films
 
 There is no HTTPS. Put Caddy or nginx in front of it before opening it to the internet.
 """
@@ -31,7 +36,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
                 o.help = true
                 return o
             }
-            "--data" | "--web" | "--port" | "--proxy" => {}
+            "--data" | "--web" | "--port" | "--proxy" | "--jellyfin" | "--folder" => {}
             _ => fail BadOption { text: "unknown option $name" }
         }
         let value = if i < args.len() { args[i].clone() } else { "" }
@@ -40,6 +45,11 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
         match name {
             "--data" => o.data = value
             "--web" => o.web = value
+            "--jellyfin" => o.jellyfin = value
+            "--folder" => {
+                let at = value.find("=") catch { std.NotFound { .. } => fail BadOption { text: "--folder needs both names, like /media=/mnt/films" } }
+                o.renamed.push(move_in.Renamed { was: bare(value[..at].clone()), is: bare(value[at + 1..].clone()) })
+            }
             "--proxy" => {
                 let ip = std.sys.Ipv4Addr.parse(value) ?? fail BadOption { text: "--proxy needs an address like 192.168.1.2" }
                 o.proxies.push(ip.bits())
@@ -53,6 +63,9 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
     }
     o
 }
+
+/// A folder's name without a slash at its end.
+priv fn bare(path: str) -> str { if path.len() > 1 && path.ends_with("/") { path[..path.len() - 1].clone() } else { path } }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel, notice.Kernel, std.os.Libc } {
@@ -70,6 +83,7 @@ pub fn main() -> u8 {
         } catch {
             std.sys.IoError { path, kind } => "$path: $kind"
             std.os.Errno { code } => "system error $code"
+            move_in.Cannot { why } => why
             e => "database: $e"
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
@@ -81,7 +95,7 @@ pub fn main() -> u8 {
 /// before us, made by hand or by the system. What was saved last is in the two files beside it. They are made
 /// here as well, empty, because Blood's SQLite would let everybody read them. On a drive without rights
 /// this changes nothing.
-priv fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
+pub fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
     for end in ["", "-wal", "-shm"] {
         let fd = std.sys.Fs.open("$database$end", .ReadCreate) catch { std.sys.IoError { .. } => continue }
         let raw = std.os.into_raw(move fd)
@@ -92,7 +106,7 @@ priv fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
 
 /// Serves until the process is asked to stop.
 priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
-    fails { std.sys.IoError, sql.Error, std.os.Errno }
+    fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -105,6 +119,22 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
     keep_private("${o.data}/peebee.db")
     provide { sql.sqlite.Open("${o.data}/peebee.db", .{}) } {
         let loaded = State.load()?
+        if !o.jellyfin.is_empty() {
+            // The option may stay where the server is started from, so the second time it says nothing.
+            if loaded.ready || !loaded.users.is_empty() { std.sys.Stdio.eprintln("peebee: this server is set up already, so --jellyfin is left out") } else {
+                let copy = "${o.data}/jellyfin-copy.db"
+                defer move_in.forget(copy)
+                let old = move_in.read(o.jellyfin, copy, o.renamed, loaded.secret)?
+                try { provide { sql.sqlite.Open(copy, .{}) } { move_in.tables(mut old, o.renamed)? } } catch {
+                    move_in.Cannot { why } => fail move_in.Cannot { why }
+                    e => fail move_in.Cannot { why: "Jellyfin's database can't be read ($e). This works with Jellyfin 12.4. If yours is older, update it first, start it once and stop it" }
+                }
+                let (users, libraries, seen, notes) = (old.users.len(), old.libraries.len(), old.seen.len(), old.notes.clone())
+                loaded.move_in(move old)?
+                std.sys.Stdio.eprintln("peebee: moved in from Jellyfin: $users users, $libraries libraries, and $seen times that someone watched or liked something")
+                for n in notes { std.sys.Stdio.eprintln("peebee: $n") }
+            }
+        }
         loaded.web = o.web.clone()
         loaded.data = o.data.clone()
         loaded.port = o.port

@@ -21,6 +21,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
+| `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `notice.blood` | noticing files that come, change and go |

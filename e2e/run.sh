@@ -6,12 +6,14 @@
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server)
+#   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
+#   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
 set -u
@@ -36,7 +38,9 @@ case "$what" in
     echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
+  play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
+  move) TARGET=jellyfin node move.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;
   jellyfin)
