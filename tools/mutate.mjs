@@ -51,7 +51,10 @@ const SWAPS = [[/ == /g, ' != '], [/ != /g, ' == '], [/ < /g, ' <= '], [/ <= /g,
 /** Every single change to a file, as { file, line, was, now, whole }. */
 function changes(file) {
   const all = readFileSync(join(repo, file), 'utf8').split('\n'), code = bare(all.join('\n')).split('\n'), out = []; let testing = false
+  // What stands among the tests at a file's end is only there for them.
+  const open = code.findLastIndex(c => /^pub /.test(c)), end = code.findIndex((c, n) => n > open && /^test /.test(c))
   code.forEach((c, n) => {
+    if (end >= 0 && n > end) return
     if (/^test /.test(c)) testing = true
     // A limit or a delay that is slightly different is no mistake that a test should see.
     if (!testing && c.trim() && !/^(priv |pub )?const /.test(c)) {
@@ -107,9 +110,11 @@ const end = Date.now() + seconds * 1000, count = { noticed: 0, missed: 0, unbuil
 const changed = async (m, look) => { const file = join(copy, m.file), good = readFileSync(file, 'utf8'), lines = good.split('\n'); lines[m.line - 1] = m.whole; writeFileSync(file, lines.join('\n')); try { return await look() } finally { writeFileSync(file, good) } }
 const say = (m, what, by) => { count[what]++; appendFileSync(tried, `${what} | ${key(m)}\n`); if (what === 'missed' || by && !quick) console.log(`${what === 'missed' ? 'MISSED ' : 'noticed'} ${m.file}:${m.line}  ${m.was}  ->  ${m.now}${by ? `   (${by})` : ''}`) }
 // A file's own unit tests take a second, and all the others a minute or more. So those go first, for every change.
+for (const f of new Set(todo.map(m => m.file))) { const r = blood('test', '--engine', 'vm', '-x', f), o = r.stdout + r.stderr; if (/ failed=[1-9]|\] rejected /.test(o)) throw Error(`the tests in ${f} fail even without a change:\n${o}`) }
 for (let n = todo.length - 1; n >= 0 && Date.now() < end; n--) {
   const m = todo[n], own = () => { const r = blood('test', '--engine', 'vm', '-x', m.file); return r.stdout + r.stderr }
-  if (/ failed=[1-9]/.test(await changed(m, own))) { say(m, 'noticed'); todo.splice(n, 1) } else if (quick) console.log(`${m.file}:${m.line}  ${m.was}  ->  ${m.now}`)
+  const said = await changed(m, own), what = / failed=[1-9]/.test(said) ? 'noticed' : /\] rejected /.test(said) ? 'unbuilt' : null
+  if (what) { say(m, what); todo.splice(n, 1) } else if (quick) console.log(`${m.file}:${m.line}  ${m.was}  ->  ${m.now}`)
 }
 console.log(`${count.noticed} noticed by the files' own unit tests, ${todo.length} not.`); if (quick) process.exit()
 while (todo.length && Date.now() < end) {
