@@ -65,7 +65,7 @@ fn App.got_about(mut a: App, v: std.json.Value) {
 }
 
 fn App.create_account(mut a: App) {
-    if a.waiting.any({ w => w.want is .Account | .Finish | .SignIn }) { return }
+    if a.awaits({ want => want is .Account | .Finish | .SignIn }) { return }
     a.failed = .None
     a.note = if a.name.value.trim().is_empty() { "Choose a name" } else if a.pass.value.is_empty() { "Choose a password" } else if a.pass.value != a.again.value { "The passwords don't match" } else { "" }
     if !a.note.is_empty() { return }

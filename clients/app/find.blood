@@ -238,6 +238,9 @@ fn App.send(mut a: App, move w: Waiting) {
     a.check()
 }
 
+/// Whether an answer of this kind is still to come, also to a request that waits to be sent.
+fn App.awaits(a: App, kind: |Want| -> bool) -> bool { a.waiting.any({ w => kind(w.want) }) || a.held.any({ w => kind(w.want) }) }
+
 /// Asks the server at the saved address who it is, unless that is under way.
 fn App.check(mut a: App) {
     if a.waiting.any({ w => w.want is .Check }) || a.hunting { return }

@@ -182,3 +182,35 @@ test "a sign-in that was saved without the server's ID learns it" {
     a.hear(.Reply { id, status: 200, body: r#"{"Items":[{"Id":"m","Name":"Movies","CollectionType":"movies","ServerId":"aa"}]}"# })
     assert a.me.id == "aa" && a.take().any({ d => d is .Save { .. } })
 }
+
+/// Signed in at a server that was away, so it has to show who it is before it gets anything.
+fn doubtful() -> App {
+    let a = lone(SAVED)
+    a.waiting = []
+    a.held = []
+    let _ = a.take()
+    a.known = false
+    a
+}
+
+test "a change waits for the one before, also while the server shows who it is" {
+    let a = doubtful()
+    a.me.admin = true
+    a.people = [Person { id: "u2", name: "nemo", policy: std.json.Value.parse(r#"{"EnableMediaPlayback":true,"EnableContentDownloading":true}"#)? }]
+    press(mut a, .Limit { id: "u2", what: .Play })
+    press(mut a, .Limit { id: "u2", what: .Download })
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    let first = sent_by(mut a)
+    assert first.len() == 1 && first[0].1 == "http://nas:8096/Users/u2/Policy"
+    a.hear(.Reply { id: first[0].0, status: 204, body: "" })
+    let (_, _, _, _, last) = request(mut a)
+    assert last.contains(r#""EnableMediaPlayback":false"#) && last.contains(r#""EnableContentDownloading":false"#)
+}
+
+test "a film that someone left before the server was known doesn't start" {
+    let a = doubtful()
+    press(mut a, .Play { id: "f1", from: 0 })
+    press(mut a, .Back)
+    answer(mut a, [("http://nas:8096", "aa", "den")])
+    assert sent_by(mut a).all({ q => !q.1.contains("PlaybackInfo") }) && a.screen() == .Home
+}

@@ -52,13 +52,13 @@ fn App.undo(mut a: App) {
 
 /// Whether the server still has to hear, or to answer, something that the person did.
 pub fn App.unsaid(a: App) -> bool {
-    a.returning is .Some(_) || a.waiting.any({ w => match w.want { .Stopped | .Returned | .Mark { .. } => true, _ => false } })
+    a.returning is .Some(_) || a.awaits({ want => match want { .Stopped | .Returned | .Mark { .. } => true, _ => false } })
 }
 
 /// Tells the server, once it has answered what was lost by. Otherwise that might come second.
 fn App.give_back(mut a: App) {
     let .Some(l) = a.returning else { return }
-    if a.waiting.any({ w => match w.want { .Stopped => true, .Mark { id, what, to: _ } => id == l.id && what == .Played, _ => false } }) { return }
+    if a.awaits({ want => match want { .Stopped => true, .Mark { id, what, to: _ } => id == l.id && what == .Played, _ => false } }) { return }
     a.give_back_now()
 }
 
@@ -140,7 +140,7 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), items })
     // A show that was opened by its address is only now known to be one.
-    if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.waiting.any({ w => w.want == .Shelf { key: "show/$id" } }) {
+    if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.awaits({ want => want == .Shelf { key: "show/$id" } }) {
         if a.item(id) is .Some(i) && i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
     }
 }

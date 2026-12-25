@@ -550,7 +550,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Stopped {
         // What was watched may have changed what belongs on this screen. With a place on its way back, that
         // comes first.
-        if !a.waiting.any({ o => o.want is .Returned }) { a.enter() }
+        if !a.awaits({ want => want is .Returned }) { a.enter() }
         return
     }
     if w.want is .Scanned { a.looking = false }
@@ -717,7 +717,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             else if a.screen() is .SignIn { a.sign_in() } else if a.screen() is .Welcome { a.create_account() }
         .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
         .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
-        .Moved => if a.screen() is .Moving && !a.waiting.any({ w => w.want is .About }) {
+        .Moved => if a.screen() is .Moving && !a.awaits({ want => want is .About }) {
             a.note = ""
             a.failed = .None
             a.ask(.About, "GET", "/System/Info/Public", "")
