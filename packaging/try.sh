@@ -78,6 +78,8 @@ if [ -d /root/jellyfin ]; then
   if move; then fail 'moved without the films'; fi; grep -q "isn't here.*--folder" /tmp/said && grep -q 'nothing was moved' /tmp/said || fail "$(cat /tmp/said)"
   clean() { [ ! -e /var/lib/peebee/from-jellyfin ] && [ ! -e /run/systemd/system/peebee.service.d ] || fail 'left what it only needed for the move'; }
   clean; [ ! -e /var/lib/peebee/in-use ] || fail 'half moved'
+  # One that takes longer than an ordinary start is not cut off.
+  mv peebee /srv/peebee; printf '#!/bin/sh\ncase "$*" in *--jellyfin*) sleep 14 ;; esac\nexec /srv/peebee "$@"\n' >peebee; chmod 755 peebee /srv/peebee
   # shellcheck disable=SC2086
   move $names || fail "$(cat /tmp/said)"; cat /tmp/said; clean; grep -q 'moved in from Jellyfin: 2 users, 2 libraries' /tmp/said && ! grep -q 'may not read' /tmp/said || fail 'did not say what moved'
   token="$(cat /root/token)"; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail "Jellyfin's sign-in does not work"

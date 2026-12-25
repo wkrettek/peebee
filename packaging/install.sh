@@ -113,9 +113,10 @@ said() { journalctl -u peebee ${cursor:+"--after-cursor=$cursor"} -o cat --no-pa
 systemctl enable --quiet peebee
 systemctl start peebee
 
-# It says where it can be reached once it serves.
-at=''
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+# It says where it can be reached once it serves. Moving years of history in can take a while, so then only a stop counts.
+at='' n=0
+while [ $n -lt 20 ] || { [ -n "$jellyfin" ] && systemctl is-active --quiet peebee; }; do
+  n=$((n + 1))
   at="$(said | sed -n 's|^peebee: \(http://localhost:[0-9]*\)$|\1|p' | tail -1)"
   [ -z "$at" ] || break
   sleep 0.5
