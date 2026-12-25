@@ -64,13 +64,13 @@ priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f =>
 
 /// Changes whenever the file or its picture does.
 pub fn etag(i: peebee.Item) -> str {
-    let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified}"
+    let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified} ${i.still}"
     for b in i.beside { all.push(" ${b.path} ${b.size} ${b.modified}") }
     std.enc.hex_str(std.crypto.md5(all))
 }
 
 /// Names the picture as it is now, so that apps can keep it until it changes.
-pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5("${i.id.hex()} ${i.poster_modified}")) }
+pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5(if i.still { "${i.id.hex()} still ${i.size} ${i.modified}" } else { "${i.id.hex()} ${i.poster_modified}" })) }
 
 /// A library, as an entry on the home screen.
 pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {
@@ -196,7 +196,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
     j.id("ItemId", i.id)
     let cut = j.len()
     j.close("}")
-    if i.poster.is_empty() { j.raw("ImageTags", "{}") } else {
+    if i.poster.is_empty() && !i.still { j.raw("ImageTags", "{}") } else {
         j.key("ImageTags")
         j.open("{")
         j.s("Primary", picture_tag(i))
