@@ -398,6 +398,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
+| HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
 
 ### Subtitles
 
