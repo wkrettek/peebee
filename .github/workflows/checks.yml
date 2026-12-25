@@ -47,6 +47,7 @@ jobs:
       - name: Set up the tools
         if: steps.server.outputs.run == 'true'
         run: tools/setup.sh
+        timeout-minutes: 5 # the package server sometimes stalls
 
       # What Blood compiled for main, so that only the change is compiled here.
       - name: Fetch what main compiled
@@ -67,37 +68,15 @@ jobs:
           # The pull request has already passed these when this is main.
           [ "$GITHUB_EVENT_NAME" = push ] || { blood check && blood lint && blood test --all-reaching; }
 
-      - name: Fetch what passes on main
-        if: steps.server.outputs.run == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: main-passes
-          key: main-passes-${{ steps.server.outputs.main }}
-          restore-keys: main-passes-
-
-      # What nobody has written yet fails, so what counts is that nothing which passes on main stops
-      # passing. tools/review.sh does the same.
-      - name: Nothing that passes on main stops passing
-        if: steps.server.outputs.run == 'true'
+      # Not for main: tools/review.sh tested the same files as they are after merging, and `nightly` does
+      # it again. A behaviour that lost its test fails the spec check above.
+      - name: Run the server's tests
+        if: steps.server.outputs.run == 'true' && github.event_name == 'pull_request'
         run: |
           . ~/.peebee/env
-          e2e/run.sh peebee > tests.log 2>&1 || true
-          sed -n 's/^ *✔ \([A-Z]*-[0-9].*\) (.*/\1/p' tests.log | sort -u > passes
-          grep -E '^ℹ (tests|pass|fail) ' tests.log || { cat tests.log; exit 1; }
-          [ -s passes ] || { cat tests.log; echo '::error::No test passes'; exit 1; }
-          [ -f main-passes ] || { echo '::warning::Nothing is known about main yet, so nothing was compared'; exit 0; }
-          echo 'Newly passing:'; comm -13 main-passes passes
-          lost=$(comm -23 main-passes passes)
-          [ -z "$lost" ] || { cat tests.log; echo "$lost" | sed 's/^/::error::Passes on main, but not here: /'; exit 1; }
+          e2e/run.sh peebee > tests.log 2>&1 || { cat tests.log; exit 1; }
+          grep -E '^ℹ (tests|pass) ' tests.log
 
-      - name: Keep what passes on main
-        if: github.event_name == 'push'
-        run: mv passes main-passes
-      - if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: main-passes
-          key: main-passes-${{ steps.server.outputs.main }}
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

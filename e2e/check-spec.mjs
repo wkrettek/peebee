@@ -9,7 +9,7 @@ const bad = spec.filter((id, i) => spec.indexOf(id) !== i).map(id => `${id} is i
 const tested = new Set([...TARGETS, ...CLIENT_TARGETS].map(t => t.id))
 for (const id of tested) if (!spec.includes(id)) bad.push(`perf/targets.mjs: ${id} is not in SPEC.md`)
 for (const f of readdirSync(here).filter(f => f.endsWith('.test.mjs'))) {
-  for (const [, , title] of readFileSync(join(here, f), 'utf8').matchAll(/^\s*(?:test|T|scenario)\((['"`])((?:\\.|(?!\1).)*)\1/gm)) {
+  for (const [, , title] of readFileSync(join(here, f), 'utf8').matchAll(/^\s*(?:test|T|(?:scenario|unset))\((['"`])((?:\\.|(?!\1).)*)\1/gm)) {
     const ids = title.match(ID) ?? []
     if (!ids.length) bad.push(`${f}: "${title}" cites no behaviour`)
     for (const id of ids) { tested.add(id); if (!spec.includes(id)) bad.push(`${f}: ${id} is not in SPEC.md`) }
