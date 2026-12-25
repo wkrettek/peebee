@@ -1,0 +1,6 @@
+# One of these runs each night, in turns: e2e/run.sh tonight. A new fuzzer is one more line, as it would be
+# typed after e2e/run.sh. It has to take --for SECONDS and --seed N, and fail when it finds something.
+files
+network
+calls
+libraries watch

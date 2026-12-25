@@ -1,6 +1,7 @@
 3e02d225b047e5f8 SETUP-1 a new server says it is not set up
 e486dbde61c4c2b9 DIFF-30 the folders are not for strangers
 7492c13b8817458d DIFF-1182 a web page from elsewhere cannot set the server up
+4409805bd218a541 SETUP-4 the first user cannot be named again
 021afe54c37c0082 SETUP-2 the first user is named without signing in, and is an administrator
 132d43a45e52e204 SETUP-3 setup is closed afterwards
 0cfa334d3adf3f59 SYS-1 public info has what apps look for
@@ -82,13 +83,14 @@ bc109b8a4b101b18 PICK-1 a playable file is played directly
 36318c43fe891258 PICK-3 too high a bitrate is transcoded
 b2018dd061e08464 PICK-4 a device can insist on transcoding
 75c8cf206a92ad61 PICK-6 rules for a codec are kept
+e63c17024272eb30 PICK-7 a device that claims to take anything
 771504cb597f8a8a PICK-5 a device that accepts nothing is told so
 9179457bc14f81a7 HLS-1 the stream is H.264 and AAC for the whole film
 e12c3f7d55d678df HLS-2 the playlist is complete from the start
 d1ba27df3bd21792 HLS-3 a late segment can be asked for first
 a5df0bba40027377 DIFF-5 seeking straight to the last segment
 46abd50f0f9ce951 HLS-4 two viewers do not disturb each other
-f91c43a989be8370 HLS-5 stopping clears the temporary files
+b1d429bdf275864e HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
@@ -180,7 +182,7 @@ e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
-3fabb7cec1a172ca SHOW-9 SHOW-11 SHOW-12 DIFF-1160 shows kept in other ways
+182841d8cb373d66 SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 50be9e7aef679f28 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
@@ -193,7 +195,6 @@ e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films tog
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
-9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
-84d8c653458cb608 IMG-10 DIFF-765 previews for seeking
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
+8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in

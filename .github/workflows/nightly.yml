@@ -8,7 +8,7 @@ concurrency: { group: nightly, cancel-in-progress: true }
 jobs:
   wide:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 50 }
@@ -23,13 +23,7 @@ jobs:
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && e2e/run.sh wide
       - if: steps.new.outputs.run && !cancelled()
-        name: Odd and broken requests, with a new seed each night
-        run: . ~/.peebee/env && e2e/run.sh network --for 600
-      - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && e2e/run.sh peebee
-      - if: steps.new.outputs.run && !cancelled()
-        name: A library that changes while it is watched
-        run: . ~/.peebee/env && e2e/run.sh libraries watch --for 600
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
       - if: steps.new.outputs.run && !cancelled()
@@ -38,8 +32,8 @@ jobs:
         name: Jellyfin's own web client
         run: . ~/.peebee/env && TARGET=peebee node e2e/apps/web.mjs
       - if: steps.new.outputs.run && !cancelled()
-        name: Odd and damaged films
-        run: . ~/.peebee/env && e2e/run.sh files --for 600
+        name: One fuzzer, in turns (e2e/fuzz/nightly)
+        run: . ~/.peebee/env && e2e/run.sh tonight
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: shots, path: "shots\n/tmp/peebee-bad-files", if-no-files-found: ignore, retention-days: 5 }

@@ -44,6 +44,16 @@ describe('setup', { concurrency: false }, () => {
       for (const from of [own.url, `https://${hostname}:${port}`, `https://${hostname}`]) assert.equal(await as('GET', '/Startup/User', undefined, from), 200, from)
     } finally { await own.close() }
   })
+  test('SETUP-4 the first user cannot be named again', async () => {
+    const own = await Server.fresh(), nobody = new Api(own.url), name = Name => nobody.post('/Startup/User', { Name, Password: 'x' }), named = async () => (await nobody.get('/Startup/User')).json.Name
+    try {
+      await until('the setup wizard', async () => (await nobody.get('/Startup/User')).status === 200)
+      assert.equal((await name('fin')).status, 204); assert.equal(await named(), 'fin')
+      assert.equal((await name('mallory')).status, 403); assert.equal(await named(), 'fin')
+      assert.equal((await nobody.post('/Startup/Complete')).status, 204)
+      assert.deepEqual([(await nobody.signIn('mallory', 'x')).status, (await nobody.signIn('fin', 'x')).status], [401, 200])
+    } finally { await own.close() }
+  })
   test('SETUP-2 the first user is named without signing in, and is an administrator', async () => {
     await signedIn()
     assert.equal((await api.get('/System/Info/Public')).json.StartupWizardCompleted, true)
@@ -548,6 +558,12 @@ describe('choosing how to play', { concurrency: false }, () => {
     assert.equal((await pick(api, id, rule('41'))).SupportsDirectPlay, true)
     const s = await pick(api, id, rule('10')); assert.equal(s.SupportsDirectPlay, false); assert.ok(s.TranscodingUrl)
   })
+  test('PICK-7 a device that claims to take anything', async () => {
+    const id = (await api.movie('Deep Trench')).Id, s = await pick(api, id, { ...BROWSER, MaxStreamingBitrate: 2147483647 })
+    const { segments } = await open(api, s.TranscodingUrl); await segment(api, segments[0])
+    for (const n of [2147483648, 9200000000000000000]) for (const body of [{ DeviceProfile: { ...BROWSER, MaxStreamingBitrate: n } }, { DeviceProfile: BROWSER, MaxStreamingBitrate: n }]) assert.equal((await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, body)).status, 400, `${n}`)
+    assert.equal((await api.get('/Users/Me')).status, 200)
+  })
   test('PICK-5 a device that accepts nothing is told so', async () => {
     const s = await pick(api, (await api.movie('Deep Trench')).Id, { DirectPlayProfiles: [], TranscodingProfiles: [] })
     assert.deepEqual([s.SupportsDirectPlay, s.SupportsTranscoding], [false, false])
@@ -587,12 +603,13 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
   })
   test('HLS-5 stopping clears the temporary files', async () => {
     const a = await api.as('hls-5'), s = await pick(a, deep.Id), p = await open(a, s.TranscodingUrl)
-    const others = server.segmentFiles().length
+    // Only its own: a stream from the test before may still be writing.
+    const stream = f => f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : f.replace(/-?\d*\.\w+$/, ''), others = new Set(server.segmentFiles().map(stream)), mine = () => server.segmentFiles().filter(f => !others.has(stream(f))).length
     await a.report('', deep.Id, 0, s.session); await segment(a, p.segments[0])
-    assert.ok(server.segmentFiles().length > others, 'transcoding should have written files')
+    assert.ok(mine() > 0, 'transcoding should have written files')
     await a.report('/Stopped', deep.Id, 3, s.session)
     await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=hls-5&playSessionId=${s.session}`)
-    await until('the files to go', () => server.segmentFiles().length <= others, 15000)
+    await until('the files to go', () => mine() === 0, 15000)
   })
   test('HLS-6 the playlist needs a sign-in', async () => {
     assert.equal((await api.get(`/Videos/${deep.Id}/main.m3u8?MediaSourceId=${deep.Id}&PlaySessionId=x`, { anonymous: true })).status, 401)
@@ -1363,12 +1380,13 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
   })
-  test('SHOW-9 SHOW-11 SHOW-12 DIFF-1160 shows kept in other ways', async () => {
+  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways', async () => {
     const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), want = {
       Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
       Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
       Romeo: { '[Grp] Romeo - 05 [1080p][ABCD1234]': [differs({ jellyfin: undefined, peebee: 1 }), 5], 'Season 1/[Grp]_Romeo_-_06_(720p)': [1, 6], 'Season 1/[Grp] Romeo - 07v2': [1, 7] },
-      Tango: { 'Tango Season 2/03': [2, 3] },
+      Tango: { 'Tango Season 2/03': [2, 3], 'Tango Season 2/Tango S01E05': [differs({ jellyfin: 1, peebee: 2 }), 5] },
+      Quebec: { 'Season 1/Quebec S01E01-E02': [1, 1, 2], 'Season 1/Quebec S01E03E04': [1, 3, 4], 'Season 1/Quebec 1x05-06': [1, 5, 6], 'Season 1/Quebec S01E07-S01E08': [1, 7, differs({ jellyfin: undefined, peebee: 8 })], 'Season 1/Quebec S01E09-x264': [1, 9, differs({ jellyfin: 264, peebee: undefined })], 'Season 1/Quebec S01E10-1080p': [1, 10] },
     }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
     for (const [f] of flat) { mkdirSync(dirname(join(shows, f)), { recursive: true }); copyFileSync(clip, join(shows, f)) }
     if (TARGET === 'peebee') symlinkSync(join(shows, 'Papa'), join(shows, 'Papa/Season 1/again'))
@@ -1376,7 +1394,7 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     try {
       const here = async () => (await api.items('recursive=true&includeItemTypes=Episode&fields=Path')).Items.filter(e => e.Path.startsWith(shows))
       await scan(api, 'the kept shows', async () => { const e = await here(); return e.length >= listed.length && e.every(e => e.RunTimeTicks > 0) })
-      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber]])), plain(listed))
+      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber, e.IndexNumberEnd]])), plain(listed.map(([f, n]) => [f, [n[0], n[1], n[2]]])))
     } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
   })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {
@@ -1565,6 +1583,22 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     ff('color=blue:size=600x600', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); utimesSync(at('Sized Tall (2001)', 'poster.jpg'), new Date(), new Date(Date.now() + 5000))
     await scan(api, 'the new picture', async () => (await found()).find(i => i.Name.includes('Tall')).ImageTags.Primary !== all.find(i => i.Name.includes('Tall')).ImageTags.Primary)
     assert.equal((await seen('Tall', 'fillWidth=150')).size, '150x150')
+  })
+  test('DIFF-1183 a playlist that names a video anywhere on the disk', async () => {
+    const root = join(tmp, 'decoys'), hidden = join(tmp, 'not-in-a-library.mp4'), at = n => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, `${n}.mp4`) }
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', file('Red Tide (2019)'), '-map', '0:v', '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof+global_sidx', hidden])
+    // DASH, which names its parts by their paths.
+    writeFileSync(at('Decoy (2010)'), `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT20S" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period id="0" duration="PT20S"><AdaptationSet id="0" contentType="video" mimeType="video/mp4"><Representation id="0" bandwidth="100000" codecs="avc1.42c00c" width="320" height="180"><BaseURL>${hidden}</BaseURL></Representation></AdaptationSet></Period></MPD>`)
+    copyFileSync(file('Blue Reef (2021)'), at('Honest (2011)'))
+    // With pictures from the films themselves, which `addLibrary` turns off.
+    assert.equal((await api.post('/Library/VirtualFolders?name=Decoys&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204)
+    try {
+      const picture = async i => (await api.get(`/Items/${i.Id}/Images/Primary?maxWidth=100`, { anonymous: true })).status, find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n)
+      await scan(api, 'both, and a picture from the honest one', async () => await has('Honest') && await find('Decoy') && await picture(await find('Honest')) === 200)
+      if (TARGET === 'jellyfin') await until('the picture', async () => await picture(await find('Decoy')) === 200)
+      const decoy = await find('Decoy'), { MediaStreams } = await api.item(decoy.Id)
+      assert.deepEqual([(decoy.RunTimeTicks ?? 0) > 0, MediaStreams.some(t => t.Type === 'Video'), await picture(decoy)], differs({ jellyfin: [true, true, 200], peebee: [false, false, 404] }))
+    } finally { await api.del('/Library/VirtualFolders?name=Decoys') }
   })
 })
 
