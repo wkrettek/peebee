@@ -17,12 +17,15 @@ fb513bc372cb210e APPS-8 fields that strict apps need
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
 e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
-70e8f9c49edc2c8d DIFF-6 how long a refused sign-in takes
+01af03e80fed5c2b DIFF-6 how long a refused sign-in takes
 8ebcc40cabac0691 AUTH-4 broken sign-in requests are 400
 dc739a4ab44eec89 AUTH-5 calls that need a user refuse missing and made-up tokens
 41bad804f6f08b38 AUTH-6 the token may be in the header or the address
 c7adbaed380a8aa3 AUTH-7 signing out ends the token
 fc819f3b6ff395dd AUTH-8 a new sign-in replaces only its own device's token
+ac21e14cff796150 AUTH-9 the right password works while others guess
+5f8ad218fa5c6be2 DIFF-26 guessing gets slower and slower
+4dbed75d93397e24 AUTH-10 the address behind a proxy
 af60337e5b5e7ed0 LIB-1 added libraries are listed with their kind and folders
 026cf121b7bb1529 LIB-2 a folder that does not exist is refused
 269225a2ffbb1cac LIB-7 names and years come from the folders

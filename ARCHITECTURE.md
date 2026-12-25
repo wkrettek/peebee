@@ -19,6 +19,7 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |

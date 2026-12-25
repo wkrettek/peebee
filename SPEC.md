@@ -58,6 +58,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
 | DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
 | DIFF-25 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
+| DIFF-26 | Someone tries one password after another | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, and twice as long a wait after each | Passwords can be guessed. The owner still gets in: see "Guessing" |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -119,6 +120,17 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-6 | The token is read from the `Authorization` header or the `ApiKey` query parameter. |
 | AUTH-7 | Signing out ends that token at once. |
 | AUTH-8 | Signing in again on a device ends that device's old token, and no other device's. |
+| AUTH-9 | While someone sends many wrong passwords, the right one still works from another address, and nobody who is signed in notices. |
+| AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`. From anyone else that header means nothing. |
+
+**Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
+(20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
+for a name. The server forgets them after 15 minutes. A device that is signed in, or an address that a
+name has signed in from, isn't held up by what others do. **What this can't prevent:** while many addresses
+at once guess at one name, a new device in a new place may have to try a few times.
+
+A proxy on another computer has to be named with `--proxy ADDRESS`. Without that, everyone behind it
+shares one address.
 
 ### Users
 

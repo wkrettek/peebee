@@ -54,6 +54,16 @@ test "a wrong password keeps the name and stays" {
     assert a.note == "Wrong name or password" && a.screen() == .SignIn && a.name.value == "fin"
 }
 
+test "after too many tries it says to wait, and keeps what was typed" {
+    let a = fresh("http://s", "")
+    type_into(mut a.name, "fin")
+    type_into(mut a.pass, "secret")
+    press(mut a, .SignIn)
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 429, body: "" })
+    assert a.note == "Too many tries. Wait a little, then try again." && a.pass.value == "secret"
+}
+
 test "no answer can be tried again" {
     let a = fresh("", "")
     assert a.asks_server()
