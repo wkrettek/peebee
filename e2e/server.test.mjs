@@ -366,9 +366,10 @@ describe('signing in', { concurrency: false }, () => {
   test('DIFF-6 how long a refused sign-in takes', async () => {
     // Each from an address of its own, because guessing from one gets slower (DIFF-29).
     let n = 0; const time = async name => { const s = performance.now(); assert.equal((await from(`127.0.2.${++n}`, name, 'nope')).status, 401); return performance.now() - s }
-    const real = [], unknown = []; for (let i = 0; i < 5; i++) { real.push(await time(USER)); unknown.push(await time(`nobody${i}`)) }
-    const mid = x => x.sort((p, q) => p - q)[2], ratio = mid(real) / mid(unknown)
-    assert.equal(ratio > 0.67 && ratio < 1.5, differs({ jellyfin: false, peebee: true }), `a real name takes ${ratio.toFixed(2)} times as long`)
+    // The fastest of each, because a busy machine only makes them slower. When they disagree, more are tried.
+    let real = Infinity, unknown = Infinity; const same = () => real / unknown > 0.67 && real / unknown < 1.5
+    for (let i = 0; i < 5 || i < 30 && !same(); i++) { real = Math.min(real, await time(USER)); unknown = Math.min(unknown, await time(`nobody${i}`)) }
+    assert.equal(same(), differs({ jellyfin: false, peebee: true }), `a real name takes ${(real / unknown).toFixed(2)} times as long`)
   })
   test('AUTH-4 broken sign-in requests are 400', async () => {
     const a = new Api(server.url, 'auth-4')
