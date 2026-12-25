@@ -80,7 +80,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
-| DIFF-1180 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
+| DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 

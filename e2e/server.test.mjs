@@ -1103,7 +1103,7 @@ describe('who may call what', { concurrency: false }, () => {
       await ask('a made-up sign-in', new Api(server.url, 'x', madeUp), 'stranger')
       await ask('a made-up API key', api.anon(), 'stranger', { anonymous: true, key: madeUp })
       await ask('a sign-in that has ended', new Api(server.url, 'caller-ended', ended.token), 'stranger')
-      // An empty password is no error to Jellyfin, and DIFF-1180 is about setup.
+      // An empty password is no error to Jellyfin, and DIFF-1181 is about setup.
       if (jellyfin && (may === 'setup' || / users\/.*password$/.test(call))) continue
       if (may === 'user' || may === 'account') {
         await ask('a user about another', user, 'user', { whose: admin.userId })
@@ -1115,7 +1115,7 @@ describe('who may call what', { concurrency: false }, () => {
     assert.equal((await api.del(`/Users/${made.Id}`)).status, 204)
     assert.deepEqual(wrong, [])
   })
-  test('DIFF-1180 an administrator repeating a setup call', async () => {
+  test('DIFF-1181 an administrator repeating a setup call', async () => {
     assert.equal((await api.get('/Startup/User')).status, differs({ jellyfin: 200, peebee: 401 }))
   })
 })
