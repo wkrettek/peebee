@@ -1,5 +1,8 @@
 # How Peebee is put together
 
+**The core of the design: match Jellyfin, and keep it simple.** Jellyfin's behaviour decides what is built, and the
+simplest way that does it decides how. Where we differ on purpose, SPEC.md has a DIFF row that says why.
+
 ```
 build.sh           builds everything into build/: peebee, web/ and peebee-native
 server/            package peebee          the server
