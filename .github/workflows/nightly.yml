@@ -25,6 +25,9 @@ jobs:
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && e2e/run.sh peebee
       - if: steps.new.outputs.run && !cancelled()
+        name: From a real Jellyfin to ours
+        run: . ~/.peebee/env && e2e/run.sh move
+      - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh native

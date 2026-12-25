@@ -128,6 +128,13 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
   await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
+unset('APP-1070 someone who already uses Jellyfin is told how to move', async s => {
+  await app.click('I already use Jellyfin', 'button'); await app.see('Move in from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin');
+  await app.click('I have done that', 'button'); await app.see('Nothing has moved in yet'); await app.click('Back', 'button'); await app.see('Welcome to Peebee', { role: 'heading' }); await app.click('I already use Jellyfin', 'button')
+  // It is set up now, as after a move.
+  await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' }); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
+  await app.click('I have done that', 'button'); await app.see('Sign in as you did in Jellyfin'); await app.fill('Name', 'fin'); await app.fill('Password', 'Reef-Pass'); await app.click('Sign in', 'button'); await app.see('Home', { role: 'heading' })
+})
 unset('APP-1230 setting up goes on from where it stopped', async s => {
   assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })

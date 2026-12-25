@@ -524,6 +524,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
+| APP-1070 | "I already use Jellyfin" on that first screen says in three steps how to start Peebee with Jellyfin's data folder (see "Moving in from Jellyfin"), and what comes along. "I have done that" goes on to the sign-in screen, or says that nothing has moved in yet. Nobody can start the move from here, because until setup is finished anyone may be looking. |
 
 Until films can be looked up online, a library added here has all online lookups off, whatever the server.
 The warning about privacy comes with that choice (see "Who can see what").
