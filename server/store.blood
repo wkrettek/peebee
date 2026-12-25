@@ -10,6 +10,9 @@ priv const SHAPE: str = "5"
 
 /// How many items are read from the database at once.
 priv const PAGE: i64 = 128
+/// How much of the database SQLite may keep in memory, in KiB. By itself it takes 8 MiB and holds on to all that
+/// was read at the start, which nobody reads again: lists come from [[State.items]].
+priv const CACHE: i64 = 256
 
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -282,6 +285,7 @@ priv fn hex_opt(id: Option<Id>) -> Option<str> { if id is .Some(i) { .Some(i.hex
 
 /// Opens what the last run left, or starts afresh.
 pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
+    sql.exec_script("PRAGMA cache_size = -$CACHE")?
     sql.exec_script(SCHEMA)?
     let shape = sql"SELECT value FROM settings WHERE name = 'shape'".scalar_opt<str>()?
     let reshaped = shape != .Some(SHAPE)
@@ -321,9 +325,9 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
                 id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
                 year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
                 size: r.size, modified: r.modified, added: r.added
-                media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: std.json.decode<Vec<Track>>(r.tracks) ?? [], container: r.container }
-                beside: if r.beside == "[]" { [] } else { std.json.decode<Vec<Beside>>(r.beside) ?? [] }
-                versions: if r.versions == "[]" { [] } else { std.json.decode<Vec<Version>>(r.versions) ?? [] }
+                media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: snug(std.json.decode<Vec<Track>>(r.tracks) ?? []), container: r.container }
+                beside: if r.beside == "[]" { [] } else { snug(std.json.decode<Vec<Beside>>(r.beside) ?? []) }
+                versions: if r.versions == "[]" { [] } else { snug(std.json.decode<Vec<Version>>(r.versions) ?? []) }
                 search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified, still: r.still != 0
             })
         }
@@ -349,6 +353,14 @@ priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } 
     let fresh = std.enc.hex_str(std.sys.Random.bytes(size)?)
     let _ = sql"INSERT INTO settings(name, value) VALUES($name, $fresh)".exec()?
     fresh
+}
+
+/// The same list without spare room. A film has two tracks and a list that grew has room for four, which is
+/// half a kilobyte for each film.
+priv fn snug<T>(move v: Vec<T>) -> Vec<T> {
+    let out: Vec<T> = Vec.with_capacity(v.len())
+    for x in move v { out.push(x) }
+    out
 }
 
 /// Puts the items back in name order after a change, and counts them.
@@ -727,6 +739,9 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
             st.dress(mut item)
             if item == old { continue }
         }
+        item.media.tracks = snug(std.mem.take(mut item.media.tracks))
+        item.beside = snug(std.mem.take(mut item.beside))
+        item.versions = snug(std.mem.take(mut item.versions))
         changed.push(move item)
     }
     if !unread.is_empty() {
@@ -791,6 +806,16 @@ test "users come, change and go" {
     }
 }
 
+test "a list keeps no room for a third track" {
+    let v: Vec<Track> = []
+    v.push(Track { index: 0, kind: "Video", codec: "h264" })
+    v.push(Track { index: 1, kind: "Audio", codec: "aac" })
+    let same = v.clone()
+    v.reserve(2)
+    let w = snug(move v)
+    assert w == same && w.cap() == 2
+}
+
 /// An ID for a test.
 priv fn made(text: str) -> Id { Secret { key: [1] }.id("test", text) }
 
@@ -825,6 +850,13 @@ test "what is saved is what is loaded" {
         assert back.libraries[0].folders == ["/a b", "/c"]
         assert back.items.len() == 2 && back.items == st.items
         assert back.items[0].name == "a"
+    }
+}
+
+test "SQLite keeps little of the database in memory" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
+        let _ = State.load()?
+        assert sql"PRAGMA cache_size".scalar<i64>()? == -CACHE
     }
 }
 
