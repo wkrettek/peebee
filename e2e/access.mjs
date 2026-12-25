@@ -1,0 +1,177 @@
+// Who may make each call: AUTH-11 in SPEC.md. `e2e/run.sh spec` fails if the server's code has a call
+// without a row here, so nobody can add one without deciding this. server.test.mjs tries every row.
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+// anyone   without a sign-in
+// user     any user, for themselves: with another user's ID it is 403, even for an administrator (DIFF-16)
+// account  any user for their own account, and an administrator for everyone's
+// admin    administrators only
+// setup    nobody, once setup is finished
+//
+// `at` gives the address: `me` is the user it is about, `film` a film and `none` an ID that nothing has.
+// What an administrator may do for real is asked for in a way that changes nothing, such as for `none`.
+// `jellyfin` is for calls where it lets in others than we do: `anyone`, or `signed` for every user, whoever
+// it is about.
+const film = rest => c => `/Items/${c.film}${rest}`, video = rest => c => `/Videos/${c.film}${rest}`, mine = rest => c => `/Users/${c.me}${rest}`
+const row = (who, at, more = {}) => ({ who, at: typeof at === 'string' ? () => at : at, ...more })
+// A track that isn't there, so that no ffmpeg is started.
+const NO_TRACK = '?VideoStreamIndex=99'
+// 400 once it is clear who is asking, and before any password's hash is worked out, which is slow.
+const EMPTY = { body: () => undefined }
+const FOR_ALL = { jellyfin: 'anyone' } // DIFF-1
+const FOR_USERS = { jellyfin: 'signed' } // DIFF-7
+
+export const CALLS = {
+  'GET ': row('anyone', '/'),
+  'GET web': row('anyone', '/web'),
+  'GET system/info/public': row('anyone', '/System/Info/Public'),
+  'GET system/ping': row('anyone', '/System/Ping'),
+  'POST system/ping': row('anyone', '/System/Ping'),
+  'GET quickconnect/enabled': row('anyone', '/QuickConnect/Enabled'),
+  'GET branding/configuration': row('anyone', '/Branding/Configuration'),
+  'GET users/public': row('anyone', '/Users/Public'),
+  'POST users/authenticatebyname': row('anyone', '/Users/AuthenticateByName', EMPTY),
+  'GET items/*/images/primary': row('anyone', film('/Images/Primary')),
+  'GET items/*/images/primary/#': row('anyone', film('/Images/Primary/0')),
+
+  'GET startup/user': row('setup', '/Startup/User'),
+  'POST startup/user': row('setup', '/Startup/User'),
+  'POST startup/complete': row('setup', '/Startup/Complete'),
+
+  'GET system/info': row('user', '/System/Info'),
+  'GET system/endpoint': row('user', '/System/Endpoint'),
+  'GET playback/bitratetest': row('user', '/Playback/BitrateTest?size=10'),
+  'GET socket': row('user', '/socket', FOR_ALL),
+  'GET users/me': row('user', '/Users/Me'),
+  'POST users/configuration': row('user', '/Users/Configuration'),
+  'GET displaypreferences': row('user', '/DisplayPreferences/usersettings?client=access'),
+  'POST displaypreferences': row('user', '/DisplayPreferences/usersettings?client=access'),
+  'POST sessions/capabilities': row('user', '/Sessions/Capabilities'),
+  'POST sessions/capabilities/full': row('user', '/Sessions/Capabilities/Full'),
+  'GET sessions': row('user', c => `/Sessions?controllableByUserId=${c.me}`),
+  'POST sessions/playing': row('user', '/Sessions/Playing'),
+  'POST sessions/playing/progress': row('user', '/Sessions/Playing/Progress'),
+  'POST sessions/playing/stopped': row('user', '/Sessions/Playing/Stopped'),
+  'GET syncplay/list': row('user', '/SyncPlay/List'),
+
+  'GET userviews': row('user', '/UserViews'),
+  'GET items': row('user', '/Items?recursive=true'),
+  'GET items/latest': row('user', '/Items/Latest'),
+  'GET items/counts': row('user', '/Items/Counts'),
+  'GET items/filters': row('user', '/Items/Filters'),
+  'GET items/filters2': row('user', '/Items/Filters2'),
+  'GET items/*': row('user', film('')),
+  'GET items/*/ancestors': row('user', film('/Ancestors')),
+  'GET items/*/similar': row('user', film('/Similar')),
+  'GET items/*/intros': row('user', film('/Intros')),
+  'GET items/*/collections': row('user', film('/Collections')),
+  'GET items/*/specialfeatures': row('user', film('/SpecialFeatures')),
+  'GET items/*/localtrailers': row('user', film('/LocalTrailers')),
+  'GET items/*/thememedia': row('user', film('/ThemeMedia')),
+  'GET mediasegments/*': row('user', c => `/MediaSegments/${c.film}`),
+  'GET shows/nextup': row('user', '/Shows/NextUp'),
+  'GET shows/*/seasons': row('user', c => `/Shows/${c.show}/Seasons`),
+  'GET shows/*/episodes': row('user', c => `/Shows/${c.show}/Episodes`),
+  'GET artists': row('user', '/Artists'),
+  'GET genres': row('user', '/Genres'),
+  'GET persons': row('user', '/Persons'),
+  'GET studios': row('user', '/Studios'),
+  'GET livetv/programs': row('user', '/LiveTv/Programs'),
+
+  'GET useritems/resume': row('user', '/UserItems/Resume'),
+  'GET useritems/*/userdata': row('user', c => `/UserItems/${c.film}/UserData`),
+  'POST userplayeditems/*': row('user', c => `/UserPlayedItems/${c.film}`),
+  'DELETE userplayeditems/*': row('user', c => `/UserPlayedItems/${c.film}`),
+  'POST userfavoriteitems/*': row('user', c => `/UserFavoriteItems/${c.film}`),
+  'DELETE userfavoriteitems/*': row('user', c => `/UserFavoriteItems/${c.film}`),
+
+  'GET items/*/playbackinfo': row('user', film('/PlaybackInfo')),
+  'POST items/*/playbackinfo': row('user', film('/PlaybackInfo')),
+  'GET videos/*/': row('user', video('/stream?static=true'), FOR_ALL),
+  'GET videos/*/master.m3u8': row('user', video(`/master.m3u8${NO_TRACK}`)),
+  'GET videos/*/main.m3u8': row('user', video(`/main.m3u8${NO_TRACK}`)),
+  'GET videos/*/hls1/main/': row('user', video(`/hls1/main/0.ts${NO_TRACK}`)),
+  'GET videos/*/*/subtitles/#/stream.': row('user', c => `/Videos/${c.film}/${c.film}/Subtitles/99/Stream.vtt`, FOR_ALL),
+  'GET videos/*/*/subtitles/#/#/stream.': row('user', c => `/Videos/${c.film}/${c.film}/Subtitles/99/0/Stream.vtt`, FOR_ALL),
+  'GET videos/*/trickplay/#/': row('user', video('/Trickplay/320/tiles.m3u8')),
+  'DELETE videos/activeencodings': row('user', '/Videos/ActiveEncodings?playSessionId=access&deviceId=access'),
+
+  // The addresses of older apps, which `apps.update` turns into those above.
+  'GET users/*/views': row('user', mine('/Views')),
+  'GET users/*/items': row('user', mine('/Items')),
+  'GET users/*/items/latest': row('user', mine('/Items/Latest')),
+  'GET users/*/items/resume': row('user', mine('/Items/Resume')),
+  'GET users/*/items/*': row('user', c => `/Users/${c.me}/Items/${c.film}`),
+  'POST users/*/configuration': row('user', mine('/Configuration')),
+  'POST users/*/playeditems/*': row('user', c => `/Users/${c.me}/PlayedItems/${c.film}`),
+  'DELETE users/*/playeditems/*': row('user', c => `/Users/${c.me}/PlayedItems/${c.film}`),
+  'POST users/*/favoriteitems/*': row('user', c => `/Users/${c.me}/FavoriteItems/${c.film}`),
+  'DELETE users/*/favoriteitems/*': row('user', c => `/Users/${c.me}/FavoriteItems/${c.film}`),
+
+  'GET users/*': row('account', mine(''), FOR_USERS),
+  'POST users/password': row('account', c => `/Users/Password?userId=${c.me}`, EMPTY),
+  'POST users/*/password': row('account', mine('/Password'), EMPTY),
+
+  'GET users': row('admin', '/Users', FOR_USERS),
+  'POST users/new': row('admin', '/Users/New'),
+  'DELETE users/*': row('admin', c => `/Users/${c.none}`),
+  'GET library/virtualfolders': row('admin', '/Library/VirtualFolders'),
+  'POST library/virtualfolders': row('admin', '/Library/VirtualFolders'),
+  'DELETE library/virtualfolders': row('admin', '/Library/VirtualFolders?name=no-such-library'),
+  'POST library/refresh': row('admin', '/Library/Refresh'),
+  'POST items/*/images/primary': row('admin', film('/Images/Primary')),
+  'POST items/*/images/primary/#': row('admin', film('/Images/Primary/0')),
+  'DELETE items/*/images/primary': row('admin', c => `/Items/${c.none}/Images/Primary`),
+  'DELETE items/*/images/primary/#': row('admin', c => `/Items/${c.none}/Images/Primary/0`),
+  'GET environment/drives': row('admin', '/Environment/Drives'),
+  'GET environment/defaultdirectorybrowser': row('admin', '/Environment/DefaultDirectoryBrowser'),
+  'GET environment/directorycontents': row('admin', '/Environment/DirectoryContents?path=/no-such-folder'),
+  'GET environment/parentpath': row('admin', '/Environment/ParentPath?path=/a/b'),
+  'POST environment/validatepath': row('admin', '/Environment/ValidatePath'),
+
+  // Last, because it ends the sign-ins that the others need.
+  'POST sessions/logout': row('user', '/Sessions/Logout'),
+}
+
+/// What is wrong between the calls that the server's code names and the rows above.
+export function unlisted(folder) {
+  const bad = [], named = new Set()
+  for (const f of readdirSync(folder).filter(f => f.endsWith('.blood') && !f.endsWith('_tests.blood'))) {
+    // Tests name calls that needn't exist.
+    const code = readFileSync(join(folder, f), 'utf8').replace(/^test "[^]*?^\}/gm, '')
+    // An area names a call as `"GET items/*"`: a method, and a path in lower case.
+    for (const [, call] of code.matchAll(/"((?:GET|POST|DELETE) [a-z][^"A-Z\s\\$]*)"/g)) {
+      named.add(call)
+      if (!CALLS[call]) bad.push(`server/${f}: "${call}" has no row in e2e/access.mjs that says who may make it`)
+    }
+    // Or it looks at the first part of the path.
+    for (const [, part] of code.matchAll(/(?:parts\[0\]|\bfirst)\.eq_ignore_ascii_case\("([a-z]+)"\)/g)) {
+      const calls = Object.keys(CALLS).filter(c => c.split(' ')[1].split('/')[0] === part)
+      if (!calls.length) bad.push(`server/${f}: calls under /${part} have no row in e2e/access.mjs that says who may make them`)
+      for (const c of calls) named.add(c)
+    }
+    // Or, in apps.blood, it is an older address for another call.
+    if (f === 'apps.blood') for (const [, rest] of code.matchAll(/^ +"([a-z*/]+)" => "[a-z*/]+"$/gm)) {
+      const calls = Object.keys(CALLS).filter(c => c.endsWith(` users/*/${rest}`))
+      if (!calls.length) bad.push(`server/${f}: the older address users/*/${rest} has no row in e2e/access.mjs that says who may make it`)
+      for (const c of calls) named.add(c)
+    }
+  }
+  // `items` and all below it is one line there, and `GET ` is no path at all.
+  for (const call of Object.keys(CALLS)) if (!named.has(call) && !/ users\/\*\/items\b/.test(call) && call !== 'GET ') bad.push(`e2e/access.mjs: no code in server/ names "${call}"`)
+  return bad
+}
+
+/// What `call` should answer to someone: 401, 403, or `in` for anything else.
+///   who     stranger, user or admin
+///   other   whether it is about another user
+export function verdict(call, who, other = false, jellyfin = false) {
+  const may = (jellyfin && CALLS[call].jellyfin) || CALLS[call].who
+  if (may === 'anyone') return 'in'
+  if (may === 'setup' || who === 'stranger') return 401
+  if (may === 'signed') return 'in'
+  if (may === 'user') return other && !(jellyfin && who === 'admin') ? 403 : 'in'
+  if (may === 'account') return other && who !== 'admin' ? 403 : 'in'
+  return who === 'admin' ? 'in' : 403
+}

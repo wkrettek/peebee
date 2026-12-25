@@ -45,15 +45,6 @@ pub fn split_part(stem: str) -> (str, i64) {
     (stem.clone(), 0)
 }
 
-/// Whether a file is named after its folder, alone or with something more, as versions of a film are:
-/// `Red Tide - 1080p` in `Red Tide`, but not `Red Tide 2`.
-pub fn named_after(folder: str, stem: str) -> bool {
-    let (f, s) = (std.text.ascii_lower_str(folder), std.text.ascii_lower_str(stem))
-    if !s.starts_with(f) { return false }
-    let rest = s[f.len()..].clone()
-    rest.is_empty() || rest.starts_with(" - ") || rest.starts_with(".") || rest.starts_with("[") || rest.starts_with(" [")
-}
-
 /// What `name` sorts by: folded, no leading article, numbers padded so 2 comes before 10.
 pub fn sort_name(name: str) -> str {
     let low = fold(name)
@@ -200,6 +191,54 @@ pub fn is_extra(stem: str) -> bool {
     false
 }
 
+/// What a file's name adds to the name of its folder, if the folder is a film and the file a version of it:
+/// `1080p` for `Red Tide (2019) - 1080p`, and nothing for the same name. `None` if it is something else.
+pub fn version(folder: str, stem: str) -> Option<str> {
+    if stem.len() < folder.len() || !std.text.ascii_lower_str(stem).starts_with(std.text.ascii_lower_str(folder)) { return .None }
+    let rest = stem[folder.len()..].clone()
+    if rest.is_empty() { return .Some("") }
+    // `Alien 3` is no version of `Alien`. With a year in the folder's name there is no such doubt.
+    let clear = rest.starts_with(" - ") || rest.starts_with(".") || rest.starts_with("[") || rest.starts_with(" [")
+    let first = rest.byte(0)
+    if !clear && (split_year(folder).1 is .None || first >= 128 || std.text.is_ascii_alnum(first)) { return .None }
+    let label = rest
+    while !label.is_empty() && " -._".contains(label[0..1]) { label = label[1..].clone() }
+    if label.is_empty() || is_part(label) { .None } else { .Some(label) }
+}
+
+/// `cd1`, `part 2` and the like: a film that goes on in the next file.
+priv fn is_part(label: str) -> bool {
+    let low = std.text.ascii_lower_str(label)
+    for word in ["cd", "dvd", "part", "pt", "disc", "disk"] {
+        if !low.starts_with(word) { continue }
+        let rest = low[word.len()..].trim()
+        if !rest.is_empty() && rest.len() <= 2 && (std.num.parse_i64(rest) ?? -1) >= 0 { return true }
+    }
+    false
+}
+
+/// How high the picture is, by a version's name, or 0 if it doesn't say.
+pub fn height_named(label: str) -> i64 {
+    let word = ""
+    for part in std.text.ascii_lower_str(label).replace("[", " ").replace("]", " ").replace("(", " ").replace(")", " ").replace(".", " ").replace("-", " ").replace("_", " ").split(" ") {
+        word = part.clone()
+        if word == "4k" || word == "uhd" { return 2160 }
+        if !word.ends_with("p") && !word.ends_with("i") { continue }
+        let n = std.num.parse_i64(word[..word.len() - 1]) ?? 0
+        if n >= 100 && n < 10000 { return n }
+    }
+    0
+}
+
+test "versions by name" {
+    assert version("Red (2019)", "red (2019)") == .Some("") && version("Red (2019)", "Red (2019) - 1080p") == .Some("1080p") && version("Red (2019)", "Red (2019).Director's Cut") == .Some("Director's Cut")
+    assert version("Red (2019)", "Red (2019) [4K]") == .Some("[4K]") && version("Red (2019)", "Red (2019) Extended") == .Some("Extended") && version("Red (2019)", "Red (2019)_720p") == .Some("720p")
+    assert version("Alien", "Alien - 720p") == .Some("720p") && version("Alien", "Alien 3") is .None && version("Alien", "Aliens") is .None && version("Red (2019)", "Blue") is .None && version("Red (2019)", "Red (2019)b") is .None
+    for part in ["cd1", "CD 2", "part2", "disc 1"] { assert version("Red (2019)", "Red (2019) - $part") is .None }
+    assert version("Red (2019)", "Red (2019) - Part of it") == .Some("Part of it")
+    assert height_named("1080p HDR") == 1080 && height_named("[720p]") == 720 && height_named("4K") == 2160 && height_named("Director's Cut") == 0 && height_named("trip") == 0
+}
+
 /// Folders that only go with a film. A Blu-ray's or a DVD's own folders aren't films by themselves either.
 priv const EXTRAS_FOLDERS: [str; 17] = ["extras", "extra", "trailers", "trailer", "samples", "sample", "featurettes", "behind the scenes", "deleted scenes", "interviews", "scenes", "shorts", "clips", "other", "subs", "bdmv", "video_ts"]
 
@@ -224,12 +263,10 @@ test "years in names" {
     for name in ["Red (2019)", "Red.2019.1080p.WEB", "Red 2019", "Red [2019]", "Red (2019) [1080p]", "Red_2019_x", "Red - 2019", "Red (1984) (2019)", "Red.1984.2019.DVDRip", "Red 2160p 2019", "Red (2017-2019)", "Red  (2019) ", "2012 (2019)"] { assert year_in(name) == .Some(2019) }
     for name in ["1917", "2001 A Space Thing", "Red.1080p", "Red 1920x1080", "Red 3021", "Red 1899.x", "Red x2019", "Red 20190", "Red", ""] { assert year_in(name) is .None }
 }
-test "parts, and files named after their folder" {
+test "parts" {
     for name in ["Red cd2", "Red - part 2", "Red.CD2", "Red disc02"] { assert split_part(name) == ("Red", 2) }
     assert split_part("Red (2019) cd1") == ("Red (2019)", 1)
     for name in ["Red 2", "Red", "Rampart 2", "Red part 100", "cd1", "part 1", ""] { assert split_part(name) == (name.clone(), 0) }
-    assert named_after("Red", "red") && named_after("Red", "Red - 1080p") && named_after("Red", "Red [4K]") && named_after("Red", "Red.720p")
-    assert !named_after("Red", "Red 2") && !named_after("Red", "Redder") && !named_after("Red", "Blue")
 }
 test "sort names drop articles and pad numbers" {
     assert sort_name("The Sea") == "sea"
