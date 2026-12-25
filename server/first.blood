@@ -16,9 +16,10 @@ pub struct Settings {
     pub cast: Option<str> = .None
 }
 
-/// The tracks a viewer chose for a film, as [[mark]] describes them. Empty for one they didn't choose.
+/// The tracks a viewer chose for a film, as [[mark]] describes them, and the file's ID if it has several.
+/// Empty for what they didn't choose.
 @derive(Eq, Show)
-pub struct Choice { pub sound: str = "", pub subtitle: str = "" }
+pub struct Choice { pub sound: str = "", pub subtitle: str = "", pub version: str = "" }
 
 /// By the numbers that apps know them by. A subtitle of -1 means that the viewer wants none.
 @derive(Copy, Eq, Show)

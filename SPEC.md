@@ -78,6 +78,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 | DIFF-775 | Files that write one language in two ways, such as `fre` and `fra` | two languages called French to choose from, and each finds only its own | one, which finds them all | Nobody knows which of the two their films use |
+| DIFF-776 | Stopping part-way in a version that isn't the film's first | the film has no resume point, only that version does | the film has it, and so does each version | It is one film, and people go on with it on another screen |
+| DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
+| DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -270,6 +273,15 @@ shares one address.
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
+
+### Versions of a film
+
+| ID | Behaviour |
+|---|---|
+| VER-1 | Files in a film's folder that are named after the folder, with ` - ` or `.` or brackets and a few words more, are versions of it: `Film (2001) - 1080p.mkv`. The film is listed once, with a `MediaSource` for each, called by those words. Trailers and parts, such as `cd2`, are not versions. |
+| VER-2 | The file that has only the folder's name comes first, then the others by the resolution in their names, the highest first, and then by name. |
+| VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
+| VER-4 | The version that a viewer played last comes first for them the next time. |
 
 ### Which tracks a film starts with
 
