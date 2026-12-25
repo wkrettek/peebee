@@ -59,6 +59,8 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     let profile = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { body.get_view("DeviceProfile") } else { Option<view std.json.Value>.None }
     let rate = asked_number(a, body, "MaxStreamingBitrate")?
     if rate is .None && profile is .Some(p) && p.get_view("MaxStreamingBitrate") is .Some(v) { rate = v.as_i64() }
+    // Too large for Jellyfin's 32 bits.
+    if rate is .Some(n) && (n > 2147483647 || n < -2147483648) { fail peebee.Refuse { status: 400 } }
     // One version, if the app names it, or else all of them.
     let one = peebee.field(body, "MediaSourceId")
     if one.is_empty() { one = a.q("mediaSourceId") ?? "" }

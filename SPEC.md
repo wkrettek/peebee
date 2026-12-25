@@ -291,6 +291,7 @@ shares one address.
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
+| PICK-7 | A device may claim any bitrate up to 2147483647, and the film is transcoded as for any other. A larger number is 400. |
 
 ### Versions of a film
 

@@ -255,6 +255,17 @@ test "a browser's choices" {
     assert way(film("h264", "aac", "/a.mp4"), Wish { direct: false, copy_video: false })? == "encode 0 0, copy 2 2"
     assert way(film("hevc", "aac", "/a.mkv"), Wish { stream: false })? == "nothing"
 }
+test "a device that claims to take anything" {
+    let i = film("hevc", "aac", "/a.mkv")?
+    // Nothing says how many speakers this sound is for.
+    i.media.tracks[2].channels = 0
+    let p = std.json.Value.parse(BROWSER.replace("\"MaxAudioChannels\":\"2\"", "\"MaxAudioChannels\":\"${std.i64.MAX}\""))?
+    let .Stream(r) = choose(i, .Some(p), Wish { rate: std.i64.MAX, copy_audio: false }) else {
+        assert false
+        return
+    }
+    assert r.video_rate == MOST_RATE && r.channels == MOST_CHANNELS
+}
 test "a subtitle made of pictures" {
     let i = film("h264", "aac", "/a.mp4")?
     assert way(i, Wish { draw: .Some(3) })? == "encode 0 0, copy 2 2" && way(i, Wish { draw: .Some(3), shows: true })? == "direct"
