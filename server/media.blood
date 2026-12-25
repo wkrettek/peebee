@@ -21,6 +21,8 @@ pub struct Plan {
     pub codec: str
     /// Which kind of light it has, such as `SDR` or `HDR10`.
     pub range: str
+    /// Whether the file has no index, like MPEG-TS, so that ffmpeg can only guess where a moment is.
+    pub guessed: bool
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -250,6 +252,10 @@ priv fn Stream.playlist(s: Stream) -> http.Response {
     http.Response.text(200, text).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store")
 }
 
+/// How long before a piece ffmpeg starts to read a file without an index, in microseconds. It lands anywhere
+/// between two keyframes, and shows nothing new until the next one. They are hardly ever further apart than this.
+priv const RUN_UP: i64 = 10000000
+
 /// How long before a piece a subtitle that shows in it may have come up, in microseconds.
 priv const LEAD: i64 = 30000000
 
@@ -268,12 +274,16 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     let a: Vec<str> = ["-nostdin", "-v", "error", "-y"]
     let cmd = std.sys.command("ffmpeg")
     cmd.cwd = s.dir.clone()
+    // What comes out before the piece is dropped again, below.
+    let early = if s.plan.guessed && !s.copy { std.num.min(from, RUN_UP) } else { 0 }
+    let start = from - early
     if s.copy { add(mut a, ["-seek_timestamp", "1"]) }
-    add(mut a, ["-ss", seconds(s.zero + from)])
-    if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from)]) }
+    // Told to start at 0, ffmpeg skips the first keyframe of an AVI with B-frames, and with it some seconds.
+    if s.copy || start > 0 { add(mut a, ["-ss", seconds(s.zero + start)]) }
+    if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start)]) }
     add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}"])
     // A subtitle may have come up a while before this piece, so it is read from earlier on.
-    let lead = std.num.min(from, LEAD)
+    let lead = std.num.min(start, LEAD)
     let (wide, high) = s.plan.size
     let draws = r.draw is .Some(_) && !s.copy && wide > 0
     // After the picture has been made smaller, because that leaves less to do. The table is beside the streams' folders.
@@ -281,12 +291,13 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     let read = if table is .Some(_) { ":in_color_matrix=bt2020" } else { "" }
     let light = if table is .Some(name) { ",${peebee.light.filters("../../light/$name")}" } else { "" }
     if draws && r.draw is .Some(d) {
-        add(mut a, ["-ss", seconds(s.zero + from - lead)])
-        if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from + lead)]) }
+        if start > lead { add(mut a, ["-ss", seconds(s.zero + start - lead)]) }
+        if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start + lead)]) }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
         add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high$read$light,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
+    if early > 0 { add(mut a, ["-ss", seconds(early)]) }
     // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
     add(mut a, ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-copypriorss", "0"])
     if s.copy {
