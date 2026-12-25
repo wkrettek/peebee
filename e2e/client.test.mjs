@@ -318,6 +318,29 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Position'], 'player') }
 })
 
+// --- habits -----------------------------------------------------------------------------------
+/// Waits until the box called `name` can be typed in.
+const ready = name => until(`the focus in ${name}`, async () => (await app.find(name, 'textbox'))?.focused, 5000)
+scenario('APP-58 signing in takes only typing and Enter', async () => {
+  const from = door.log.length
+  // The native client was just given its server.
+  if (CLIENT === 'native') await app.key('enter')
+  await ready('Name'); await app.type(USER); await app.key('enter'); await ready('Password'); assert.ok(!door.log.slice(from).some(l => /AuthenticateByName/.test(l)))
+  await app.type('wrong'); await app.key('enter'); await app.see('Wrong name or password'); await ready('Password')
+  await app.type(PASS); await app.key('enter'); await app.see('Movies', { role: 'button' })
+  await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await ready('Password')
+})
+scenario('APP-59 an ended sign-in goes on where it was, for the same person', async () => {
+  const pass = 'Guppy-Pass', made = await api.post('/Users/New', { Name: 'guppy', Password: pass }); assert.equal(made.status, 200)
+  try {
+    const end = async () => { assert.equal((await api.post(`/Users/Password?userId=${made.json.Id}`, { NewPw: pass })).status, 204); await app.click('Mark watched', 'button'); await app.see('Please sign in again') }
+    await signIn('guppy', pass); await app.see('Movies', { role: 'button' }); await film('Red Tide'); await end()
+    await ready('Password'); await app.type(pass); await app.key('enter'); await app.see('Red Tide', { role: 'heading' })
+    await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await end()
+    await signIn(); await app.see('Home', { role: 'heading' })
+  } finally { await api.del(`/Users/${made.json.Id}`) }
+})
+
 // --- habits, in a browser -----------------------------------------------------------------------
 if (CLIENT === 'web') {
   scenario('APP-50 the browser fills in the name and password', async () => {
@@ -377,6 +400,12 @@ if (CLIENT === 'web') {
     await until('the jump', async () => (await app.position()) >= 40, 8000); await app.page.reload()
     await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await app.see('Long Drift', { role: 'heading' })
     await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
+  })
+  scenario('APP-59 an address opens its page after signing in', async () => {
+    const { Id } = await movie('Red Tide'); await app.page.goto('about:blank'); await app.page.goto(`${door.url}/web/index.html#/item/${Id}`)
+    await signIn(); await app.see('Red Tide', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    // Whoever signs out is done with it.
+    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn(); await app.see('Home', { role: 'heading' })
   })
   scenario('APP-57 a tap brings the controls back', async () => {
     await home(); await play('Long Drift'); await shows('Long Drift'); await until('the controls to go', async () => !(await words()), 8000)

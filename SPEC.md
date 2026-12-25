@@ -520,7 +520,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 ### Habits
 
-What people do without thinking about it, in the web client.
+What people do without thinking about it. APP-50 to 57 are about the web client.
 
 | ID | Behaviour |
 |---|---|
@@ -532,6 +532,8 @@ What people do without thinking about it, in the web client.
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
 | APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
 | APP-57 | In the player, a tap brings the controls back. |
+| APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. Enter goes on to an empty password, and otherwise signs in. |
+| APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
 
 ---
 

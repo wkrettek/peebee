@@ -233,11 +233,10 @@ const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//
 try {
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send, announce } = app)
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, overlays: true, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
-  // Where this tab was before a reload, or where the address leads. A film doesn't start by itself.
+  // Where this tab was before a reload, or where the address leads.
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
-  give('app_hear', { Follow: { trail: to.filter(step => !step.startsWith('play/')) } })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, trail: to, overlays: true, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
