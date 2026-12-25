@@ -35,7 +35,7 @@ priv struct UserRow {
 @derive(sql.Row)
 priv struct RightRow { user: str, kind: i64, value: i64 }
 @derive(sql.Row)
-priv struct AgeRow { user: str, age: Option<i64>, finer: Option<i64> }
+priv struct AgeRow { user: str, age: Option<i64>, finer: Option<i64>, most: Option<i64> }
 @derive(sql.Row)
 priv struct FolderRow { id: str, name: str }
 @derive(sql.Row)
@@ -127,11 +127,11 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
     let admins: Vec<str> = []
     let whose: Vec<str> = []
     let limits: Vec<peebee.rights.Rights> = []
-    for r in move sql"SELECT Id AS user, MaxParentalRatingScore AS age, MaxParentalRatingSubScore AS finer FROM Users".query_as<AgeRow>()? {
+    for r in move sql"SELECT Id AS user, MaxParentalRatingScore AS age, MaxParentalRatingSubScore AS finer, MaxActiveSessions AS most FROM Users".query_as<AgeRow>()? {
         whose.push(r.user)
-        limits.push(peebee.rights.Rights { age: r.age, finer: r.finer })
+        limits.push(peebee.rights.Rights { age: r.age, finer: r.finer, most: std.num.max(r.most ?? 0, 0) })
     }
-    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 11 is downloading and 16 is seeing every library.
+    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 11 is downloading, 14 is using any device and 16 is seeing every library.
     for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
         if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } } else {
@@ -139,6 +139,7 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
                 4 => limits[at].home = true
                 7 => limits[at].mute = true
                 11 => limits[at].stay = true
+                14 => limits[at].known = true
                 16 => limits[at].some = true
                 _ => {}
             }
@@ -147,13 +148,14 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
     // Ours have other IDs, so libraries go by their names.
     let named: Map<str, str> = Map.new()
     for r in move sql"SELECT Id AS id, Name AS name FROM BaseItems WHERE Type LIKE '%.CollectionFolder' AND Name IS NOT NULL".query_as<FolderRow>()? { named.insert(plain(r.id), r.name) }
-    // Preference 0 is the tags that are kept from them, 5 the libraries they see, 10 the kinds without a rating that they don't, and 12 the only tags they may see.
-    for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Preferences WHERE Kind IN (0, 5, 10, 12) AND Value <> ''".query_as<PreferRow>()? {
+    // Preference 0 is the tags that are kept from them, 3 the devices they may use, 5 the libraries they see, 10 the kinds without a rating that they don't, and 12 the only tags they may see.
+    for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Preferences WHERE Kind IN (0, 3, 5, 10, 12) AND Value <> ''".query_as<PreferRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
         let list: Vec<str> = []
         for one in r.value.split(",") { if !one.trim_view().is_empty() { list.push(one.trim()) } }
         match r.kind {
             0 => limits[at].never = list
+            3 => limits[at].devices = list
             10 => limits[at].unrated = list
             12 => limits[at].only = list
             _ => for one in list { if named.get_cloned(plain(one)) is .Some(name) { for lib in old.libraries { if lib.name == name { limits[at].libraries.push(lib.id.hex()) } } } }
@@ -181,7 +183,7 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         })
     }
     for r in move sql"SELECT UserId AS user, AccessToken AS token, DeviceId AS id, DeviceName AS name, AppName AS app, AppVersion AS version FROM Devices ORDER BY DateLastActivity".query_as<DeviceRow>()? {
-        if peebee.Id.parse(r.user) is .Some(user) && peebee.Id.parse(r.token) is .Some(token) && old.users.any({ u => u.id == user && !u.hash.is_empty() && !u.rights.off }) {
+        if peebee.Id.parse(r.user) is .Some(user) && peebee.Id.parse(r.token) is .Some(token) && old.users.any({ u => u.id == user && !u.hash.is_empty() && !u.rights.off && u.rights.device(r.id) }) {
             old.sessions.retain { s => s.user != user || s.device_id != r.id }
             old.sessions.push(peebee.Session { token, user, device_id: r.id, device: r.name, client: r.app, version: r.version })
         }

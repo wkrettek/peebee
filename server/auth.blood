@@ -120,14 +120,16 @@ pub fn sign_in(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync
         // The user may have been deleted, or their password changed, while the hash was being worked out.
         let .Some(found) = st.user_named(name) else { fail peebee.Refuse { status: 401 } }
         if found.hash != hash { fail peebee.Refuse { status: 401 } }
-        if found.rights.off || !found.rights.now() || found.rights.home && a.outside { fail peebee.Refuse { status: 403 } }
+        if found.rights.off || !found.rights.now() || found.rights.home && a.outside || !found.rights.device(a.caller.device_id) { fail peebee.Refuse { status: 403 } }
+        // A device that is signed in already only gets a new sign-in.
+        if found.rights.most > 0 && st.devices_of(found.id, a.caller.device_id) >= found.rights.most { fail peebee.Refuse { status: 403 } }
         let u = found.clone()
         let c = a.caller
         let s = peebee.Session { token, user: u.id, device_id: c.device_id.clone(), device: c.device.clone(), client: c.client.clone(), version: c.version.clone() }
         let j = peebee.J.new()
         j.open("{")
         j.key("User")
-        peebee.dto.user(mut j, u, st.server)
+        peebee.dto.user(mut j, u, st)
         j.key("SessionInfo")
         peebee.dto.session(mut j, st.secret.id("Session", "${u.id.hex()}/${s.device_id}"), u, s, st.server, now)
         j.id("AccessToken", token)

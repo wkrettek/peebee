@@ -59,11 +59,14 @@ If something is wrong, Peebee doesn't start, and nothing has been begun. Try aga
 ## What comes along, and what doesn't
 
 Libraries of films and shows, users, passwords, sign-ins, settings, what was watched and when, resume points,
-favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, and being
+favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, devices, and being
 switched off.
 
 **Films that come after the move** have no rating yet, because Peebee can't look ratings up. People with an age limit
 don't see them.
+
+Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoever guesses wait instead, because
+otherwise a stranger could lock you out.
 
 Not yet: music, photos and other libraries, playlists, collections, pictures and descriptions that Jellyfin looked
 up, plugins, and live TV.

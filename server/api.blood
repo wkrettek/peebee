@@ -29,7 +29,7 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 23] = ["GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 26] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
     "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
@@ -38,7 +38,8 @@ priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user
 
 /// Calls about an account, which `users` checks for itself. Any other call that names a user is refused
 /// unless that is who is asking, so an area never has to look.
-priv const ACCOUNTS: [str; 5] = ["GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password", "POST users/*/policy"]
+priv const ACCOUNTS: [str; 14] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "POST userimage", "POST users/*/images/primary", "POST users/*/images/primary/#", "DELETE userimage", "DELETE users/*/images/primary", "DELETE users/*/images/primary/#",
+    "GET users/*", "DELETE users/*", "POST users/password", "POST users/*/password", "POST users/*/policy"]
 
 /// A query parameter, whatever the case of its name.
 pub fn Ask.q(a: Ask, name: str) -> Option<str> { param(a.query, name) }
