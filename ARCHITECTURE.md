@@ -21,6 +21,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
+| `fragment.blood` | putting each piece of a repacked stream at its right time |
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |

@@ -510,11 +510,12 @@ priv fn Media.trim(mut m: Media, i: u64) needs { std.sys.Fs } {
     }
 }
 
-priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.Process } {
+priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     for i in 0..m.streams.len() {
         let .Some(r) = m.streams[i].run else { continue }
         if r.id != run || n >= m.streams[i].made.len() { continue }
         let dir = m.streams[i].dir.clone()
+        if m.streams[i].mp4() && !peebee.fragment.settle("$dir/$run-$n.part") { std.sys.Stdio.eprintln("peebee: piece $n of a film isn't as expected, so its picture may be a little late") }
         if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
         m.streams[i].run = .Some(Run { next: n + 1, ..r })
         for w in move std.mem.take(mut m.streams[i].waiting) {
