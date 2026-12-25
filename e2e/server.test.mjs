@@ -1572,6 +1572,22 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await scan(api, 'the new picture', async () => (await found()).find(i => i.Name.includes('Tall')).ImageTags.Primary !== all.find(i => i.Name.includes('Tall')).ImageTags.Primary)
     assert.equal((await seen('Tall', 'fillWidth=150')).size, '150x150')
   })
+  test('DIFF-1183 a playlist that names a video anywhere on the disk', async () => {
+    const root = join(tmp, 'decoys'), hidden = join(tmp, 'not-in-a-library.mp4'), at = n => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, `${n}.mp4`) }
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', file('Red Tide (2019)'), '-map', '0:v', '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof+global_sidx', hidden])
+    // DASH, which names its parts by their paths.
+    writeFileSync(at('Decoy (2010)'), `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT20S" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period id="0" duration="PT20S"><AdaptationSet id="0" contentType="video" mimeType="video/mp4"><Representation id="0" bandwidth="100000" codecs="avc1.42c00c" width="320" height="180"><BaseURL>${hidden}</BaseURL></Representation></AdaptationSet></Period></MPD>`)
+    copyFileSync(file('Blue Reef (2021)'), at('Honest (2011)'))
+    // With pictures from the films themselves, which `addLibrary` turns off.
+    assert.equal((await api.post('/Library/VirtualFolders?name=Decoys&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204)
+    try {
+      const picture = async i => (await api.get(`/Items/${i.Id}/Images/Primary?maxWidth=100`, { anonymous: true })).status, find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n)
+      await scan(api, 'both, and a picture from the honest one', async () => await has('Honest') && await find('Decoy') && await picture(await find('Honest')) === 200)
+      if (TARGET === 'jellyfin') await until('the picture', async () => await picture(await find('Decoy')) === 200)
+      const decoy = await find('Decoy'), { MediaStreams } = await api.item(decoy.Id)
+      assert.deepEqual([(decoy.RunTimeTicks ?? 0) > 0, MediaStreams.some(t => t.Type === 'Video'), await picture(decoy)], differs({ jellyfin: [true, true, 200], peebee: [false, false, 404] }))
+    } finally { await api.del('/Library/VirtualFolders?name=Decoys') }
+  })
 })
 
 // On a server of its own, because Jellyfin's never finishes its scan.
