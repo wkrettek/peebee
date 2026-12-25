@@ -366,7 +366,7 @@ running time.
 | ID | Behaviour |
 |---|---|
 | WATCH-1 | Marking watched or unwatched sticks, and clears any resume point. Marking a show or season marks all its episodes. |
-| WATCH-2 | Favourites can be set, listed and cleared. |
+| WATCH-2 | Favourites can be set, listed and cleared. Marking something that isn't there is 404. |
 | WATCH-3 | Films of 5 minutes or more: a stop before 5% keeps nothing, a stop from 5% to 90% keeps the resume point, a stop after 90% marks it watched. |
 | WATCH-4 | Anything under 5 minutes never has a resume point. A stop after 90% marks it watched. (Before that, see DIFF-10.) |
 | WATCH-5 | Progress reports save the resume point while playing, so a crash loses little. |

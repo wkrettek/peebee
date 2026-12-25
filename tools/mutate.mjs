@@ -77,13 +77,16 @@ for (const f of ['server', 'e2e', 'tools', 'SPEC.md', ...readdirSync(repo).filte
 const env = { ...process.env, PEEBEE: join(copy, 'mutant') }; for (const v of Object.keys(env)) if (v.startsWith('NODE_TEST')) delete env[v]
 const blood = (...a) => spawnSync('blood', a, { cwd: copy, env, encoding: 'utf8', timeout: 300000 })
 const build = () => /ok: built/.test((r => r.stdout + r.stderr)(blood('build', 'peebee.main', '--dev', '-o', 'mutant')))
+// The tests start servers, and a change may make one that no longer stops when asked.
+let group; const endAll = signal => { if (group) try { process.kill(-group, signal) } catch {} }
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { endAll('SIGKILL'); process.exit(1) })
 /** Runs tests until one fails, and returns its name. A test that hangs has noticed too. */
 const firstFailure = (areas = []) => new Promise(done => {
-  const p = spawn('e2e/run.sh', ['peebee', ...areas], { cwd: copy, env, detached: true }); let out = '', name
-  const stop = why => { if (name) return; name = why; try { process.kill(-p.pid, 'SIGTERM') } catch {} }
+  const p = spawn('e2e/run.sh', ['peebee', ...areas], { cwd: copy, env, detached: true }); let out = '', name, last; group = p.pid
+  const stop = why => { if (name) return; name = why; endAll('SIGTERM'); last = setTimeout(() => endAll('SIGKILL'), 3000) }
   let timer; const wait = () => { clearTimeout(timer); timer = setTimeout(() => stop('it hangs'), 60000) }; wait()
   p.stdout.on('data', d => { wait(); out += d; const m = out.match(/✖ ([^\n]*?) \(/); if (m) stop(m[1]) })
-  p.on('close', code => { clearTimeout(timer); done(name ?? (code ? 'the tests stopped' : null)) })
+  p.on('close', code => { clearTimeout(timer); clearTimeout(last); endAll('SIGKILL'); group = null; done(name ?? (code ? 'the tests stopped' : null)) })
 })
 /** A failure in another area may be chance, so that test has to fail twice. */
 const elsewhere = async () => { const first = await firstFailure(), id = first?.match(/[A-Z]+-\d+/)?.[0]; if (!id || (await firstFailure([id]))) return first; console.log(`        ${first} failed once, and then passed`); return null }
