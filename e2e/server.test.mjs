@@ -880,7 +880,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   const told = async (path, source, seconds) => { assert.equal((await api.post(`/Sessions/Playing${path}`, { ItemId: film('Dash').Id, MediaSourceId: source, PositionTicks: seconds * 1e7, PlaySessionId: 'e2e', CanSeek: true, PlayMethod: 'DirectPlay' })).status, 204); if (TARGET === 'jellyfin') await sleep(300) }
   before(async () => {
     await filled(); put('Dash (2001)', ['Dash (2001) - 720p', long], ['Dash (2001) - 1080p', long], ['Dash (2001) - 2160p', short], ['Dash (2001)-trailer', short]); writeFileSync(join(dir, 'Dash (2001)/Dash (2001) - 720p.en.srt'), '1\n00:00:01,000 --> 00:00:03,000\nsmall\n')
-    put('Mix (2002)', ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', short])
+    put('Mix (2002)', ['Mix (2002) - Édition longue', short], ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', short])
     put('Space (2004)', ['Space (2004) Extended', short], ['Space (2004)', short]); put('Large (2005)', ['Large (2005) - 1080p', short], ['Large (2005) - 4K', short])
     assert.equal((await addLibrary(api, 'Versions', 'movies', dir)).status, 204); const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Versions').ItemId
     await scan(api, 'the versions', async () => { all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items; return all.length >= 5 && all.every(i => i.RunTimeTicks > 0) && film('Dash')?.MediaSources.length === 3 })
@@ -890,7 +890,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   test('VER-1 VER-2 one film with its versions', async () => {
     const d = film('Dash'); assert.deepEqual([called(d.MediaSources), d.MediaSourceCount, d.MediaSources[0].Id, d.Path], [['2160p', '1080p', '720p'], 3, d.Id, join(dir, 'Dash (2001)/Dash (2001) - 2160p.mp4')]); assert.equal(new Set(d.MediaSources.map(m => m.Id)).size, 3)
     assert.deepEqual(d.MediaSources.map(m => [m.Path, m.Size, Math.round(m.RunTimeTicks / 1e7)]), [['2160p', short, 8], ['1080p', long, 400], ['720p', long, 400]].map(([n, f, s]) => [join(dir, `Dash (2001)/Dash (2001) - ${n}.mp4`), readFileSync(f).length, s]))
-    assert.deepEqual(called(film('Mix').MediaSources), ['Mix (2002)', '[1080p]', '480p', 'Alpha', 'Zeta']); assert.equal(film('Parts').MediaSources.length, 1); assert.equal(all.filter(i => i.Name.startsWith('Dash')).length, 1)
+    assert.deepEqual(called(film('Mix').MediaSources), ['Mix (2002)', '[1080p]', '480p', 'Alpha', 'Édition longue', 'Zeta']); assert.equal(film('Parts').MediaSources.length, 1); assert.equal(all.filter(i => i.Name.startsWith('Dash')).length, 1)
   })
   test('VER-3 each version by its own ID', async () => {
     const d = film('Dash'), [big, , small] = d.MediaSources; assert.deepEqual(called(await sources(d.Id)), ['2160p', '1080p', '720p'])
