@@ -131,13 +131,13 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         whose.push(r.user)
         limits.push(peebee.rights.Rights { age: r.age, finer: r.finer })
     }
-    // Permission 0 is being an administrator, 2 is being switched off, 5 is coming from elsewhere, 7 is playing, 11 is downloading and 16 is seeing every library.
+    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 11 is downloading and 16 is seeing every library.
     let far: Vec<str> = []
     for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
         if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } } else {
             match r.kind {
-                5 => far.push(r.user)
+                4 => far.push(r.user)
                 7 => limits[at].mute = true
                 11 => limits[at].stay = true
                 16 => limits[at].some = true
