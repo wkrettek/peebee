@@ -788,7 +788,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   const told = async (path, source, seconds) => { assert.equal((await api.post(`/Sessions/Playing${path}`, { ItemId: film('Dash').Id, MediaSourceId: source, PositionTicks: seconds * 1e7, PlaySessionId: 'e2e', CanSeek: true, PlayMethod: 'DirectPlay' })).status, 204); if (TARGET === 'jellyfin') await sleep(300) }
   before(async () => {
     await filled(); put('Dash (2001)', ['Dash (2001) - 720p', long], ['Dash (2001) - 1080p', long], ['Dash (2001) - 2160p', short], ['Dash (2001)-trailer', short]); writeFileSync(join(dir, 'Dash (2001)/Dash (2001) - 720p.en.srt'), '1\n00:00:01,000 --> 00:00:03,000\nsmall\n')
-    put('Mix (2002)', ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', short])
+    put('Mix (2002)', ['Mix (2002) - Édition longue', short], ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', short])
     put('Space (2004)', ['Space (2004) Extended', short], ['Space (2004)', short]); put('Large (2005)', ['Large (2005) - 1080p', short], ['Large (2005) - 4K', short])
     assert.equal((await addLibrary(api, 'Versions', 'movies', dir)).status, 204); const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Versions').ItemId
     await scan(api, 'the versions', async () => { all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items; return all.length >= 5 && all.every(i => i.RunTimeTicks > 0) && film('Dash')?.MediaSources.length === 3 })
@@ -798,7 +798,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   test('VER-1 VER-2 one film with its versions', async () => {
     const d = film('Dash'); assert.deepEqual([called(d.MediaSources), d.MediaSourceCount, d.MediaSources[0].Id, d.Path], [['2160p', '1080p', '720p'], 3, d.Id, join(dir, 'Dash (2001)/Dash (2001) - 2160p.mp4')]); assert.equal(new Set(d.MediaSources.map(m => m.Id)).size, 3)
     assert.deepEqual(d.MediaSources.map(m => [m.Path, m.Size, Math.round(m.RunTimeTicks / 1e7)]), [['2160p', short, 8], ['1080p', long, 400], ['720p', long, 400]].map(([n, f, s]) => [join(dir, `Dash (2001)/Dash (2001) - ${n}.mp4`), readFileSync(f).length, s]))
-    assert.deepEqual(called(film('Mix').MediaSources), ['Mix (2002)', '[1080p]', '480p', 'Alpha', 'Zeta']); assert.equal(film('Parts').MediaSources.length, 1); assert.equal(all.filter(i => i.Name.startsWith('Dash')).length, 1)
+    assert.deepEqual(called(film('Mix').MediaSources), ['Mix (2002)', '[1080p]', '480p', 'Alpha', 'Édition longue', 'Zeta']); assert.equal(film('Parts').MediaSources.length, 1); assert.equal(all.filter(i => i.Name.startsWith('Dash')).length, 1)
   })
   test('VER-3 each version by its own ID', async () => {
     const d = film('Dash'), [big, , small] = d.MediaSources; assert.deepEqual(called(await sources(d.Id)), ['2160p', '1080p', '720p'])
@@ -830,11 +830,11 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
       'Dash Show': [['Dash Show S01E01 - 720p', 'Dash Show S01E01 - 1080p', 'Dash Show S01E02'], ['1080p', '720p']],
       'Title Show': [['Title Show S01E01 - Pilot', 'Title Show S01E01 - Pilot - 720p', 'Title Show S01E01 - Pilot - 1080p'], ['1080p', '720p', 'Title Show S01E01 - Pilot']],
       'Dot Show': [['Dot.S01E01.Pilot.720p', 'Dot.S01E01.Pilot.1080p'], ['1080p', '720p']], 'Bracket Show': [['Bracket S01E01 [720p]', 'Bracket S01E01 [1080p]'], ['[1080p]', '[720p]']],
-      'Word Show': [['Word S01E01', 'Word S01E01 - Extended', 'Word S01E01 1080p'], ['1080p', 'Word S01E01', 'Extended']], 'Other Show': [['Other S01E01', 'Other 1x01'], ['1x01', 'S01E01']] }
+      'Word Show': [['Word S01E01', 'Word S01E01 - Extended', 'Word S01E01 1080p'], ['1080p', 'Word S01E01', 'Extended']], 'Other Show': [['Other S01E01', 'Other 1x01'], ['1x01', 'S01E01']], 'Été': [['Été S01E01 - Übersetzt', 'Été S01E01 - Zu Hause', 'Été S01E01 - Édition'], ['Édition', 'Übersetzt', 'Zu Hause']] }
     for (const [show, [files]] of Object.entries(shows)) { mkdirSync(join(root, show, 'Season 01'), { recursive: true }); for (const f of files) copyFileSync(short, join(root, show, 'Season 01', `${f}.mp4`)) }
     writeFileSync(join(root, 'Dash Show/Season 01/Dash Show S01E01 - 720p.en.srt'), '1\n00:00:01,000 --> 00:00:03,000\nx\n')
     assert.equal((await addLibrary(api, 'Takes', 'tvshows', root)).status, 204); const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Takes').ItemId
-    const all = async () => (await api.items(`recursive=true&includeItemTypes=Episode&fields=MediaSources&parentId=${lib}`)).Items; await scan(api, 'the episodes', async () => { const l = await all(); return l.length === 7 && l.every(i => i.RunTimeTicks > 0) && l.reduce((n, i) => n + i.MediaSources.length, 0) === 15 }); if (TARGET === 'jellyfin') await sleep(1000)
+    const all = async () => (await api.items(`recursive=true&includeItemTypes=Episode&fields=MediaSources&parentId=${lib}`)).Items; await scan(api, 'the episodes', async () => { const l = await all(); return l.length === 8 && l.every(i => i.RunTimeTicks > 0) && l.reduce((n, i) => n + i.MediaSources.length, 0) === 18 }); if (TARGET === 'jellyfin') await sleep(1000)
     const list = await all(), first = n => list.find(i => i.SeriesName === n && i.IndexNumber === 1); for (const [show, [, want]] of Object.entries(shows)) assert.deepEqual(called(first(show).MediaSources), want)
     const e = first('Dash Show'), low = e.MediaSources[1], show = await api.item(e.SeriesId); assert.equal(show.UserData.UnplayedItemCount, 2); assert.deepEqual(low.MediaStreams.filter(t => t.Type === 'Subtitle').map(t => t.Language), ['eng'])
     assert.deepEqual((await sources(e.Id, { MediaSourceId: low.Id })).map(m => m.Id), [low.Id]); assert.equal(+(await api.call('HEAD', `/Videos/${low.Id}/stream?static=true`)).headers.get('content-length'), readFileSync(short).length)

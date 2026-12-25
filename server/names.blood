@@ -265,8 +265,7 @@ pub fn version(folder: str, stem: str) -> Option<str> {
     let clear = rest.starts_with(" - ") || rest.starts_with(".") || rest.starts_with("[") || rest.starts_with(" [")
     let first = rest.byte(0)
     if !clear && (split_year(folder).1 is .None || first >= 128 || std.text.is_ascii_alnum(first)) { return .None }
-    let label = rest
-    while !label.is_empty() && " -._".contains(label[0..1]) { label = label[1..].clone() }
+    let label = unmarked(rest)
     if label.is_empty() || is_part(label) { .None } else { .Some(label) }
 }
 
@@ -282,6 +281,8 @@ priv fn shared(stems: Vec<str>) -> u64 {
         n = same
     }
     while n > 0 && stems.any({ s => cuts(s, n) }) { n -= 1 }
+    // A bracket belongs to what is in it.
+    while n > 0 && (first[n - 1] == '[' || first[n - 1] == '(') { n -= 1 }
     n
 }
 priv fn cuts(s: str, n: u64) -> bool { n < s.len() && in_word(s.byte(n - 1)) && in_word(s.byte(n)) }
@@ -290,17 +291,15 @@ priv fn in_word(b: u8) -> bool { b >= 128 || std.text.is_ascii_alnum(b) }
 /// What tells one version of an episode from the others, such as `1080p`. Nothing for one whose name is
 /// what they all share.
 pub fn take(stem: str, all: Vec<str>) -> str {
-    let label = stem[shared(all)..].clone()
-    while !label.is_empty() && " -._".contains(label[0..1]) { label = label[1..].clone() }
-    label
+    unmarked(stem[shared(all)..])
 }
 
 /// What the versions of an episode have in common, to call it by: `Show S01E01 - Pilot`.
 pub fn common(all: Vec<str>) -> str {
     if all.is_empty() { return "" }
-    let name = all[0][..shared(all)].clone()
-    while !name.is_empty() && " -._[(".contains(name[name.len() - 1..]) { name = name[..name.len() - 1].clone() }
-    name
+    let n = shared(all)
+    while n > 0 && [' ', '-', '.', '_'].any({ c => all[0].byte(n - 1) == c }) { n -= 1 }
+    all[0][..n].clone()
 }
 
 test "versions of an episode" {
@@ -313,6 +312,14 @@ test "versions of an episode" {
     let accents: Vec<str> = ["A é", "A è"]
     assert common(accents) == "A" && take(accents[0], accents) == "é"
     assert common(["A [720p]", "A [1080p]"]) == "A" && take("A [720p]", ["A [720p]", "A [1080p]"]) == "[720p]" && common([]) == ""
+}
+
+/// Without the spaces and lines that it starts with.
+priv fn unmarked(text: str) -> str {
+    let n: u64 = 0
+    // A byte at a time: the first letter may take several.
+    while n < text.len() && (text.byte(n) == ' ' || text.byte(n) == '-' || text.byte(n) == '.' || text.byte(n) == '_') { n += 1 }
+    text[n..].clone()
 }
 
 /// `cd1`, `part 2` and the like: a film that goes on in the next file.
@@ -343,6 +350,7 @@ test "versions by name" {
     assert version("Red (2019)", "red (2019)") == .Some("") && version("Red (2019)", "Red (2019) - 1080p") == .Some("1080p") && version("Red (2019)", "Red (2019).Director's Cut") == .Some("Director's Cut")
     assert version("Red (2019)", "Red (2019) [4K]") == .Some("[4K]") && version("Red (2019)", "Red (2019) Extended") == .Some("Extended") && version("Red (2019)", "Red (2019)_720p") == .Some("720p")
     assert version("Alien", "Alien - 720p") == .Some("720p") && version("Alien", "Alien 3") is .None && version("Alien", "Aliens") is .None && version("Red (2019)", "Blue") is .None && version("Red (2019)", "Red (2019)b") is .None
+    assert version("Red (2019)", "Red (2019) - Édition longue") == .Some("Édition longue") && version("Red (2019)", "Red (2019).東京") == .Some("東京") && version("Été (2019)", "Été (2019) Über") == .Some("Über")
     for part in ["cd1", "CD 2", "part2", "disc 1"] { assert version("Red (2019)", "Red (2019) - $part") is .None }
     assert version("Red (2019)", "Red (2019) - Part of it") == .Some("Part of it")
     assert height_named("1080p HDR") == 1080 && height_named("[720p]") == 720 && height_named("4K") == 2160 && height_named("Director's Cut") == 0 && height_named("trip") == 0
