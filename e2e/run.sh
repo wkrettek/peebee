@@ -34,5 +34,4 @@ case "$what" in
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
   web | native) TARGET="${TARGET:-peebee}" CLIENT="$what" run client.test.mjs ;;
   *) sed -n '2,14s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
-  *) sed -n '2,14s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
 esac
