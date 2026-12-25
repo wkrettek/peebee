@@ -33,8 +33,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
 }
 
 /// The film or episode a request is about.
-priv fn film(a: peebee.Ask, st: peebee.State) -> view peebee.Item from { st } fails { peebee.Refuse } {
-    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+priv fn film(a: peebee.Ask, st: peebee.State) -> peebee.Item fails { peebee.Refuse } {
+    let i = peebee.files.version(a, st)?
     if !i.kind.plays() { fail peebee.Refuse { status: 400 } }
     i
 }
@@ -51,13 +51,39 @@ priv fn asked_flag(a: peebee.Ask, body: std.json.Value, name: str) -> bool {
 
 /// Says how to play a film, and has a stream started if it needs one.
 priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
-    let i: peebee.Item = film(a, st)?.to_owned()
+    let .Some(asked) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    if !asked.kind.plays() { fail peebee.Refuse { status: 400 } }
     let me = a.user()?
     // An app may leave the body out. An empty object says the same.
     let body = if req.body_bytes().len() > 0 { peebee.body_of(req)? } else { std.json.Value.parse("{}") ?? fail peebee.Refuse { status: 500 } }
     let profile = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { body.get_view("DeviceProfile") } else { Option<view std.json.Value>.None }
     let rate = asked_number(a, body, "MaxStreamingBitrate")?
     if rate is .None && profile is .Some(p) && p.get_view("MaxStreamingBitrate") is .Some(v) { rate = v.as_i64() }
+    // One version, if the app names it, or else all of them.
+    let one = peebee.field(body, "MediaSourceId")
+    if one.is_empty() { one = a.q("mediaSourceId") ?? "" }
+    let files: Vec<peebee.Item> = []
+    if one.is_empty() {
+        let i = if a.ids[0] == asked.id { st.arranged(me.id, asked) } else { st.file(a.ids[0], .None) ?? asked.to_owned() }
+        for n in 0..i.versions.len() { files.push(i.turned(n)) }
+        files.insert(0, i) ?? ()
+    } else if peebee.Id.parse(one) is .Some(source) && st.file(asked.id, .Some(source)) is .Some(i) { files.push(i) }
+    let session = peebee.Id.random()?.hex()
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("MediaSources")
+    j.open("[")
+    for n in 0..files.len() { file_info(mut j, a, body, profile, rate, files[n], n == 0, session, mut st)? }
+    j.close("]")
+    if files.is_empty() { j.s("ErrorCode", "NoCompatibleStream") }
+    j.s("PlaySessionId", session)
+    j.close("}")
+    j.reply()
+}
+
+/// How to play one of a film's files. The `likely` one's stream is started at once, if it needs one.
+priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile: Option<view std.json.Value>, rate: Option<i64>, i: peebee.Item, likely: bool, session: str, mut st: peebee.State) fails { peebee.Refuse } {
+    let me = a.user()?
     // What the app asks for, if there is such a track, or else what the viewer's settings say.
     let start = st.first(me.id, i)
     if asked_number(a, body, "AudioStreamIndex")? is .Some(n) && !peebee.first.mark(i, "Audio", n).is_empty() { start.sound = .Some(n) }
@@ -70,12 +96,6 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
         copy_video: asked_flag(a, body, "AllowVideoStreamCopy"), copy_audio: asked_flag(a, body, "AllowAudioStreamCopy")
     }
     let way = peebee.pick.choose(i, profile, w)
-    let session = peebee.Id.random()?.hex()
-
-    let j = peebee.J.new()
-    j.open("{")
-    j.key("MediaSources")
-    j.open("[")
     peebee.tracks.begin_source(mut j, i)
     peebee.tracks.starts(mut j, start)
     match way {
@@ -91,10 +111,10 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
             let plan = make_plan(i, recipe, i.beside.len().to_i64(), session, me, st)
             j.all(["SupportsDirectPlay", "SupportsDirectStream"], false)
             j.b("SupportsTranscoding", true)
-            j.s("TranscodingUrl", "/videos/${i.id.hex()}/master.m3u8?${plan.query}")
+            j.s("TranscodingUrl", "/videos/${i.file_id().hex()}/master.m3u8?${plan.query}")
             j.s("TranscodingSubProtocol", "hls")
             j.s("TranscodingContainer", "ts")
-            st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 })
+            if likely { st.orders.push(.Prepare { plan, at: std.num.max(asked_number(a, body, "StartTimeTicks")? ?? 0, 0) / 10 }) }
         }
     }
     j.key("MediaStreams")
@@ -116,17 +136,13 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     }
     j.close("]")
     j.close("}")
-    j.close("]")
-    j.s("PlaySessionId", session)
-    j.close("}")
-    j.reply()
 }
 
 /// Says where a subtitle is, if the device can load it from an address of its own.
 priv fn deliver(mut j: peebee.J, i: peebee.Item, index: i64, form: Option<str>, me: peebee.Me) {
     let .Some(f) = form else { return }
     j.s("DeliveryMethod", "External")
-    j.s("DeliveryUrl", "/Videos/${i.id.hex()}/${i.id.hex()}/Subtitles/$index/0/Stream.$f?ApiKey=${me.token.hex()}")
+    j.s("DeliveryUrl", "/Videos/${i.file_id().hex()}/${i.file_id().hex()}/Subtitles/$index/0/Stream.$f?ApiKey=${me.token.hex()}")
     j.b("IsExternalUrl", false)
 }
 
@@ -182,7 +198,7 @@ priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: s
     std.url.encode_component(mut safe, session)
     let query = "PlaySessionId=$safe&BesideCount=$beside&VideoStreamIndex=${beside + r.video}&VideoCodec=${if r.copy_video { "copy" } else { "h264" }}&AudioStreamIndex=${if r.audio is .Some(n) { beside + n } else { -1 }}&AudioCodec=${if r.copy_audio { "copy" } else { "aac" }}&VideoBitrate=${r.video_rate}&MaxHeight=${r.height}&MaxAudioChannels=${r.channels}${if r.draw is .Some(n) { "&SubtitleStreamIndex=${beside + n}&SubtitleMethod=Encode" } else { "" }}&ApiKey=${me.token.hex()}"
     peebee.media.Plan {
-        key: st.secret.id("Stream", "${me.id.hex()} ${i.id.hex()} ${i.modified} $query"), user: me.id, session: session.clone()
+        key: st.secret.id("Stream", "${me.id.hex()} ${i.file_id().hex()} ${i.modified} $query"), user: me.id, session: session.clone()
         path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, recipe: r, query
     }
 }

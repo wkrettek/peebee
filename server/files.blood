@@ -15,9 +15,18 @@ pub fn route(a: peebee.Ask, _req: http.Request, st: peebee.State) -> Option<peeb
     let name = a.route.strip_prefix("GET videos/*/") ?? return .None
     if name != "stream" && !name.starts_with("stream.") { return .None }
     if !a.q_is("static", "true") { return .None }
-    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    let i = version(a, st)?
     if i.path.is_empty() || !i.kind.plays() { fail peebee.Refuse { status: 404 } }
     .Some(.File(Sending { path: i.path.clone(), mime: kind_of(i.path) }))
+}
+
+/// The film that an address is about, as it is when played from the version that the address names.
+pub fn version(a: peebee.Ask, st: peebee.State) -> peebee.Item fails { peebee.Refuse } {
+    if st.item(a.ids[0]) is .None { fail peebee.Refuse { status: 404 } }
+    let source = a.q_id("mediaSourceId")?
+    // Subtitles have it in the address itself.
+    if source is .None && a.ids.len() > 1 { source = .Some(a.ids[1]) }
+    st.file(a.ids[0], source) ?? fail peebee.Refuse { status: 400 }
 }
 
 /// The web client's own files, which anyone may have.
