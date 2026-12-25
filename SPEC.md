@@ -113,6 +113,18 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
 | SETUP-4 | Until setup finishes, `/Startup/User` says what the first user is called. Naming them again is refused with 403, so a stranger can't take the place of the owner. |
 
+### Moving in from Jellyfin
+
+Stop Jellyfin, and start Peebee in its place: `peebee --jellyfin /var/lib/jellyfin`. It works on a server that nobody has
+set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with the real one.
+
+| ID | Behaviour |
+|---|---|
+| MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
+| MOVE-3 | Whoever couldn't see or do everything in Jellyfin can't sign in until an administrator gives them a password, because we have no such limits yet. The log says so, and what else stays behind. |
+| MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
+
 ### Who can see what
 
 Every library is private. Browsing, playing, downloading and subtitles all need a sign-in on this
