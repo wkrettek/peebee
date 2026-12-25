@@ -16,7 +16,7 @@ priv const CACHE: i64 = 64
 
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL, prefers TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL, prefers TEXT NOT NULL DEFAULT '', rights TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS facts(path TEXT PRIMARY KEY, age INTEGER, finer INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS awaited(
   user TEXT NOT NULL, path TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, path)) WITHOUT ROWID;
@@ -89,7 +90,7 @@ pub struct Secret { priv key: Vec<u8> }
 /// The same `kind` and `text` always give the same ID here, so links survive a rescan, and never on another server.
 pub fn Secret.id(s: Secret, kind: str, text: str) -> Id { Id.of_bytes(std.crypto.hmac_sha256(s.key, "$kind:$text")) }
 
-pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub prefers: first.Settings = first.Settings {} }
+pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub prefers: first.Settings = first.Settings {}, pub rights: rights.Rights = rights.Rights {} }
 
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
@@ -245,6 +246,10 @@ pub struct State {
     /// What users did in Jellyfin with files that no scan has found yet, by path. It waits for as long as it takes:
     /// a drive may be mounted later.
     priv awaited: Map<str, Vec<(Id, Watch)>> = Map.new()
+    /// Ratings and tags, by path.
+    priv facts: Map<str, rights.Fact> = Map.new()
+    /// The items that each user with limits may not see. Someone without limits isn't in here.
+    priv barred: Map<Id, Set<Id>> = Map.new()
     /// They have just come from there, so the first scan says what it didn't find.
     priv moving: bool = false
     /// The tracks that viewers chose last.
@@ -290,7 +295,9 @@ pub struct State {
 }
 
 @derive(sql.Row)
-priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str }
+priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str, rights: str }
+@derive(sql.Row)
+priv struct FactRow { path: str, age: Option<i64>, finer: i64, tags: str }
 @derive(sql.Row)
 priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str, version: str }
 @derive(sql.Row)
@@ -314,6 +321,9 @@ priv fn stored(text: str) -> Id fails { sql.Error } { Id.parse(text) ?? fail sql
 priv fn stored_opt(text: Option<str>) -> Option<Id> { if text is .Some(t) { Id.parse(t) } else { .None } }
 priv fn hex_opt(id: Option<Id>) -> Option<str> { if id is .Some(i) { .Some(i.hex()) } else { .None } }
 
+/// Someone's limits. If they can't be read the server doesn't start, because without them it would show too much.
+priv fn limits(text: str) -> rights.Rights fails { sql.Error } { if text.is_empty() { rights.Rights {} } else { std.json.decode<rights.Rights>(text) ?? fail sql.Error.Decode } }
+
 /// Opens what the last run left, or starts afresh.
 pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     sql.exec_script("PRAGMA cache_size = -$CACHE")?
@@ -328,15 +338,17 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     // Added later.
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("rights") { sql.exec_script("ALTER TABLE users ADD COLUMN rights TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }
     st.ready = sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .Some(_)
-    for r in move sql"SELECT id, name, hash, admin, prefers FROM users".query_as<UserRow>()? {
-        st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {} })
+    for r in move sql"SELECT id, name, hash, admin, prefers, rights FROM users".query_as<UserRow>()? {
+        st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
+    for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
         st.sessions.insert(token, Session { token, user: stored(r.user)?, device_id: r.device_id, device: r.device, client: r.client, version: r.version })
@@ -430,6 +442,52 @@ priv fn State.arrange(mut st: State) {
         st.shows.insert(show, (from, st.order.len()))
     }
     st.made = ready.Ready.of(st.items)
+    st.bar()
+}
+
+/// Works out what each user with limits may not see. After every change of items, users, limits or ratings.
+priv fn State.bar(mut st: State) {
+    st.barred = Map.new()
+    for u in st.users {
+        if !u.rights.narrow() { continue }
+        let out: Set<Id> = Set.new()
+        for i in st.items {
+            let show = if i.series is .Some(s) && st.item(s) is .Some(x) { st.facts.get_cloned(x.path) } else { Option<rights.Fact>.None }
+            // A season has its show's folder.
+            let own = if i.kind is .Season { Option<rights.Fact>.None } else { st.facts.get_cloned(i.path) }
+            if own is .None { for v in i.versions { if own is .None { own = st.facts.get_cloned(v.path) } } }
+            if !u.rights.library(i.library) || !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
+        }
+        // Nothing is left of a show that is out of sight.
+        for i in st.items { if i.series is .Some(s) && out.contains(s) { let _ = out.insert(i.id) } }
+        st.barred.insert(u.id, out)
+    }
+}
+
+/// Whether `user` may see an item, a version of one, or a library. Of something that isn't there it says yes, because
+/// then there is nothing to hide.
+pub fn State.sees(st: State, user: Id, id: Id) -> bool {
+    let .Some(out) = st.barred.get_view(user) else { return true }
+    if st.places.get_cloned(id) is .Some(n) { return !out.contains(st.items[n].id) }
+    st.sees_library(user, id)
+}
+pub fn State.sees_library(st: State, user: Id, id: Id) -> bool { !st.barred.contains(user) || (if st.user(user) is .Some(u) { u.rights.library(id) } else { false }) || !st.libraries.any({ l => l.id == id }) }
+/// Leaves only the places of items that `user` may see.
+pub fn State.leave_seen(st: State, user: Id, mut places: Vec<u64>) { if st.barred.get_view(user) is .Some(out) { places.retain { n => !out.contains(st.items[n].id) } } }
+/// The libraries that `user` may see.
+pub fn State.libraries_of(st: State, user: Id) -> Vec<Library> { st.libraries.filter({ l => st.sees_library(user, l.id) }) }
+
+/// Sets whether someone is an administrator, and their limits. Whoever is switched off is signed out.
+pub fn State.set_rights(mut st: State, id: Id, admin: bool, r: rights.Rights) needs { sql.Db } fails { sql.Error } {
+    let .Some(at) = st.users.find_index({ u => u.id == id }) else { return }
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"UPDATE users SET admin = ${bit(admin)}, rights = ${std.json.encode<rights.Rights>(r)} WHERE id = ${id.hex()}")?
+        if r.off { let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")? }
+    }?
+    st.users[at].admin = admin
+    st.users[at].rights = r.clone()
+    if r.off { st.sessions.retain { _, s => s.user != id } }
+    st.bar()
 }
 priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
     let n = counts.get_cloned(id) ?? 0
@@ -437,6 +495,13 @@ priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
 }
 
 /// How many things are directly in a library, a show or a season.
+/// How many of them `user` may see.
+pub fn State.children_seen(st: State, user: Id, id: Id) -> i64 {
+    if !st.barred.contains(user) { return st.children_of(id) }
+    let n: i64 = 0
+    for i in st.items { if i.parent == id && st.sees(user, i.id) { n += 1 } }
+    n
+}
 pub fn State.children_of(st: State, id: Id) -> i64 { st.children.get_cloned(id) ?? 0 }
 /// How many episodes a show or a season has.
 pub fn State.episodes_of(st: State, id: Id) -> i64 { st.episodes.get_cloned(id) ?? 0 }
@@ -641,13 +706,15 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         for u in mut old.users {
             // Nobody can sign in with this one, and finding that out takes as long as for any other.
             if u.hash.is_empty() { u.hash = auth.NOBODY.clone() }
-            let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin, prefers) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, ${bit(u.admin)}, ${std.json.encode<first.Settings>(u.prefers)})")?
+            let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin, prefers, rights) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, ${bit(u.admin)}, ${std.json.encode<first.Settings>(u.prefers)}, ${std.json.encode<rights.Rights>(u.rights)})")?
         }
         for s in old.sessions { let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version})")? }
         for l in old.libraries { let _ = tx.exec(sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})")? }
+        for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
         let _ = tx.exec(sql"INSERT INTO settings(name, value) VALUES('ready', '1')")?
     }?
+    for (path, f) in old.facts { st.facts.insert(path.clone(), f.clone()) }
     for s in old.seen { st.await(s.path, s.user, s.watch) }
     for s in old.sessions { st.sessions.insert(s.token, s.clone()) }
     st.users = std.mem.take(mut old.users)
@@ -655,6 +722,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
     st.ready = true
     st.moving = true
+    st.bar()
     st.scan_all()
 }
 

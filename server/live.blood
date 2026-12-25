@@ -81,36 +81,37 @@ priv fn message(kind: str, mut st: peebee.State) -> peebee.J {
     j
 }
 
-/// Films and episodes that came, changed or went. Everyone sees every library, so everyone hears.
+/// Films and episodes that came, changed or went. Everyone hears of those they may see. Of one that went only its
+/// ID is left, which says nothing.
 priv fn library(mut st: peebee.State, mut out: Vec<News>) {
     let (came, altered, went) = (std.mem.take(mut st.came), std.mem.take(mut st.altered), std.mem.take(mut st.went))
     if came.is_empty() && altered.is_empty() && went.is_empty() { return }
-    let into: Vec<peebee.Id> = []
-    let libraries: Vec<peebee.Id> = []
-    for list in [came.clone(), altered.clone()] {
-        for id in list {
-            let .Some(i) = st.item(id) else { continue }
-            if !into.contains(i.parent) { into.push(i.parent) }
-            if !libraries.contains(i.library) { libraries.push(i.library) }
+    let users: Vec<peebee.Id> = []
+    for t in st.ears { if st.sessions.get_view(t) is .Some(s) && !users.contains(s.user) { users.push(s.user) } }
+    for user in users {
+        let new = came.filter({ id => st.sees(user, id) })
+        let other = altered.filter({ id => st.sees(user, id) })
+        if new.is_empty() && other.is_empty() && went.is_empty() { continue }
+        let into: Vec<peebee.Id> = []
+        let libraries: Vec<peebee.Id> = []
+        for list in [new.clone(), other.clone()] {
+            for id in list {
+                let .Some(i) = st.item(id) else { continue }
+                if !into.contains(i.parent) { into.push(i.parent) }
+                if !libraries.contains(i.library) { libraries.push(i.library) }
+            }
         }
-    }
-    let j = message("LibraryChanged", mut st)
-    for (name, ids) in [("FoldersAddedTo", into), ("FoldersRemovedFrom", []), ("ItemsAdded", came), ("ItemsRemoved", went), ("ItemsUpdated", altered), ("CollectionFolders", libraries)] {
-        j.key(name)
-        j.open("[")
-        for id in ids { j.text(id.hex()) }
-        j.close("]")
-    }
-    j.b("IsEmpty", false)
-    j.close("}")
-    j.close("}")
-    let text = j.text_of()
-    let told: Vec<peebee.Id> = []
-    for t in st.ears {
-        let .Some(s) = st.sessions.get_view(t) else { continue }
-        if told.contains(s.user) { continue }
-        told.push(s.user)
-        out.push(.Tell { user: s.user, text: text.clone() })
+        let j = message("LibraryChanged", mut st)
+        for (name, ids) in [("FoldersAddedTo", into), ("FoldersRemovedFrom", []), ("ItemsAdded", new), ("ItemsRemoved", went.clone()), ("ItemsUpdated", other), ("CollectionFolders", libraries)] {
+            j.key(name)
+            j.open("[")
+            for id in ids { j.text(id.hex()) }
+            j.close("]")
+        }
+        j.b("IsEmpty", false)
+        j.close("}")
+        j.close("}")
+        out.push(.Tell { user, text: j.text_of() })
     }
 }
 
