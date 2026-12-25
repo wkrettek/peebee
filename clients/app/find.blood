@@ -205,7 +205,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                 a.trust()
             } else {
                 a.note = if a.stranger { "Another server is there now" } else { "Can't reach the server" }
-                a.failed = a.held.get_cloned(0)
+                a.failed.push(a.held[0].clone())
             }
             a.found = []
         }
@@ -214,7 +214,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
 
 fn App.nobody_there(mut a: App) {
     a.note = "Can't reach the server"
-    a.failed = .Some(Waiting { id: 0, want: .SignIn, method: "", path: "", body: "" })
+    a.failed = [Waiting { id: 0, want: .SignIn, method: "", path: "", body: "" }]
 }
 
 /// Goes on with this server, and signs in if there is a name to do it with.
@@ -223,7 +223,7 @@ fn App.choose(mut a: App, address: str) {
     a.server.set(address)
     a.picked = address.clone()
     a.note = ""
-    a.failed = .None
+    a.failed = []
     if a.name.value.trim().is_empty() || a.pass.value.is_empty() { a.aim = a.empty_box() ?? ui.Id.none() } else { a.sign_in() }
 }
 
@@ -237,6 +237,9 @@ fn App.send(mut a: App, move w: Waiting) {
     a.held.push(w)
     a.check()
 }
+
+/// Whether an answer to this is still to come, also if it wasn't sent yet.
+fn App.expects(a: App, want: Want) -> bool { a.waiting.any({ w => w.want == want }) || a.held.any({ w => w.want == want }) }
 
 /// Asks the server at the saved address who it is, unless that is under way.
 fn App.check(mut a: App) {
@@ -256,9 +259,11 @@ fn App.checked(mut a: App, status: u64, body: str) {
 
 fn App.trust(mut a: App) {
     a.known = true
-    a.note = ""
-    a.failed = .None
-    for w in std.mem.take(mut a.held) { a.post(w.clone()) }
+    let held = std.mem.take(mut a.held)
+    // What failed for good before is still missing.
+    a.failed.retain { w => !(w.want is .SignIn) && !held.any({ h => h.id == w.id }) }
+    if a.failed.is_empty() { a.note = "" }
+    for w in held { a.post(a.renewed(w.clone())) }
 }
 
 test "what people type" {

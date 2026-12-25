@@ -96,6 +96,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1133 | Suggestions, for an app that names no kind | adds seasons, episodes and the libraries' own folders | films and shows | Nobody sits down to watch a folder |
+| DIFF-1134 | A season or a show is marked as watched, and then one of its episodes becomes a favourite or is played | that episode counts as never watched again | it stays watched | Someone said that they have seen it |
+| DIFF-1135 | "Next up" for a show of which someone began the second episode and finished none | the first episode | the one they began | That is where they are |
 | DIFF-1160 | Episodes without a season, right in a show's folder | puts them in "Season Unknown" | puts them in season 1 (SHOW-6) | A show with one season is often kept like that |
 | DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
 | DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
@@ -114,10 +117,13 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
+| DIFF-1880 | A film whose file has a name that isn't UTF-8 | lists it if its folder's name is good, but can't play it, and says nothing | not listed, and the log says so (LIB-1880) | Its owner can see what is wrong and rename it |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
+| DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
+| DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -177,11 +183,13 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | ID | Behaviour |
 |---|---|
 | UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts.json` has every way in which the database was ever laid out, and each is tried. |
-| UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
+| UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three of these are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
 | UPDATE-1092 | The version before starts with such a copy, put back in its place: see `docs/updating.md`. |
 | UPDATE-1093 | A damaged database is never served. The server says that it is damaged, from when the newest copy is, and the command that puts it back, and stops. |
 | UPDATE-1094 | If the database of a server that was set up is empty or gone, the server says so and stops. It doesn't start as a new one, whose first visitor would be its administrator. |
 | UPDATE-1095 | `--restore FILE` puts a copy in the place of the database, on this computer or another, and moves the one that was there aside. A file that isn't a database is refused, and nothing changes. |
+| UPDATE-1096 | While it runs, the server copies its database to `copies` once a day, without stopping, and keeps the last seven. After a start the first is due when the newest is a day old, and on a new server an hour after setup. If nothing has changed there is no new one. |
+| UPDATE-1097 | Each such copy is read through before an older one goes. If the database is damaged on the disk, the good copies stay and the log says so, while the server goes on. |
 
 ### Who can see what
 
@@ -220,6 +228,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-3 | The addresses of older apps, such as `/Users/ID/Items`, give the same answers as today's `/Items`. |
 | APPS-4 | A speed test sends as many bytes as were asked for, up to 10 MB, and needs a sign-in. Jellyfin rounds the number up. |
 | APPS-5 | What Peebee doesn't have, such as extras, trailers, theme songs, people, studios and live TV, is an empty list, not an error. |
+| APPS-1130 | A player that is paused may say that it is still there (`/Sessions/Playing/Ping`). |
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
@@ -307,6 +316,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-17 | An administrator can look through the server's folders to choose one: its drives, what a folder holds (folders, files or both, in name order), the folder above, and whether a path is there. A folder that isn't there is 404, and no path is 400. Others get 403. |
 | LIB-18 | A film's running time is how long it plays. What was cut from it without encoding it again doesn't count, though it is still in the file, and neither does a last subtitle that ends after the film. |
 | LIB-19 | A file or folder may have any name. One that looks like a command, SQL, HTML, an option or an address is listed as it is written, plays, and does nothing else. |
+| LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
 
 ### Browsing
 
@@ -336,6 +346,10 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
 | BROWSE-23 | Counts can be limited to favourites. |
+| BROWSE-1130 | Suggestions are films and shows in no order, or the kinds that `type` and `mediaType` ask for. |
+| BROWSE-1131 | With `enableUserData=false`, a list leaves out what the user has done with its items. |
+| BROWSE-1132 | `seasonId` counts more than `season`, for an app that sends both. Seasons can be only the specials, or all but those. |
+| BROWSE-1133 | `filters` can ask for files only (`IsNotFolder`) or for shows and seasons only (`IsFolder`), and "Continue watching" can be searched. |
 
 ### Shows
 
@@ -346,6 +360,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-3 | A show and a season count their unwatched episodes, and are watched when that reaches 0. |
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
+| SHOW-1130 | A show is started once one of its episodes is, however short a while. "Next up" then gives that episode. |
 | SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
@@ -571,6 +586,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
 | HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and so are its subtitles. They can watch another. |
 | HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. The same goes for subtitles that have to be taken out of a film. |
+| HARD-1880 | If a scan ends the server twice at the same file or folder, the next start leaves that one out, says so in the log, and lists the rest. What was listed from there stays listed. Another name for it, or another version of Peebee, tries it again. Ending once, as in a power cut, leaves nothing out, and neither does a server that was told to stop and had to be killed, because a drive hung. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 
@@ -651,11 +667,16 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
 | APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
+| APP-1690 | Pointing at the time line, without pressing, shows that place above it: the picture and the time. It follows the pointer and goes when the pointer does. Nothing else on the screen moves. |
+| APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
+| APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
+| APP-1693 | Subtitles, and the time above the time line, are on a dark box, so they can be read over a white picture too. |
 | APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. |
 
 ### Using it
@@ -693,6 +714,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
 | APP-1990 | Below "Can't play this" is "Try again", which goes on from where the film was. The connection may only have been gone for a moment. |
+| APP-1991 | When part of a screen can't be had, the app says so until it is there, and "Try again" asks for all that is missing. However late or in whatever order answers come, the screen ends up showing what the server has. |
 | APP-1226 | A place in a film isn't lost by one wrong press. After "Mark watched" on a film that you were in the middle of, and after "Play" where "Resume" was meant, its page says where you were, with "Undo", which brings the place back. It stays until you do something else there or leave the page. |
 | APP-1227 | Words are as wide as their letters need. In headings, buttons, messages and subtitles they are neither cut short nor squeezed while there is room for them. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |

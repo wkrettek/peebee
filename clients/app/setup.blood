@@ -66,7 +66,7 @@ fn App.got_about(mut a: App, v: std.json.Value) {
 
 fn App.create_account(mut a: App) {
     if a.waiting.any({ w => w.want is .Account | .Finish | .SignIn }) { return }
-    a.failed = .None
+    a.failed = []
     a.note = if a.name.value.trim().is_empty() { "Choose a name" } else if a.pass.value.is_empty() { "Choose a password" } else if a.pass.value != a.again.value { "The passwords don't match" } else { "" }
     if !a.note.is_empty() { return }
     a.ask(.Account, "POST", "/Startup/User", std.json.encode<NewUser>(NewUser { name: a.name.value.trim(), pass: a.pass.value.clone() }))
@@ -129,7 +129,7 @@ fn App.open_above(mut a: App) {
 
 fn App.add_library(mut a: App) {
     if a.adding.sent { return }
-    a.failed = .None
+    a.failed = []
     let name = a.adding.name.value.trim()
     a.note = if name.is_empty() { "Give the library a name" } else if a.adding.path.is_empty() { "Choose a folder" } else { "" }
     if !a.note.is_empty() { return }
@@ -240,7 +240,7 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
             v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
                 for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows")] {
-                    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, .Dark, .Holds(kind.clone()))
+                    kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
                 }
                 quiet(mut v, "kind", if d.kind == "tvshows" { "It holds shows" } else { "It holds films" }, t)
             }
