@@ -119,12 +119,12 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
 | DIFF-1880 | A film whose file has a name that isn't UTF-8 | lists it if its folder's name is good, but can't play it, and says nothing | not listed, and the log says so (LIB-1880) | Its owner can see what is wrong and rename it |
+| DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
+| DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
-| DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
-| DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
