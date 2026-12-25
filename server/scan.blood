@@ -488,7 +488,8 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
             } }
             // A link may lead back to a folder that this one is in.
             if chain.any({ a => a.dev == here.dev && a.inode == here.inode }) { continue }
-            let own = peebee.names.season_number(f.name) ?? (if folder.is_empty() { peebee.names.bare_number(f.name) } else { .None })
+            let own = peebee.names.season_number(f.name)
+            if own is .None && folder.is_empty() { own = peebee.names.bare_number(f.name) }
             let files = listing(path, mut out)
             show_part(mut s, path, files, f.name, if own is .Some(_) { own } else { season }, chain, job, bell, mut out)
             continue
@@ -498,7 +499,10 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
         let (in_name, number) = peebee.names.episode_numbers(stem, s.title)
         if number is .None && alone && !folder.is_empty() {
             let (a, b) = peebee.names.episode_numbers(folder, s.title)
-            if a is .Some(_) { (in_name, number) = (a, b) }
+            if a is .Some(_) {
+                in_name = a
+                number = b
+            }
         }
         // Beside the seasons, a video without a number is more likely a trailer than an episode. In a folder
         // that says nothing, it has to name its season too.

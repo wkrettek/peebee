@@ -70,16 +70,17 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
 | DIFF-763 | A scan after someone uploaded a picture for a film with a `poster.jpg` | goes back to `poster.jpg` | keeps the one that was uploaded | Whoever uploaded it wants to see it |
 | DIFF-764 | Deleting the picture of a film with a `poster.jpg` | deletes the file from the library | leaves the file, and shows none | Peebee never changes the films' folders. Without a copy, the file would be lost |
+| DIFF-765 | Previews for seeking | only once a library's option is on and a task has gone through all its films | every film has them, and a sheet is made when someone first seeks there | Nobody has to know of them, and nothing is made that nobody looks at |
 | DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
 | DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
+| DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
+| DIFF-775 | Files that write one language in two ways, such as `fre` and `fra` | two languages called French to choose from, and each finds only its own | one, which finds them all | Nobody knows which of the two their films use |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
-| DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 | DIFF-1160 | Episodes without a season, right in a show's folder | puts them in "Season Unknown" | puts them in season 1 (SHOW-6) | A show with one season is often kept like that |
-| DIFF-1161 | A season's folder that starts with the show's name, such as `Kilo Season 2` | a season without a number, after the others | season 2 | The folder says which it is |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -253,6 +254,7 @@ shares one address.
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
 | IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
+| IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 
 ### Playing the original file
 
@@ -315,12 +317,13 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | SUB-4 | An SRT, WebVTT or ASS file next to a video is one of its subtitles if its name starts with the video's, up to a dot: `Film (2020).en.srt` for `Film (2020).mkv`. Files with nothing to show in them are left out. |
 | SUB-5 | The rest of the file's name says the language (`en`, `eng` or `english`), and whether it is `default`, `forced` (or `foreign`), or for the hearing impaired (`sdh`, `cc` or `hi`). Other words are its title. |
 | SUB-6 | Subtitle files come first in the list of tracks, by name, and the video's own tracks are numbered after them. A subtitle file is the one to start with: the one marked `default`, or else the first. |
-| SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. |
+| SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. Two apps can ask for it in two forms at once. |
 | SUB-8 | A scan finds subtitle files that were added, and forgets those that were removed. The film keeps its ID. |
 | SUB-9 | Choosing a sound track goes by the numbers in the list, also when there are subtitle files. |
 | SUB-10 | A picture subtitle (PGS from a Blu-ray, VobSub from a DVD) that a device can't show is drawn into the stream, at its place and time. One made for a larger or taller picture is made to fit, with nothing cut off. Without it, the device still gets the file. |
 | SUB-11 | A device that shows ASS itself is given it with its styles, from a file or from inside the film. |
 | SUB-12 | A device that shows PGS itself is given it as a file of its own, and plays the film directly. |
+| SUB-13 | `/Items/Filters2` lists the languages of the sound and of the subtitles in a library's films or episodes, by name, with `und` for a track that doesn't say. Each of them narrows a list to what has it. An item without subtitles has no `HasSubtitles`. |
 
 ### Watch state
 
@@ -511,7 +514,7 @@ client, and never includes a password.
 ## Not specified yet
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
-online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
+online metadata; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
-plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
+plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
 Windows clients.

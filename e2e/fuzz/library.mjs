@@ -5,7 +5,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, extname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Api, addLibrary, sleep } from '../lib.mjs'
 
@@ -99,7 +99,7 @@ const libraries = async (s, lib, watched) => { for (const [n, [, kind]] of Objec
 async function scanned(s, lib) {
   await s.api.post('/Library/Refresh'); const step = s.target === 'jellyfin' ? 1500 : 60; let last = '', same = 0
   for (const end = Date.now() + 120000; Date.now() < end;) { await sleep(step); const l = await listed(s, lib), now = JSON.stringify([...l].sort()); same = now === last && l.size && await idle(s) && [...l.values()].every(i => i.read) ? same + 1 : 0; last = now; if (same >= 3) return l }
-  throw Error(`${s.target} did not finish its scan`)
+  throw Error(`${s.target} did not finish its scan: ${JSON.stringify([...await listed(s, lib)].filter(([, i]) => !i.read).slice(0, 5))}`)
 }
 const line = i => i ? JSON.stringify({ ...i, read: undefined }) : 'not listed'
 const finds = new Set(); let cases = 0, rounds = 0
@@ -121,7 +121,9 @@ async function names() {
 }
 
 /// Every file and folder below `dir`, without the two libraries' own folders.
-const below = (dir, d = dir) => readdirSync(d, { withFileTypes: true }).flatMap(e => { const p = join(d, e.name); return [{ path: relative(dir, p), folder: e.isDirectory() }, ...(e.isDirectory() ? below(dir, p) : [])] })
+const below = (dir, d = dir) => readdirSync(d, { withFileTypes: true }).flatMap(e => { const p = join(d, e.name); return [{ path: relative(dir, p), folder: e.isDirectory(), link: e.isSymbolicLink() }, ...(e.isDirectory() ? below(dir, p) : [])] })
+/// A file's extension: a video that is renamed changes to another kind now and then, a subtitle never.
+const suffix = p => { const e = extname(p); return EXT.includes(e.slice(1)) ? `.${pick(EXT)}` : e }
 const disk = d => { try { return JSON.stringify(readdirSync(d)) } catch (e) { return e.code } }
 /// What may stay listed though it isn't there: films behind a link that leads nowhere (DIFF-18), and in a folder that is now empty, as when a drive isn't mounted (LIB-9).
 function kept(lib, p) { for (let d = p; d.includes('/'); d = dirname(d)) { const at = join(lib, d); try { if (lstatSync(at).isSymbolicLink() && !existsSync(at)) return true; if (d !== p && existsSync(at)) return !readdirSync(at).length } catch {} } return false }
@@ -138,13 +140,13 @@ async function watch() {
     const steps = {
       add: () => { const c = grow(lib, pick(['Films', 'Shows'])); return c.files.map(f => join(c.lead, f)).join(' | ') },
       remove: () => { let { path } = some(); rmSync(join(lib, path), { recursive: true }); while (dirname(path).includes('/') && !readdirSync(join(lib, dirname(path))).length) { path = dirname(path); rmSync(join(lib, path), { recursive: true }) } return path },
-      rename: () => { const { path, folder } = some(), n = pick([title(), `${title()} (${year()})`, `S01E${two(random(30))}`, 'Season 3', 'extras', '.hidden']), q = to(join(dirname(path), folder ? n : `${n}.${pick(EXT)}`)); renameSync(join(lib, path), join(lib, q)); return `${path} -> ${q}` },
+      rename: () => { const { path, folder } = some(e => !e.link), n = pick([title(), `${title()} (${year()})`, `S01E${two(random(30))}`, 'Season 3', 'extras', '.hidden']), q = to(join(dirname(path), folder ? n : `${n}${suffix(path)}`)); renameSync(join(lib, path), join(lib, q)); return `${path} -> ${q}` },
       move: () => { const { path } = some(), dir = some(e => e.folder && !`${e.path}/`.startsWith(`${path}/`)); if (!dir) return 'nothing'; const q = to(join(dir.path, path.split('/').at(-1))); renameSync(join(lib, path), join(lib, q)); return `${path} -> ${q}` },
-      'take away': () => { const { path } = some(); renameSync(join(lib, path), join(aside, `${used++}`)); return path },
-      'bring in': () => { const [f] = readdirSync(aside); if (!f) return 'nothing'; const folder = statSync(join(aside, f)).isDirectory(), q = to(join(pick(['Films', 'Shows']), folder ? title() : `${title()}.mkv`)); renameSync(join(aside, f), join(lib, q)); return q },
-      replace: () => { const f = some(e => !e.folder); copyFileSync(clip, join(lib, f.path)); return f.path },
+      'take away': () => { const { path } = some(e => !e.link); renameSync(join(lib, path), join(aside, `${used++}${suffix(path)}`)); return path },
+      'bring in': () => { const [f] = readdirSync(aside); if (!f) return 'nothing'; const folder = statSync(join(aside, f)).isDirectory(), q = to(join(pick(['Films', 'Shows']), folder ? title() : `${title()}${suffix(f)}`)); renameSync(join(aside, f), join(lib, q)); return q },
+      replace: () => { const f = some(e => !e.folder && !e.link); copyFileSync(clip, join(lib, f.path)); return f.path },
       link: () => { const f = some(e => e.folder), q = to(join(f.path.split('/')[0], title())); symlinkSync(join(lib, f.path), join(lib, q)); return `${q} => ${f.path}` },
-      subtitle: () => { const f = some(e => !e.folder), q = f.path.replace(/\.\w+$/, '.en.srt'); writeFileSync(join(lib, q), '1\n00:00:00,100 --> 00:00:00,900\nHello\n'); return q },
+      subtitle: () => { const f = some(e => !e.folder && !e.link), q = f.path.replace(/\.\w+$/, '.en.srt'); writeFileSync(join(lib, q), '1\n00:00:00,100 --> 00:00:00,900\nHello\n'); return q },
     }
     for (let n = 1 + random(6); n > 0; n--) { const what = pick(Object.keys(steps)); let how; try { how = steps[what]() } catch (e) { how = `(${e.code ?? e.message})` } did.push(`${what} ${how}`); cases++; if (maybe(3)) await sleep(random(1500)) }
     await libraries(fresh, lib, false); const right = await scanned(fresh, lib); let now, wrong

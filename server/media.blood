@@ -500,7 +500,8 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
     let dir = "${m.data}/subtitles"
     if std.sys.Fs.exists(kept(dir, name, index, form)) ?? false { return m.reply(move w, subtitle_file(dir, name, index, form)) }
     for i in 0..m.extracts.len() {
-        if m.extracts[i].name != name { continue }
+        // One that is under way may not make this form.
+        if m.extracts[i].name != name || !m.extracts[i].all.any({ x => x.0 == index && x.1 == form.source() }) { continue }
         m.extracts[i].waiting.push((index, form, move w))
         return
     }

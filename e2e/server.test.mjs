@@ -638,9 +638,10 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
     writeFileSync(join(dir, 'Kelp (2020)/other.srt'), srt('another name')); copyFileSync(file('Deep Trench (2023)').replace(/\.mp4$/, '.mkv'), at('Kelp (2020)', '.mkv'))
     put('Old Words (2001)', { '.cs.srt': Buffer.concat([Buffer.from('1\r\n00:00:01,000 --> 00:00:03,000\r\n'), Buffer.from([0xe8, 0x65, 0x9a, 0x74, 0x69, 0x6e, 0x61, 13, 10])]), '.ru.srt': Buffer.from('\uFEFF' + srt('юникод'), 'utf16le') })
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', file('A Green Sea (2005)'), '-f', 'lavfi', '-i', 'sine=frequency=2000:duration=8', '-map', '0:v', '-map', '0:a', '-map', '1:a', '-c', 'copy', '-c:a:1', 'aac', '-ac:a:1', '1', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fre', at('Old Words (2001)', '.mkv')])
+    put('Twice (2003)', { '.cs.ass': Buffer.from(ass.replace('Signs', '\xe8e\x9atina'), 'latin1') }); copyFileSync(file('A Green Sea (2005)'), at('Twice (2003)', '.mp4'))
     put('Country (2002)', { '.en-US.srt': srt('color') }); copyFileSync(file('A Green Sea (2005)'), at('Country (2002)', '.mp4'))
     assert.equal((await addLibrary(api, 'Subtitled', 'movies', dir)).status, 204)
-    await scan(api, 'the subtitled films', async () => { const all = (await api.movies()).Items; return ['Kelp', 'Old Words', 'Country'].every(n => all.some(i => plain(i.Name) === n && i.RunTimeTicks > 0)) })
+    await scan(api, 'the subtitled films', async () => { const all = (await api.movies()).Items; return ['Kelp', 'Old Words', 'Twice', 'Country'].every(n => all.some(i => plain(i.Name) === n && i.RunTimeTicks > 0)) })
   })
   after(async () => { await api.del('/Library/VirtualFolders?name=Subtitled') })
   test('SUB-4 SUB-5 files beside a film are its subtitles', async () => {
@@ -667,6 +668,19 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
     }
     const old = await sent('Old Words'); assert.deepEqual(await Promise.all(old.map(async t => (await api.get(t.DeliveryUrl)).text.trim().split('\n').at(-1))), ['čeština', 'юникод'])
     const inside = (await pick(api, (await api.movie('Kelp')).Id, only('vtt'))).MediaStreams.at(-1); assert.match((await api.get(inside.DeliveryUrl)).text, /Hello from the trench/)
+  })
+  test('SUB-7 two forms at once', async () => {
+    const { Id } = await api.movie('Twice'), all = await Promise.all(['vtt', 'ass', 'srt'].map(form => api.get(`/Videos/${Id}/${Id}/Subtitles/0/0/Stream.${form}`)))
+    for (const r of all) { assert.equal(r.status, 200); assert.match(r.text, /čeština/) }
+  })
+  test('SUB-13 DIFF-775 languages to choose from', async () => {
+    const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Subtitled').ItemId, of = async type => (await api.get(`/Items/Filters2?userId=${api.userId}&parentId=${lib}&includeItemTypes=${type}`)).json
+    const all = await of('Movie'), values = l => l.map(x => x.Value).sort()
+    assert.deepEqual(values(all.AudioLanguages), ['eng', differs({ jellyfin: 'fre', peebee: 'fra' }), 'und']); assert.deepEqual(values(all.SubtitleLanguages), ['ces', 'deu', 'eng', 'fra', 'nld', 'pt-br', 'rus', 'swe', 'und'])
+    assert.deepEqual(all.SubtitleLanguages.filter(x => /ces|eng|pt|und/.test(x.Value)).map(x => x.Name), ['Czech (ces)', 'English (eng)', 'Portuguese (Brazil) (pt-br)', 'Undetermined (und)'])
+    const none = await of('Episode'); assert.deepEqual([none.AudioLanguages, none.SubtitleLanguages], [[], []])
+    const has = async q => names(await api.movies(`parentId=${lib}&${q}`)); assert.deepEqual(await has('audioLanguages=fra'), differs({ jellyfin: [], peebee: ['Old Words'] })); assert.deepEqual(await has('audioLanguages=fre'), ['Old Words']); assert.deepEqual(await has('subtitleLanguages=ces'), ['Old Words', 'Twice'])
+    assert.ok(!('HasSubtitles' in await api.item((await api.movie('Red Tide')).Id)))
   })
   test('DIFF-32 a language with a country', async () => {
     const [t] = await tracks('Country'); assert.deepEqual([t.Language, t.Title], differs({ jellyfin: [undefined, 'en-US'], peebee: ['eng', 'en-US'] }))
@@ -1146,12 +1160,12 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
   })
-  test('SHOW-9 SHOW-11 SHOW-12 DIFF-1160 DIFF-1161 shows kept in other ways', async () => {
+  test('SHOW-9 SHOW-11 SHOW-12 DIFF-1160 shows kept in other ways', async () => {
     const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), want = {
       Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
       Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
       Romeo: { '[Grp] Romeo - 05 [1080p][ABCD1234]': [differs({ jellyfin: undefined, peebee: 1 }), 5], 'Season 1/[Grp]_Romeo_-_06_(720p)': [1, 6], 'Season 1/[Grp] Romeo - 07v2': [1, 7] },
-      Tango: { 'Tango Season 2/03': [differs({ jellyfin: undefined, peebee: 2 }), 3] },
+      Tango: { 'Tango Season 2/03': [2, 3] },
     }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
     for (const [f] of flat) { mkdirSync(dirname(join(shows, f)), { recursive: true }); copyFileSync(clip, join(shows, f)) }
     if (TARGET === 'peebee') symlinkSync(join(shows, 'Papa'), join(shows, 'Papa/Season 1/again'))
@@ -1288,6 +1302,24 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     assert.equal((await api.del(bare)).status, 204); assert.equal(await shown(bare), 404); assert.deepEqual((await item('Bare')).ImageTags, {}); assert.equal((await api.del(bare)).status, 204)
     // DIFF-762
     assert.equal(await send(bare, b64(Buffer.from('<html>hello</html>'))), differs({ jellyfin: 204, peebee: 400 })); assert.equal(await shown(bare) !== 404, differs({ jellyfin: true, peebee: false }))
+  })
+  test('IMG-10 DIFF-765 previews for seeking', async () => {
+    // Red, then green from 5 s and blue from 15 s, so that what belongs to 0, 10 and 20 s is told apart.
+    const root = mkdtempSync(join(tmp, 'seek-')), name = 'Seek Me (2001)', path = join(root, name, `${name}.mp4`), clip = (c, t) => ['-f', 'lavfi', '-t', `${t}`, '-i', `color=${c}:size=480x200:rate=5`]; mkdirSync(join(root, name))
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('red', 5), ...clip('green', 10), ...clip('blue', 10), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '5', '-pix_fmt', 'yuv420p', path])
+    const add = on => api.post('/Library/VirtualFolders?name=Seek&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: on, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })
+    assert.equal((await add(true)).status, 204); const find = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=seek&fields=Trickplay')).Items[0]
+    await scan(api, 'the film', async () => (await find())?.RunTimeTicks > 0)
+    assert.equal(Object.keys((await find()).Trickplay).length, differs({ jellyfin: 0, peebee: 1 }))
+    if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await find()).Trickplay).length) }
+    const i = await find(), { Bandwidth, ...says } = i.Trickplay[i.Id][320]; assert.ok(Bandwidth > 0); assert.deepEqual(says, { Width: 320, Height: 132, TileWidth: 10, TileHeight: 10, ThumbnailCount: 3, Interval: 10000 })
+    assert.deepEqual((await api.get(`/Items/${i.Id}`)).json.Trickplay, i.Trickplay); assert.equal((await api.items(`ids=${i.Id}`)).Items[0].Trickplay, undefined)
+    const at = `/Videos/${i.Id}/Trickplay`, list = await api.get(`${at}/320/tiles.m3u8`); assert.equal(list.status, 200); assert.match(list.type, /mpegurl/); assert.match(list.text, /#EXT-X-IMAGES-ONLY/); assert.match(list.text, /#EXTINF:30,\s+#EXT-X-TILES:RESOLUTION=320x132,LAYOUT=10x10,DURATION=10\s+0\.jpg\?/)
+    const r = await fetch(new URL(list.text.split('\n').find(l => l.startsWith('0.jpg')).trim(), `${api.url}${at}/320/`)), f = join(tmp, 'sheet.jpg'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /^image\/jpeg/); writeFileSync(f, Buffer.from(await r.arrayBuffer()))
+    const { width, height } = probe(f).streams[0]; assert.deepEqual([width, height], [3200, 1320])
+    const dots = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,scale=10:10:flags=area', '-f', 'rawvideo', '-']); assert.deepEqual([0, 1, 2].map(n => [...dots.subarray(n * 3, n * 3 + 3)].map(c => c > 90 ? 1 : 0).join('')), ['100', '010', '001'])
+    for (const p of ['320/1.jpg', '200/0.jpg', '200/tiles.m3u8', `320/0.jpg?mediaSourceId=${NOWHERE}`]) assert.equal((await api.get(`${at}/${p}`)).status, 404, p)
+    assert.equal((await api.anon().get(`${at}/320/0.jpg`, { anonymous: true })).status, 401)
   })
   test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
     // 600 by 900, 900 by 500, and one with transparent parts.

@@ -98,6 +98,8 @@ ab697419df8bd382 HLS-8 pieces in any order are the same film
 249d2735dc8797b5 SUB-4 SUB-5 files beside a film are its subtitles
 b1dccdee8d9c2567 SUB-6 subtitle files come before what is in the film
 057603c91338290a SUB-7 DIFF-31 the words are right in each form
+e4e20ad7648e4473 SUB-7 two forms at once
+77bf87d0b049977c SUB-13 DIFF-775 languages to choose from
 ef1dcb4484b69aa1 DIFF-32 a language with a country
 13bd1d7d12eb719f SUB-9 choosing the sound by its number in the list
 9a7346236a8411c1 SUB-8 subtitle files that come and go
@@ -172,5 +174,6 @@ d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 645588fd33b40eaf IMG-3 pictures of shows, and by other names
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
+84d8c653458cb608 IMG-10 DIFF-765 previews for seeking
 9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in

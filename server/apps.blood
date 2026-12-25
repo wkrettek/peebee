@@ -100,7 +100,8 @@ priv fn counts(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
     j.reply()
 }
 
-/// What a list can be narrowed by. We know the years, and only the first of the two calls wants them.
+/// What a list can be narrowed by. We know the years, which only the first of the two calls wants, and the
+/// languages, which only the second does. Those are of the kinds asked for, where a show stands for its episodes.
 priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let parent = a.q_id("parentId")?
     let j = peebee.J.new()
@@ -112,7 +113,20 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
         years.sort_by { x, y => x.cmp(y) }
         j.lists(["OfficialRatings"])
         j.raw("Years", std.json.encode<Vec<i64>>(years))
-    } else { j.lists(["AudioLanguages", "SubtitleLanguages"]) }
+    } else {
+        let kinds = a.q_all("includeItemTypes")
+        let films = kinds.any({ k => k.eq_ignore_ascii_case("Movie") })
+        let episodes = kinds.any({ k => k.eq_ignore_ascii_case("Episode") || k.eq_ignore_ascii_case("Series") })
+        let sounds: Set<str> = Set.new()
+        let words: Set<str> = Set.new()
+        for i in st.items {
+            if !(if i.kind == .Movie { films } else { i.kind == .Episode && episodes }) || !(parent is .None || parent == .Some(i.library)) { continue }
+            for b in i.beside { let _ = words.insert(peebee.tracks.language_of(b.track)) }
+            for t in i.media.tracks { if t.kind == "Audio" { let _ = sounds.insert(peebee.tracks.language_of(t)) } else if t.kind == "Subtitle" { let _ = words.insert(peebee.tracks.language_of(t)) } }
+        }
+        peebee.tracks.languages(mut j, "AudioLanguages", sounds)
+        peebee.tracks.languages(mut j, "SubtitleLanguages", words)
+    }
     j.close("}")
     j.reply()
 }
