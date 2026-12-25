@@ -27,7 +27,7 @@ priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer nee
     let when = std.sys.Clock.wall().ns
     if a.q("datePlayed") is .Some(text) { when = (std.time.parse_rfc3339(text) catch { _ => fail peebee.Refuse { status: 400 } }).ns }
     let changes: Vec<(peebee.Id, peebee.Watch)> = []
-    for id in played_in(i, st) {
+    for id in played_in(i, user, st) {
         let w = st.watch(user, id)
         changes.push((id, peebee.Watch { played: on, position: 0, plays: if on { std.num.max(w.plays, 1) } else { 0 }, favourite: w.favourite, last: if on { when } else { 0 } }))
     }
@@ -43,12 +43,12 @@ priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer n
     state_of(id, user, st)?
 }
 
-/// The files that make up an item: itself, or the episodes of a show or a season.
-priv fn played_in(i: peebee.Item, st: peebee.State) -> Vec<peebee.Id> {
+/// The files that make up an item: itself, or the episodes of a show or a season that `user` may see.
+priv fn played_in(i: peebee.Item, user: peebee.Id, st: peebee.State) -> Vec<peebee.Id> {
     if i.kind.plays() { return [i.id] }
     let out: Vec<peebee.Id> = []
     let show = if i.kind == .Series { i.id } else { i.series ?? i.parent }
-    for p in st.watch_order(show) { if i.kind == .Series || st.items[p].season == .Some(i.id) { out.push(st.items[p].id) } }
+    for p in st.watch_order(show) { if (i.kind == .Series || st.items[p].season == .Some(i.id)) && st.sees(user, st.items[p].id) { out.push(st.items[p].id) } }
     out
 }
 
@@ -64,6 +64,7 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     if named.is_empty() { return peebee.status(204) }
     let id = peebee.Id.parse(named) ?? fail peebee.Refuse { status: 400 }
     let .Some(i) = st.item(id) else { return peebee.status(204) }
+    if !st.sees(user, id) { return peebee.status(204) }
     // It may have been a version's.
     id = i.id
     if !i.kind.plays() { return peebee.status(204) }
@@ -116,7 +117,7 @@ priv fn moved(w: peebee.Watch, at: i64, length: i64) -> peebee.Watch {
 priv fn left(i: peebee.Item, user: peebee.Id, st: peebee.State) -> (i64, i64) {
     let all: i64 = 0
     let unwatched: i64 = 0
-    for id in played_in(i, st) {
+    for id in played_in(i, user, st) {
         all += 1
         if !st.watch(user, id).played { unwatched += 1 }
     }
@@ -233,7 +234,9 @@ priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pe
     let found: Vec<(peebee.Id, i64)> = []
     for show in st.shows_with_episodes() {
         if only is .Some(o) && o != show { continue }
-        let places = st.watch_order(show)
+        let places: Vec<u64> = []
+        for p in st.watch_order(show) { places.push(p) }
+        st.leave_seen(user, mut places)
         let next = Option<peebee.Id>.None
         // An episode that was stopped halfway in a show of which none is finished.
         let begun = Option<(peebee.Id, i64)>.None

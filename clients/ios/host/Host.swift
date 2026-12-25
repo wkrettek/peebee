@@ -26,7 +26,7 @@ final class Host {
         peebee_stepped = { kind in
             Host.shared.stepped()
             // A touch brings the player's controls back.
-            if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Moved") }
+            if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Touched") }
         }
         film.hear = { [weak self] in self?.hear($0) }
         page.loadViewIfNeeded()

@@ -18,6 +18,10 @@ const tv = await admin.as('tv', 'guppy', 'guppy-Pass'), nemo = await admin.as('n
 const red = await tv.movie('Red Tide'), long = await tv.movie('Long Drift'), ep = (await tv.episodes())[1]
 await tv.watched(red.Id); await tv.watchTo(long.Id, 100); await tv.favourite(long.Id); await tv.watched(ep.Id); await tv.favourite((await tv.show()).Id); await nemo.watched(red.Id)
 await tv.post('/Users/Configuration', { ...kid.Configuration, SubtitleMode: 'Always', SubtitleLanguagePreference: 'fre' }); await sleep(1000)
+const add = async (n, more) => { const u = (await admin.post('/Users/New', { Name: n, Password: `${n}-Pass` })).json, a = await admin.as(`${n}-tv`, n, `${n}-Pass`); assert.equal((await admin.post(`/Users/${u.Id}/Policy`, { ...u.Policy, ...more })).status, 204); return a }
+const dory = await add('dory', { EnableAllFolders: false, EnabledFolders: [(await admin.get('/UserViews')).json.Items.find(l => l.Name === 'Shows').Id], EnableContentDownloading: false, AccessSchedules: [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }] }), hank = await add('hank', { IsDisabled: true })
+assert.equal((await admin.post(`/Items/${long.Id}`, { ...(await admin.item(long.Id)), OfficialRating: 'R' })).status, 204); await sleep(1500)
+const nemoSaw = (await nemo.movies()).Items.map(i => i.Name).sort()
 const before = { id: (await tv.get('/System/Info/Public')).json.Id, long: await tv.state(long.Id), red: await tv.state(red.Id) }; await server.stop()
 
 const files = (d, at = '') => readdirSync(join(d, at), { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(d, join(at, e.name)) : [join(at, e.name)])
@@ -39,8 +43,10 @@ try {
   assert.deepEqual((await tv.episodes()).map(e => e.UserData.Played), [false, true, false]); assert.equal((await tv.show()).UserData.IsFavorite, true); ok('episodes, and a favourite show')
   assert.equal((await admin.get('/Users/Me')).json.Policy.IsAdministrator, true); assert.equal((await admin.movie('Red Tide')).UserData.Played, false); ok('the administrator is one, with a history of their own')
   const as = (n, p) => new Api(server.url, `new-${n}`).signIn(n, p).then(r => r.status); assert.deepEqual([await as('guppy', 'guppy-Pass'), await as(USER, PASS), await as('guppy', 'wrong')], [200, 200, 401]); ok('everyone keeps their password')
-  assert.deepEqual([(await nemo.get('/Users/Me')).status, await as('nemo', 'nemo-Pass')], [401, 401]); assert.match(log, /nemo may not see or do everything/)
-  const n = (await admin.get('/Users')).json.find(u => u.Name === 'nemo'); assert.equal((await admin.post(`/Users/Password?userId=${n.Id}`, { NewPw: 'again-Pass' })).status, 204); const back = await admin.as('nemo-new', 'nemo', 'again-Pass'); assert.equal((await back.movie('Red Tide')).UserData.Played, true); ok('someone with limits waits for an administrator, and loses nothing')
+  assert.deepEqual([(await nemo.get('/Users/Me')).json.Policy.MaxParentalRating, await as('nemo', 'nemo-Pass'), (await nemo.movie('Red Tide')).UserData.Played], [10, 200, true])
+  assert.deepEqual((await nemo.movies()).Items.map(i => i.Name).sort(), nemoSaw); assert.ok(!nemoSaw.some(n => /Long Drift/.test(n)) && (await admin.movie('Long Drift'))); ok('someone with limits keeps them, their password and their sign-in')
+  assert.deepEqual([await as('dory', 'dory-Pass'), (await dory.get('/UserViews')).json.Items.map(l => l.Name), (await dory.movies()).TotalRecordCount, (await dory.get('/Users/Me')).json.Policy.EnableContentDownloading], [200, ['Shows'], 0, false]); ok('and so does someone who sees one library')
+  assert.deepEqual([(await hank.get('/Users/Me')).status, await as('hank', 'hank-Pass')], [401, 403]); ok('whoever was switched off still is')
   const conf = (await tv.get('/Users/Me')).json.Configuration; assert.deepEqual([conf.SubtitleMode, conf.SubtitleLanguagePreference], ['Always', 'fre']); ok('settings')
   await stop(); assert.equal(print(), old); assert.deepEqual(readdirSync(data).filter(f => /copy/.test(f)), []); ok("nothing in Jellyfin's folder has changed, and no copy of it is left")
   assert.equal(await start('--jellyfin', join(server.dir, 'data')), 'up'); assert.match(log, /set up already/); assert.equal((await now('Red Tide')).Played, true); await stop(); ok('starting again with the same option changes nothing')

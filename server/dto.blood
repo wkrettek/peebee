@@ -21,9 +21,10 @@ pub fn user(mut j: peebee.J, u: peebee.User, server: peebee.Id) {
     j.key("Policy")
     j.open("{")
     j.b("IsAdministrator", u.admin)
-    j.all(["EnableUserPreferenceAccess", "EnableRemoteAccess", "EnableMediaPlayback", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableContentDownloading", "EnableAllDevices", "EnableAllChannels", "EnableAllFolders"], true)
-    j.all(["IsHidden", "IsDisabled", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
-    j.lists(["BlockedTags", "AllowedTags", "AccessSchedules", "BlockUnratedItems", "EnableContentDeletionFromFolders", "EnabledDevices", "EnabledChannels", "EnabledFolders", "BlockedMediaFolders", "BlockedChannels"])
+    j.all(["EnableUserPreferenceAccess", "EnableRemoteAccess", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableAllDevices", "EnableAllChannels"], true)
+    peebee.rights.write(mut j, u.rights)
+    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
+    j.lists(["EnableContentDeletionFromFolders", "EnabledDevices", "EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
     j.n("InvalidLoginAttemptCount", 0)
     j.n("LoginAttemptsBeforeLockout", -1)
     j.n("MaxActiveSessions", 0)
@@ -57,9 +58,10 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [] }
+/// `stay` is for someone who may not download.
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false }
 /// Two with the same name say the same about every item.
-pub fn Detail.name(d: Detail) -> str { if d.full { "*" } else { std.text.ascii_lower_str(std.text.join(d.fields, ",")) } }
+pub fn Detail.name(d: Detail) -> str { "${if d.stay { "!" } else { "" }}${if d.full { "*" } else { std.text.ascii_lower_str(std.text.join(d.fields, ",")) }}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -74,7 +76,7 @@ pub fn etag(i: peebee.Item) -> str {
 pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5(if i.still { "${i.id.hex()} still ${i.size} ${i.modified}${peebee.light.edition(peebee.tracks.range(i))}" } else { "${i.id.hex()} ${i.poster_modified}" })) }
 
 /// A library, as an entry on the home screen.
-pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {
+pub fn view(mut j: peebee.J, l: peebee.Library, user: peebee.Id, st: peebee.State) {
     j.open("{")
     j.s("Name", l.name)
     j.id("ServerId", st.server)
@@ -85,7 +87,7 @@ pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {
     j.b("IsFolder", true)
     j.s("MediaType", "Unknown")
     j.s("LocationType", "FileSystem")
-    j.n("ChildCount", st.children_of(l.id))
+    j.n("ChildCount", st.children_seen(user, l.id))
     user_data(mut j, l.id)
     j.raw("ImageTags", "{}")
     nothing(mut j)
@@ -198,7 +200,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
                 break
             }
         }
-        if d.has("CanDownload") { j.b("CanDownload", true) }
+        if d.has("CanDownload") { j.b("CanDownload", !d.stay) }
         if d.has("MediaSourceCount") && !i.versions.is_empty() { j.n("MediaSourceCount", i.versions.len().to_i64() + 1) }
     } else {
         if d.has("ChildCount") { j.n("ChildCount", st.children_of(i.id)) }
