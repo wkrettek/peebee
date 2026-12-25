@@ -21,6 +21,8 @@ pub struct Plan {
     pub codec: str
     /// Which kind of light it has, such as `SDR` or `HDR10`.
     pub range: str
+    /// Whether each picture is two halves of different moments.
+    pub laced: bool
     /// Whether the file has no index, like MPEG-TS, so that ffmpeg can only guess where a moment is.
     pub guessed: bool
     /// What the addresses in a playlist end with.
@@ -290,11 +292,14 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     let table = peebee.light.table(s.plan.range)
     let read = if table is .Some(_) { ":in_color_matrix=bt2020" } else { "" }
     let light = if table is .Some(name) { ",${peebee.light.filters("../../light/$name")}" } else { "" }
+    // Moving things have ragged edges otherwise. It comes first, because once the picture is made smaller the lines
+    // are mixed. Pictures of one moment are left as they are, because a recording may have both.
+    let even = if s.plan.laced { "bwdif=mode=send_frame:deint=interlaced," } else { "" }
     if draws && r.draw is .Some(d) {
         if start > lead { add(mut a, ["-ss", seconds(s.zero + start - lead)]) }
         if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start + lead)]) }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
-        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high$read$light,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]${even}scale=$wide:$high$read$light,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
     if early > 0 { add(mut a, ["-ss", seconds(early)]) }
@@ -310,7 +315,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     } else {
         let height = if r.height > 0 { "min(trunc(ih/2)*2,${r.height})" } else { "trunc(ih/2)*2" }
         add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0"])
-        if !draws { add(mut a, ["-vf", "scale=w=-2:h='$height'$read$light"]) }
+        if !draws { add(mut a, ["-vf", "${even}scale=w=-2:h='$height'$read$light"]) }
         if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
     }

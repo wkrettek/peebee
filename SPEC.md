@@ -399,6 +399,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
+| HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
 
 ### Subtitles
 
@@ -511,6 +512,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-9 | While the first scan of 20,000 films is found and saved, nobody waits longer than 0.15 s for an answer. |
 | HARD-1200 | While the disk is full or broken, films go on playing. What was answered with success is kept, and saved as soon as the disk works again. What can't be saved and wasn't promised is 500. |
 | HARD-1201 | Once the disk works again, saving does too within a few seconds, without a restart. The log says in plain words when saving stops and when it works again. |
+| HARD-1202 | A scan that couldn't be saved, or couldn't read a folder or a film for a reason that may pass, is repeated by itself: after 1, 2, 4 seconds and so on, ten times in all, and at once when saving works again. |
+| HARD-1203 | If the database can't be opened at the start, the server says where it is and what to look at, and stops. |
 
 ---
 

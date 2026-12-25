@@ -90,6 +90,8 @@ priv fn video(mut t: peebee.Track, setup: [u8], transfer: Option<u64>) -> bool {
             t.profile = match profile { 66 => if constrained { "Constrained Baseline" } else { "Baseline" }, 77 => "Main", 100 => "High", _ => return false }
             // Level 1b is written in its own way.
             if level == 11 && limits & 0x10 != 0 { return false }
+            // It may be interlaced, and only the pictures say whether it is.
+            if whole_pictures(setup) != .Some(true) { return false }
             t.level = level.to_i64()
             t.pixels = "yuv420p"
             t.bits = 8
@@ -127,6 +129,72 @@ priv fn video(mut t: peebee.Track, setup: [u8], transfer: Option<u64>) -> bool {
     if range is .None && t.bits > 8 { return false }
     t.range = range ?? "SDR"
     t.width > 0 && t.height > 0 && t.fps > 0.0
+}
+
+/// Reads single bits, and the numbers that H.264 writes with as few of them as it can.
+priv struct Bits { b: std.bytes.Bytes, at: u64 = 0 }
+priv fn Bits.take(mut s: Bits, count: u64) -> Option<u64> {
+    let n: u64 = 0
+    for _ in 0..count {
+        let byte = number(s.b, s.at / 8, 1)?
+        n = (n << 1) | ((byte >> (7 - s.at % 8)) & 1)
+        s.at += 1
+    }
+    .Some(n)
+}
+priv fn Bits.next(mut s: Bits) -> Option<u64> {
+    let zeros: u64 = 0
+    while s.take(1)? == 0 {
+        zeros += 1
+        if zeros > 32 { return .None }
+    }
+    let one: u64 = 1
+    .Some((one << zeros) - 1 + s.take(zeros)?)
+}
+
+/// Whether H.264's setup says that every picture is of one moment. `.None` if it is damaged or unusual.
+priv fn whole_pictures(setup: [u8]) -> Option<bool> {
+    if number(setup, 5, 1)? & 31 == 0 { return .None }
+    let length = number(setup, 6, 2)?
+    if length < 4 || length > setup.len() - 8 { return .None }
+    // A 3 after two zeros is only there so that nothing looks like the start of a picture.
+    let s = Bits { b: std.bytes.Bytes.new() }
+    let zeros: u64 = 0
+    for i in 9..8 + length {
+        let x = setup[i]
+        if zeros >= 2 && x == 3 {
+            zeros = 0
+            continue
+        }
+        zeros = if x == 0 { zeros + 1 } else { 0 }
+        s.b.push_byte(x)
+    }
+    let profile = s.take(8)?
+    let _ = s.take(16)?
+    let _ = s.next()?
+    if profile >= 100 {
+        // Colours in full, and how deep they are.
+        if s.next()? == 3 { return .None }
+        let _ = s.next()?
+        let _ = s.next()?
+        let _ = s.take(1)?
+        if s.take(1)? != 0 { return .None }
+    }
+    let _ = s.next()?
+    let order = s.next()?
+    if order == 0 { let _ = s.next()? } else if order == 1 {
+        let _ = s.take(1)?
+        let _ = s.next()?
+        let _ = s.next()?
+        let count = s.next()?
+        if count > 255 { return .None }
+        for _ in 0..count { let _ = s.next()? }
+    }
+    let _ = s.next()?
+    let _ = s.take(1)?
+    let _ = s.next()?
+    let _ = s.next()?
+    .Some(s.take(1)? == 1)
 }
 
 priv const RATES: [i64; 13] = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350]
@@ -681,4 +749,12 @@ test "the bitrate of AC-3 comes from its first piece" {
     assert block(b"\xa3\x8a\x82\0\0\x86\x02\x47\x00\xbf", e) == .Some((2, 10)) && block(b"\xa3\x84\x82\0\0\x02", e) is .None
     // A rate that doesn't exist, E-AC-3, and one cut short.
     assert ac3_rate(b"\x0b\x77\0\0\x26\x40", 0) is .None && ac3_rate(b"\x0b\x77\0\0\x1e\x80", 0) is .None && ac3_rate(b"\x0b\x77\0\0", 0) is .None
+}
+
+test "H.264 says whether every picture is of one moment" {
+    // Both from x264, at 720 by 576.
+    let whole = std.enc.hex_decode_vec("0142c01effe100186742c01eda02d049b011000003000100000300320f162ea001000468ce3c80")?
+    let laced = std.enc.hex_decode_vec("014d401effe10018674d401ef405a126c044000003000400000300c87c50aa8001000468de3c80")?
+    assert whole_pictures(whole) == .Some(true) && whole_pictures(laced) == .Some(false)
+    for n in 0..whole.len() { assert whole_pictures(whole.view_of()[0..n]) != .Some(false) }
 }
