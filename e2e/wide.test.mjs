@@ -4,7 +4,8 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync } from 'node:fs'
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -269,6 +270,31 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
         disk('hanging'); await api.post('/Library/Refresh'); await sleep(500); assert.equal((await api.report('/Progress', film.Id, 123)).status, 204)
         server.proc.kill('SIGTERM'); await sleep(3000); server.proc.kill('SIGKILL'); await server.exited; disk(); await server.start()
         assert.equal((await api.state(film.Id)).PlaybackPositionTicks, 123e7)
+      })
+    } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
+
+  test('HARD-1208 HARD-1209 a film on a network drive that hangs', async () => {
+    const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
+    try {
+      const dir = join(far, 'Far (2001)'), whole = join(dir, 'Far (2001).mp4'); mkdirSync(dir); copyFileSync(clip, whole); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg'), join(dir, 'poster.jpg'))
+      const rest = randomBytes(64 << 20); rest.writeUInt32BE(rest.length); rest.write('free', 4); appendFileSync(whole, rest)
+      await withServer(async api => {
+        const near = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), within = (ms, p) => Promise.race([p, sleep(ms).then(() => ({ status: `nothing in ${ms} ms` }))])
+        const fine = async () => { assert.equal((await within(3000, api.get(`/Videos/${near.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206); assert.equal((await within(3000, api.anon('tv').signIn())).status, 200) }
+        assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); await api.post('/Library/Refresh')
+        const film = await until('the film', async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Far')).Items.find(i => i.RunTimeTicks && i.ImageTags.Primary))
+        const at = `/Videos/${film.Id}/stream?static=true`, start = () => api.get(at, { headers: { Range: 'bytes=0-9' } })
+        // Someone has begun to watch, and is as slow as a television.
+        const r = await fetch(`${api.url}${at}&ApiKey=${api.token}`), body = r.body.getReader(), got = [(await body.read()).value]; disk('hanging'); await fine()
+        // Others begin, look at the poster or add the drive once more.
+        const waiting = [start(), start(), start(), start()], poster = api.get(`/Items/${film.Id}/Images/Primary`), second = addLibrary(api, 'Second', 'movies', far); await fine(); await sleep(6000)
+        assert.equal((await within(1000, start())).status, 503); await fine(); disk()
+        for (const w of waiting) assert.equal((await within(3000, w)).status, 206)
+        assert.equal((await within(3000, poster)).buf.length, statSync(join(dir, 'poster.jpg')).size); assert.equal((await within(3000, second)).status, 204)
+        for (let p; !(p = await body.read()).done;) got.push(p.value)
+        assert.ok(Buffer.concat(got).equals(readFileSync(whole)), 'the film differs')
+        disk('hanging'); assert.equal((await within(70000, start())).status, 503); disk(); await until('the drive', async () => (await start()).status === 206, 5000)
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })

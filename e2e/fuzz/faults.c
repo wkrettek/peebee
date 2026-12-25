@@ -55,7 +55,17 @@ int ftruncate(int fd, off_t n) { REAL(ftruncate); int e = writing(fd); if (e) FA
 int fsync(int fd) { REAL(fsync); if (now('b') && file(fd)) FAIL(EIO); return real(fd); }
 int fdatasync(int fd) { REAL(fdatasync); if (now('b') && file(fd)) FAIL(EIO); return real(fd); }
 ssize_t pread(int fd, void *b, size_t n, off_t at) { REAL(pread); hang_fd(fd); if (now('r') && file(fd)) FAIL(EIO); return real(fd, b, n, at); }
-ssize_t read(int fd, void *b, size_t n) { REAL(read); hang_fd(fd); if (now('r') && file(fd)) FAIL(EIO); return real(fd, b, n); }
+// The folder that HANGS names passes for a network drive: this adds a line to what the system says is mounted.
+static ssize_t mounted(int fd, void *b, size_t n) {
+  static __thread int told = -1; const char *in = getenv("HANGS"); char link[40], path[64], line[4200];
+  if (!server || !in) return 0;
+  snprintf(link, sizeof link, "/proc/self/fd/%d", fd); ssize_t k = readlink(link, path, sizeof path - 1); if (k < 8) return 0;
+  path[k] = 0; if (strncmp(path, "/proc/", 6) || strcmp(path + k - 7, "/mounts")) return 0;
+  if (told == fd) { told = -1; return 0; }
+  size_t m = snprintf(line, sizeof line, "nas:/films %s nfs4 rw 0 0\n", in); if (m > n) return 0;
+  told = fd; memcpy(b, line, m); return m;
+}
+ssize_t read(int fd, void *b, size_t n) { REAL(read); hang_fd(fd); if (now('r') && file(fd)) FAIL(EIO); ssize_t got = real(fd, b, n); return got ? got : mounted(fd, b, n); }
 static int opening(const char *p, int flags) { if (now('o')) return EMFILE; if (strncmp(p, "/dev/shm/", 9) && (flags & (O_CREAT | O_WRONLY | O_RDWR)) && now('p')) return EROFS; return 0; }
 #define MODE mode_t m = 0; if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); m = va_arg(a, mode_t); va_end(a); } hang(p); int e = opening(p, flags); if (e) FAIL(e)
 int open(const char *p, int flags, ...) { REAL(open); MODE; return real(p, flags, m); }
