@@ -1,0 +1,22 @@
+{
+  "target": "floor",
+  "films": 2000,
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.30GHz",
+  "results": {
+    "start_kb": 0.9,
+    "start_requests": 2,
+    "start_ms": 43,
+    "start_again_ms": 37,
+    "library_ms": 136,
+    "film_ms": 29,
+    "back_ms": 50,
+    "scroll_late_percent": 0,
+    "scroll_worst_ms": 17,
+    "scroll_cpu_ms": 1730,
+    "memory_mb": 597.2,
+    "idle_cpu_ms_per_min": 270,
+    "play_ms": 88,
+    "play_cpu_percent": 13.5,
+    "play_memory_mb": 592.6
+  }
+}
