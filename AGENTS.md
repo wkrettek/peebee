@@ -1,6 +1,7 @@
 # Working on Peebee
 
 A media server and two clients in Blood that speak Jellyfin's API. Each issue is one person's work.
+What 0.1.0 needs, and what comes first, is in issue #124.
 
 ```sh
 tools/setup.sh            # add "clients" for client work, "reference" for real Jellyfin

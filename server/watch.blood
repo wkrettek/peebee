@@ -66,6 +66,8 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     let .Some(i) = st.item(id) else { return peebee.status(204) }
     if !i.kind.plays() { return peebee.status(204) }
     let length = i.media.ticks
+    // Before it is known whether the report has a position: changing tracks is news enough.
+    if moment == .Progress { st.choose(user, id, track(body, "AudioStreamIndex"), track(body, "SubtitleStreamIndex"))? }
     let old = st.watch(user, id)
     let w = peebee.Watch { last: std.sys.Clock.wall().ns, ..old }
     match moment {
@@ -85,6 +87,9 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     if moment == .Progress && w.played == old.played { st.move_position(user, id, w) } else { st.set_watches(user, [(id, w)])? }
     peebee.status(204)
 }
+
+/// A track's number in a report, or nothing if it doesn't say.
+priv fn track(body: std.json.Value, name: str) -> Option<i64> { if body.get_view(name) is .Some(v) { v.as_i64() } else { .None } }
 
 /// The position in a report. Jellyfin takes a number written as text too, so apps may send one.
 priv fn position(body: std.json.Value) -> Option<i64> fails { peebee.Refuse } {

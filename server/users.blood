@@ -1,7 +1,7 @@
 /// Users and what they may do.
 namespace peebee.users
 
-pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     match a.route {
         "GET users/me" => .Some(one(st, a.user()?.id)?)
         // Apps ask for this to offer names on the sign-in screen. A stranger is told none.
@@ -19,6 +19,11 @@ pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<
             j.close("]")
             .Some(j.reply())
         }
+        // `admit` has seen that it is their own.
+        "POST users/configuration" => {
+            st.set_prefers(a.user()?.id, read(peebee.body_of(req)?)?)?
+            .Some(peebee.status(204))
+        }
         "GET users/*" => {
             if a.ids[0] != a.user()?.id { let _ = a.admin()? }
             .Some(one(st, a.ids[0])?)
@@ -33,6 +38,52 @@ pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<
         }
         _ => .None
     }
+}
+
+/// A user's settings as an app sends them, all at once.
+priv fn read(v: std.json.Value) -> peebee.first.Settings fails { peebee.Refuse } {
+    if !v.is_object() { fail peebee.Refuse { status: 400 } }
+    let s = peebee.first.Settings {}
+    if v.get_view("SubtitleMode") is .Some(m) && !m.is_null() {
+        s.mode = (if m.as_str() is .Some(name) { peebee.first.mode_named(name) } else if m.as_i64() is .Some(n) { peebee.first.mode_numbered(n) } else { Option<str>.None }) ?? fail peebee.Refuse { status: 400 }
+    }
+    s.sound = words(v, "AudioLanguagePreference")?
+    s.subtitle = words(v, "SubtitleLanguagePreference")? ?? ""
+    s.cast = words(v, "CastReceiverId")?
+    s.default_sound = yes(v, "PlayDefaultAudioTrack", true)?
+    s.keep_sound = yes(v, "RememberAudioSelections", true)?
+    s.keep_subtitle = yes(v, "RememberSubtitleSelections", true)?
+    s.hide_played = yes(v, "HidePlayedInLatest", true)?
+    s.next_episode = yes(v, "EnableNextEpisodeAutoPlay", true)?
+    s.missing = yes(v, "DisplayMissingEpisodes", false)?
+    s.collections = yes(v, "DisplayCollectionsView", false)?
+    s.local_password = yes(v, "EnableLocalPassword", false)?
+    s.grouped = many(v, "GroupedFolders")?
+    s.ordered = many(v, "OrderedViews")?
+    s.not_latest = many(v, "LatestItemsExcludes")?
+    s.not_mine = many(v, "MyMediaExcludes")?
+    s
+}
+priv fn yes(v: std.json.Value, name: str, usual: bool) -> bool fails { peebee.Refuse } { if v.get_view(name) is .Some(x) && !x.is_null() { x.as_bool() ?? fail peebee.Refuse { status: 400 } } else { usual } }
+priv fn words(v: std.json.Value, name: str) -> Option<str> fails { peebee.Refuse } {
+    let .Some(x) = v.get_view(name) else { return .None }
+    if x.is_null() { return .None }
+    let text = x.as_str() ?? fail peebee.Refuse { status: 400 }
+    if text.len() > 100 { fail peebee.Refuse { status: 400 } }
+    .Some(text)
+}
+/// The IDs of libraries, however they are written.
+priv fn many(v: std.json.Value, name: str) -> Vec<str> fails { peebee.Refuse } {
+    let out: Vec<str> = []
+    let .Some(x) = v.get_view(name) else { return out }
+    if x.is_null() { return out }
+    if !x.is_array() || x.len() > 1000 { fail peebee.Refuse { status: 400 } }
+    for n in 0..x.len() {
+        let .Some(one) = x.at_view(n) else { continue }
+        let id = peebee.Id.parse(one.as_str() ?? fail peebee.Refuse { status: 400 }) ?? fail peebee.Refuse { status: 400 }
+        out.push(id.hex())
+    }
+    out
 }
 
 priv fn one(st: peebee.State, id: peebee.Id) -> peebee.Answer fails { peebee.Refuse } {
