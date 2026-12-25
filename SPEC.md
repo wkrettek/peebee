@@ -178,11 +178,13 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | ID | Behaviour |
 |---|---|
 | UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts.json` has every way in which the database was ever laid out, and each is tried. |
-| UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
+| UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three of these are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
 | UPDATE-1092 | The version before starts with such a copy, put back in its place: see `docs/updating.md`. |
 | UPDATE-1093 | A damaged database is never served. The server says that it is damaged, from when the newest copy is, and the command that puts it back, and stops. |
 | UPDATE-1094 | If the database of a server that was set up is empty or gone, the server says so and stops. It doesn't start as a new one, whose first visitor would be its administrator. |
 | UPDATE-1095 | `--restore FILE` puts a copy in the place of the database, on this computer or another, and moves the one that was there aside. A file that isn't a database is refused, and nothing changes. |
+| UPDATE-1096 | While it runs, the server copies its database to `copies` once a day, without stopping, and keeps the last seven. After a start the first is due when the newest is a day old, and on a new server an hour after setup. If nothing has changed there is no new one. |
+| UPDATE-1097 | Each such copy is read through before an older one goes. If the database is damaged on the disk, the good copies stay and the log says so, while the server goes on. |
 
 ### Who can see what
 

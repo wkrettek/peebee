@@ -2181,7 +2181,7 @@ describe('updating', { concurrency: false, timeout: 60000 }, () => {
       try {
         assert.equal((await b.get('/Users/Me')).json.Policy.IsAdministrator, true); assert.deepEqual((await b.get('/Users')).json.map(u => u.Name).sort(), ['fin', 'guppy']); assert.deepEqual((await b.get('/UserViews')).json.Items.map(v => v.Name), ['Films'])
         await until('the film', async () => (await b.movies()).Items.length === 1, 20000); if (has.includes('watches')) assert.equal((await b.state(film)).Played, true)
-        const [kept, ...more] = copies(dir); assert.match(kept, /^peebee-2[-\dT]+\.db$/); assert.deepEqual(more, []); assert.equal(statSync(join(dir, 'copies')).mode & 0o77, 0)
+        const [kept, ...more] = copies(dir); assert.match(kept, /^peebee-2[-\dT]+-update\.db$/); assert.deepEqual(more, []); assert.equal(statSync(join(dir, 'copies')).mode & 0o77, 0)
         const c = new db(join(dir, 'copies', kept)); assert.deepEqual(c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name).sort(), has.sort()); assert.equal(c.prepare('SELECT count(*) AS n FROM users').get().n, 2); c.close()
       } catch (e) { e.message = `laid out as in ${l.from}: ${e.message}`; throw e } finally { await n.stop() }
       return dir
@@ -2192,7 +2192,7 @@ describe('updating', { concurrency: false, timeout: 60000 }, () => {
   })
   test('UPDATE-1091 the last three copies, and none means no change', async () => {
     if (!ours) return
-    const l = layouts()[1], [dir] = lay(l); mkdirSync(join(dir, 'copies')); for (const y of [2021, 2022, 2023, 2024]) for (const end of ['', '-wal']) writeFileSync(join(dir, 'copies', `peebee-${y}-01-01T00-00-00.db${end}`), 'x')
+    const l = layouts()[1], [dir] = lay(l); mkdirSync(join(dir, 'copies')); for (const y of [2021, 2022, 2023, 2024]) for (const end of ['', '-wal']) writeFileSync(join(dir, 'copies', `peebee-${y}-01-01T00-00-00-update.db${end}`), 'x')
     const [n] = await open(dir); await n.stop(); const left = copies(dir).filter(f => f.endsWith('.db')); assert.deepEqual([left.length, left[0].slice(0, 11), left[1].slice(0, 11)], [3, 'peebee-2023', 'peebee-2024']); assert.equal(copies(dir).length, 5)
     // A file where the folder has to be.
     const [bad] = lay(l), inside = () => { const d = new db(join(bad, 'peebee.db')), all = d.prepare('SELECT name, sql FROM sqlite_master').all().concat(d.prepare('SELECT * FROM settings').all()); d.close(); return all }, was = inside(); writeFileSync(join(bad, 'copies'), 'x'); await assert.rejects(open(bad), /exited|did not answer/); assert.deepEqual(inside(), was)
@@ -2215,6 +2215,32 @@ describe('updating', { concurrency: false, timeout: 60000 }, () => {
     rmSync(join(dir, 'copies'), { recursive: true }); rmSync(at); assert.match((await run(dir))[1], /is gone, but .*There is no copy/); const fresh = data(), [m, c] = await open(fresh); assert.equal((await c.get('/System/Info/Public')).json.StartupWizardCompleted, false)
     // Setting it up is enough.
     await finishSetup(m.url); await m.stop(); for (const e of ['', '-wal', '-shm']) rmSync(join(fresh, `peebee.db${e}`), { force: true }); assert.match((await run(fresh))[1], /is gone, but this server was set up/)
+  })
+  test('UPDATE-1096 UPDATE-1097 a copy a day while it runs', async () => {
+    if (!ours) return
+    const [dir] = lay(layouts().at(-1)), at = join(dir, 'peebee.db'), c = join(dir, 'copies'), [first] = await open(dir); await first.stop()
+    // The one from before the update is from today too.
+    for (const f of copies(dir)) rmSync(join(c, f)); const day = n => { const d = new Date(Date.now() - n * 86400e3), f = join(c, `peebee-${d.toISOString().slice(0, 19).replace(/:/g, '-')}.db`); writeFileSync(f, 'x'); utimesSync(f, d, d); return f }
+    for (let n = 2; n < 10; n++) day(n)
+    const today = () => copies(dir).filter(f => f.endsWith('.db') && !f.includes('update') && statSync(join(c, f)).size > 1), go = async f => { const [m, b] = await open(dir); try { await f(b, m) } finally { await m.stop() } }
+    await go(async b => {
+      // People are served all the while.
+      let slow = 0, over = false; const calls = (async () => { while (!over) { const s = performance.now(); assert.equal((await b.get('/Users/Me')).status, 200); slow = Math.max(slow, performance.now() - s) } })()
+      await until('the copy', () => today().length === 1, 8000); over = true; await calls; assert.ok(slow < 1000, `${slow} ms`)
+    })
+    assert.equal(copies(dir).filter(f => !f.includes('update')).length, 7); assert.equal(copies(dir).some(f => f.includes('unfinished')), false); const [made] = today(), d = new db(join(c, made)); assert.equal(d.prepare('SELECT count(*) AS n FROM users').get().n, 2); d.close()
+    // It is from today, so the next start makes none.
+    await go(() => sleep(1500)); assert.deepEqual(today(), [made])
+  })
+  test('UPDATE-1097 damage that nobody noticed does not drive the good copies out', async () => {
+    if (!ours) return
+    const [dir] = lay(layouts().at(-1)), at = join(dir, 'peebee.db'), c = join(dir, 'copies'), [first] = await open(dir); await first.stop(); const had = copies(dir), old = new Date(Date.now() - 2 * 86400e3); for (const f of had) utimesSync(join(c, f), old, old)
+    const [m, b] = await open(dir)
+    try {
+      // The server answers from memory.
+      const f = openSync(at, 'r+'); writeSync(f, Buffer.alloc(8192, 0x5a), 0, 8192, 4096); closeSync(f); await until('word of it', () => /no copy of the database for today: .* is damaged on the disk.*There is a copy from .*--restore/.test(m.log), 5000)
+      assert.deepEqual(copies(dir), had); assert.equal((await b.get('/Users/Me')).status, 200)
+    } finally { await m.stop() }
   })
   test('UPDATE-1092 back to how it was', async () => {
     if (!ours) return

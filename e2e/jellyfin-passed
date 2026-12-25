@@ -242,8 +242,10 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 c01e07f1d2f68b01 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
-4f9d29d411225400 UPDATE-1090 UPDATE-1091 from every older version
-0dfa4ef7dd50ca5b UPDATE-1091 the last three copies, and none means no change
+38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version
+3dcac0663c16fe3b UPDATE-1091 the last three copies, and none means no change
 0b57c4a041892eba UPDATE-1093 UPDATE-1094 UPDATE-1095 a damaged or lost database, and a copy put back
+9450dffe8cde1bda UPDATE-1096 UPDATE-1097 a copy a day while it runs
+7afc6ad2203d2e7b UPDATE-1097 damage that nobody noticed does not drive the good copies out
 0ff656621ad1a11a UPDATE-1092 back to how it was
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
