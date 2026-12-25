@@ -344,6 +344,14 @@ priv fn hex_opt(id: Option<Id>) -> Option<str> { if id is .Some(i) { .Some(i.hex
 priv fn limits(text: str) -> rights.Rights fails { sql.Error } { if text.is_empty() { rights.Rights {} } else { std.json.decode<rights.Rights>(text) ?? fail sql.Error.Decode } }
 
 /// Opens what the last run left, or starts afresh.
+/// Whether another version of this server laid the database out, older or newer, and there is something in it to lose.
+pub fn laid_out_differently() -> bool needs { sql.Db } fails { sql.Error } {
+    if sql"SELECT count(*) FROM sqlite_master WHERE name = 'settings'".scalar<i64>()? == 0 { return false }
+    if sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .None { return false }
+    sql"SELECT value FROM settings WHERE name = 'layout'".scalar_opt<str>()? != .Some(layout())
+}
+priv fn layout() -> str { "$SHAPE-${std.enc.hex_str(std.crypto.md5(SCHEMA))}" }
+
 pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     sql.exec_script("PRAGMA cache_size = -$CACHE")?
     sql.exec_script(SCHEMA)?
@@ -355,6 +363,8 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('shape', $SHAPE)".exec()?
     }
     add_columns()?
+    // Only now, so that an update that was cut short is made again, and has its copy.
+    if sql"SELECT value FROM settings WHERE name = 'layout'".scalar_opt<str>()? != .Some(layout()) { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('layout', ${layout()})".exec()? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
     let st = State { server, secret }

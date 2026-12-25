@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
+import { layouts, now } from './layouts.mjs'
 
 let server, api
 const tmp = mkdtempSync(join(tmpdir(), 'e2e-'))
@@ -2124,6 +2125,79 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     for (const [options, said] of [[['--jellyfin', root], /no data\/jellyfin\.db/], [['--jellyfin', await leave('elsewhere', '/media/films')], /isn't here.*--folder \/media=/], [['--jellyfin', await leave('nobody', films, { password: false })], /none of Jellyfin's administrators/]]) { const [code, text] = await tried(...options); assert.equal(code, 1, text); assert.match(text, said) }
     const busy = await leave('busy', films); writeFileSync(join(busy, 'data/jellyfin.db-wal'), 'x'); const [code, text] = await tried('--jellyfin', busy); assert.equal(code, 1); assert.match(text, /still running/)
     for (const d of readdirSync(root).filter(d => d.startsWith('try-'))) assert.deepEqual(readdirSync(join(root, d)).filter(f => /copy/.test(f)), [])
+  })
+})
+
+describe('updating', { concurrency: false, timeout: 60000 }, () => {
+  const ours = TARGET === 'peebee', dirs = [], data = () => { const d = mkdtempSync(join(tmpdir(), 'update-')); dirs.push(d); return d }
+  let s, a, film, db, tables
+  /// A server on the data in `dir`, with the sign-in from before.
+  const open = async dir => { const n = new Server(); n.dir = dir; n.port = await freePort(); n.url = `http://127.0.0.1:${n.port}`; await n.start(); return [n, new Api(n.url, 'e2e-update', a.token, a.userId)] }
+  const copies = dir => existsSync(join(dir, 'copies')) ? readdirSync(join(dir, 'copies')).sort() : []
+  before(async () => {
+    if (!ours) return
+    ;({ DatabaseSync: db } = await import('node:sqlite')); s = await Server.fresh(); await finishSetup(s.url); a = await new Api(s.url).as('e2e-update')
+    const films = data(); mkdirSync(join(films, 'One (2001)')); copyFileSync(file('Red Tide (2019)'), join(films, 'One (2001)/One (2001).mp4')); await addLibrary(a, 'Films', 'movies', films)
+    await scan(a, 'the film', async () => (await a.movies()).Items.length === 1); film = (await a.movie('One')).Id; await a.watched(film); await a.post('/Users/New', { Name: 'guppy', Password: 'guppy-Pass' }); await s.stop()
+    const d = new db(join(s.dir, 'peebee.db')); tables = Object.fromEntries(d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(({ name }) => [name, (q => { q.setReadBigInts(true); return q.all() })(d.prepare(`SELECT * FROM "${name}"`))])); d.close()
+  })
+  after(async () => { await s?.close(); for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
+  /// The same data, laid out as another version did.
+  const lay = ({ shape, sql }) => {
+    const dir = data(), d = new db(join(dir, 'peebee.db')); d.exec(sql); const has = d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name)
+    for (const t of has) { const known = d.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map(c => c.name); for (const row of tables[t] ?? []) { if (t === 'settings' && ['layout', 'shape'].includes(row.name)) continue; const cols = Object.keys(row).filter(c => known.includes(c)); d.prepare(`INSERT INTO "${t}"(${cols}) VALUES(${cols.map(() => '?')})`).run(...cols.map(c => row[c])) } }
+    if (shape) d.prepare("INSERT INTO settings VALUES('shape', ?)").run(shape)
+    d.close(); return [dir, has]
+  }
+  test('UPDATE-1090 UPDATE-1091 from every older version', async () => {
+    if (!ours) return
+    const all = layouts(), last = now(); assert.ok(all.some(l => l.sql === last.sql && l.shape === last.shape), 'the database is laid out in a new way: run node e2e/layouts.mjs and commit e2e/layouts.json with it')
+    const one = async l => {
+      const [dir, has] = lay(l), [n, b] = await open(dir)
+      try {
+        assert.equal((await b.get('/Users/Me')).json.Policy.IsAdministrator, true); assert.deepEqual((await b.get('/Users')).json.map(u => u.Name).sort(), ['fin', 'guppy']); assert.deepEqual((await b.get('/UserViews')).json.Items.map(v => v.Name), ['Films'])
+        await until('the film', async () => (await b.movies()).Items.length === 1, 20000); if (has.includes('watches')) assert.equal((await b.state(film)).Played, true)
+        const [kept, ...more] = copies(dir); assert.match(kept, /^peebee-2[-\dT]+\.db$/); assert.deepEqual(more, []); assert.equal(statSync(join(dir, 'copies')).mode & 0o77, 0)
+        const c = new db(join(dir, 'copies', kept)); assert.deepEqual(c.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name).sort(), has.sort()); assert.equal(c.prepare('SELECT count(*) AS n FROM users').get().n, 2); c.close()
+      } catch (e) { e.message = `laid out as in ${l.from}: ${e.message}`; throw e } finally { await n.stop() }
+      return dir
+    }
+    const done = []; for (let i = 0; i < all.length; i += 4) done.push(...await Promise.all(all.slice(i, i + 4).map(one)))
+    // Now it is laid out as this version does, so there is nothing to copy.
+    const had = copies(done[0]), [n] = await open(done[0]); await n.stop(); assert.deepEqual(copies(done[0]), had)
+  })
+  test('UPDATE-1091 the last three copies, and none means no change', async () => {
+    if (!ours) return
+    const l = layouts()[1], [dir] = lay(l); mkdirSync(join(dir, 'copies')); for (const y of [2021, 2022, 2023, 2024]) for (const end of ['', '-wal']) writeFileSync(join(dir, 'copies', `peebee-${y}-01-01T00-00-00.db${end}`), 'x')
+    const [n] = await open(dir); await n.stop(); const left = copies(dir).filter(f => f.endsWith('.db')); assert.deepEqual([left.length, left[0].slice(0, 11), left[1].slice(0, 11)], [3, 'peebee-2023', 'peebee-2024']); assert.equal(copies(dir).length, 5)
+    // A file where the folder has to be.
+    const [bad] = lay(l), inside = () => { const d = new db(join(bad, 'peebee.db')), all = d.prepare('SELECT name, sql FROM sqlite_master').all().concat(d.prepare('SELECT * FROM settings').all()); d.close(); return all }, was = inside(); writeFileSync(join(bad, 'copies'), 'x'); await assert.rejects(open(bad), /exited|did not answer/); assert.deepEqual(inside(), was)
+  })
+  test('UPDATE-1093 UPDATE-1094 UPDATE-1095 a damaged or lost database, and a copy put back', async () => {
+    if (!ours) return
+    const bin = process.env.PEEBEE ?? join(dirname(dirname(fileURLToPath(import.meta.url))), 'build/peebee'), run = async (dir, ...more) => { const r = spawnSync(bin, ['--data', dir, '--port', `${await freePort()}`, ...more], { encoding: 'utf8', timeout: 3000 }); return [r.status, r.stderr] }
+    const [dir] = lay(layouts().at(-2)), [n] = await open(dir); await n.stop(); const at = join(dir, 'peebee.db'), good = readFileSync(at), kept = join(dir, 'copies', copies(dir)[0]), pages = good.length / 4096
+    const spoil = f => { rmSync(`${at}-wal`, { force: true }); rmSync(`${at}-shm`, { force: true }); const b = Buffer.from(good); writeFileSync(at, f(b) ?? b) }
+    for (const f of [b => { b.fill(0, 0, 100) }, b => b.subarray(0, (pages >> 1) * 4096), b => { b.fill(0x5a, 4096, 8192) }, b => { b.fill(0, b.length - 4096) }, () => Buffer.from('hello '.repeat(1000))]) {
+      spoil(f); const [code, said] = await run(dir); assert.equal(code, 1, said); assert.match(said, /database in .* is damaged\. There is a copy from 2\d+-\d\d-\d\d, .*--restore /); assert.ok(said.includes(kept), said)
+    }
+    for (const [how, f] of [['empty', () => writeFileSync(at, '')], ['gone', () => rmSync(at)]]) { f(); const [code, said] = await run(dir); assert.equal(code, 1, said); assert.match(said, new RegExp(`is ${how}, but this server was set up before.*--restore `)) }
+    // A file that is no copy changes nothing, and nor does one that isn't there.
+    spoil(() => Buffer.from('broken')); for (const f of [file('Red Tide (2019)'), join(dir, 'nothing')]) { assert.equal((await run(dir, '--restore', f))[0], 1); assert.equal(readFileSync(at, 'utf8'), 'broken') }
+    const [code, said] = await run(dir, '--restore', kept); assert.equal(code, 0, said); const aside = /which is now (\S+\.db)/.exec(said)[1]; assert.equal(readFileSync(aside, 'utf8'), 'broken'); assert.ok(existsSync(kept)); assert.equal(statSync(at).mode & 0o77, 0)
+    const works = async d => { const [m, c] = await open(d); try { assert.equal((await c.get('/Users/Me')).status, 200); await until('the film', async () => (await c.movies()).Items.length === 1, 20000); assert.equal((await c.state(film)).Played, true) } finally { await m.stop() } }
+    await works(dir); const other = join(data(), 'elsewhere'); assert.equal((await run(other, '--restore', kept))[0], 0); await works(other)
+    // Without a copy it says that too, and a new folder is still a new server.
+    rmSync(join(dir, 'copies'), { recursive: true }); rmSync(at); assert.match((await run(dir))[1], /is gone, but .*There is no copy/); const fresh = data(), [m, c] = await open(fresh); assert.equal((await c.get('/System/Info/Public')).json.StartupWizardCompleted, false)
+    // Setting it up is enough.
+    await finishSetup(m.url); await m.stop(); for (const e of ['', '-wal', '-shm']) rmSync(join(fresh, `peebee.db${e}`), { force: true }); assert.match((await run(fresh))[1], /is gone, but this server was set up/)
+  })
+  test('UPDATE-1092 back to how it was', async () => {
+    if (!ours) return
+    // As docs/updating.md says. Real older versions were tried by hand.
+    const [dir] = lay(layouts().at(-2)), [n, b] = await open(dir); await b.watched(film, false); await n.stop(); const [kept] = copies(dir)
+    for (const end of ['', '-wal', '-shm']) rmSync(join(dir, `peebee.db${end}`), { force: true }); for (const end of ['', '-wal']) if (existsSync(join(dir, 'copies', kept + end))) copyFileSync(join(dir, 'copies', kept + end), join(dir, `peebee.db${end}`))
+    const [m, c] = await open(dir); try { await until('the film', async () => (await c.movies()).Items.length === 1, 20000); assert.equal((await c.state(film)).Played, true) } finally { await m.stop() }
   })
 })
 
