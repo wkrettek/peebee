@@ -4,7 +4,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
@@ -286,24 +286,6 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     await until('the ffmpegs to end', () => { try { return !execFileSync('pgrep', ['-P', `${server.proc.pid}`, 'ffmpeg']).length } catch { return true } }, 10000)
   }))
 
-  test('HARD-1210 a film that is deleted while it plays', () => withServer(async (api, server) => {
-    const dir = mkdtempSync(join(tmpdir(), 'wide-')), device = { MaxStreamingBitrate: 200000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
-    const pieces = async id => { const url = (await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json.MediaSources[0].TranscodingUrl, list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`); return (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/gm).map(l => { const u = new URL(l, main); return u.pathname + u.search }) }
-    try {
-      const film = join(dir, 'Short Life (2020)'); mkdirSync(film); copyFileSync(`${MEDIA}/movies/Long Drift (2010)/Long Drift (2010).mp4`, join(film, 'Short Life (2020).mp4'))
-      const read = join(dir, 'Short Story (2021)'); mkdirSync(read); copyFileSync(`${MEDIA}/movies/Deep Trench (2023)/Deep Trench (2023).mkv`, join(read, 'Short Story (2021).mkv'))
-      await addLibrary(api, 'Short', 'movies', dir); await api.post('/Library/Refresh')
-      const { Id } = await until('the film', async () => (await api.items('recursive=true&searchTerm=Short%20Life')).Items.find(i => i.RunTimeTicks > 0)), all = await pieces(Id)
-      assert.equal((await api.get(all[0])).status, 200)
-      // The library isn't watched, so the server still lists it.
-      const story = await until('the other', async () => (await api.items('recursive=true&searchTerm=Short%20Story')).Items.find(i => i.RunTimeTicks > 0))
-      rmSync(film, { recursive: true }); rmSync(read, { recursive: true })
-      assert.equal((await api.get(`/Videos/${story.Id}/${story.Id}/Subtitles/2/0/Stream.vtt`)).status, 404)
-      assert.equal((await api.get(all.at(-1))).status, 404); assert.equal((await api.get(all.at(-1))).status, 404)
-      const other = await pieces((await api.movie('Long Drift')).Id); assert.equal((await api.get(other.at(-1))).status, 200); assert.ok(server.running)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
-  }))
-
   test('HARD-1208 HARD-1209 a film on a network drive that hangs', async () => {
     const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
     try {
@@ -327,5 +309,66 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
         disk('hanging'); assert.equal((await within(70000, start())).status, 503); disk(); await until('the drive', async () => (await start()).status === 206, 5000)
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
+
+  test('HARD-1210 a film that is deleted while it plays', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-')), device = { MaxStreamingBitrate: 200000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
+    const pieces = async id => { const url = (await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json.MediaSources[0].TranscodingUrl, list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`); return (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/gm).map(l => { const u = new URL(l, main); return u.pathname + u.search }) }
+    try {
+      const film = join(dir, 'Short Life (2020)'); mkdirSync(film); copyFileSync(`${MEDIA}/movies/Long Drift (2010)/Long Drift (2010).mp4`, join(film, 'Short Life (2020).mp4'))
+      const read = join(dir, 'Short Story (2021)'); mkdirSync(read); copyFileSync(`${MEDIA}/movies/Deep Trench (2023)/Deep Trench (2023).mkv`, join(read, 'Short Story (2021).mkv'))
+      await addLibrary(api, 'Short', 'movies', dir); await api.post('/Library/Refresh')
+      const { Id } = await until('the film', async () => (await api.items('recursive=true&searchTerm=Short%20Life')).Items.find(i => i.RunTimeTicks > 0)), all = await pieces(Id)
+      assert.equal((await api.get(all[0])).status, 200)
+      // The library isn't watched, so the server still lists it.
+      const story = await until('the other', async () => (await api.items('recursive=true&searchTerm=Short%20Story')).Items.find(i => i.RunTimeTicks > 0))
+      rmSync(film, { recursive: true }); rmSync(read, { recursive: true })
+      assert.equal((await api.get(`/Videos/${story.Id}/${story.Id}/Subtitles/2/0/Stream.vtt`)).status, 404)
+      assert.equal((await api.get(all.at(-1))).status, 404); assert.equal((await api.get(all.at(-1))).status, 404)
+      const other = await pieces((await api.movie('Long Drift')).Id); assert.equal((await api.get(other.at(-1))).status, 200); assert.ok(server.running)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
+
+  test('HARD-12000 an ffmpeg that the system ends', async () => {
+    const path = process.env.PATH, tmp = mkdtempSync(join(tmpdir(), 'full-')), tools = join(tmp, 'tools'), films = join(tmp, 'films'), full = join(tmp, 'no-memory'); mkdirSync(tools)
+    for (const name of ['ffmpeg', 'ffprobe']) { const real = execFileSync('sh', ['-c', `command -v ${name}`]).toString().trim(); writeFileSync(join(tools, name), `#!/bin/sh\n[ -e '${full}' ] && kill -9 $$\nexec '${real}' "$@"\n`, { mode: 0o755 }) }
+    mkdirSync(join(films, 'Old (1990)'), { recursive: true }); execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-t', '8', '-c:v', 'mpeg4', '-an', join(films, 'Old (1990)/Old (1990) - A.avi')]); copyFileSync(join(films, 'Old (1990)/Old (1990) - A.avi'), join(films, 'Old (1990)/Old (1990) - B.avi'))
+    process.env.PATH = `${tools}:${path}`
+    try {
+      await withServer(async (api, server) => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie')).Items.sort((a, b) => b.RunTimeTicks - a.RunTimeTicks)[0], fill = () => writeFileSync(full, ''), room = () => rmSync(full)
+        const piece = async n => {
+          const at = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=tv&ApiKey=${api.token}`
+          const u = new URL((await api.get(at)).text.split('\n').filter(l => l && !l.startsWith('#'))[n], `${api.url}/Videos/${film.Id}/`); return api.get(u.pathname + u.search)
+        }
+        fill(); assert.equal((await piece(1)).status, 500); assert.match(server.log, /could not convert .*the system ended ffmpeg, most likely because it ran out of memory/)
+        room(); assert.equal((await piece(1)).status, 200)
+        // A film comes at the worst moment.
+        fill(); assert.equal((await api.post('/Library/VirtualFolders?name=Old&collectionType=movies', { LibraryOptions: { PathInfos: [{ Path: films }] } })).status, 204); await api.post('/Library/Refresh')
+        const old = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Old&fields=MediaSources')).Items[0]
+        const { Id } = await until('the film', old); assert.match(server.log, /could not read .*Old.*the system ended ffmpeg/)
+        assert.notEqual((await api.get(`/Items/${Id}/Images/Primary`)).status, 200); room()
+        await until('its lengths', async () => { const s = (await old()).MediaSources; return s.length === 2 && s.every(m => m.RunTimeTicks > 7e7) }, 20000)
+        await until('its picture', async () => (await api.get(`/Items/${Id}/Images/Primary`)).status === 200, 5000)
+      })
+    } finally { process.env.PATH = path; rmSync(tmp, { recursive: true, force: true }) }
+  })
+
+  test('HARD-12001 no ffmpeg', async () => {
+    const path = process.env.PATH, tmp = mkdtempSync(join(tmpdir(), 'without-')), tools = join(tmp, 'tools'), films = join(tmp, 'films'), real = ['ffmpeg', 'ffprobe'].map(n => [n, execFileSync('sh', ['-c', `command -v ${n}`]).toString().trim()]); mkdirSync(tools)
+    mkdirSync(join(films, 'Old (1990)'), { recursive: true }); execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-t', '8', '-c:v', 'mpeg4', '-an', join(films, 'Old (1990)/Old (1990).avi')]); process.env.PATH = tools
+    try {
+      await withServer(async (api, server) => {
+        assert.match(server.log, /ffmpeg isn't installed/)
+        const film = (await api.items('recursive=true&includeItemTypes=Movie')).Items.sort((a, b) => b.RunTimeTicks - a.RunTimeTicks)[0], piece = async session => {
+          const at = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=${session}&ApiKey=${api.token}`
+          const u = new URL((await api.get(at)).text.split('\n').filter(l => l && !l.startsWith('#'))[1], `${api.url}/Videos/${film.Id}/`); return (await api.get(u.pathname + u.search)).status
+        }
+        assert.equal((await api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } })).status, 206); assert.equal(await piece('tv'), 503)
+        await addLibrary(api, 'Old', 'movies', films); await api.post('/Library/Refresh'); const old = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Old')).Items[0]; await until('the film', old)
+        for (const [n, at] of real) symlinkSync(at, join(tools, n))
+        assert.equal(await piece('tv'), 200); await api.post('/Library/Refresh'); await until('its length', async () => (await old()).RunTimeTicks > 7e7, 5000)
+      })
+    } finally { process.env.PATH = path; rmSync(tmp, { recursive: true, force: true }) }
   })
 })

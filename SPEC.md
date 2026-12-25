@@ -75,6 +75,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-767 | A film's backdrop is called `NAME-fanart.jpg` | is listed twice | once | It is one picture |
 | DIFF-768 | A film's backdrops are called `backdrop-1.jpg` or `fanart1.jpg` | aren't found | are backdrops | Jellyfin wants `backdrop1.jpg` but `fanart-1.jpg`, and nobody can guess that |
 | DIFF-769 | Pictures in a folder `extrafanart` | come in the order in which the disk has them | by name | The order stays when a library moves to another disk |
+| DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
+| DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
 | DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
@@ -169,6 +171,17 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
+
+### Updating
+
+| ID | Behaviour |
+|---|---|
+| UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts.json` has every way in which the database was ever laid out, and each is tried. |
+| UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
+| UPDATE-1092 | The version before starts with such a copy, put back in its place: see `docs/updating.md`. |
+| UPDATE-1093 | A damaged database is never served. The server says that it is damaged, from when the newest copy is, and the command that puts it back, and stops. |
+| UPDATE-1094 | If the database of a server that was set up is empty or gone, the server says so and stops. It doesn't start as a new one, whose first visitor would be its administrator. |
+| UPDATE-1095 | `--restore FILE` puts a copy in the place of the database, on this computer or another, and moves the one that was there aside. A file that isn't a database is refused, and nothing changes. |
 
 ### Who can see what
 
@@ -360,6 +373,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | IMG-760 | A film or a show may have more pictures: backdrops, a logo, a thumb, a banner, clear art and a disc. They are found by the names that Kodi and others give them, such as `fanart.jpg`, `logo.png` and `landscape.jpg`, or with the film's name in front. There can be several backdrops, also in a folder `extrafanart`, and they keep one order. Each has a tag, needs no sign-in and can be had in a size, as the poster can. |
 | IMG-761 | A film's poster may be called like its file, with or without `-poster`, and so may an episode's picture, with or without `-thumb`. That one comes before `poster.jpg`. A season has the pictures called `season01-poster.jpg` and the like in the show's folder, or else those in its own. |
 | IMG-762 | An episode and a season say which pictures their show has, so that an app can show those where they have none. |
+| IMG-763 | An administrator can upload and delete every kind of picture. A backdrop is added to those there are, and one of another kind takes the place of the old one. Deleting a backdrop takes away the one of that number, or the first. Deleting one that isn't there is fine too. For anyone else it is 403. |
+| IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
 
 ### Playing the original file
 
@@ -556,6 +571,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
 | HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and so are its subtitles. They can watch another. |
 | HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. The same goes for subtitles that have to be taken out of a film. |
+| HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
+| HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 
 ---
 
