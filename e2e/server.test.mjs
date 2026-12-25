@@ -345,7 +345,7 @@ describe('libraries and browsing', { concurrency: false }, () => {
     assert.deepEqual([v.Width, v.Height, s.Language], [320, 180, 'eng'])
   })
   test('BROWSE-9 an unknown item is 404', async () => assert.equal((await api.get(`/Items/${NOWHERE}?userId=${api.userId}`)).status, 404))
-  test('BROWSE-10 latest has films and shows, not episodes', async () => {
+  test('BROWSE-10 latest has films and shows', async () => {
     const all = (await api.get(`/Items/Latest?userId=${api.userId}`)).json
     assert.deepEqual(all.map(i => plain(i.Name)).sort(), [...byName, 'Fin Tales'].sort())
     assert.deepEqual([...new Set(all.map(i => i.Type))].sort(), ['Movie', 'Series'])
@@ -908,6 +908,14 @@ describe('watch state', { concurrency: false }, () => {
     const e = await api.episodes(); await api.watched(e[0].Id); assert.deepEqual(await left(), [2, false])
     await api.watched(e[1].Id); await api.watched(e[2].Id); assert.deepEqual(await left(), [0, true])
   })
+  T('BROWSE-24 what is new to this user', async () => {
+    const latest = async (q = '') => (await api.get(`/Items/Latest?userId=${api.userId}${q}`)).json.map(i => `${i.Type} ${plain(i.Name)}`).sort(), e = await api.episodes(), films = ['Movie A Green Sea', 'Movie Blue Reef', 'Movie Deep Trench', 'Movie Long Drift'], red = (await api.movie('Red Tide')).Id
+    await api.watched(red); await api.watched(e[0].Id); assert.deepEqual(await latest(), [...films, 'Series Fin Tales']); assert.deepEqual(await latest('&isPlayed=true'), ['Episode Fin Tales S01E01', 'Movie Red Tide'])
+    assert.deepEqual(await latest('&groupItems=false'), ['Episode Fin Tales S01E02', 'Episode Fin Tales S02E01', ...films])
+    await api.watched(e[1].Id); assert.deepEqual(await latest(), ['Episode Fin Tales S02E01', ...films]); await api.watched(e[2].Id); assert.deepEqual(await latest(), films); assert.deepEqual(await latest('&includeItemTypes=Series'), [])
+    const settings = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...(await api.get('/Users/Me')).json.Configuration, HidePlayedInLatest: on })).status, 204)
+    await settings(false); assert.deepEqual(await latest(), [...films, 'Movie Red Tide', 'Series Fin Tales']); await settings(true)
+  })
   T('SHOW-4 next up follows the last episode watched', async () => {
     const e = await api.episodes()
     await api.watchTo(e[0].Id, 8); assert.deepEqual(await nextUp(), [[1, 2]])
@@ -1197,6 +1205,17 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await until('its films to go', async () => !(await has('Extra One')))
     assert.ok(existsSync(join(dir, 'Extra One (2001)/Extra One (2001).mp4'))); assert.equal((await api.movies()).TotalRecordCount, 5)
   })
+  test('SHOW-10 DIFF-1132 shows that were only begun', async () => {
+    const root = mkdtempSync(join(tmp, 'begun-')), long = file('Long Drift (2010)'); for (const s of ['Halfway', 'Untouched', 'Under Way']) { mkdirSync(join(root, s, 'Season 01'), { recursive: true }); for (const e of [1, 2]) copyFileSync(long, join(root, s, 'Season 01', `${s} S01E0${e}.mp4`)) }
+    assert.equal((await addLibrary(api, 'Begun', 'tvshows', root)).status, 204); const lib = (await api.get('/UserViews')).json.Items.find(v => v.Name === 'Begun').Id, own = async (q = '') => (await api.items(`recursive=true&parentId=${lib}&${q}`)).Items
+    await scan(api, 'the shows', async () => { const e = await own('includeItemTypes=Episode'); return e.length === 6 && e.every(i => i.RunTimeTicks) }); const id = async n => (await own()).find(i => i.Name === n).Id
+    const up = async (q = '') => (await api.get(`/Shows/NextUp?userId=${api.userId}&parentId=${lib}${q}`)).json.Items.map(i => i.Name).sort()
+    await api.watchTo(await id('Halfway S01E01'), 100); await api.watched(await id('Under Way S01E01')); assert.deepEqual(await up(), ['Halfway S01E01', 'Under Way S01E02'])
+    assert.deepEqual(await up('&enableResumable=false'), ['Under Way S01E02']); assert.deepEqual(await up('&nextUpDateCutoff=2099-01-01T00:00:00Z'), []); assert.deepEqual(await up(`&seriesId=${await id('Untouched')}`), ['Untouched S01E01'])
+    const kinds = r => [...new Set((r.json.Items ?? r.json).map(i => i.Type))].sort(); assert.deepEqual(kinds(await api.get(`/UserItems/Resume?userId=${api.userId}&parentId=${lib}`)), differs({ jellyfin: ['Episode', 'Season', 'Series'], peebee: ['Episode'] }))
+    await api.watched(await id('Halfway S01E01'), false); await api.watched(await id('Under Way S01E01'), false);
+    assert.equal((await api.del('/Library/VirtualFolders?name=Begun')).status, 204)
+  })
   // Last, because its libraries stay.
   test('IMG-3 pictures of shows, and by other names', async () => {
     const poster = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`, png = join(tmp, 'p.png')
@@ -1229,6 +1248,30 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     }
     assert.equal(await colour('One'), '320x180 010'); assert.equal(await colour('One', '?maxWidth=160'), '160x90 010'); assert.equal(await colour('S01E01'), '320x180 010'); assert.equal(await colour('Cover'), '200x300 111')
     assert.equal(await colour('None'), 404); assert.deepEqual(all.find(i => i.Name.includes('None')).ImageTags, {})
+  })
+  test('IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture', async () => {
+    const root = mkdtempSync(join(tmp, 'upload-')), pic = (c, f) => { const p = join(tmp, f); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=${c}:size=200x300`, '-frames:v', '1', p]); return readFileSync(p) }
+    for (const n of ['Upload Bare (2001)', 'Upload Own (2001)']) { mkdirSync(join(root, n)); copyFileSync(file('A Green Sea (2005)'), join(root, n, `${n}.mp4`)) }
+    const own = join(root, 'Upload Own (2001)/poster.jpg'), red = pic('red', 'red.jpg'), blue = pic('blue', 'blue.jpg'), white = pic('white', 'white.png'); writeFileSync(own, red)
+    assert.equal((await addLibrary(api, 'Upload', 'movies', root)).status, 204)
+    const all = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=upload')).Items; await scan(api, 'both films', async () => (await all()).length === 2)
+    const item = async n => (await all()).find(i => i.Name.includes(n)), at = async n => `/Items/${(await item(n)).Id}/Images/Primary`, bare = await at('Bare'), mine = await at('Own')
+    const send = (path, body, type = 'image/jpeg', who = api) => fetch(api.url + path, { method: 'POST', headers: { Authorization: `MediaBrowser Token="${who.token}"`, ...(type ? { 'Content-Type': type } : {}) }, body }).then(async r => { await r.arrayBuffer(); return r.status }), b64 = b => b.toString('base64')
+    const shown = async path => { const r = await api.anon().get(path, { anonymous: true }); return r.status === 200 ? r.buf : r.status }
+    assert.equal(await send(bare, b64(blue)), 204); const { Primary } = (await item('Bare')).ImageTags; assert.ok(Primary); assert.ok((await shown(bare)).equals(blue))
+    assert.equal(await send(bare, b64(white), 'image/png'), 204); assert.notEqual((await item('Bare')).ImageTags.Primary, Primary); assert.ok((await shown(bare)).equals(white))
+    assert.equal(await send(bare, b64(blue), ''), 400); assert.equal(await send(bare, b64(blue), 'text/plain'), 400); assert.equal(await send(`/Items/${NOWHERE}/Images/Primary`, b64(blue)), 404)
+    const name = 'uploader'; assert.equal((await api.post('/Users/New', { Name: name, Password: PASS })).status, 200); const other = await new Api(api.url).as('uploader', name, PASS)
+    assert.equal(await send(bare, b64(blue), 'image/jpeg', other), 403); assert.equal((await other.del(bare)).status, 403); assert.ok((await shown(bare)).equals(white))
+    // DIFF-763
+    assert.equal(await send(mine, b64(blue)), 204); assert.ok((await shown(mine)).equals(blue)); await scan(api, 'the films again', async () => true); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active'))
+    await until('the picture after a scan', async () => (await shown(mine)).equals(differs({ jellyfin: red, peebee: blue })))
+    // DIFF-764: here the first time takes the uploaded one away, and the second time hides the film's own.
+    assert.equal((await api.del(mine)).status, 204); if (TARGET === 'peebee') { await until("the film's own picture", async () => { const s = await shown(mine); return s !== 404 && s.equals(red) }); assert.equal((await api.del(mine)).status, 204) }
+    assert.equal(await shown(mine), 404); assert.deepEqual((await item('Own')).ImageTags, {}); assert.equal(existsSync(own), differs({ jellyfin: false, peebee: true }))
+    assert.equal((await api.del(bare)).status, 204); assert.equal(await shown(bare), 404); assert.deepEqual((await item('Bare')).ImageTags, {}); assert.equal((await api.del(bare)).status, 204)
+    // DIFF-762
+    assert.equal(await send(bare, b64(Buffer.from('<html>hello</html>'))), differs({ jellyfin: 204, peebee: 400 })); assert.equal(await shown(bare) !== 404, differs({ jellyfin: true, peebee: false }))
   })
   test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
     // 600 by 900, 900 by 500, and one with transparent parts.
