@@ -1,0 +1,14 @@
+/// How the C library hands out memory.
+namespace peebee.memory
+
+pub shareable extern service Kernel {
+    fn set(what: i32, value: i32) -> i32 = "mallopt";
+}
+
+/// `M_ARENA_MAX`: how many areas of memory there may be.
+priv const AREAS: i32 = -8
+
+/// Has all threads share one area of memory. By itself each new thread gets its own, and what a scan leaves
+/// there never goes back to the system: 1 MB for 2,000 films. Threads now have to wait for each other,
+/// but nearly all the work here is done by one. Has to come before the first thread.
+pub fn share() needs { Kernel } { let _ = Kernel.set(AREAS, 1) }

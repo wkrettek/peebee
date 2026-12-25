@@ -8,6 +8,10 @@ enum Keep {
     static func save(_ text: String) { write("session", text) }
     static func forget() { SecItemDelete(query("session") as CFDictionary) }
 
+    /// What stays whoever is signed in, such as the language of the subtitles.
+    static func kept() -> String { read("likes") ?? "" }
+    static func keep(_ text: String) { write("likes", text) }
+
     /// This installation's random name, made the first time.
     static func device() -> String {
         if let id = read("device") { return id }

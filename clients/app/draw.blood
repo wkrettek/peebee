@@ -8,6 +8,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
         .Welcome => welcome(a, t, page, mut v)
+        .Moving => moving(a, t, page, mut v)
         .AddLibrary => add_library(a, t, page, mut v)
         .Library { id, name } => library(a, id, name, t, page, mut v)
         .Page { id } => page_of(a, id, t, page, mut v)

@@ -338,6 +338,8 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     // What was there before it stays until the new one is whole.
     if out.seen.growing(i.path, i.modified, job.now, job.asked) {
         out.unread.push(i.path.clone())
+        // It may have had another name.
+        for path in job.known.keys_view() { if job.known.get_view(path) is .Some(k) && k.2 == i.id { out.unread.push(path.clone()) } }
         return
     }
     // When this copy of the file came here. Its own date may be years older.
