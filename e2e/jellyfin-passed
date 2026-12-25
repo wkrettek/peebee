@@ -103,7 +103,7 @@ b1d429bdf275864e HLS-5 stopping clears the temporary files
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
 032175a42aa06385 HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
-1a8d47e1426cf97a HLS-13 DIFF-1190 the right picture without an index
+1e5dda5ed9367126 HLS-13 HLS-1191 DIFF-1190 the right picture without an index, and one in halves
 0541917369811624 DIFF-4 a segment past the end
 591e9e5618946154 PICK-8 AV1 is played as it is by a device that takes it
 d925f8dcdbb52728 HLS-9 a 4K film in HDR is repacked
