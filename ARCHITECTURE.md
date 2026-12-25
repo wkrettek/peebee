@@ -22,6 +22,7 @@ e2e/  perf/        tests and measurements
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `notice.blood` | noticing files that come, change and go |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
@@ -94,13 +95,16 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   can't reach half the floor. Loading at the start must stay inside PERF-1.
 - **The connection loop is ours** (`serve.blood`). Blood's HTTP server sends a reply from memory, or a
   stream without a length. A film needs its length and `sendfile`. We still use its request parser.
-- **One C function is allowed:** `send`, in `serve.blood`, because only it can say that more is coming.
-  Without that, 50 viewers get half the speed. `package.blood` names it, and Blood refuses any other.
+- **Four C functions are allowed:** three for `notice.blood`, and `send` in `serve.blood`, because only it can say that more is coming.
+  Without that, 50 viewers get half the speed. `package.blood` names them, and Blood refuses any other.
 - **An item's JSON is made once,** and only `UserData` is worked out for each answer. So `make` in
   `dto.blood` may use nothing but `State.items` and the server's ID. `State.arrange` throws it all away
   whenever the items change.
 - **Answers leave together.** The loop in `serve.blood` works out up to 16 before it sends any, because each
   send wakes the other side, and that can cost more than the answer.
+- **Changed files are told by the system** (`inotify`), and only the film, show or letter that changed is
+  looked at. A full scan runs when the server starts, when a drive is mounted, and every 12 hours, or every
+  hour with a network drive, which can't tell us about changes.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
 - **What a list needs is worked out when a scan is saved:** names folded for search and sorting, and how

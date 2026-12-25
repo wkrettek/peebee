@@ -72,7 +72,7 @@ try {
   const before = cpu(pid()); await api.post('/Library/Refresh'); await sleep(500); await idle(); note('rescan_cpu_s', round(cpu(pid()) - before)) }
 
   if (want('idle')) {
-  await server.restart(); note('memory_idle_mb', await (async () => { await sleep(8000); return pss(pid()) })())
+  await server.restart(); note('memory_idle_mb', await (async () => { /* It scans when it starts, and the helpers leave half a minute later. */ await sleep(target === 'peebee' ? 40000 : 8000); return pss(pid()) })())
   const before = cpu(pid()), w = wakeups(pid()); await sleep(20000)
   note('idle_cpu_ms_per_min', round((cpu(pid()) - before) * 3000), 0); note('idle_wakeups_per_s', round(woken(w, wakeups(pid())) / 20, 1), 0) }
   if (want('start')) {

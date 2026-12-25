@@ -55,7 +55,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel, std.os.Libc } {
+    provide { std.sys.Host, std.tasks.PoolTasks, serve.Kernel, notice.Kernel, std.os.Libc } {
         let o = read_options(std.os.args()) catch { BadOption { text } => {
             std.sys.Stdio.eprintln("peebee: $text\n$USAGE")
             return 2
@@ -78,7 +78,7 @@ pub fn main() -> u8 {
 }
 
 /// Serves until the process is asked to stop.
-priv fn run(o: Options) needs { serve.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
@@ -93,6 +93,8 @@ priv fn run(o: Options) needs { serve.Kernel, std.os.Libc, std.sys.Fs, std.sys.P
         let loaded = State.load()?
         loaded.web = o.web.clone()
         loaded.port = o.port
+        loaded.notice = notice.start()
+        let changes = loaded.notice.fd
         let state = std.sync.Shared.new_mutex(move loaded)
         defer std.sync.Shared.release_mutex(move state)
         let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })
@@ -107,7 +109,7 @@ priv fn run(o: Options) needs { serve.Kernel, std.os.Libc, std.sys.Fs, std.sys.P
         let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
         defer waker.release()
         media.tidy_up(o.data)
-        let lines = serve.Loop.open(listener, move poll, signals)?
+        let lines = serve.Loop.open(listener, move poll, signals, changes)?
         std.sys.Stdio.eprintln("peebee: http://localhost:${o.port}")
         let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
         lines.end()
@@ -126,7 +128,7 @@ priv fn run(o: Options) needs { serve.Kernel, std.os.Libc, std.sys.Fs, std.sys.P
 /// Blood ends every wait inside a scope after a second, to see whether the scope was cancelled. An idle
 /// server should sleep until someone needs it, so the scope is only there while the helpers are.
 priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { sql.Db, serve.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError }
+    needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError }
 {
     while !lines.over() {
         let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
@@ -137,7 +139,6 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         defer std.sync.Channel.release(move events)
         let launches: std.sync.Channel<media.Launch> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
-        // An older version's items have to be read again.
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { ring(bell, errands) }
         provide { Api(state, bell, jobs, guard, desk, events, errands, waker) } {
             lines.run(signals, false)?
@@ -160,6 +161,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
             }
             served?
         }
+        if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.untidy) }) { let _ = std.mem.trim_heap() }
     }
 }
 

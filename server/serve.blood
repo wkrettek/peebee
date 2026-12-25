@@ -22,13 +22,16 @@ pub service Answers {
     /// Another thread woke the server. Answers it finished are moved into `out`.
     /// What open sockets should hear is moved into `news`.
     fn woken(mut out: Vec<Done>, mut news: Vec<peebee.live.News>)
+    /// Looks after films that come and go. `told` says that the system has something to tell, and
+    /// `remounted` that a drive came or went. Gives back when to call this again.
+    fn notice(now: u64, told: bool, remounted: bool) -> u64
     /// Whether other threads have work that isn't finished.
     fn busy() -> bool
 }
 
-/// The one C function we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
+/// A C function that we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
 /// head of a film leaves in a packet of its own, which wakes the other side twice for each part and
-/// halves the speed of 50 viewers. `package.blood` allows this function and no other.
+/// halves the speed of 50 viewers. `package.blood` allows it, and those in `notice.blood`.
 pub extern service Kernel { fn send(fd: i32, bytes: [u8], flags: i32) -> i64 fails { std.os.Errno } = "send"; }
 
 priv fn send_more(fd: i32, bytes: [u8]) -> u64 needs { Kernel } fails { std.os.Errno } { Kernel.send(fd, bytes, std.os.MSG_NOSIGNAL | std.os.MSG_MORE)?.to_u64() }
@@ -71,6 +74,8 @@ priv const CROWDED_MS: u64 = 200
 priv const LISTENER: u64 = 0xffff_ffff_0000_0001
 priv const SIGNAL: u64 = 0xffff_ffff_0000_0002
 pub const WAKE: u64 = 0xffff_ffff_0000_0003
+priv const CHANGES: u64 = 0xffff_ffff_0000_0004
+priv const MOUNTS: u64 = 0xffff_ffff_0000_0005
 
 @derive(Copy, std.Eq)
 priv enum Watch { Nothing, Read, Write }
@@ -113,6 +118,8 @@ pub struct Loop {
     priv next_due: u64 = std.u64.MAX
     /// When to listen again, or 0.
     priv resume: u64 = 0
+    /// When to call [[Answers.notice]].
+    priv look: u64 = 0
     priv stopping: bool = false
 }
 
@@ -124,14 +131,21 @@ priv fn lend<T>(raw: i32, f: |std.os.Fd| -> T) -> T {
     out
 }
 
-/// Starts to listen. `poll` already has a waker with the token [[WAKE]].
-pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher) -> Loop
+/// Starts to listen. `poll` already has a waker with the token [[WAKE]]. `changes` is where the system tells
+/// of changed folders, or -1.
+pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sys.SignalWatcher, changes: i32) -> Loop
     needs { std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals } fails { std.sys.IoError }
 {
     std.sys.Net.set_nonblocking(listener, true)?
     let s = Loop { poll: move poll, listener: listener.borrow().raw_fd(), most: room(std.sys.Fs.read_text("/proc/self/limits") ?? "") }
     std.sys.Poll.register(mut s.poll, s.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     if std.sys.Signals.poll_fd(signals) is .Some(f) { std.sys.Poll.register(mut s.poll, f.raw_fd(), std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
+    if changes >= 0 {
+        std.sys.Poll.register(mut s.poll, changes, std.sys.Token { raw: CHANGES }, std.sys.Interest.of(.Readable))?
+        // Always readable, so only an edge says that something changed. It is open until the end.
+        let mounts = std.os.into_raw(std.sys.Fs.open("/proc/self/mounts", .Read)?)
+        std.sys.Poll.register(mut s.poll, mounts, std.sys.Token { raw: MOUNTS }, std.sys.Interest.of(.Readable).with(.Edge))?
+    }
     s.tell_time()
     s
 }
@@ -163,7 +177,10 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
                     Answers.woken(mut done, mut news)
                     for d in move std.mem.take(mut done) { s.answered(move d) }
                     for n in move std.mem.take(mut news) { s.tell(n) }
+                    s.look_out(false, false)
                 }
+                CHANGES => s.look_out(true, false)
+                MOUNTS => s.look_out(false, true)
                 token => if s.find(token) is .Some(i) {
                     if e.error || (e.hangup && !e.readable) { s.close(i) } else {
                         if e.writable { s.push(i) }
@@ -285,6 +302,7 @@ priv fn Loop.drop_file(mut s: Loop, i: u64) needs { std.sys.Fs } {
 /// Ends what is overdue, and finds the next deadline.
 priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
     s.next_due = std.u64.MAX
+    if s.look <= s.now && !s.stopping { s.look_out(false, false) } else { s.next_due = s.look }
     for i in 0..s.lines.len() {
         let due = s.lines[i].due
         if s.lines[i].fd < 0 || due == 0 { continue }
@@ -302,6 +320,11 @@ priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs
         s.resume = std.num.max(s.resume, s.now + 1)
         s.next_due = std.num.min(s.next_due, s.resume)
     }
+}
+
+priv fn Loop.look_out(mut s: Loop, told: bool, remounted: bool) needs { Answers } {
+    s.look = if s.stopping { std.u64.MAX } else { Answers.notice(s.now, told, remounted) }
+    s.next_due = std.num.min(s.next_due, s.look)
 }
 
 /// Takes no more work. Answers on their way get a moment, films don't.
