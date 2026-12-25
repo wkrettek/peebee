@@ -459,6 +459,19 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
   await app.press('seek', 5); await until('5 s', async () => Math.abs(await app.position() - 5) <= 1.5, 4000); await app.press('skip', 10); await until('15 s', async () => await app.position() >= 14, 4000); await is('the jump', o => o.at >= 14)
   await app.press('stop'); await app.see('Mark watched', { role: 'button' }); await until('no film', async () => !(await app.outside()), 5000)
 })
+scenario('APP-1226 a lost place comes back', async () => {
+  const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }
+  await api.watchTo(Id, 100); await home(); await film('Long Drift'); await app.see('Resume from 1:40', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
+  await app.click('Mark watched', 'button'); await app.see('Marked as watched. You were at 1:40.'); await until('the server to have it', async () => (await at())[0])
+  await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
+  // "Play" where "Resume" was meant.
+  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
+  await app.click('Undo', 'button'); await app.gone('Undo'); await app.see('Resume from 1:40', { role: 'button' })
+  // Closing at once doesn't lose it again.
+  app = await person.reopen(); await app.see('Continue watching', { role: 'heading' }); assert.equal((await at()).join(), 'false,100')
+  // It is only there until the page is left.
+  await film('Long Drift'); await app.click('Mark watched', 'button'); await app.see('Undo', { role: 'button' }); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); await app.see('Mark unwatched', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
+})
 scenario('APP-1227 words get the room they need', async () => {
   // The same number of letters, so whoever only counts them makes both alike.
   const names = ['WWWWWW', 'iiiiii'], dir = join(person.home, 'nothing'); mkdirSync(dir)

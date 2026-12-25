@@ -424,3 +424,35 @@ test "a change that the server doesn't make is asked for once, and shown as it i
         assert i.played == played
     }
 }
+
+test "a place is given back only after the server has answered what lost it" {
+    let a = at_home()
+    a.go(.Page { id: "f1" })
+    let _ = a.take()
+    press(mut a, .Flip { id: "f1", what: .Played })
+    let mark = asked(mut a)[0].0
+    assert a.item("f1") is .Some(i) && i.played && i.position == 0
+    press(mut a, .Undo)
+    // On the screen at once, but the server is still busy.
+    assert a.item("f1") is .Some(i) && !i.played && i.position == 1000000000 && a.lost is .None && asked(mut a).is_empty()
+    a.hear(.Reply { id: mark, status: 200, body: r#"{"Played":true}"# })
+    let back = asked(mut a)
+    assert back.len() == 1 && back[0].1 == "POST" && back[0].2 == "/UserItems/f1/UserData?userId=u1"
+    assert a.item("f1") is .Some(i) && !i.played && i.position == 1000000000
+    // Closing doesn't wait for an answer that nobody will hear.
+    let c = at_home()
+    c.go(.Page { id: "f1" })
+    let _ = c.take()
+    press(mut c, .Flip { id: "f1", what: .Played })
+    press(mut c, .Undo)
+    let _ = c.take()
+    assert c.unsaid()
+    c.hear(.Closing)
+    let last = asked(mut c)
+    assert last.len() == 1 && last[0].2 == "/UserItems/f1/UserData?userId=u1"
+    // A film at its start has no place to lose.
+    let b = at_home()
+    b.go(.Page { id: "s1" })
+    press(mut b, .Flip { id: "s1", what: .Played })
+    assert b.lost is .None
+}

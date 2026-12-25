@@ -64,6 +64,10 @@ priv fn run(o: Options) -> u8
     fails { std.sys.IoError, std.os.Errno }
 {
     let keep = Keep.open()?
+    // Before the window, which starts threads of its own: a signal kills the app through any thread that
+    // was there first, and then the server never hears where the film was left.
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
     let window = ui.Window.open(o.width, o.height, "Peebee", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
     if !window.is_open() {
         std.sys.Stdio.eprintln("peebee: could not open a window. It needs a display and a Vulkan driver.")
@@ -78,8 +82,6 @@ priv fn run(o: Options) -> u8
     let (hear, ring) = std.sys.Unix.pair_nonblocking()?
     defer std.sys.Net.close_quiet(move hear)
     defer std.sys.Net.close_quiet(move ring)
-    let signals = std.sys.Signals.open([.Int, .Term])?
-    defer signals.close() ?? ()
     let booth: std.sync.Shared<std.sync.Mutex<Booth>> = std.sync.Shared.new_mutex(Booth {})
     defer std.sync.Shared.release_mutex(move booth)
     let reels: std.sync.Channel<Reel> = std.sync.Channel.unbounded()
@@ -131,6 +133,8 @@ priv fn run(o: Options) -> u8
 
 /// How long closing waits for the server to hear the last place.
 priv const LAST_WORD_NS: u64 = 1_500_000_000
+/// How long a closing window waits for answers that something else has to come after.
+priv const ORDER_NS: u64 = 500_000_000
 
 /// What the app says this device can play: everything, because ffmpeg can. If it can't after all, the
 /// app asks the server to convert.
@@ -248,6 +252,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             }
             scene.invalidate()
         }
+    }
+    // What was just done is said first, and in order: a place is given back only after what lost it.
+    let enough = std.sys.Clock.now() + ORDER_NS
+    while app.unsaid() && std.sys.Clock.now() < enough {
+        for d in app.take() { if d is .Fetch { .. } { let _ = line.try_send(d.clone()) } }
+        let heard = std.sync.Shared.with_mutex(desk, { mut d => std.mem.take(mut d.answers) })
+        for a in move heard { app.hear(move a) }
+        std.sys.Clock.sleep(std.time.millis(5))
     }
     // The server should hear where the film was left.
     app.hear(.Closing)

@@ -152,6 +152,7 @@ b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
 3b0e0c015f67a68c DIFF-1184 who may read the database
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
+e850a130b0251502 WATCH-1220 DIFF-1220 setting what is kept about an item
 f058f73467b055a5 WATCH-2 favourites
 986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
 982278beab30c0a5 WATCH-4 short videos have no resume point
