@@ -15,6 +15,8 @@ pub struct Plan {
     /// The running time in tenths of a microsecond.
     pub ticks: i64
     pub recipe: peebee.pick.Recipe
+    /// How large the picture is, for drawing on it.
+    pub size: (i64, i64)
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -24,10 +26,10 @@ pub enum Order {
     Prepare { plan: Plan, at: i64 }
     Playlist(Plan)
     Piece { plan: Plan, n: u64 }
-    /// One of a film's text subtitles. `all` are the film's text tracks: reading a film takes as
-    /// long for one as for all of them. `name` changes with the file. `loose` is for a subtitle that is
+    /// One of a film's subtitles. `all` are the ones to take out at once, and in which forms: reading a film
+    /// takes as long for one as for all of them. `name` changes with the file. `loose` is for a subtitle that is
     /// a file of its own.
-    Subtitle { name: peebee.Id, path: str, loose: Option<peebee.Track>, all: Vec<i64>, index: i64, form: peebee.cues.Form }
+    Subtitle { name: peebee.Id, path: str, loose: Option<peebee.Track>, all: Vec<(i64, peebee.cues.Form)>, index: i64, form: peebee.cues.Form }
     /// The viewer is done.
     Stop { user: peebee.Id, session: str }
 }
@@ -88,7 +90,7 @@ priv struct Stream {
 }
 
 /// Subtitles being taken out of a film.
-priv struct Extract { name: peebee.Id, run: u64, pid: u64, all: Vec<i64>, waiting: Vec<(i64, peebee.cues.Form, Waiter)> = [] }
+priv struct Extract { name: peebee.Id, run: u64, pid: u64, all: Vec<(i64, peebee.cues.Form)>, waiting: Vec<(i64, peebee.cues.Form, Waiter)> = [] }
 
 priv struct Media {
     data: str, now: u64 = 0, last_run: u64 = 0
@@ -234,6 +236,9 @@ priv fn Stream.playlist(s: Stream) -> http.Response {
     http.Response.text(200, text).with_content_type("application/vnd.apple.mpegurl").with_header("Cache-Control", "no-store")
 }
 
+/// How long before a piece a subtitle that shows in it may have come up, in microseconds.
+priv const LEAD: i64 = 30000000
+
 /// The ffmpeg that makes pieces from `n` on. Each piece lands at its own place in the film however
 /// many ffmpegs made the ones before it: times count from the piece it starts with, and are then
 /// moved by where that piece belongs, plus a second so that none is below zero.
@@ -252,7 +257,17 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     if s.copy { add(mut a, ["-seek_timestamp", "1"]) }
     add(mut a, ["-ss", seconds(s.zero + from)])
     if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from)]) }
-    add(mut a, ["-i", "file:${s.plan.path}", "-map", "0:${r.video}"])
+    add(mut a, ["-i", "file:${s.plan.path}"])
+    // A subtitle may have come up a while before this piece, so it is read from earlier on.
+    let lead = std.num.min(from, LEAD)
+    let (wide, high) = s.plan.size
+    let draws = r.draw is .Some(_) && !s.copy && wide > 0
+    if draws && r.draw is .Some(d) {
+        add(mut a, ["-ss", seconds(s.zero + from - lead)])
+        if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - from + lead)]) }
+        // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
+        add(mut a, ["-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]scale=$wide:$high,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+    } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
     // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
     add(mut a, ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-copypriorss", "0"])
@@ -260,7 +275,8 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
         add(mut a, ["-c:v", "copy"])
     } else {
         let height = if r.height > 0 { "min(trunc(ih/2)*2,${r.height})" } else { "trunc(ih/2)*2" }
-        add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0", "-vf", "scale=w=-2:h='$height'"])
+        add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0"])
+        if !draws { add(mut a, ["-vf", "scale=w=-2:h='$height'"]) }
         if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
     }
@@ -447,7 +463,10 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
         let Extract { name, run: _, pid: _, all, waiting } = move x
         let dir = "${m.data}/subtitles"
         std.sys.Fs.remove("$dir/$run.words") ?? ()
-        for t in all { if ok { std.sys.Fs.rename("$dir/$run-$t.part", "$dir/${name.hex()}-$t.vtt") ?? () } else { std.sys.Fs.remove("$dir/$run-$t.part") ?? () } }
+        for (t, form) in all {
+            let (end, _) = form.kept()
+            if ok { std.sys.Fs.rename("$dir/$run-$t.$end", kept(dir, name, t, form)) ?? () } else { std.sys.Fs.remove("$dir/$run-$t.$end") ?? () }
+        }
         for w in move waiting {
             let (index, form, waiter) = move w
             if ok { m.reply(move waiter, subtitle_file(dir, name, index, form)) } else { m.refuse(move waiter, 500) }
@@ -456,9 +475,12 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
     }
 }
 
+/// Where a subtitle is once it has been taken out.
+priv fn kept(dir: str, name: peebee.Id, index: i64, form: peebee.cues.Form) -> str { "$dir/${name.hex()}-$index.${form.kept().0}" }
+
 priv fn subtitle_file(dir: str, name: peebee.Id, index: i64, form: peebee.cues.Form) -> peebee.Answer needs { std.sys.Fs, std.sys.Stdio } {
-    if form != .Vtt {
-        let vtt = std.sys.Fs.read_text("$dir/${name.hex()}-$index.vtt") catch {
+    if form != form.source() {
+        let vtt = std.sys.Fs.read_text(kept(dir, name, index, form)) catch {
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln("peebee: $path: $kind")
                 return peebee.status(503)
@@ -471,12 +493,12 @@ priv fn subtitle_file(dir: str, name: peebee.Id, index: i64, form: peebee.cues.F
         let (out, kind) = peebee.cues.turn(vtt, form)
         return .Reply(http.Response.bytes(200, out.into_vec()).with_content_type(kind).with_header("Cache-Control", "private, no-cache"))
     }
-    .File(peebee.files.Sending { path: "$dir/${name.hex()}-$index.vtt", mime: "text/vtt; charset=utf-8", more: "Cache-Control: private, no-cache\r\n" })
+    .File(peebee.files.Sending { path: kept(dir, name, index, form), mime: form.kept().1, more: "Cache-Control: private, no-cache\r\n" })
 }
 
-priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<peebee.Track>, move all: Vec<i64>, index: i64, form: peebee.cues.Form, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<peebee.Track>, move all: Vec<(i64, peebee.cues.Form)>, index: i64, form: peebee.cues.Form, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let dir = "${m.data}/subtitles"
-    if std.sys.Fs.exists("$dir/${name.hex()}-$index.vtt") ?? false { return m.reply(move w, subtitle_file(dir, name, index, form)) }
+    if std.sys.Fs.exists(kept(dir, name, index, form)) ?? false { return m.reply(move w, subtitle_file(dir, name, index, form)) }
     for i in 0..m.extracts.len() {
         if m.extracts[i].name != name { continue }
         m.extracts[i].waiting.push((index, form, move w))
@@ -493,6 +515,10 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
         // Said outright, or a file that only calls itself a subtitle could have ffmpeg open others.
         add(mut cmd.args, ["-f", if t.codec == "subrip" { "srt" } else { t.codec.clone() }])
         let words = std.sys.Fs.read_regular_bounded(path, peebee.beside.LARGEST) catch { std.sys.IoError { .. } => return m.refuse(move w, 404) }
+        // One with styles is best left as it was written.
+        if form == .Ass && peebee.beside.from_utf16(words) is .None && peebee.beside.charset(words, t.lang) is .None {
+            return m.reply(move w, .Reply(http.Response.bytes(200, words.into_vec()).with_content_type(form.kept().1).with_header("Cache-Control", "private, no-cache")))
+        }
         if peebee.beside.from_utf16(words) is .Some(text) {
             from = "$run.words"
             try {
@@ -505,7 +531,11 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
         } else if peebee.beside.charset(words, t.lang) is .Some(c) { add(mut cmd.args, ["-sub_charenc", c]) }
     }
     add(mut cmd.args, ["-i", "file:$from"])
-    for t in all { add(mut cmd.args, ["-map", "0:$t", "-f", "webvtt", "$run-$t.part"]) }
+    for (t, f) in all {
+        add(mut cmd.args, ["-map", "0:$t"])
+        add(mut cmd.args, match f { .Ass => ["-c:s", "ass", "-f", "ass"], .Sup => ["-c:s", "copy", "-f", "sup"], _ => ["-c:s", "webvtt", "-f", "webvtt"] })
+        add(mut cmd.args, ["$run-$t.${f.kept().0}"])
+    }
     let pid = try {
         std.sys.Fs.make_dir_all(dir)?
         m.launch(run, cmd, launches)?

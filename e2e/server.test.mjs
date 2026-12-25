@@ -2,6 +2,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { bright, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -685,6 +686,43 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
     const { Id } = await api.movie('Kelp'); put('Kelp (2020)', { '.it.srt': srt('italiano') }); await scan(api, 'the new subtitle', count(11))
     const t = (await sent('Kelp')).find(x => x.Language === 'ita'); assert.match((await api.get(t.DeliveryUrl)).text, /italiano/)
     rmSync(at('Kelp (2020)', '.it.srt')); await scan(api, 'it to go', count(10)); assert.equal((await api.movie('Kelp')).Id, Id)
+  })
+})
+
+describe('subtitles made of pictures, and with styles', { concurrency: false, timeout: 60000 }, () => {
+  const dir = join(tmp, 'drawn'), id = {}, VTT = { Format: 'vtt', Method: 'External' }
+  const ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Sign,Arial,20,&H0000FFFF,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,1,0,8,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{\\pos(40,60)}Exit, please\n"
+  const ask = async (n, SubtitleStreamIndex, ...takes) => (await api.post(`/Items/${id[n]}/PlaybackInfo?userId=${api.userId}`, { MediaSourceId: id[n], SubtitleStreamIndex, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [{ Type: 'Video', Container: 'mkv', VideoCodec: 'h264' }], SubtitleProfiles: takes } })).json.MediaSources[0]
+  const track = (m, n) => m.MediaStreams.find(t => t.Index === n), near = (got, want) => assert.ok(want ? got && got.every((v, i) => Math.abs(v - want[i]) <= 3) : got === null, `${got} instead of ${want}`)
+  // What shows at each of `times`, asking for the pieces in that order.
+  const shows = async (n, times) => {
+    const m = await ask(n, 2, VTT); assert.equal(m.SupportsDirectPlay, false); const p = await open(api, m.TranscodingUrl), out = []
+    for (const t of times) { let from = 0, k = 0; while (from + p.lengths[k] <= t) from += p.lengths[k++]; const f = join(tmp, 'drawn.ts'); writeFileSync(f, await segment(api, p.segments[k])); out.push(bright(f, t - from)) }
+    return out
+  }
+  before(async () => {
+    await filled(); const boxes = k => [[1, 3, 100, 140, 120, 20], [4.5, 13, 20, 10, 60, 20]].map(([a, b, ...at]) => [a, b, ...at.map(v => v * k)]); writeFileSync(join(tmp, 'same.sup'), sup(320, 180, boxes(1))); writeFileSync(join(tmp, 'large.sup'), sup(1920, 1080, boxes(6))); writeFileSync(join(tmp, 'sign.ass'), ass)
+    const film = (name, height, text, ...more) => { mkdirSync(join(dir, name), { recursive: true }); execFileSync('ffmpeg', ['-v', 'error', '-y', '-copyts', '-f', 'lavfi', '-i', `color=c=black:s=320x${height}:r=24:d=16`, '-f', 'lavfi', '-i', 'sine=duration=16', '-i', join(tmp, text), '-map', '0:v', '-map', '1:a', '-map', '2:s', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '48', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-c:s', 'copy', '-disposition:s:0', '0', ...more, join(dir, name, `${name}.mkv`)]) }
+    film('Disc (2001)', 180, 'same.sup'); film('Wide (2002)', 134, 'large.sup'); film('Dvd (2003)', 180, 'same.sup', '-c:s', 'dvdsub', '-bsf:s', 'setts=duration=2000'); film('Styled (2004)', 180, 'sign.ass'); writeFileSync(join(dir, 'Styled (2004)/Styled (2004).en.ass'), ass)
+    assert.equal((await addLibrary(api, 'Drawn', 'movies', dir)).status, 204)
+    await scan(api, 'the films with picture subtitles', async () => { for (const i of (await api.movies()).Items) if (i.RunTimeTicks > 0) id[plain(i.Name)] = i.Id; return ['Disc', 'Wide', 'Dvd', 'Styled'].every(n => id[n]) }); if (TARGET === 'jellyfin') await sleep(1000)
+  })
+  after(async () => { await api.del('/Library/VirtualFolders?name=Drawn') })
+  test('SUB-10 picture subtitles are drawn in', async () => {
+    const t = track(await ask('Disc', 2, VTT), 2); assert.deepEqual([t.Codec, t.IsTextSubtitleStream, t.DeliveryMethod], ['PGSSUB', false, 'Encode']); assert.equal(track(await ask('Dvd', 2, VTT), 2).Codec, 'DVDSUB')
+    for (const none of [undefined, -1]) { const m = await ask('Disc', none, VTT); assert.deepEqual([m.SupportsDirectPlay, m.TranscodingUrl], [true, undefined]) }
+    const [none, low, gone, high] = await shows('Disc', [0.5, 2, 3.5, 6]); near(none, null); near(low, [100, 140, 120, 20]); near(gone, null); near(high, [20, 10, 60, 20])
+    const [wide, wider] = await shows('Wide', [2, 6]); near(wide, [114, 104, 90, 15]); near(wider, [55, 8, 45, 15]); near((await shows('Dvd', [6]))[0], [20, 10, 60, 20])
+  })
+  test('DIFF-774 seeking to where a subtitle shows', async () => { near((await shows('Disc', [10]))[0], differs({ jellyfin: null, peebee: [20, 10, 60, 20] })) })
+  test('SUB-11 subtitles with their styles', async () => {
+    const m = await ask('Styled', 0, VTT, { Format: 'ass', Method: 'External' }); assert.equal(m.SupportsDirectPlay, true)
+    for (const n of [0, 3]) { const t = track(m, n); assert.equal(t.DeliveryMethod, 'External'); assert.match(t.DeliveryUrl, /\/Stream\.ass\?/); const r = await api.get(t.DeliveryUrl, { anonymous: true }); assert.equal(r.status, 200); assert.match(r.type, /^text\/x-ssa/); assert.match(r.text, /^\uFEFF?\[Script Info\]/); assert.match(r.text, /Style: Sign,[^\n]*&H0000FFFF/); assert.match(r.text, /Dialogue: 0,0:00:01\.0\d,0:00:03\.0\d,Sign,,0+,0+,0+,,\{\\pos\(40,60\)\}Exit, please/) }
+  })
+  test('SUB-12 picture subtitles for a device that shows them', async () => {
+    const m = await ask('Disc', 2, VTT, { Format: 'pgssub', Method: 'External' }), t = track(m, 2); assert.deepEqual([m.SupportsDirectPlay, t.DeliveryMethod], [true, 'External'])
+    const r = await api.get(t.DeliveryUrl, { anonymous: true }), f = join(tmp, 'got.sup'); assert.equal(r.status, 200); writeFileSync(f, r.buf); assert.equal(r.buf.length, readFileSync(join(tmp, 'same.sup')).length)
+    const times = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', f]).toString().trim().split('\n').map(parseFloat); assert.deepEqual([...new Set(times)].map(x => Math.round(x * 10) / 10), [1, 3, 4.5, 13])
   })
 })
 

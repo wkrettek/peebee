@@ -1,5 +1,5 @@
-/// Subtitles in the forms that apps ask for. ffmpeg takes them out of a film as WebVTT, and the other
-/// forms are made from that.
+/// Subtitles in the forms that apps ask for. ffmpeg takes them out of a film as WebVTT, and SRT and JSON
+/// are made from that. ASS and PGS are for devices that show them as they are.
 namespace peebee.cues
 
 @derive(Copy, Eq, Show)
@@ -8,12 +8,22 @@ pub enum Form {
     Srt
     /// Jellyfin's own list of lines, which its web client draws itself.
     Json
+    /// With its styles.
+    Ass
+    /// A Blu-ray's pictures, as a `.sup` file.
+    Sup
 }
 
 /// The form that the end of an address asks for.
 pub fn Form.named(end: str) -> Option<Form> {
-    match end { "vtt" | "webvtt" => .Some(.Vtt), "srt" | "subrip" => .Some(.Srt), "js" | "json" => .Some(.Json), _ => .None }
+    match end { "vtt" | "webvtt" => .Some(.Vtt), "srt" | "subrip" => .Some(.Srt), "js" | "json" => .Some(.Json), "ass" | "ssa" => .Some(.Ass), "pgssub" | "pgs" | "sup" => .Some(.Sup), _ => .None }
 }
+
+/// The form that ffmpeg is asked for, to make this one from.
+pub fn Form.source(f: Form) -> Form { match f { .Vtt | .Srt | .Json => .Vtt, .Ass => .Ass, .Sup => .Sup } }
+
+/// What a file in a form that ffmpeg makes ends with, and what it is sent as.
+pub fn Form.kept(f: Form) -> (str, str) { match f.source() { .Ass => ("ass", "text/x-ssa; charset=utf-8"), .Sup => ("sup", "application/octet-stream"), _ => ("vtt", "text/vtt; charset=utf-8") } }
 
 /// One line and when it shows, in milliseconds.
 @derive(Eq, Show)
@@ -23,7 +33,7 @@ priv struct Cue { from: i64, to: i64, words: str }
 pub fn turn(vtt: str, form: Form) -> (std.bytes.Bytes, str) {
     let out = std.bytes.Bytes.new()
     match form {
-        .Vtt => {
+        .Vtt | .Ass | .Sup => {
             out.push_str(vtt)
             (out, "text/vtt; charset=utf-8")
         }

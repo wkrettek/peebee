@@ -23,6 +23,8 @@ pub struct Recipe {
     /// The most bits a second the picture may take, and how high it may be. 0 means no limit.
     pub video_rate: i64 = 0, pub height: i64 = 0
     pub channels: i64 = 2
+    /// The subtitle to draw into the picture.
+    pub draw: Option<i64> = .None
 }
 
 /// What an app asks for, apart from what its device can do.
@@ -33,6 +35,9 @@ pub struct Wish {
     pub rate: i64 = 0
     pub direct: bool = true, pub stream: bool = true
     pub copy_video: bool = true, pub copy_audio: bool = true
+    /// The picture subtitle to show, by its number in the file, and whether the device shows it itself when it
+    /// plays the file.
+    pub draw: Option<i64> = .None, pub shows: bool = false
 }
 
 /// Whether `list`, which is `a,b,c`, has `name`. An empty list has everything, and `-a,b` has all but those.
@@ -145,7 +150,7 @@ pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> 
     let container = peebee.tracks.container(i)
     let second = audio is .Some(a) && i.media.tracks.any({ t => t.kind == "Audio" && t.index < a.index })
     let too_much = w.rate > 0 && i.media.bitrate > w.rate
-    if w.direct && !too_much && plays(p, container, v, audio, second) { return .Direct }
+    if w.direct && !too_much && (w.draw is .None || w.shows) && plays(p, container, v, audio, second) { return .Direct }
     if !w.stream { return .Nothing }
     let .Some(list) = p.get_view("TranscodingProfiles") else { return .Nothing }
     for n in 0..list.len() {
@@ -181,8 +186,8 @@ pub fn stream_carries(codec: str) -> bool { match codec { "aac" | "ac3" | "eac3"
 priv fn plan(v: peebee.Track, audio: Option<view peebee.Track>, w: Wish, too_much: bool, channels: i64) -> Recipe {
     let rate = if w.rate > 0 { std.num.max(w.rate - SOUND_RATE, 64000) } else { 0 }
     // Hardly anything but a computer's own player takes H.264 with more than 8 bits.
-    let copy_video = w.copy_video && !too_much && v.codec == "h264" && v.bits <= 8 && v.range == "SDR"
-    let r = Recipe { video: v.index, audio: .None, copy_video, copy_audio: false, video_rate: rate, height: if copy_video { 0 } else { height_for(rate) }, channels }
+    let copy_video = w.copy_video && w.draw is .None && !too_much && v.codec == "h264" && v.bits <= 8 && v.range == "SDR"
+    let r = Recipe { video: v.index, audio: .None, copy_video, copy_audio: false, video_rate: rate, height: if copy_video { 0 } else { height_for(rate) }, channels, draw: w.draw }
     if audio is .Some(a) {
         r.audio = .Some(a.index)
         // What a stream can carry, and only as many speakers as the device has.
@@ -245,6 +250,11 @@ test "a browser's choices" {
     assert way(film("h264", "aac", "/a.mp4"), Wish { direct: false })? == "copy 0 0, copy 2 2"
     assert way(film("h264", "aac", "/a.mp4"), Wish { direct: false, copy_video: false })? == "encode 0 0, copy 2 2"
     assert way(film("hevc", "aac", "/a.mkv"), Wish { stream: false })? == "nothing"
+}
+test "a subtitle made of pictures" {
+    let i = film("h264", "aac", "/a.mp4")?
+    assert way(i, Wish { draw: .Some(3) })? == "encode 0 0, copy 2 2" && way(i, Wish { draw: .Some(3), shows: true })? == "direct"
+    assert way(i, Wish { draw: .Some(3), stream: false })? == "nothing" && way(i, Wish { draw: .Some(3), shows: true, direct: false })? == "encode 0 0, copy 2 2"
 }
 test "a codec's rules" {
     let i = film("h264", "aac", "/a.mp4")?

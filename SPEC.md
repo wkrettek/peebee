@@ -77,6 +77,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-774 | Seeking to where a picture subtitle already shows | leaves it out until the next one, unless a keyframe happens to lie before it | shows it | The words are on the screen at that moment of the film |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -313,6 +314,9 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | SUB-7 | A subtitle file's words are sent right, also when it was written in an older encoding, such as Windows-1250 for Czech, or in UTF-16. |
 | SUB-8 | A scan finds subtitle files that were added, and forgets those that were removed. The film keeps its ID. |
 | SUB-9 | Choosing a sound track goes by the numbers in the list, also when there are subtitle files. |
+| SUB-10 | A picture subtitle (PGS from a Blu-ray, VobSub from a DVD) that a device can't show is drawn into the stream, at its place and time. One made for a larger or taller picture is made to fit, with nothing cut off. Without it, the device still gets the file. |
+| SUB-11 | A device that shows ASS itself is given it with its styles, from a file or from inside the film. |
+| SUB-12 | A device that shows PGS itself is given it as a file of its own, and plays the film directly. |
 
 ### Watch state
 
