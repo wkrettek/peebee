@@ -1043,6 +1043,7 @@ describe('watch state', { concurrency: false }, () => {
     assert.equal((await api.favourite(red)).json.IsFavorite, true)
     assert.deepEqual(names(await api.items('recursive=true&filters=IsFavorite')), ['Red Tide'])
     await api.favourite(red, false); assert.equal((await api.state(red)).IsFavorite, false)
+    assert.deepEqual([await api.favourite(NOWHERE), await api.favourite(NOWHERE, false), await api.watched(NOWHERE), await api.watched(NOWHERE, false)].map(r => r.status), [404, 404, 404, 404])
   })
   T('WATCH-3 where a long film is stopped decides what is kept', async () => {
     for (const [at, pos, played] of [[10, 0, false], [19, 0, false], [21, 21, false], [100, 100, false], [359, 359, false], [361, 0, true], [399, 0, true]]) {

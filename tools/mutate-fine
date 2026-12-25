@@ -2,3 +2,5 @@
 # file | the line | the changed line | why
 server/guard.blood | g.tallies.retain { _, t => now - std.num.min(t.last, now) <= MEMORY_NS } | g.tallies.retain { _, t => now - std.num.min(t.last, now) < MEMORY_NS } | one nanosecond
 server/auth.blood | let scheme = rest.find(" ") catch { std.NotFound { .. } => rest.len() - std.num.min(rest.len(), 1) } | let scheme = rest.find(" ") catch { std.NotFound { .. } => rest.len() - std.num.min(rest.len(), 2) } | what is left is one letter, too short to hold a field
+server/users.blood | if own && st.user(whose) is .Some(u) && u.hash != old { fail peebee.Refuse { status: 403 } } | if own && st.user(whose) is .Some(u) && u.hash != old { fail peebee.Refuse { status: 404 } } | only seen when two requests cross within the time of a password hash
+server/users.blood | if !st.set_password(whose, hash.clone(), if own { .Some(me.token) } else { .None }) { fail peebee.Refuse { status: 404 } } | if !st.set_password(whose, hash.clone(), if own { .Some(me.token) } else { .None }) { fail peebee.Refuse { status: 405 } } | only seen when two requests cross within the time of a password hash
