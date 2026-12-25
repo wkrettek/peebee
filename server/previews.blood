@@ -67,7 +67,7 @@ pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> b
     let long = (SIDE * SIDE).to_i64() * APART / 10000000
     let cmd = std.sys.command("ffmpeg")
     // Only pictures that stand on their own are read, as `still` in `pictures.blood` does. `fps` repeats one where the next is far away.
-    cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey", "-ss", "${n.to_i64() * long}", "-noaccurate_seek", "-t", "$long", "-i", "file:${o.path}", "-map", "0:V:0"
+    cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey", "-ss", "${n.to_i64() * long}", "-noaccurate_seek", "-t", "$long", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:V:0"
         "-vf", "fps=1/${APART / 10000000}:start_time=0:round=up,scale=${s.width}:${s.height},tile=${SIDE}x${SIDE}", "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"]
     let out = peebee.probe.output(cmd, over)?
     if out.is_empty() { return .None }

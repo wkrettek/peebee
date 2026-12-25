@@ -155,6 +155,8 @@ da3444ae08d44b44 USER-5 changing a password needs the current one
 cd63e3a7b8be6c91 DIFF-17 a user with no password
 b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
+ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
+55e703f352da8f34 DIFF-1183 a film that is really a list of other files
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 32ea491f3e992f7d DIFF-11 a library name that is taken

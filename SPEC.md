@@ -80,6 +80,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1183 | A file called `Film.mp4` that is really a list of other files | opens those, wherever they are, and offers to play them | nothing in it can be played | Whoever can put a file in a library, such as through a download, could otherwise see any film on the disk |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -194,6 +195,7 @@ shares one address.
 | LIB-16 | A trailer or a sample beside a film or an episode is never taken for it, nor listed. |
 | LIB-17 | An administrator can look through the server's folders to choose one: its drives, what a folder holds (folders, files or both, in name order), the folder above, and whether a path is there. A folder that isn't there is 404, and no path is 400. Others get 403. |
 | LIB-18 | A film's running time is how long it plays. What was cut from it without encoding it again doesn't count, though it is still in the file, and neither does a last subtitle that ends after the film. |
+| LIB-19 | A file or folder may have any name. One that looks like a command, SQL, HTML, an option or an address is listed as it is written, plays, and does nothing else. |
 
 ### Browsing
 
