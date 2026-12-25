@@ -147,11 +147,13 @@ pub fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebe
     let name = peebee.field(body, "Name").trim()
     let password = peebee.field(body, "Password")
     if name.is_empty() || password.is_empty() { fail peebee.Refuse { status: 400 } }
+    // Before the work of a hash. It is looked at again afterwards.
+    if std.sync.Shared.with_mutex(state, { mut st => !st.users.is_empty() }) { fail peebee.Refuse { status: 403 } }
     let u = peebee.User { id: peebee.Id.random()?, name, hash: hash_password(password)?, admin: true }
     std.sync.Shared.with_mutex(state) { mut st =>
         // Setup may have been finished by someone else in the meantime.
         if st.ready { fail peebee.Refuse { status: 401 } }
-        st.name_first_user(u.clone())
+        if !st.name_first_user(u.clone()) { fail peebee.Refuse { status: 403 } }
     }
     peebee.status(204)
 }
@@ -179,7 +181,8 @@ test "a password only matches its own hash" {
         assert check_password("correct horse", h)
         assert !check_password("correct hors", h)
         assert !check_password("", h)
-        assert !check_password("x", "garbage")
+        // A damaged hash lets nobody in.
+        for bad in ["garbage", "", "..", "1.zz.00", "x.00.00", "99999999999999999999.00.00", "1.00."] { assert !check_password("x", bad) && !check_password("", bad) }
         assert !check_password("x", NOBODY)
     }
 }

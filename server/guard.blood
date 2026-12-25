@@ -227,6 +227,12 @@ test "changing a password is counted for the sign-in alone" {
     assert g.ask(one, 1) is .Come
 }
 
+test "guesses from everywhere slow a name down that nobody has signed in with yet" {
+    let g = Guard {}
+    for i in 0..80 { g.wrong(Visitor { address: "1.1.1.$i", name: "fin" }, 1) }
+    assert g.ask(Visitor { address: "3.3.3.3", name: "fin" }, 1) is .Wait(10)
+}
+
 test "made-up names don't fill the memory" {
     let g = Guard {}
     for i in 0..30000 { g.wrong(Visitor { address: "1.1.${i / 250}.${i % 250}", name: "n$i" }, 1) }

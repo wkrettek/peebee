@@ -105,6 +105,7 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | SETUP-1 | A new server reports `StartupWizardCompleted: false`, with no sign-in needed. |
 | SETUP-2 | Until setup finishes, anyone who can reach the server may name the first user and finish setup. That user is an administrator. |
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
+| SETUP-4 | Until setup finishes, `/Startup/User` says what the first user is called. Naming them again is refused with 403, so a stranger can't take the place of the owner. |
 
 ### Who can see what
 
@@ -296,6 +297,7 @@ shares one address.
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
+| PICK-7 | A device may claim any bitrate up to 2147483647, and the film is transcoded as for any other. A larger number is 400. |
 
 ### Versions of a film
 
@@ -443,6 +445,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-6 | 200 damaged films are all listed, and the scan ends. |
 | HARD-7 | Strangers who send long bodies in tiny chunks, and never finish, cost next to no CPU and hold up nobody. |
 | HARD-8 | When more strangers connect than there are places, and say nothing or don't read what they asked for, everyone else still gets in. Films and apps' live updates go on. |
+| HARD-9 | While the first scan of 20,000 films is found and saved, nobody waits longer than 0.15 s for an answer. |
 
 ---
 
@@ -473,6 +476,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+| APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
 
 Until films can be looked up online, a library added here has all online lookups off, whatever the server.
 The warning about privacy comes with that choice (see "Who can see what").
@@ -530,6 +534,8 @@ What people do without thinking about it, in the web client.
 | APP-53 | The browser's Back does what "Back" does, on every screen and out of the player, and Forward undoes it. "Back" in the app also goes back in the browser, so the two never disagree. |
 | APP-54 | Reloading stays on the same library or page, with Back as before. In the player it leads to the film's page, which offers to resume. |
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
+| APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
+| APP-57 | In the player, a tap brings the controls back. |
 
 ---
 
