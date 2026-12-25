@@ -1,0 +1,262 @@
+// Random days: several users and devices do anything in any order, with stops and crashes in between.
+//   e2e/run.sh days [--for SECONDS] [--seed N] [--log]
+// Next to the server is a small model of what it should know. In each round one to four things are asked at the
+// same moment, and now and then the server is killed while it works on them. Afterwards there has to be an order
+// in which they explain every answer and all that the server knows now. What was answered has happened, also
+// after a crash. What wasn't may have. Nobody ever sees or changes what is another's.
+import { copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { Api, MEDIA, NOWHERE, PASS, USER, finishSetup, sleep } from '../lib.mjs'
+import { Server } from '../server.mjs'
+
+const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : +process.argv[i + 1] }
+const seed = option('seed', Date.now() % 1e9), seconds = option('for', 60), loud = process.argv.includes('--log')
+let state = seed
+const next = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
+const below = n => Math.floor(next() * n), pick = a => a[below(a.length)], one = n => below(n) === 0
+
+// ---- What there is to watch ----
+const tmp = mkdtempSync(join(tmpdir(), 'peebee-days-')), LONG = 'movies/Long Drift (2010)/Long Drift (2010).mp4', SHORT = 'movies/A Green Sea (2005)/A Green Sea (2005).mp4', EPISODE = 'shows/Fin Tales (2020)/Season 01/Fin Tales S01E01.mp4'
+const put = (from, to) => { mkdirSync(join(to, '..'), { recursive: true }); copyFileSync(join(MEDIA, from), to) }
+const LIBRARIES = { Ones: 'movies', Twos: 'movies', Shows: 'tvshows' }
+/// Things that can be taken away and put back, by name: the library, and whether it is long.
+const FILMS = { 'Long A': ['Ones', true], 'Long B': ['Ones', true], 'Short A': ['Ones', false], 'Long C': ['Twos', true], 'Short B': ['Twos', false], 'S01E01': ['Shows', false], 'S01E02': ['Shows', false], 'S02E01': ['Shows', false] }
+const place = (f, away) => { const [library] = FILMS[f], d = join(tmp, away ? 'away' : 'here', library); return library === 'Shows' ? join(d, 'Tales (2020)', `Season ${f.slice(1, 3)}`, `Tales ${f}.mp4`) : join(d, `${f} (2001)`, `${f} (2001).mp4`) }
+for (const [f, [library, long]] of Object.entries(FILMS)) { put(library === 'Shows' ? EPISODE : long ? LONG : SHORT, place(f, false)); mkdirSync(join(place(f, true), '..'), { recursive: true }) }
+// One that always stays, because a folder that is empty counts as a drive that isn't there (LIB-9).
+for (const l of ['Ones', 'Twos']) put(SHORT, join(tmp, 'here', l, `Stays ${l} (2001)`, `Stays ${l} (2001).mp4`))
+put(EPISODE, join(tmp, 'here', 'Shows', 'Stays (2002)', 'Season 01', 'Stays S01E01.mp4'))
+const STAYS = { 'Stays Ones': 'Ones', 'Stays Twos': 'Twos', 'Stays S01E01': 'Shows', Stays: 'Shows' }
+
+// ---- The model ----
+// `users`: by handle, {name, pw, prefs, shown}. `sessions`: by handle, {user, device}. `watches`: `user/film`.
+// `soft` holds the resume points since the last one that has to be on the disk, and `maybe` those that a crash may
+// have gone back to while nobody could see it.
+const fresh = () => ({ users: { root: { name: USER, pw: PASS, prefs: '', shown: '' } }, sessions: { root: { user: 'root', device: 'root' } }, watches: {}, libraries: [], away: [], listed: [] })
+const NONE = { played: false, position: 0, plays: 0, favourite: false }
+const listing = w => { w.listed = Object.keys(FILMS).filter(f => w.libraries.includes(FILMS[f][0]) && !w.away.includes(f)) }
+const parts = (w, item) => item === 'Tales' ? w.listed.filter(f => FILMS[f][0] === 'Shows') : w.listed.includes(item) ? [item] : []
+const drop = (w, test) => { for (const [h, s] of Object.entries(w.sessions)) if (test(s, h)) delete w.sessions[h] }
+let ticks = {}
+/// Does `op` to the model, and says what the server should answer.
+function step(w, op) {
+  const named = n => Object.keys(w.users).find(u => w.users[u].name.toLowerCase() === n.toLowerCase())
+  if (op.kind === 'sign in') {
+    const user = named(op.name); if (!user || w.users[user].pw !== op.pw) return 401
+    drop(w, s => s.user === user && s.device === op.device); w.sessions[op.id] = { user, device: op.device }; return 200
+  }
+  const me = w.sessions[op.by]?.user; if (!me) return 401
+  const root = me === 'root', key = `${op.about ?? me}/${op.item}`
+  const save = (k, v) => { w.watches[k] = v }
+  switch (op.kind) {
+    case 'sign out': delete w.sessions[op.by]; return 204
+    case 'add user': if (!root) return 403; if (named(op.name)) return 400; w.users[op.id] = { name: op.name, pw: op.pw, prefs: '', shown: '' }; return 200
+    case 'delete user':
+      if (!root) return 403; if (!w.users[op.whom]) return 404; if (op.whom === 'root') return 400
+      delete w.users[op.whom]; drop(w, s => s.user === op.whom); for (const k of Object.keys(w.watches)) if (k.startsWith(`${op.whom}/`)) delete w.watches[k]
+      return 204
+    case 'password':
+      if (op.whom !== me && !root) return 403; if (!w.users[op.whom]) return 404
+      if (op.whom === me && w.users[me].pw !== op.old) return 403
+      w.users[op.whom].pw = op.pw; drop(w, (s, h) => s.user === op.whom && !(op.whom === me && h === op.by)); return 204
+    case 'settings': w.users[me].prefs = op.value; return 204
+    case 'display': w.users[me].shown = op.value; return 204
+    case 'files': if (!root) return 403; w.away = op.away; listing(w); return 204
+    case 'add library': if (!root) return 403; if (w.libraries.includes(op.name)) return 400; w.libraries = [...w.libraries, op.name].sort(); listing(w); return 204
+    case 'remove library': if (!root) return 403; if (!w.libraries.includes(op.name)) return 404; w.libraries = w.libraries.filter(l => l !== op.name); listing(w); return 204
+    case 'favourite': case 'mark': {
+      if (op.about && op.about !== me) return 403
+      const all = parts(w, op.item); if (!all.length) return 404
+      if (op.kind === 'favourite') save(key, { ...NONE, ...w.watches[key], favourite: op.on, soft: undefined })
+      else for (const f of all) { const k = `${me}/${f}`, old = { ...NONE, ...w.watches[k] }; save(k, { played: op.on, position: 0, plays: op.on ? Math.max(old.plays, 1) : 0, favourite: old.favourite }) }
+      return 200
+    }
+    case 'play': case 'progress': case 'stop': {
+      if (!w.listed.includes(op.item)) return 204
+      const old = { ...NONE, ...w.watches[key] }, length = ticks[op.item], now = { ...old, soft: undefined }
+      if (op.kind === 'play') now.plays++
+      else {
+        const at = op.at ?? (op.kind === 'stop' ? length : null); if (at === null) return 204
+        if (at > length - Math.trunc(length / 10)) { now.played = true; now.position = 0 } else now.position = length < 3e9 || at < Math.trunc(length / 20) ? 0 : at
+        delete now.maybe
+      }
+      // While something plays, its position is only written now and then.
+      if (op.kind === 'progress' && now.played === old.played) now.soft = [...(old.soft ?? []), ...[old.position, ...(old.maybe ?? [])].map(position => ({ position, until: Date.now() }))]
+      save(key, now); return 204
+    }
+  }
+  throw Error(op.kind)
+}
+
+// ---- The server ----
+const server = await Server.fresh(); await finishSetup(server.url)
+const root = await new Api(server.url).as('root'), people = { root: root.userId }, tokens = { root }, items = {}
+const log = [], say = line => { log.push(line); if (log.length > 60) log.shift(); if (loud) console.log(line) }
+const list = async api => (await api.items('recursive=true&includeItemTypes=Movie,Episode,Series&fields=Path')).Items
+const called = i => i.Type === 'Series' ? basename(i.Path).replace(/ \(.*/, '') : i.Type === 'Episode' && i.SeriesName === 'Tales' ? basename(i.Path).slice(6, 12) : basename(i.Path).replace(/( \(\d+\))?\.mp4$/, '')
+
+const LANGUAGES = ['eng', 'ger', 'jpn']
+const send = async op => {
+  const api = op.by ? tokens[op.by] ?? root : new Api(server.url, op.device), id = items[op.item] ?? NOWHERE, u = op.about ? people[op.about] ?? NOWHERE : api.userId
+  // Each address has its own count of wrong passwords, and this isn't about those.
+  const headers = { 'X-Forwarded-For': `10.${below(250)}.${below(250)}.${below(250)}` }
+  switch (op.kind) {
+    case 'sign in': { const r = await api.post('/Users/AuthenticateByName', { Username: op.name, Pw: op.pw }, { headers }); if (r.status === 200) tokens[op.id] = new Api(server.url, op.device, r.json.AccessToken, r.json.User.Id); return r }
+    case 'sign out': return api.post('/Sessions/Logout')
+    case 'add user': { const r = await api.post('/Users/New', { Name: op.name, Password: op.pw }); if (r.status === 200) people[op.id] = r.json.Id; return r }
+    case 'delete user': return api.del(`/Users/${people[op.whom] ?? NOWHERE}`)
+    case 'password': return api.post(`/Users/Password?userId=${people[op.whom] ?? NOWHERE}`, { CurrentPw: op.old, NewPw: op.pw })
+    case 'settings': return api.post('/Users/Configuration', { SubtitleLanguagePreference: op.value, HidePlayedInLatest: true })
+    case 'display': return api.post('/DisplayPreferences/usersettings?client=days', { CustomPrefs: { a: op.value } })
+    case 'files': return api.post('/Library/Refresh')
+    case 'add library': return api.post(`/Library/VirtualFolders?name=${op.name}&collectionType=${LIBRARIES[op.name]}&refreshLibrary=true&paths=${encodeURIComponent(join(tmp, 'here', op.name))}`, { LibraryOptions: { EnableRealtimeMonitor: false } })
+    case 'remove library': return api.del(`/Library/VirtualFolders?name=${op.name}`)
+    case 'favourite': return api.call(op.on ? 'POST' : 'DELETE', `/UserFavoriteItems/${id}?userId=${u}`)
+    case 'mark': return api.call(op.on ? 'POST' : 'DELETE', `/UserPlayedItems/${id}?userId=${u}`)
+    default: return api.post(`/Sessions/Playing${{ play: '', progress: '/Progress', stop: '/Stopped' }[op.kind]}`, { ItemId: id, MediaSourceId: id, ...(op.at === null ? {} : { PositionTicks: op.at }), PlaySessionId: 'days' })
+  }
+}
+
+/// All that the server says it knows.
+async function look() {
+  const good = async (r, what) => { if ((await r).status !== 200) throw Error(`${what}: ${(await r).status}`); return (await r).json }
+  const users = await good(root.get('/Users'), 'listing users'), seen = { sessions: {}, users: {}, watches: {}, listed: {} }
+  seen.libraries = (await good(root.get('/Library/VirtualFolders'), 'listing libraries')).map(l => l.Name).sort()
+  for (const u of users) seen.users[u.Name] = { id: u.Id, admin: u.Policy.IsAdministrator, prefs: u.Configuration.SubtitleLanguagePreference }
+  await Promise.all(Object.entries(tokens).map(async ([h, api]) => {
+    const r = await api.get('/Users/Me'); if (r.status !== 200) { seen.sessions[h] = r.status; return }
+    seen.sessions[h] = r.json.Id; if (seen.watches[r.json.Id]) return
+    const mine = seen.watches[r.json.Id] = {}; seen.listed[r.json.Id] = []
+    for (const i of await list(api)) { const n = called(i); if (n !== 'Tales') seen.listed[r.json.Id].push(n); if (STAYS[n]) continue; items[n] = i.Id; if (i.RunTimeTicks) ticks[n] = i.RunTimeTicks; mine[n] = i.UserData }
+    const shown = (await good(api.get('/DisplayPreferences/usersettings?client=days'), 'display settings')).CustomPrefs.a ?? ''; seen.users[r.json.Name].shown = shown
+  }))
+  return seen
+}
+
+/// Where the resume point may be. The server saves it after 30 s at the latest.
+const possible = (m, crashed) => [m.position, ...(m.maybe ?? []), ...(crashed ? (m.soft ?? []).filter(o => crashed - o.until < 40000).map(o => o.position) : [])]
+/// What differs between a model and what was seen.
+function wrong(w, seen, crashed) {
+  const bad = [], same = (what, a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) bad.push(`${what}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`) }
+  same('users', Object.keys(seen.users).sort(), Object.values(w.users).map(u => u.name).sort())
+  same('libraries', seen.libraries, w.libraries)
+  for (const [h, u] of Object.entries(w.users)) {
+    const s = seen.users[u.name]; if (!s) continue
+    if (people[h] && people[h] !== s.id) bad.push(`${u.name} is another user now`)
+    same(`${u.name} is an administrator`, s.admin, h === 'root'); same(`${u.name}'s settings`, s.prefs || '', u.prefs); if (s.shown !== undefined) same(`${u.name}'s display settings`, s.shown, u.shown)
+    const mine = seen.watches[s.id]; if (!mine) continue
+    same(`what ${u.name} is shown`, seen.listed[s.id].sort(), [...w.listed, ...Object.keys(STAYS).filter(n => w.libraries.includes(STAYS[n]))].sort())
+    for (const f of w.listed) {
+      const d = mine[f], m = { ...NONE, ...w.watches[`${h}/${f}`] }; if (!d) continue
+      const positions = possible(m, crashed)
+      same(`${f} for ${u.name}`, [d.Played, d.PlayCount, d.IsFavorite], [m.played, m.plays, m.favourite])
+      if (!positions.includes(d.PlaybackPositionTicks)) bad.push(`${f} for ${u.name}: at ${d.PlaybackPositionTicks}, not ${positions}`)
+    }
+    const all = parts(w, 'Tales'), left = all.filter(f => !w.watches[`${h}/${f}`]?.played).length
+    if (all.length && mine.Tales) same(`Tales for ${u.name}`, [mine.Tales.Played, mine.Tales.UnplayedItemCount, mine.Tales.IsFavorite], [left === 0, left, w.watches[`${h}/Tales`]?.favourite ?? false])
+  }
+  for (const h of Object.keys(tokens)) { const s = w.sessions[h], id = s && (people[s.user] ?? seen.users[w.users[s.user].name]?.id); same(`sign-in ${h}`, seen.sessions[h], s ? id : 401) }
+  return bad
+}
+/// Every order of `ops`, without any of those in `perhaps`.
+function* orders(ops, perhaps) {
+  yield* (function* go(done, rest) {
+    if (rest.every(o => perhaps.has(o))) yield done
+    for (const o of rest) yield* go([...done, o], rest.filter(r => r !== o))
+  })([], ops)
+}
+
+// ---- The days ----
+let worlds = [fresh()], count = 0, rounds = 0, crashes = 0, stops = 0, failed = null
+const NAMES = ['Ann', 'bob', 'Çelik', 'dora x'], WORDS = ['alpha', 'beta', 'gamma']
+const ACTIONS = { 'sign in': 5, 'sign out': 2, 'add user': 2, 'delete user': 1, password: 2, settings: 2, display: 2, files: 2, 'add library': 3, 'remove library': 1, favourite: 5, mark: 6, play: 4, progress: 10, stop: 5 }
+const HAT = Object.entries(ACTIONS).flatMap(([k, n]) => Array(n).fill(k))
+/// Something to do, that makes sense or nearly.
+function invent(w, busy) {
+  const id = `${++count}`, missing = Object.keys(LIBRARIES).find(l => !w.libraries.includes(l)), kind = rounds <= 3 ? 'add library' : pick(HAT), op = { id, kind }
+  const users = Object.keys(w.users), handles = Object.keys(w.sessions).filter(h => tokens[h]), any = Object.keys(tokens)
+  const from = users.length ? pick(users) : 'root'
+  op.by = one(15) ? pick(any) : pick(handles)
+  const admin = () => { op.by = one(8) ? op.by : 'root' }, item = () => { const all = [...Object.keys(FILMS), 'Tales'].filter(f => !busy.has(FILMS[f]?.[0] ?? 'Shows')); if (!all.length) return false; op.item = pick(all); return true }
+  switch (kind) {
+    case 'sign in': delete op.by; op.name = one(10) ? pick(NAMES) : w.users[from].name; if (one(4)) op.name = op.name.toUpperCase(); op.pw = one(8) ? 'wrong' : w.users[from].pw; op.device = pick(['tv', 'phone']); break
+    case 'sign out': if (op.by === 'root') return null; break
+    case 'add user': admin(); op.name = pick(NAMES); op.pw = pick(WORDS); break
+    case 'delete user': admin(); op.whom = one(10) ? 'root' : from; break
+    // Only root's own device changes root's password, so that it stays signed in.
+    case 'password': op.whom = one(3) ? from : w.sessions[op.by]?.user ?? from; if (op.whom === 'root') op.by = one(4) ? op.by : 'root'; if (w.sessions[op.by]?.user === 'root' && op.whom === 'root') op.by = 'root'
+      op.old = one(8) ? 'wrong' : w.users[op.whom]?.pw; op.pw = pick(WORDS); break
+    case 'settings': op.value = pick(LANGUAGES); break
+    case 'display': op.value = pick(WORDS); break
+    case 'files': case 'add library': case 'remove library': {
+      if (busy.size) return null; admin()
+      if (kind === 'files') { op.away = Object.keys(FILMS).filter(f => w.away.includes(f) !== one(5)); for (const f of Object.keys(FILMS)) if (w.away.includes(f) !== op.away.includes(f)) busy.add(FILMS[f][0]); if (!busy.size) return null }
+      else { op.name = kind === 'add library' && missing && !one(8) ? missing : pick(Object.keys(LIBRARIES)); if (rounds <= 3) op.by = 'root'; busy.add(op.name) }
+      // Only an administrator's word changes what is listed, and a refusal would leave the files moved.
+      if (kind === 'files') op.by = 'root'
+      break
+    }
+    default:
+      if (!item()) return null
+      if (kind === 'favourite' || kind === 'mark') { op.on = !one(3); if (one(12)) op.about = from } else { if (op.item === 'Tales') return null; const long = ticks[op.item] ?? 4e9; op.at = one(10) ? null : below(20) * Math.trunc(long / 19) }
+  }
+  return op
+}
+
+const end = Date.now() + seconds * 1000
+console.log(`Random days for ${seconds} s. Seed ${seed}.`)
+try {
+  while (Date.now() < end && !failed) {
+    rounds++
+    const w = worlds[0], busy = new Set(), ops = [], many = rounds <= 3 ? 1 : 1 + below(4)
+    while (ops.length < many) { const op = invent(w, busy); if (op) { if ([...busy].includes(FILMS[op.item]?.[0] ?? (op.item ? 'Shows' : ''))) continue; ops.push(op) } }
+    // What touches a library that is changing waits for another round.
+    for (let i = ops.length - 1; i >= 0; i--) if (ops[i].item && busy.has(FILMS[ops[i].item]?.[0] ?? 'Shows')) ops.splice(i, 1)
+    const crash = one(6), slow = ops.some(o => /sign in|add user|password/.test(o.kind)), after = below(slow ? 700 : busy.size ? 60 : 8)
+    for (const o of ops) if (o.kind === 'files') for (const f of Object.keys(FILMS)) if (w.away.includes(f) !== o.away.includes(f)) renameSync(place(f, w.away.includes(f)), place(f, o.away.includes(f)))
+    const answers = new Map(), asked = ops.map(async o => { try { answers.set(o, (await send(o)).status) } catch (e) { answers.set(o, null) } })
+    // The worst moment is right after an answer.
+    if (crash) { await (one(2) ? sleep(after) : Promise.race(asked)); server.proc.kill('SIGKILL'); await server.exited; crashes++ }
+    await Promise.all(asked)
+    for (const o of ops) say(`${rounds}${crash ? '!' : ' '} ${JSON.stringify(o)} -> ${answers.get(o)}`)
+    if (!crash && ops.some(o => answers.get(o) === null)) { failed = [`no answer\n${server.log}`]; break }
+    if (ops.some(o => answers.get(o) >= 500)) { failed = [`an error of its own\n${server.log}`]; break }
+    const when = Date.now()
+    if (crash) await server.start(); else if (one(25)) { stops++; say(`${rounds}  stop and start`); await server.restart() }
+    // Asked to wait, so nothing happened.
+    const real = ops.filter(o => answers.get(o) !== 429), perhaps = new Set(real.filter(o => answers.get(o) === null)), out = new Map()
+    for (const old of worlds) for (const order of orders(real, perhaps)) {
+      const now = structuredClone(old); if (order.every(o => { const a = step(now, o); return perhaps.has(o) || a === answers.get(o) })) {
+        // The files have moved, whether or not the server was still told.
+        for (const o of ops) if (o.kind === 'files') { now.away = o.away; listing(now) }
+        out.set(JSON.stringify(now, (k, v) => k === 'until' ? 0 : v), now)
+      }
+    }
+    if (!out.size) { failed = ['no order of these gives those answers']; break }
+    // A scan goes on after it is answered, and one starts by itself after a crash.
+    let best, seen; const patient = Date.now() + (busy.size || crash ? 20000 : 0)
+    for (;;) {
+      seen = await look(); const tried = [...out.values()].map(o => [o, wrong(o, seen, crash && when)]).sort((a, b) => a[1].length - b[1].length); best = tried.filter(t => !t[1].length).map(t => t[0])
+      if (best.length || Date.now() > patient) { if (!best.length) failed = tried[0][1]; break }
+      await sleep(20)
+    }
+    if (failed) break
+    for (const b of best) {
+      // After a crash, what is there is what was saved.
+      for (const [k, v] of Object.entries(b.watches)) {
+        const [h, f] = k.split('/'), d = b.listed.includes(f) && seen.watches[seen.users[b.users[h]?.name]?.id]?.[f]
+        if (d && (crash || v.maybe)) { v.position = d.PlaybackPositionTicks; delete v.maybe } else if (crash && v.soft) v.maybe = [...new Set(possible(v, when))]
+        if (crash) delete v.soft; else if (v.soft) v.soft = v.soft.filter(o => Date.now() - o.until < 40000)
+      }
+      for (const [h, u] of Object.entries(b.users)) people[h] ??= seen.users[u.name].id
+    }
+    worlds = best.slice(0, 50)
+    // Old sign-ins are asked about for a while, and then forgotten.
+    for (const h of Object.keys(tokens)) if (h !== 'root' && +h < count - 60 && !worlds.some(o => o.sessions[h])) delete tokens[h]
+  }
+} catch (e) { failed = [`${e.stack}\n${server.log}`] }
+if (failed) console.log(`\nFOUND in round ${rounds}, with seed ${seed}:\n  ${failed.join('\n  ')}\n\nWhat happened before, "!" with a crash:\n  ${log.slice(-25).join('\n  ')}\n\nThe model was at ${worlds.length > 1 ? `one of ${worlds.length}, such as ` : ''}${JSON.stringify(worlds[0])}`)
+else console.log(`${rounds} rounds with ${count} things done, ${crashes} crashes and ${stops} stops: nothing was lost or mixed up.`)
+await server.close(); rmSync(tmp, { recursive: true, force: true })
+process.exit(failed ? 1 : 0)

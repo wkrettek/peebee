@@ -1,6 +1,7 @@
 #!/bin/sh
 # Prepares a fresh Ubuntu 24.04 x86-64 machine. Safe to run again: it skips what is already there.
 #   tools/setup.sh                 what every ticket needs: Blood, ffmpeg, Node
+#   tools/setup.sh blood           only Blood, for checks and unit tests
 #   tools/setup.sh reference       also real Jellyfin, to compare with
 #   tools/setup.sh clients         also Chrome's driver, a virtual display and the graphics libraries
 #   tools/setup.sh firefox         also the Firefox that Playwright drives, after "clients"
@@ -101,11 +102,11 @@ if [ "$(uname)" = Darwin ]; then
   echo "ready. Now run:  . $tools/env && clients/build.sh ios"
   exit 0
 fi
-packages ffmpeg curl xz-utils clang gcc wrk
+if [ "$*" = blood ]; then command -v clang >/dev/null || packages curl clang gcc; else packages ffmpeg curl xz-utils clang gcc wrk; fi
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
 blood
 for what in "$@"; do
-  case "$what" in reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
+  case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done
 # Jellyfin wants ffprobe beside ffmpeg.
 mkdir -p "$tools/ff"; ln -sf /usr/bin/ffmpeg /usr/bin/ffprobe "$tools/ff/"

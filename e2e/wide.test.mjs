@@ -150,14 +150,6 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
 
-  test('HLS-1340 the check of what the graphics chip can do', async () => {
-    const [bin] = Server.prototype.command.call({ dir: tmpdir(), port: 1 }), left = () => readdirSync('/tmp').filter(n => n.includes('peebee-check')), before = left()
-    const p = spawn(bin, ['--check-video'], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', bad = ''; p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { bad += d })
-    assert.equal(await new Promise(r => p.on('close', r)), 0, bad); assert.equal(bad, '')
-    for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
-    assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
-    assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
-  })
   test('HARD-1200 HARD-1201 a full disk loses nothing, and needs no restart', async () => {
     const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
     try {
@@ -197,6 +189,15 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
         disk(); await server.start(); assert.equal(await count(), 4)
       })
     } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
+
+  test('HLS-1340 the check of what the graphics chip can do', async () => {
+    const [bin] = Server.prototype.command.call({ dir: tmpdir(), port: 1 }), left = () => readdirSync('/tmp').filter(n => n.includes('peebee-check')), before = left()
+    const p = spawn(bin, ['--check-video'], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', bad = ''; p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { bad += d })
+    assert.equal(await new Promise(r => p.on('close', r)), 0, bad); assert.equal(bad, '')
+    for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
+    assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
+    assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
   })
 
   test('HARD-1204 converting a film on a full disk', async () => {
