@@ -562,6 +562,20 @@ scenario('APP-1227 words get the room they need', async () => {
     assert.ok(wide - narrow > 30, `buttons of ${wide} and ${narrow}`); assert.ok(title > 2 * thin, `headings of ${title} and ${thin}`)
   } finally { for (const n of names) await api.del(`/Library/VirtualFolders?name=${n}&refreshLibrary=false`) }
 })
+scenario('APP-1228 words in any writing', async () => {
+  const has = c => execFileSync('fc-list', [`:charset=${c.codePointAt(0).toString(16)}`]).length > 0
+  // Letters that have no font are all drawn as the same box, so two of a kind that look different are really there.
+  const pairs = [['日日日', '龍龍龍'], ['가가가', '뷁뷁뷁'], ['ठठठ', 'झझझ'], ['ดดด', 'ฌฌฌ']].filter(p => p.every(n => has(n))); if (!pairs.length) return console.log('APP-1228: no font here has such letters, so nothing was compared')
+  const dir = join(person.home, 'nothing'); mkdirSync(dir)
+  try {
+    for (const n of pairs.flat()) assert.equal((await addLibrary(api, n, 'movies', dir)).status, 204)
+    await home(); app = await person.reopen(); await app.see(pairs.flat().at(-1), { role: 'button' }); await sleep(500)
+    const shot = join(person.home, 'letters.png'); await app.screenshot(shot)
+    // A letter in the middle, on dark, as shades of grey.
+    const look = async n => { const b = await app.find(n, 'button'); return execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', shot, '-vf', `crop=16:22:${Math.round(b.x + b.w / 2 - 8)}:${Math.round(b.y + 5)},format=gray`, '-f', 'rawvideo', '-']) }
+    for (const [one, other] of pairs) { const a = await look(one), b = await look(other), off = a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 60 ? 1 : 0), 0); assert.ok(off > 20, `${one} and ${other} look the same (${off} dots differ)`) }
+  } finally { for (const n of pairs.flat()) await api.del(`/Library/VirtualFolders?name=${encodeURIComponent(n)}&refreshLibrary=false`) }
+})
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }

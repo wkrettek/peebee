@@ -386,7 +386,6 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
     // A button's own words don't wrap, so they are left clear and the title is drawn over it.
     let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
-    let title = v.style(ui.Style { color: .Some(t.text), font })
     let small_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
     let small = v.style(ui.Style { color: .Some(t.muted), font: small_font })
     v.col(key, ui.Box { gap: GAP }) { mut v =>
@@ -401,7 +400,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
                         v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
                             v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
                             enter_opens(a, v.scope_id().child("open"), i.id, mut v)
-                            face_of(a, i, font, title, mut v)
+                            face_of(a, i, font, t, mut v)
                         }
                         let under = below(i)
                         if !under.is_empty() { v.text("below", wrap(mut v, under, small_font, CARD_W, 1)[0], small) }
@@ -415,12 +414,12 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
 
 /// What is on a card: the poster, or the title until there is one. The card's edge stays free, because
 /// that is what shows which one has the focus.
-fn face_of(a: App, i: Item, font: ui.Font, title: ui.StyleId, mut v: ui.View<Msg>) {
+fn face_of(a: App, i: Item, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(3.0) }) { mut v =>
         if poster(a, i.poster, CARD_W - 6.0, CARD_H - 6.0, mut v) { return }
         let words = wrap(mut v, i.title, font, CARD_W - 24.0, 8)
         for w in 0..words.len() {
-            v.text_box("words-$w", words[w], .Fill, .Hug, title)
+            v.text_box("words-$w", words[w], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
             v.decorative()
         }
     }
@@ -484,13 +483,12 @@ fn way_back(l: Lost, t: ui.Theme, mut v: ui.View<Msg>) {
 fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
     let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
-    let title = v.style(ui.Style { color: .Some(t.text), font })
     v.stack("card", ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), style: card }) { mut v =>
         if a.pictures.get_cloned(i.poster) is .Some(.Here(_)) {
             v.text_box("name", "Poster of ${i.title}", .Fixed(CARD_W), .Fixed(CARD_H), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
             v.describe(0, PICTURE)
         }
-        face_of(a, i, font, title, mut v)
+        face_of(a, i, font, t, mut v)
     }
     v.col("about", ui.Box { gap: 20.0 }) { mut v =>
         if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
