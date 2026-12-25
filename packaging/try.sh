@@ -33,10 +33,34 @@ echo 'PEEBEE_OPTIONS=--public --port 8096' >/etc/peebee.conf
 grep -q -- '--public --port 8096' /etc/peebee.conf || fail 'changed the options'
 [ "$(code http://"$(hostname -i | cut -d' ' -f1)":8096/System/Ping)" = 200 ] || fail 'others cannot reach it with --public'
 
-# A new one that doesn't start: the last that worked is still there, and the next try takes its place.
-cp peebee good; printf '#!/bin/sh\n[ "$1" = --version ] && echo "peebee 9.9.9" && exit 0\necho broken >&2; exit 1\n' >peebee
-./install.sh >/tmp/said 2>&1 && fail 'a broken program counts as installed'; grep -q "peebee 9.9.9 doesn't start. peebee .* is in /opt/peebee.old" /tmp/said || fail "a broken one: $(cat /tmp/said)"
-/opt/peebee.old/peebee --version >/dev/null || fail 'the old one is gone'; mv good peebee; systemctl reset-failed peebee; ./install.sh >/dev/null; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'not well again'; [ ! -e /opt/peebee.old ] || fail 'left the old one'
+# New ones that go wrong. Each time the one before is back by itself, with everybody still signed in.
+cp peebee good; cp peebee /srv/good; chmod 755 /srv/good
+# A program that is version 9.9.9, does this first, and then what the real one does.
+new() { { echo '#!/bin/sh'; echo 'case "$1" in --version) echo "peebee 9.9.9"; exit ;; esac'; printf '%s\n' "$1"; echo 'exec /srv/good "$@"'; } >peebee; }
+lays='d=/var/lib/peebee; case "$*" in *--restore*) ;; *) mkdir -p -m 700 $d/copies; c=$d/copies/peebee-2099-01-01T00-00-0$(ls $d/copies | grep -c 2099)-update.db; [ ! -s $d/peebee.db-wal ] || cp $d/peebee.db-wal $c-wal; cp $d/peebee.db $c; echo "peebee: this version lays out its data in another way. A copy of how it was is in $c" >&2; esac'
+back() {
+  if ./install.sh >/tmp/said 2>&1; then fail "$1: counts as installed"; fi
+  grep -q 'peebee 9.9.9 doesn.t start' /tmp/said && grep -q "is back, and runs at $at. Nothing is lost" /tmp/said || fail "$1: $(cat /tmp/said)"
+  [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail "$1: signed out"; [ "$(/opt/peebee/peebee --version)" = "$(./good --version)" ] || fail "$1: another version"
+  [ ! -e /opt/peebee.old ] && [ ! -e /opt/peebee.new ] && [ ! -e /run/systemd/system/peebee.service.d ] || fail "$1: left something"; echo "  went back: $1"
+}
+new 'echo broken >&2; exit 1'; back "it doesn't start"
+new "$lays; case \"\$*\" in *--restore*) ;; *) echo ruined >\$d/peebee.db; : >\$d/peebee.db-wal; echo 'peebee: could not start' >&2; exit 1 ;; esac"; back 'it stops after it changed the data'
+grep -q ruined /var/lib/peebee/replaced-*.db || fail 'what was replaced is gone'
+# One that says nothing for long is not waited for forever, so that is not tried here. One that says why is.
+new "$lays; case \"\$*\" in *--restore*) ;; *) sleep 14 ;; esac"; ./install.sh >/tmp/said 2>&1 || fail "a slow one: $(cat /tmp/said)"
+grep -q 'still busy with your data' /tmp/said && grep -q 'updated from .* to peebee 9.9.9' /tmp/said || fail "a slow one: $(cat /tmp/said)"
+# No way back: it says so, and leaves the old one, the data and the copy where they are.
+cp good peebee; ./install.sh >/dev/null; new "$lays; case \"\$*\" in *--restore*) echo 'no room' >&2 ;; *) echo ruined >\$d/peebee.db; : >\$d/peebee.db-wal ;; esac; exit 1"
+if ./install.sh >/tmp/said 2>&1; then fail 'counts as installed'; fi; grep -q 'could not be put back: .*-update.db. Peebee is stopped now' /tmp/said || fail "no way back: $(cat /tmp/said)"
+kept="$(sed -n 's/.*could not be put back: \(.*-update.db\). Peebee.*/\1/p' /tmp/said)"; [ -s "$kept" ] && [ -x /opt/peebee.old/peebee ] || fail 'something is gone'
+# By hand, as docs/updating.md says.
+runuser -u peebee -- /opt/peebee.old/peebee --data /var/lib/peebee --restore "$kept" 2>/dev/null; cp good peebee; ./install.sh >/tmp/said 2>&1 || fail "by hand: $(cat /tmp/said)"
+[ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'not well again'; [ ! -e /opt/peebee.old ] || fail 'left the old one'
+# No room for the new program: the old one never stops.
+was="$(systemctl show -p MainPID peebee)"; cp -a /opt /tmp/opt; mount -t tmpfs -o "size=$(($(du -sk /opt | cut -f1) + 4000))k" tmpfs /opt; cp -a /tmp/opt/. /opt/
+if ./install.sh >/tmp/said 2>&1; then fail 'installed without room'; fi; grep -q 'so nothing has changed' /tmp/said || fail "without room: $(cat /tmp/said)"
+[ "$(systemctl show -p MainPID peebee)" = "$was" ] && [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] && [ ! -e /opt/peebee.new ] || fail 'without room: the old one was disturbed'; umount -l /opt
 
 systemctl is-enabled --quiet peebee || fail 'does not start with the computer'
 systemctl kill -s KILL peebee; sleep 7; [ "$(code $at/System/Ping)" = 200 ] || fail 'does not come back after a crash'
