@@ -1,0 +1,56 @@
+namespace peebee.app
+
+const TWO: str = r#"[{"Name":"fin","Id":"u1","Policy":{"IsAdministrator":true,"IsDisabled":false,"EnableAllFolders":true,"EnabledFolders":[],"EnableMediaPlayback":true,"EnableContentDownloading":true,"EnableRemoteAccess":true,"Odd":[1.50]}},{"Name":"nemo","Id":"u2","Policy":{"IsAdministrator":false,"IsDisabled":false,"EnableAllFolders":true,"EnabledFolders":[],"EnableMediaPlayback":true,"EnableContentDownloading":true,"EnableRemoteAccess":true,"Odd":[1.50]}}]"#
+
+/// An administrator who looks at the limits of nemo.
+fn looking_at(who: str) -> App {
+    let a = App.start(Host { server: "http://s", client: "Test", device: "box", device_id: "d1", version: "1", saved: "" })
+    a.me = Saved { server: "http://s", token: "tok", user: "u1", name: "fin", admin: true }
+    a.waiting = []
+    let _ = a.take()
+    a.screens = [.Home]
+    press(mut a, .OpenPeople)
+    press(mut a, .OpenPerson(who.clone()))
+    // Both screens ask for both.
+    for w in a.waiting.clone() { a.hear(.Reply { id: w.id, status: 200, body: if w.want is .People { TWO } else { r#"[{"Name":"Films","ItemId":"f1"}]"# } }) }
+    let _ = a.take()
+    a
+}
+
+test "changing someone's limits" {
+    let a = looking_at("u2")
+    assert a.people.len() == 2 && a.screen() == .Person { id: "u2" } && a.people[1].sum() == "No limits"
+    press(mut a, .Limit { id: "u2", what: .Every })
+    // The second waits for the first, and what the server doesn't share with this app goes back unchanged.
+    press(mut a, .Limit { id: "u2", what: .Library("f1") })
+    press(mut a, .Limit { id: "u2", what: .Age(.Some(10)) })
+    let (one, method, url, _, body) = request(mut a)
+    assert method == "POST" && url == "http://s/Users/u2/Policy" && body.contains(r#""EnableAllFolders":false"#) && body.contains(r#""EnabledFolders":[]"#) && body.contains(r#""Odd":[1.50]"#)
+    a.hear(.Reply { id: one, status: 204, body: "" })
+    let (two, _, _, _, next) = request(mut a)
+    assert next.contains(r#""EnabledFolders":["f1"]"#) && next.contains(r#""MaxParentalRating":10"#)
+    a.hear(.Reply { id: two, status: 204, body: "" })
+    assert a.take().is_empty() && a.people[1].sum() == "some libraries, up to 10"
+    press(mut a, .Limit { id: "u2", what: .Age(.None) })
+    let (_, _, _, _, last) = request(mut a)
+    assert last.contains(r#""MaxParentalRating":null"#)
+}
+
+test "a limit that wasn't saved is shown as it is on the server" {
+    for (status, says) in [(0u64, "Can't reach the server, so that wasn't saved"), (403, "There has to be an administrator who can sign in"), (500, "That wasn't saved. The server answered with an error (500)")] {
+        let a = looking_at("u2")
+        press(mut a, .Limit { id: "u2", what: .SignIn })
+        assert a.people[1].sum() == "Switched off"
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status, body: "" })
+        assert a.note == says
+        for w in a.waiting.clone() { a.hear(.Reply { id: w.id, status: 200, body: if w.want is .People { TWO } else { "[]" } }) }
+        assert a.note == says && a.people[1].sum() == "No limits"
+    }
+}
+
+test "nobody locks themselves out" {
+    let a = looking_at("u1")
+    for what in [Limit.SignIn, Limit.Admin] { press(mut a, .Limit { id: "u1", what: what.clone() }) }
+    assert a.take().is_empty() && a.people[0].sum() == "Administrator" && !a.switches(a.people[0]).any({ s => s.2 is .SignIn | .Admin })
+}
