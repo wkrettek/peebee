@@ -1,14 +1,15 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: u16 = 8096, public: bool = false, help: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", renamed: Vec<move_in.Renamed> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", renamed: Vec<move_in.Renamed> = [] }
 priv struct BadOption { text: str }
 
 priv const USAGE: str = """
 usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [--jellyfin DIR]
   --data DIR   where the database lives (default: peebee-data)
   --web DIR    serve the web client from here
-  --port N     default 8096
+  --port N     listen here and nowhere else. Without it, on 8096, or on the first free port up to 8105
+               if that is taken, for example by Jellyfin. The server then keeps the one it got
   --public     listen on every address, not only this machine
   --proxy ADDRESS
                believe the X-Forwarded-For of a proxy there. One on this machine is always believed
@@ -17,6 +18,9 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [
                /var/lib/jellyfin. Stop Jellyfin first. Nothing in the folder is changed
   --folder OLD=NEW
                with --jellyfin: a folder has another name here, such as /media=/mnt/films
+
+peebee --check-video
+               try what the graphics chip here can do, and print a report. Starts no server
 
 There is no HTTPS. Put Caddy or nginx in front of it before opening it to the internet.
 """
@@ -30,6 +34,10 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
         match name {
             "--public" => {
                 o.public = true
+                continue
+            }
+            "--check-video" => {
+                o.check_video = true
                 continue
             }
             "--help" | "-h" => {
@@ -57,7 +65,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
             _ => {
                 let n = std.num.parse_u64(value) ?? 0
                 if n == 0 || n > 65535 { fail BadOption { text: "--port needs a number from 1 to 65535" } }
-                o.port = n.to_u16()
+                o.port = .Some(n.to_u16())
             }
         }
     }
@@ -77,6 +85,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 0
         }
+        if o.check_video { return if check.run() { 0 } else { 1 } }
         let why = try {
             run(o)?
             return 0
@@ -84,6 +93,7 @@ pub fn main() -> u8 {
             std.sys.IoError { path, kind } => "$path: $kind"
             std.os.Errno { code } => "system error $code"
             move_in.Cannot { why } => why
+            port.Taken { why } => why
             e => "database: $e"
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
@@ -106,7 +116,7 @@ pub fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
 
 /// Serves until the process is asked to stop.
 priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
-    fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot }
+    fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot, port.Taken }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -116,6 +126,13 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         std.sys.Fs.make_dir_all(std.path.parent(o.data) ?? ".")?
         std.sys.Fs.create_dir_mode(o.data, 448)?
     }
+    // Another port no longer keeps a second server away from the same data. The lock ends with the process,
+    // however that ends. Some drives have no locks, and those do without.
+    let lock: Option<std.os.Fd> = try { .Some(std.os.lock_file("${o.data}/lock")?) } catch { std.os.Errno { code } => {
+        if code == 11 { fail port.Taken { why: "a Peebee is running already with the data in ${o.data}. Stop that one, or give this one another folder with --data" } }
+        .None
+    } }
+    defer if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
     keep_private("${o.data}/peebee.db")
     provide { sql.sqlite.Open("${o.data}/peebee.db", .{}) } {
         let loaded = State.load()?
@@ -137,7 +154,11 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         }
         loaded.web = o.web.clone()
         loaded.data = o.data.clone()
-        loaded.port = o.port
+        let own = loaded.own_port()?
+        let (listener, at) = port.open(o.port, own, o.public)?
+        defer std.sys.Net.close_quiet(move listener)
+        if o.port is .None && own is .None { loaded.keep_port(at)? }
+        loaded.port = at
         loaded.notice = notice.start()
         let changes = loaded.notice.fd
         let state = std.sync.Shared.new_mutex(move loaded)
@@ -148,14 +169,12 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         defer std.sync.Shared.release_mutex(move guard)
         let errands = std.sync.Shared.new_atomic<u64>(0)
         defer std.sync.Shared.release_atomic(move errands)
-        let listener = http.listen_on(if o.public { http.ANY_ADDR } else { http.LOOPBACK }, o.port)?
-        defer std.sys.Net.close_quiet(move listener)
         let poll = std.sys.Poll.open()?
         let waker = poll.waker(std.sys.Token { raw: serve.WAKE })?
         defer waker.release()
         media.tidy_up(o.data)
         let lines = serve.Loop.open(listener, move poll, signals, changes)?
-        std.sys.Stdio.eprintln("peebee: http://localhost:${o.port}")
+        std.sys.Stdio.eprintln("peebee: http://localhost:$at")
         let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
         lines.end()
         // Something may have finished after the last request.
@@ -222,7 +241,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
 
 test "options" {
     let o = read_options(["--port", "9000", "--public", "--data", "/d"])?
-    assert o.port == 9000 && o.public && o.data == "/d"
+    assert o.port == .Some(9000) && read_options([])?.port is .None && o.public && o.data == "/d"
     assert read_options(["--proxy", "10.0.0.5"])?.proxies == [0x0a000005]
     assert (try read_options(["--proxy", "caddy"])).is_err()
     assert (try read_options(["--port", "0"])).is_err()
