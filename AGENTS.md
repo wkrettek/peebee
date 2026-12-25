@@ -30,6 +30,12 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 
 - **Behaviour first.** It goes in SPEC.md with a test before the code. Don't change a test or a speed
   target to make it pass. If one is wrong, show what real Jellyfin does.
+- **End-to-end tests, few unit tests.** What people notice is tested end to end, once, as SPEC.md says. A unit
+  test needs a reason. Keep one only if **both** hold: no end-to-end test, type or lint would catch the fault;
+  and people would be badly hit by it, or it guards sign-ins and rights, saved data, damaged files, or what
+  Jellyfin's apps rely on. Otherwise use it as proof, say in the pull request what you saw, and delete it. Add
+  a line to a test that exists before you write a new one. No new unit test is a normal result. This goes
+  before what older tickets say.
 - **Fix Jellyfin's bugs**, and record each as a DIFF row with a test.
 - **Fast by design.** No polling, no needless process or copy.
 - **Don't read or copy Jellyfin's source.** Its licence is GPLv2 and ours is GPLv3. Work from its API
