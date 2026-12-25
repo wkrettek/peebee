@@ -395,12 +395,7 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str,
         if files is .None { return true }
         let paths = files ?? []
         add_film(library, id, e.name, if paths.is_empty() { std.path.join(path, inside[at].name) } else { paths[0].clone() }, poster, own_texts, job, bell, mut out)
-        if paths.len() > 1 && !out.found.is_empty() && out.found[out.found.len() - 1].item.id == id {
-            let more: Vec<peebee.Version> = []
-            for n in 1..paths.len() { if version(paths[n], own_texts, job, bell) is .Some(v) { more.push(v) } }
-            let last = out.found.len() - 1
-            out.found[last].item.versions = more
-        }
+        with_versions(id, if paths.is_empty() { [] } else { paths[1..].to_vec() }, own_texts, job, bell, mut out)
         return true
     }
     for at in films {
@@ -462,6 +457,62 @@ priv fn whole(dir: str, names: Vec<str>, job: Job, mut out: Haul) -> Option<Vec<
     if !ready.is_empty() { return .Some(ready) }
     out.unread.push(dir.clone())
     .None
+}
+
+/// Gives the item that was just found its other files.
+priv fn with_versions(id: peebee.Id, paths: Vec<str>, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if paths.is_empty() || out.found.is_empty() || out.found[out.found.len() - 1].item.id != id { return }
+    let more: Vec<peebee.Version> = []
+    for p in paths { if version(p, texts, job, bell) is .Some(v) { more.push(v) } }
+    let last = out.found.len() - 1
+    out.found[last].item.versions = more
+}
+
+/// The season and the episode that a file is, or nothing if it is no episode.
+priv fn numbers_of(stem: str, title: str, folder: str, season: Option<i64>, alone: bool) -> Option<(i64, Option<i64>)> {
+    let (in_name, number) = peebee.names.episode_numbers(stem, title)
+    if number is .None && alone && !folder.is_empty() {
+        let (a, b) = peebee.names.episode_numbers(folder, title)
+        if a is .Some(_) {
+            in_name = a
+            number = b
+        }
+    }
+    // Beside the seasons, a video without a number is more likely a trailer than an episode. In a folder
+    // that says nothing, it has to name its season too.
+    if season is .None && (number is .None || (!folder.is_empty() && in_name is .None)) { return .None }
+    .Some((season ?? in_name ?? 1, number))
+}
+
+/// What files have in common that are versions of one episode. One that also holds the next episode is another.
+priv fn stem_key(n: i64, number: Option<i64>, stem: str) -> str { if number is .Some(e) { "$n#$e#${peebee.names.last_episode(stem, e) ?? e}" } else { "" } }
+
+/// The files of each episode that has several, the one to play first at the front.
+priv fn takes_in(files: Vec<std.sys.DirEntry>, title: str, folder: str, season: Option<i64>, alone: bool) -> Map<str, Vec<str>> {
+    let by: Map<str, Vec<str>> = Map.new()
+    for f in files {
+        let stem = peebee.names.split_ext(f.name).0
+        if !is_film(f) || is_aside(f) { continue }
+        let .Some((n, number)) = numbers_of(stem, title, folder, season, alone) else { continue }
+        if number is .Some(_) { by.push_entry(stem_key(n, number, stem), f.name.clone()) }
+    }
+    let out: Map<str, Vec<str>> = Map.new()
+    for (key, names) in move by.into_entries() {
+        if names.len() < 2 { continue }
+        let stems = names.map({ x => peebee.names.split_ext(x).0 })
+        let all: Vec<(i64, str, str)> = []
+        for k in 0..names.len() {
+            let label = peebee.names.take(stems[k], stems)
+            // An episode in two parts isn't there twice.
+            if peebee.names.is_part(label) { continue }
+            let height = peebee.names.height_named(label)
+            all.push((if height > 0 { -height } else if label.is_empty() { 0 } else { 1 }, std.text.ascii_lower_str(label), names[k].clone()))
+        }
+        if all.len() < 2 { continue }
+        all.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.cmp(y.1) }).then_with({ => x.2.cmp(y.2) }) }
+        out.insert(key, all.map({ x => x.2.clone() }))
+    }
+    out
 }
 
 /// One of a film's other files, whose header is only read if the file has changed.
@@ -547,6 +598,8 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
     let alone = inside.filter({ f => is_film(f) && !is_aside(f) }).len() == 1
     let chain = above.clone()
     if inside.any({ f => f.kind is .Dir }) { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(dir))) is .Ok(st) { chain.push(st) } }
+    let takes = takes_in(inside, s.title, folder, season, alone)
+    let done: Set<str> = Set.new()
     for f in inside {
         if bell.is_closed() { return }
         let path = std.path.join(dir, f.name)
@@ -566,25 +619,27 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
         }
         let stem = peebee.names.split_ext(f.name).0
         if !is_film(f) || peebee.names.is_extra(stem) { continue }
-        let (in_name, number) = peebee.names.episode_numbers(stem, s.title)
-        if number is .None && alone && !folder.is_empty() {
-            let (a, b) = peebee.names.episode_numbers(folder, s.title)
-            if a is .Some(_) {
-                in_name = a
-                number = b
-            }
-        }
-        // Beside the seasons, a video without a number is more likely a trailer than an episode. In a folder
-        // that says nothing, it has to name its season too.
-        if season is .None && (number is .None || (!folder.is_empty() && in_name is .None)) { continue }
-        let n = season ?? in_name ?? 1
+        let .Some((n, number)) = numbers_of(stem, s.title, folder, season, alone) else { continue }
         let part = job.secret.id("Season", "${s.at}#$n")
         if !s.seasons.contains(n) { s.seasons.push(n) }
+        let name = stem.clone()
+        let more: Vec<str> = []
+        if takes.get_cloned(stem_key(n, number, stem)) is .Some(all) && all.contains(f.name) {
+            // All of them are one episode, and the first that comes up brings the others.
+            if !done.insert(stem_key(n, number, stem)) { continue }
+            let .Some(paths) = whole(dir, all, job, mut out) else { continue }
+            path = paths[0].clone()
+            more = paths[1..].to_vec()
+            let stems = all.map({ x => peebee.names.split_ext(x).0 })
+            let common = peebee.names.common(stems)
+            name = if peebee.names.episode_numbers(common, s.title).1 == number { common } else { peebee.names.split_ext(std.path.file_name(path) ?? "").0 }
+        }
         // Known by its number, so a better copy is the same episode (DIFF-20). A second file with the
         // same number, or one without, is known by its path.
         let id = if number is .Some(e) { job.secret.id("Episode", "${s.at}#$n#$e") } else { job.secret.id("Episode", path) }
         if !s.taken.insert(id) { id = job.secret.id("Episode", path) }
-        add(peebee.Item { id, kind: .Episode, library: s.library, parent: part, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(stem)}", search: peebee.names.fold(stem), name: stem, number, season_number: .Some(n), series: .Some(s.series), season: .Some(part), path }, texts, job, bell, mut out)
+        add(peebee.Item { id, kind: .Episode, library: s.library, parent: part, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(name)}", search: peebee.names.fold(name), name, number, season_number: .Some(n), series: .Some(s.series), season: .Some(part), path }, texts, job, bell, mut out)
+        with_versions(id, more, texts, job, bell, mut out)
     }
 }
 

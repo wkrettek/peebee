@@ -270,8 +270,53 @@ pub fn version(folder: str, stem: str) -> Option<str> {
     if label.is_empty() || is_part(label) { .None } else { .Some(label) }
 }
 
+/// How long the part is that all of these names start with, in any case, without cutting a word in two.
+priv fn shared(stems: Vec<str>) -> u64 {
+    if stems.is_empty() { return 0 }
+    let first: [u8] = stems[0]
+    let n = first.len
+    for s in stems {
+        let bs: [u8] = s
+        let same: u64 = 0
+        while same < n && same < bs.len && std.text.ascii_lower(bs[same]) == std.text.ascii_lower(first[same]) { same += 1 }
+        n = same
+    }
+    while n > 0 && stems.any({ s => cuts(s, n) }) { n -= 1 }
+    n
+}
+priv fn cuts(s: str, n: u64) -> bool { n < s.len() && in_word(s.byte(n - 1)) && in_word(s.byte(n)) }
+priv fn in_word(b: u8) -> bool { b >= 128 || std.text.is_ascii_alnum(b) }
+
+/// What tells one version of an episode from the others, such as `1080p`. Nothing for one whose name is
+/// what they all share.
+pub fn take(stem: str, all: Vec<str>) -> str {
+    let label = stem[shared(all)..].clone()
+    while !label.is_empty() && " -._".contains(label[0..1]) { label = label[1..].clone() }
+    label
+}
+
+/// What the versions of an episode have in common, to call it by: `Show S01E01 - Pilot`.
+pub fn common(all: Vec<str>) -> str {
+    if all.is_empty() { return "" }
+    let name = all[0][..shared(all)].clone()
+    while !name.is_empty() && " -._[(".contains(name[name.len() - 1..]) { name = name[..name.len() - 1].clone() }
+    name
+}
+
+test "versions of an episode" {
+    let pilot: Vec<str> = ["A S01E01 - Pilot", "a s01e01 - pilot - 1080p", "A S01E01 - Pilot 4K"]
+    assert common(pilot) == "A S01E01 - Pilot" && take(pilot[0], pilot) == "" && take(pilot[1], pilot) == "1080p" && take(pilot[2], pilot) == "4K"
+    let sizes: Vec<str> = ["A.S01E01.1080p", "A.S01E01.1080i"]
+    assert common(sizes) == "A.S01E01" && take(sizes[1], sizes) == "1080i"
+    let other: Vec<str> = ["Été 1x01", "Été S01E01"]
+    assert common(other) == "Été" && take(other[1], other) == "S01E01"
+    let accents: Vec<str> = ["A é", "A è"]
+    assert common(accents) == "A" && take(accents[0], accents) == "é"
+    assert common(["A [720p]", "A [1080p]"]) == "A" && take("A [720p]", ["A [720p]", "A [1080p]"]) == "[720p]" && common([]) == ""
+}
+
 /// `cd1`, `part 2` and the like: a film that goes on in the next file.
-priv fn is_part(label: str) -> bool {
+pub fn is_part(label: str) -> bool {
     let low = std.text.ascii_lower_str(label)
     for word in ["cd", "dvd", "part", "pt", "disc", "disk"] {
         if !low.starts_with(word) { continue }
