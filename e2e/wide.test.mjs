@@ -313,13 +313,16 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
   test('HARD-1212 the copy of the day on a full disk', async () => {
     const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
     try {
-      await withServer(async (api, server) => {
+      // With a file where the copies go, it can't be made with room on the disk either.
+      for (const possible of [true, false]) await withServer(async (api, server) => {
         const save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } }), soon = p => Promise.race([p, sleep(3000).then(() => ({ status: 'nothing in 3 s' }))])
-        const copies = () => { try { return readdirSync(join(server.dir, 'copies')).filter(f => f.endsWith('.db')).length } catch { return 0 } }
+        const at = join(server.dir, 'copies'), copies = () => { try { return readdirSync(at).filter(f => f.endsWith('.db')).length } catch { return 0 } }
+        if (!possible) { rmSync(at, { recursive: true, force: true }); writeFileSync(at, '') }
         // A server without a copy makes one a second after it starts.
         await server.restart(); disk('full'); assert.equal((await save('lost')).status, 500); assert.equal(copies(), 0); await sleep(2000); disk()
         for (let i = 0; i < 20; i++) { assert.equal((await soon(api.get('/Users/Me'))).status, 200); await sleep(100) }
-        await until('saving again', async () => (await soon(save('kept'))).status === 204, 5000); await until('the copy', () => copies() === 1, 5000)
+        await until('saving again', async () => (await soon(save('kept'))).status === 204, 5000)
+        await until('the copy, or why there is none', () => possible ? copies() === 1 : /there is no copy of the database for today/.test(server.log), 5000)
         assert.equal((await soon(api.get('/Users/Me'))).status, 200)
       })
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
