@@ -86,6 +86,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1160 | Episodes without a season, right in a show's folder | puts them in "Season Unknown" | puts them in season 1 (SHOW-6) | A show with one season is often kept like that |
 | DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
 | DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
+| DIFF-1163 | `S01E07-S01E08`, and `S01E09-x264` | one episode, and the episodes 9 to 264 | the episodes 7 and 8, and one episode | That is what they mean |
+| DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
@@ -107,6 +109,7 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | SETUP-1 | A new server reports `StartupWizardCompleted: false`, with no sign-in needed. |
 | SETUP-2 | Until setup finishes, anyone who can reach the server may name the first user and finish setup. That user is an administrator. |
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
+| SETUP-4 | Until setup finishes, `/Startup/User` says what the first user is called. Naming them again is refused with 403, so a stranger can't take the place of the owner. |
 
 ### Who can see what
 
@@ -260,6 +263,7 @@ shares one address.
 | SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name`, `Series 4`, `5`, `6th Season`, `Show.S07.1080p.WEB`, or the word for it in another language, such as `Staffel 8` or `Säsong 9`. |
 | SHOW-11 | Episodes are found in folders of their own, inside a season's or right in the show's. A video that is alone in such a folder may leave its number to the folder's name. In a folder that names no season, only files that name season and episode count. |
 | SHOW-12 | Episodes named as anime usually is, `[Group] Name - 05 [1080p]`, are numbered, also as `05v2` and with `_` for spaces. |
+| SHOW-13 | A file that holds several episodes, such as `S01E01-E02`, `S01E03E04` or `1x05-06`, says which is the last in `IndexNumberEnd`. |
 
 ### Images
 
@@ -298,7 +302,8 @@ shares one address.
 | PICK-4 | A device can ask for transcoding even when it could play the file. |
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
-| PICK-7 | AV1 is played as it is by a device that takes it, with that container and sound, and whose rules allow it. |
+| PICK-7 | A device may claim any bitrate up to 2147483647, and the film is transcoded as for any other. A larger number is 400. |
+| PICK-8 | AV1 is played as it is by a device that takes it, with that container and sound, and whose rules allow it. |
 
 ### Versions of a film
 
@@ -449,6 +454,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-6 | 200 damaged films are all listed, and the scan ends. |
 | HARD-7 | Strangers who send long bodies in tiny chunks, and never finish, cost next to no CPU and hold up nobody. |
 | HARD-8 | When more strangers connect than there are places, and say nothing or don't read what they asked for, everyone else still gets in. Films and apps' live updates go on. |
+| HARD-9 | While the first scan of 20,000 films is found and saved, nobody waits longer than 0.15 s for an answer. |
 
 ---
 
@@ -479,6 +485,7 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+| APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
 
 Until films can be looked up online, a library added here has all online lookups off, whatever the server.
 The warning about privacy comes with that choice (see "Who can see what").
@@ -536,6 +543,8 @@ What people do without thinking about it, in the web client.
 | APP-53 | The browser's Back does what "Back" does, on every screen and out of the player, and Forward undoes it. "Back" in the app also goes back in the browser, so the two never disagree. |
 | APP-54 | Reloading stays on the same library or page, with Back as before. In the player it leads to the film's page, which offers to resume. |
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
+| APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
+| APP-57 | In the player, a tap brings the controls back. |
 
 ---
 

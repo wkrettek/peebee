@@ -60,6 +60,8 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
     let profile = if body.get_view("DeviceProfile") is .Some(p) && p.is_object() { body.get_view("DeviceProfile") } else { Option<view std.json.Value>.None }
     let rate = asked_number(a, body, "MaxStreamingBitrate")?
     if rate is .None && profile is .Some(p) && p.get_view("MaxStreamingBitrate") is .Some(v) { rate = v.as_i64() }
+    // Too large for Jellyfin's 32 bits.
+    if rate is .Some(n) && (n > 2147483647 || n < -2147483648) { fail peebee.Refuse { status: 400 } }
     // One version, if the app names it, or else all of them.
     let one = peebee.field(body, "MediaSourceId")
     if one.is_empty() { one = a.q("mediaSourceId") ?? "" }
@@ -227,7 +229,7 @@ priv fn plan_of(a: peebee.Ask, st: peebee.State) -> peebee.media.Plan fails { pe
         draw, mp4
         video, audio: if audio >= 0 { .Some(audio) } else { .None }
         copy_video: draw is .None && (mp4 || a.q_is("VideoCodec", "copy") && v.codec == "h264"), copy_audio: a.q_is("AudioCodec", "copy") && sound is .Some(s) && (peebee.pick.stream_carries(s.codec) || mp4 && peebee.pick.mp4_carries(s.codec))
-        video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, 200000000), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, 8)
+        video_rate: between(a.q_int("VideoBitrate")? ?? 0, 0, peebee.pick.MOST_RATE), height: between(a.q_int("MaxHeight")? ?? 0, 0, 4320), channels: between(a.q_int("MaxAudioChannels")? ?? 2, 1, peebee.pick.MOST_CHANNELS)
     }
     make_plan(i, r, beside, a.q("PlaySessionId") ?? "", a.user()?, st)
 }

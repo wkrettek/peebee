@@ -133,6 +133,9 @@ A sheet of 100 is made when an app asks for it, on a second thread, so that post
   hour with a network drive, which can't tell us about changes.
 - **Nothing polls.** Threads wait on events. PERF-4 measures it.
 - **`State.items` is always in name order.** A list by name is a walk, not a sort.
+- **A scan is saved for 10 ms at a time,** and requests are answered in between, because the first one of a very
+  large library takes seconds. `State.items` changes once, when all of it is saved. A change that must not be
+  overtaken by the rest calls `finish_saving` first. `perf/big.mjs` measures a small and a very large library.
 - **What a list needs is worked out when a scan is saved:** names folded for search and sorting, and how
   many episodes a show has. If you change the `items` table, raise `SHAPE` in `store.blood`. The table is
   then emptied and scanned again at the next start.

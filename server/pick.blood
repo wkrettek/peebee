@@ -143,6 +143,10 @@ priv fn height_for(rate: i64) -> i64 {
 
 /// What the sound may take of a limited connection.
 pub const SOUND_RATE: i64 = 128000
+/// The highest rate we encode a picture at, whatever an app says it can take.
+pub const MOST_RATE: i64 = 200000000
+/// And the most speakers we encode sound for.
+pub const MOST_CHANNELS: i64 = 8
 
 /// Chooses for a device that described itself in `profile`. One that didn't gets the file.
 pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> Way {
@@ -164,7 +168,7 @@ pub fn choose(i: peebee.Item, profile: Option<view std.json.Value>, w: Wish) -> 
         let sounds = peebee.field(t, "AudioCodec")
         if !has(videos, "h264") || !has(sounds, "aac") { continue }
         let most = std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2
-        let r = plan(v, audio, w, too_much, std.num.max(most, 1))
+        let r = plan(v, audio, w, too_much, std.num.max(std.num.min(most, MOST_CHANNELS), 1))
         if r.copy_video && !allowed(p, "Video", "ts", v) {
             r.copy_video = false
             r.height = height_for(r.video_rate)
@@ -185,7 +189,7 @@ priv fn repack(p: std.json.Value, list: view std.json.Value, v: peebee.Track, au
         if peebee.field(t, "Type") != "Video" || !peebee.field(t, "Protocol").eq_ignore_ascii_case("hls") || !has(peebee.field(t, "Container"), "mp4") { continue }
         let sounds = peebee.field(t, "AudioCodec")
         if !has(peebee.field(t, "VideoCodec"), v.codec) { continue }
-        let r = plan(v, audio, w, false, std.num.max(std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2, 1))
+        let r = plan(v, audio, w, false, std.num.max(std.num.min(std.num.parse_i64(said(t, "MaxAudioChannels")) ?? 2, MOST_CHANNELS), 1))
         r.mp4 = true
         r.copy_video = true
         r.height = 0
@@ -216,7 +220,7 @@ priv fn plain(i: peebee.Item, w: Wish) -> Way {
 pub fn stream_carries(codec: str) -> bool { match codec { "aac" | "ac3" | "eac3" | "mp3" => true, _ => false } }
 
 priv fn plan(v: peebee.Track, audio: Option<view peebee.Track>, w: Wish, too_much: bool, channels: i64) -> Recipe {
-    let rate = if w.rate > 0 { std.num.max(w.rate - SOUND_RATE, 64000) } else { 0 }
+    let rate = if w.rate > 0 { std.num.min(std.num.max(w.rate - SOUND_RATE, 64000), MOST_RATE) } else { 0 }
     // Hardly anything but a computer's own player takes H.264 with more than 8 bits.
     let copy_video = w.copy_video && w.draw is .None && !too_much && v.codec == "h264" && v.bits <= 8 && v.range == "SDR"
     let r = Recipe { video: v.index, audio: .None, copy_video, copy_audio: false, video_rate: rate, height: if copy_video { 0 } else { height_for(rate) }, channels, draw: w.draw }
@@ -283,6 +287,17 @@ test "a browser's choices" {
     assert way(film("h264", "aac", "/a.mp4"), Wish { direct: false, copy_video: false })? == "encode 0 0, copy 2 2"
     assert way(film("hevc", "aac", "/a.mkv"), Wish { stream: false })? == "nothing"
 }
+test "a device that claims to take anything" {
+    let i = film("hevc", "aac", "/a.mkv")?
+    // Nothing says how many speakers this sound is for.
+    i.media.tracks[2].channels = 0
+    let p = std.json.Value.parse(BROWSER.replace("\"MaxAudioChannels\":\"2\"", "\"MaxAudioChannels\":\"${std.i64.MAX}\""))?
+    let .Stream(r) = choose(i, .Some(p), Wish { rate: std.i64.MAX, copy_audio: false }) else {
+        assert false
+        return
+    }
+    assert r.video_rate == MOST_RATE && r.channels == MOST_CHANNELS
+}
 test "a subtitle made of pictures" {
     let i = film("h264", "aac", "/a.mp4")?
     assert way(i, Wish { draw: .Some(3) })? == "encode 0 0, copy 2 2" && way(i, Wish { draw: .Some(3), shows: true })? == "direct"
@@ -295,6 +310,8 @@ priv fn repacked(codec: str, sound: str, lists: str, rules: str, w: Wish) -> str
     match choose(i, .Some(p), w) { .Stream(r) => "${if r.mp4 { "mp4" } else { "ts" }} ${r.copy_video} ${r.copy_audio}", _ => "no" }
 }
 test "newer pictures are repacked for a device that takes them" {
+    // However many speakers it claims.
+    assert repacked("av1", "dts", r#"{"Type":"Video","Container":"mp4","Protocol":"hls","VideoCodec":"av1","AudioCodec":"aac","MaxAudioChannels":"9223372036854775807"}"#, "", Wish {})? == "mp4 true false"
     let mp4 = r#"{"Type":"Video","Container":"mp4","Protocol":"hls","VideoCodec":"av1,hevc,h264","AudioCodec":"aac,opus","MaxAudioChannels":"2"}"#
     let ts = r#"{"Type":"Video","Container":"ts","Protocol":"hls","VideoCodec":"h264","AudioCodec":"aac"}"#
     assert repacked("av1", "opus", mp4, "", Wish {})? == "mp4 true true" && repacked("hevc", "dts", mp4, "", Wish {})? == "mp4 true false"

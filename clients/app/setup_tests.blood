@@ -31,6 +31,34 @@ test "a server that nobody has set up" {
     assert a.screen() == .AddLibrary && a.me.admin && a.pass.value == "" && a.again.value == ""
 }
 
+/// Someone who types a name and password on a server where an account was made, but setup not finished.
+fn begun_before() -> App {
+    let a = started()
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: r#"{"StartupWizardCompleted":false}"# })
+    a.name.set("fin")
+    a.pass.set("a")
+    a.again.set("a")
+    press(mut a, .CreateAccount)
+    let (made, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: made, status: 403, body: "" })
+    let (done, _, end, _, _) = request(mut a)
+    assert end == "http://s/Startup/Complete"
+    a.hear(.Reply { id: done, status: 204, body: "" })
+    a
+}
+
+test "setting up goes on from where it stopped" {
+    let a = begun_before()
+    let (signed, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: signed, status: 200, body: r#"{"User":{"Id":"u1","Name":"fin","Policy":{"IsAdministrator":true}},"AccessToken":"tok"}"# })
+    assert a.screen() == .AddLibrary
+    let b = begun_before()
+    let (other, _, _, _, _) = request(mut b)
+    b.hear(.Reply { id: other, status: 401, body: "" })
+    assert b.screen() == .SignIn && b.note == "Wrong name or password" && !b.first
+}
+
 test "a server that is set up already" {
     let a = started()
     let (id, _, _, _, _) = request(mut a)

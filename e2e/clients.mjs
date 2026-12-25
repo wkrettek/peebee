@@ -73,6 +73,18 @@ class Web extends Client {
   type(text) { return this.page.keyboard.type(text) }
   key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
   screenshot(path) { return this.page.screenshot({ path }) }
+  /// A finger that goes down at the first of `points`, along the others, and up. Two points are a tap if
+  /// they are the same. It rests for `rest` ms before it lets go, and without a rest it is a flick.
+  async touch(points, rest = 0) {
+    this.cdp ??= await this.ctx.newCDPSession(this.page)
+    const at = (type, ...touchPoints) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    await at('touchStart', points[0])
+    for (let i = 1; i < points.length; i++) for (let n = 1; n <= 8; n++) {
+      const [a, b] = [points[i - 1], points[i]]; await at('touchMove', { x: a.x + (b.x - a.x) * n / 8, y: a.y + (b.y - a.y) * n / 8 }); await sleep(12)
+    }
+    if (rest) { await sleep(rest); await at('touchMove', points.at(-1)) }
+    await at('touchEnd')
+  }
   async resize(width, height) { await this.page.setViewportSize({ width, height }); await sleep(500) }
   async size() { return this.page.viewportSize() }
   /// The icons that the page names, as the server sends them.
