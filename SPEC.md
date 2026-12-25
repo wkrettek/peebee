@@ -82,6 +82,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
 | DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
+| DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
+| DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
+| DIFF-802 | A film whose rating nobody has looked up, and someone with an age limit, or with tags that they may or may not see | shows it | hides it. A film that Jellyfin knew and had no rating for is still shown, unless its kind is blocked | It could be anything, and Peebee looks up no ratings yet |
+| DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -124,7 +128,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 |---|---|
 | MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
-| MOVE-3 | Whoever couldn't see or do everything in Jellyfin can't sign in until an administrator gives them a password, because we have no such limits yet. The log says so, and what else stays behind. |
+| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 
 ### Who can see what
@@ -207,6 +211,20 @@ shares one address.
 | USER-6 | Deleting a user ends their sign-ins. |
 | USER-7 | `/Users/Public`, which apps ask for before anyone signs in, answers with an empty list. It never names anyone. |
 | USER-8 | An administrator can set another user's password without knowing the old one. That user is then signed out everywhere. |
+
+### Limits
+
+An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin. They count for administrators too.
+
+| ID | Behaviour |
+|---|---|
+| LIMIT-1 | Someone who sees only some libraries finds nothing of the others: not in lists, searches, counts, filters, "latest", "next up" or "continue watching", and not by its ID. Asking for it, its picture, its file, its subtitles or its stream is 404, as if it weren't there, and so is marking it. |
+| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. |
+| LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
+| LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
+| LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
+| LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
+| LIMIT-7 | Open apps hear only of new films that their user may see. |
 
 ### Libraries
 

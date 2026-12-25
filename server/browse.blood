@@ -5,7 +5,7 @@ namespace peebee.browse
 
 pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock } fails { peebee.Refuse } {
     match a.route {
-        "GET userviews" => .Some(views(st))
+        "GET userviews" => .Some(views(a.user()?.id, st))
         "GET items" => {
             // The top of everything is the libraries themselves.
             let top = !a.q_is("recursive", "true") && a.q("parentId") is .None && a.q("ids") is .None && term(a).is_empty()
@@ -23,25 +23,30 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
     }
 }
 
-priv fn views(st: peebee.State) -> peebee.Answer { listed(st, 0, st.libraries.len(), 0) }
+priv fn views(user: peebee.Id, st: peebee.State) -> peebee.Answer {
+    let mine = st.libraries_of(user)
+    listed(user, mine, st, 0, mine.len(), 0)
+}
 
 /// The libraries as a list like any other. Nothing that narrows a list fits one, but a name.
 priv fn page_of_views(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
     let limit = a.q_int("limit")? ?? -1
     let narrow = Narrow.of(a)?
-    let total = if narrow.none { 0 } else { st.libraries.len() }
+    let user = a.user()?.id
+    let mine = st.libraries_of(user)
+    let total = if narrow.none { 0 } else { mine.len() }
     let from = std.num.min(start, total)
-    listed(st, from, if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }, start, .Some(total))
+    listed(user, mine, st, from, if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }, start, .Some(total))
 }
-priv fn listed(st: peebee.State, from: u64, to: u64, start: u64, total: Option<u64> = .None) -> peebee.Answer {
+priv fn listed(user: peebee.Id, mine: Vec<peebee.Library>, st: peebee.State, from: u64, to: u64, start: u64, total: Option<u64> = .None) -> peebee.Answer {
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
     j.open("[")
-    for l in st.libraries.view_of()[from..to] { peebee.dto.view(mut j, l, st) }
+    for l in mine.view_of()[from..to] { peebee.dto.view(mut j, l, user, st) }
     j.close("]")
-    j.n("TotalRecordCount", (total ?? st.libraries.len()).to_i64())
+    j.n("TotalRecordCount", (total ?? mine.len()).to_i64())
     j.n("StartIndex", start.to_i64())
     j.close("}")
     j.reply()
@@ -50,12 +55,12 @@ priv fn listed(st: peebee.State, from: u64, to: u64, start: u64, total: Option<u
 priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let j = peebee.J.new()
     if st.place(id) is .Some(n) {
-        items(mut j, [n], user, mut st, peebee.dto.Detail { full: true })
+        items(mut j, [n], user, mut st, peebee.dto.Detail { full: true, stay: stays(user, st) })
         return j.reply()
     }
     for l in st.libraries {
         if l.id != id { continue }
-        peebee.dto.view(mut j, l, st)
+        peebee.dto.view(mut j, l, user, st)
         return j.reply()
     }
     fail peebee.Refuse { status: 404 }
@@ -73,7 +78,7 @@ priv fn ancestors(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { 
         for up in [i.season, i.series] { if up is .Some(id) && st.place(id) is .Some(n) { above.push(n) } }
     } else if !st.libraries.any({ l => l.id == library }) { fail peebee.Refuse { status: 404 } }
     items(mut j, above, user, mut st, peebee.dto.Detail {})
-    if library != a.ids[0] { for l in st.libraries { if l.id == library { peebee.dto.view(mut j, l, st) } } }
+    if library != a.ids[0] { for l in st.libraries { if l.id == library { peebee.dto.view(mut j, l, user, st) } } }
     j.close("]")
     j.reply()
 }
@@ -86,15 +91,19 @@ priv fn items(mut j: peebee.J, places: [u64], user: peebee.Id, mut st: peebee.St
     st.made.keep(move made)
 }
 
-/// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count.
-pub fn window(a: peebee.Ask, found: Vec<u64>, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+priv fn stays(user: peebee.Id, st: peebee.State) -> bool { if st.user(user) is .Some(u) { u.rights.stay || u.rights.mute } else { true } }
+
+/// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count. Every list ends here, so
+/// what someone may not see is left out here too, in case whoever made the list forgot.
+pub fn window(a: peebee.Ask, move found: Vec<u64>, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    st.leave_seen(user, mut found)
     let total = found.len()
     let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
     let limit = a.q_int("limit")? ?? -1
     let from = std.num.min(start, total)
     let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
-    let user = a.user()?.id
-    let d = peebee.dto.Detail { fields: a.q_all("fields") }
+    let d = peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st) }
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
@@ -269,6 +278,7 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     let state = peebee.watch.Wanted.of(a)
     out = st.made.find(kinds, term)
     if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
+    st.leave_seen(user, mut out)
     if narrow.any { out.retain { n => narrow.has(st.items[n]) } }
     if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
     // Only the part that is shown has to be in order, unless it is about what comes before and after an item.
@@ -410,14 +420,14 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     for n in st.made.latest() {
         if found.len() >= limit { break }
         let i = st.items[n]
-        if library is .Some(l) && i.library != l { continue }
+        if library is .Some(l) && i.library != l || !st.sees(me, i.id) { continue }
         if i.kind is .Movie {
             if films && fits(i.id, seen, me, st) { found.push(n) }
             continue
         }
         if whole {
             if kinds.contains(.Series) && (seen is .None || seen == .Some(peebee.watch.watched(i, me, st))) { found.push(n) }
-            if kinds.contains(.Season) { for s in 0..st.items.len() { if st.items[s].kind is .Season && st.items[s].series == .Some(i.id) && (seen is .None || seen == .Some(peebee.watch.watched(st.items[s], me, st))) { found.push(s) } } }
+            if kinds.contains(.Season) { for s in 0..st.items.len() { if st.items[s].kind is .Season && st.items[s].series == .Some(i.id) && st.sees(me, st.items[s].id) && (seen is .None || seen == .Some(peebee.watch.watched(st.items[s], me, st))) { found.push(s) } } }
             continue
         }
         if !shows { continue }
@@ -429,7 +439,7 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     // By itself an episode may be older than its show's newest.
     if !grouped { found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) } }
     let user = a.user()?.id
-    let d = peebee.dto.Detail { fields: a.q_all("fields") }
+    let d = peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st) }
     let j = peebee.J.new()
     j.open("[")
     items(mut j, found, user, mut st, d)
@@ -437,8 +447,8 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     j.reply()
 }
 
-/// Whether this user has watched it or not, as asked.
-priv fn fits(id: peebee.Id, seen: Option<bool>, user: peebee.Id, st: peebee.State) -> bool { seen is .None || seen == .Some(st.watch(user, id).played) }
+/// Whether this user may see it, and has watched it or not, as asked.
+priv fn fits(id: peebee.Id, seen: Option<bool>, user: peebee.Id, st: peebee.State) -> bool { st.sees(user, id) && (seen is .None || seen == .Some(st.watch(user, id).played)) }
 
 /// The show a request names, or 404.
 priv fn show(a: peebee.Ask, st: peebee.State) -> peebee.Id fails { peebee.Refuse } {
@@ -466,6 +476,7 @@ priv fn episodes(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Ref
         if number is .Some(_) && i.season_number != number { continue }
         out.push(n)
     }
+    st.leave_seen(a.user()?.id, mut out)
     // None is missing.
     if a.q_is("isMissing", "true") { return [] }
     if a.q_id("startItemId")? is .Some(first) {
