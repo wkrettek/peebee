@@ -2157,6 +2157,25 @@ describe('updating', { concurrency: false, timeout: 60000 }, () => {
     // A file where the folder has to be.
     const [bad] = lay(l), inside = () => { const d = new db(join(bad, 'peebee.db')), all = d.prepare('SELECT name, sql FROM sqlite_master').all().concat(d.prepare('SELECT * FROM settings').all()); d.close(); return all }, was = inside(); writeFileSync(join(bad, 'copies'), 'x'); await assert.rejects(open(bad), /exited|did not answer/); assert.deepEqual(inside(), was)
   })
+  test('UPDATE-1093 UPDATE-1094 UPDATE-1095 a damaged or lost database, and a copy put back', async () => {
+    if (!ours) return
+    const bin = process.env.PEEBEE ?? join(dirname(dirname(fileURLToPath(import.meta.url))), 'build/peebee'), run = async (dir, ...more) => { const r = spawnSync(bin, ['--data', dir, '--port', `${await freePort()}`, ...more], { encoding: 'utf8', timeout: 3000 }); return [r.status, r.stderr] }
+    const [dir] = lay(layouts().at(-2)), [n] = await open(dir); await n.stop(); const at = join(dir, 'peebee.db'), good = readFileSync(at), kept = join(dir, 'copies', copies(dir)[0]), pages = good.length / 4096
+    const spoil = f => { rmSync(`${at}-wal`, { force: true }); rmSync(`${at}-shm`, { force: true }); const b = Buffer.from(good); writeFileSync(at, f(b) ?? b) }
+    for (const f of [b => { b.fill(0, 0, 100) }, b => b.subarray(0, (pages >> 1) * 4096), b => { b.fill(0x5a, 4096, 8192) }, b => { b.fill(0, b.length - 4096) }, () => Buffer.from('hello '.repeat(1000))]) {
+      spoil(f); const [code, said] = await run(dir); assert.equal(code, 1, said); assert.match(said, /database in .* is damaged\. There is a copy from 2\d+-\d\d-\d\d, .*--restore /); assert.ok(said.includes(kept), said)
+    }
+    for (const [how, f] of [['empty', () => writeFileSync(at, '')], ['gone', () => rmSync(at)]]) { f(); const [code, said] = await run(dir); assert.equal(code, 1, said); assert.match(said, new RegExp(`is ${how}, but this server was set up before.*--restore `)) }
+    // A file that is no copy changes nothing, and nor does one that isn't there.
+    spoil(() => Buffer.from('broken')); for (const f of [file('Red Tide (2019)'), join(dir, 'nothing')]) { assert.equal((await run(dir, '--restore', f))[0], 1); assert.equal(readFileSync(at, 'utf8'), 'broken') }
+    const [code, said] = await run(dir, '--restore', kept); assert.equal(code, 0, said); const aside = /which is now (\S+\.db)/.exec(said)[1]; assert.equal(readFileSync(aside, 'utf8'), 'broken'); assert.ok(existsSync(kept)); assert.equal(statSync(at).mode & 0o77, 0)
+    const works = async d => { const [m, c] = await open(d); try { assert.equal((await c.get('/Users/Me')).status, 200); await until('the film', async () => (await c.movies()).Items.length === 1, 20000); assert.equal((await c.state(film)).Played, true) } finally { await m.stop() } }
+    await works(dir); const other = join(data(), 'elsewhere'); assert.equal((await run(other, '--restore', kept))[0], 0); await works(other)
+    // Without a copy it says that too, and a new folder is still a new server.
+    rmSync(join(dir, 'copies'), { recursive: true }); rmSync(at); assert.match((await run(dir))[1], /is gone, but .*There is no copy/); const fresh = data(), [m, c] = await open(fresh); assert.equal((await c.get('/System/Info/Public')).json.StartupWizardCompleted, false)
+    // Setting it up is enough.
+    await finishSetup(m.url); await m.stop(); for (const e of ['', '-wal', '-shm']) rmSync(join(fresh, `peebee.db${e}`), { force: true }); assert.match((await run(fresh))[1], /is gone, but this server was set up/)
+  })
   test('UPDATE-1092 back to how it was', async () => {
     if (!ours) return
     // As docs/updating.md says. Real older versions were tried by hand.

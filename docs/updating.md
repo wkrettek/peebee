@@ -17,10 +17,23 @@ The last three copies are kept. They hold everyone's password hashes and sign-in
 ## Going back to the version before
 
 1. Stop Peebee.
-2. In the data folder, move `peebee.db`, `peebee.db-wal` and `peebee.db-shm` somewhere else. The last two aren't
-   always there.
-3. Copy the newest file from `copies` to `peebee.db`. If there is one of the same name that ends in `-wal`, copy
-   that to `peebee.db-wal`.
-4. Start the old version.
+2. Put the newest copy back: `peebee --data /srv/peebee --restore /srv/peebee/copies/peebee-2026-12-25T10-11-32.db`.
+   The database that was there is kept beside it, as `replaced-` and the date.
+3. Start the old version.
+
+An old version that doesn't know `--restore`: use the new one for step 2.
 
 What was watched since the update isn't in the copy.
+
+## If the database is damaged or gone
+
+Peebee doesn't start then. It says so, and which copy is the newest, with the command to put it back.
+
+If it says that the database is **gone** and you have a drive just for it, look first whether that is mounted.
+
+A damaged database isn't thrown away: `--restore` only moves it aside.
+
+## Moving to another computer
+
+Stop Peebee, copy the whole data folder, and start it there. With only a copy of the database, use `--restore` in a new
+folder: users, sign-ins and what was watched are in it. Pictures that someone uploaded are not.

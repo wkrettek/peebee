@@ -1,7 +1,7 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", renamed: Vec<move_in.Renamed> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", restore: str = "", renamed: Vec<move_in.Renamed> = [] }
 priv struct BadOption { text: str }
 
 priv const USAGE: str = """
@@ -19,6 +19,9 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [
   --folder OLD=NEW
                with --jellyfin: a folder has another name here, such as /media=/mnt/films
 
+peebee --data DIR --restore FILE
+               put a copy of the database, such as one from DIR/copies, in its place. The one that was there is
+               moved aside. Starts no server
 peebee --check-video
                try what the graphics chip here can do, and print a report. Starts no server
 
@@ -44,7 +47,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
                 o.help = true
                 return o
             }
-            "--data" | "--web" | "--port" | "--proxy" | "--jellyfin" | "--folder" => {}
+            "--data" | "--web" | "--port" | "--proxy" | "--jellyfin" | "--folder" | "--restore" => {}
             _ => fail BadOption { text: "unknown option $name" }
         }
         let value = if i < args.len() { args[i].clone() } else { "" }
@@ -54,6 +57,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
             "--data" => o.data = value
             "--web" => o.web = value
             "--jellyfin" => o.jellyfin = value
+            "--restore" => o.restore = value
             "--folder" => {
                 let at = value.find("=") catch { std.NotFound { .. } => fail BadOption { text: "--folder needs both names, like /media=/mnt/films" } }
                 o.renamed.push(move_in.Renamed { was: bare(value[..at].clone()), is: bare(value[at + 1..].clone()) })
@@ -95,6 +99,7 @@ pub fn main() -> u8 {
             std.os.Errno { code } => "system error $code"
             move_in.Cannot { why } => why
             port.Taken { why } => why
+            copies.Lost { why } => why
             e => "the database in ${o.data} can't be opened ($e). Is the disk full or broken, or may peebee not write there?"
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
@@ -117,7 +122,7 @@ pub fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
 
 /// Serves until the process is asked to stop.
 priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
-    fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot, port.Taken }
+    fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot, port.Taken, copies.Lost }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -134,6 +139,13 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         .None
     } }
     defer if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+    if !o.restore.is_empty() {
+        let aside = copies.restore(o.data, o.restore)?
+        keep_private("${o.data}/peebee.db")
+        std.sys.Stdio.eprintln("peebee: put ${o.restore} in the place of the database in ${o.data}${if aside is .Some(there) { ", which is now $there" } else { "" }}. Now start the server as usual")
+        return
+    }
+    copies.look(o.data)?
     keep_private("${o.data}/peebee.db")
     let database = "${o.data}/peebee.db"
     let why = try {
@@ -150,7 +162,14 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         e => e
     }
     // The disk is full or read-only. Films can be played all the same, from what the database says now.
-    let (loaded, own) = read_copy(database) catch { _ => fail why }
+    let (loaded, own) = read_copy(database) catch {
+        // Not set up yet, laid out by another version, or there was no room for the copy.
+        sql.Error.Usage | std.sys.IoError { .. } | std.os.Errno { .. } => fail why
+        _ => {
+            if copies.damage(o.data) is .Some(what) { fail copies.Lost { why: what } }
+            fail why
+        }
+    }
     // Nothing is kept in this one, which is empty and in memory. All that is to be saved waits until the real one
     // opens. It isn't `sql.sqlite.Memory`, because with a second kind of database Blood builds everything that
     // uses one a second time: 2 MB of program, and of memory.
@@ -208,6 +227,7 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
             for n in notes { std.sys.Stdio.eprintln("peebee: $n") }
         }
     }
+    if loaded.ready { copies.mark_used(o.data) }
     let own = loaded.own_port()?
     (move loaded, own)
 }
