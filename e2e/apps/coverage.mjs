@@ -1,9 +1,9 @@
 // Which of Jellyfin's calls Peebee answers, by area: node e2e/apps/coverage.mjs [AREA|--missing]
 // Asks for each call in Jellyfin's own description, with real IDs, and counts those that aren't "no such
 // address". An answer isn't proof that it is right: SPEC.md and its tests say that.
-import { readFileSync } from 'node:fs'
+import { description } from './description.mjs'
 import { readyServer } from '../lib.mjs'
-const spec = JSON.parse(readFileSync(process.env.OPENAPI ?? `${process.env.HOME}/.peebee/openapi.json`)), only = process.argv[2], every = only === '--missing'
+const spec = description(), only = process.argv[2], every = only === '--missing'
 const { server, admin: api } = await readyServer(), film = (await api.movie('Red Tide')).Id, show = (await api.items('recursive=true&includeItemTypes=Series')).Items[0].Id
 const areas = new Map(), 
   // These would end the run. Peebee has the ones that say true.

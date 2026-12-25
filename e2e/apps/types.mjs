@@ -1,19 +1,11 @@
 // Checks answers against Jellyfin's own description of its API, as an app with strict types would:
 // every field that can't be null must be there, and each must have the type, format or name it should.
 //   TARGET=peebee|jellyfin node e2e/apps/types.mjs
-// Real Jellyfin gives the description (/api-docs/openapi.json). It is kept in ~/.peebee, not here.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { description } from './description.mjs'
 import { deviceHeader, readyServer } from '../lib.mjs'
 
-const kept = join(process.env.PEEBEE_TOOLS ?? join(process.env.HOME, '.peebee'), 'jellyfin-api.json')
 const { server, admin } = await readyServer()
-if (!existsSync(kept)) {
-  if (process.env.TARGET !== 'jellyfin') { console.error('Run it once with TARGET=jellyfin, to get the description.'); await server.close(); process.exit(2) }
-  const r = await admin.get('/api-docs/openapi.json'); if (r.status !== 200) throw Error(`the description: ${r.status}`)
-  writeFileSync(kept, r.text)
-}
-const doc = JSON.parse(readFileSync(kept, 'utf8')), found = new Map()
+const doc = description(), found = new Map()
 const FORMATS = {
   uuid: /^([0-9a-f]{32}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i, 'date-time': /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$/,
   int32: v => Number.isInteger(v) && Math.abs(v) < 2 ** 31, int64: Number.isInteger,

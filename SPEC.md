@@ -73,6 +73,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-773 | Someone turns off remembering the sound they chose, but not the subtitle, or the other way round | forgets both at the next film | forgets the one | They are two settings |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
+| DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -202,7 +203,8 @@ shares one address.
 | BROWSE-9 | An unknown item is 404. |
 | BROWSE-11 | Search ignores accents, and finds `ß` by `ss`. Names in any script are found. |
 | BROWSE-12 | Names sort the way people read them: "Film 2" before "Film 10", and "É" with "E". |
-| BROWSE-10 | "Latest" lists films and whole shows, never single episodes, and respects `limit`. |
+| BROWSE-10 | "Latest" lists films and shows, the newest first, and respects `limit`. |
+| BROWSE-24 | "Recently added" leaves out what this user has watched, unless their settings say otherwise or `isPlayed` asks for it. A show with one new episode shows that episode, and one with more shows itself. `groupItems=false` gives every episode. |
 | BROWSE-13 | Without a sort, a search gives names that start with the text first. |
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
@@ -223,7 +225,8 @@ shares one address.
 | SHOW-2 | Episodes can be limited to one season. |
 | SHOW-3 | A show and a season count their unwatched episodes, and are watched when that reaches 0. |
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
-| SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. |
+| SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
+| SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |

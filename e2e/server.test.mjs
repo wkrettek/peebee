@@ -344,7 +344,7 @@ describe('libraries and browsing', { concurrency: false }, () => {
     assert.deepEqual([v.Width, v.Height, s.Language], [320, 180, 'eng'])
   })
   test('BROWSE-9 an unknown item is 404', async () => assert.equal((await api.get(`/Items/${NOWHERE}?userId=${api.userId}`)).status, 404))
-  test('BROWSE-10 latest has films and shows, not episodes', async () => {
+  test('BROWSE-10 latest has films and shows', async () => {
     const all = (await api.get(`/Items/Latest?userId=${api.userId}`)).json
     assert.deepEqual(all.map(i => plain(i.Name)).sort(), [...byName, 'Fin Tales'].sort())
     assert.deepEqual([...new Set(all.map(i => i.Type))].sort(), ['Movie', 'Series'])
@@ -870,6 +870,14 @@ describe('watch state', { concurrency: false }, () => {
     const e = await api.episodes(); await api.watched(e[0].Id); assert.deepEqual(await left(), [2, false])
     await api.watched(e[1].Id); await api.watched(e[2].Id); assert.deepEqual(await left(), [0, true])
   })
+  T('BROWSE-24 what is new to this user', async () => {
+    const latest = async (q = '') => (await api.get(`/Items/Latest?userId=${api.userId}${q}`)).json.map(i => `${i.Type} ${plain(i.Name)}`).sort(), e = await api.episodes(), films = ['Movie A Green Sea', 'Movie Blue Reef', 'Movie Deep Trench', 'Movie Long Drift'], red = (await api.movie('Red Tide')).Id
+    await api.watched(red); await api.watched(e[0].Id); assert.deepEqual(await latest(), [...films, 'Series Fin Tales']); assert.deepEqual(await latest('&isPlayed=true'), ['Episode Fin Tales S01E01', 'Movie Red Tide'])
+    assert.deepEqual(await latest('&groupItems=false'), ['Episode Fin Tales S01E02', 'Episode Fin Tales S02E01', ...films])
+    await api.watched(e[1].Id); assert.deepEqual(await latest(), ['Episode Fin Tales S02E01', ...films]); await api.watched(e[2].Id); assert.deepEqual(await latest(), films); assert.deepEqual(await latest('&includeItemTypes=Series'), [])
+    const settings = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...(await api.get('/Users/Me')).json.Configuration, HidePlayedInLatest: on })).status, 204)
+    await settings(false); assert.deepEqual(await latest(), [...films, 'Movie Red Tide', 'Series Fin Tales']); await settings(true)
+  })
   T('SHOW-4 next up follows the last episode watched', async () => {
     const e = await api.episodes()
     await api.watchTo(e[0].Id, 8); assert.deepEqual(await nextUp(), [[1, 2]])
@@ -1158,6 +1166,17 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))
     assert.ok(existsSync(join(dir, 'Extra One (2001)/Extra One (2001).mp4'))); assert.equal((await api.movies()).TotalRecordCount, 5)
+  })
+  test('SHOW-10 DIFF-1132 shows that were only begun', async () => {
+    const root = mkdtempSync(join(tmp, 'begun-')), long = file('Long Drift (2010)'); for (const s of ['Halfway', 'Untouched', 'Under Way']) { mkdirSync(join(root, s, 'Season 01'), { recursive: true }); for (const e of [1, 2]) copyFileSync(long, join(root, s, 'Season 01', `${s} S01E0${e}.mp4`)) }
+    assert.equal((await addLibrary(api, 'Begun', 'tvshows', root)).status, 204); const lib = (await api.get('/UserViews')).json.Items.find(v => v.Name === 'Begun').Id, own = async (q = '') => (await api.items(`recursive=true&parentId=${lib}&${q}`)).Items
+    await scan(api, 'the shows', async () => { const e = await own('includeItemTypes=Episode'); return e.length === 6 && e.every(i => i.RunTimeTicks) }); const id = async n => (await own()).find(i => i.Name === n).Id
+    const up = async (q = '') => (await api.get(`/Shows/NextUp?userId=${api.userId}&parentId=${lib}${q}`)).json.Items.map(i => i.Name).sort()
+    await api.watchTo(await id('Halfway S01E01'), 100); await api.watched(await id('Under Way S01E01')); assert.deepEqual(await up(), ['Halfway S01E01', 'Under Way S01E02'])
+    assert.deepEqual(await up('&enableResumable=false'), ['Under Way S01E02']); assert.deepEqual(await up('&nextUpDateCutoff=2099-01-01T00:00:00Z'), []); assert.deepEqual(await up(`&seriesId=${await id('Untouched')}`), ['Untouched S01E01'])
+    const kinds = r => [...new Set((r.json.Items ?? r.json).map(i => i.Type))].sort(); assert.deepEqual(kinds(await api.get(`/UserItems/Resume?userId=${api.userId}&parentId=${lib}`)), differs({ jellyfin: ['Episode', 'Season', 'Series'], peebee: ['Episode'] }))
+    await api.watched(await id('Halfway S01E01'), false); await api.watched(await id('Under Way S01E01'), false);
+    assert.equal((await api.del('/Library/VirtualFolders?name=Begun')).status, 204)
   })
   // Last, because its libraries stay.
   test('IMG-3 pictures of shows, and by other names', async () => {
