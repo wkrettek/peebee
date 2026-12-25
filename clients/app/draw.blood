@@ -23,7 +23,7 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
     let t = ui.Theme.dark()
     let lit = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
     let look = v.style(ui.Style {
-        font: BUTTON_FONT, bg: .Some(t.surface), color: .Some(t.text), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 6.0)
+        font: lettered(BUTTON_FONT, label), bg: .Some(t.surface), color: .Some(t.text), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 6.0)
         hover_bg: .Some(ui.Color.over_srgb(t.surface, lit, 0.07)), pressed_bg: .Some(ui.Color.over_srgb(t.surface, lit, 0.14)), focus_for: v.scope_id().child(key)
     })
     let wide = button_width(mut v, label)
@@ -33,7 +33,8 @@ const BUTTON_FONT: ui.Font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
 
 /// The room that `words` take on one line. Where `ui` can't ask the system, as in a browser, it only counts
 /// the letters, so a W is as wide as an i. Then the letters of Inter tell, one of the widest fonts for screens.
-fn width(mut v: ui.View<Msg>, words: str, font: ui.Font) -> f32 {
+fn width(mut v: ui.View<Msg>, words: str, plain: ui.Font) -> f32 {
+    let font = lettered(plain, words)
     if v.measure_text("W", font) != v.measure_text("i", font) { return v.measure_text(words, font) }
     let hundredths: u64 = 0
     for c in words.chars() {
@@ -60,7 +61,7 @@ fn say(mut v: ui.View<Msg>, key: str, words: str, look: ui.Style) {
     let w = as_wide(mut v, words, look.font, around)
     // Its height would come from the same guess, and be that of two lines for words with narrow letters.
     let h: ui.Sizing = if w is .Fixed(_) { .Fixed((look.font.effective_pt() * 1.25).ceil() + look.pad.top + look.pad.bottom) } else { .Hug }
-    v.text_box(key, words, w, h, v.style(look))
+    v.text_box(key, words, w, h, v.style(ui.Style { font: lettered(look.font, words), ..look }))
 }
 
 /// A button of `ui.kit` in another colour, or one that can't be pressed. `says` is for a screen reader.
@@ -235,7 +236,7 @@ fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 v.button_box("open", f.label(), .Fill, .Fill, face, .Choose(f.address.clone()))
                 v.col("face", ui.Box { h: .Fill, justify: .Center, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
                     for (key, words, ink) in [("title", f.title(), t.text), ("place", f.place(), t.muted)] {
-                        v.text(key, wrap(mut v, words, font, room - 40.0, 1)[0], v.style(ui.Style { color: .Some(ink), font }))
+                        say(mut v, key, wrap(mut v, words, font, room - 40.0, 1)[0], ui.Style { color: .Some(ink), font })
                         v.decorative()
                     }
                 }
@@ -249,7 +250,7 @@ fn field(f: ui.TextField, t: ui.Theme, mut v: ui.View<Msg>) -> ui.FieldSpec {
     // `ui` draws an empty box's name inside it, in the text's colour, as if it had been typed. The
     // name is already above the box, so that one is drawn in the box's own colour.
     let ink = if f.value.is_empty() { t.surface } else { t.text }
-    ui.FieldSpec { h: .Fixed { pt: 40.0 }, style: v.style(ui.Style { bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text), border: .Some(t.border), radius: 8.0, pad: ui.Insets.xy(12.0, 11.0) }) }
+    ui.FieldSpec { h: .Fixed { pt: 40.0 }, style: v.style(ui.Style { font: lettered(ui.Style {}.font, f.value), bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text), border: .Some(t.border), radius: 8.0, pad: ui.Insets.xy(12.0, 11.0) }) }
 }
 
 /// A box's name, for people who can see it. Screen readers get it from the box itself.

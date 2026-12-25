@@ -91,6 +91,16 @@ pub enum Answer {
 
 pub fn status(code: u16) -> Answer { .Reply(http.Response.empty(code)) }
 
+/// A date as apps write it, in nanoseconds since 1970, or 400. It may leave out the time, the seconds and the zone.
+pub fn moment(text: str) -> i64 fails { Refuse } {
+    let t = text.trim().replace(" ", "T")
+    let at = t.find("T") ?? t.len()
+    let time: str = if at < t.len() { t[at + 1..].clone() } else { "00:00:00Z" }
+    let zone = !time.is_empty() && (time.ends_with("Z") || time.ends_with("z") || time.contains("+") || time.contains("-"))
+    if !zone { time = if time.len() == 5 { "$time:00Z" } else { "${time}Z" } }
+    (std.time.parse_rfc3339("${t[..at]}T$time") catch { _ => fail Refuse { status: 400 } }).ns
+}
+
 /// The body as JSON, or 400.
 pub fn body_of(req: http.Request) -> std.json.Value fails { Refuse } {
     std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail Refuse { status: 400 } }
@@ -100,6 +110,8 @@ pub fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x
 
 priv fn take_apart(req: http.Request) -> Ask fails { Refuse } {
     let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? fail Refuse { status: 400 }) catch { _ => fail Refuse { status: 400 } }
+    // Nothing but spaces is nothing, as in Jellyfin.
+    for q in mut query { if q.1.trim_view().is_empty() { q.1 = "" } }
     let path = std.bytes.to_str(req.path()) ?? fail Refuse { status: 400 }
     let route = match req.method() { .Get | .Head => "GET ", .Post => "POST ", .Delete => "DELETE ", _ => "OTHER " }
     let a = Ask { route: "", parts: [], ids: [], numbers: [], caller: auth.read_caller(req.header("Authorization") ?? "", query), query }
@@ -450,4 +462,11 @@ test "numbers in a path" {
     assert digits("12") == .Some(12)
     assert digits("1x") is .None
     assert digits("99999999999999999999999") is .None
+}
+
+test "dates as apps write them" {
+    let same: Vec<str> = ["2025-12-25", "2025-12-25T00:00", "2025-12-25T00:00:00", "2025-12-25 00:00:00", "2025-12-25T00:00:00.0000000", "2025-12-25T00:00:00Z", " 2025-12-25T02:00:00+02:00", "2025-12-24T19:00:00-05:00"]
+    for s in same { assert moment(s)? == 1_766_620_800_000_000_000 }
+    let none: Vec<str> = ["", "junk", "2025", "2025-13-45", "2025-12-25T", "2025-12-25T25:00", "T10:00", "1766700000", "Ä5-12-25", "2025-12-25TÄ:00"]
+    for s in none { assert (try moment(s)).is_err() }
 }

@@ -22,6 +22,7 @@ pub fn update(mut a: peebee.Ask) {
         "playeditems/*" => "userplayeditems/*"
         "favoriteitems/*" => "userfavoriteitems/*"
         "suggestions" => "items/suggestions"
+        "items/*/userdata" => "useritems/*/userdata"
         _ => if rest == "items" || rest.starts_with("items/") { rest } else { return }
     }
     a.route = "$method $new"

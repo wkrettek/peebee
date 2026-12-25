@@ -72,10 +72,11 @@ de96b7e24174e3c5 BROWSE-10 latest has films and shows
 1a77690181125a68 BROWSE-14 items by ID, and repeated parameters
 95335cd36f967dc2 BROWSE-15 the top of everything is the libraries
 01ed812f389e4ece BROWSE-16 a list says more only when asked
+a27b51c29a4b25be BROWSE-16 odd fields spoil nothing
 949c701329543a0f SHOW-8 episodes from a given one, or beside it
 4a93d2e58efe2bee DIFF-21 DIFF-22 kinds left out, and accented first letters
 fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
-16490b2a406c3583 BROWSE-19 parameters left empty
+b0fb7f6f0e9d2986 BROWSE-19 parameters left empty
 d558d5cda9e7ff1e BROWSE-20 what nothing here has
 a3b30a98aa936184 BROWSE-21 DIFF-1130 lists narrowed by what is in the files
 9da9ca28b8961000 BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts
@@ -175,7 +176,7 @@ f058f73467b055a5 WATCH-2 favourites
 7c6a44e60f1bd207 WATCH-10 what to go on with, by library and kind
 79289bc622ff6e04 WATCH-9 reports need a sign-in
 af92c82dbba72b22 SHOW-3 shows count what is left to watch
-3f10d79f728654c6 BROWSE-1130 DIFF-1133 suggestions
+6e836ed60983ab7c BROWSE-1130 DIFF-1133 suggestions
 907750242cd9c8e6 BROWSE-1131 BROWSE-1132 what an app asks for, and what it doesn't want
 33040e7306d4b80d BROWSE-24 what is new to this user
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
@@ -212,7 +213,7 @@ ab0920d216f96179 DIFF-800 DIFF-803 a hidden film by its ID, and what is in a hid
 88122aa1c276d451 LIMIT-9 DIFF-806 only so many devices at once
 def55b34d38113a6 LIMIT-10 only certain devices
 0baa96e0767e231e DIFF-807 wrong passwords lock nobody out
-dc82edffd424bfec LIMIT-2 switching someone off
+0394829bb02fb56e LIMIT-2 switching someone off
 a80dcb382eb3821e DIFF-802 a film whose rating nobody knows
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
@@ -238,8 +239,10 @@ d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 205f1359399557f3 LIB-10 films in folders within folders
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
+efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 18695a638cc10c21 LIB-8 removing a library leaves the files alone
-740563806c09327a SHOW-10 DIFF-1132 shows that were only begun
+8cf6757ec9bfd51b SHOW-10 DIFF-1132 shows that were only begun
+8f26b4eb46f30367 APPS-170 dates that leave something out
 645588fd33b40eaf IMG-3 pictures of shows, and by other names
 36a2193d6ab74714 IMG-760 IMG-761 IMG-762 DIFF-767 DIFF-768 DIFF-769 backdrops, logos and the pictures of episodes
 2bdaf899b01238a3 IMG-8 a picture from the film itself

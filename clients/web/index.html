@@ -2,6 +2,17 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The scripts name each other, so a browser would find them one after another. The app is compiled while they come. -->
+<script>app = WebAssembly.compileStreaming(fetch('surface.wasm'))</script>
+<link rel="modulepreload" href="peebee.js">
+<link rel="modulepreload" href="host.js">
+<link rel="modulepreload" href="abi.js">
+<link rel="modulepreload" href="editor.js">
+<link rel="modulepreload" href="window.js">
+<link rel="modulepreload" href="render.js">
+<link rel="modulepreload" href="trap.js">
+<link rel="modulepreload" href="player.js">
+<link rel="modulepreload" href="finger.js">
 <title>Peebee</title>
 <link rel="icon" href="favicon.png" sizes="32x32" type="image/png">
 <link rel="icon" href="favicon.svg" sizes="any" type="image/svg+xml">

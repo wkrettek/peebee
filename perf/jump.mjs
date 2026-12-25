@@ -60,7 +60,8 @@ async function jump(app, to) {
   app.x11('mousemove', Math.round(x), Math.round(y)); app.x11('mousedown', 1); const at = performance.timeOrigin + performance.now(); app.x11('mouseup', 1); return at
 }
 
-const kinds = args.length ? args : ['near', 'direct', 'repack', 'convert', 'record'], root = mkdtempSync(join(tmpdir(), 'jump-')), server = await Server.fresh(), all = {}
+const KINDS = ['near', 'direct', 'repack', 'convert', 'record'], unknown = args.filter(a => !KINDS.includes(a)); if (unknown.length) { console.error(`jump: no kind ${unknown.join(', ')}. There are ${KINDS.join(', ')}.`); process.exit(2) }
+const kinds = args.length ? args : KINDS, root = mkdtempSync(join(tmpdir(), 'jump-')), server = await Server.fresh(), all = {}
 try {
   for (const k in FILMS) { mkdirSync(join(root, k)); linkSync(join(store, `${k}.${FILMS[k]}`), join(root, k, `${k}.${FILMS[k]}`)) }
   await finishSetup(server.url); const api = await new Api(server.url).as('jump'); await addLibrary(api, 'Films', 'movies', root)

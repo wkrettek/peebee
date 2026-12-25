@@ -1,6 +1,9 @@
 # Updating, and going back
 
-Stop Peebee, replace the program and its `web` folder, and start it as you did before. Your data stays where it is,
+If you installed Peebee as a service, run the new archive's `install.sh`: see [Installing](installing.md). Your data is in
+`/var/lib/peebee` then, and `peebee` below is `sudo -u peebee /opt/peebee/peebee`.
+
+Otherwise, stop Peebee, replace the program and its `web` folder, and start it as you did before. Your data stays where it is,
 in the folder that you give with `--data`.
 
 Some versions lay out their data in a new way. Such a version makes a copy first, in `copies` in the data folder,

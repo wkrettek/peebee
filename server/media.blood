@@ -82,6 +82,9 @@ priv const AHEAD: u64 = 20
 priv const AHEAD_UNASKED: u64 = 2
 /// Waiting for a piece this far ahead of ffmpeg is quicker than starting another at that place.
 priv const REACH: u64 = 4
+/// How much longer than someone who waits a viewer must have film for, in milliseconds, before their ffmpeg makes room.
+/// Starting one takes about as long as making a piece, so without this they would do little but start.
+priv const GAP: i64 = 4000
 /// How many pieces behind the viewer are kept.
 priv const BEHIND: u64 = 40
 /// How many pieces one ffmpeg is told about. The command line has a limit.
@@ -113,6 +116,8 @@ priv struct Stream {
     asked: Option<u64> = .None
     touched: u64
     waiting: Vec<Waiting> = []
+    /// Where the viewer started or jumped to last, and when they got that piece, or 0 for not yet.
+    first: u64 = 0, began: u64 = 0
 }
 
 /// Subtitles being taken out of a film.
@@ -426,10 +431,16 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             let i = m.stream(move plan)
             let .Some(w) = move waiter else { return }
             if n >= m.streams[i].cuts.len() { return m.refuse(move w, 404) }
+            // Players ask for one after another, and now and then for the same again.
+            if !(m.streams[i].asked is .Some(last) && (n == last || n == last + 1)) {
+                m.streams[i].first = n
+                m.streams[i].began = 0
+            }
             m.streams[i].asked = .Some(n)
             m.trim(i)
             if m.streams[i].rest && m.streams[i].after_end(n) { return m.reply(move w, piece(m.streams[i], n)) }
             if m.streams[i].made[n] {
+                m.shown(i, n)
                 m.reply(move w, piece(m.streams[i], n))
                 // The viewer moved on, so the ffmpeg may too. If there is none, what comes next is still needed.
                 m.pace(i)
@@ -500,7 +511,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
         kill(r.pid)
         m.streams[i].run = .None
     }
-    if !m.make_room() { return .Later }
+    if !m.make_room(m.streams[i].left(n, m.now)) { return .Later }
     m.last_run += 1
     let id = m.last_run
     try {
@@ -515,17 +526,19 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
     } }
 }
 
-/// Gives the ffmpegs that are free to those who wait for one, whoever has waited longest first.
+/// Gives the ffmpegs that are free to those who wait for one, whoever runs out of film soonest first.
 priv fn Media.next_in_line(mut m: Media, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     loop {
-        let since = std.u64.MAX
+        let soonest = std.i64.MAX
         let stream: Option<u64> = .None
         for i in 0..m.streams.len() {
-            if m.streams[i].run is .Some(_) || m.streams[i].waiting.is_empty() || m.streams[i].waiting[0].since >= since { continue }
-            since = m.streams[i].waiting[0].since
+            if m.streams[i].run is .Some(_) || m.streams[i].waiting.is_empty() { continue }
+            let left = m.streams[i].left(m.streams[i].newest(), m.now)
+            if left >= soonest { continue }
+            soonest = left
             stream = .Some(i)
         }
-        let words = m.later.find_index({ l => l.since < since && !m.later.any({ o => o.since < l.since }) })
+        let words = m.later.find_index({ l => 0 - (m.now - std.num.min(m.now, l.since)).to_i64() < soonest && !m.later.any({ o => o.since < l.since }) })
         if words is .Some(at) {
             let Later { order, waiter, since: from } = m.later.swap_remove(at) ?? return
             let left = m.later.len()
@@ -536,7 +549,7 @@ priv fn Media.next_in_line(mut m: Media, launches: std.sync.Channel<Launch>) nee
         }
         let i = stream ?? return
         // Where the viewer jumped to last. What they asked for before that isn't on their screen any more.
-        match m.want(i, m.streams[i].waiting[m.streams[i].waiting.len() - 1].n, launches) {
+        match m.want(i, m.streams[i].newest(), launches) {
             // Without an ffmpeg nobody would ever answer, so rather say so than go round for ever.
             .Now => if m.streams[i].run is .None { m.give_up(i, 503) }
             .Later => return
@@ -559,15 +572,50 @@ priv fn Media.launch(mut m: Media, run: u64, cmd: std.sys.Command, launches: std
     pid
 }
 
-/// Ends the ffmpeg that is needed least, if there are too many.
-priv fn Media.make_room(mut m: Media) -> bool needs { std.sys.Process } {
-    if m.running < RUNS { return true }
-    let least: Option<u64> = .None
+/// Notes that the viewer gets piece `n`. With the first after a jump, their film starts.
+priv fn Media.shown(mut m: Media, i: u64, n: u64) { if n == m.streams[i].first && m.streams[i].began == 0 { m.streams[i].began = std.num.max(m.now, 1) } }
+
+/// How many milliseconds it is until the viewer needs piece `n`, if they have watched ever since. Less than nothing
+/// if their picture stands still.
+priv fn Stream.left(s: Stream, n: u64, now: u64) -> i64 {
+    if s.began == 0 { return 0 - (if s.waiting.is_empty() { 0 } else { (now - std.num.min(now, s.waiting[0].since)).to_i64() }) }
+    let to = std.num.min(n, s.cuts.len() - 1)
+    (s.cuts[to] - s.cuts[std.num.min(s.first, to)]) / 1000 - (now - std.num.min(now, s.began)).to_i64()
+}
+
+/// The piece that somebody asked for last and doesn't have yet.
+priv fn Stream.newest(s: Stream) -> u64 { s.waiting[s.waiting.len() - 1].n }
+
+/// The first piece after what the viewer has asked for that isn't there yet, or nothing if there are all up to the end.
+priv fn Stream.missing(s: Stream) -> Option<u64> {
+    let n = (s.asked ?? return .Some(0)) + 1
+    while n < s.made.len() && s.made[n] { n += 1 }
+    if n < s.made.len() { .Some(n) } else { .None }
+}
+
+/// The stream that can do without its ffmpeg best, for somebody who runs out of film in `need`: the one whose viewer has
+/// film for the longest, if that is well after.
+priv fn Media.spare(m: Media, need: i64) -> Option<u64> {
+    let longest: i64 = std.i64.MIN
+    let out: Option<u64> = .None
     for i in 0..m.streams.len() {
-        if m.streams[i].run is .None || !m.streams[i].waiting.is_empty() { continue }
-        if least is .None || m.streams[i].touched < m.streams[least ?? i].touched { least = .Some(i) }
+        let s = m.streams[i]
+        let .Some(r) = s.run else { continue }
+        if !s.waiting.is_empty() { continue }
+        // One that is paused has done enough. Its viewer may have paused the film as well, and then `left` says nothing.
+        // The same goes for one that nobody has asked for a piece of yet.
+        let left = if r.paused || s.asked is .None { std.i64.MAX } else if s.missing() is .Some(n) { s.left(n, m.now) } else { std.i64.MAX }
+        if left < need + GAP || left < longest { continue }
+        longest = left
+        out = .Some(i)
     }
-    let .Some(i) = least else { return false }
+    out
+}
+
+/// Ends an ffmpeg if there are too many and there is one to spare.
+priv fn Media.make_room(mut m: Media, need: i64) -> bool needs { std.sys.Process } {
+    if m.running < RUNS { return true }
+    let .Some(i) = m.spare(need) else { return false }
     if m.streams[i].run is .Some(r) { kill(r.pid) }
     m.streams[i].run = .None
     true
@@ -615,6 +663,7 @@ priv fn Media.hand_out(mut m: Media, i: u64) needs { std.sys.Fs } {
     for w in move std.mem.take(mut m.streams[i].waiting) {
         if m.streams[i].made[w.n] || (m.streams[i].rest && m.streams[i].after_end(w.n)) {
             let Waiting { n: which, since: _, waiter, head: only_head } = move w
+            if !only_head { m.shown(i, which) }
             m.reply(move waiter, if only_head { head(m.streams[i], which) } else { piece(m.streams[i], which) })
         } else { m.streams[i].waiting.push(move w) }
     }
@@ -711,7 +760,7 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
         m.extracts[i].waiting.push((index, form, move w))
         return
     }
-    if !m.make_room() {
+    if !m.make_room(0 - (m.now - std.num.min(m.now, since)).to_i64()) {
         m.later.push(Later { order: .Subtitle { name, path: path.clone(), loose: loose.clone(), all: move all, index, form }, waiter: move w, since })
         return
     }
@@ -824,4 +873,48 @@ test "times and reports" {
     assert seconds(3000000) == "3.000000" && seconds(12) == "0.000012" && seconds(-1500000) == "-1.500000"
     assert piece_number(b"7-12.part,33.000000,36.000000") == .Some(12)
     assert piece_number(b"nonsense") is .None && piece_number(b"-.part") is .None
+}
+
+/// Someone who watches a film in pieces of 3 s, for a test. They started at piece 10 and got it when it was `began`.
+priv fn viewer(asked: Option<u64>, ahead: u64, began: u64) -> Stream fails { std.NotFound } {
+    let id = peebee.Id.parse("00000000000000000000000000000001") ?? fail std.NotFound {}
+    let plan = Plan { key: id, user: id, session: "", path: "", ticks: 3000000000, recipe: peebee.pick.Recipe { video: 0, audio: .None, copy_video: false, copy_audio: false }, size: (0, 0), codec: "h264", range: "SDR", laced: false, stretched: .None, guessed: false, query: "" }
+    // As in a film that is copied: 3 s each, after a first one of 1 s.
+    let cuts: Vec<i64> = [0, 1000000]
+    while cuts[cuts.len() - 1] < 297000000 { cuts.push((cuts[cuts.len() - 1] / PIECE + 1) * PIECE) }
+    let made = Vec.filled(cuts.len(), false)
+    if asked is .Some(n) { for i in 10..n + ahead + 1 { made[i] = true } }
+    Stream { plan, dir: "", cuts, end: 300000000, zero: 0, copy: false, made, touched: 0, asked, first: 10, began, run: .Some(Run { id: 1, pid: 0, from: 10, next: 10 }) }
+}
+
+test "how long a viewer has film for" {
+    let v = viewer(.Some(12), 2, 10000)?
+    // Pieces 10 to 14 are 15 s, and 4 of them are over.
+    assert v.missing() == .Some(15) && v.left(15, 14000) == 11000 && v.left(15, 40000) == -15000
+    // Someone whose film hasn't started needs it more with each moment that they wait.
+    let new = viewer(.None, 0, 0)?
+    assert new.missing() == .Some(0) && new.left(10, 5000) == 0
+    // There is nothing more to make.
+    let last = v.made.len() - 1
+    assert viewer(.Some(last), 0, 10000)?.missing() is .None && viewer(.Some(last - 3), 3, 10000)?.missing() is .None
+}
+
+test "whose ffmpeg makes room" {
+    let m = Media { data: "", now: 20000 }
+    // They have film for 5, 14 and 8 s more.
+    for (asked, ahead) in [(14u64, 0u64), (14, 3), (14, 1)] { m.streams.push(viewer(.Some(asked), ahead, 10000)?) }
+    assert m.spare(0) == .Some(1) && m.spare(10000) == .Some(1)
+    // Nobody has enough more than somebody who has film for 11 s.
+    assert m.spare(11000) is .None
+    // One that has done enough can always go: its viewer may have paused the film an hour ago.
+    m.streams[0].began = 1
+    m.now = 3600000
+    assert m.spare(0) is .None
+    m.streams[0].run = .Some(Run { id: 1, pid: 0, from: 10, next: 30, paused: true })
+    assert m.spare(0) == .Some(0)
+    // So can one for a film that nobody has started, and never one without an ffmpeg.
+    m.streams[0].run = .None
+    assert m.spare(0) is .None
+    m.streams.push(viewer(.None, 0, 0)?)
+    assert m.spare(0) == .Some(3)
 }

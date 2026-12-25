@@ -34,6 +34,8 @@ const open = async id => { await page.goto(`${url}/web/#/details?id=${id}`); awa
 const play = async (sel = '.btnPlay:visible') => { await page.locator(sel).first().click(); return moving() }
 const leave = async () => { await page.goBack(); await until('the player to close', async () => !(await video())?.w, 8000); await sleep(800) }
 
+// So that there is a next one.
+await admin.watched((await admin.episodes())[0].Id)
 await part('sign in', async () => {
   await page.goto(`${url}/web/`)
   const box = page.locator('#txtManualName'); const manual = page.locator('.btnManual:visible')
@@ -41,7 +43,7 @@ await part('sign in', async () => {
   await box.fill(USER); await page.locator('#txtManualPassword').fill(PASS); await page.locator('.manualLoginForm button[type=submit]').click()
   await card('Movies').waitFor()
 })
-await part('home', async () => { await sleep(2500); return (await page.locator('h2:visible').allInnerTexts()).join(', ') })
+await part('home', async () => { await page.locator('h2:visible', { hasText: 'Next Up' }).first().waitFor(); return (await page.locator('h2:visible').allInnerTexts()).join(', ') })
 await part('films', async () => { await card('Movies').click(); await card('Red Tide').waitFor(); await sleep(1000); return `${await page.locator('.card:visible').count()} cards` })
 await part('a film', async () => { await open((await admin.movie('Long Drift')).Id); return page.locator('.itemName:visible, h1:visible').first().innerText() })
 await part('play', async () => play())
@@ -67,9 +69,11 @@ await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashbo
 await part('settings', async () => { await page.goto(`${url}/web/#/mypreferencesmenu`); await sleep(2000) })
 await part('sign out', async () => { await page.goto(`${url}/web/#/home`); await sleep(2000); await page.locator('header button:visible, .headerUserButton:visible').last().click(); await sleep(500); await page.locator('li:visible, a:visible, button:visible', { hasText: /sign out/i }).first().click(); await page.locator('#txtManualName, .btnManual').first().waitFor() })
 
-console.log(results.join('\n'))
+// What isn't there yet is 404. With these we took the client for a fool, or broke.
+const bad = [...new Set(calls.filter(c => c.status === 400 || c.status >= 500).map(c => `${c.status} ${c.method} ${c.url}`))]; if (bad.length) results.push(`FAIL  calls: ${bad.join(', ')}`)
+console.log(results.join('\n')); process.exitCode = results.some(r => r.startsWith('FAIL')) ? 1 : 0
 const seen = new Map()
 for (const c of calls) { if (c.status > 0 && c.status < 400) continue; const k = `${c.status} ${c.method} ${c.url.split('?')[0].replace(/[0-9a-f]{32}|[0-9a-f-]{36}/g, 'ID')}`; const e = seen.get(k) ?? { n: 0, steps: new Set(), c }; e.n++; e.steps.add(c.step); seen.set(k, e) }
 console.log(`\n${calls.length} calls. Those that failed:`); for (const [k, e] of seen) console.log(`${k}  x${e.n}  (${[...e.steps].join(', ')})  ${process.env.LONG ? e.c.url + ' ' + e.c.body : ''}`)
 console.log('\nWhat the page complained of:'); for (const [m, n] of said.reduce((a, m) => a.set(m, (a.get(m) ?? 0) + 1), new Map())) console.log(`x${n} ${m}`)
-await ctx.close(); rmSync(home, { recursive: true, force: true }); await server.close(); process.exit(0)
+await ctx.close(); rmSync(home, { recursive: true, force: true }); await server.close(); process.exit()
