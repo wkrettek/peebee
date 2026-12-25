@@ -10,6 +10,7 @@
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
+#   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh perf                      the saved measurements against their targets
@@ -44,4 +45,6 @@ case "$what" in
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
   web | native) TARGET="${TARGET:-peebee}" CLIENT="$what" run client.test.mjs ;;
   *) sed -n '2,16s/^# \{0,1\}//p' run.sh >&2; exit 2 ;;
+  # What is written at the top.
+  *) awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' run.sh >&2; exit 2 ;;
 esac
