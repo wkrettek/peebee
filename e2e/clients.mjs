@@ -11,6 +11,9 @@ import { sleep, until } from './lib.mjs'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const CLIENT = process.env.CLIENT ?? 'web'
 if (!['web', 'native'].includes(CLIENT)) throw Error(`CLIENT must be web or native, not ${CLIENT}`)
+/// Which browser the web client runs in.
+export const BROWSER = process.env.BROWSER || 'chromium'
+if (!['chromium', 'firefox'].includes(BROWSER)) throw Error(`BROWSER must be chromium or firefox, not ${BROWSER}`)
 export const SIZE = { width: 1280, height: 720 }
 
 /// What both clients can do. `controls()` gives [{ role, name, value, disabled, focused, x, y, w, h }].
@@ -43,8 +46,12 @@ class Web extends Client {
   static async open(url, home) {
     const c = new Web(); c.dir = home
     const require = createRequire(import.meta.url)
-    const { chromium } = require(process.env.PLAYWRIGHT ?? 'playwright')
-    c.ctx = await chromium.launchPersistentContext(join(home, 'profile'), { channel: process.env.CHROME_CHANNEL ?? 'chrome', headless: true, viewport: SIZE, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
+    const browser = require(process.env.PLAYWRIGHT ?? 'playwright')[BROWSER]
+    const how = BROWSER === 'firefox'
+      // Tests may write to the clipboard, as another program would.
+      ? { firefoxUserPrefs: { 'dom.events.testing.asyncClipboard': true } }
+      : { channel: process.env.CHROME_CHANNEL ?? 'chrome', args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'], permissions: ['clipboard-read', 'clipboard-write'] }
+    c.ctx = await browser.launchPersistentContext(join(home, 'profile'), { headless: true, viewport: SIZE, ...how })
     c.page = c.ctx.pages()[0] ?? await c.ctx.newPage()
     c.errors = []; c.page.on('pageerror', e => c.errors.push(e.message))
     await c.page.goto(`${url}/web/index.html`)
@@ -77,11 +84,15 @@ class Web extends Client {
   type(text) { return this.page.keyboard.type(text) }
   key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
   screenshot(path) { return this.page.screenshot({ path }) }
+  async fingers() { this.cdp ??= await this.ctx.newCDPSession(this.page); return (type, ...touchPoints) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints }) }
   /// A finger that goes down at the first of `points`, along the others, and up. Two points are a tap if
   /// they are the same. It rests for `rest` ms before it lets go, and without a rest it is a flick.
   async touch(points, rest = 0) {
-    this.cdp ??= await this.ctx.newCDPSession(this.page)
-    const at = (type, ...touchPoints) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
+    const at = BROWSER === 'chromium' ? await this.fingers() : (type, point) => this.page.evaluate(([type, p]) => {
+      // Playwright can't move a finger in Firefox, so the page gets the same events from here.
+      const f = window.finger ??= {}; if (p) Object.assign(f, p); const on = type === 'touchStart' ? f.on = document.elementFromPoint(f.x, f.y) : f.on
+      on.dispatchEvent(new PointerEvent({ touchStart: 'pointerdown', touchMove: 'pointermove', touchEnd: 'pointerup' }[type], { bubbles: true, cancelable: true, composed: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: f.x, clientY: f.y, button: type === 'touchMove' ? -1 : 0, buttons: type === 'touchEnd' ? 0 : 1 }))
+    }, [type, point])
     await at('touchStart', points[0])
     for (let i = 1; i < points.length; i++) for (let n = 1; n <= 8; n++) {
       const [a, b] = [points[i - 1], points[i]]; await at('touchMove', { x: a.x + (b.x - a.x) * n / 8, y: a.y + (b.y - a.y) * n / 8 }); await sleep(12)

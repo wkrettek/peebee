@@ -1,7 +1,7 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", renamed: Vec<move_in.Renamed> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", renamed: Vec<move_in.Renamed> = [] }
 priv struct BadOption { text: str }
 
 priv const USAGE: str = """
@@ -19,6 +19,9 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [
   --folder OLD=NEW
                with --jellyfin: a folder has another name here, such as /media=/mnt/films
 
+peebee --check-video
+               try what the graphics chip here can do, and print a report. Starts no server
+
 There is no HTTPS. Put Caddy or nginx in front of it before opening it to the internet.
 """
 
@@ -31,6 +34,10 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
         match name {
             "--public" => {
                 o.public = true
+                continue
+            }
+            "--check-video" => {
+                o.check_video = true
                 continue
             }
             "--help" | "-h" => {
@@ -78,6 +85,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln(USAGE)
             return 0
         }
+        if o.check_video { return if check.run() { 0 } else { 1 } }
         let why = try {
             run(o)?
             return 0
@@ -171,11 +179,48 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         lines.end()
         // Something may have finished after the last request.
         std.sync.Shared.with_mutex(state) { mut st =>
-            st.settle()
-            st.save_positions()
+            if st.trouble() is .None {
+                st.settle()
+                st.save_positions()
+            }
         }
+        reopen("${o.data}/peebee.db", state) catch { e => std.sys.Stdio.eprintln("peebee: could not save what happened last: $e") }
         served?
     }
+}
+
+/// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
+priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+    needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
+{
+    let database = "$data/peebee.db"
+    loop {
+        lines.run(signals, busy)?
+        if lines.over() || std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) != .Some(0) { return }
+        keep_private(database)
+        let served = try {
+            provide { sql.sqlite.Open(database, .{}) } {
+                std.sync.Shared.with_mutex(state) { mut st => st.mended() }
+                let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, errands, waker) } { lines.run(signals, busy)? } }
+                // It closes here, and the one from before is still of no use.
+                std.sync.Shared.with_mutex(state) { mut st => if st.trouble() is .None { st.closing() } }
+                ended
+            }
+        }
+        match move served {
+            .Ok(.Ok(_)) => {}
+            .Ok(.Err(e)) => fail e
+            .Err(_) => std.sync.Shared.with_mutex(state) { mut st => st.still_broken() }
+        }
+        if serve.Answers.busy() != busy { return }
+    }
+}
+
+/// Opens the database again if something is wrong with it, only to save what has waited.
+priv fn reopen(database: str, state: std.sync.Shared<std.sync.Mutex<State>>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    if std.sync.Shared.with_mutex(state, { mut st => st.trouble() }) is .None { return }
+    keep_private(database)
+    provide { sql.sqlite.Open(database, .{}) } { std.sync.Shared.with_mutex(state) { mut st => st.mended() } }
 }
 
 /// Serves alone while nothing else has to be done, and with helpers while a password is hashed, a scan
@@ -201,7 +246,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { ring(bell, errands) }
         provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, errands, waker) } {
-            lines.run(signals, false)?
+            serve_on(mut lines, signals, false, data, state, bell, jobs, guard, desk, events, sizes, sheets, errands, waker)?
             if lines.over() { return }
             let served = scope {
                 let hashing = fork { answer_slow_ones(state, jobs, guard, desk, errands, waker) }
@@ -211,7 +256,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 let previewing = fork { pictures.run(data, state, sheets, desk, errands, waker) }
                 let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
-                let ended = try { lines.run(signals, true)? }
+                let ended = try { serve_on(mut lines, signals, true, data, state, bell, jobs, guard, desk, events, sizes, sheets, errands, waker)? }
                 bell.close()
                 jobs.close()
                 events.close()
