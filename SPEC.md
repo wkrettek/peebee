@@ -553,6 +553,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1206 | While a network drive hangs, a scan of it or looking through its folders keeps nobody else from signing in or watching what is elsewhere. |
 | HARD-1207 | A server that is told to stop saves everything first, and only then waits for what is still at work, which may be stuck with a drive that is gone. |
 | HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
+| HARD-1208 | While a network drive hangs, films, posters and a new library on it wait or are refused, and nobody else notices: what is elsewhere plays, and people sign in. When a few wait already, whoever else asks for something on that drive gets 503 at once. After a minute, those who wait do too. |
+| HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
 
 ---
 

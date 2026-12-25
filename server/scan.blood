@@ -68,25 +68,39 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
     j.reply()
 }
 
+/// Whether all folders for a new library are there. A drive that is gone may keep this waiting for minutes.
+pub fn has_folders(a: peebee.Ask, req: http.Request) -> bool needs { std.sys.Fs } fails { peebee.Refuse } {
+    let _ = a.admin()?
+    for f in named_folders(a, req)? { if !(kind_of(f) is .Dir) { return false } }
+    true
+}
+
 /// The folders come from `paths` in the address, from the body, or from both.
+priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peebee.Refuse } {
+    let folders: Vec<str> = []
+    for (k, v) in a.query { if k.eq_ignore_ascii_case("paths") { folders.push(v.clone()) } }
+    if req.body_bytes().len() > 0 && peebee.body_of(req)?.get_view("LibraryOptions") is .Some(o) && o.get_view("PathInfos") is .Some(list) {
+        for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } }
+    }
+    folders
+}
+
 priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
     if name.is_empty() || (kind != "movies" && kind != "tvshows") { fail peebee.Refuse { status: 400 } }
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
-    let folders: Vec<str> = []
+    let folders = named_folders(a, req)?
     let watched = true
     let stills = true
-    for (k, v) in a.query { if k.eq_ignore_ascii_case("paths") { folders.push(v.clone()) } }
     if req.body_bytes().len() > 0 {
         let body = peebee.body_of(req)?
         if body.get_view("LibraryOptions") is .Some(o) {
             if o.get_view("EnableRealtimeMonitor") is .Some(.Bool(on)) { watched = on }
             stills = takes_stills(o, kind)
-            if o.get_view("PathInfos") is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } } }
         }
     }
-    for f in folders { if !(kind_of(f) is .Dir) { fail peebee.Refuse { status: 400 } } }
+    if !a.has_folders { fail peebee.Refuse { status: 400 } }
     st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders, watched, stills })?
     if a.q_is("refreshLibrary", "true") { st.scan_all() }
     peebee.status(204)
