@@ -9,6 +9,7 @@
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
 #   e2e/run.sh side                      both on one computer, and every app with either
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
+#   e2e/run.sh compare --changes [--for SECONDS] [--seed N]   the same random changes to both, and then what they know
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh libraries strange [--for SECONDS] [--seed N]   letters of every kind, and bytes that are none, in names
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces

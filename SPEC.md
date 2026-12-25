@@ -96,6 +96,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1133 | Suggestions, for an app that names no kind | adds seasons, episodes and the libraries' own folders | films and shows | Nobody sits down to watch a folder |
+| DIFF-1134 | A season or a show is marked as watched, and then one of its episodes becomes a favourite or is played | that episode counts as never watched again | it stays watched | Someone said that they have seen it |
+| DIFF-1135 | "Next up" for a show of which someone began the second episode and finished none | the first episode | the one they began | That is where they are |
 | DIFF-1160 | Episodes without a season, right in a show's folder | puts them in "Season Unknown" | puts them in season 1 (SHOW-6) | A show with one season is often kept like that |
 | DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
 | DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
@@ -223,6 +226,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-3 | The addresses of older apps, such as `/Users/ID/Items`, give the same answers as today's `/Items`. |
 | APPS-4 | A speed test sends as many bytes as were asked for, up to 10 MB, and needs a sign-in. Jellyfin rounds the number up. |
 | APPS-5 | What Peebee doesn't have, such as extras, trailers, theme songs, people, studios and live TV, is an empty list, not an error. |
+| APPS-1130 | A player that is paused may say that it is still there (`/Sessions/Playing/Ping`). |
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
@@ -340,6 +344,10 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
 | BROWSE-23 | Counts can be limited to favourites. |
+| BROWSE-1130 | Suggestions are films and shows in no order, or the kinds that `type` and `mediaType` ask for. |
+| BROWSE-1131 | With `enableUserData=false`, a list leaves out what the user has done with its items. |
+| BROWSE-1132 | `seasonId` counts more than `season`, for an app that sends both. Seasons can be only the specials, or all but those. |
+| BROWSE-1133 | `filters` can ask for files only (`IsNotFolder`) or for shows and seasons only (`IsFolder`), and "Continue watching" can be searched. |
 
 ### Shows
 
@@ -350,6 +358,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-3 | A show and a season count their unwatched episodes, and are watched when that reaches 0. |
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
+| SHOW-1130 | A show is started once one of its episodes is, however short a while. "Next up" then gives that episode. |
 | SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
