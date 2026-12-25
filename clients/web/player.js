@@ -92,7 +92,12 @@ export function player(v, hear) {
     if (s) { const [x, y, w, h] = s.rect, css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (v.style.cssText !== css) v.style.cssText = css }
   }
   let moved = 0
+  // Browsers only allow it right after a press, and some never.
+  jobs.FullScreen = ({ on }) => (on ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => hear({ FullScreen: { on: !!document.fullscreenElement } }))
+  addEventListener('fullscreenchange', () => hear({ FullScreen: { on: !!document.fullscreenElement } }))
   const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
-  for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, stir) // A finger that taps doesn't move.
+  for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
+  // A finger that taps doesn't move. The app has to know of it before the host does.
+  addEventListener('pointerdown', e => { if (!v.hidden && e.pointerType !== 'mouse') hear('Touched') }, true)
   return { jobs, place, shown: () => !v.hidden }
 }

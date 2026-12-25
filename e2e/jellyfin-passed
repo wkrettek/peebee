@@ -24,6 +24,7 @@ d015c42040e41476 LIB-13 renamed, replaced and removed
 ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
 eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
+596daa02cc9f3af7 LIMIT-7 nobody hears of films that they may not see
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
 e94e496ca9a6d006 DIFF-26 films that came while it was off
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
@@ -177,6 +178,14 @@ cd63e3a7b8be6c91 DIFF-17 a user with no password
 b952d0e563620a0e USER-6 deleting a user ends their sign-ins
 39d1d33f83591304 DIFF-1180 guessing the password of a device that is signed in
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
+8f4bc59b119453c4 LIMIT-1 nothing of a library that someone may not see
+ab0920d216f96179 DIFF-800 DIFF-803 a hidden film by its ID, and what is in a hidden library
+5ab8060b02c085e0 LIMIT-5 someone who may not download
+9fb8725642fd1817 DIFF-801 someone who may not play
+6b2a34d3e2648fec LIMIT-4 who may change limits
+49ec698717949f6a LIMIT-3 hours
+dc82edffd424bfec LIMIT-2 switching someone off
+a80dcb382eb3821e DIFF-802 a film whose rating nobody knows
 ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
 55e703f352da8f34 DIFF-1183 a film that is really a list of other files
 dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
@@ -207,6 +216,6 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-ba6b9e6714ef8b4d MOVE-1 MOVE-2 MOVE-3 users, sign-ins, passwords and what was watched
+370a6a2c9d36174e MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in

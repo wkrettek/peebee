@@ -89,6 +89,8 @@ class Web extends Client {
     if (rest) { await sleep(rest); await at('touchMove', points.at(-1)) }
     await at('touchEnd')
   }
+  /// Whether the client fills the screen.
+  async full() { return this.page.evaluate(() => !!document.fullscreenElement) }
   async resize(width, height) { await this.page.setViewportSize({ width, height }); await sleep(500) }
   async size() { return this.page.viewportSize() }
   /// The icons that the page names, as the server sends them.
@@ -122,7 +124,13 @@ class Native extends Client {
   }
   x11(...args) { execFileSync('xdotool', args.map(String), { env: this.env, stdio: 'ignore' }) }
   async controls() { return existsSync(this.tree) ? JSON.parse(readFileSync(this.tree, 'utf8')) : [] }
-  async clickAt(x, y) { this.x11('mousemove', Math.round(x), Math.round(y)); this.x11('click', 1) }
+  /// Without a window manager, as here until now, no window can fill the screen.
+  async manage() {
+    this.wm = spawn('openbox', ['--sm-disable'], { env: this.env, stdio: 'ignore' })
+    await until('the window manager', () => { this.x11('windowactivate', this.win); return execFileSync('xdotool', ['getactivewindow'], { env: this.env, stdio: 'pipe' }).toString().trim() === this.win }, 10000)
+  }
+  async full() { const { width, height } = await this.size(); return width === 1920 && height === 1080 }
+  async clickAt(x, y) { this.x11('mousemove', '--window', this.win, Math.round(x), Math.round(y)); this.x11('click', 1) }
   async hold(...points) { this.x11('mousemove', Math.round(points[0].x), Math.round(points[0].y)); this.x11('mousedown', 1); await this.pull(...points.slice(1)) }
   async pull(...points) { for (const p of points) { this.x11('mousemove', Math.round(p.x), Math.round(p.y)); await sleep(50) } }
   async release() { this.x11('mouseup', 1) }
@@ -142,7 +150,7 @@ class Native extends Client {
     return { kind: ['menu', ...windows.includes(this.win) ? ['window'] : []], icons: [icon] }
   }
   async check() { if (this.proc.exitCode !== null || this.proc.signalCode) throw Error(`the client closed (${this.proc.exitCode ?? this.proc.signalCode}):\n${this.log}`) }
-  async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.x.kill() }
+  async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.wm?.kill(); this.x.kill() }
 }
 
 /// A person at a computer: their saved settings live as long as this does, across restarts.
