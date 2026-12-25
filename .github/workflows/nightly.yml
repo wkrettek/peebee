@@ -8,14 +8,14 @@ concurrency: { group: nightly, cancel-in-progress: true }
 jobs:
   wide:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 50 }
       - id: new
         run: if [ "$GITHUB_EVENT_NAME" != schedule ] || [ -n "$(git log -1 --since='25 hours ago' --format=%h)" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo 'Nothing changed today.'; fi
       - if: steps.new.outputs.run
-        run: tools/setup.sh reference clients
+        run: tools/setup.sh reference clients firefox
       - if: steps.new.outputs.run
         name: Build as people get it
         run: . ~/.peebee/env && ./build.sh
@@ -29,6 +29,9 @@ jobs:
         run: . ~/.peebee/env && e2e/run.sh move
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
+      - if: steps.new.outputs.run && !cancelled()
+        name: The web client in Firefox
+        run: . ~/.peebee/env && BROWSER=firefox E2E_SHOTS=$PWD/shots e2e/run.sh web
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh native
       - if: steps.new.outputs.run && !cancelled()

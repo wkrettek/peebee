@@ -321,6 +321,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             }
             e => {
                 std.sys.Stdio.eprintln("peebee: database: $e")
+                std.sync.Shared.with_mutex(state) { mut st => st.look_at_database() }
                 .Some(status(500))
             }
         }
@@ -364,6 +365,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
     }
 
     fn busy() -> bool { std.sync.Shared.with(errands) { n => n.load(.Acquire) > 0 } }
+    fn trouble() -> Option<u64> { std.sync.Shared.with_mutex(state) { mut st => st.trouble() } }
 }
 
 /// Reads all that the system has to say about changed folders.

@@ -74,7 +74,11 @@ export function player(v, hear) {
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
         hls = new Hls({ startPosition: start })
-        hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal) say('Failed') })
+        // A server that can't convert the film says 500 each time. By itself this would go on asking for a
+        // minute, while the person waits. A connection that is gone may well come back, though.
+        let refused = 0
+        hls.on(Hls.Events.FRAG_LOADED, () => { refused = 0 })
+        hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal || e.response?.code >= 500 && ++refused === 3) say('Failed') })
         hls.loadSource(url); hls.attachMedia(v)
       }
       if (going) go()
