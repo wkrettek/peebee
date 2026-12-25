@@ -955,6 +955,11 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
     const [none, low, gone, high] = await shows('Disc', [0.5, 2, 3.5, 6]); near(none, null); near(low, [100, 140, 120, 20]); near(gone, null); near(high, [20, 10, 60, 20])
     const [wide, wider] = await shows('Wide', [2, 6]); near(wide, [114, 104, 90, 15]); near(wider, [55, 8, 45, 15]); near((await shows('Dvd', [6]))[0], [20, 10, 60, 20])
   })
+  test('HLS-1190 DIFF-1191 a stream ends with the film', async () => {
+    // The last subtitle of this one doesn't say when it ends.
+    const p = await open(api, (await ask('Dvd', 2, VTT)).TranscodingUrl), last = +measure('last.ts', await segment(api, p.segments.at(-1))).format.duration
+    assert.equal(Math.abs(last - p.lengths.at(-1)) < 0.7, differs({ jellyfin: false, peebee: true }), `${last} s, not ${p.lengths.at(-1)}`)
+  })
   test('DIFF-774 seeking to where a subtitle shows', async () => { near((await shows('Disc', [10]))[0], differs({ jellyfin: null, peebee: [20, 10, 60, 20] })) })
   test('SUB-11 subtitles with their styles', async () => {
     const m = await ask('Styled', 0, VTT, { Format: 'ass', Method: 'External' }); assert.equal(m.SupportsDirectPlay, true)
