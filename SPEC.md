@@ -328,7 +328,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-13 | Without a sort, a search gives names that start with the text first. |
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
-| BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. |
+| BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. Whatever `fields` says, it changes no other answer. |
 | BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
 | BROWSE-19 | A parameter with nothing after it, such as `limit=`, counts as not given. |
