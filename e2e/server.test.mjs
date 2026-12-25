@@ -1134,6 +1134,17 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await guest.get('/Users/Me')).status, 401)
     assert.equal((await new Api(server.url, 'gone').signIn('guppy', differs({ jellyfin: '', peebee: 'third-Pass' }))).status, 401)
   })
+  test('DIFF-1180 guessing the password of a device that is signed in', async () => {
+    const r = await add('lender', 'lender-Pass'), lent = await api.as('lent', 'lender', 'lender-Pass'), own = await api.as('own', 'lender', 'lender-Pass'), seen = []
+    // Whoever has the token can call the device anything.
+    const change = (who, CurrentPw, i = 0) => new Api(server.url, `name${i}`, who.token).post('/Users/Password', { CurrentPw, NewPw: 'lender-New' })
+    for (let i = 0; i < 8; i++) seen.push(await change(lent, `guess ${i}`, i))
+    assert.deepEqual(seen.map(x => x.status), differs({ jellyfin: Array(8).fill(403), peebee: [403, 403, 403, 403, 403, 429, 429, 429] }))
+    if (TARGET === 'peebee') { assert.ok(+seen[5].headers.get('retry-after') >= 1); assert.equal((await change(lent, 'lender-Pass')).status, 429, 'the right password, too early') }
+    // The owner's other device isn't held up, and signing in isn't either.
+    assert.equal((await new Api(server.url, 'new').signIn('lender', 'lender-Pass')).status, 200); assert.equal((await change(own, 'lender-Pass')).status, 204)
+    await api.del(`/Users/${r.json.Id}`)
+  })
   test('DIFF-2 the only administrator cannot be deleted', async () => {
     const a = await api.as('diff-2')
     assert.equal((await a.del(`/Users/${a.userId}`)).status, differs({ jellyfin: 500, peebee: 400 }))

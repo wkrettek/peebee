@@ -83,6 +83,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
 
@@ -159,7 +160,8 @@ Found by running real apps against Peebee: `e2e/apps/`.
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
 for a name. The server forgets them after 15 minutes. A device that is signed in, or an address that a
-name has signed in from, isn't held up by what others do. **What this can't prevent:** while many addresses
+name has signed in from, isn't held up by what others do. The current password, asked for when
+changing it, is counted for each sign-in in the same way (DIFF-1180). **What this can't prevent:** while many addresses
 at once guess at one name, a new device in a new place may have to try a few times.
 
 A proxy on another computer has to be named with `--proxy ADDRESS`. Without that, everyone behind it

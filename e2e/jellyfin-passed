@@ -160,6 +160,7 @@ da3444ae08d44b44 USER-5 changing a password needs the current one
 310173708ed5c4ef USER-8 an administrator sets a password for someone
 cd63e3a7b8be6c91 DIFF-17 a user with no password
 b952d0e563620a0e USER-6 deleting a user ends their sign-ins
+39d1d33f83591304 DIFF-1180 guessing the password of a device that is signed in
 49b8a0a0d39dba3a DIFF-2 the only administrator cannot be deleted
 608a9dc606c8e341 AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
