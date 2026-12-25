@@ -77,6 +77,7 @@ fn App.play(mut a: App, item: str, from: f64) {
     let i = a.item(item) ?? Item { id: item.clone(), title: "", kind: "" }
     a.note = ""
     a.failed = .None
+    a.leave_place()
     a.screens.push(.Player)
     a.player = Player { open: true, item: item.clone(), title: i.title.clone(), length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY }
     a.ask_stream()
@@ -227,7 +228,10 @@ fn App.stop_playing(mut a: App) {
     a.player = Player {}
     a.note = ""
     a.failed = .None
-    if a.screen() is .Player { let _ = try a.screens.pop() }
+    if a.screen() is .Player {
+        let _ = try a.screens.pop()
+        a.come_back()
+    }
     a.waiting.retain({ w => !(w.want is .Stream) && !(w.want is .Cues) })
     a.todo.push(.Stop)
     if told { a.ask(.Stopped, "POST", "/Sessions/Playing/Stopped", last) }
@@ -382,8 +386,12 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if p.failed {
                     v.space()
                     v.text("cannot", "Can't play this", v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
+                    v.describe(0, ALERT)
                     v.space()
-                } else if p.waiting { v.text("wait", "Loading", v.style(ui.Style { color: .Some(t.text) })) }
+                } else if p.waiting { {
+                    v.text("wait", "Loading", v.style(ui.Style { color: .Some(t.text) }))
+                    v.describe(0, STATUS)
+                } }
                 note(a, t, mut v)
                 let lines = p.line.split("\n")
                 if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }

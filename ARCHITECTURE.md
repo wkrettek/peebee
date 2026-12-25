@@ -33,6 +33,7 @@ e2e/  perf/        tests and measurements
 | `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
+| `live.blood` | telling open apps what changed, over their WebSockets |
 | `watch.blood` | watched, favourites, resume points, next up |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
@@ -69,6 +70,10 @@ The other threads only exist while they have work. `serve_all` in `main.blood` s
 something is asked of them and ends them when `errands` is back to 0, because a server that waits beside
 them wakes every second (see below). To give another thread work, count it with `started` first, and
 have the thread call `finished` when its result is where the first one will look.
+
+**Live updates.** A WebSocket is one more connection in the loop of `serve.blood`, without a thread or a
+timer of its own. `State.changed` notes what changed for users who have one open. The request that did
+it wakes the loop, which has `live.blood` write the message once and sends it to each of their sockets.
 
 **Streams.** `hls.blood` turns a request into an `Order`, and `media.blood` answers it with
 `Answer.Later`. That thread sleeps on one channel. ffmpeg says on its output when a piece is finished,
@@ -147,6 +152,11 @@ The window's loop sleeps until something happens. Wake it as `net.blood` does an
 To add something: a `Msg` for what the person does, a `Want` for the request it makes, and a branch in
 `App.reply` for the answer. Test it in `app_tests.blood`, where no window or server is needed.
 `heading()` marks a heading, and `v.decorative()` hides what a screen reader shouldn't repeat.
+`v.describe(0, ALERT)` or `STATUS` after a text has it read out as soon as it shows. Put buttons side by side with
+`on_lines`, and use `named_button` for names from outside, because `ui` squeezes words that don't fit.
+The Tab key only goes to what is in the window. `App.keep_in_view` moves a list along so that there is always
+more to go to. The arrow keys go to the places that `App.lines` gives. A new screen with a list has to be
+named in `App.list` and in `App.lines`.
 
 
 `app/` turns a state and an event into a new state and a list of things to do ("fetch this", "play

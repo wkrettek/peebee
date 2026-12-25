@@ -1,0 +1,80 @@
+/// Tells open apps what changed elsewhere, over a WebSocket.
+///
+/// `State` notes what changed, and only for users with a socket open. The serving thread then wakes
+/// itself, has [[news]] write the messages once, and `serve.blood` sends them. Nothing is polled.
+namespace peebee.live
+
+/// Seconds within which an app must send something. Apps send a `KeepAlive` twice as often.
+pub const KEEP_ALIVE: u64 = 60
+
+/// Something for open sockets.
+pub enum News {
+    /// For every socket of `user`.
+    Tell { user: peebee.Id, text: str }
+    /// This sign-in is over.
+    HangUp { token: peebee.Id }
+}
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+    if a.route != "GET socket" { return .None }
+    let me = a.user()?
+    let wants = (req.header("Upgrade") ?? "").eq_ignore_ascii_case("websocket") && (req.header("Sec-WebSocket-Version") ?? "") == "13"
+    let accept = http.websocket_accept_key(req.header("Sec-WebSocket-Key") ?? "")
+    if !wants || accept.is_empty() { return .Some(peebee.status(404)) }
+    if !st.ears.contains(me.token) { st.ears.push(me.token) }
+    .Some(.Live { user: me.id, token: me.token, accept })
+}
+
+pub fn hello() -> str { "{\"MessageType\":\"ForceKeepAlive\",\"MessageId\":\"00000000000000000000000000000001\",\"Data\":$KEEP_ALIVE}" }
+
+/// What to answer to a message from an app. Only one kind needs an answer.
+pub fn reply(text: str) -> Option<str> {
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
+    if peebee.field(v, "MessageType") == "KeepAlive" { .Some("{\"MessageType\":\"KeepAlive\",\"MessageId\":\"00000000000000000000000000000002\"}") } else { .None }
+}
+
+/// Whether there is anything for [[news]] to say.
+pub fn due(st: peebee.State) -> bool { !st.changed.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
+
+/// Everything that open sockets haven't heard yet.
+pub fn news(mut st: peebee.State, mut out: Vec<News>) {
+    for t in st.ears { if st.sessions.get_view(t) is .None { out.push(.HangUp { token: t }) } }
+    let open = st.ears.filter({ t => st.sessions.get_view(t) is .Some(_) })
+    st.ears = open
+    let changed = std.mem.take(mut st.changed)
+    let users: Vec<peebee.Id> = []
+    for (user, _) in changed { if !users.contains(user) { users.push(user) } }
+    for user in users {
+        // An episode's season and show have changed with it.
+        let seen: Set<peebee.Id> = Set.new()
+        let places: Vec<u64> = []
+        for (u, id) in changed {
+            if u != user { continue }
+            let .Some(i) = st.item(id) else { continue }
+            for x in [Option.Some(id), i.season, i.series] {
+                if x is .Some(each) && seen.insert(each) && st.place(each) is .Some(n) { places.push(n) }
+            }
+        }
+        if places.is_empty() { continue }
+        let j = peebee.J.new()
+        j.open("{")
+        j.s("MessageType", "UserDataChanged")
+        st.told += 1
+        j.id("MessageId", st.secret.id("Message", "${st.told}"))
+        j.key("Data")
+        j.open("{")
+        j.id("UserId", user)
+        j.key("UserDataList")
+        j.open("[")
+        for n in places { peebee.watch.state(mut j, n, user, st) }
+        j.close("]")
+        j.close("}")
+        j.close("}")
+        out.push(.Tell { user, text: j.text_of() })
+    }
+}
+
+test "only a keep-alive is answered" {
+    assert reply(r#"{"MessageType":"KeepAlive"}"#) is .Some(_)
+    for other in ["", "x", "[]", "{}", r#"{"MessageType":"SessionsStart","Data":"0,1500"}"#] { assert reply(other) is .None }
+}

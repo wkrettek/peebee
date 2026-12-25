@@ -3,6 +3,7 @@ namespace peebee.app
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    list_keys(a, mut v)
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
         .Home => home(a, t, page, mut v)
@@ -20,6 +21,55 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
 pub const HEADING: str = "heading"
 /// The same for the name of a picture.
 pub const PICTURE: str = "picture"
+/// And for what a screen reader says as soon as it shows: something went wrong, or is only worth knowing.
+pub const ALERT: str = "alert"
+pub const STATUS: str = "status"
+
+/// The gap between buttons, and what a button is wider than its words.
+const BESIDE: f32 = 12.0
+const AROUND: f32 = 26.0
+
+fn button_width(mut v: ui.View<Msg>, label: str) -> f32 { v.measure_text(label, ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)) + AROUND }
+
+/// Which of the buttons `labels` go on each line of a window `room` wide, as ranges.
+pub fn on_lines(mut v: ui.View<Msg>, labels: Vec<str>, room: f32) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let used: f32 = 0.0
+    for n in 0..labels.len() {
+        let w = button_width(mut v, labels[n])
+        if n > from && used + BESIDE + w > room {
+            out.push((from, n))
+            from = n
+            used = 0.0
+        }
+        used += w + (if n > from { BESIDE } else { 0.0 })
+    }
+    if from < labels.len() { out.push((from, labels.len())) }
+    out
+}
+
+/// A button named by something from outside, which can be any length. `ui` squeezes words that don't
+/// fit, so then they are cut short, but a screen reader still gets all of them.
+/// The button is `open` inside `key`.
+fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, t: ui.Theme, move msg: Msg) {
+    if button_width(mut v, label) <= room {
+        v.row(key, ui.Box { w: .Hug }) { mut v =>
+            button(mut v, "open", label, move msg)
+        }
+        return
+    }
+    let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+    let words = wrap(mut v, label, font, room - AROUND, 1)
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 6.0 })
+    v.stack(key, ui.Box { w: .Fixed(room), h: .Fixed(32.0) }) { mut v =>
+        v.button_box("open", label, .Fill, .Fill, face, move msg)
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("words", words[0], v.style(ui.Style { color: .Some(t.text), font }))
+            v.decorative()
+        }
+    }
+}
 
 pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
     v.text(key, words, v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
@@ -65,6 +115,7 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if a.note.is_empty() { return }
     v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         v.text("words", a.note, v.style(ui.Style { color: .Some(t.text) }))
+        v.describe(0, ALERT)
         if a.failed is .Some(_) { button(mut v, "again", "Try again", .Retry) }
     }
 }
@@ -135,8 +186,16 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("home", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
         top(a, "Home", mut v)
         note(a, t, mut v)
-        v.row("views", ui.Box { gap: 12.0 }) { mut v =>
-            for i in 0..a.views.len() { button(mut v, a.views[i].id, a.views[i].name, .Open(i)) }
+        let room = v.width() - 2.0 * EDGE
+        let names: Vec<str> = []
+        for x in a.views { names.push(x.name.clone()) }
+        let lines = on_lines(mut v, names, room)
+        v.col("views", ui.Box { gap: 8.0 }) { mut v =>
+            for n in 0..lines.len() {
+                v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
+                    for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, t, .Open(i)) }
+                }
+            }
         }
         search_box(a, t, mut v)
         rows(a, t, mut v)

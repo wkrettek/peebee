@@ -57,6 +57,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
 | DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
 | DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
+| DIFF-25 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -255,6 +256,18 @@ running time.
 
 ---
 
+### Live updates
+
+An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes made elsewhere.
+
+| ID | Behaviour |
+|---|---|
+| LIVE-1 | The socket needs a sign-in. An ordinary request to its address is 404. |
+| LIVE-2 | The first message, `ForceKeepAlive`, says within how many seconds the app must send something. A `KeepAlive` is answered with one. |
+| LIVE-3 | When something is watched, stopped, marked or made a favourite, every socket of that user hears it, with the new state of the item and of its season. Nobody else does. |
+| LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
+| LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
+
 ## Speed
 
 Speed is a requirement, not a hope. `perf/bench.mjs` measures a server holding 2,000 films, pinned to
@@ -280,6 +293,22 @@ met, tighten it.
 
 Numbers are from one 2-core 2.1 GHz virtual machine. They only compare with others from the same
 machine, and `e2e/run.sh perf` refuses to mix them.
+
+---
+
+## Hard days
+
+These are too slow or too rough to run with every change. They run every night, and when asked for:
+`e2e/run.sh wide`. They say how Peebee holds up, so they don't run on Jellyfin.
+
+| ID | Behaviour |
+|---|---|
+| HARD-1 | No request, however malformed, stops the server or its answers to others. |
+| HARD-2 | 150 viewers who stop reading and 150 callers who never finish cost no CPU and hold up nobody. When they go, so does all they used. |
+| HARD-3 | Killed at any moment while saving, it starts again with everyone still signed in. |
+| HARD-4 | If ffmpeg is killed in the middle of a film, the viewer's next request starts it again. |
+| HARD-5 | 5,000 films are found, listed without gaps or repeats, and ready again within 5 s of a restart, in under 80 MB. |
+| HARD-6 | 200 damaged films are all listed, and the scan ends. |
 
 ---
 
@@ -336,6 +365,10 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-30 | Everything can be done with the keyboard alone, and the focused control is visible. |
 | APP-31 | Every control has a name and a role that a screen reader can read. |
 | APP-32 | It is usable from 480 × 640 to 1920 × 1080: no control is cut off or out of reach. |
+| APP-33 | However long a list is, the Tab key reaches all of it, and the list moves along so that the focused control is in view. "Back" returns the focus to the control that was used to leave. |
+| APP-34 | Words on controls are never squeezed. Controls that don't fit beside each other go on another line, and a name too long for the window ends in "…", but not for a screen reader. |
+| APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
+| APP-36 | In a list, Up and Down move the focus by a line, across the headings between rows, and End and Home go to the last and the first. Beside each other, Left and Right move it too. The keys keep their own meaning in the search box. |
 
 ---
 
@@ -364,6 +397,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: music, photos and live TV; collections and playlists;
 online metadata; extracted or resized images; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; live updates over WebSocket; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; live updates about new films; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping and trickplay; parental controls; mobile, TV, macOS and
 Windows clients.

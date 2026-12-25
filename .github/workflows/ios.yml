@@ -14,20 +14,22 @@ jobs:
       - run: tools/setup.sh ios
       - name: Build the app's Blood part
         run: . ~/.peebee/env && clients/build.sh ios
-      - name: Build the app
+      - name: Build our server for this Mac
+        run: |
+          . ~/.peebee/env
+          command -v ffmpeg >/dev/null || brew install -q ffmpeg
+          blood pkg fetch; mkdir -p build; blood build peebee.main --dev -o build/peebee
+      - name: Sign in, browse and play in a simulator
         run: |
           set -o pipefail
-          cd clients/ios
-          xcodebuild -project Peebee.xcodeproj -scheme Peebee -sdk iphonesimulator -configuration Debug -derivedDataPath build CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E 'error|warning: unre|BUILD' || { tail -60 build.log; exit 1; }
-      - name: Open it in a simulator
-        run: |
-          cd clients/ios
           phone=$(xcrun simctl list devices available | grep -oE 'iPhone 1[5-9][^(]*\([0-9A-F-]{36}' | head -1 | grep -oE '[0-9A-F-]{36}')
           xcrun simctl boot "$phone"; xcrun simctl bootstatus "$phone" -b >/dev/null
-          xcrun simctl install "$phone" build/Build/Products/Debug-iphonesimulator/Peebee.app
-          xcrun simctl launch --console-pty "$phone" org.peebee.app > launch.log 2>&1 & sleep 25
-          xcrun simctl io "$phone" screenshot first.png
-          cat launch.log; xcrun simctl spawn "$phone" launchctl list | grep peebee
+          # Otherwise the simulator expects a keyboard on the desk and shows none.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          node e2e/ios.mjs "$phone" "$PWD/ios" > ios.log 2>&1 && ok=1 || ok=
+          grep -E 'error:|is not on the screen|Test Case|TEST|BUILD|no keyboard|label:' ios.log | head -80
+          xcrun xcresulttool export attachments --path ios.xcresult --output-path pictures || true
+          [ "$ok" ]
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with: { name: ios, path: "clients/ios/*.png\nclients/ios/*.log", retention-days: 5 }
+        with: { name: ios, path: "pictures\nios.log", retention-days: 5 }

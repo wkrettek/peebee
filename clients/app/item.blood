@@ -97,6 +97,7 @@ fn App.ask_for(mut a: App, key: str, path: str) { a.ask(.Shelf { key: key.clone(
 fn App.go(mut a: App, move s: Screen) {
     a.note = ""
     a.failed = .None
+    a.leave_place()
     a.screens.push(move s)
     a.enter()
 }

@@ -76,6 +76,8 @@ pub enum Answer {
     File(files.Sending)
     /// `media.blood` will answer.
     Later(media.Order)
+    /// The connection becomes a WebSocket. `accept` proves to the other side that we understood.
+    Live { user: Id, token: Id, accept: str }
 }
 
 pub fn status(code: u16) -> Answer { .Reply(http.Response.empty(code)) }
@@ -151,6 +153,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if auth.setup(a, mut st)? is .Some(o) { return o }
     admit(mut a, st)?
     apps.update(mut a)
+    if live.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
@@ -212,7 +215,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request) -> Option<Answer> {
@@ -225,10 +228,12 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 dropped(errands, 1)
                 return .Some(status(503))
             }
-            let (out, scan, orders) = std.sync.Shared.with_mutex(state) { mut st =>
+            let (out, scan, orders, news) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
-                (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders))
+                (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders), !a.route.starts_with("GET ") && live.due(st))
             }
+            // The loop fetches the news with [[woken]].
+            if news { waker.wake() }
             if scan { ring(bell, errands) }
             for o in move orders { ask_media(media, errands, move o, .None) }
             match move out {
@@ -255,8 +260,11 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         }
     }
 
-    fn woken(mut out: Vec<serve.Done>) {
-        std.sync.Shared.with_mutex(state) { mut st => st.settle() }
+    fn woken(mut out: Vec<serve.Done>, mut news: Vec<live.News>) {
+        std.sync.Shared.with_mutex(state) { mut st =>
+            st.settle()
+            if live.due(st) { live.news(mut st, mut news) }
+        }
         std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
     }
 

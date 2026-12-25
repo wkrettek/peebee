@@ -9,7 +9,7 @@ const write = (key, text) => { try { text === null ? localStorage.removeItem(key
 const encoder = new TextEncoder(), decoder = new TextDecoder()
 const words = document.getElementById('words'), access = document.getElementById('access')
 
-let ui, send
+let ui, send, announce = () => {}
 // Hands JSON to one of the app's functions.
 function give(fn, value) {
   const bytes = encoder.encode(JSON.stringify(value)), at = ui.exports.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0
@@ -86,7 +86,8 @@ function hang(places) {
 }
 
 // The browser host makes elements for buttons and boxes. Headings, text and pictures are added here.
-const TAGS = { heading: 'h2', text: 'p', img: 'span' }, shown = new Map()
+const TAGS = { heading: 'h2', text: 'p', img: 'span', alert: 'p', status: 'p' }, shown = new Map()
+let screen = null
 function mirror(all) {
   const left = new Set(shown.keys()), count = new Map()
   for (const s of all) {
@@ -96,13 +97,19 @@ function mirror(all) {
     let e = shown.get(key)
     if (!e) {
       e = document.createElement(TAGS[s.role]); shown.set(key, e)
-      if (s.role === 'text') { e.setAttribute('role', 'paragraph'); e.textContent = s.name } else if (s.role === 'img') { e.setAttribute('role', 'img'); e.setAttribute('aria-label', s.name) } else e.textContent = s.name
+      if (s.role === 'text') { e.setAttribute('role', 'paragraph'); e.textContent = s.name }
+      // An alert is read out by itself. For the other, the host has a place whose changes are read out.
+      else if (s.role === 'alert' || s.role === 'status') { e.setAttribute('role', s.role); e.textContent = s.name; if (s.role === 'status') announce(s.name) }
+      else if (s.role === 'img') { e.setAttribute('role', 'img'); e.setAttribute('aria-label', s.name) } else e.textContent = s.name
     }
     if (s.value) e.setAttribute('aria-valuetext', s.value); else e.removeAttribute('aria-valuetext')
     e.style.cssText = `left:${s.x}px;top:${s.y}px;width:${s.w}px;height:${s.h}px`
     if (e.parentNode !== words) words.append(e)
   }
   for (const key of left) { shown.get(key).remove(); shown.delete(key) }
+  // The page never loads again, so nothing else says that this is another screen.
+  const title = all.find(s => s.role === 'heading')?.name ?? ''
+  if (title && title !== screen) { document.title = title === 'Peebee' ? title : `${title} - Peebee`; if (screen !== null) announce(title); screen = title }
 }
 // The app already sends dots, never the password. This makes the browser treat the box as one.
 function guard() {
@@ -128,6 +135,9 @@ function work() {
 function onFrame(frame) {
   if (!ui) return
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
+  // When the button with the focus goes away, the browser gives the focus to the page, and the host
+  // doesn't take it back from there. It does from its own element.
+  if (frame?.focus && document.activeElement === document.body) { document.getElementById('surface').focus({ preventScroll: true }); queueMicrotask(() => send()) }
   work()
   guard()
   due ||= requestAnimationFrame(() => { due = 0; if (!ui.dead) mirror(take('app_seen') ?? []) })
@@ -142,16 +152,19 @@ const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//
 
 try {
   const app = await start({ captureScroll: true, onFrame })
-  ;({ ui, send } = app)
+  ;({ ui, send, announce } = app)
   give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true, can: JSON.stringify(abilities()) })
   send()
-  // The host keeps arrow keys for moving between controls. In the player they move the film. These are
-  // `HOST_KEY_LEFT` and `HOST_KEY_RIGHT` in Blood's `ui`.
-  const arrows = { ArrowLeft: 0xF702, ArrowRight: 0xF703 }
+  // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
+  // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
+  const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }
   addEventListener('keydown', e => {
-    if (!film.shown() || !arrows[e.key] || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    const key = moves[e.key], playing = film.shown()
+    if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    if (playing ? !/Left|Right/.test(e.key) : e.target.tagName === 'INPUT') return
     e.preventDefault()
-    if (!e.repeat) send(EV.key, 0, arrows[e.key])
+    // Held down, it goes on through a list, but a film moves once.
+    if (!playing || !e.repeat) send(EV.key, 0, key)
   }, true)
   addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })

@@ -115,11 +115,11 @@ test "typing quickly sends one search at a time, and ends with the last" {
     assert first.len() == 1 && first[0].2.ends_with("searchTerm=t")
     a.hear(.Reply { id: first[0].0, status: 200, body: r#"{"Items":[]}"# })
     // Nothing was found for "t", but that isn't what is being looked for any more.
-    assert !screen_of(a).contains("text Nothing found")
+    assert !screen_of(a).contains("status Nothing found")
     let last = asked(mut a)
     assert last.len() == 1 && last[0].2.ends_with("searchTerm=tr%26")
     a.hear(.Reply { id: last[0].0, status: 200, body: r#"{"Items":[]}"# })
-    assert screen_of(a).contains("text Nothing found") && asked(mut a).is_empty()
+    assert screen_of(a).contains("status Nothing found") && asked(mut a).is_empty()
 }
 
 test "a show lists its episodes under their seasons" {
@@ -164,7 +164,7 @@ test "long titles break into lines, and none is lost without a sign" {
 /// Lets the app look at a window, and gives what it asks for: pictures by address, and numbers to drop.
 fn followed(mut a: App) -> (Vec<str>, Vec<u32>) {
     let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
-    let _ = a.follow(w)
+    let _ = a.follow(mut w)
     let wanted: Vec<str> = []
     let dropped: Vec<u32> = []
     for d in a.take() {
@@ -213,4 +213,119 @@ test "a large library asks only for the posters near the window" {
     let a = with_posters(2000)
     let (wanted, _) = followed(mut a)
     assert wanted.len() > 0 && wanted.len() < 100
+}
+
+test "buttons that don't fit go on the next line, and long names keep their whole name" {
+    let a = at_home()
+    let w = ui.Scene.open<Msg>(64, 480.0, 640.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, { _, mut v =>
+        let names: Vec<str> = ["Documentaries", "Films For Children", "Concerts And Music", "Movies"]
+        let lines = on_lines(mut v, names, 300.0)
+        assert lines.len() > 1 && lines[0].0 == 0 && lines[lines.len() - 1].1 == 4
+        for n in 1..lines.len() { assert lines[n].0 == lines[n - 1].1 && lines[n].1 > lines[n].0 }
+        assert on_lines(mut v, names, 5000.0) == [(0, 4)]
+        // One that is too long by itself still gets a line.
+        assert on_lines(mut v, names, 10.0).len() == 4
+        assert on_lines(mut v, [], 300.0).is_empty()
+    })
+    let long = "A Name So Long That No Window This Wide Could Ever Hold It On A Single Line"
+    a.views.push(View { id: "x", name: long.clone(), kind: "movies" })
+    assert screen_of(a).any({ s => s == "button $long" })
+}
+
+test "going back restores the focus and the lines that were drawn" {
+    let a = with_posters(400)
+    a.focus = ui.key("somewhere")
+    a.from = 20
+    a.upto = 30
+    press(mut a, .Show("p150"))
+    a.focus = ui.key("elsewhere")
+    press(mut a, .Back)
+    assert a.refocus == ui.key("somewhere") && a.from == 20 && a.upto == 30
+    // Only once.
+    press(mut a, .Retry)
+    assert a.refocus.is_none()
+}
+
+/// Where a key takes the focus from `at`.
+fn goes(mut a: App, at: ui.Id, way: Way) -> ui.Id {
+    a.focus = at
+    press(mut a, .Step(way))
+    if a.going.is_none() { at } else { std.mem.replace(mut a.going, ui.Id.none()) }
+}
+
+test "the arrow keys move by line through a list, and stop at its ends" {
+    let a = with_posters(400)
+    a.across = 7
+    let lines = a.lines()
+    assert lines.len() == 58 && lines[0].len() == 7 && lines[57].len() == 1
+    for (way, want) in [(Way.Up, lines[0][3]), (Way.Down, lines[2][3]), (Way.Left, lines[1][2]), (Way.Right, lines[1][4]), (Way.First, lines[0][0]), (Way.Last, lines[57][0])] {
+        assert goes(mut a, lines[1][3], way) == want
+    }
+    // From one line to the next.
+    assert goes(mut a, lines[1][6], .Right) == lines[2][0] && goes(mut a, lines[2][0], .Left) == lines[1][6]
+    // A shorter last line.
+    assert goes(mut a, lines[56][5], .Down) == lines[57][0]
+    for way in [Way.Up, Way.Left, Way.First] { assert goes(mut a, lines[0][0], way) == lines[0][0] }
+    for way in [Way.Down, Way.Right, Way.Last] { assert goes(mut a, lines[57][0], way) == lines[57][0] }
+    // Two presses before the next frame are two steps.
+    a.focus = lines[1][3]
+    press(mut a, .Step(.Down))
+    press(mut a, .Step(.Down))
+    assert a.going == lines[3][3]
+}
+
+/// Checks that every place [[App.lines]] gives is a control that [[draw]] made.
+fn all_drawn(mut a: App) {
+    let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
+    let sh = ui.FakeShell {}
+    a.across = across(800.0)
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let lines = a.lines()
+    assert !lines.is_empty()
+    for l in lines { for id in l { assert w.rect_of(id) is .Some(_) } }
+}
+
+test "the places the arrow keys go to are really on the screen" {
+    let a = at_home()
+    all_drawn(mut a)
+    press(mut a, .Show("s1"))
+    let long = "An Episode With A Name So Long That No Window Of This Size Could Ever Hold All Of It On A Single Line Of Text"
+    for (id, _, path) in asked(mut a) {
+        if path.starts_with("/Shows/s1/Episodes") { a.hear(.Reply { id, status: 200, body: "{\"Items\":[{\"Id\":\"e1\",\"Name\":\"Short\",\"Type\":\"Episode\"},{\"Id\":\"e2\",\"Name\":\"$long\",\"Type\":\"Episode\"}]}" }) }
+    }
+    assert a.lines().len() == 2
+    all_drawn(mut a)
+}
+
+/// A window that the app runs in, one frame at a time.
+fn frame(mut a: App, mut w: ui.Scene<Msg>, n: u64, press: [ui.KeyIn]) {
+    w.input_with(mut a, .Tick { now_ns: 1000000000 + n * 16000000 }, draw, on)
+    for key in press { w.input_with(mut a, .Key { key, mods: ui.Mods {} }, draw, on) }
+    if a.follow(mut w) { w.invalidate() }
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+}
+
+test "a key goes to a line that isn't drawn yet, and none is lost on the way" {
+    let a = with_posters(400)
+    let w = ui.Scene.open<Msg>(256, 800.0, 600.0)
+    frame(mut a, mut w, 0, [])
+    let lines = a.lines()
+    w.input_with(mut a, .Focus { id: lines[0][0] }, draw, on)
+    for n in 1..4 { frame(mut a, mut w, n, []) }
+    let end = lines[lines.len() - 1]
+    frame(mut a, mut w, 4, [.End])
+    frame(mut a, mut w, 5, [])
+    assert w.focused() == end[end.len() - 1]
+    frame(mut a, mut w, 6, [.Home])
+    // Before the focus is there.
+    frame(mut a, mut w, 7, [.Down, .Down])
+    for n in 8..12 { frame(mut a, mut w, n, []) }
+    assert w.focused() == lines[2][0]
+    // One in each frame, as when it is held down.
+    for n in 12..32 { frame(mut a, mut w, n, [.Down]) }
+    for n in 32..36 { frame(mut a, mut w, n, []) }
+    assert w.focused() == lines[22][0]
 }
