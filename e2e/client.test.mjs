@@ -467,9 +467,10 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
     const { width, height } = await app.size()
     for (const n of names) { const c = await app.see(n); assert.ok(c.x >= 0 && c.y >= 0 && c.x + c.w <= width + 1 && c.y + c.h <= height + 1, `${where}, ${width}x${height}: "${n}" is at ${c.x},${c.y} and ${c.w}x${c.h}`) }
   }
-  const sizes = [[480, 640], [800, 600], [1920, 1080]]
+  // A window can't be smaller than the first. A phone is, upright and on its side.
+  const sizes = [[480, 640], [800, 600], [1920, 1080], ...CLIENT === 'web' ? [[360, 640], [740, 360]] : []]
   for (const s of sizes) { await app.resize(...s); await check(['Name', 'Password', 'Sign in'], 'sign-in') }
-  await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Sign out'], 'home') }
+  await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'People', 'Add library', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume'], 'player') }
@@ -543,6 +544,7 @@ scenario('APP-1226 a lost place comes back', async () => {
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   // "Play" where "Resume" was meant.
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
+  if (CLIENT === 'web') { await app.resize(360, 640); const u = await app.see('Undo'); assert.ok(u.x + u.w <= 360, `on a phone "Undo" ends at ${u.x + u.w}`); await app.resize(1280, 720) }
   await app.click('Undo', 'button'); await app.gone('Undo'); await app.see('Resume from 1:40', { role: 'button' })
   // Closing at once doesn't lose it again.
   app = await person.reopen(); await app.see('Continue watching', { role: 'heading' }); assert.equal((await at()).join(), 'false,100')
@@ -555,8 +557,9 @@ scenario('APP-1227 words get the room they need', async () => {
   try {
     for (const n of names) assert.equal((await addLibrary(api, n, 'movies', dir)).status, 204)
     await home(); app = await person.reopen(); const widths = []
-    for (const n of names) { await app.see(n, { role: 'button' }); const button = (await app.find(n, 'button')).w; await app.click(n, 'button'); widths.push([button, (await app.see(n, { role: 'heading' })).w]); await app.click('Back', 'button') }
-    const [[wide, title], [narrow, thin]] = widths; assert.ok(wide - narrow > 30, `buttons of ${wide} and ${narrow}`); assert.ok(title > 2 * thin, `headings of ${title} and ${thin}`)
+    for (const n of names) { await app.see(n, { role: 'button' }); const button = (await app.find(n, 'button')).w; await app.click(n, 'button'); const h = await app.see(n, { role: 'heading' }); widths.push([button, h.w, h.h]); await app.click('Back', 'button') }
+    const [[wide, title, high], [narrow, thin, low]] = widths; near(low, high, 1, 'one line is as high as another:')
+    assert.ok(wide - narrow > 30, `buttons of ${wide} and ${narrow}`); assert.ok(title > 2 * thin, `headings of ${title} and ${thin}`)
   } finally { for (const n of names) await api.del(`/Library/VirtualFolders?name=${n}&refreshLibrary=false`) }
 })
 scenario('APP-1221 filling the screen', async () => {
