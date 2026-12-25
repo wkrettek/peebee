@@ -63,6 +63,8 @@ function odd() {
   hevc('hevc'); hevc('hdr10', 'smpte2084'); hevc('hlg', 'arib-std-b67')
   // Sound.
   for (const c of ['ac3', 'eac3', 'flac', 'libopus', 'libvorbis', 'libmp3lame']) for (const e of ['mkv', 'mp4']) ff(`${c}.${e}`, ...P, '-c:v', 'copy', '-strict', '-2', '-c:a', c)
+  for (const [n, ...a] of [['ac3-448', '-b:a', '448k', '-ac', '6'], ['ac3-44100', '-b:a', '640k', '-ar', '44100']]) ff(`${n}.mkv`, ...P, '-c:v', 'copy', '-c:a', 'ac3', ...a)
+  ff('ac3-twice.mkv', ...P, '-map', '0:v', '-map', '0:a', '-map', '0:a', '-c:v', 'copy', '-c:a', 'ac3', '-b:a:0', '192k', '-b:a:1', '384k')
   both('six-channels', ...P, '-c:v', 'copy', '-c:a', 'aac', '-ac', '6', '-ar', '44100'); ff('low-rate.mp4', ...P, '-c:v', 'copy', '-c:a', 'aac', '-ar', '22050')
   // Words, covers, names, chapters, and tracks in another order.
   writeFileSync(at('late.srt'), '1\n00:00:01,000 --> 00:00:03,000\nHi\n\n2\n00:00:30,000 --> 00:00:32,000\nToo late\n'); writeFileSync(at('chapters.txt'), ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=Two\n')
@@ -71,6 +73,8 @@ function odd() {
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=100x100', '-frames:v', '1', at('cover.jpg')])
   ff('cover.mp4', ...P, '-i', 'cover.jpg', '-map', '0', '-map', '1', ...copy, '-disposition:v:1', 'attached_pic'); ff('cover.mkv', ...P, '-attach', 'cover.jpg', '-metadata:s:t', 'mimetype=image/jpeg', ...copy)
   ff('named.mp4', ...P, ...copy, '-metadata:s:a:0', 'title=Name'); for (const e of ['mp4', 'mkv']) { ff(`chapters.${e}`, ...P, '-i', 'chapters.txt', '-map_metadata', '1', ...copy); ff(`sound-first.${e}`, ...P, '-map', '0:a', '-map', '0:v', '-map', '0:a', ...copy); ff(`two-pictures.${e}`, ...P, ...P, '-map', '0', '-map', '1:v', ...copy) }
+  // It packs several pieces of sound into one block, which ffmpeg never does.
+  if (has('mkvmerge')) for (const lace of ['', '--disable-lacing']) make(`mkvmerge-ac3${lace}.mkv`, 'mkvmerge', '-q', '-o', `mkvmerge-ac3${lace}.mkv`, ...(lace ? [lace] : []), 'ac3-twice.mkv')
   if (has('mkvmerge')) for (const [n, ...a] of [['plain'], ['languages', '--language', '0:ja', '--language', '1:pt-BR'], ['late', '--sync', '1:700'], ['cut', '--split', 'parts:3s-6s'], ['packed', '--compression', '-1:zlib'], ['cropped', '--cropping', '0:0,10,0,10'], ['stretched', '--display-dimensions', '0:640x480'], ['other-rate', '--default-duration', '0:25p'], ['off', '--track-enabled-flag', '1:0'], ['3d', '--stereo-mode', '0:side_by_side_left_first']]) make(`mkvmerge-${n}.mkv`, 'mkvmerge', '-q', '-o', `mkvmerge-${n}.mkv`, ...a, 'plain.mp4')
   if (has('MP4Box')) for (const [n, ...a] of [['plain', '-add', 'plain.mp4', '-new'], ['late', '-add', 'plain.mp4:delay=700', '-new'], ['mixed', '-inter', '500', 'plain.mp4', '-out'], ['fragments', '-frag', '1000', 'plain.mp4', '-out'], ['cut', '-splitx', '3:7', 'plain.mp4', '-out']]) make(`mp4box-${n}.mp4`, 'MP4Box', '-quiet', ...a, `mp4box-${n}.mp4`)
   // The end is missing, and one film after another.
@@ -90,8 +94,7 @@ function differences(ours, theirs) {
   ours.tracks.forEach((a, i) => {
     const b = theirs.tracks[i]
     for (const k in b) {
-      // Matroska's header has no bitrate for AC-3 and MP3, but ffprobe finds one in the sound (#143).
-      if (k === 'bitrate' ? a[k] > 0 && far(a[k], b[k], Math.max(2000, b[k] / 50)) || !a[k] && b[k] && !(ours.container.startsWith('matroska') && ['ac3', 'mp3'].includes(a.codec)) : k === 'fps' ? far(a[k], b[k], 0.01) : k === 'bits' && a.kind !== 'Video' ? false : a[k] !== b[k]) out.push(`track ${a.index}: ${k} ${JSON.stringify(a[k])}, not ${JSON.stringify(b[k])}`)
+      if (k === 'bitrate' ? a[k] > 0 && far(a[k], b[k], Math.max(2000, b[k] / 50)) || !a[k] && b[k] : k === 'fps' ? far(a[k], b[k], 0.01) : k === 'bits' && a.kind !== 'Video' ? false : a[k] !== b[k]) out.push(`track ${a.index}: ${k} ${JSON.stringify(a[k])}, not ${JSON.stringify(b[k])}`)
     }
   })
   return out
