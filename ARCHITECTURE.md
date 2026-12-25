@@ -20,6 +20,7 @@ e2e/  perf/        tests and measurements
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
+| `port.blood` | which port to listen on, when others are there too |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |

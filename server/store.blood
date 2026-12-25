@@ -375,6 +375,14 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
 }
 
 /// The setting `name`: `size` random bytes in hex, made the first time the server starts and kept from then on.
+/// The port that the server picked when it first had to, and is known by.
+pub fn State.own_port(_st: State) -> Option<u16> needs { sql.Db } fails { sql.Error } {
+    let .Some(text) = sql"SELECT value FROM settings WHERE name = 'port'".scalar_opt<str>()? else { return .None }
+    let n = std.num.parse_u64(text) ?? 0
+    if n > 0 && n < 65536 { .Some(n.to_u16()) } else { .None }
+}
+pub fn State.keep_port(_st: State, port: u16) needs { sql.Db } fails { sql.Error } { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('port', ${"$port"})".exec()? }
+
 priv fn made_once(name: str, size: u64) -> str needs { sql.Db, std.sys.Random } fails { sql.Error, std.os.Errno } {
     if sql"SELECT value FROM settings WHERE name = $name".scalar_opt<str>()? is .Some(v) { return v }
     let fresh = std.enc.hex_str(std.sys.Random.bytes(size)?)
