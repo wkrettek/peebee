@@ -102,6 +102,10 @@ A film without a picture has `Item.still`. The same thread has ffmpeg take one f
 asks, and never the scan, which can't wait for thousands. `poster` must not name a film, or a request without
 a sign-in could be answered with all of it.
 
+An uploaded picture is a file under `uploads` in the data folder, and a row in the table of that name says so.
+`State.dress` puts it on the item each time a scan saves one. A row without a kind means that the item shall
+have no picture. Nothing in a library's folders is ever changed (DIFF-764).
+
 **Decisions**
 
 - **Reads come from memory, and SQLite is the record of changes.** A database query for every answer

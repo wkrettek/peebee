@@ -1192,6 +1192,30 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     assert.equal(await colour('One'), '320x180 010'); assert.equal(await colour('One', '?maxWidth=160'), '160x90 010'); assert.equal(await colour('S01E01'), '320x180 010'); assert.equal(await colour('Cover'), '200x300 111')
     assert.equal(await colour('None'), 404); assert.deepEqual(all.find(i => i.Name.includes('None')).ImageTags, {})
   })
+  test('IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture', async () => {
+    const root = mkdtempSync(join(tmp, 'upload-')), pic = (c, f) => { const p = join(tmp, f); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=${c}:size=200x300`, '-frames:v', '1', p]); return readFileSync(p) }
+    for (const n of ['Upload Bare (2001)', 'Upload Own (2001)']) { mkdirSync(join(root, n)); copyFileSync(file('A Green Sea (2005)'), join(root, n, `${n}.mp4`)) }
+    const own = join(root, 'Upload Own (2001)/poster.jpg'), red = pic('red', 'red.jpg'), blue = pic('blue', 'blue.jpg'), white = pic('white', 'white.png'); writeFileSync(own, red)
+    assert.equal((await addLibrary(api, 'Upload', 'movies', root)).status, 204)
+    const all = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=upload')).Items; await scan(api, 'both films', async () => (await all()).length === 2)
+    const item = async n => (await all()).find(i => i.Name.includes(n)), at = async n => `/Items/${(await item(n)).Id}/Images/Primary`, bare = await at('Bare'), mine = await at('Own')
+    const send = (path, body, type = 'image/jpeg', who = api) => fetch(api.url + path, { method: 'POST', headers: { Authorization: `MediaBrowser Token="${who.token}"`, ...(type ? { 'Content-Type': type } : {}) }, body }).then(async r => { await r.arrayBuffer(); return r.status }), b64 = b => b.toString('base64')
+    const shown = async path => { const r = await api.anon().get(path, { anonymous: true }); return r.status === 200 ? r.buf : r.status }
+    assert.equal(await send(bare, b64(blue)), 204); const { Primary } = (await item('Bare')).ImageTags; assert.ok(Primary); assert.ok((await shown(bare)).equals(blue))
+    assert.equal(await send(bare, b64(white), 'image/png'), 204); assert.notEqual((await item('Bare')).ImageTags.Primary, Primary); assert.ok((await shown(bare)).equals(white))
+    assert.equal(await send(bare, b64(blue), ''), 400); assert.equal(await send(bare, b64(blue), 'text/plain'), 400); assert.equal(await send(`/Items/${NOWHERE}/Images/Primary`, b64(blue)), 404)
+    const name = 'uploader'; assert.equal((await api.post('/Users/New', { Name: name, Password: PASS })).status, 200); const other = await new Api(api.url).as('uploader', name, PASS)
+    assert.equal(await send(bare, b64(blue), 'image/jpeg', other), 403); assert.equal((await other.del(bare)).status, 403); assert.ok((await shown(bare)).equals(white))
+    // DIFF-763
+    assert.equal(await send(mine, b64(blue)), 204); assert.ok((await shown(mine)).equals(blue)); await scan(api, 'the films again', async () => true); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active'))
+    await until('the picture after a scan', async () => (await shown(mine)).equals(differs({ jellyfin: red, peebee: blue })))
+    // DIFF-764: here the first time takes the uploaded one away, and the second time hides the film's own.
+    assert.equal((await api.del(mine)).status, 204); if (TARGET === 'peebee') { await until("the film's own picture", async () => { const s = await shown(mine); return s !== 404 && s.equals(red) }); assert.equal((await api.del(mine)).status, 204) }
+    assert.equal(await shown(mine), 404); assert.deepEqual((await item('Own')).ImageTags, {}); assert.equal(existsSync(own), differs({ jellyfin: false, peebee: true }))
+    assert.equal((await api.del(bare)).status, 204); assert.equal(await shown(bare), 404); assert.deepEqual((await item('Bare')).ImageTags, {}); assert.equal((await api.del(bare)).status, 204)
+    // DIFF-762
+    assert.equal(await send(bare, b64(Buffer.from('<html>hello</html>'))), differs({ jellyfin: 204, peebee: 400 })); assert.equal(await shown(bare) !== 404, differs({ jellyfin: true, peebee: false }))
+  })
   test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
     // 600 by 900, 900 by 500, and one with transparent parts.
     const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])
