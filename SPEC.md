@@ -77,6 +77,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-767 | A film's backdrop is called `NAME-fanart.jpg` | is listed twice | once | It is one picture |
 | DIFF-768 | A film's backdrops are called `backdrop-1.jpg` or `fanart1.jpg` | aren't found | are backdrops | Jellyfin wants `backdrop1.jpg` but `fanart-1.jpg`, and nobody can guess that |
 | DIFF-769 | Pictures in a folder `extrafanart` | come in the order in which the disk has them | by name | The order stays when a library moves to another disk |
+| DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
+| DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
 | DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
@@ -355,6 +357,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | IMG-760 | A film or a show may have more pictures: backdrops, a logo, a thumb, a banner, clear art and a disc. They are found by the names that Kodi and others give them, such as `fanart.jpg`, `logo.png` and `landscape.jpg`, or with the film's name in front. There can be several backdrops, also in a folder `extrafanart`, and they keep one order. Each has a tag, needs no sign-in and can be had in a size, as the poster can. |
 | IMG-761 | A film's poster may be called like its file, with or without `-poster`, and so may an episode's picture, with or without `-thumb`. That one comes before `poster.jpg`. A season has the pictures called `season01-poster.jpg` and the like in the show's folder, or else those in its own. |
 | IMG-762 | An episode and a season say which pictures their show has, so that an app can show those where they have none. |
+| IMG-763 | An administrator can upload and delete every kind of picture. A backdrop is added to those there are, and one of another kind takes the place of the old one. Deleting a backdrop takes away the one of that number, or the first. Deleting one that isn't there is fine too. For anyone else it is 403. |
+| IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
 
 ### Playing the original file
 

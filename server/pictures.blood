@@ -43,6 +43,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     let upload = match a.route {
         "POST items/*/images/primary" | "POST items/*/images/primary/#" => true
         "DELETE items/*/images/primary" | "DELETE items/*/images/primary/#" => false
+        "POST items/*/images/backdrop" | "POST items/*/images/backdrop/#" | "POST items/*/images/logo" | "POST items/*/images/logo/#" | "POST items/*/images/thumb" | "POST items/*/images/thumb/#" | "POST items/*/images/banner" | "POST items/*/images/banner/#" | "POST items/*/images/art" | "POST items/*/images/art/#" | "POST items/*/images/disc" | "POST items/*/images/disc/#" => return .Some(other(a, req, true, mut st)?)
+        "DELETE items/*/images/backdrop" | "DELETE items/*/images/backdrop/#" | "DELETE items/*/images/logo" | "DELETE items/*/images/logo/#" | "DELETE items/*/images/thumb" | "DELETE items/*/images/thumb/#" | "DELETE items/*/images/banner" | "DELETE items/*/images/banner/#" | "DELETE items/*/images/art" | "DELETE items/*/images/art/#" | "DELETE items/*/images/disc" | "DELETE items/*/images/disc/#" => return .Some(other(a, req, false, mut st)?)
         _ => return of_user(a, req, mut st)?
     }
     let _ = a.admin()?
@@ -58,9 +60,71 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     .Some(peebee.status(204))
 }
 
+/// Uploads or deletes a picture of another kind than a poster.
+priv fn other(a: peebee.Ask, req: http.Request, upload: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error, std.sys.IoError } {
+    let _ = a.admin()?
+    let id = a.ids[0]
+    let .Some(kind) = peebee.Shows.named(a.parts[3]) else { fail peebee.Refuse { status: 404 } }
+    if st.item(id) is .None { fail peebee.Refuse { status: 404 } }
+    let gone = if upload {
+        let bytes = sent(req)?
+        let now = std.sys.Clock.wall().ns
+        let path = st.image_path(id, kind, ending(bytes), now)
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+        keep(path, bytes)?
+        st.add_image(id, peebee.Image { kind, path, modified: now })?
+    } else {
+        let n = if a.numbers.is_empty() { a.q_int("imageIndex")? ?? 0 } else { a.numbers[0].to_i64() }
+        if n < 0 { "" } else { st.remove_image(id, kind, n.to_u64())? }
+    }
+    if !gone.is_empty() { std.sys.Fs.remove(gone) ?? () }
+    peebee.status(204)
+}
+
+/// All pictures of the item that is asked for. This reads the files, on a disk that may be asleep.
+pub fn list(a: peebee.Ask, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer needs { std.sys.Fs } fails { peebee.Refuse } {
+    let (found, poster, tag, images) = std.sync.Shared.with_mutex(state) { mut st =>
+        let out: (bool, str, str, Vec<peebee.Image>) = (false, "", "", [])
+        if st.item(a.ids[0]) is .Some(i) { out = (true, i.poster.clone(), if i.poster.is_empty() && !i.still { "" } else { peebee.dto.picture_tag(i) }, i.images.clone()) }
+        out
+    }
+    if !found { fail peebee.Refuse { status: 404 } }
+    let j = peebee.J.new()
+    j.open("[")
+    if !tag.is_empty() { one(mut j, "Primary", .None, tag, poster) }
+    let back: i64 = 0
+    for p in images {
+        let at = if p.kind is .Backdrop { Option<i64>.Some(back) } else { Option<i64>.None }
+        if p.kind is .Backdrop { back += 1 }
+        one(mut j, p.kind.name(), at, peebee.dto.image_tag(p), p.path)
+    }
+    j.close("]")
+    j.reply()
+}
+priv fn one(mut j: peebee.J, kind: str, at: Option<i64>, tag: str, path: str) needs { std.sys.Fs } {
+    j.open("{")
+    j.s("ImageType", kind)
+    j.n_opt("ImageIndex", at)
+    j.s("ImageTag", tag)
+    // A picture from the film itself has no file of its own.
+    if !path.is_empty() {
+        j.s("Path", path)
+        let bytes = std.sys.Fs.read(path) ?? []
+        if (try image.inspect(bytes, image.Caps { max_pixels: DOTS })) is .Ok(head) {
+            j.n("Width", head.w.to_i64())
+            j.n("Height", head.h.to_i64())
+        }
+        j.n("Size", bytes.len().to_i64())
+    }
+    j.close("}")
+}
+
+/// What the name of a picture ends with, by its first byte.
+priv fn ending(bytes: Vec<u8>) -> str { if bytes[0] == 0xff { "jpg" } else if bytes[0] == 0x89 { "png" } else { "webp" } }
+
 /// Keeps an uploaded picture for an item or a user. Gives back the file that isn't needed any more, or nothing.
 priv fn take(id: peebee.Id, bytes: Vec<u8>, mut st: peebee.State) -> str needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { sql.Error, std.sys.IoError } {
-    let kind = if bytes[0] == 0xff { "jpg" } else if bytes[0] == 0x89 { "png" } else { "webp" }
+    let kind = ending(bytes)
     let now = std.sys.Clock.wall().ns
     let path = st.upload_path(id, kind, now)
     std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
