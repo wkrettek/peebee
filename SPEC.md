@@ -51,7 +51,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-16 | An administrator asks for another user's watch state | sends it, and lets them change it | 403 | It belongs to that user (USER-4) |
 | DIFF-17 | A user with no password | allowed, so their name is enough to sign in | 400 | Every library is private |
 | DIFF-18 | A linked folder that leads nowhere, such as to a drive that isn't there | removes its films | keeps them | A drive that is unplugged for a day shouldn't empty the library. LIB-9 says the same of a whole library |
-| DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state | A better copy is still the same film |
+| DIFF-19 | A film's file is replaced by one with another name, in the same folder | a new item: no longer watched or a favourite | the same item, with its watch state, and listed while the new file is still being copied | A better copy is still the same film |
 | DIFF-20 | An episode's file is replaced in the same way | sometimes loses its watch state (9 of 12 tries) | always the same item, with its watch state | Same |
 | DIFF-21 | A list told both which kinds to include and which to leave out | ignores the ones to leave out | follows both | Leaving something out should leave it out |
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
@@ -325,7 +325,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | IMG-6 | A smaller `quality`, from 0 to 100, makes a smaller file. A picture with transparent parts keeps them. |
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
-| IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
+| IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other, also when the film was away for a while. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
 | IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 | IMG-15 | A picture taken from an HDR film has the light and colours of an ordinary screen. |
 
