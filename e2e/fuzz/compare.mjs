@@ -1,25 +1,26 @@
 // Asks real Jellyfin and Peebee the same random questions and compares every field of the answers.
 //   e2e/run.sh compare [--for SECONDS] [--seed N] [--only /Items] [--rude] ["/Items?limit=2" ...]
+//   e2e/run.sh compare --changes [--for SECONDS] [--seed N]   the same random changes to both, and then what they know
 // Questions are made from Jellyfin's description of its API, for the calls that Peebee answers. Each find is
 // cut down to the shortest question that still differs, and shown once. --rude also sends nonsense.
 // What is known, and why, is in known.mjs. IDs differ between the servers, so @Movie:Name stands for one.
 import { spawn } from 'node:child_process'
-import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Api, MEDIA } from '../lib.mjs'
 import { description } from '../apps/description.mjs'
-import { IGNORED, KNOWN, SKIP } from './known.mjs'
+import { CHANGED, IGNORED, KNOWN, SKIP } from './known.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url)), args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
-const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), rude = args.includes('--rude') && !!args.splice(args.indexOf('--rude'), 1)
+const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), taken = n => args.includes(n) && !!args.splice(args.indexOf(n), 1), rude = taken('--rude'), changes = taken('--changes')
 let r = seed >>> 0; const random = n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n }, pick = a => a[random(a.length)]
 const doc = description()
 
 // A small library with what sorts and filters care about: years, articles, accents, sizes, subtitles, ties.
 const root = mkdtempSync(join(tmpdir(), 'compare-')), clip = n => join(MEDIA, 'movies', n, readdirSync(join(MEDIA, 'movies', n)).find(f => /\.(mp4|mkv)$/.test(f))), clips = ['A Green Sea (2005)', 'Long Drift (2010)', 'Red Tide (2019)', 'Deep Trench (2023)', 'Blue Reef (2021)'].map(clip)
-const put = (from, ...to) => { const f = join(root, ...to); mkdirSync(dirname(f), { recursive: true }); try { linkSync(from, f) } catch { copyFileSync(from, f) } }
+const put = (from, ...to) => { const f = join(root, ...to); mkdirSync(dirname(f), { recursive: true }); copyFileSync(from, f); utimesSync(f, 1.6e9 + 86400 * put.n, 1.6e9 + 86400 * put.n++); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20) }; put.n = 0
 const films = ['The Amber Coast (1984)', 'An Early Tide (1999)', 'Éclair Bay (2003)', 'Zebra Shoal (1984)', '12 Fathoms (1961)', '2 Fathoms (2015)', 'the lower case (2003)', 'Reef & Rock (2010)', "Kelp's End (2010)", 'Nameless', 'Ärger am Riff (1975)', 'Kelp (2020)', 'KELP Two (2021)', 'Long Name That Goes On And On Until It Is Rather Long (1999)']
 films.forEach((n, i) => put(clips[i % 5], 'Films', n, `${n}${extname(clips[i % 5])}`)); for (const i of [0, 3, 7]) put(`${MEDIA}/movies/Red Tide (2019)/poster.jpg`, 'Films', films[i], 'poster.jpg')
 mkdirSync(join(root, 'Films', films[4]), { recursive: true }); writeFileSync(join(root, 'Films', films[4], `${films[4]}.en.srt`), '1\n00:00:01,000 --> 00:00:03,000\nHello\n')
@@ -36,6 +37,7 @@ for (const b of both) {
   const all = [...(await b.api.get(`/UserViews?userId=${b.api.userId}`)).json.Items, ...(await b.api.items('recursive=true&fields=Path')).Items]
   for (const i of all) { const name = `@${i.Type}:${i.Type === 'Season' ? `${i.SeriesName}/${i.IndexNumber}` : i.Name}`; b.names.set(i.Id, name); b.ids.set(name, i.Id) }
   const s = n => b.ids.get(n); let at = 0
+  if (changes) continue
   for (const n of ['@Movie:The Amber Coast (1984)', '@Movie:Kelp (2020)', '@Episode:Fin Tales S01E01']) await b.api.watched(s(n), true)
   for (const n of ['@Movie:Kelp (2020)', '@Movie:Nameless', '@Series:Abyss']) await b.api.favourite(s(n), true)
   for (const n of ['@Movie:An Early Tide (1999)', '@Episode:Abyss S01E01']) await b.api.watchTo(s(n), 60 + 10 * at++)
@@ -74,6 +76,8 @@ const parse = s => { const [path, rest] = s.split(/\?(.*)/s); return { path: enc
 /// An answer with names for IDs, and without what may differ.
 function tidy(b, v, key = '') {
   if (typeof v === 'string') return v.replace(/[0-9a-f]{32}/g, id => b.names.get(id) ?? (/^0123/.test(id) ? id : '(id)')).replaceAll(b.api.url, 'http://server')
+  // 33.33333333333333 is 33.333333333333336.
+  if (typeof v === 'number') return +v.toPrecision(12)
   if (Array.isArray(v)) return v.map(x => tidy(b, x, key))
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([k]) => !IGNORED.has(k)).map(([k, x]) => [k, tidy(b, x, k)]))
   return v
@@ -95,12 +99,9 @@ let asked = 0
 async function ask({ path, q }) {
   asked++
   const got = await Promise.all(both.map(b => b.api.get(encodeURI(fill(b, decodeURIComponent(path))) + (q.length ? `?${q.map(([k, v]) => `${k}=${encodeURIComponent(fill(b, v))}`).join('&')}` : ''))))
-  if (got[0].status !== got[1].status) return [['status', `${got[0].status} | ${got[1].status}`]]
-  if (got[0].status !== 200) return []
-  if (!got[0].json !== !got[1].json) return [['type', `${got[0].type} | ${got[1].type}`]]
-  if (!got[0].json) return got[0].type.split(';')[0] === got[1].type.split(';')[0] ? [] : [['type', `${got[0].type} | ${got[1].type}`]]
-  const found = differ(...got.map((g, i) => tidy(both[i], g.json))), seen = new Set()
-  return found.filter(([w]) => !seen.has(w) && seen.add(w)).filter(([w, what]) => !KNOWN.some(k => k.where.test(w) && (!k.path || k.path.test(path)) && (!k.ask || k.ask.test(text({ path, q }))) && (!k.what || k.what.test(what))))
+  const type = got.map(g => g.type.split(';')[0]), seen = new Set(), where = decodeURIComponent(path)
+  const found = got[0].status !== got[1].status ? [['status', `${got[0].status} | ${got[1].status}`]] : got[0].status !== 200 ? [] : !got[0].json || !got[1].json ? (type[0] === type[1] ? [] : [['type', type.join(' | ')]]) : differ(...got.map((g, i) => tidy(both[i], g.json)))
+  return found.filter(([w]) => !seen.has(w) && seen.add(w)).filter(([w, what]) => !KNOWN.some(k => k.where.test(w) && (!k.path || k.path.test(where)) && (!k.ask || k.ask.test(text({ path, q }))) && (!k.what || k.what.test(what))))
 }
 /// Drops every parameter that the difference doesn't need.
 async function shrink(question, where) {
@@ -109,9 +110,57 @@ async function shrink(question, where) {
   for (let i = 0; i < q.length; i++) for (const part of q[i][1].includes(',') ? q[i][1].split(',') : []) { const less = q.toSpliced(i, 1, [q[i][0], part]); if ((await ask({ path, q: less })).some(([w]) => w === where)) { q = less; break } }
   return { path, q }
 }
+// ---- Changes ----
+const lengths = new Map((await both[1].api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.map(i => [both[1].names.get(i.Id), i.RunTimeTicks]))
+// A few of each kind, so that things happen to the same ones.
+const TOUCHED = ['@Movie:An Early Tide (1999)', '@Movie:The Amber Coast (1984)', '@Episode:Abyss S01E01', '@Episode:Abyss S01E02', '@Episode:Abyss S03E01', '@Season:Abyss/1', '@Series:Abyss', '@Episode:Fin Tales S01E02']
+function change() {
+  const of = pick(TOUCHED), length = lengths.get(of), at = length && Math.floor(length / 40) * random(41), playing = { ItemId: of, MediaSourceId: of, PlaySessionId: 'changes', CanSeek: true, PlayMethod: 'DirectPlay' }
+  // Anything under 5 minutes is another matter: DIFF-10.
+  const plays = length >= 3e9
+  const now = plays ? pick([{ PositionTicks: at }, { PositionTicks: at }, { PositionTicks: `${at}` }, {}, { PositionTicks: null }]) : {}, u = 'userId=@User'
+  return pick([
+    ['POST', `/UserPlayedItems/${of}?${u}`], ['DELETE', `/UserPlayedItems/${of}?${u}`], ['POST', `/UserPlayedItems/${of}?${u}&datePlayed=2020-01-0${1 + random(9)}T00:00:00Z`], ['POST', `/UserFavoriteItems/${of}?${u}`], ['DELETE', `/UserFavoriteItems/${of}?${u}`],
+    ...plays ? [['POST', '/Sessions/Playing', { ...playing, ...now }], ['POST', '/Sessions/Playing/Progress', { ...playing, ...now, IsPaused: !random(3) }], ['POST', '/Sessions/Playing/Progress', { ...playing, PositionTicks: at }], ['POST', '/Sessions/Playing/Stopped', { ...playing, ...now, ...random(5) ? {} : { Failed: true } }], ['POST', '/Sessions/Playing/Stopped', { ...playing, PositionTicks: at }]] : [],
+    ['POST', `/UserItems/${of}/UserData?${u}`, pick([{ Played: true }, { Played: false }, { IsFavorite: true }, ...length ? [{ PlayCount: random(4) }] : [], ...plays ? [{ PlaybackPositionTicks: at }, { PlaybackPositionTicks: at, Played: true }] : []])],
+  ])
+}
+const spell = ([method, path, body]) => `${method} ${path}${body ? ` ${JSON.stringify(body)}` : ''}`
+/// What is known of everything, and what to watch next.
+async function known(b) {
+  const u = `userId=${b.api.userId}`, all = (await b.api.items('recursive=true&includeItemTypes=Movie,Episode,Season,Series')).Items, o = {}
+  for (const i of all) { const { Played, PlayCount, PlaybackPositionTicks, IsFavorite, UnplayedItemCount } = i.UserData; if (TOUCHED.includes(b.names.get(i.Id))) o[b.names.get(i.Id)] = lengths.has(b.names.get(i.Id)) ? { Played, PlayCount, PlaybackPositionTicks, IsFavorite } : { Played, IsFavorite, UnplayedItemCount } }
+  for (const [name, path] of [['resume', `/UserItems/Resume?${u}&mediaTypes=Video`], ['next', `/Shows/NextUp?${u}`]]) o[name] = (await b.api.get(path)).json.Items.map(i => b.names.get(i.Id)).join(', ')
+  return o
+}
+/// Does `list` to both, from the same beginning, and says what differs afterwards.
+async function after(list) {
+  asked++
+  const answers = await Promise.all(both.map(async b => {
+    for (const n of TOUCHED) { const id = b.ids.get(n); if (!lengths.has(n)) { await b.api.favourite(id, false); continue } await b.api.watched(id, false); await b.api.post(`/UserItems/${id}/UserData?userId=${b.api.userId}`, { IsFavorite: false, PlayCount: 0, PlaybackPositionTicks: 0, Played: false }) }
+    const said = []; for (const [method, path, body] of list) { said.push((await b.api.call(method, fill(b, path), body && JSON.parse(fill(b, JSON.stringify(body))))).status); if (b.target === 'jellyfin') await new Promise(d => setTimeout(d, /Playing/.test(path) ? 120 : 0)) }
+    return said
+  }))
+  const bad = answers[0].flatMap((s, i) => s === answers[1][i] ? [] : [['status', `${s} | ${answers[1][i]} for ${spell(list[i])}`]])
+  // Jellyfin answers a report before it has saved it.
+  let found; for (let i = 0; i < 6; i++) { const [a, b] = await Promise.all(both.map(known)); found = differ(a, b); if (!found.length) break; await new Promise(d => setTimeout(d, 150)) }
+  return [...bad, ...found].filter(([w, what]) => !CHANGED.some(k => k.where.test(w) && (!k.what || k.what.test(what)) && (!k.done || list.some(c => k.done.test(spell(c))))))
+}
+async function compareChanges() {
+  const seen = new Set()
+  for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
+    let list = Array.from({ length: 1 + random(6) }, change); if (!(await after(list)).length) continue
+    let left; for (let i = 0; i < list.length;) { const less = list.toSpliced(i, 1); if ((await after(less)).length) list = less; else i++ }
+    left = await after(list); if (!left.length) continue
+    const key = `${list.map(c => `${c[0]} ${c[1].replace(/@\w+:[^?/]*(\/\d)?/, m => m.split(':')[0])} ${Object.keys(c[2] ?? {}).filter(k => /Ticks|Failed|Play(ed|Count)/.test(k))}`).join('; ')} ${left.map(([w]) => w.replace(/@(\w+):[^.]*/, '$1')).join()}`
+    if (seen.has(key)) continue
+    seen.add(key); finds.set(key, list); process.exitCode = 1; console.log(`\n${list.map(spell).join('\n')}\n${left.slice(0, 6).map(([w, what]) => `   ${w}: ${what}`).join('\n')}`)
+  }
+  console.log(`\n${asked} days compared, ${finds.size} kinds of difference (seed ${seed})`)
+}
 const finds = new Map(), show = (q, where, what) => console.log(`\n${text(q)}\n   ${where}: ${what}`)
 try {
-  if (args.length) for (const s of args) { const q = parse(s); console.log(`\n${s}`); for (const [w, what] of await ask(q)) console.log(`   ${w}: ${what}`) } else {
+  if (changes) await compareChanges(); else if (args.length) for (const s of args) { const q = parse(s); console.log(`\n${s}`); for (const [w, what] of await ask(q)) console.log(`   ${w}: ${what}`) } else {
     console.log(`seed ${seed}${rude ? ', rude' : ''}: ${calls.length} calls, ${labels.length} items`)
     const end = Date.now() + seconds * 1000
     while (Date.now() < end) {

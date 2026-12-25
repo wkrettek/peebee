@@ -1,0 +1,237 @@
+/// A server that never lies, but is slow: answers come in any order, and some never come. When everything is
+/// in, and the person has pressed "Try again" as long as it is there, the screen has to show the same as an
+/// app that was only just opened on the same page.
+namespace peebee.odd
+
+/// What the server knows of a film or an episode.
+struct Known { id: str, played: bool = false, liked: bool = false, at: i64 = 0 }
+
+/// An answer on its way.
+struct Coming { id: u64, status: u64, body: str, word: str }
+
+struct Server {
+    all: Vec<Known> = [Known { id: "f1" }, Known { id: "f2" }, Known { id: "f3" }, Known { id: "e1" }, Known { id: "e2" }]
+    liked_show: bool = false
+    coming: Vec<Coming> = []
+}
+
+const LONG: i64 = 4000000000
+
+fn is_part(id: str) -> bool { id.starts_with("e") }
+
+fn Server.show_seen(s: Server) -> bool { !s.all.any({ k => is_part(k.id) && !k.played }) }
+
+fn Server.seen(s: Server, id: str) -> str {
+    if id == "s1" { return "{\"Played\":${s.show_seen()},\"IsFavorite\":${s.liked_show},\"PlaybackPositionTicks\":0}" }
+    let .Some(n) = s.all.find_index({ k => k.id == id }) else { return "{}" }
+    let k = s.all[n]
+    "{\"Played\":${k.played},\"IsFavorite\":${k.liked},\"PlaybackPositionTicks\":${k.at}}"
+}
+
+fn Server.item(s: Server, id: str) -> str {
+    let kind = if id == "s1" { "Series" } else if is_part(id) { "Episode" } else { "Movie" }
+    let more = if is_part(id) { ",\"SeriesName\":\"The Show\",\"SeriesId\":\"s1\",\"SeasonName\":\"Season 1\"" } else { "" }
+    "{\"Id\":\"$id\",\"Name\":\"Name of $id\",\"Type\":\"$kind\",\"RunTimeTicks\":$LONG$more,\"UserData\":${s.seen(id)}}"
+}
+
+fn Server.items(s: Server, ids: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in ids { out.push(s.item(i)) }
+    "{\"Items\":[${std.text.join(out, ",")}]}"
+}
+
+/// The last part of a path, or the one after `before`.
+fn part_after(url: str, before: str) -> str {
+    let halves = url.split(before)
+    if halves.len() < 2 { return "" }
+    halves[1].split("?")[0].split("/")[0].clone()
+}
+
+/// Does what is asked at once, and gives the answer as it is now.
+fn Server.answer(mut s: Server, method: str, url: str, body: str) -> str {
+    if url.contains("/System/Info/Public") { return "{\"Id\":\"aa\",\"ProductName\":\"Jellyfin Server\",\"ServerName\":\"Peebee\",\"Version\":\"12.0.0\",\"StartupWizardCompleted\":true}" }
+    if url.contains("/UserViews") { return "{\"Items\":[{\"Id\":\"m\",\"Name\":\"Movies\",\"CollectionType\":\"movies\"},{\"Id\":\"t\",\"Name\":\"Shows\",\"CollectionType\":\"tvshows\"}]}" }
+    if url.contains("/UserItems/") && url.contains("/UserData") {
+        let v = std.json.Value.parse(body) catch { _ => return "{}" }
+        let id = part_after(url, "/UserItems/")
+        for k in mut s.all { if k.id == id {
+            k.played = v.get_view("Played") is .Some(.Bool(true))
+            k.at = if v.get_view("PlaybackPositionTicks") is .Some(x) { (x.as_f64() ?? 0.0).to_i64() } else { 0 }
+        } }
+        return s.seen(id)
+    }
+    if url.contains("/UserPlayedItems/") {
+        let id = part_after(url, "/UserPlayedItems/")
+        for k in mut s.all { if k.id == id || id == "s1" && is_part(k.id) {
+            k.played = method == "POST"
+            k.at = 0
+        } }
+        return s.seen(id)
+    }
+    if url.contains("/UserFavoriteItems/") {
+        let id = part_after(url, "/UserFavoriteItems/")
+        if id == "s1" { s.liked_show = method == "POST" }
+        for k in mut s.all { if k.id == id { k.liked = method == "POST" } }
+        return s.seen(id)
+    }
+    if url.contains("/Sessions/Playing") {
+        let v = std.json.Value.parse(body) catch { _ => return "" }
+        let id = if v.get_view("ItemId") is .Some(x) { x.as_str() ?? "" } else { "" }
+        let at = if v.get_view("PositionTicks") is .Some(x) { (x.as_f64() ?? 0.0).to_i64() } else { 0 }
+        for k in mut s.all { if k.id == id {
+            k.at = if at < LONG / 20 || at > LONG / 10 * 9 { 0 } else { at }
+            if at > LONG / 10 * 9 { k.played = true }
+        } }
+        return ""
+    }
+    if url.contains("/PlaybackInfo") { return "{\"PlaySessionId\":\"p\",\"MediaSources\":[{\"Id\":\"x\",\"RunTimeTicks\":$LONG,\"SupportsDirectPlay\":true}]}" }
+    if url.contains("/UserItems/Resume") {
+        let ids: Vec<str> = []
+        for k in s.all { if k.at > 0 { ids.push(k.id.clone()) } }
+        return s.items(ids)
+    }
+    if url.contains("/Shows/NextUp") {
+        let begun = s.all.any({ k => is_part(k.id) && k.played })
+        for k in s.all { if begun && is_part(k.id) && !k.played && k.at == 0 { return s.items([k.id.clone()]) } }
+        return s.items([])
+    }
+    if url.contains("/Episodes") { return s.items(["e1", "e2"]) }
+    if url.contains("/Items/Latest") { return s.items(["f1", "f2", "f3", "s1"]) }
+    if url.contains("parentId=m") { return s.items(["f1", "f2", "f3"]) }
+    if url.contains("parentId=t") { return s.items(["s1"]) }
+    if url.contains("/Items/") { return s.item(part_after(url, "/Items/")) }
+    "{}"
+}
+
+/// Takes what the app asks. With `lossy`, some of it never arrives.
+fn Server.serve(mut s: Server, mut r: Round, mut a: peebee.app.App, lossy: bool) needs { std.sys.Stdio } {
+    for d in a.take() {
+        if d is .Fetch { id, method, url, body, .. } {
+            let word = "$method ${url[8..std.num.min(url.len(), 60)]}"
+            if lossy && r.one_in(6) {
+                r.tell("lost: $word")
+                s.coming.push(Coming { id, status: 0, body: "", word })
+            } else {
+                r.tell("asks $word")
+                let answer = s.answer(method, url, body)
+                s.coming.push(Coming { id, status: 200, body: answer, word })
+            }
+        }
+    }
+}
+
+fn Server.deliver(mut s: Server, mut r: Round, mut a: peebee.app.App, any: bool) needs { std.sys.Stdio } {
+    if s.coming.len() == 0 { return }
+    let c = s.coming.remove(if any { r.rng.below(s.coming.len()) } else { 0 }) ?? return
+    r.tell("  ${c.status} to ${c.word} ${if c.word.contains("Items") || c.word.contains("Shows") { c.body.clone() } else { "" }}")
+    a.hear(.Reply { id: c.id, status: c.status, body: c.body })
+}
+
+/// What a person can read and press, from top to bottom.
+fn words_on(mut a: peebee.app.App) -> Vec<str> {
+    let w = ui.Scene.open<peebee.app.Msg>(256, 1280.0, 2400.0)
+    let sh = ui.FakeShell {}
+    for n in 0..4u64 {
+        w.input_with(mut a, .Tick { now_ns: 1_000_000_000 + n * 16_000_000 }, peebee.app.draw, peebee.app.on)
+        let _ = a.follow(mut w)
+        w.invalidate()
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, peebee.app.draw)
+    }
+    let out: Vec<str> = []
+    // Only somebody who was there can undo something.
+    for s in peebee.app.seen(w) { if s.name != "Undo" && !s.name.contains("You were at") { out.push("${s.role} \"${s.name}\" ${s.value}") } }
+    out
+}
+
+const SAVED: str = r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","id":"aa"}"#
+
+/// The web app came from its server. The `native` one has to make sure of it, and looks for it when it is gone.
+fn opened(trail: Vec<str>, native: bool) -> peebee.app.App {
+    peebee.app.App.start(peebee.app.Host { server: if native { "" } else { "http://s" }, client: "Odd", device: "box", device_id: "d1", version: "1", saved: SAVED, overlays: true, windowed: true, trail: trail.clone() })
+}
+
+fn press_on(mut a: peebee.app.App, move m: peebee.app.Msg) { let _ = peebee.app.on(mut a, move m, ui.Cmds.new<peebee.app.Msg>()) }
+
+/// Plays one round, and gives what is wrong, or nothing.
+fn Round.truth(mut r: Round) -> str needs { std.sys.Stdio } {
+    let s = Server {}
+    // Some were begun before.
+    for k in mut s.all { if r.one_in(2) { k.at = 1200000000 } }
+    let lossy = r.one_in(2)
+    let native = r.one_in(2)
+    let a = opened([], native)
+    s.serve(mut r, mut a, false)
+    for _ in 0..r.rng.below(60) + 5 {
+        if r.rng.below(5) < 3 { s.deliver(mut r, mut a, true) } else {
+            let trail = a.trail()
+            let last = if trail.is_empty() { "" } else { trail[trail.len() - 1].clone() }
+            let here = part_after(last, "item/")
+            if a.screen() is .Player {
+                match r.rng.below(4) {
+                    0 | 1 => {
+                        let at = r.rng.below(396).to_f64()
+                        r.tell("the film is at $at")
+                        a.hear(.Media { now: .Playing, at })
+                    }
+                    2 => if r.one_in(3) {
+                        r.tell("the film ends")
+                        a.hear(.Media { now: .Ended, at: 400.0 })
+                    }
+                    _ => {
+                        r.tell("press back")
+                        press_on(mut a, .Back)
+                    }
+                }
+            } else {
+                let m: peebee.app.Msg = match r.rng.below(7) {
+                    0 | 1 => .Back
+                    2 => if here.is_empty() { .Open(r.rng.below(2)) } else { .Play { id: if here == "s1" { "e1" } else { here.clone() }, from: 0 } }
+                    3 | 4 => if here.is_empty() || here == "s1" { .Show(if here == "s1" { r.pick(["e1", "e2"]) } else { r.pick(["f1", "f2", "s1"]) }) } else { .Flip { id: here.clone(), what: if r.one_in(3) { .Favourite } else { .Played } } }
+                    5 => if here == "s1" { .Show(r.pick(["e1", "e2"])) } else { .Retry }
+                    _ => .Undo
+                }
+                r.tell("press ${word_for(m)}")
+                press_on(mut a, move m)
+            }
+        }
+        s.serve(mut r, mut a, lossy)
+    }
+    if a.screen() is .Player {
+        r.tell("press back")
+        press_on(mut a, .Back)
+        s.serve(mut r, mut a, lossy)
+    }
+    // From here on nothing is lost any more.
+    let left: u64 = 100
+    let now: Vec<str> = []
+    while true {
+        while s.coming.len() > 0 {
+            s.deliver(mut r, mut a, true)
+            s.serve(mut r, mut a, false)
+        }
+        now = words_on(mut a)
+        s.serve(mut r, mut a, false)
+        if !now.any({ n => n.contains("\"Try again\"") }) && s.coming.len() == 0 { break }
+        if left == 0 { return "\"Try again\" never helps" }
+        left -= 1
+        if now.any({ n => n.contains("\"Try again\"") }) {
+            r.tell("press try again")
+            press_on(mut a, .Retry)
+        }
+        s.serve(mut r, mut a, false)
+    }
+    let b = opened(a.trail(), native)
+    r.say = false
+    s.serve(mut r, mut b, false)
+    while s.coming.len() > 0 {
+        s.deliver(mut r, mut b, false)
+        s.serve(mut r, mut b, false)
+    }
+    let fresh = words_on(mut b)
+    if now == fresh { return "" }
+    let gone: Vec<str> = []
+    for f in fresh { if !now.any({ n => n == f }) { gone.push(f.clone()) } }
+    let extra: Vec<str> = []
+    for n in now { if !fresh.any({ f => f == n }) { extra.push(n.clone()) } }
+    "on ${where_in(a)} the screen has ${std.text.join(extra, ", ")} and misses ${std.text.join(gone, ", ")}${if lossy { " (some answers were lost)" } else { "" }}"
+}

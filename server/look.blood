@@ -17,7 +17,11 @@ pub fn main() -> u8 {
                 let size = std.sys.Fs.stat(path)?.len
                 let ours = said(peebee.header.read(path, size))
                 let stopped = false
-                let theirs = if ask { said(peebee.probe.read(path, bell, mut stopped)) } else { "null" }
+                // ffprobe goes by the header alone.
+                let theirs = if !ask { "null" } else if peebee.probe.read(path, bell, mut stopped) is .Some(m) {
+                    if m.container == peebee.header.MATROSKA { m.ticks = peebee.header.lasting(m.ticks, peebee.header.late(path, size)) }
+                    said(.Some(m))
+                } else { said(.None) }
                 let keys = peebee.keys.read(path)
                 std.sys.Stdio.write_out("{\"ours\":$ours,\"theirs\":$theirs,\"keys\":${std.json.encode(keys)}}\n")?
             } catch { std.sys.IoError { path: what, kind } => {

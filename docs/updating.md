@@ -7,17 +7,23 @@ Some versions lay out their data in a new way. Such a version makes a copy first
 and says so:
 
 ```
-peebee: this version lays out its data in another way. A copy of how it was is in /srv/peebee/copies/peebee-2026-12-25T10-11-32.db
+peebee: this version lays out its data in another way. A copy of how it was is in /srv/peebee/copies/peebee-2026-12-25T10-11-32-update.db
 ```
 
-The last three copies are kept. They hold everyone's password hashes and sign-ins, so treat them like the real one.
+The last three of these are kept.
+
+**Peebee also makes a copy every day** while it runs, if anything has changed, and keeps the last seven, in the same
+folder. All copies hold everyone's password hashes and sign-ins, so treat them like the real one.
+
+They are on the same disk as the database. To be safe if that breaks, have your usual backup take the `copies` folder
+along. It is always complete, also while Peebee runs. The database itself may not be.
 
 **If there is no room for the copy**, nothing is changed. Make room and start it again.
 
 ## Going back to the version before
 
 1. Stop Peebee.
-2. Put the newest copy back: `peebee --data /srv/peebee --restore /srv/peebee/copies/peebee-2026-12-25T10-11-32.db`.
+2. Put the newest copy back: `peebee --data /srv/peebee --restore /srv/peebee/copies/peebee-2026-12-25T10-11-32-update.db`.
    The database that was there is kept beside it, as `replaced-` and the date.
 3. Start the old version.
 
