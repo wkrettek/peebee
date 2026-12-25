@@ -18,7 +18,7 @@ class Door {
   static async open(target, port = 0) {
     const d = new Door(); d.shut = false; d.log = []; d.sockets = new Set()
     d.http = createServer((req, res) => {
-      if (d.shut) return req.socket.destroy()
+      if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
       // As a proxy does whose server is gone.
       if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
@@ -31,7 +31,7 @@ class Door {
     return d
   }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false }
+  mend() { this.shut = this.lost = false; this.loses = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -402,6 +402,11 @@ scenario('APP-1990 a film that failed can be tried again', async () => {
   await home(); await film('Red Tide'); door.lost = true; await app.click('Play', 'button'); await app.see("Can't play this", { ms: 20000 })
   door.mend(); await app.click('Try again', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide'); await moves()
   assert.equal(await app.find("Can't play this"), undefined)
+})
+scenario('APP-1991 a list that did not come is not passed over', async () => {
+  await home(); await app.see('Recently added', { role: 'heading' }); door.loses = /\/Items\/Latest/; app = await person.reopen(); await app.see('Movies', { role: 'button' })
+  await app.see("Can't reach the server", { ms: 20000 }); await sleep(1000); await app.see("Can't reach the server"); assert.equal(await app.find('Recently added'), undefined)
+  door.mend(); await app.click('Try again', 'button'); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
 })
 /// Whether there are light words in the bar at the bottom, against a dark blue film.
 const words = async () => {

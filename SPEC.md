@@ -692,6 +692,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1224 | Subtitles that were on are on again when you go on with a film. Another film starts with them too, if it has any in that language. Once turned off, they stay off, unless the rules for a film's start (TRACK-3) say otherwise. |
 | APP-1225 | The desktop, the lock screen and a headset know what plays: its name, its show, its poster, how long it is and where it is. Their buttons and the keyboard's media keys pause it, go on, move it and stop it. Without a film, Peebee isn't among the things that play. On Linux this is MPRIS, and in a browser its media session. |
 | APP-1990 | Below "Can't play this" is "Try again", which goes on from where the film was. The connection may only have been gone for a moment. |
+| APP-1991 | When part of a screen can't be had, the app says so until it is there, and "Try again" asks for all that is missing. However late or in whatever order answers come, the screen ends up showing what the server has. |
 | APP-1226 | A place in a film isn't lost by one wrong press. After "Mark watched" on a film that you were in the middle of, and after "Play" where "Resume" was meant, its page says where you were, with "Undo", which brings the place back. It stays until you do something else there or leave the page. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 

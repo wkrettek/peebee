@@ -14,7 +14,7 @@
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
-#   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N]   our apps, and a server that answers oddly
+#   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N] [--honest]   our apps, and a server that answers oddly, or only slowly
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady]   many people at the same moment
