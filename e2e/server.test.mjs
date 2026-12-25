@@ -297,6 +297,11 @@ describe('noticing changes', { concurrency: false }, () => {
     writeSync(f, whole, 9000); closeSync(f)
     const now = await until('the better copy', async () => { const m = await a.item(Id); return m.RunTimeTicks > 3e9 && m }, 12000); assert.equal(now.DateCreated, DateCreated)
   })
+  test('LIB-13 a new version stays listed after a restart', async () => {
+    const n = 'Two Kinds (2005)', count = async () => (await a.item((await a.movie('Two Kinds')).Id)).MediaSources.length; put(root, n); await sees('Two Kinds')
+    copyFileSync(clip, join(root, n, `${n} - 720p.mp4`)); await until('both versions', async () => (await count()) === 2, 12000)
+    await s.restart(); for (const end = Date.now() + 1000; Date.now() < end; await sleep(50)) assert.equal(await count(), 2)
+  })
   test('LIB-13 a picture put beside a film that is listed', async () => {
     const has = async () => !!(await a.movie('First watched')).ImageTags?.Primary; assert.equal(await has(), false)
     copyFileSync(`${MEDIA}/movies/Red Tide (2019)/poster.jpg`, join(root, 'First watched (2001)/poster.jpg'))

@@ -279,7 +279,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
-| LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. |
+| LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. What is listed and hasn't changed stays listed all the while. |
 | LIB-14 | A library added with `EnableRealtimeMonitor: false` only changes when a scan is asked for. |
 | LIB-15 | A rescan only reads files whose size or date has changed, so a large library stays quick. |
 | LIB-16 | A trailer or a sample beside a film or an episode is never taken for it, nor listed. |

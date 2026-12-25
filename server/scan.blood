@@ -456,7 +456,10 @@ priv fn whole(dir: str, names: Vec<str>, job: Job, mut out: Haul) -> Option<Vec<
     for n in names {
         let path = std.path.join(dir, n)
         let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => continue }
-        if !out.seen.growing(path, st.modified.ns, job.now, job.asked) { ready.push(path) }
+        let (size, modified) = (st.len.to_i64(), st.modified.ns)
+        // One that has been read, and is as it was then, is whole.
+        let same = if job.versions.get_view(path) is .Some(v) { v.size == size && v.modified == modified } else if job.known.get_view(path) is .Some(k) { k.0 == size && k.1 == modified } else { false }
+        if same || !out.seen.growing(path, modified, job.now, job.asked) { ready.push(path) }
     }
     if !ready.is_empty() { return .Some(ready) }
     out.unread.push(dir.clone())
