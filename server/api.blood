@@ -155,6 +155,8 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if auth.setup(a, mut st)? is .Some(o) { return o }
     admit(mut a, st)?
     apps.update(mut a)
+    // What is said of a version is said of its film. Only what plays it cares which one it is.
+    if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }

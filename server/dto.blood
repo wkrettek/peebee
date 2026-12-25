@@ -66,6 +66,7 @@ priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f =>
 pub fn etag(i: peebee.Item) -> str {
     let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified} ${i.still}"
     for b in i.beside { all.push(" ${b.path} ${b.size} ${b.modified}") }
+    for v in i.versions { all.push(" ${v.path} ${v.size} ${v.modified} ${v.beside.len()}") }
     std.enc.hex_str(std.crypto.md5(all))
 }
 
@@ -126,20 +127,31 @@ priv fn unknown(mut j: peebee.J, id: peebee.Id) {
 
 /// Writes the item at `n`. Only what the user has done with it is worked out each time.
 pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detail, mut made: peebee.ready.Pieces) {
-    if made.at(n) is .None { made.put(n, make(st.items[n], st, d)) }
+    // Which version comes first depends on the user, so that isn't kept.
+    if !st.items[n].versions.is_empty() {
+        let i = st.arranged(user, st.items[n])
+        let one = make(i, st, d, .Some(user))
+        return write(mut j, n, i, user, st, one)
+    }
+    if made.at(n) is .None { made.put(n, make(st.items[n], st, d, .None)) }
     let .Some(one) = made.at(n) else { return }
+    write(mut j, n, st.items[n], user, st, one)
+}
+
+priv fn write(mut j: peebee.J, n: u64, i: peebee.Item, user: peebee.Id, st: peebee.State, one: peebee.ready.Piece) {
     let all = one.json.view_of()
     if one.source > 0 {
         j.put(all[..one.source])
-        peebee.tracks.starts(mut j, st.first(user, st.items[n]))
+        peebee.tracks.starts(mut j, st.first(user, i))
         j.rest(all[one.source..one.cut])
     } else { j.put(all[..one.cut]) }
     peebee.watch.fields(mut j, n, one.id, one.plays, user, st)
     j.rest(all[one.cut..])
 }
 
-/// What is the same for every user. It must depend on nothing but `State.items` and the server's ID.
-priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece {
+/// What is the same for every user. It must depend on nothing but `State.items` and the server's ID, unless
+/// it is for one `user`: then it says which tracks they start each version with.
+priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id>) -> peebee.ready.Piece {
     let j = peebee.J.new()
     let plays = i.kind.plays()
     let source: u64 = 0
@@ -169,7 +181,9 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
         if !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }) { j.b("HasSubtitles", true) }
         if d.has("MediaSources") {
             j.key("MediaSources")
-            source = peebee.tracks.sources(mut j, i)
+            let others: Vec<peebee.Item> = []
+            for n in 0..i.versions.len() { others.push(i.turned(n)) }
+            source = peebee.tracks.sources(mut j, i, others, { o => if user is .Some(u) { st.first(u, o) } else { peebee.first.First { sound: .None, subtitle: .None } } })
         }
         if d.has("MediaStreams") {
             j.key("MediaStreams")
@@ -184,7 +198,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
             }
         }
         if d.has("CanDownload") { j.b("CanDownload", true) }
-        if d.has("MediaSourceCount") { j.n("MediaSourceCount", 1) }
+        if d.has("MediaSourceCount") && !i.versions.is_empty() { j.n("MediaSourceCount", i.versions.len().to_i64() + 1) }
     } else {
         if d.has("ChildCount") { j.n("ChildCount", st.children_of(i.id)) }
         if d.has("RecursiveItemCount") { j.n("RecursiveItemCount", st.episodes_of(i.id)) }
@@ -199,7 +213,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
     if i.poster.is_empty() && !i.still { j.raw("ImageTags", "{}") } else {
         j.key("ImageTags")
         j.open("{")
-        j.s("Primary", picture_tag(i))
+        j.s("Primary", if i.source is .Some(_) && st.item(i.id) is .Some(film) { picture_tag(film) } else { picture_tag(i) })
         j.close("}")
     }
     nothing(mut j)
