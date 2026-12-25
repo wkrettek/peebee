@@ -317,6 +317,7 @@ shares one address.
 | VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
 | VER-4 | The version that a viewer played last comes first for them the next time. |
 | VER-5 | Each version has its own previews for seeking, because a longer cut has other pictures at the same time. |
+| VER-6 | Files in one folder with the same season and episode numbers are versions of that episode, called by what each name adds to the part that all of them share. Those with a resolution in it come first, the highest first, then the plain name, then the rest by name. The episode counts once, and is watched once. |
 
 ### Which tracks a film starts with
 

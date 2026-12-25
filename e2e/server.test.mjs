@@ -917,6 +917,22 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
     for (const [m, blue] of [[i.MediaSources[0], false], [i.MediaSources[1], true]]) { const r = await api.get(`/Videos/${i.Id}/Trickplay/320/0.jpg?mediaSourceId=${m.Id}`), f = join(tmp, 'cut.jpg'); assert.equal(r.status, 200); writeFileSync(f, r.buf); const [red, , b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,crop=300:160:10:10,scale=1:1:flags=area', '-f', 'rawvideo', '-']); assert.equal(b > red, blue) }
     await api.del('/Library/VirtualFolders?name=Cuts')
   })
+  test('VER-6 versions of an episode', async () => {
+    const root = mkdtempSync(join(tmp, 'takes-')), shows = {
+      'Dash Show': [['Dash Show S01E01 - 720p', 'Dash Show S01E01 - 1080p', 'Dash Show S01E02'], ['1080p', '720p']],
+      'Title Show': [['Title Show S01E01 - Pilot', 'Title Show S01E01 - Pilot - 720p', 'Title Show S01E01 - Pilot - 1080p'], ['1080p', '720p', 'Title Show S01E01 - Pilot']],
+      'Dot Show': [['Dot.S01E01.Pilot.720p', 'Dot.S01E01.Pilot.1080p'], ['1080p', '720p']], 'Bracket Show': [['Bracket S01E01 [720p]', 'Bracket S01E01 [1080p]'], ['[1080p]', '[720p]']],
+      'Word Show': [['Word S01E01', 'Word S01E01 - Extended', 'Word S01E01 1080p'], ['1080p', 'Word S01E01', 'Extended']], 'Other Show': [['Other S01E01', 'Other 1x01'], ['1x01', 'S01E01']], 'Été': [['Été S01E01 - Übersetzt', 'Été S01E01 - Zu Hause', 'Été S01E01 - Édition'], ['Édition', 'Übersetzt', 'Zu Hause']] }
+    for (const [show, [files]] of Object.entries(shows)) { mkdirSync(join(root, show, 'Season 01'), { recursive: true }); for (const f of files) copyFileSync(short, join(root, show, 'Season 01', `${f}.mp4`)) }
+    writeFileSync(join(root, 'Dash Show/Season 01/Dash Show S01E01 - 720p.en.srt'), '1\n00:00:01,000 --> 00:00:03,000\nx\n')
+    assert.equal((await addLibrary(api, 'Takes', 'tvshows', root)).status, 204); const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Takes').ItemId
+    const all = async () => (await api.items(`recursive=true&includeItemTypes=Episode&fields=MediaSources&parentId=${lib}`)).Items; await scan(api, 'the episodes', async () => { const l = await all(); return l.length === 8 && l.every(i => i.RunTimeTicks > 0) && l.reduce((n, i) => n + i.MediaSources.length, 0) === 18 }); if (TARGET === 'jellyfin') await sleep(1000)
+    const list = await all(), first = n => list.find(i => i.SeriesName === n && i.IndexNumber === 1); for (const [show, [, want]] of Object.entries(shows)) assert.deepEqual(called(first(show).MediaSources), want)
+    const e = first('Dash Show'), low = e.MediaSources[1], show = await api.item(e.SeriesId); assert.equal(show.UserData.UnplayedItemCount, 2); assert.deepEqual(low.MediaStreams.filter(t => t.Type === 'Subtitle').map(t => t.Language), ['eng'])
+    assert.deepEqual((await sources(e.Id, { MediaSourceId: low.Id })).map(m => m.Id), [low.Id]); assert.equal(+(await api.call('HEAD', `/Videos/${low.Id}/stream?static=true`)).headers.get('content-length'), readFileSync(short).length)
+    await api.watched(low.Id); assert.equal((await api.state(e.Id)).Played, true); assert.equal((await api.item(e.SeriesId)).UserData.UnplayedItemCount, 1); assert.deepEqual((await api.get(`/Shows/NextUp?userId=${api.userId}&seriesId=${e.SeriesId}`)).json.Items.map(i => i.IndexNumber), [2])
+    await api.del('/Library/VirtualFolders?name=Takes')
+  })
   test('DIFF-777 DIFF-778 versions named in other ways', async () => {
     assert.deepEqual(all.filter(i => i.Name.startsWith('Space')).map(i => called(i.MediaSources)).sort(), differs({ jellyfin: [['Space (2004)'], ['Space (2004) Extended']], peebee: [['Space (2004)', 'Extended']] }))
     assert.deepEqual(called(film('Large').MediaSources), differs({ jellyfin: ['1080p', '4K'], peebee: ['4K', '1080p'] }))
