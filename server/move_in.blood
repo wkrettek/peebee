@@ -1,0 +1,223 @@
+/// Takes over from Jellyfin: its libraries, its users with their passwords, settings and sign-ins, and what
+/// each of them watched. Only once, on a server that nobody has set up yet.
+///
+/// Jellyfin's folder is only read, so that it can be started again. Its database is copied first, because
+/// SQLite writes beside a database that it opens.
+///
+/// What the tables mean was found out by using Jellyfin 12.4 and looking at what changed in them.
+namespace peebee.move_in
+
+/// Why it can't be done, in words for whoever started the server.
+pub struct Cannot { pub why: str }
+
+/// A folder that has another name here than Jellyfin knew it by.
+pub struct Renamed { pub was: str, pub is: str }
+
+/// What someone did with a file, which is matched by its path once a scan has found it.
+pub struct Seen { pub user: peebee.Id, pub path: str, pub watch: peebee.Watch }
+
+/// All that comes along.
+pub struct Old {
+    pub server: Option<peebee.Id> = .None
+    pub users: Vec<peebee.User> = [], pub sessions: Vec<peebee.Session> = []
+    pub libraries: Vec<peebee.Library> = [], pub seen: Vec<Seen> = []
+    /// What the administrator should know.
+    pub notes: Vec<str> = []
+}
+
+@derive(sql.Row)
+priv struct UserRow {
+    id: str, name: str, password: Option<str>, sound: Option<str>, subtitle: Option<str>, mode: i64, cast: Option<str>
+    default_sound: i64, keep_sound: i64, keep_subtitle: i64, hide_played: i64, next_episode: i64, missing: i64, collections: i64
+}
+@derive(sql.Row)
+priv struct RightRow { user: str, kind: i64, value: i64 }
+@derive(sql.Row)
+priv struct WhoRow { user: str }
+@derive(sql.Row)
+priv struct DeviceRow { user: str, token: str, id: str, name: str, app: str, version: str }
+@derive(sql.Row)
+priv struct SeenRow { user: str, path: str, played: i64, position: i64, plays: i64, favourite: i64, last: Option<str> }
+
+/// Reads Jellyfin's folder, all but the database, and puts a copy of that at `copy` for [[tables]]. `dir` is
+/// Jellyfin's data folder, such as `/var/lib/jellyfin`, or the one above it.
+pub fn read(dir: str, copy: str, renamed: Vec<Renamed>, secret: peebee.Secret) -> Old needs { std.sys.Fs, std.os.Libc } fails { Cannot, sql.Error, std.sys.IoError } {
+    let home = dir.clone()
+    if !std.sys.Fs.exists("$home/data/jellyfin.db")? { home = "$dir/data" }
+    if !std.sys.Fs.exists("$home/data/jellyfin.db")? { fail Cannot { why: "there is no data/jellyfin.db in $dir. Give the folder that Jellyfin calls its data path, such as /var/lib/jellyfin" } }
+    let old = Old {}
+    old.server = peebee.Id.parse((std.sys.Fs.read_text("$home/data/device.txt") ?? "").replace("\u{feff}", "").trim())
+    old.libraries = libraries("$home/root/default", renamed, secret, mut old.notes)?
+    let from = "$home/data/jellyfin.db"
+    let unsaved = try { std.sys.Fs.stat("$from-wal")?.len > 0 } catch { std.sys.IoError { .. } => false }
+    if unsaved { fail Cannot { why: "Jellyfin is still running, or it was killed. Stop it, or start it once more and stop it, so that it saves everything" } }
+    peebee.keep_private(copy)
+    copy_database(from, copy)?
+    old
+}
+
+/// What Blood's SQLite can't read, and because of it none of the database: an index of actors' names, and the
+/// statistics that SQLite keeps for itself. We use neither. In the copy each gets words of the same length that
+/// can be read: a plain index, and an ordinary table that nobody asks for anything.
+priv const HARD: [(str, str); 2] = [("(lower(\"Name\"))", "(\"Name\"       )"), ("sqlite_stat", "unused_stat")]
+priv const LONGEST: u64 = 15
+priv const PART: u64 = 1048576
+
+priv fn copy_database(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let source = std.sys.Fs.open(from, .Read)?
+    let target = std.sys.Fs.open(to, .Truncate) catch { std.sys.IoError { path, kind } => {
+        std.sys.Fs.close_quiet(move source)
+        fail std.sys.IoError { path, kind }
+    } }
+    let bytes = std.bytes.Bytes.with_capacity(PART + LONGEST)
+    let done: u64 = 0
+    let failed: Option<std.sys.IoError> = .None
+    loop {
+        let n = std.sys.Fs.read_at(source, done, PART, mut bytes) catch { e => {
+            failed = .Some(e)
+            break
+        } }
+        done += n
+        easier(mut bytes)
+        // What could be the beginning of those letters waits for the next part.
+        let keep = if n == 0 { 0 } else { std.num.min(LONGEST - 1, bytes.len()) }
+        std.sys.Fs.write_all(target, bytes.view_of()[0..bytes.len() - keep]) catch { e => {
+            failed = .Some(e)
+            break
+        } }
+        bytes.consume(bytes.len() - keep)
+        if n == 0 { break }
+    }
+    std.sys.Fs.close_quiet(move source)
+    std.sys.Fs.close_quiet(move target)
+    if move failed is .Some(e) { fail e }
+}
+priv fn easier(mut bytes: std.bytes.Bytes) {
+    for (hard, easy) in HARD {
+        let from: [u8] = hard
+        let to: [u8] = easy
+        let at: u64 = 0
+        loop {
+            at = std.bytes.find_byte(bytes, at, bytes.len(), from[0])
+            if at + from.len() > bytes.len() { break }
+            if bytes.view_of()[at..at + from.len()] == from {
+                let place = bytes.slice_mut(at, at + from.len())
+                for i in 0..to.len() { place[i] = to[i] }
+            }
+            at += 1
+        }
+    }
+}
+
+/// Deletes the copy. It has everybody's passwords and sign-ins in it, as the real one does.
+pub fn forget(copy: str) needs { std.sys.Fs } { for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$copy$end") ?? () } }
+
+/// Reads the copy, which is the database here.
+pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.Error, Cannot } {
+    // Permission 0 is being an administrator, 2 is being switched off, 7 is playing and 16 is seeing every library.
+    let (admins, off, limited): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {
+        if r.kind == 0 && r.value != 0 { admins.push(r.user) } else if r.kind == 2 && r.value != 0 { off.push(r.user) } else if (r.kind == 7 || r.kind == 16) && r.value == 0 { limited.push(r.user) }
+    }
+    // Preference 0 is the tags that are kept from them, 10 the kinds without a rating that are, and 12 the only tags they may see.
+    for r in move sql"SELECT UserId AS user FROM Preferences WHERE Kind IN (0, 10, 12) AND Value <> ''".query_as<WhoRow>()? { limited.push(r.user) }
+    for r in move sql"SELECT UserId AS user FROM AccessSchedules".query_as<WhoRow>()? { limited.push(r.user) }
+    for r in move sql"SELECT Id AS user FROM Users WHERE MaxParentalRatingScore IS NOT NULL".query_as<WhoRow>()? { limited.push(r.user) }
+    let users = sql"SELECT Id AS id, Username AS name, Password AS password, AudioLanguagePreference AS sound, SubtitleLanguagePreference AS subtitle, SubtitleMode AS mode, CastReceiverId AS cast, PlayDefaultAudioTrack AS default_sound, RememberAudioSelections AS keep_sound, RememberSubtitleSelections AS keep_subtitle, HidePlayedInLatest AS hide_played, EnableNextEpisodeAutoPlay AS next_episode, DisplayMissingEpisodes AS missing, DisplayCollectionsView AS collections FROM Users ORDER BY InternalId".query_as<UserRow>()?
+    for r in move users {
+        let id = peebee.Id.parse(r.id) ?? fail Cannot { why: "a user in Jellyfin's database has no ID that makes sense" }
+        let hash = password(r.password ?? "")
+        // We can't keep these limits yet, and nobody should see more because their server was changed.
+        let admin = admins.contains(r.id)
+        let held = off.contains(r.id) || limited.contains(r.id) && !admin
+        if held {
+            old.notes.push("${r.name} ${if off.contains(r.id) { "was switched off" } else { "may not see or do everything" }} in Jellyfin, and Peebee has no such limits yet. They can't sign in until an administrator gives them a password")
+        } else if hash.is_empty() { old.notes.push("${r.name} has no password that Peebee can use, and can't sign in until an administrator gives them one") }
+        old.users.push(peebee.User {
+            id, name: r.name, hash: if held { "" } else { hash }, admin
+            prefers: peebee.first.Settings {
+                sound: r.sound, subtitle: r.subtitle ?? "", mode: peebee.first.mode_numbered(r.mode) ?? "Default", cast: r.cast
+                default_sound: r.default_sound != 0, keep_sound: r.keep_sound != 0, keep_subtitle: r.keep_subtitle != 0, hide_played: r.hide_played != 0
+                next_episode: r.next_episode != 0, missing: r.missing != 0, collections: r.collections != 0
+            }
+        })
+    }
+    for r in move sql"SELECT UserId AS user, AccessToken AS token, DeviceId AS id, DeviceName AS name, AppName AS app, AppVersion AS version FROM Devices ORDER BY DateLastActivity".query_as<DeviceRow>()? {
+        if peebee.Id.parse(r.user) is .Some(user) && peebee.Id.parse(r.token) is .Some(token) && old.users.any({ u => u.id == user && !u.hash.is_empty() }) {
+            old.sessions.retain { s => s.user != user || s.device_id != r.id }
+            old.sessions.push(peebee.Session { token, user, device_id: r.id, device: r.name, client: r.app, version: r.version })
+        }
+    }
+    // One item can have several rows, by the names that its show or film has had.
+    for r in move sql"SELECT d.UserId AS user, b.Path AS path, max(d.Played) AS played, max(d.PlaybackPositionTicks) AS position, max(d.PlayCount) AS plays, max(d.IsFavorite) AS favourite, max(d.LastPlayedDate) AS last FROM UserData d JOIN BaseItems b ON b.Id = d.ItemId WHERE b.Path IS NOT NULL AND (d.Played OR d.IsFavorite OR d.PlaybackPositionTicks > 0 OR d.PlayCount > 0) GROUP BY d.UserId, b.Path".query_as<SeenRow>()? {
+        let .Some(user) = peebee.Id.parse(r.user) else { continue }
+        let last = if r.last is .Some(text) { time(text) } else { 0 }
+        old.seen.push(Seen { user, path: here(r.path, renamed), watch: peebee.Watch { played: r.played != 0, position: if r.played != 0 { 0 } else { std.num.max(r.position, 0) }, plays: std.num.max(r.plays, 0), favourite: r.favourite != 0, last } })
+    }
+    for (what, kind) in [("playlists", "%.Playlist"), ("collections", "%.BoxSet")] {
+        let n = sql"SELECT count(*) FROM BaseItems WHERE Type LIKE $kind".scalar<i64>()?
+        if n > 0 { old.notes.push("$n $what stay behind, because Peebee has none yet") }
+    }
+    if !old.users.any({ u => u.admin && !u.hash.is_empty() }) { fail Cannot { why: "none of Jellyfin's administrators has a password that can come along. Set one in Jellyfin first" } }
+}
+
+/// Each library is a folder. `movies.collection` in it says its kind, and each `.mblink` holds the path of one of its folders.
+priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut notes: Vec<str>) -> Vec<peebee.Library> needs { std.sys.Fs } fails { Cannot, std.sys.IoError } {
+    let out: Vec<peebee.Library> = []
+    for l in std.sys.Fs.list(root)? {
+        if !(l.kind is .Dir) { continue }
+        let (kind, folders): (str, Vec<str>) = ("", [])
+        for f in std.sys.Fs.list("$root/${l.name}")? {
+            if f.name.ends_with(".collection") { kind = std.text.ascii_lower_str(f.name.replace(".collection", "")) }
+            if !f.name.ends_with(".mblink") { continue }
+            let path = (std.sys.Fs.read_text("$root/${l.name}/${f.name}") ?? "").trim()
+            if !path.is_empty() { folders.push(here(path, renamed)) }
+        }
+        if kind == "boxsets" || folders.is_empty() { continue }
+        if kind != "movies" && kind != "tvshows" {
+            notes.push("the library ${l.name} stays behind, because Peebee only has films and shows yet")
+            continue
+        }
+        for f in folders { if !(std.sys.Fs.exists(f) ?? false) { fail Cannot { why: "the library ${l.name} is in $f, which isn't here. If that folder has another name on this computer, add for example: --folder ${std.path.parent(f) ?? f}=/mnt/films" } } }
+        let options = std.sys.Fs.read_text("$root/${l.name}/options.xml") ?? ""
+        out.push(peebee.Library {
+            id: secret.id("Library", std.text.lower(l.name)), name: l.name.clone(), kind, folders
+            watched: !options.contains("<EnableRealtimeMonitor>false<"), stills: options.contains("Screen Grabber") || options.contains("Embedded Image Extractor") || !options.contains("ImageFetchers")
+        })
+    }
+    out
+}
+
+/// A path as it is on this computer.
+priv fn here(path: str, renamed: Vec<Renamed>) -> str {
+    for r in renamed { if path == r.was || path.starts_with("${r.was}/") { return "${r.is}${path[r.was.len()..]}" } }
+    path.clone()
+}
+
+/// Jellyfin's `$PBKDF2-SHA512$iterations=210000$SALT$HASH` as we write it, which is the same sum. Empty for any other kind.
+priv fn password(text: str) -> str {
+    let parts = text.split("$")
+    if parts.len() != 5 || parts[1] != "PBKDF2-SHA512" { return "" }
+    let rounds = parts[2].strip_prefix("iterations=") ?? return ""
+    if (std.num.parse_u64(rounds) ?? 0) == 0 { return "" }
+    "$rounds.${std.text.ascii_lower_str(parts[3])}.${std.text.ascii_lower_str(parts[4])}"
+}
+
+/// `2026-12-25 06:16:45.8332411`, which is in UTC, in nanoseconds since 1970. 0 if it isn't a time.
+priv fn time(text: str) -> i64 { (std.time.parse_rfc3339("${text.replace(" ", "T")}Z") catch { std.Malformed { .. } => return 0 }).ns }
+
+test "the copy can be read" {
+    for (hard, easy) in HARD { assert hard.len() == easy.len() && hard.len() <= LONGEST }
+    let b = std.bytes.Bytes.new()
+    b.push_str("a(b(lower(\"Name\")) sqlite_stat1sqlite_stat1(lower")
+    easier(mut b)
+    assert b.to_str()? == "a(b(\"Name\"       ) unused_stat1unused_stat1(lower"
+}
+
+test "passwords, times and paths" {
+    assert password("$$PBKDF2-SHA512$$iterations=210000$$0AFF$$BB01") == "210000.0aff.bb01"
+    for other in ["", "$$PBKDF2$$iterations=1000$$0A$$BB", "$$PBKDF2-SHA512$$iterations=x$$0A$$BB", "secret"] { assert password(other) == "" }
+    assert time("1970-01-01 00:00:01.5000000") == 1500000000 && time("yesterday") == 0
+    let r: Vec<Renamed> = [Renamed { was: "/media", is: "/mnt/films" }]
+    assert here("/media/a.mkv", r) == "/mnt/films/a.mkv" && here("/media2/a.mkv", r) == "/media2/a.mkv" && here("/media", r) == "/mnt/films"
+}

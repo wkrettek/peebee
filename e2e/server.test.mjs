@@ -1,7 +1,7 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { bars, bright, lights, sup } from './boxes.mjs'
 import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { request } from 'node:http'
@@ -1690,6 +1690,56 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
 })
 
 // On a server of its own, because Jellyfin's never finishes its scan.
+describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () => {
+  // Ours only, with a small database like the one that Jellyfin 12.4 leaves. `e2e/run.sh move` does it with the real one.
+  const root = join(tmp, 'moving'), ours = TARGET === 'peebee', ids = { fin: 'A'.repeat(32), guppy: 'B'.repeat(32), nemo: 'C'.repeat(32) }, token = 'd'.repeat(32), dashed = i => i.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
+  let proc, log, port = 0
+  /// What Jellyfin leaves when it stops. `films` is what it calls the folder with the films.
+  const leave = async (name, films, { password = true } = {}) => {
+    const { DatabaseSync } = await import('node:sqlite'), { pbkdf2Sync } = await import('node:crypto'), d = join(root, name); mkdirSync(join(d, 'data'), { recursive: true }); mkdirSync(join(d, 'root/default/Films'), { recursive: true })
+    writeFileSync(join(d, 'data/device.txt'), `\ufeff${'e'.repeat(32)}`); writeFileSync(join(d, 'root/default/Films/movies.collection'), ''); writeFileSync(join(d, 'root/default/Films/films.mblink'), films); writeFileSync(join(d, 'root/default/Films/options.xml'), '<LibraryOptions><EnableRealtimeMonitor>false</EnableRealtimeMonitor></LibraryOptions>')
+    const db = new DatabaseSync(join(d, 'data/jellyfin.db')), hash = p => `$PBKDF2-SHA512$iterations=210000$${'0A'.repeat(16)}$${pbkdf2Sync(p, Buffer.from('0a'.repeat(16), 'hex'), 210000, 64, 'sha512').toString('hex').toUpperCase()}`
+    db.exec(`CREATE TABLE "Users" ("Id" TEXT NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY, "InternalId" INTEGER, "Username" TEXT, "Password" TEXT NULL, "AudioLanguagePreference" TEXT NULL, "SubtitleLanguagePreference" TEXT NULL, "SubtitleMode" INTEGER, "CastReceiverId" TEXT NULL, "PlayDefaultAudioTrack" INTEGER, "RememberAudioSelections" INTEGER, "RememberSubtitleSelections" INTEGER, "HidePlayedInLatest" INTEGER, "EnableNextEpisodeAutoPlay" INTEGER, "DisplayMissingEpisodes" INTEGER, "DisplayCollectionsView" INTEGER, "MaxParentalRatingScore" INTEGER NULL);
+      CREATE TABLE "Permissions" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" INTEGER); CREATE TABLE "Preferences" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" TEXT); CREATE TABLE "AccessSchedules" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT);
+      CREATE TABLE "Devices" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "AccessToken" TEXT, "AppName" TEXT, "AppVersion" TEXT, "DeviceName" TEXT, "DeviceId" TEXT, "DateLastActivity" TEXT); CREATE TABLE "Peoples" ("Id" TEXT PRIMARY KEY, "Name" TEXT); CREATE INDEX "IX_Peoples_NameLower" ON "Peoples" (lower("Name"));
+      CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
+    const add = (t, ...v) => db.prepare(`INSERT INTO "${t}" VALUES (${v.map(() => '?').join()})`).run(...v); let n = 0
+    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), 1) }
+    add('Devices', 1, dashed(ids.guppy), token, 'tv', '1', 'TV', 'tv', '2026-12-01 10:00:00'); add('Peoples', 'x', 'Somebody'); add('BaseItems', 'P', '/playlists/x', 'Jellyfin.Playlist')
+    // Some have several rows for one film.
+    for (const [i, f] of ['One (2001)', 'Two (2002)', 'Late (2003)'].entries()) { add('BaseItems', `I${i}`, `${films}/${f}/${f}.mp4`, 'Movie'); for (const u of ['guppy', 'nemo']) for (const key of ['a', 'b']) add('UserData', `I${i}`, dashed(ids[u]), key, i === 1 ? 1 : 0, '2026-11-05 20:15:00.1234567', key === 'a' ? 0 : 3, 0, i !== 1 && key === 'b' ? 1 : 0) }
+    db.exec('ANALYZE'); db.close(); return d
+  }
+  const start = async (data, ...more) => {
+    port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
+    const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
+  }
+  const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
+  after(stop)
+  const film = (to, name) => { mkdirSync(join(to, name), { recursive: true }); copyFileSync(file('Red Tide (2019)'), join(to, name, `${name}.mp4`)) }
+  test('MOVE-1 MOVE-2 MOVE-3 users, sign-ins, passwords and what was watched', async () => {
+    if (!ours) return
+    const films = join(root, 'films'); film(films, 'One (2001)'); film(films, 'Two (2002)')
+    // In Jellyfin's container the folder had another name.
+    const old = await leave('jellyfin', '/media/films'); assert.equal(await start('new', '--jellyfin', old, '--folder', `/media=${root}`), null, log)
+    const tv = new Api(`http://127.0.0.1:${port}`, 'tv', token, ids.guppy.toLowerCase()), state = async n => (await tv.movies()).Items.find(i => plain(i.Name) === n)?.UserData; assert.equal((await tv.get('/System/Info/Public')).json.Id, 'e'.repeat(32))
+    const me = (await tv.get('/Users/Me')).json; assert.deepEqual([me.Name, me.Id, me.Policy.IsAdministrator, me.Configuration.SubtitleMode, me.Configuration.SubtitleLanguagePreference], ['guppy', ids.guppy.toLowerCase(), false, 'Always', 'fre'])
+    await until('the films', async () => /have not been found/.test(log)); const one = await state('One'), two = await state('Two'); assert.deepEqual([one.Played, one.PlayCount, one.LastPlayedDate.slice(0, 19), two.Played, two.IsFavorite], [true, 3, '2026-11-05T20:15:00', false, true])
+    const enter = (n, p) => new Api(tv.url, `in-${n}`).signIn(n, p).then(r => r.status); assert.deepEqual([await enter('guppy', 'guppy-Pass'), await enter('nemo', 'nemo-Pass')], [200, 401])
+    assert.match(log, /nemo may not see or do everything/); assert.match(log, /1 playlists stay behind/); assert.match(log, /Late \(2003\)/)
+    // It is a day later, and somebody has mounted the other drive.
+    film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)
+    await tv.watched((await tv.movie('One')).Id, false); await stop(); assert.equal(await start('new', '--jellyfin', old), null); assert.match(log, /set up already/); assert.deepEqual([(await state('One')).Played, (await state('Late')).Played], [false, true]); await stop()
+  })
+  test('MOVE-4 what can go wrong is said, and nothing is begun', async () => {
+    if (!ours) return
+    const tried = async (...o) => { const code = await start(`try-${Math.random()}`, ...o); await stop(); return [code, log] }, films = join(root, 'films'); mkdirSync(films, { recursive: true })
+    for (const [options, said] of [[['--jellyfin', root], /no data\/jellyfin\.db/], [['--jellyfin', await leave('elsewhere', '/media/films')], /isn't here.*--folder \/media=/], [['--jellyfin', await leave('nobody', films, { password: false })], /none of Jellyfin's administrators/]]) { const [code, text] = await tried(...options); assert.equal(code, 1, text); assert.match(text, said) }
+    const busy = await leave('busy', films); writeFileSync(join(busy, 'data/jellyfin.db-wal'), 'x'); const [code, text] = await tried('--jellyfin', busy); assert.equal(code, 1); assert.match(text, /still running/)
+    for (const d of readdirSync(root).filter(d => d.startsWith('try-'))) assert.deepEqual(readdirSync(join(root, d)).filter(f => /copy/.test(f)), [])
+  })
+})
+
 describe('links that lead back', { concurrency: false, timeout: 180000 }, () => {
   test('DIFF-24 a link to a folder that it is in', async () => {
     const { server: own, admin } = await readyServer(), dir = join(tmp, 'round'), add = n => { mkdirSync(join(dir, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(dir, n, 'x.mp4')) }
