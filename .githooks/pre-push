@@ -1,0 +1,9 @@
+#!/bin/sh
+# Changes reach main through a pull request that the maintainer has reviewed. GitHub can only enforce that
+# for a private repository on a paid plan, so this stops the push here. tools/setup.sh turns it on.
+while read -r _ _ to _; do
+  if [ "$to" = refs/heads/main ]; then
+    echo 'main only changes through a pull request: push a branch, then open one.' >&2
+    exit 1
+  fi
+done

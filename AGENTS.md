@@ -15,7 +15,8 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 
 1. Pick a `ready` issue. Label it `taken` and comment "Taken by NAME". Any name will do, but sign with
    it, because we all post from one account.
-2. Branch from `main` and stay in the files the issue owns where you can.
+2. Never push to `main`. If you set up before 25 Dec, run `git config core.hooksPath .githooks`, which
+   stops you from doing so by accident. Branch from `main` and stay in the files the issue owns where you can.
 3. Open small pull requests early: "Part of #12", then "Closes #12". Run your own area's tests and paste
    the summary. The maintainer runs everything else, reviews and merges.
 4. Stuck or unsure? Pick what is easiest to undo, say so on the issue, and carry on. If you stop, push
