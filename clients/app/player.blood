@@ -49,7 +49,11 @@ pub struct Player {
     started: bool = false
     /// Set when the server was asked not to send the file as it is.
     converted: bool = false
+    /// Set when it was asked not to send the film's own picture in a stream either.
+    encoded: bool = false
     direct: bool = false
+    /// The stream has the film's own picture, which only some devices can show.
+    repacked: bool = false
     source: str = ""
     session: str = ""
     /// Whether the server knows that this is playing, and the position it last heard.
@@ -88,7 +92,7 @@ fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let as_it_is = !a.player.converted
-    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"DeviceProfile\":$can}"
+    let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded},\"DeviceProfile\":$can}"
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
     a.ask(.Stream, "POST", path, body)
 }
@@ -106,6 +110,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if number(s, "RunTimeTicks") > 0 { a.player.length = number(s, "RunTimeTicks").to_f64() / 10000000.0 }
     a.player.direct = !a.player.converted && truth(s, "SupportsDirectPlay")
     let stream = text(s, "TranscodingUrl")
+    a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
     if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
     let url = if a.player.direct { "$server/Videos/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=$token" } else { "$server$stream" }
     if a.player.tracks.is_empty() {
@@ -153,9 +158,10 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
     if now is .Failed {
-        if a.player.direct {
-            // It said it could play this file, and can't. The server can convert it.
-            a.player.converted = true
+        if a.player.direct || a.player.repacked && !a.player.encoded {
+            // It said it could play this, and can't. The server has other ways: first a stream with the film's
+            // own picture, and then one with a picture that every device can show.
+            if a.player.direct { a.player.converted = true } else { a.player.encoded = true }
             a.player.started = false
             a.ask_stream()
         } else { a.cannot_play() }
