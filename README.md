@@ -13,7 +13,7 @@ for devices that need it, and takes over from Jellyfin. There are a web client a
 [AGENTS.md](AGENTS.md) explains setup, how to take an issue, and the rules.
 [ARCHITECTURE.md](ARCHITECTURE.md) says where things go. [SECURITY.md](SECURITY.md) says what it protects against, and what not.
 
-[Installing](docs/installing.md) is for Linux, as a service.
+[Installing](docs/installing.md) is for Linux, as a service, and [Running it in a container](docs/container.md) for Docker.
 [Moving from Jellyfin](docs/moving-from-jellyfin.md) is for people who use it already.
 [Updating](docs/updating.md) says how to go back to the version before.
 
