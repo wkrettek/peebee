@@ -154,8 +154,10 @@ pub fn App.item(a: App, id: str) -> Option<Item> {
 
 fn App.ask_for(mut a: App, key: str, path: str) { a.ask(.Shelf { key: key.clone() }, "GET", path, "") }
 
-/// Goes to a screen.
+/// Goes to a screen. Never from a film, which would play on behind it: a press can be meant for the
+/// screen before, when the film's own isn't drawn yet.
 fn App.go(mut a: App, move s: Screen) {
+    if a.player.open { return }
     a.note = ""
     a.failed = .None
     a.lost = .None

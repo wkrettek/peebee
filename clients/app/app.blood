@@ -457,6 +457,9 @@ fn App.sign_in(mut a: App) {
         a.note = "Enter your name"
         return
     }
+    // Pressed twice, only the last one counts. Or the first answer signs in, and the second one does it again
+    // later, wherever the person is by then.
+    a.waiting.retain { w => !(w.want is .SignIn) }
     let who = std.json.encode<Credentials>(Credentials { name: a.name.value.trim(), pass: a.pass.value.clone() })
     a.ask(.SignIn, "POST", "/Users/AuthenticateByName", who)
 }
