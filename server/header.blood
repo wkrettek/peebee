@@ -426,7 +426,76 @@ priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> 
     let (Some(i), Some(t)) = (info, tracks) else { return .None }
     let .Some(about) = piece(fd, start, i.from, i.to)? else { return .None }
     let .Some(list) = piece(fd, start, t.from, t.to)? else { return .None }
-    matroska_media(about, list)
+    let .Some((film, silent)) = matroska_media(about, list) else { return .None }
+    if silent.is_empty() || first_sounds(fd, start, at, size, mut film, silent)? { .Some(film) } else { .None }
+}
+
+/// Finds the first piece of each AC-3 track, because only the sound itself says its bitrate. `silent` has
+/// the number that each such track goes by in the film, and its place in the list. False if it isn't soon
+/// found: that costs a read for each piece, so ffprobe is cheaper then.
+priv fn first_sounds(fd: std.os.Fd, start: [u8], from: u64, size: u64, mut film: peebee.Media, move silent: Vec<(u64, u64)>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = from
+    for _ in 0..200 {
+        if at >= size { return false }
+        let .Some(b) = piece(fd, start, at, std.num.min(at + 64, size))? else { return false }
+        let .Some(e) = element_at(b, 0) else { return false }
+        // Inside these are the pieces, so they are gone into and not past. They may not say where they end.
+        if e.name == CLUSTER || e.name == 0xa0 {
+            at += e.from
+            continue
+        }
+        if e.to > size - at { return false }
+        if e.name == 0xa3 || e.name == 0xa1 {
+            let .Some((track, sound)) = block(b, e) else { return false }
+            for i in 0..silent.len() {
+                if silent[i].0 != track { continue }
+                film.tracks[silent[i].1].bitrate = ac3_rate(b, sound) ?? return false
+                let _ = silent.remove(i) ?? return false
+                break
+            }
+            if silent.is_empty() { return true }
+        }
+        at += e.to
+    }
+    false
+}
+
+/// Which track a block belongs to, and where its first piece starts.
+priv fn block(b: [u8], e: Part) -> Option<(u64, u64)> {
+    let first = number(b, e.from, 1)?
+    let (track, wide) = if first >= 0x80 { (first & 0x7f, 1u64) } else if first >= 0x40 { (number(b, e.from, 2)? & 0x3fff, 2u64) } else { return .None }
+    // Two bytes of time come between.
+    let lacing = number(b, e.from + wide + 2, 1)? & 0x06
+    let at = e.from + wide + 3
+    if lacing == 0 { return .Some((track, at)) }
+    // Several pieces, as mkvmerge likes to pack sound. How many comes first, less one, and then how long each
+    // is but the last. Pieces of one length don't say it.
+    let more = number(b, at, 1)?
+    at += 1
+    if lacing != 4 {
+        for _ in 0..more {
+            if lacing == 2 { while number(b, at, 1)? == 255 { at += 1 } }
+            let lead = number(b, at, 1)?
+            let bytes: u64 = 1
+            if lacing == 6 { while bytes <= 8 && lead & (0x100 >> bytes) == 0 { bytes += 1 } }
+            if bytes > 8 { return .None }
+            at += bytes
+        }
+    }
+    .Some((track, at))
+}
+
+/// In thousands of bits a second, by the number that AC-3 gives them.
+priv const AC3_RATES: [i64; 19] = [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640]
+
+/// Bits a second of the AC-3 that starts at `at`.
+priv fn ac3_rate(b: [u8], at: u64) -> Option<i64> {
+    if number(b, at, 2)? != 0x0b77 { return .None }
+    let code = number(b, at + 4, 1)?
+    let version = number(b, at + 5, 1)? >> 3
+    // 9 and 10 are slower kinds, and what is above is E-AC-3.
+    if code >> 6 == 3 || (code & 63) >> 1 >= 19 || version > 8 { return .None }
+    .Some(AC3_RATES[(code & 63) >> 1] * 1000)
 }
 
 /// What an index says is where, counted from the start of the segment's content.
@@ -445,7 +514,8 @@ priv fn seeks(b: [u8]) -> Option<Vec<(u64, u64)>> {
     .Some(out)
 }
 
-priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<peebee.Media> {
+/// What the header says, and which tracks it says too little about: see [[first_sounds]].
+priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<(peebee.Media, Vec<(u64, u64)>)> {
     let out = peebee.Media { container: MATROSKA }
     let scale: u64 = 1_000_000
     let length = 0.0
@@ -457,12 +527,17 @@ priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<peebee.Media> {
     // Also refuses what isn't a number.
     if !(t > 0.0 && t < 315_360_000_000_000.0) { return .None }
     out.ticks = (t + 0.5).to_i64()
+    let silent: Vec<(u64, u64)> = []
     for e in elements(tracks)? {
         if e.name != 0xae { continue }
-        let t = matroska_track(tracks[e.from..e.to], out.tracks.len().to_i64())?
+        let b = tracks[e.from..e.to]
+        let t = matroska_track(b, out.tracks.len().to_i64())?
+        if t.codec == "ac3" {
+            for x in elements(b)? { if x.name == 0xd7 { silent.push((whole(b, x)?, out.tracks.len())) } }
+        }
         out.tracks.push(move t)
     }
-    .Some(out)
+    .Some((out, silent))
 }
 
 priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
@@ -528,7 +603,8 @@ priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {
             if !video(mut t, data, transfer) { return .None }
         }
         "Audio" => {
-            t.codec = match id { "A_AAC" => "aac", "A_AC3" => "ac3", "A_FLAC" => "flac", "A_OPUS" => "opus", "A_VORBIS" => "vorbis", "A_MPEG/L3" => "mp3", _ => return .None }
+            // MP3 may change its bitrate all the time, so that one is ffprobe's to say.
+            t.codec = match id { "A_AAC" => "aac", "A_AC3" => "ac3", "A_FLAC" => "flac", "A_OPUS" => "opus", "A_VORBIS" => "vorbis", _ => return .None }
             if t.codec == "aac" && !aac(mut t, data) { return .None }
             // Opus always plays at this rate, whatever the file says it was made from.
             if t.codec == "opus" { t.rate = 48000 }
@@ -593,4 +669,16 @@ test "an edit says how long a track plays" {
     assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\x01\0\0", whole, 1000) is .None
     assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23\x28\0\0\0\0\0\x01\0\0", whole, 0) is .None
     assert one_edit(b"\0\0\0\0\0\0\0\x01\0\0\x23", whole, 1000) is .None
+}
+
+test "the bitrate of AC-3 comes from its first piece" {
+    // A block of track 2, without lacing, with 448,000 bits a second at 48,000 Hz.
+    let b = b"\xa3\x8a\x82\0\0\x80\x0b\x77\0\0\x1e\x40"
+    let .Some(e) = element_at(b, 0) else { fail std.NotFound {} }
+    assert block(b, e) == .Some((2, 6)) && ac3_rate(b, 6) == .Some(448000)
+    // Three pieces in one block, with their lengths in each of the ways, and cut short.
+    assert block(b"\xa3\x8a\x82\0\0\x02\x02\xff\x05\x07", e) == .Some((2, 10)) && block(b"\xa3\x8a\x82\0\0\x84\x02", e) == .Some((2, 7))
+    assert block(b"\xa3\x8a\x82\0\0\x86\x02\x47\x00\xbf", e) == .Some((2, 10)) && block(b"\xa3\x84\x82\0\0\x02", e) is .None
+    // A rate that doesn't exist, E-AC-3, and one cut short.
+    assert ac3_rate(b"\x0b\x77\0\0\x26\x40", 0) is .None && ac3_rate(b"\x0b\x77\0\0\x1e\x80", 0) is .None && ac3_rate(b"\x0b\x77\0\0", 0) is .None
 }

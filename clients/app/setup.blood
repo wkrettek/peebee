@@ -51,6 +51,7 @@ fn App.got_about(mut a: App, v: std.json.Value) {
     a.note = ""
     a.pass.set("")
     a.screens = [.Welcome]
+    a.aim = a.empty_box() ?? ui.Id.none()
 }
 
 fn App.create_account(mut a: App) {
@@ -170,7 +171,7 @@ fn App.got_scanned(mut a: App, v: std.json.Value) {
 }
 
 fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.key(.Enter, ui.Mods {}, .CreateAccount)
+    v.key(.Enter, ui.Mods {}, .Enter)
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
         v.col("form", ui.Box { w: .Fill, max_w: 340.0, gap: 8.0 }) { mut v =>
             heading(mut v, "title", "Welcome to Peebee")

@@ -71,7 +71,7 @@ pub fn etag(i: peebee.Item) -> str {
 }
 
 /// Names the picture as it is now, so that apps can keep it until it changes.
-pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5(if i.still { "${i.id.hex()} still ${i.size} ${i.modified}" } else { "${i.id.hex()} ${i.poster_modified}" })) }
+pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5(if i.still { "${i.id.hex()} still ${i.size} ${i.modified}${peebee.light.edition(peebee.tracks.range(i))}" } else { "${i.id.hex()} ${i.poster_modified}" })) }
 
 /// A library, as an entry on the home screen.
 pub fn view(mut j: peebee.J, l: peebee.Library, st: peebee.State) {

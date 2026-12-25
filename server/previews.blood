@@ -50,7 +50,7 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { p
     let n = std.num.parse_u64(name.strip_suffix(".jpg") ?? return .None) catch { _ => fail peebee.Refuse { status: 400 } }
     if n >= sheets(s) { fail peebee.Refuse { status: 404 } }
     .Some(.Picture(peebee.pictures.Order {
-        item: i.file_id(), tag: std.enc.hex_str(std.crypto.md5("${i.size} ${i.modified}")), path: i.path.clone(), still: .None, sheet: .Some((n, s))
+        item: i.file_id(), tag: std.enc.hex_str(std.crypto.md5("${i.size} ${i.modified}${peebee.light.edition(peebee.tracks.range(i))}")), path: i.path.clone(), range: peebee.tracks.range(i), still: .None, sheet: .Some((n, s))
         more: "Cache-Control: private, no-cache\r\n", size: peebee.pictures.Size {}
     }))
 }
@@ -82,10 +82,10 @@ pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> b
         let list = "$path.txt"
         std.sys.write_text(list, stops(o.path, from, here))?
         defer std.sys.Fs.remove(list) ?? ()
-        out = drawn(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "file:$list"], here, s, over)?
+        out = drawn(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "file:${std.sys.Fs.resolve(list)?}"], here, s, "$data/light", o.range, over)?
     }
     // Slower, and it reads all of that part of the film, but it works for every kind of file.
-    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}"], here, s, over)? }
+    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}"], here, s, "$data/light", o.range, over)? }
     if out.is_empty() { return .None }
     peebee.pictures.keep(path, out)?
     .Some(path)
@@ -109,14 +109,18 @@ priv fn stops(path: str, from: u64, count: u64) -> str {
     out
 }
 
-priv fn drawn(from: Vec<str>, count: u64, s: Strip, over: () -> bool) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn drawn(from: Vec<str>, count: u64, s: Strip, light: str, range: str, over: () -> bool) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command("ffmpeg")
     // Only pictures that stand on their own are read, as `still` in `pictures.blood` does.
     cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey"]
     for a in from { cmd.args.push(a.clone()) }
     // `fps` repeats a picture where the next is far away, and `tpad` does so at the end of the film.
-    for a in ["-map", "0:V:0", "-vf", "fps=1/$SECONDS:start_time=0:round=up,scale=${s.width}:${s.height},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
+    for a in ["-map", "0:V:0", "-vf", "fps=1/$SECONDS:start_time=0:round=up,${peebee.light.scaled("scale=${s.width}:${s.height}", range)},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
         "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
+    if range != "SDR" {
+        peebee.light.prepare(light, range)?
+        cmd.cwd = light.clone()
+    }
     peebee.probe.output(cmd, over)?.view_of().to_vec()
 }
 
