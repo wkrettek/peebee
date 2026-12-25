@@ -554,6 +554,7 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('BROWSE-19 parameters left empty', async () => {
     const r = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=&startIndex=&parentId=&searchTerm=`)
     assert.equal(r.status, 200); assert.equal(r.json.Items.length, 5)
+    const blank = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=%20&startIndex=%20&parentId=%20&years=%20`); assert.deepEqual([blank.status, blank.json.Items?.length], [200, 5])
   })
   test('BROWSE-20 what nothing here has', async () => {
     const none = [...['genres', 'tags', 'studios', 'artists', 'person', 'officialRatings'].map(k => `${k}=x`), ...['genreIds', 'studioIds', 'personIds', 'artistIds', 'albumArtistIds', 'albumIds'].map(k => `${k}=${NOWHERE}`), 'minCommunityRating=2', 'maxPremiereDate=2030-01-01T00:00:00Z', 'seriesStatus=Ended', 'locationTypes=Virtual', 'videoTypes=Dvd',

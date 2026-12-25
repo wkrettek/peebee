@@ -100,6 +100,8 @@ pub fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x
 
 priv fn take_apart(req: http.Request) -> Ask fails { Refuse } {
     let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? fail Refuse { status: 400 }) catch { _ => fail Refuse { status: 400 } }
+    // Nothing but spaces is nothing, as in Jellyfin.
+    for q in mut query { if q.1.trim_view().is_empty() { q.1 = "" } }
     let path = std.bytes.to_str(req.path()) ?? fail Refuse { status: 400 }
     let route = match req.method() { .Get | .Head => "GET ", .Post => "POST ", .Delete => "DELETE ", _ => "OTHER " }
     let a = Ask { route: "", parts: [], ids: [], numbers: [], caller: auth.read_caller(req.header("Authorization") ?? "", query), query }

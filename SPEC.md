@@ -341,7 +341,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. Whatever `fields` says, it changes no other answer. |
 | BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
-| BROWSE-19 | A parameter with nothing after it, such as `limit=`, counts as not given. |
+| BROWSE-19 | A parameter with nothing after it, such as `limit=`, or nothing but spaces, counts as not given. |
 | BROWSE-20 | A list asked for something that nothing here has, such as a genre, an actor or a rating, is empty. It never ignores the question. |
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
