@@ -628,7 +628,7 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     const pictures = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'json', f])).streams[0].nb_read_frames
     assert.ok(Math.abs(pictures - 14 * 24) <= 2, `${pictures} pictures`)
   })
-  test('HLS-9 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens', async () => {
+  test('HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens', async () => {
     // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue.
     const dir = mkdtempSync(join(tmp, 'light-')), raw = join(tmp, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
     for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
@@ -682,7 +682,7 @@ describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
   }
   const load = async (...at) => { const all = []; for (const a of at) { const r = await api.get(a); assert.equal(r.status, 200, a.split('?')[0]); all.push(r) } return all }
   const look = (name, all) => { const f = join(tmp, name); writeFileSync(f, Buffer.concat(all.map(r => r.buf))); return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_packets', '-show_streams', '-show_format', '-of', 'json', f])) }
-  test('PICK-7 AV1 is played as it is by a device that takes it', async () => {
+  test('PICK-8 AV1 is played as it is by a device that takes it', async () => {
     const direct = [{ Type: 'Video', Container: 'mkv', VideoCodec: 'av1', AudioCodec: 'opus' }]
     assert.equal((await source('Aurora', device([ts], direct))).SupportsDirectPlay, true)
     // One rule of the device's is enough to change that.

@@ -306,7 +306,7 @@ shares one address.
 | PICK-5 | If the device can neither play the file nor accept a transcode, both are reported as unsupported. |
 | PICK-6 | A device's own rules for a codec, such as H.264 only up to level 4.1, are kept. |
 | PICK-7 | A device may claim any bitrate up to 2147483647, and the film is transcoded as for any other. A larger number is 400. |
-| PICK-7 | AV1 is played as it is by a device that takes it, with that container and sound, and whose rules allow it. |
+| PICK-8 | AV1 is played as it is by a device that takes it, with that container and sound, and whose rules allow it. |
 
 ### Versions of a film
 
@@ -348,7 +348,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-9 | A device that takes AV1, HEVC or VP9 in fragmented MP4, but can't play the file, gets the picture as it is, wherever it lists that. So do Opus, FLAC and the sounds of MPEG-TS. The playlist has `#EXT-X-MAP`, and the list before it names the tracks and says whether they are HDR. |
 | HLS-10 | Each piece of such a stream is at its own place in the film, also when it is asked for first. |
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
-| HLS-9 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
+| HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 
 ### Subtitles
 
