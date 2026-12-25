@@ -215,6 +215,8 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee
     if job.only.is_empty() { out.mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? "" }
     let fd = out.seen.fd
     for l in job.libraries {
+        // What was looked at last was in another library.
+        job.stumble.rest()
         out.seen.fd = if l.watched { fd } else { -1 }
         for root in l.folders {
             if !job.only.is_empty() && !job.only.any({ o => peebee.notice.within(o, root) }) { continue }

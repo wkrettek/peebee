@@ -2,7 +2,7 @@
 ///
 /// A scan runs at every start. If a file ended the server, it would do so at each start, and nobody could use it.
 /// So a scan notes what it is about to look at. What it was at when the server ended twice is left out from then on.
-/// Once may be chance, such as a power cut. Another version of the program tries it again, and so does another name.
+/// Once may be chance, such as a power cut, and being told to stop doesn't count at all. Another version of the program tries it again, and so does another name.
 namespace peebee.stumble
 
 pub struct Stumble {
@@ -41,6 +41,10 @@ pub fn Stumble.passes(s: Stumble, path: str) -> bool needs { std.sys.Fs } {
     s.keep(note(if s.once == path { 2 } else { 1 }, path))
     false
 }
+/// The server was told to stop. A scan may be stuck with a drive that hangs, and then the system ends us, which is
+/// no fault of what it looks at. What that scan still writes goes to a file that nobody finds.
+pub fn end(data: str) needs { std.sys.Fs } { std.sys.Fs.remove("$data/scanning") ?? () }
+
 /// Notes that nothing is being looked at.
 pub fn Stumble.rest(s: Stumble) needs { std.sys.Fs } { s.keep(note(0, "")) }
 

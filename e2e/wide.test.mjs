@@ -10,7 +10,7 @@ import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { failingDisk } from './fuzz/disk.mjs'
-import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
+import { MEDIA, PASS, USER, addLibrary, readyServer, scan, sleep, until } from './lib.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
@@ -81,6 +81,20 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       renameSync(join(root, 'Bad (2003)'), join(root, 'Bad no more (2003)')); await api.post('/Library/Refresh'); await until('the film with another name', async () => (await films()).length === 3)
     } finally { rmSync(root, { recursive: true, force: true }) }
   }))
+  test('HARD-1880 a server that is stopped while a drive hangs blames nothing on it', async () => {
+    const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')), folder = join(far, 'Far (2001)'); process.env.HANGS = folder; const disk = failingDisk()
+    try {
+      mkdirSync(folder); copyFileSync(clip, join(folder, 'Far (2001).mp4'))
+      await withServer(async (api, server) => {
+        const kinds = async () => (await api.item((await api.movie('Far')).Id)).MediaSources.length
+        assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); await scan(api, 'the film', async () => (await kinds()) === 1)
+        copyFileSync(clip, join(folder, 'Far (2001) - 720p.mp4')); disk('hanging')
+        // It can't stop by itself, so whoever told it to loses patience.
+        for (let i = 0; i < 2; i++) { await api.post('/Library/Refresh'); await sleep(700); server.proc.kill('SIGTERM'); await sleep(1500); server.proc.kill('SIGKILL'); await server.exited; await server.start() }
+        disk(); server.proc.kill('SIGTERM'); await server.exited; await server.start(); assert.doesNotMatch(server.log, /left out/); await until('what is new in it', async () => (await kinds()) === 2)
+      })
+    } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
   test('LIB-1880 DIFF-1880 names that are no text', () => withServer(async (api, server) => {
     const root = mkdtempSync(join(tmpdir(), 'old-')), latin = n => Buffer.from(`${root}/${n}`, 'latin1')
     try {
