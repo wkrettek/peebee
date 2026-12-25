@@ -77,7 +77,8 @@ priv fn property(name: str, t: peebee.Track, second: bool) -> Option<str> {
         "videoframerate" => t.fps.ceil().to_i64()
         "videoprofile" | "audioprofile" => return if t.profile.is_empty() { .None } else { .Some(t.profile.clone()) }
         "videorangetype" => return .Some(t.range.clone())
-        "isanamorphic" | "isinterlaced" => return .Some("false")
+        "isinterlaced" => return .Some(if t.laced { "true" } else { "false" })
+        "isanamorphic" => return .Some("false")
         "issecondaryaudio" => return .Some(if second { "true" } else { "false" })
         _ => 0
     }
