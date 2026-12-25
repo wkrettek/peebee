@@ -130,4 +130,21 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       assert.ok(!left, 'the app lost its live updates'); let got = 0; await new Promise((ok, no) => { viewer.on('data', d => { got += d.length }).on('end', ok).on('error', no); viewer.resume() }); assert.ok(got > 100 << 20, `the film stopped after ${got} bytes`); app.destroy()
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
+
+  test('HARD-9 nobody waits while a large scan is saved', () => withServer(async (api, server) => {
+    const dir = mkdtempSync(join(tmpdir(), 'wide-'))
+    try {
+      const seed = join(dir, 'clip.mp4'), lib = join(dir, 'films'); copyFileSync(clip, seed); mkdirSync(lib)
+      for (let i = 0; i < 20000; i++) { const n = `Crowd ${i} (${1950 + i % 75})`; mkdirSync(join(lib, n)); linkSync(seed, join(lib, n, `${n}.mp4`)) }
+      const count = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Crowd&limit=0')).TotalRecordCount
+      await addLibrary(api, 'Crowd', 'movies', lib); await api.post('/Library/Refresh')
+      let worst = 0, first = 0
+      await until('the scan', async () => { worst = Math.max(worst, await ms(async () => { const n = await count(); first ||= n })); return first }, 120000)
+      // All of them come at once, and the scan counts as going on until they do.
+      assert.equal(first, 20000)
+      assert.ok((await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
+      assert.ok(worst < 150, `somebody waited ${Math.round(worst)} ms`)
+      await server.restart(); assert.equal(await count(), 20000)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }))
 })

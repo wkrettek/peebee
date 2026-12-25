@@ -93,6 +93,6 @@ export function player(v, hear) {
   }
   let moved = 0
   const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
-  addEventListener('pointermove', stir); addEventListener('keydown', stir)
+  for (const e of ['pointermove', 'pointerdown', 'keydown']) addEventListener(e, stir) // A finger that taps doesn't move.
   return { jobs, place, shown: () => !v.hidden }
 }
