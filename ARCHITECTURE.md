@@ -24,6 +24,7 @@ e2e/  perf/        tests and measurements
 | `found.blood` | answering apps that look for servers on the network |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `fragment.blood` | putting each piece of a repacked stream at its right time |
+| `copies.blood` | a copy of the database before a new version changes its layout |
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
@@ -38,6 +39,7 @@ e2e/  perf/        tests and measurements
 | `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
+| `far.blood` | reading files on network drives, which may hang |
 | `files.blood` | which file to send and which part, and the web client's files |
 | `tracks.blood` | the JSON for a file and its tracks |
 | `first.blood` | which sound and subtitle a film starts with, by the viewer's settings and last choice |
@@ -86,6 +88,13 @@ The other threads only exist while they have work. `serve_all` in `main.blood` s
 something is asked of them and ends them when `errands` is back to 0, because a server that waits beside
 them wakes every second (see below). To give another thread work, count it with `started` first, and
 have the thread call `finished` when its result is where the first one will look.
+
+**Files that are somewhere else.** Reading from a network drive that is gone waits for minutes, and there is
+no way to ask first. So the first thread never touches what is on one: `Drives` in `far.blood` knows from the
+list of mounts and by following links whether a path leads there. A few helpers for each such drive read the
+file in pieces, and the loop sends them from memory. FUSE counts as somewhere else, also `mergerfs` over disks
+in the same computer, because nobody can tell what is behind it. Files on the computer's own disks go straight
+from the disk to the network. An answer that needs to look into a library's folder belongs on another thread too.
 
 **Live updates.** A WebSocket is one more connection in the loop of `serve.blood`, without a thread or a
 timer of its own. `State.changed` notes what changed for users who have one open. The request that did

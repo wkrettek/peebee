@@ -77,7 +77,7 @@ priv fn without_port(host: str) -> str {
 }
 
 /// Setup's calls, which are open to anyone until it is finished and closed to everyone afterwards.
-pub fn setup(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+pub fn setup(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let .Some(first) = a.parts.get_view(0) else { return .None }
     if !first.eq_ignore_ascii_case("startup") { return .None }
     if st.ready { fail peebee.Refuse { status: 401 } }
@@ -93,6 +93,7 @@ pub fn setup(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "POST startup/complete" => {
             if st.users.is_empty() { fail peebee.Refuse { status: 400 } }
             st.finish_setup()?
+            peebee.copies.mark_used(st.data)
             .Some(peebee.status(204))
         }
         _ => fail peebee.Refuse { status: 404 }

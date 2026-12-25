@@ -15,17 +15,23 @@ pub struct Job {
     pub outside: bool = true
 }
 /// Answers from other threads.
-pub struct Desk { pub done: Vec<Done> }
+pub struct Desk { pub done: Vec<Done>, pub pieces: Vec<peebee.far.Piece> = [] }
 /// One of them. A file needs its request, which says what part to send.
-pub struct Done { pub line: u64, pub answer: peebee.Answer, pub req: Option<http.Request> = .None }
+pub struct Done {
+    pub line: u64, pub answer: peebee.Answer, pub req: Option<http.Request> = .None
+    /// Set when the request is to be answered now, and says whether the folders that it names are there.
+    pub checked: Option<bool> = .None
+}
 
 /// Answers one request, or says that another thread will.
 pub service Answers {
-    /// `peer` is the address at the other end.
-    fn answer(line: u64, req: http.Request, peer: u32) -> Option<peebee.Answer>
-    /// Another thread woke the server. Answers it finished are moved into `out`.
+    /// `peer` is the address at the other end. `checked` is what another thread found out for this request.
+    fn answer(line: u64, req: http.Request, peer: u32, checked: Option<bool>) -> Option<peebee.Answer>
+    /// Has a helper read from a drive that is somewhere else. With `may_refuse`, it says no if the drive is stuck.
+    fn read(move order: peebee.far.Order, may_refuse: bool) -> bool
+    /// Another thread woke the server. Answers it finished are moved into `out`, and what was read into `pieces`.
     /// What open sockets should hear is moved into `news`.
-    fn woken(mut out: Vec<Done>, mut news: Vec<peebee.live.News>)
+    fn woken(mut out: Vec<Done>, mut pieces: Vec<peebee.far.Piece>, mut news: Vec<peebee.live.News>)
     /// The last socket of this sign-in has closed.
     fn silent(token: peebee.Id)
     /// Looks after films that come and go. `told` says that the system has something to tell, and
@@ -77,6 +83,8 @@ priv const ANSWER_MS: u64 = 30000
 priv const FILE_MS: u64 = 7200000
 /// For an app to say something on its WebSocket.
 priv const LIVE_MS: u64 = peebee.live.KEEP_ALIVE * 1000
+/// For a drive that is somewhere else to give the next piece of a film. Its disks may have to wake up first.
+priv const FAR_MS: u64 = 60000
 /// For the other side to hang up after our last word.
 priv const LINGER_MS: u64 = 2000
 /// Before asking again when the system had no room for another connection.
@@ -106,6 +114,10 @@ priv struct Line {
     /// What is still to be sent: `out` from `sent` on, then `left` bytes of `file` from `at` on.
     out: std.bytes.Bytes = std.bytes.Bytes.new(), sent: u64 = 0
     file: i32 = -1, at: u64 = 0, left: u64 = 0
+    /// The file is on a drive that is somewhere else, which has this slot. `out` holds one piece of it and `next`
+    /// the one after that. While a helper reads (`fetching`), the file is the helper's and `file` is -1.
+    /// `opening` is before anything is known of it.
+    far: bool = false, slot: u64 = 0, next: std.bytes.Bytes = std.bytes.Bytes.new(), fetching: bool = false, opening: bool = false
     /// Whoever takes the file has signed in, and may take their time.
     trusted: bool = false
     /// Whether the connection goes on after this answer.
@@ -139,6 +151,10 @@ pub struct Loop {
     /// For apps that look for servers, and when to begin with that, or 0.
     priv sign: Option<peebee.found.Sign> = .None, priv sign_at: u64 = 0
     priv stopping: bool = false
+    /// The drives that are somewhere else, and the files on them that nobody needs any more.
+    priv drives: peebee.far.Drives = peebee.far.Drives.new(), priv unused: Vec<(u64, i32)> = []
+    /// How many connections have something from one.
+    priv far: u64 = 0
     /// Sign-ins that lost a socket since [[Answers.silent]] was last told.
     priv lost: Vec<peebee.Id> = []
 }
@@ -160,12 +176,11 @@ pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sy
     let s = Loop { poll: move poll, listener: listener.borrow().raw_fd(), most: room(std.sys.Fs.read_text("/proc/self/limits") ?? "") }
     std.sys.Poll.register(mut s.poll, s.listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
     if std.sys.Signals.poll_fd(signals) is .Some(f) { std.sys.Poll.register(mut s.poll, f.raw_fd(), std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
-    if changes >= 0 {
-        std.sys.Poll.register(mut s.poll, changes, std.sys.Token { raw: CHANGES }, std.sys.Interest.of(.Readable))?
-        // Always readable, so only an edge says that something changed. It is open until the end.
-        let mounts = std.os.into_raw(std.sys.Fs.open("/proc/self/mounts", .Read)?)
-        std.sys.Poll.register(mut s.poll, mounts, std.sys.Token { raw: MOUNTS }, std.sys.Interest.of(.Readable).with(.Edge))?
-    }
+    if changes >= 0 { std.sys.Poll.register(mut s.poll, changes, std.sys.Token { raw: CHANGES }, std.sys.Interest.of(.Readable))? }
+    // Always readable, so only an edge says that something changed. It is open until the end.
+    let mounts = std.os.into_raw(std.sys.Fs.open("/proc/self/mounts", .Read)?)
+    std.sys.Poll.register(mut s.poll, mounts, std.sys.Token { raw: MOUNTS }, std.sys.Interest.of(.Readable).with(.Edge))?
+    s.learn_drives()
     s.tell_time()
     s.sign = sign.clone()
     if sign is .Some(it) {
@@ -174,6 +189,8 @@ pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sy
     }
     s
 }
+
+priv fn Loop.learn_drives(mut s: Loop) needs { std.sys.Fs } { s.drives.learn(std.sys.Fs.read_text("/proc/self/mounts") ?? "") }
 
 priv fn Loop.put_up_sign(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     s.sign_at = 0
@@ -201,6 +218,7 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
     let events: Vec<std.sys.PollEvent> = []
     let done: Vec<Done> = []
     let news: Vec<peebee.live.News> = []
+    let pieces: Vec<peebee.far.Piece> = []
     // Connections whose answers are ready to be sent.
     let ready: Vec<u64> = []
     while !s.over() && Answers.busy() == busy {
@@ -216,13 +234,17 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
                 LISTENER => s.accept()
                 SIGNAL => if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { s.stop() }
                 WAKE => {
-                    Answers.woken(mut done, mut news)
+                    Answers.woken(mut done, mut pieces, mut news)
+                    for p in move std.mem.take(mut pieces) { s.fetched(move p) }
                     for d in move std.mem.take(mut done) { s.answered(move d) }
                     for n in move std.mem.take(mut news) { s.tell(n) }
                     s.look_out(false, false)
                 }
                 CHANGES => s.look_out(true, false)
-                MOUNTS => s.look_out(false, true)
+                MOUNTS => {
+                    s.learn_drives()
+                    s.look_out(false, true)
+                }
                 FOUND => if s.sign is .Some(it) && it.fd >= 0 { it.answer() }
                 token => if s.find(token) is .Some(i) {
                     if e.error || (e.hangup && !e.readable) { s.close(i) } else {
@@ -237,6 +259,8 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
         }
         s.send_all(mut ready)
         if s.now >= s.next_due { s.sweep() }
+        // When we stop, the system closes them.
+        for (slot, fd) in std.mem.take(mut s.unused) { if !s.stopping { let _ = Answers.read(peebee.far.Order { line: 0, slot, work: .Close(fd) }, false) } }
         for t in std.mem.take(mut s.lost) { if !s.lines.any({ l => l.ear is .Some(e) && e.token == t }) { Answers.silent(t) } }
     }
 }
@@ -312,7 +336,7 @@ priv fn Loop.accept(mut s: Loop) needs { std.os.Libc, std.sys.Net, std.sys.Poll,
 priv fn Loop.make_room(mut s: Loop) needs { std.sys.Poll, std.sys.Net, std.sys.Fs } {
     let waiting: Vec<(u64, u64)> = []
     for i in 0..s.lines.len() {
-        let film = s.lines[i].file >= 0 && s.lines[i].trusted
+        let film = s.lines[i].trusted
         if s.lines[i].fd >= 0 && !s.lines[i].busy && s.lines[i].ear is .None && !film { waiting.push((s.lines[i].since, i)) }
     }
     waiting.sort()
@@ -354,9 +378,12 @@ priv fn Loop.close(mut s: Loop, i: u64) needs { std.sys.Poll, std.sys.Net, std.s
 }
 
 priv fn Loop.drop_file(mut s: Loop, i: u64) needs { std.sys.Fs } {
-    if s.lines[i].file >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(s.lines[i].file)) }
+    if s.lines[i].file >= 0 { if s.lines[i].far { s.unused.push((s.lines[i].slot, s.lines[i].file)) } else { std.sys.Fs.close_quiet(std.os.from_raw(s.lines[i].file)) } }
     s.lines[i].file = -1
     s.lines[i].left = 0
+    s.lines[i].trusted = false
+    if s.lines[i].far { s.far -= 1 }
+    s.lines[i].far = false
 }
 
 /// Ends what is overdue, and finds the next deadline.
@@ -371,6 +398,13 @@ priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs
             s.next_due = std.num.min(s.next_due, due)
         } else if s.lines[i].watch == .Read && s.lines[i].ear is .None && !s.lines[i].input.is_empty() && !s.lines[i].lingering {
             s.refuse(i, 408)
+            s.push(i)
+        } else if s.lines[i].opening {
+            // The drive may be there again later. What it still says is for nobody.
+            s.lines[i].opening = false
+            s.lines[i].fetching = false
+            s.drop_file(i)
+            s.refuse(i, 503)
             s.push(i)
         } else { s.close(i) }
     }
@@ -401,7 +435,7 @@ priv fn Loop.stop(mut s: Loop) needs { std.sys.Net, std.sys.Fs, std.sys.Poll } {
     std.sys.Poll.deregister(mut s.poll, s.listener) ?? ()
     for i in 0..s.lines.len() {
         if s.lines[i].fd < 0 { continue }
-        if s.lines[i].file >= 0 || (s.lines[i].watch == .Read && s.lines[i].out.is_empty()) { s.close(i) } else {
+        if s.lines[i].file >= 0 || s.lines[i].far || (s.lines[i].watch == .Read && s.lines[i].out.is_empty()) { s.close(i) } else {
             s.lines[i].keep = false
             s.give_until(i, LINGER_MS)
         }
@@ -423,7 +457,7 @@ priv fn Loop.read(mut s: Loop, i: u64) -> bool needs { Answers, Kernel, std.sys.
         .Ok(0) => s.close(i)
         .Ok(_) => {
             if !s.lines[i].lingering {
-                if s.lines[i].file < 0 && s.lines[i].keep && !s.lines[i].busy { s.take(i) }
+                if s.lines[i].file < 0 && !s.lines[i].far && s.lines[i].keep && !s.lines[i].busy { s.take(i) }
                 return true
             }
             s.lines[i].input.clear()
@@ -435,24 +469,54 @@ priv fn Loop.read(mut s: Loop, i: u64) -> bool needs { Answers, Kernel, std.sys.
 
 /// Another thread's answer, unless that connection is gone.
 priv fn Loop.answered(mut s: Loop, move d: Done) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
-    let Done { line, answer, req } = move d
+    let Done { line, answer, req, checked } = move d
     let .Some(i) = s.find(line) else { return }
     if !s.lines[i].busy { return }
     s.lines[i].busy = false
-    s.say(i, move answer, req)
+    if checked is .Some(_) && req is .Some(r) {
+        if Answers.answer(line, r, s.lines[i].peer, checked) is .Some(a) { s.say(i, move a, req) } else { s.lines[i].busy = true }
+    } else { s.say(i, move answer, req) }
+    s.push(i)
+}
+
+/// The next piece of a file that is somewhere else, unless that connection is gone.
+priv fn Loop.fetched(mut s: Loop, move p: peebee.far.Piece) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+    let peebee.far.Piece { line, slot, bytes, fd, at, left, cut } = move p
+    let found = s.find(line)
+    let .Some(i) = found else {
+        if fd >= 0 { s.unused.push((slot, fd)) }
+        return
+    }
+    if !s.lines[i].fetching {
+        if fd >= 0 { s.unused.push((slot, fd)) }
+        return
+    }
+    s.lines[i].fetching = false
+    s.lines[i].opening = false
+    s.lines[i].next = move bytes
+    s.lines[i].file = fd
+    s.lines[i].at = at
+    s.lines[i].left = left
+    // Its length is already promised. Hanging up is all that is left.
+    if cut { s.lines[i].keep = false }
     s.push(i)
 }
 
 /// Sends what there is and answers what has come, until the connection has to wait.
 priv fn Loop.push(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
     loop {
-        if s.lines[i].file < 0 && s.lines[i].keep && !s.lines[i].busy && s.lines[i].out.len() - s.lines[i].sent < BACKLOG { s.take(i) }
-        let nothing = s.lines[i].out.is_empty() && s.lines[i].file < 0
+        if s.lines[i].file < 0 && !s.lines[i].far && s.lines[i].keep && !s.lines[i].busy && s.lines[i].out.len() - s.lines[i].sent < BACKLOG { s.take(i) }
+        let nothing = s.lines[i].out.is_empty() && s.lines[i].file < 0 && !s.lines[i].far
         if nothing { break }
         match s.send(i) {
             .Done => {}
             .Waits => {
                 s.watch(i, .Write)
+                return
+            }
+            .Lacks => {
+                s.give_until(i, FAR_MS)
+                s.watch(i, .Nothing)
                 return
             }
             .Gone => {
@@ -483,20 +547,45 @@ priv fn Loop.push(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std
     s.watch(i, .Read)
 }
 
-priv enum Sent { Done, Waits, Gone }
+/// `Lacks` is when a helper still has to read what comes next.
+priv enum Sent { Done, Waits, Lacks, Gone }
 
 /// Sends until everything is out, the connection is full, or others should have a turn.
-priv fn Loop.send(mut s: Loop, i: u64) -> Sent needs { Kernel, std.sys.Net, std.sys.Fs } {
+priv fn Loop.send(mut s: Loop, i: u64) -> Sent needs { Answers, Kernel, std.sys.Net, std.sys.Fs } {
     let sent = s.send_some(i)
     if sent is .Done { s.drop_file(i) }
     sent
 }
 
-priv fn Loop.send_some(mut s: Loop, i: u64) -> Sent needs { Kernel, std.sys.Net, std.sys.Fs } {
+priv fn Loop.send_some(mut s: Loop, i: u64) -> Sent needs { Answers, Kernel, std.sys.Net, std.sys.Fs } {
     let fd = std.os.from_raw(s.lines[i].fd)
     defer { let _ = std.os.into_raw(move fd) }
     let turn: u64 = 0
-    let patience = if s.lines[i].file >= 0 && s.lines[i].trusted { FILE_MS } else { ANSWER_MS }
+    let patience = if s.lines[i].trusted { FILE_MS } else { ANSWER_MS }
+    while s.lines[i].far {
+        while s.lines[i].sent < s.lines[i].out.len() {
+            if turn >= TURN { return .Waits }
+            let n = std.sys.Net.send_from(fd, s.lines[i].out, s.lines[i].sent) catch { e => return if e.kind is .WouldBlock { .Waits } else { .Gone } }
+            s.lines[i].sent += n
+            turn += n
+            s.give_until(i, patience)
+        }
+        s.lines[i].sent = 0
+        s.lines[i].out.clear()
+        if s.lines[i].next.is_empty() {
+            if s.lines[i].fetching { return .Lacks }
+            s.lines[i].out = std.bytes.Bytes.new()
+            s.lines[i].next = std.bytes.Bytes.new()
+            return .Done
+        }
+        let empty = std.mem.replace(mut s.lines[i].out, std.mem.replace(mut s.lines[i].next, std.bytes.Bytes.new()))
+        if s.lines[i].left > 0 {
+            s.lines[i].fetching = true
+            let order = peebee.far.Order { line: s.token(i), slot: s.lines[i].slot, piece: peebee.far.piece_for(s.far), work: .Read { fd: s.lines[i].file, at: s.lines[i].at, left: s.lines[i].left, into: move empty } }
+            s.lines[i].file = -1
+            let _ = Answers.read(move order, false)
+        }
+    }
     while s.lines[i].sent < s.lines[i].out.len() {
         let n = if s.lines[i].file >= 0 {
             send_more(s.lines[i].fd, s.lines[i].out.view_of()[s.lines[i].sent..]) catch {
@@ -533,7 +622,7 @@ priv fn Loop.send_some(mut s: Loop, i: u64) -> Sent needs { Kernel, std.sys.Net,
 /// Answers the requests that have arrived whole.
 priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
     if s.lines[i].ear is .Some(_) { return s.hear(i) }
-    while !s.lines[i].busy && s.lines[i].keep && s.lines[i].ear is .None && s.lines[i].file < 0 && !s.lines[i].input.is_empty() && s.lines[i].out.len() < BACKLOG {
+    while !s.lines[i].busy && s.lines[i].keep && s.lines[i].ear is .None && s.lines[i].file < 0 && !s.lines[i].far && !s.lines[i].input.is_empty() && s.lines[i].out.len() < BACKLOG {
         let scan = s.lines[i].scan
         let next = http.next_request_with_limits(s.lines[i].input.view_of(), mut scan, s.limits(i))
         s.lines[i].scan = scan
@@ -563,7 +652,7 @@ priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
         s.lines[i].keep = wire.head.keep_alive && wire.head.minor > 0 && !s.stopping
         s.lines[i].head_only = wire.head.method is .Head
         let req = http.Request.from_wire(wire, move bytes)
-        if Answers.answer(s.token(i), req, s.lines[i].peer) is .Some(a) {
+        if Answers.answer(s.token(i), req, s.lines[i].peer, .None) is .Some(a) {
             s.say(i, move a, .Some(req))
         } else {
             s.lines[i].busy = true
@@ -695,7 +784,7 @@ priv fn Loop.refuse(mut s: Loop, i: u64, status: u16) {
 }
 
 /// Puts an answer in line to be sent.
-priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Request>) needs { std.sys.Fs } {
+priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Request>) needs { Answers, std.sys.Fs } {
     if s.stopping { s.lines[i].keep = false }
     let l_keep = s.lines[i].keep
     match move a {
@@ -714,6 +803,20 @@ priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Re
         }
         .File(f) => {
             let .Some(asked) = req else { return s.refuse(i, 500) }
+            if s.drives.slot(f.path) is .Some(slot) {
+                let trusted = !f.open
+                if !Answers.read(peebee.far.Order { line: s.token(i), slot, piece: peebee.far.piece_for(s.far + 1), work: .Open { f: move f, req: asked.clone(), date: s.date, keep: l_keep } }, true) {
+                    http.write_response(mut s.lines[i].out, http.Response.empty(503), s.date, !l_keep, if s.lines[i].head_only { .HeadOnly } else { .Full })
+                    return
+                }
+                s.lines[i].far = true
+                s.far += 1
+                s.lines[i].slot = slot
+                s.lines[i].fetching = true
+                s.lines[i].opening = true
+                s.lines[i].trusted = trusted
+                return
+            }
             if peebee.files.open(f, asked, s.date, l_keep, mut s.lines[i].out) is .Some((file, at, left)) {
                 if left <= SMALL {
                     let fd = std.os.from_raw(file)
