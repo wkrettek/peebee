@@ -566,6 +566,16 @@ scenario('APP-1226 a lost place comes back', async () => {
   // It is only there until the page is left.
   await film('Long Drift'); await app.click('Mark watched', 'button'); await app.see('Undo', { role: 'button' }); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); await app.see('Mark unwatched', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
 })
+scenario('APP-1227 words get the room they need', async () => {
+  // The same number of letters, so whoever only counts them makes both alike.
+  const names = ['WWWWWW', 'iiiiii'], dir = join(person.home, 'nothing'); mkdirSync(dir)
+  try {
+    for (const n of names) assert.equal((await addLibrary(api, n, 'movies', dir)).status, 204)
+    await home(); app = await person.reopen(); const widths = []
+    for (const n of names) { await app.see(n, { role: 'button' }); const button = (await app.find(n, 'button')).w; await app.click(n, 'button'); widths.push([button, (await app.see(n, { role: 'heading' })).w]); await app.click('Back', 'button') }
+    const [[wide, title], [narrow, thin]] = widths; assert.ok(wide - narrow > 30, `buttons of ${wide} and ${narrow}`); assert.ok(title > 2 * thin, `headings of ${title} and ${thin}`)
+  } finally { for (const n of names) await api.del(`/Library/VirtualFolders?name=${n}&refreshLibrary=false`) }
+})
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
