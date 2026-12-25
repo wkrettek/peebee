@@ -387,6 +387,26 @@ describe('libraries and browsing', { concurrency: false }, () => {
     const r = await api.get(`/Items?userId=${api.userId}&recursive=true&includeItemTypes=Movie&limit=&startIndex=&parentId=&searchTerm=`)
     assert.equal(r.status, 200); assert.equal(r.json.Items.length, 5)
   })
+  test('BROWSE-20 what nothing here has', async () => {
+    const none = [...['genres', 'tags', 'studios', 'artists', 'person', 'officialRatings'].map(k => `${k}=x`), ...['genreIds', 'studioIds', 'personIds', 'artistIds', 'albumArtistIds', 'albumIds'].map(k => `${k}=${NOWHERE}`), 'minCommunityRating=2', 'maxPremiereDate=2030-01-01T00:00:00Z', 'seriesStatus=Ended', 'locationTypes=Virtual', 'videoTypes=Dvd',
+      ...['hasThemeSong', 'hasThemeVideo', 'hasSpecialFeature', 'hasTrailer', 'hasOfficialRating', 'hasOverview', 'hasImdbId', 'hasTmdbId', 'hasTvdbId', 'isUnaired', 'isSeries', 'isNews', 'isKids', 'isSports', 'isLocked', 'isPlaceHolder', 'is3D'].map(k => `${k}=true`)]
+    for (const q of none) assert.deepEqual(names(await api.movies(q)), [], q)
+    for (const k of ['hasTrailer', 'hasOverview', 'hasImdbId', 'isKids', 'isLocked', 'is3D']) assert.equal((await api.movies(`${k}=false`)).Items.length, 5, k)
+    assert.equal((await api.movies('locationTypes=FileSystem&videoTypes=VideoFile')).Items.length, 5)
+  })
+  test('BROWSE-21 DIFF-1130 lists narrowed by what is in the files', async () => {
+    const find = async q => names(await api.movies(q)), all = await find(''), wide = (await api.movies('fields=MediaStreams,Width,Height')).Items.map(i => [plain(i.Name), i.MediaStreams.find(s => s.Type === 'Video').Width, i.MediaStreams.some(s => s.Type === 'Subtitle')])
+    for (const w of [0, 321, 5000]) { assert.deepEqual(await find(`minWidth=${w}`), wide.filter(x => x[1] >= w).map(x => x[0]), `at least ${w}`); assert.deepEqual(await find(`maxWidth=${w || 1}`), wide.filter(x => x[1] <= (w || 1)).map(x => x[0]), `at most ${w}`) }
+    assert.deepEqual(await find('hasSubtitles=true'), wide.filter(x => x[2]).map(x => x[0])); assert.deepEqual(await find('hasSubtitles=false'), wide.filter(x => !x[2]).map(x => x[0]))
+    assert.deepEqual(await find('imageTypes=Primary'), ['Red Tide']); assert.deepEqual(await find('imageTypes=Backdrop'), []); assert.deepEqual(await find('is4K=true'), []); assert.deepEqual(await find('is4K=false'), differs({ jellyfin: [], peebee: all }))
+    assert.deepEqual(await find(`adjacentTo=${(await api.movie('A Green Sea')).Id}`), ['Deep Trench', 'A Green Sea', 'Long Drift'])
+    const episodes = async q => names(await api.items(`recursive=true&includeItemTypes=Episode&sortBy=SortName&${q}`)); assert.deepEqual(await episodes('indexNumber=1'), ['Fin Tales S01E01', 'Fin Tales S02E01']); assert.deepEqual(await episodes('parentIndexNumber=2'), ['Fin Tales S02E01'])
+  })
+  test('BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts', async () => {
+    const page = async q => { const { Items, TotalRecordCount: n, StartIndex: s } = await api.items(q); return [Items.map(i => i.Name).filter(x => x !== 'Playlists').length, s] }
+    assert.deepEqual(await page('limit=1'), differs({ jellyfin: [2, 0], peebee: [1, 0] })); assert.equal((await page('startIndex=100'))[1], 100); assert.equal((await api.items('recursive=true&startIndex=100')).StartIndex, 100)
+    const { Id } = await api.movie('Blue Reef'); await api.favourite(Id); const n = (await api.get(`/Items/Counts?userId=${api.userId}&isFavorite=true`)).json; assert.deepEqual([n.MovieCount, n.SeriesCount, n.EpisodeCount], [1, 0, 0]); await api.favourite(Id, false)
+  })
   test('SHOW-1 seasons and episodes are in order', async () => {
     const seasons = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items
     assert.deepEqual(seasons.map(s => [s.Name, s.IndexNumber]), [['Season 1', 1], ['Season 2', 2]])

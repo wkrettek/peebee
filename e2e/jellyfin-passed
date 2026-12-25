@@ -58,6 +58,9 @@ cccb781255ed54a8 BROWSE-10 latest has films and shows, not episodes
 4a93d2e58efe2bee DIFF-21 DIFF-22 kinds left out, and accented first letters
 fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
 16490b2a406c3583 BROWSE-19 parameters left empty
+d558d5cda9e7ff1e BROWSE-20 what nothing here has
+a3b30a98aa936184 BROWSE-21 DIFF-1130 lists narrowed by what is in the files
+9da9ca28b8961000 BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts
 facf94b303cb4729 SHOW-1 seasons and episodes are in order
 4809f364b800b631 SHOW-2 episodes of one season
 6124478920e27e59 IMG-1 a poster beside the film is its image, with no sign-in
