@@ -1,6 +1,7 @@
 // A real app and a real server, with a bad line between them: answers that stop half way, come late or never,
 // lie about their length or their place in a film, or are something else altogether.
-//   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only 'half way']
+//   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only 'half way'] [--film]
+// With --film somebody stays in a converted film with subtitles, and only its pieces, subtitles and pictures are spoilt.
 // Somebody presses whatever is on the screen meanwhile. The app has to stay open and show something, and once
 // the line is good again, it has to work as if nothing had been.
 import http from 'node:http'
@@ -38,11 +39,12 @@ const spoil = {
 }
 const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : '', kinds = Object.keys(spoil).filter(k => k.includes(only))
 if (!kinds.length) throw Error(`--only takes part of one of: ${Object.keys(spoil).join(', ')}`)
+const inFilm = process.argv.includes('--film'), spoils = u => inFilm ? /^\/(Videos|Audio)\/|\/Images\//i.test(u) : !/^\/(web\/|$)/.test(u)
 const line = http.createServer((req, res) => {
   const body = []; req.on('data', d => body.push(d)); req.on('error', () => {}); res.on('error', () => {}); req.socket.on('error', () => {})
   req.on('end', () => {
     // The page itself has to come through, or there is no app to try.
-    const how = bad && !/^\/(web\/|$)/.test(req.url) && below(bad) === 0 ? pick(kinds) : ''
+    const how = bad && spoils(req.url) && below(bad) === 0 ? pick(kinds) : ''
     const up = http.request({ host: '127.0.0.1', port: server.port, method: req.method, path: req.url, headers: { ...req.headers, connection: 'close' } }, r => {
       r.on('error', () => res.destroy())
       if (!how) { res.writeHead(r.statusCode, r.headers); r.pipe(res); return }
@@ -63,8 +65,25 @@ while (Date.now() < end && finds < 5) {
   try {
     app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
     bad = pick([2, 4, 10])
+    if (inFilm) {
+      await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Deep Trench', 'button'); await app.click('Play', 'button'); await sleep(pick([300, 3000]))
+      for (let n = 0; n < 12; n++) {
+        await app.check(); const all = await app.controls(); if (!all.length) { wrong('nothing on the screen'); break }
+        const b = name => all.find(c => c.name === name && c.role === 'button' && !c.disabled), c = b('Try again') ?? b('Play') ?? (below(3) ? null : b('Subtitles'))
+        if (c) { note(`press "${c.name}"`); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2) } else { const k = pick(['right', 'left', 'right']); note(`press ${k}`); await app.key(k) }
+        await sleep(pick([50, 300, 1500, 3000]))
+      }
+      bad = 0; note('the line is good again')
+      // It goes on by itself, or says what is wrong and lets the person try again.
+      let was = await app.position().catch(() => NaN), fine = false; const by = Date.now() + 25000
+      while (!fine && Date.now() < by) {
+        await sleep(1000); const all = await app.controls(), at = await app.position().catch(() => NaN), b = n => all.some(c => c.name === n && c.role === 'button')
+        fine = at > was || b('Try again') || b('Play'); was = at
+      }
+      if (!fine) wrong(`a film stands still and says nothing, 25 s after the line was good again\n  on the screen: ${(await app.text()).join(' | ').slice(0, 300)}`)
+    }
     const until = Date.now() + 25000
-    for (let n = 0; n < 25 && Date.now() < until; n++) {
+    for (let n = 0; !inFilm && n < 25 && Date.now() < until; n++) {
       await app.check()
       const all = await app.controls(); if (!all.length) { wrong('nothing on the screen'); break }
       const some = all.filter(c => c.role === 'button' && !c.disabled && c.name !== 'Sign out' && c.x >= 0 && c.y >= 0 && c.x + c.w <= 1280 && c.y + c.h <= 720 && c.w > 0)
@@ -80,7 +99,7 @@ while (Date.now() < end && finds < 5) {
       if (all.some(c => c.name === 'Password')) { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button') } else if (b ?? again) await app.clickAt((b ?? again).x + 5, (b ?? again).y + 5)
       await sleep(700)
     }
-    await app.see('Movies', { role: 'button' }); await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    await app.see('Movies', { role: 'button' }); await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click(inFilm ? 'Deep Trench' : 'Red Tide', 'button'); await app.click((await app.see('Play', { role: 'button' })).name, 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
     const from = await app.position(); await sleep(3000); if (await app.position() <= from) wrong('a film stands still on a good line')
     await app.check()
   } catch (e) { wrong(`${e.message}\n  on the screen: ${(await app?.text().catch(() => []))?.join(' | ').slice(0, 400)}`) } finally { await person.leave() }

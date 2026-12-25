@@ -20,6 +20,8 @@ class Door {
     d.http = createServer((req, res) => {
       if (d.shut) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
+      // As a proxy does whose server is gone.
+      if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
       const u = new URL(target)
       const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
       up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
@@ -29,7 +31,7 @@ class Door {
     return d
   }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = false }
+  mend() { this.shut = this.lost = false }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -395,6 +397,11 @@ scenario('APP-28 a film that cannot be played says so', async () => {
     await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
     await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
+})
+scenario('APP-1990 a film that failed can be tried again', async () => {
+  await home(); await film('Red Tide'); door.lost = true; await app.click('Play', 'button'); await app.see("Can't play this", { ms: 20000 })
+  door.mend(); await app.click('Try again', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide'); await moves()
+  assert.equal(await app.find("Can't play this"), undefined)
 })
 /// Whether there are light words in the bar at the bottom, against a dark blue film.
 const words = async () => {
