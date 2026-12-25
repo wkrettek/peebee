@@ -9,7 +9,7 @@ It is tested with Jellyfin 12.4. Update Jellyfin to that first if yours is older
 
 - **Jellyfin's data folder.** Often `/var/lib/jellyfin`. In a container, it is what is mounted at `/config`. It
   has `data/jellyfin.db` in it, or `data/data/jellyfin.db`.
-- **To be allowed to read it.** It often belongs to the user `jellyfin`.
+- **The archive with Peebee,** unpacked: see [Installing](installing.md). The commands below run in its folder.
 
 ## Try it on a copy first
 
@@ -20,7 +20,7 @@ sudo systemctl stop jellyfin
 sudo cp -a /var/lib/jellyfin ~/jellyfin-copy
 sudo systemctl start jellyfin
 sudo chown -R "$USER" ~/jellyfin-copy
-peebee --data ~/peebee-try --port 8099 --web build/web --jellyfin ~/jellyfin-copy
+./peebee --data ~/peebee-try --port 8099 --web web --jellyfin ~/jellyfin-copy
 ```
 
 Open `http://localhost:8099` on the same computer and sign in as you do in Jellyfin. Look at a few films that you
@@ -32,17 +32,32 @@ everyone's passwords and sign-ins in them, so don't leave them lying around.
 ## Move
 
 ```sh
-sudo systemctl stop jellyfin
-peebee --data ~/peebee --public --web build/web --jellyfin /var/lib/jellyfin
+sudo systemctl disable --now jellyfin
+sudo ./install.sh --public --jellyfin /var/lib/jellyfin
 ```
 
-Peebee moves to port 8096, which is Jellyfin's usual one, so apps find it at the same address. If yours had another,
-add `--port` with that. `--public` lets other devices in.
-From then on, start it without `--jellyfin`. If you forget, it says so and leaves it out.
+That installs Peebee as a service and takes everything over. `disable` keeps Jellyfin from starting again with the
+computer. If yours runs in a container, stop that instead, and give the folder that is mounted at `/config`.
 
-**Going back:** stop Peebee and start Jellyfin. It doesn't know what was watched in Peebee.
+- **If a folder has another name here** than Jellyfin knew it by, as is usual after a container, add for example
+  `--folder /media=/mnt/films`, once for each.
+- **If something is wrong,** it says what, and nothing was moved. Put it right and run the same command again.
+- **Peebee runs as a user of its own,** `peebee`. If a folder of films is closed to others, it joins the group that the
+  folder belongs to, but only if `jellyfin` is in it, and never one with more power, such as `docker`. The installer says
+  so. If a folder still stays closed, it says which, and whose it is.
+
+Peebee moves to port 8096, which is Jellyfin's usual one, so apps find it at the same address. If yours had another,
+put `--port` with that into `/etc/peebee.conf`.
+
+**Without the installer:** `./peebee --data ~/peebee --public --web web --jellyfin /var/lib/jellyfin`, as someone who may
+read that folder. From then on, start it without `--jellyfin`. If you forget, it says so and leaves it out.
+
+**Going back:** `sudo systemctl disable --now peebee`, then `sudo systemctl enable --now jellyfin`. Jellyfin doesn't
+know what was watched in Peebee.
 
 ## What the log says
+
+`journalctl -u peebee` shows it. The installer shows the first lines too.
 
 | It says | What to do |
 |---|---|

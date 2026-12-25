@@ -74,7 +74,7 @@ class Web extends Client {
       for (const e of document.querySelectorAll('button, input, h1, h2, img, [role]')) {
         if (e.closest('[aria-hidden="true"], [inert]')) continue
         const r = e.getBoundingClientRect(), role = e.getAttribute('role') ?? roles[e.tagName]
-        out.push({ role, name: (e.getAttribute('aria-label') ?? e.alt ?? e.textContent ?? '').trim(), value: e.type === 'password' ? '' : e.getAttribute('aria-valuetext') ?? e.value ?? '',
+        out.push({ role, name: (e.getAttribute('aria-label') ?? e.alt ?? e.textContent ?? '').trim(), value: e.type === 'password' ? '' : e.getAttribute('aria-valuetext') ?? (e.value || e.getAttribute('aria-description') || ''),
           secret: e.type === 'password', disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true', focused: document.activeElement === e, x: r.x, y: r.y, w: r.width, h: r.height })
       }
       return out
@@ -165,7 +165,7 @@ class Native extends Client {
   async pull(...points) { for (const p of points) { this.x11('mousemove', Math.round(p.x), Math.round(p.y)); await sleep(50) } }
   async release() { this.x11('mouseup', 1) }
   async type(text) { this.x11('type', '--delay', '15', text) }
-  async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', up: 'Up', down: 'Down', home: 'Home', end: 'End', escape: 'Escape', enter: 'Return', tab: 'Tab', 'shift+tab': 'shift+Tab' }[k] ?? k) }
+  async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', up: 'Up', down: 'Down', home: 'Home', end: 'End', escape: 'Escape', enter: 'Return', tab: 'Tab', 'shift+tab': 'shift+Tab', '>': 'greater', '<': 'less', ']': 'bracketright', '[': 'bracketleft' }[k] ?? k) }
   async screenshot(path) { const { width, height } = await this.size(); execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`, '-i', `${this.display}.0+0,0`, '-frames:v', '1', path], { env: this.env }) }
   async resize(width, height) { this.x11('windowsize', '--sync', this.win, width, height); await sleep(500) }
   async size() {
