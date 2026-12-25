@@ -27,7 +27,8 @@ static int now(char what) {
   unsigned int x = __atomic_add_fetch(&turn, 0x9e3779b9u, __ATOMIC_RELAXED); x ^= x >> 15; x *= 0x85ebca6bu; x ^= x >> 13;
   return x % 100 < say[1];
 }
-static int file(int fd) { struct stat s; return fstat(fd, &s) == 0 && S_ISREG(s.st_mode); }
+// Memory never fails like a disk, so what is in /dev/shm works.
+static int file(int fd) { static dev_t memory; struct stat s; if (!memory && stat("/dev/shm", &s) == 0) memory = s.st_dev; return fstat(fd, &s) == 0 && S_ISREG(s.st_mode) && s.st_dev != memory; }
 #define REAL(name) static __typeof__(name) *real; if (!real) real = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
 #define FAIL(e) do { errno = (e); return -1; } while (0)
 static int writing(int fd) { if (now('f') && file(fd)) return ENOSPC; if (now('b') && file(fd)) return EIO; return 0; }
@@ -39,8 +40,8 @@ int fsync(int fd) { REAL(fsync); if (now('b') && file(fd)) FAIL(EIO); return rea
 int fdatasync(int fd) { REAL(fdatasync); if (now('b') && file(fd)) FAIL(EIO); return real(fd); }
 ssize_t pread(int fd, void *b, size_t n, off_t at) { REAL(pread); if (now('r') && file(fd)) FAIL(EIO); return real(fd, b, n, at); }
 ssize_t read(int fd, void *b, size_t n) { REAL(read); if (now('r') && file(fd)) FAIL(EIO); return real(fd, b, n); }
-static int opening(int flags) { if (now('o')) return EMFILE; if ((flags & (O_CREAT | O_WRONLY | O_RDWR)) && now('p')) return EROFS; return 0; }
-#define MODE mode_t m = 0; if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); m = va_arg(a, mode_t); va_end(a); } int e = opening(flags); if (e) FAIL(e)
+static int opening(const char *p, int flags) { if (now('o')) return EMFILE; if (strncmp(p, "/dev/shm/", 9) && (flags & (O_CREAT | O_WRONLY | O_RDWR)) && now('p')) return EROFS; return 0; }
+#define MODE mode_t m = 0; if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); m = va_arg(a, mode_t); va_end(a); } int e = opening(p, flags); if (e) FAIL(e)
 int open(const char *p, int flags, ...) { REAL(open); MODE; return real(p, flags, m); }
 int open64(const char *p, int flags, ...) { REAL(open64); MODE; return real(p, flags, m); }
 int openat(int d, const char *p, int flags, ...) { REAL(openat); MODE; return real(d, p, flags, m); }

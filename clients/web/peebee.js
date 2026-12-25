@@ -230,6 +230,8 @@ function onFrame(frame) {
   work()
   const now = take('app_trail')
   if (now) { trail = now; if (started) settle() }
+  const plays = take('app_playing')
+  if (plays !== null) film.tell(plays || null)
   guard()
   due ||= requestAnimationFrame(() => { due = 0; if (!ui.dead) mirror(take('app_seen') ?? []) })
 }
