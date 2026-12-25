@@ -49,6 +49,8 @@ const FILMS = {
   'names that differ only in capitals': (t, y, e) => [t, t.toUpperCase()].map(n => `${n} (${y})/${n} (${y}).${e}`),
   'spaces where none belong': (t, y, e) => [`${t}  (${y}) /${t} (${y}) .${e}`],
   'underscores': (t, y, e) => [`${t.replace(/ /g, '_')}_(${y})/${t.replace(/ /g, '_')}_(${y}).${e}`],
+  'a sequel inside the first film\'s folder': (t, y, e) => [`${t} (${y})/${t} (${y}).${e}`, `${t} (${y})/${t} 2 (${y + 2})/${t} 2 (${y + 2}).${e}`],
+  'loose beside folders of films': (t, y, e) => { const n = maybe(2) ? '' : ` (${y})`; return [`${t}/${WORDS[0]} ${t}${n}.${e}`, `${t}/${WORDS[1]} ${t}${n}/${WORDS[1]} ${t}${n}.${e}`] },
   'hidden files beside it': (t, y, e) => [`${t} (${y})/${t} (${y}).${e}`, `${t} (${y})/._${t} (${y}).${e}`],
 }
 const SHOWS = {
