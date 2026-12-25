@@ -21,8 +21,9 @@ pub fn strip(i: peebee.Item) -> Option<Strip> {
     if !i.kind.plays() || i.media.ticks < APART { return .None }
     let at = i.media.tracks.find_index({ t => t.kind == "Video" && t.width > 0 && t.height > 0 }) ?? return .None
     let t = i.media.tracks[at]
-    let width = std.num.min(t.width, WIDEST) / 2 * 2
-    let height = width * t.height / t.width / 2 * 2
+    let shown = std.num.max(peebee.tracks.shown_width(t), 1)
+    let width = std.num.min(shown, WIDEST) / 2 * 2
+    let height = width * t.height / shown / 2 * 2
     if width == 0 || height == 0 { return .None }
     .Some(Strip { width, height, count: ((i.media.ticks + APART / 2) / APART).to_u64() })
 }

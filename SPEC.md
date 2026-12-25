@@ -71,10 +71,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-763 | A scan after someone uploaded a picture for a film with a `poster.jpg` | goes back to `poster.jpg` | keeps the one that was uploaded | Whoever uploaded it wants to see it |
 | DIFF-764 | Deleting the picture of a film with a `poster.jpg` | deletes the file from the library | leaves the file, and shows none | Peebee never changes the films' folders. Without a copy, the file would be lost |
 | DIFF-765 | Previews for seeking | only once a library's option is on and a task has gone through all its films | every film has them, and a sheet is made when someone first seeks there | Nobody has to know of them, and nothing is made that nobody looks at |
+| DIFF-766 | Previews for seeking in an HDR film | grey and washed out, though its poster isn't | in the colours of an ordinary screen | Streams of the same film have them too (DIFF-779) |
 | DIFF-767 | A film's backdrop is called `NAME-fanart.jpg` | is listed twice | once | It is one picture |
 | DIFF-768 | A film's backdrops are called `backdrop-1.jpg` or `fanart1.jpg` | aren't found | are backdrops | Jellyfin wants `backdrop1.jpg` but `fanart-1.jpg`, and nobody can guess that |
 | DIFF-769 | Pictures in a folder `extrafanart` | come in the order in which the disk has them | by name | The order stays when a library moves to another disk |
-| DIFF-766 | Previews for seeking in an HDR film | grey and washed out, though its poster isn't | in the colours of an ordinary screen | Streams of the same film have them too (DIFF-779) |
 | DIFF-770 | `Smart` subtitles, with the sound in another language, and both a forced and a full subtitle in the viewer's | starts with the forced one, which only has signs and the like, if that is a file of its own or the default | starts with the full one | Someone who doesn't follow the sound needs all of the words |
 | DIFF-771 | A subtitle file comes after someone chose tracks for a film | other tracks are chosen, because it remembers their numbers | the same tracks | They chose French, not number 2 |
 | DIFF-772 | An administrator changes how another user's films start | can | 403 | It belongs to that user, as in DIFF-16 |
@@ -106,6 +106,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
 | DIFF-1190 | Jumping to a moment of a recording in MPEG-TS that has to be encoded | shows the next keyframe, standing still, until the film gets there: seconds are never seen | shows that moment | The file has no index, so ffmpeg can only guess where a moment is |
 | DIFF-1191 | A DVD's subtitle is drawn in, and the last one doesn't say when it ends | the last piece is 2 s longer than the playlist says | it ends with the film | Nothing is left to show, and the next episode should start |
+| DIFF-1192 | A device that says it can't show a DVD's stretched dots | gets a stream with them | gets one in ordinary dots | It said so, and people would look too thin |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
@@ -423,6 +424,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
 | HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
+| HLS-1192 | A film whose dots are wider than they are high, as on a DVD, says so and how it looks (`16:9`). Pictures taken from it, previews and streams that are encoded have the right shape, in ordinary dots. |
 
 ### Subtitles
 
@@ -571,6 +573,9 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+| APP-800 | Administrators have "People" on the home screen, which lists everybody with their limits in a few words. Nobody else has it. |
+| APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |
+| APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
 | APP-1070 | "I already use Jellyfin" on that first screen says in three steps how to start Peebee with Jellyfin's data folder (see "Moving in from Jellyfin"), and what comes along. "I have done that" goes on to the sign-in screen, or says that nothing has moved in yet. Nobody can start the move from here, because until setup is finished anyone may be looking. |
 
@@ -604,6 +609,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
+| APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
 | APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
 | APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. |

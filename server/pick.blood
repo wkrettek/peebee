@@ -78,7 +78,7 @@ priv fn property(name: str, t: peebee.Track, second: bool) -> Option<str> {
         "videoprofile" | "audioprofile" => return if t.profile.is_empty() { .None } else { .Some(t.profile.clone()) }
         "videorangetype" => return .Some(t.range.clone())
         "isinterlaced" => return .Some(if t.laced { "true" } else { "false" })
-        "isanamorphic" => return .Some("false")
+        "isanamorphic" => return .Some(if peebee.tracks.is_stretched(t) { "true" } else { "false" })
         "issecondaryaudio" => return .Some(if second { "true" } else { "false" })
         _ => 0
     }
