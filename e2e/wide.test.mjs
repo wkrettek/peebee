@@ -8,7 +8,7 @@ import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { failingDisk } from './fuzz/disk.mjs'
-import { Api, MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
+import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
 const withServer = async f => { const s = await readyServer(); try { await f(s.admin, s.server) } finally { if (s.server.running) await s.server.close() } }
@@ -153,17 +153,19 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
     try {
       await withServer(async (api, server) => {
-        const [film] = (await api.movies()).Items, add = name => api.post('/Users/New', { Name: name, Password: `${name}-1` }), save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } })
+        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), add = name => api.post('/Users/New', { Name: name, Password: `${name}-1` }), save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } })
         for (const [n, how] of ['full', 'broken'].entries()) {
           const ann = `ann${n}`, bob = `bob${n}`; assert.equal((await add(ann)).status, 200)
           disk(how); assert.equal((await save('lost')).status, 500)
           assert.equal((await add(bob)).status, 200); const bobs = await api.anon(`phone${n}`).as(`phone${n}`, bob, `${bob}-1`)
           assert.equal((await api.report('/Progress', film.Id, 100 + n)).status, 204)
+          const at = (150 + n) * 1e7; assert.equal((await api.report('/Stopped', film.Id, 150 + n)).status, 204)
           // Films go on playing.
           assert.equal((await api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-99' } })).status, 206)
           disk(); await until('saving again', async () => (await save(`kept${n}`)).status === 204, 5000)
           await server.restart()
           assert.equal((await bobs.get('/Users/Me')).status, 200, `${how}: signed out`)
+          assert.equal((await api.state(film.Id)).PlaybackPositionTicks, at, `${how}: where the film was stopped`)
           for (const name of [ann, bob]) assert.equal((await api.anon().signIn(name, `${name}-1`)).status, 200, `${how}: ${name} is gone`)
           assert.equal((await api.get(`/DisplayPreferences/x?userId=${api.userId}&client=w`)).json.CustomPrefs.v, `kept${n}`)
         }

@@ -614,8 +614,9 @@ pub fn State.mended(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio 
     st.settle_soon()
     st.save_positions()
     // Something may be read and still not be written.
-    let _ = sql"UPDATE settings SET value = value WHERE name = 'server'".exec() catch { _ => {
+    let _ = sql"UPDATE settings SET value = value WHERE name = 'server'".exec() catch { e => {
         st.look_at_database()
+        if !st.broken { std.sys.Stdio.eprintln("peebee: the database is open again, but takes nothing: $e") }
         return
     } }
     if st.broken || st.behind { return }
@@ -816,7 +817,7 @@ pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { 
     st.watches.insert(Seen { user, item }, w)
 }
 
-priv fn State.save_scanned(mut st: State, move l: Late) needs { sql.Db, std.sys.Clock } {
+priv fn State.save_scanned(mut st: State, move l: Late) needs { std.sys.Clock } {
     if move l is .Scanned { libraries, found, unread, only } { st.save_scan(libraries, move found, unread, only) }
 }
 
