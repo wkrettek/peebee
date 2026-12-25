@@ -1951,6 +1951,19 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       assert.deepEqual(order((await here()).map(i => [plain(i.Name), i.ProductionYear])), order(want))
     } finally { await api.del('/Library/VirtualFolders?name=Odd%20films&refreshLibrary=true') }
   })
+  test('LIB-30 DIFF-1165 films inside and beside the folders of others', async () => {
+    const films = join(tmp, 'nested-films'), clip = file('A Green Sea (2005)')
+    const want = { 'Tern (2003)/Tern (2003)': 'Tern (2003) 2003', 'Tern (2003)/Tern 2 (2009)/Tern 2 (2009)': 'Tern 2 (2009) 2009', 'Tern (2003)/Bonus Disc/Interview': differs({ jellyfin: 'Bonus Disc undefined', peebee: undefined }),
+      'Tern (2003)/Tern.2003.720p/Tern.2003.720p': differs({ jellyfin: 'Tern.2003.720p 2003', peebee: undefined }), 'Skua/Skua': 'Skua undefined', 'Skua/Dunlin/Dunlin': 'Dunlin undefined', 'Skua/Sample/skua-sample': undefined,
+      'Waders/Godwit': 'Godwit undefined', 'Waders/Knot/Knot': 'Knot undefined', 'Box (1990)/Ruff (1991)': 'Ruff 1991', 'Box (1990)/Avocet (1992)/Avocet (1992)': 'Avocet (1992) 1992', 'Grey.Plover.2011.1080p.WEB': 'Grey.Plover 2011' }
+    for (const f of Object.keys(want)) { mkdirSync(dirname(join(films, f)), { recursive: true }); copyFileSync(clip, join(films, `${f}.mp4`)) }
+    assert.equal((await addLibrary(api, 'Nested films', 'movies', films)).status, 204)
+    try {
+      const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(films)), all = Object.entries(want).filter(([, n]) => n).map(([f, n]) => `${f}: ${n}`).sort()
+      await scan(api, 'the nested films', async () => { const l = await here(); return l.length >= all.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual((await here()).map(i => `${i.Path.slice(films.length + 1, -4)}: ${i.Name} ${i.ProductionYear}`).sort(), all)
+    } finally { await api.del('/Library/VirtualFolders?name=Nested%20films&refreshLibrary=true') }
+  })
   test('LIB-8 removing a library leaves the files alone', async () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))
