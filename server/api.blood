@@ -268,6 +268,8 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         std.sync.Shared.with_mutex(desk) { mut d => std.mem.swap(mut d.done, mut out) }
     }
 
+    fn silent(token: Id) { std.sync.Shared.with_mutex(state) { mut st => st.ears.retain { t => t != token } } }
+
     fn busy() -> bool { std.sync.Shared.with(errands) { n => n.load(.Acquire) > 0 } }
 }
 
