@@ -85,7 +85,7 @@ pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> b
         out = drawn(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "file:$list"], here, s, over)?
     }
     // Slower, and it reads all of that part of the film, but it works for every kind of file.
-    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-i", "file:${o.path}"], here, s, over)? }
+    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}"], here, s, over)? }
     if out.is_empty() { return .None }
     peebee.pictures.keep(path, out)?
     .Some(path)
@@ -98,13 +98,13 @@ priv fn jumps(path: str) -> bool {
 }
 
 /// Tells ffmpeg to open the film once for each picture, just before the place it shows. That is many times
-/// less to read. `duration` keeps each picture's own time, so a missing one doesn't shift the rest.
+/// less to read. Our list may name films, but none of those may be a list itself. `duration` keeps each picture's own time, so a missing one doesn't shift the rest.
 priv fn stops(path: str, from: u64, count: u64) -> str {
     let out = "ffconcat version 1.0\n"
     let name = path.replace("'", "'\\''")
     for i in from..from + count {
         let at = i.to_i64() * SECONDS
-        out.push("file 'file:$name'\noption probesize 32768\noption analyzeduration 0\ninpoint $at\noutpoint $at.001\nduration $SECONDS\n")
+        out.push("file 'file:$name'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint $at\noutpoint $at.001\nduration $SECONDS\n")
     }
     out
 }
@@ -121,7 +121,7 @@ priv fn drawn(from: Vec<str>, count: u64, s: Strip, over: () -> bool) -> Vec<u8>
 }
 
 test "a film's name can't add anything to the list" {
-    assert stops("/f/It's.mkv", 100, 1) == "ffconcat version 1.0\nfile 'file:/f/It'\\''s.mkv'\noption probesize 32768\noption analyzeduration 0\ninpoint 1000\noutpoint 1000.001\nduration 10\n"
+    assert stops("/f/It's.mkv", 100, 1) == "ffconcat version 1.0\nfile 'file:/f/It'\\''s.mkv'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint 1000\noutpoint 1000.001\nduration 10\n"
     assert jumps("/f/a.MKV") && jumps("/f/a.mp4") && !jumps("/f/a.ts") && !jumps("/f/a\nfile x.mkv")
 }
 
