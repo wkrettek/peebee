@@ -64,6 +64,10 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
     out
 }
 
+/// What a film may be. Without this, ffmpeg looks at what is in a file and also takes playlists, which are small
+/// texts that have it open other files (DIFF-1150). Give it before every `-i` that names a film.
+pub const FILMS: [str; 2] = ["-format_whitelist", "mov,matroska,avi,mpegts,mpeg,mpegvideo,asf,flv,ogg,rm,wtv,dv"]
+
 /// How long a file may keep ffprobe waiting, in seconds. A drive may have to wake up first.
 priv const PATIENCE: u64 = 30
 
@@ -71,7 +75,7 @@ priv const PATIENCE: u64 = 30
 pub fn read(path: str, bell: std.sync.Channel<()>) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command("ffprobe")
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
-    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-i", "file:$path"]
+    cmd.args = ["-v", "error", FILMS[0], FILMS[1], "-show_format", "-show_streams", "-of", "json", "-i", "file:$path"]
     try {
         let m = parse(output(cmd, { => bell.is_closed() })?.to_str()?)?
         if m.ticks > 0 { .Some(m) } else { .None }

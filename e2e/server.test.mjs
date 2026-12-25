@@ -1241,6 +1241,17 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await scan(api, 'both films', async () => await has('Cut Short') && await has('Late Words'))
     for (const [name, seconds] of [['Cut Short', 6], ['Late Words', 8]]) { const got = (await has(name)).RunTimeTicks / 1e7; assert.ok(Math.abs(got - seconds) < 0.2, `${name}: ${got}`) }
   })
+  test('DIFF-1150 a file that points at another video', async () => {
+    await extraOne(); const hidden = join(tmp, 'not-in-a-library.mp4'), at = n => { mkdirSync(join(dir, n), { recursive: true }); return join(dir, n, `${n}.mp4`) }
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', file('A Green Sea (2005)'), '-map', '0:v', '-c', 'copy', '-movflags', 'frag_keyframe+empty_moov+default_base_moof+global_sidx', hidden])
+    // DASH, which names its parts by their paths.
+    writeFileSync(at('Decoy (2010)'), `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT8S" minBufferTime="PT1S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period id="0" duration="PT8S"><AdaptationSet id="0" contentType="video" mimeType="video/mp4"><Representation id="0" bandwidth="100000" codecs="avc1.42c00c" width="320" height="180"><BaseURL>${hidden}</BaseURL></Representation></AdaptationSet></Period></MPD>`)
+    put('Honest (2011)'); await scan(api, 'the film after it', () => has('Honest')); const decoy = await until('the file', async () => (await api.movies()).Items.find(i => plain(i.Name) === 'Decoy'))
+    const { MediaStreams } = await api.item(decoy.Id)
+    assert.deepEqual([(decoy.RunTimeTicks ?? 0) > 0, MediaStreams.some(t => t.Type === 'Video')], differs({ jellyfin: [true, true], peebee: [false, false] }))
+    // Nobody needs a sign-in for a picture. Jellyfin takes its own from a film later, so only ours is asked.
+    if (TARGET === 'peebee') assert.equal((await api.get(`/Items/${decoy.Id}/Images/Primary?maxWidth=100`, { anonymous: true })).status, 404)
+  })
   test('DIFF-19 a film replaced by a better copy', async () => {
     put('Swap (2004)'); await scan(api, 'Swap', () => has('Swap')); const { Id } = await has('Swap'); await api.watched(Id); await api.favourite(Id)
     renameSync(join(dir, 'Swap (2004)/Swap (2004).mp4'), join(dir, 'Swap (2004)/Swap (2004) 4K.mp4'))

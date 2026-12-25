@@ -230,9 +230,9 @@ priv fn still(dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>) -> Opt
     let path = "$dir/${o.tag}-still.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address. `V` is video that isn't a cover.
-    let cover = taken(["-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], asks)?
+    let cover = taken([peebee.probe.FILMS[0], peebee.probe.FILMS[1], "-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], asks)?
     // The nearest picture that stands on its own will do, and saves working out the ones up to it.
-    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-i", "file:${o.path}", "-map", "0:V:0"], asks)? } else { cover }
+    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", peebee.probe.FILMS[0], peebee.probe.FILMS[1], "-i", "file:${o.path}", "-map", "0:V:0"], asks)? } else { cover }
     if out.is_empty() { return .None }
     let _ = make_room(dir, o.tag)?
     keep(path, out)?
