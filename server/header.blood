@@ -13,7 +13,7 @@ priv const FIRST: u64 = 16384
 /// No header that we read is larger.
 priv const LARGEST: u64 = 67_108_864
 priv const MP4: str = "mov,mp4,m4a,3gp,3g2,mj2"
-priv const MATROSKA: str = "matroska,webm"
+pub const MATROSKA: str = "matroska,webm"
 
 /// A part of a header: what it's called, and where its content is.
 @derive(Copy)
@@ -501,7 +501,72 @@ priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> 
     let .Some(about) = piece(fd, start, i.from, i.to)? else { return .None }
     let .Some(list) = piece(fd, start, t.from, t.to)? else { return .None }
     let .Some((film, silent)) = matroska_media(about, list) else { return .None }
+    film.ticks = lasting(film.ticks, matroska_late(fd, start, segment.from, size)?)
     if silent.is_empty() || first_sounds(fd, start, at, size, mut film, silent)? { .Some(film) } else { .None }
+}
+
+/// How long a film plays whose clock begins at `late` and that says it is `said` long.
+pub fn lasting(said: i64, late: i64) -> i64 { if late > 0 && late < said { said - late } else { said } }
+
+/// Where the clock of a Matroska film begins that ffmpeg wrote, or 0. Its header says at which moment the film
+/// ends. Others say how long it plays, as the format has it, so for those there is nothing to take off.
+pub fn late(path: str, size: u64) -> i64 needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let start = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, 0, FIRST, mut start)?
+        let head = element_at(start, 0) ?? return 0
+        let segment = element_at(start, head.to) ?? return 0
+        if segment.name != SEGMENT { return 0 }
+        matroska_late(fd, start, segment.from, size)?
+    } catch { std.sys.IoError { .. } => 0 }
+}
+
+/// The same, for a file whose content begins at `from`.
+priv fn matroska_late(fd: std.os.Fd, start: [u8], from: u64, size: u64) -> i64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = from
+    let scale: Option<u64> = .None
+    for _ in 0..32 {
+        if at >= size { break }
+        let b = piece(fd, start, at, std.num.min(at + 64, size))? ?? return 0
+        let e = element_at(b, 0) ?? return 0
+        if e.name == CLUSTER { return clock(b, e.from, scale ?? return 0) ?? 0 }
+        if e.to > size - at { return 0 }
+        if e.name == INFO {
+            let info = piece(fd, start, at + e.from, at + e.to)? ?? return 0
+            scale = written_by_ffmpeg(info)
+            if scale is .None { return 0 }
+        }
+        at += e.to
+    }
+    0
+}
+
+/// The length of the clock's ticks in nanoseconds, if ffmpeg wrote the file. Not by the program's name: many use
+/// ffmpeg's library, and mkvmerge keeps that name from the file it was given.
+priv fn written_by_ffmpeg(info: [u8]) -> Option<u64> {
+    let scale: u64 = 1_000_000
+    let ours = false
+    for e in elements(info)? {
+        if e.name == 0x2ad7b1 { scale = whole(info, e)? }
+        if e.name == 0x4d80 { ours = words(info, e)?.starts_with("Lavf") }
+    }
+    if ours { .Some(scale) } else { .None }
+}
+
+/// When the first piece in a cluster is shown, from what it begins with. No clock is a year ahead.
+priv fn clock(b: [u8], from: u64, scale: u64) -> Option<i64> {
+    let at = from
+    while at < b.len() {
+        let e = element_at(b, at)?
+        if e.name == 0xe7 {
+            let t = whole(b, e)?.to_f64() * scale.to_f64() / 100.0
+            return if t < 315_360_000_000_000.0 { .Some(t.to_i64()) } else { .None }
+        }
+        at = e.to
+    }
+    .None
 }
 
 /// Finds the first piece of each AC-3 track, because only the sound itself says its bitrate. `silent` has

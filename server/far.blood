@@ -80,7 +80,8 @@ pub fn Drives.learn(mut d: Drives, mounts: str) {
         // The last one mounted at a place is the one that is seen.
         d.far.retain { f => f != at }
         // Without what holds the server itself there is nothing left to serve.
-        if at != "/" && peebee.notice.is_elsewhere(parts[2]) { d.far.push(at) }
+        // Every computer with systemd has one of these in `/proc`, for nothing that is a film.
+        if at != "/" && !at.starts_with("/proc/") && peebee.notice.is_elsewhere(parts[2]) { d.far.push(at) }
     }
 }
 
@@ -105,7 +106,7 @@ priv fn Drives.drive(d: Drives, path: str) -> Option<str> needs { std.sys.Fs } {
             continue
         }
         let next = "$at/$step"
-        if d.far.contains(next) { return .Some(next) }
+        if d.far.contains(next) { return .Some(d.innermost(next, rest)) }
         let Ok(to) = try std.sys.Fs.read_link(next) else {
             at = next
             continue
@@ -121,6 +122,17 @@ priv fn last_slash(path: str) -> u64 {
     let i = path.len()
     while i > 0 && path.byte(i - 1) != '/' { i -= 1 }
     if i == 0 { 0 } else { i - 1 }
+}
+/// The drive that holds the rest of the way from the far folder `at`. One may be mounted in another: below an
+/// `autofs` for a folder of drives each has helpers of its own. Links in there aren't looked at.
+priv fn Drives.innermost(d: Drives, at: str, rest: Vec<str>) -> str {
+    let drive = at.clone()
+    let path = at.clone()
+    for n in 0..rest.len() {
+        path = "$path/${rest[rest.len() - 1 - n]}"
+        if d.far.contains(path) { drive = path.clone() }
+    }
+    drive
 }
 /// The parts of a path, the last one first.
 priv fn steps(path: str) -> Vec<str> {
@@ -257,6 +269,16 @@ test "drives that are somewhere else, through links" {
         assert d.slot("/mnt/my films/a.mkv") == .Some(0) && d.slot("/mnt//./c/../my films") == .Some(0)
         // Mounted over by a near one, a name that only begins the same, and the one that holds the server.
         assert d.slot("/mnt/b/a") is .None && d.slot("/mnt/my films too/a") is .None && d.slot("/films/a.mkv") is .None
+        d.learn("a /mnt/auto autofs rw 0 0\nnas:/a /mnt/auto/a nfs4 rw 0 0\nb /mnt/b autofs rw 0 0\n/dev/sdb1 /mnt/b ext4 rw 0 0\nsystemd-1 /proc/sys/fs/binfmt_misc autofs rw 0 0\n")
+        assert d.far.len() == 2 && d.drive("/mnt/auto/a/x/f.mkv") == .Some("/mnt/auto/a") && d.drive("/mnt/auto/b/f.mkv") == .Some("/mnt/auto") && d.drive("/mnt/b/f.mkv") is .None
+    }
+}
+
+test "drives that are reached by a link" {
+    let d = Drives.new()
+    provide { std.sys.Host } {
+        d.learn("nas:/a /mnt/my\\040films nfs4 rw 0 0\nx /proc fuse.x rw 0 0\n")
+        assert d.slot("/mnt/my films") == .Some(0)
         // `/dev/fd` is a link to `/proc/self/fd`.
         assert d.slot("/dev/fd/a") == .Some(1) && d.slot("/dev/null") is .None && d.slot("/mnt/my films") == .Some(0)
     }

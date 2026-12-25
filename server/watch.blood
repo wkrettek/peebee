@@ -278,7 +278,7 @@ priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pe
         for p in st.watch_order(show) { places.push(p) }
         st.leave_seen(user, mut places)
         let next = Option<peebee.Id>.None
-        // An episode that was stopped halfway in a show of which none is finished.
+        // An episode that was begun in a show of which none is finished.
         let begun = Option<(peebee.Id, i64)>.None
         let last: Option<i64> = .None
         for step in 0..places.len() {
@@ -290,7 +290,7 @@ priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pe
                 break
             }
             next = .Some(e.id)
-            if w.position > 0 { begun = .Some((e.id, w.last)) }
+            if w.position > 0 || w.last > 0 { begun = .Some((e.id, w.last)) }
         }
         if last is .None {
             if begun is .Some(b) {
@@ -317,11 +317,12 @@ priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, mut st: peebee.Sta
     let parent = a.q_id("parentId")?
     let only = a.q_all("includeItemTypes")
     let but = a.q_all("excludeItemTypes")
+    let term = peebee.names.fold(a.q("searchTerm") ?? "")
     let places: Vec<u64> = []
     for (id, _) in found {
         let .Some(n) = st.place(id) else { continue }
         let i = st.items[n]
-        if parent is .Some(p) && !inside(i, p) { continue }
+        if parent is .Some(p) && !inside(i, p) || !i.search.contains(term) { continue }
         if !only.is_empty() && !lists(only, i.kind) || lists(but, i.kind) { continue }
         places.push(n)
     }
