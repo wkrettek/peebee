@@ -362,7 +362,7 @@ scenario('APP-59 an ended sign-in goes on where it was, for the same person', as
   } finally { await api.del(`/Users/${made.json.Id}`) }
 })
 
-scenario('APP-60 the keys and the click that people know from other players', async () => {
+scenario('APP-1220 the keys and the click that people know from other players', async () => {
   await home(); await play('Long Drift'); await moves()
   for (const act of [() => app.key('k'), () => app.clickAt(640, 300)]) {
     await act(); await app.see('Play', { role: 'button' }); await act(); await app.see('Pause', { role: 'button' })
@@ -375,7 +375,7 @@ scenario('APP-60 the keys and the click that people know from other players', as
   const tabs = async key => { const all = []; for (let i = 0; i < 8; i++) { await app.key(key); await sleep(120); all.push((await app.controls()).find(c => c.focused && c.role !== 'application')?.name) } return all }
   if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) { const all = await tabs(key); assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`) }
 })
-scenario('APP-61 filling the screen', async () => {
+scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
   const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => (await app.full()) === on && !!(await app.find(on ? 'Leave full screen' : 'Full screen', 'button')), 5000)
@@ -456,7 +456,7 @@ if (CLIENT === 'web') {
     await home(); await play('Long Drift'); await shows('Long Drift'); await until('the controls to go', async () => !(await words()), 8000)
     await app.touch([{ x: 640, y: 300 }]); await until('the controls to return', words, 2000)
   })
-  scenario('APP-62 a tap on hidden controls only shows them', async () => {
+  scenario('APP-1222 a tap on hidden controls only shows them', async () => {
     await home(); await play('Long Drift'); await shows('Long Drift'); const tap = async name => { const c = await app.find(name); await app.touch([{ x: c.x + c.w / 2, y: c.y + c.h / 2 }]) }
     for (const act of [() => tap('Pause'), () => tap('Back'), () => app.touch([{ x: 640, y: 300 }])]) {
       await until('the controls to go', async () => !(await words()), 8000); await act(); await until('the controls to return', words, 2000); await sleep(400); await app.see('Pause', { role: 'button' })
