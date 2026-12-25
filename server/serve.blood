@@ -9,11 +9,16 @@
 namespace peebee.serve
 
 /// A request that another thread answers. `line` says where the answer goes.
-pub struct Job { pub line: u64, pub req: http.Request, pub outside: bool = true }
+pub struct Job {
+    pub line: u64, pub req: http.Request
+    /// It doesn't come from home. Until that is known it doesn't.
+    pub outside: bool = true
+}
 /// Answers from other threads.
 pub struct Desk { pub done: Vec<Done>, pub pieces: Vec<peebee.far.Piece> = [] }
 /// One of them. A file needs its request, which says what part to send.
-pub struct Done { pub line: u64, pub answer: peebee.Answer, pub req: Option<http.Request> = .None
+pub struct Done {
+    pub line: u64, pub answer: peebee.Answer, pub req: Option<http.Request> = .None
     /// Set when the request is to be answered now, and says whether the folders that it names are there.
     pub checked: Option<bool> = .None
 }

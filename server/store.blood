@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
   path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
-  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, versions TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL);
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, versions TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL, images TEXT NOT NULL DEFAULT '[]');
 CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
@@ -129,6 +129,14 @@ pub struct Beside { pub path: str, pub size: i64, pub modified: i64, pub track: 
 @derive(std.Json, Eq)
 pub struct Media { pub ticks: i64 = 0, pub container: str = "", pub bitrate: i64 = 0, pub tracks: Vec<Track> = [] }
 
+/// What a picture shows. Posters and pictures of episodes are apart, in [[Item.poster]].
+@derive(std.Json, Copy, Eq)
+pub enum Shows { Backdrop, Logo, Thumb, Banner, Art, Disc }
+/// Jellyfin's name for it.
+pub fn Shows.name(s: Shows) -> str { match s { .Backdrop => "Backdrop", .Logo => "Logo", .Thumb => "Thumb", .Banner => "Banner", .Art => "Art", .Disc => "Disc" } }
+@derive(std.Json, Eq)
+pub struct Image { pub kind: Shows, pub path: str, pub modified: i64 }
+
 /// Another file with the same film. `key` is its ID.
 @derive(std.Json, Eq)
 pub struct Version { pub key: str, pub path: str, pub size: i64, pub modified: i64, pub media: Media, pub beside: Vec<Beside> }
@@ -149,6 +157,8 @@ pub struct Item {
     pub poster: str = "", pub poster_modified: i64 = 0
     /// Without one: whether to take a picture from the file. `poster` never names a film, because pictures need no sign-in.
     pub still: bool = false
+    /// Its other pictures. Backdrops come first, in the order to show them.
+    pub images: Vec<Image> = []
     pub media: Media = Media {}
     pub beside: Vec<Beside> = []
     /// The film's other files, the best first. The one it is played from by default is not among them.
@@ -314,7 +324,7 @@ priv struct LibraryRow { id: str, name: str, kind: str, folders: str, watched: i
 @derive(sql.Row)
 priv struct ItemRow {
     place: i64, id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
-    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, versions: str, poster: str, poster_modified: i64, still: i64
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, versions: str, poster: str, poster_modified: i64, still: i64, images: str
 }
 
 @derive(sql.Row)
@@ -362,7 +372,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     st.items.reserve((sql"SELECT count(*) FROM items".scalar<i64>()?).to_u64())
     let last: i64 = std.i64.MIN
     loop {
-        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
+        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
         if page.is_empty() { break }
         last = page[page.len() - 1].place
         for r in move page {
@@ -374,6 +384,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
                 beside: if r.beside == "[]" { [] } else { snug(std.json.decode<Vec<Beside>>(r.beside) ?? []) }
                 versions: if r.versions == "[]" { [] } else { snug(std.json.decode<Vec<Version>>(r.versions) ?? []) }
                 search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified, still: r.still != 0
+                images: if r.images == "[]" { [] } else { snug(std.json.decode<Vec<Image>>(r.images) ?? []) }
             })
         }
     }
@@ -411,6 +422,7 @@ priv fn add_columns() needs { sql.Db } fails { sql.Error } {
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("rights") { sql.exec_script("ALTER TABLE users ADD COLUMN rights TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("images") { sql.exec_script("ALTER TABLE items ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")? }
 }
 
 /// Loads a copy of a database that can't be opened at the moment. That goes for one that is set up, and as this version keeps it.
@@ -1118,6 +1130,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         item.media.tracks = snug(std.mem.take(mut item.media.tracks))
         item.beside = snug(std.mem.take(mut item.beside))
         item.versions = snug(std.mem.take(mut item.versions))
+        item.images = snug(std.mem.take(mut item.images))
         changed.push(move item)
     }
     if !unread.is_empty() {
@@ -1135,7 +1148,7 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
 }
 
 priv fn item_row(i: Item) -> sql.Query {
-    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)})"
+    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)})"
 }
 
 /// Puts what the database has now into `items`.
