@@ -66,12 +66,14 @@ export function player(v, hear) {
     async Play({ url, hls: list, at, going }) {
       clear(); on = true; start = at; wait()
       const mine = turn
-      // For pieces of MP4 it was `hls.js` and not the browser that said yes, in `abilities`.
-      if (!list || (v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url))) {
+      // Chrome can play a playlist by itself, but after a jump it first waits for the piece that is on its way.
+      // Safari does it well, and only that way can the film go on on a television. For pieces of MP4 it was
+      // `hls.js` and not the browser that said yes, in `abilities`.
+      if (!list || (v.webkitSetPresentationMode && v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url))) {
         v.src = url
         if (at > 0) v.currentTime = at
       } else {
-        // Only fetched when it is needed. Browsers such as Firefox need it for every playlist.
+        // Only fetched when it is needed.
         const Hls = await import('./hls.js').then(m => m.default, () => null)
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
@@ -87,7 +89,14 @@ export function player(v, hear) {
     },
     Pause() { v.pause() },
     Resume() { go() },
-    Seek({ at }) { start = at; alert = -1; clearTimeout(alarm); v.currentTime = at },
+    Seek({ at }) {
+      start = at; alert = -1; clearTimeout(alarm)
+      // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
+      const held = Array.from({ length: v.buffered.length }, (_, i) => i).some(i => at >= v.buffered.start(i) && at < v.buffered.end(i) - 0.1)
+      if (hls && !held) hls.stopLoad()
+      v.currentTime = at
+      if (hls && !held) hls.startLoad(at)
+    },
     Alert({ at }) { alert = at; ring() },
     Volume({ level }) { v.volume = level },
     Stop: clear,
