@@ -64,3 +64,31 @@ systemctl kill -s KILL peebee; sleep 7; [ "$(code $at/System/Ping)" = 200 ] || f
 systemd-analyze security --no-pager peebee 2>/dev/null | tail -1
 ./install.sh --remove; [ ! -e /opt/peebee ] && [ -s /var/lib/peebee/peebee.db ] || fail 'removed too much or too little'
 ./install.sh >/dev/null; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'the data did not come back'
+
+# Moving in from a real Jellyfin, whose folder and films belong to others. Its films are under another name here.
+if [ -d /root/jellyfin ]; then
+  ./install.sh --remove >/dev/null; rm -rf /var/lib/peebee /etc/peebee.conf
+  groupadd media; useradd --system --home-dir /var/lib/jellyfin --groups media jellyfin; mv /root/jellyfin /var/lib/jellyfin; chown -R jellyfin:jellyfin /var/lib/jellyfin; chmod 700 /var/lib/jellyfin
+  mkdir -p /srv/closed && cp -R /srv/films/movies /srv/films/shows /srv/closed/ && chown -R root:media /srv/closed && chmod 750 /srv/closed
+  was="$(cd /var/lib/jellyfin && find . -type f -exec cksum {} + | sort | cksum)"; names="--folder $(cat /root/media)=/srv/closed"
+  move() { ./install.sh --public --jellyfin /var/lib/jellyfin "$@" >/tmp/said 2>&1; }
+  printf '[Service]\nExecStart=/bin/sleep 600\n' >/etc/systemd/system/jellyfin.service; systemctl daemon-reload; systemctl start jellyfin
+  # shellcheck disable=SC2086
+  if move $names; then fail 'moved while Jellyfin was running'; fi; grep -q 'Jellyfin is still running' /tmp/said || fail "$(cat /tmp/said)"; systemctl stop jellyfin
+  if move; then fail 'moved without the films'; fi; grep -q "isn't here.*--folder" /tmp/said && grep -q 'nothing was moved' /tmp/said || fail "$(cat /tmp/said)"
+  clean() { [ ! -e /var/lib/peebee/from-jellyfin ] && [ ! -e /run/systemd/system/peebee.service.d ] || fail 'left what it only needed for the move'; }
+  clean; [ ! -e /var/lib/peebee/in-use ] || fail 'half moved'
+  # shellcheck disable=SC2086
+  move $names || fail "$(cat /tmp/said)"; cat /tmp/said; clean; grep -q 'moved in from Jellyfin: 2 users, 2 libraries' /tmp/said && ! grep -q 'may not read' /tmp/said || fail 'did not say what moved'
+  token="$(cat /root/token)"; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail "Jellyfin's sign-in does not work"
+  n=0; until curl -sf "$at/Items?recursive=true&includeItemTypes=Movie&isPlayed=true&ApiKey=$token" | grep -q '"Name":"Red Tide'; do n=$((n + 1)); [ $n -lt 40 ] || fail 'what was watched is not there'; sleep 0.5; done
+  [ "$(cd /var/lib/jellyfin && find . -type f -exec cksum {} + | sort | cksum)" = "$was" ] || fail "changed Jellyfin's folder"
+  systemctl restart peebee; sleep 2; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'gone after a restart'; journalctl -u peebee -o cat --no-pager | tail -4 | grep -q 'set up already' && fail 'still tries to move'
+  # shellcheck disable=SC2086
+  if move $names; then fail 'moved twice'; fi; grep -q 'set up already' /tmp/said || fail "$(cat /tmp/said)"
+  # A folder that nobody told it about.
+  ./install.sh --remove >/dev/null; rm -rf /var/lib/peebee /etc/peebee.conf; gpasswd -q -d jellyfin media; gpasswd -q -d peebee media >/dev/null; chmod 751 /srv/closed; chmod 750 /srv/closed/movies
+  # shellcheck disable=SC2086
+  move $names || fail "$(cat /tmp/said)"; grep -q 'may not read /srv/closed/movies. That belongs to root and the group media' /tmp/said || fail "$(cat /tmp/said)"
+  echo '  moved in from a real Jellyfin'
+fi
