@@ -2,7 +2,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
+import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync, writeSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Server } from './server.mjs'
@@ -122,6 +122,56 @@ describe('existing apps', { concurrency: false }, () => {
     for (const [k, type] of [['Enabled', 'boolean'], ['EnableRealtimeMonitor', 'boolean'], ['AutomaticRefreshIntervalDays', 'number'], ['SeasonZeroDisplayName', 'string'], ['AllowEmbeddedSubtitles', 'string'], ['SubtitleFetcherOrder', 'object']]) assert.equal(typeof o[k], type, k)
     assert.equal((await api.get('/System/Info')).json.WebSocketPortNumber, +new URL(server.url).port)
     const s = await api.get(`/UserItems/${film}/UserData`); assert.deepEqual([s.status, s.json.Played, s.json.ItemId], [200, false, film])
+  })
+})
+
+// On a server of its own, because it restarts it and changes how long Jellyfin waits.
+describe('noticing changes', { concurrency: false }, () => {
+  let s, a, root, quiet, away
+  const clip = file('A Green Sea (2005)'), other = file('Long Drift (2010)'), listed = async () => names(await a.movies())
+  const put = (dir, n, from = clip) => { mkdirSync(join(dir, n), { recursive: true }); copyFileSync(from, join(dir, n, `${n}.mp4`)) }
+  const sees = (n, ms = 12000) => until(`${n} to be noticed`, async () => (await listed()).includes(n), ms), loses = n => until(`${n} to go`, async () => !(await listed()).includes(n), 12000)
+  before(async () => {
+    s = await Server.fresh(); await finishSetup(s.url); a = await new Api(s.url).as('e2e-notice')
+    if (TARGET === 'jellyfin') { const c = (await a.get('/System/Configuration')).json; await a.post('/System/Configuration', { ...c, LibraryMonitorDelay: 1 }) }
+    ;[root, quiet, away] = ['watched', 'quiet', 'away'].map(n => { const d = join(tmp, n); mkdirSync(d); put(d, `First ${n} (2001)`); return d })
+    for (const d of [root, quiet, away]) assert.equal((await addLibrary(a, d.split('/').at(-1), 'movies', d, d !== quiet)).status, 204)
+    await scan(a, 'the first films', async () => (await listed()).length === 3); await sleep(TARGET === 'jellyfin' ? 3000 : 200)
+  })
+  after(() => s?.close())
+  test('LIB-12 DIFF-28 a film is noticed once it is whole', async () => {
+    const n = 'Slow (2002)', whole = readFileSync(clip), part = Math.ceil(whole.length / 10), at = Date.now(); mkdirSync(join(root, n))
+    const f = openSync(join(root, n, `${n}.mp4`), 'w')
+    for (let i = 0; i < 10; i++) { writeSync(f, whole, i * part, Math.min(part, whole.length - i * part)); await sleep(250); assert.ok(!(await listed()).includes('Slow'), 'listed too early') }
+    closeSync(f); await sees('Slow'); assert.ok((await a.movie('Slow')).RunTimeTicks > 0)
+    // With Jellyfin the wait was cut to a second in `before`. It is a minute unless someone changes it.
+    if (TARGET === 'peebee') assert.ok(Date.now() - at < 5500, `${Date.now() - at} ms`)
+  })
+  test('LIB-13 renamed, replaced and removed', async () => {
+    put(root, 'Old Name (2003)'); await sees('Old Name')
+    renameSync(join(root, 'Old Name (2003)'), join(root, 'New Name (2003)')); await sees('New Name'); await loses('Old Name')
+    const f = join(root, 'New Name (2003)/New Name (2003).mp4'), was = await until('its length', async () => (await a.movie('New Name')).RunTimeTicks)
+    copyFileSync(other, f); await until('the longer copy', async () => (await a.movie('New Name')).RunTimeTicks > was, 12000)
+    rmSync(join(root, 'New Name (2003)'), { recursive: true }); await loses('New Name'); assert.ok((await listed()).includes('First watched'))
+  })
+  test('LIB-13 a picture put beside a film that is listed', async () => {
+    const has = async () => !!(await a.movie('First watched')).ImageTags?.Primary; assert.equal(await has(), false)
+    copyFileSync(`${MEDIA}/movies/Red Tide (2019)/poster.jpg`, join(root, 'First watched (2001)/poster.jpg'))
+    await until('the picture', has, 12000)
+  })
+  test('LIB-14 a library that is only scanned when asked', async () => {
+    assert.deepEqual((await a.get('/Library/VirtualFolders')).json.map(l => [l.Name, l.LibraryOptions.EnableRealtimeMonitor]).sort(), [['away', true], ['quiet', false], ['watched', true]])
+    put(quiet, 'Unasked (2004)'); put(root, 'Marker One (2004)'); await sees('Marker One'); await sleep(1500); assert.ok(!(await listed()).includes('Unasked'))
+    await scan(a, 'the unasked one', async () => (await listed()).includes('Unasked'))
+  })
+  test('DIFF-27 a folder that goes away and is made anew', async () => {
+    renameSync(away, `${away}-gone`); const wait = TARGET === 'jellyfin' ? 2500 : 1300; await sleep(wait); assert.ok((await listed()).includes('First away'), 'what was there is kept')
+    mkdirSync(away); put(away, 'First away (2001)'); await sleep(wait); put(away, 'Second away (2002)')
+    const seen = await sees('Second away', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
+  })
+  test('DIFF-26 films that came while it was off', async () => {
+    await s.stop(); put(root, 'Night Shift (2005)'); await s.start()
+    const seen = await sees('Night Shift', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
   })
 })
 

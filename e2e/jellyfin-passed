@@ -14,6 +14,12 @@ fad756a6b54dc158 APPS-5 what a film does not have is an empty list
 8a42233c78764e30 APPS-6 what an app can do, and where it is
 b078f911a9dcbe53 APPS-7 counts, years, and what an item is in
 fb513bc372cb210e APPS-8 fields that strict apps need
+393629595ab2fadd LIB-12 DIFF-28 a film is noticed once it is whole
+d015c42040e41476 LIB-13 renamed, replaced and removed
+ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
+eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
+91363a998e697fed DIFF-27 a folder that goes away and is made anew
+e94e496ca9a6d006 DIFF-26 films that came while it was off
 647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
 e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
