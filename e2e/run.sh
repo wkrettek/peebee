@@ -5,13 +5,16 @@
 #   e2e/run.sh jellyfin                  real Jellyfin, only for tests that changed since it passed them
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
-#   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server)
+#   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox)
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
+#   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
+#   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N]   our apps, and a server that answers oddly
+#   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
@@ -27,9 +30,12 @@ run() { # FILE
 case "$what" in
   spec) node check-spec.mjs ;;
   compare) node fuzz/compare.mjs "$@" ;;
+  answers) node fuzz/answers.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
+  days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
   libraries) node fuzz/library.mjs "$@" ;;
+  faults) TARGET=peebee node fuzz/faults.mjs "$@" ;;
   files) FROM="$OLDPWD" node fuzz/files.mjs "$@" ;;
   tonight)
     # Days since 1970, so that a month's end changes nothing.

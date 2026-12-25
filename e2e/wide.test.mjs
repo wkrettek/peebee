@@ -7,6 +7,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { failingDisk } from './fuzz/disk.mjs'
 import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
 import { Server } from './server.mjs'
 
@@ -156,5 +157,28 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
     assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
     assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
+  })
+  test('HARD-1200 HARD-1201 a full disk loses nothing, and needs no restart', async () => {
+    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
+    try {
+      await withServer(async (api, server) => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9), add = name => api.post('/Users/New', { Name: name, Password: `${name}-1` }), save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } })
+        for (const [n, how] of ['full', 'broken'].entries()) {
+          const ann = `ann${n}`, bob = `bob${n}`; assert.equal((await add(ann)).status, 200)
+          disk(how); assert.equal((await save('lost')).status, 500)
+          assert.equal((await add(bob)).status, 200); const bobs = await api.anon(`phone${n}`).as(`phone${n}`, bob, `${bob}-1`)
+          assert.equal((await api.report('/Progress', film.Id, 100 + n)).status, 204)
+          const at = (150 + n) * 1e7; assert.equal((await api.report('/Stopped', film.Id, 150 + n)).status, 204)
+          // Films go on playing.
+          assert.equal((await api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-99' } })).status, 206)
+          disk(); await until('saving again', async () => (await save(`kept${n}`)).status === 204, 5000)
+          await server.restart()
+          assert.equal((await bobs.get('/Users/Me')).status, 200, `${how}: signed out`)
+          assert.equal((await api.state(film.Id)).PlaybackPositionTicks, at, `${how}: where the film was stopped`)
+          for (const name of [ann, bob]) assert.equal((await api.anon().signIn(name, `${name}-1`)).status, 200, `${how}: ${name} is gone`)
+          assert.equal((await api.get(`/DisplayPreferences/x?userId=${api.userId}&client=w`)).json.CustomPrefs.v, `kept${n}`)
+        }
+      })
+    } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
 })

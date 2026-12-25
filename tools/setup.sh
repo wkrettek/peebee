@@ -1,8 +1,10 @@
 #!/bin/sh
 # Prepares a fresh Ubuntu 24.04 x86-64 machine. Safe to run again: it skips what is already there.
 #   tools/setup.sh                 what every ticket needs: Blood, ffmpeg, Node
+#   tools/setup.sh blood           only Blood, for checks and unit tests
 #   tools/setup.sh reference       also real Jellyfin, to compare with
 #   tools/setup.sh clients         also Chrome's driver, a virtual display and the graphics libraries
+#   tools/setup.sh firefox         also the Firefox that Playwright drives, after "clients"
 #   tools/setup.sh ios             on a Mac with Xcode instead: Blood and what the iPhone app needs
 # Then load the settings it prints:  . "${PEEBEE_TOOLS:-$HOME/.peebee}/env"
 set -eu
@@ -81,6 +83,11 @@ clients() {
   node -e "require('playwright')" 2>/dev/null || [ -d "$(npm root -g)/playwright" ] || [ -d "$tools/node/node_modules/playwright" ] || npm install --silent --prefix "$tools/node" playwright
 }
 
+firefox() {
+  for d in "$tools/node/node_modules/playwright" "$(npm root -g)/playwright"; do [ -d "$d" ] && { node "$d/cli.js" install firefox >/dev/null; return; }; done
+  echo 'setup: Firefox needs "clients" first' >&2; exit 2
+}
+
 if [ "$(uname)" = Darwin ]; then
   [ "$*" = ios ] || { echo 'setup: on a Mac there is only: tools/setup.sh ios' >&2; exit 2; }
   dir="$HOME/.blood/toolchains/v0.0.22"
@@ -95,11 +102,11 @@ if [ "$(uname)" = Darwin ]; then
   echo "ready. Now run:  . $tools/env && clients/build.sh ios"
   exit 0
 fi
-packages ffmpeg curl xz-utils clang gcc wrk
+if [ "$*" = blood ]; then command -v clang >/dev/null || packages curl clang gcc; else packages ffmpeg curl xz-utils clang gcc wrk; fi
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
 blood
 for what in "$@"; do
-  case "$what" in reference) reference ;; clients) clients ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
+  case "$what" in blood) ;; reference) reference ;; clients) clients ;; firefox) firefox ;; *) echo "setup: unknown part $what" >&2; exit 2 ;; esac
 done
 # Jellyfin wants ffprobe beside ffmpeg.
 mkdir -p "$tools/ff"; ln -sf /usr/bin/ffmpeg /usr/bin/ffprobe "$tools/ff/"

@@ -27,6 +27,9 @@ pub struct Shelf { pub key: str, pub items: Vec<Item> }
 struct Change { id: str, what: Flag, to: bool, upto: u64 }
 
 fn number(v: std.json.Value, key: str) -> i64 { if v.get_view(key) is .Some(x) { (x.as_f64() ?? 0.0).to_i64() } else { 0 } }
+/// The longest time that is believed, a year in ticks. More would overflow where something is added to it.
+const YEAR: i64 = 315_360_000_000_000
+fn time_in(v: std.json.Value, key: str) -> i64 { std.num.min(std.num.max(number(v, key), 0), YEAR) }
 fn truth(v: std.json.Value, key: str) -> bool { if v.get_view(key) is .Some(x) { x.as_bool() ?? false } else { false } }
 
 /// `Red Tide (2019)` without the year, which has its own place on the screen.
@@ -39,7 +42,7 @@ pub fn title_of(name: str) -> str {
 }
 
 fn item_in(v: std.json.Value) -> Item {
-    let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: number(v, "RunTimeTicks"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
+    let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: time_in(v, "RunTimeTicks"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
     let year = number(v, "ProductionYear")
     if year > 0 { i.year = .Some(year) }
     let tag = if v.get_view("ImageTags") is .Some(tags) { text(tags, "Primary") } else { "" }
@@ -57,7 +60,7 @@ fn item_in(v: std.json.Value) -> Item {
 fn Item.watch(mut i: Item, u: std.json.Value) {
     i.played = truth(u, "Played")
     i.favourite = truth(u, "IsFavorite")
-    i.position = number(u, "PlaybackPositionTicks")
+    i.position = time_in(u, "PlaybackPositionTicks")
 }
 
 /// One item, a list of them, or a list inside `Items`: the server answers in all three ways.
@@ -182,12 +185,14 @@ fn App.send_flag(mut a: App, id: str, what: Flag, to: bool) {
     a.ask(.Mark { id: id.clone(), what, to }, if to { "POST" } else { "DELETE" }, "/$path/$id?userId=${a.me.user}", "")
 }
 
-/// The server's answer to a change: what it now has.
-fn App.marked(mut a: App, id: str, what: Flag, v: std.json.Value) {
-    let has = match what { .Played => truth(v, "Played"), .Favourite => truth(v, "IsFavorite") }
+/// The server's answer to a change to `sent`: what it now has. If it doesn't say, it did as it was asked.
+fn App.marked(mut a: App, id: str, what: Flag, sent: bool, v: std.json.Value) {
+    let said = v.get_view(match what { .Played => "Played", .Favourite => "IsFavorite" })
+    let has = if said is .Some(x) { x.as_bool() ?? sent } else { sent }
     let .Some(at) = a.changes.find_index({ c => c.id == id && c.what == what }) else { return }
     let to = a.changes[at].to
-    if has != to { a.send_flag(id, what, to) } else { a.changes[at].upto = a.last_id }
+    // Only a press since then sends another. Asking again for what the server just didn't do would never end.
+    if to != sent { a.send_flag(id, what, to) } else if has != to { a.refused(id, what, to) } else { a.changes[at].upto = a.last_id }
 }
 
 /// The server wouldn't make a change, so the screen shows what it was before.
