@@ -122,6 +122,12 @@ priv fn add(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mu
     }
 }
 
+/// Whether `a` changes the password of `me`, who asks. Then the old one is needed.
+pub fn is_own_password(a: peebee.Ask, me: peebee.Id) -> bool {
+    if a.route == "POST users/*/password" { return a.ids[0] == me }
+    a.route == "POST users/password" && ((a.q_id("userId") ?? .None) ?? me) == me
+}
+
 /// Your own password needs the old one, and leaves you signed in here. An administrator can replace
 /// someone else's without it.
 priv fn change_password(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer

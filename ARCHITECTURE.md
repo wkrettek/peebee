@@ -25,7 +25,7 @@ e2e/  perf/        tests and measurements
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `notice.blood` | noticing files that come, change and go |
 | `environment.blood` | the computer's folders, for choosing one |
-| `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
+| `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `previews.blood` | sheets of small pictures for seeking |
@@ -37,6 +37,7 @@ e2e/  perf/        tests and measurements
 | `pick.blood` | choosing how a device plays a file |
 | `hls.blood` | what apps ask about playing: the choice, playlists, pieces, subtitles |
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
+| `look.blood` | not part of the server: says what we read from a file, for `e2e/run.sh files` |
 | `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
