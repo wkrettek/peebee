@@ -301,6 +301,25 @@ scenario('APP-29 the controls get out of the way', async () => {
   await until('the controls to go again', async () => !(await words()), 8000)
 })
 
+scenario('APP-760 dragging the slider shows the film at that place', async () => {
+  const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)'; mkdirSync(join(dir, name), { recursive: true })
+  const part = c => ['-f', 'lavfi', '-t', '40', '-i', `color=${c}:size=320x180:rate=5`]
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...part('red'), ...part('lime'), ...part('blue'), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
+  assert.equal((await addLibrary(api, 'Stripes', 'movies', dir)).status, 204)
+  try {
+    await scan(api, 'Striped', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0))
+    await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await app.click('Pause', 'button')
+    const bar = await app.see('Position'), at = s => ({ x: bar.x + 7 + (bar.w - 14) * s / 120, y: bar.y + bar.h / 2 }), f = join(person.home, 'drag.png')
+    // The colours of a small box right above the pointer.
+    const above = async s => { await app.screenshot(f); const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=40:20:${Math.round(at(s).x) - 20}:${Math.round(bar.y) - 90},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-']); return { r, g, b } }
+    const asked = door.log.length; await app.hold(at(2), at(30), at(60)); await until('a green preview', async () => { const c = await above(60); return c.g > 150 && c.r < 90 && c.b < 90 }, 10000)
+    await app.pull(at(100)); await until('a blue preview', async () => { const c = await above(100); return c.b > 150 && c.r < 90 && c.g < 90 }, 2000)
+    assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(door.log.slice(asked).filter(l => /Trickplay/.test(l)).length, 1, 'one sheet is enough')
+    await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => { const c = await above(60); return !(c.g > 150) }, 3000)
+  } finally { await api.del('/Library/VirtualFolders?name=Stripes&refreshLibrary=true') }
+})
+
 // --- using it ---------------------------------------------------------------------------------
 /// Tabs until `name` has the focus.
 const tabTo = async name => {
@@ -336,7 +355,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Position'], 'player') }
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position'], 'player') }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -360,6 +379,30 @@ scenario('APP-59 an ended sign-in goes on where it was, for the same person', as
     await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await end()
     await signIn(); await app.see('Home', { role: 'heading' })
   } finally { await api.del(`/Users/${made.json.Id}`) }
+})
+
+scenario('APP-1220 the keys and the click that people know from other players', async () => {
+  await home(); await play('Long Drift'); await moves()
+  for (const act of [() => app.key('k'), () => app.clickAt(640, 300)]) {
+    await act(); await app.see('Play', { role: 'button' }); await act(); await app.see('Pause', { role: 'button' })
+    // Two clicks this close would be a double click.
+    await sleep(600)
+  }
+  const jump = async (key, by) => { const a = await app.position(); await app.key(key); await until(`a jump of ${by} s`, async () => Math.abs((await app.position()) - a - by) <= 2, 6000) }
+  await jump('l', 10); await jump('j', -10); await moves()
+  // Pressing the film doesn't make it a stop for the Tab key. In a browser, the page itself is one after the last control.
+  const tabs = async key => { const all = []; for (let i = 0; i < 8; i++) { await app.key(key); await sleep(120); all.push((await app.controls()).find(c => c.focused && c.role !== 'application')?.name) } return all }
+  if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) { const all = await tabs(key); assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`) }
+})
+scenario('APP-1221 filling the screen', async () => {
+  if (CLIENT === 'native') await app.manage()
+  await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
+  const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => (await app.full()) === on && !!(await app.find(on ? 'Leave full screen' : 'Full screen', 'button')), 5000)
+  await app.click('Full screen', 'button'); await goes(true, 'the button'); await app.click('Leave full screen', 'button'); await goes(false, 'the button')
+  await app.key('f'); await goes(true, 'F'); await app.key('f'); await goes(false, 'F')
+  await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
+  await app.key('escape'); await goes(false, 'Escape'); await app.see('Pause', { role: 'button' })
+  await app.key('f'); await goes(true, 'F'); await app.click('Back', 'button'); await app.see('Mark watched', { role: 'button' }); await until('a window again', async () => !(await app.full()), 5000)
 })
 
 // --- habits, in a browser -----------------------------------------------------------------------
@@ -431,6 +474,14 @@ if (CLIENT === 'web') {
   scenario('APP-57 a tap brings the controls back', async () => {
     await home(); await play('Long Drift'); await shows('Long Drift'); await until('the controls to go', async () => !(await words()), 8000)
     await app.touch([{ x: 640, y: 300 }]); await until('the controls to return', words, 2000)
+  })
+  scenario('APP-1222 a tap on hidden controls only shows them', async () => {
+    await home(); await play('Long Drift'); await shows('Long Drift'); const tap = async name => { const c = await app.find(name); await app.touch([{ x: c.x + c.w / 2, y: c.y + c.h / 2 }]) }
+    for (const act of [() => tap('Pause'), () => tap('Back'), () => app.touch([{ x: 640, y: 300 }])]) {
+      await until('the controls to go', async () => !(await words()), 8000); await act(); await until('the controls to return', words, 2000); await sleep(400); await app.see('Pause', { role: 'button' })
+    }
+    // Now they are there, so it counts.
+    await tap('Pause'); await app.see('Play', { role: 'button' })
   })
   scenario('APP-55 a page can be opened by its address', async () => {
     await home(); const start = app.page.url(); await film('Red Tide'); const at = app.page.url(); assert.notEqual(at, start)

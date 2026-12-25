@@ -6,14 +6,16 @@ const POSTER_W: u64 = 300
 const POSTER_H: u64 = 450
 
 /// A picture that is ready to draw. No pixels means that there is none to be had.
-struct Poster { url: str, pixels: Vec<u8> }
+struct Poster { url: str, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
 
-/// Fetches a picture, without a sign-in because posters need none.
-fn picture(url: str) -> Vec<u8> needs { http.Client } fails { http.ClientError, image.Error } {
+/// Fetches a picture. Posters need no sign-in, and a sheet has it in its address. A sheet stays `whole`.
+fn picture(url: str, whole: bool) -> Poster needs { http.Client } fails { http.ClientError, image.Error } {
     let answer = http.Client.execute(http.ClientRequest.get(url))?
-    if answer.status != 200 { return [] }
+    if answer.status != 200 { return Poster { url: url.clone() } }
     let p = image.decode(answer.body.view_of(), image.Caps { max_pixels: 40_000_000 })?
-    fit(p.pixels, p.w.to_u64(), p.h.to_u64())
+    let (w, h) = (p.w.to_u64(), p.h.to_u64())
+    if whole { return Poster { url: url.clone(), pixels: p.pixels, w, h } }
+    Poster { url: url.clone(), pixels: fit(p.pixels, w, h), w: POSTER_W, h: POSTER_H }
 }
 
 /// Fills a poster's shape with the middle of a `w` by `h` picture. Each point is the average of the

@@ -26,7 +26,7 @@ final class Host {
         peebee_stepped = { kind in
             Host.shared.stepped()
             // A touch brings the player's controls back.
-            if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Moved") }
+            if kind == UInt32(PEEBEE_TOUCHED), !Host.shared.film.isHidden { Host.shared.hear("Touched") }
         }
         film.hear = { [weak self] in self?.hear($0) }
         page.loadViewIfNeeded()
@@ -117,7 +117,7 @@ final class Host {
         case "Fetch": fetch(d, url)
         case "Save": Keep.save(d["text"] as? String ?? "")
         case "Forget": Keep.forget()
-        case "Picture": picture(url)
+        case "Picture": picture(url, whole: d["whole"] as? Bool ?? false)
         case "Drop": if let id = d["id"] as? NSNumber { pictures[id.uint32Value] = nil }
         case "Play": film.play(url, at: at, going: d["going"] as? Bool ?? true)
         case "Pause": film.pause()
@@ -159,7 +159,7 @@ final class Host {
 
     // MARK: Pictures
 
-    private func picture(_ url: String) {
+    private func picture(_ url: String, whole: Bool) {
         func answer(_ image: UIImage?) {
             DispatchQueue.main.async { [self] in
                 if image != nil { lastPicture += 1; pictures[lastPicture] = image }
@@ -170,7 +170,8 @@ final class Host {
         gallery.dataTask(with: address) { data, reply, _ in
             let ok = (reply as? HTTPURLResponse)?.statusCode == 200
             // Decoded and made small here, so that scrolling never waits for it.
-            answer(ok ? data.flatMap(UIImage.init)?.preparingThumbnail(of: CGSize(width: 480, height: 720)) : nil)
+            let image = ok ? data.flatMap(UIImage.init) : nil
+            answer(whole ? image?.preparingForDisplay() : image?.preparingThumbnail(of: CGSize(width: 480, height: 720)))
         }.resume()
     }
 

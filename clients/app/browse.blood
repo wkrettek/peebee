@@ -60,8 +60,14 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         a.aim = ui.Id.none()
         let _ = scene.input_with(mut a, .Focus { id }, draw, on)
     }
+    // The film can be pressed, so `ui` has the Tab key stop there, though it has no name and does nothing
+    // that a button doesn't. It comes before "Back", so whoever was there is going the other way.
+    let over = ui.key("player").child("over").child("above").child("top").child("back")
+    let film = ui.key("player").child("film")
+    let passed = a.player.open && scene.focused() == film && a.here != film && scene.focus_visible()
+    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == over } }, draw, on) }
     a.here = scene.focused()
-    aimed
+    aimed || passed
 }
 
 /// How much of a list shows past the control that has the focus: enough for the next one to show too,
@@ -276,7 +282,7 @@ fn App.want_posters(mut a: App, across: u64) {
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
-        a.todo.push(.Picture { url: "${a.me.server}$path${a.poster_size()}" })
+        a.todo.push(.Picture { url: "${a.me.server}$path${a.poster_size()}", whole: false })
     }
     if a.pictures.len() > KEPT { a.keep_pictures(need) }
 }
@@ -300,6 +306,7 @@ fn App.poster_size(a: App) -> str {
 
 /// A picture came in, or there is none.
 fn App.framed(mut a: App, url: str, id: u32) {
+    if a.got_sheet(url, id) { return }
     let size = a.poster_size()
     let path = if url.starts_with(a.me.server) && url.ends_with(size) { url[a.me.server.len()..url.len() - size.len()].clone() } else { "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }

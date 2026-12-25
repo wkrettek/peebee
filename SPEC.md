@@ -95,8 +95,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
 | DIFF-1183 | A file called `Film.mp4` that is really a list of other files | opens those, wherever they are, and offers to play them | nothing in it can be played | Whoever can put a file in a library, such as through a download, could otherwise see any film on the disk |
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
+| DIFF-1190 | Jumping to a moment of a recording in MPEG-TS that has to be encoded | shows the next keyframe, standing still, until the film gets there: seconds are never seen | shows that moment | The file has no index, so ffmpeg can only guess where a moment is |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
+| DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -112,6 +114,18 @@ DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's a
 | SETUP-2 | Until setup finishes, anyone who can reach the server may name the first user and finish setup. That user is an administrator. |
 | SETUP-3 | Once setup finishes, every setup call answers 401 and creates nothing. |
 | SETUP-4 | Until setup finishes, `/Startup/User` says what the first user is called. Naming them again is refused with 403, so a stranger can't take the place of the owner. |
+
+### Moving in from Jellyfin
+
+Stop Jellyfin, and start Peebee in its place: `peebee --jellyfin /var/lib/jellyfin`. It works on a server that nobody has
+set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with the real one.
+
+| ID | Behaviour |
+|---|---|
+| MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
+| MOVE-3 | Whoever couldn't see or do everything in Jellyfin can't sign in until an administrator gives them a password, because we have no such limits yet. The log says so, and what else stays behind. |
+| MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 
 ### Who can see what
 
@@ -317,6 +331,7 @@ shares one address.
 | VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
 | VER-4 | The version that a viewer played last comes first for them the next time. |
 | VER-5 | Each version has its own previews for seeking, because a longer cut has other pictures at the same time. |
+| VER-6 | Files in one folder with the same season and episode numbers are versions of that episode, called by what each name adds to the part that all of them share. Those with a resolution in it come first, the highest first, then the plain name, then the rest by name. The episode counts once, and is watched once. |
 
 ### Which tracks a film starts with
 
@@ -350,6 +365,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 | HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
+| HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 
 ### Subtitles
 
@@ -523,6 +539,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
+| APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
 | APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. |
 
 ### Using it
@@ -553,6 +570,9 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-57 | In the player, a tap brings the controls back. |
 | APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. Enter goes on to an empty password, and otherwise signs in. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
+| APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. |
+| APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
+| APP-1222 | On a touch screen, a tap while the controls are hidden only shows them, whatever is under the finger. |
 
 ---
 

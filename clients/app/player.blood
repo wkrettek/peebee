@@ -11,6 +11,8 @@ pub const FILM: u32 = 2_000_000_000
 const SKIP: f64 = 10.0
 /// How long the controls stay after the pointer or a key was last used.
 const STAY: f64 = 3.0
+/// How soon a second press on the film makes it a double click.
+const DOUBLE_MS: i64 = 400
 /// How often the server hears where the film is.
 const TELL: f64 = 10.0
 
@@ -71,8 +73,27 @@ pub struct Player {
     film: u32 = 0, film_w: f32 = 0.0, film_h: f32 = 0.0
     /// The controls are shown until the film gets here.
     awake: f64 = 0.0
+    /// Whether a finger came down while they were hidden, so that it only brings them back.
+    waking: bool = false
+    /// How often the film was pressed, and whether the last time was only just now.
+    taps: u64 = 0, tapped: bool = false
     /// Where the slider is being dragged.
     drag: Option<f64> = .None
+    previews: Previews = Previews {}
+}
+
+/// Small pictures of the film, for the slider. They come on sheets, `across` by `down`, each picture
+/// `w` by `h` dots and `every` seconds after the one before.
+struct Previews {
+    /// Whether the server was asked about them.
+    asked: bool = false
+    /// 0 while they aren't known, or if there are none.
+    count: u64 = 0
+    w: u64 = 0, h: u64 = 0, across: u64 = 1, down: u64 = 1, every: f64 = 1.0
+    /// The address of the sheet that was asked for last, and its picture once it is here. Only one is kept: it can be 20 MB.
+    sheet: str = "", picture: u32 = 0
+    /// Whether the host is still fetching it.
+    coming: bool = false
 }
 
 fn ticks(seconds: f64) -> i64 { (seconds * 10000000.0).to_i64() }
@@ -231,14 +252,16 @@ fn App.stop_playing(mut a: App) {
     if !a.player.open { return }
     let last = a.player.report()
     let told = a.player.told
+    if a.player.previews.picture != 0 { a.todo.push(.Drop { id: a.player.previews.picture }) }
     a.player = Player {}
+    a.fill_screen(false)
     a.note = ""
     a.failed = .None
     if a.screen() is .Player {
         let _ = try a.screens.pop()
         a.come_back()
     }
-    a.waiting.retain({ w => !(w.want is .Stream) && !(w.want is .Cues) })
+    a.waiting.retain({ w => !(w.want is .Stream) && !(w.want is .Cues) && !(w.want is .Previews) })
     a.todo.push(.Stop)
     if told { a.ask(.Stopped, "POST", "/Sessions/Playing/Stopped", last) }
 }
@@ -252,6 +275,18 @@ fn App.closing(mut a: App) {
     let body = a.player.report()
     a.todo.push(.Pause)
     a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", body)
+}
+
+/// Has the host fill the screen, or stop that.
+fn App.fill_screen(mut a: App, on: bool) {
+    if a.full == on || !a.host.windowed { return }
+    a.full = on
+    a.todo.push(.FullScreen { on })
+}
+
+fn App.controls_shown(a: App) -> bool {
+    let p = a.player
+    p.failed || !p.going || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
 }
 
 fn App.toggle(mut a: App) {
@@ -278,6 +313,68 @@ fn App.jump(mut a: App, to: f64) {
 }
 
 /// Turns on the next subtitle, or none after the last.
+/// The slider is held at `to`. What is asked for is only asked for now, as most films play without it.
+fn App.drag(mut a: App, to: f64) {
+    if !a.player.open { return }
+    a.player.drag = .Some(to)
+    if !a.player.previews.asked && !a.player.source.is_empty() {
+        a.player.previews.asked = true
+        let path = "/Items/${a.player.item}?userId=${a.me.user}"
+        a.ask(.Previews, "GET", path, "")
+    }
+    a.want_sheet()
+}
+
+fn App.got_previews(mut a: App, body: str) {
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
+    let .Some(all) = v.get_view("Trickplay") else { return }
+    let .Some(widths) = all.get_view(a.player.source) else { return }
+    // Peebee has one width. Of several, the first will do.
+    let .Object { values, .. } = widths else { return }
+    if values.len() == 0 { return }
+    let one = values[0]
+    let sizes = [number(one, "Width"), number(one, "Height"), number(one, "TileWidth"), number(one, "TileHeight"), number(one, "ThumbnailCount"), number(one, "Interval")]
+    for n in sizes { if n < 1 || n > 100_000_000 { return } }
+    let p = Previews { asked: true, w: sizes[0].to_u64(), h: sizes[1].to_u64(), across: sizes[2].to_u64(), down: sizes[3].to_u64(), count: sizes[4].to_u64(), every: sizes[5].to_f64() / 1000.0 }
+    a.player.previews = p
+    a.want_sheet()
+}
+
+/// Which preview shows `at`, counted from the start of the film.
+fn Previews.number(p: Previews, at: f64) -> u64 {
+    if p.count == 0 || !(at > 0.0) { return 0 }
+    std.num.min((at / p.every).to_u64(), p.count - 1)
+}
+
+/// The address of the sheet that shows `at`.
+fn App.sheet_for(a: App, at: f64) -> str {
+    let p = a.player.previews
+    "${a.me.server}/Videos/${a.player.item}/Trickplay/${p.w}/${p.number(at) / (p.across * p.down)}.jpg?mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
+}
+
+/// Asks for the sheet that the slider is over. One at a time: the server may have to make it first, and
+/// a quick drag goes over many.
+fn App.want_sheet(mut a: App) {
+    let .Some(at) = a.player.drag else { return }
+    if a.player.previews.count == 0 || a.player.previews.coming { return }
+    let url = a.sheet_for(at)
+    if url == a.player.previews.sheet { return }
+    if a.player.previews.picture != 0 { a.todo.push(.Drop { id: a.player.previews.picture }) }
+    a.player.previews.sheet = url.clone()
+    a.player.previews.picture = 0
+    a.player.previews.coming = true
+    a.todo.push(.Picture { url, whole: true })
+}
+
+/// Takes a picture if it is the sheet that was asked for.
+fn App.got_sheet(mut a: App, url: str, id: u32) -> bool {
+    if !a.player.previews.coming || url != a.player.previews.sheet { return false }
+    a.player.previews.picture = id
+    a.player.previews.coming = false
+    a.want_sheet()
+    true
+}
+
 fn App.next_subtitle(mut a: App) {
     if !a.player.open { return }
     let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
@@ -380,12 +477,23 @@ const SIDE: f32 = 24.0
 
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
-    let shown = p.failed || !p.going || p.drag is .Some(_) || p.at < p.awake || !a.note.is_empty()
+    let shown = a.controls_shown()
     v.key(.Space, ui.Mods {}, .Toggle)
     v.key(.Left, ui.Mods {}, .Skip(-SKIP))
     v.key(.Right, ui.Mods {}, .Skip(SKIP))
+    // With Caps Lock they are capitals, which come 32 before.
+    for up in [0u32, 32u32] {
+        v.key(.Char { ch: 'k' - up }, ui.Mods {}, .Toggle)
+        v.key(.Char { ch: 'j' - up }, ui.Mods {}, .Skip(-SKIP))
+        v.key(.Char { ch: 'l' - up }, ui.Mods {}, .Skip(SKIP))
+        if a.host.windowed { v.key(.Char { ch: 'f' - up }, ui.Mods {}, .FullScreen) }
+    }
     v.stack("player", ui.Box.fill()) { mut v =>
         if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else { screen(p, mut v) }
+        // Behind the words, which a screen reader has to find. For this, it has the buttons.
+        v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.on_click(.Tap)
+        v.decorative()
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(shown, mut v) }) { mut v => top(a, p.title, mut v) }
             v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
@@ -401,6 +509,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 note(a, t, mut v)
                 let lines = p.line.split("\n")
                 if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
+                if p.drag is .Some(at) && p.previews.count > 0 { preview(a, at, mut v) }
             }
             if !p.failed { v.col("below", ui.Box { gap: 12.0, style: bar(shown, mut v) }) { mut v => controls(p, t, mut v) } }
         }
@@ -444,6 +553,43 @@ fn controls(p: Player, t: ui.Theme, mut v: ui.View<Msg>) {
         v.space()
         ui.kit.button(mut v, "subtitles", "Subtitles", ui.kit.ButtonStyle { disabled: p.tracks.is_empty(), kind: if p.track is .Some(_) { .Primary } else { .Secondary } }, .Dark, .Subtitles)
         if p.track is .Some(i) && i < p.tracks.len() { v.describe(0, p.tracks[i].name) }
+    }
+}
+
+/// How wide a preview is drawn.
+const PREVIEW: f32 = 240.0
+
+/// What the film shows at `at`, over that place on the slider. The sheet it is on lies behind a window of
+/// one picture's size. The window is there before the sheet is, so that nothing jumps when it comes.
+fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
+    let p = a.player.previews
+    let room = v.width() - 2.0 * SIDE
+    let w = std.num.min(std.num.min(PREVIEW, p.w.to_f32()), room)
+    let by = w / p.w.to_f32()
+    let h = p.h.to_f32() * by
+    // The middle of the thumb, from where this row starts.
+    let from = TIME_WIDTH + 12.0 + THUMB / 2.0
+    let part = if a.player.length > 0.0 { std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0) } else { 0.0 }
+    let left = std.num.min(std.num.max(from + (room - 2.0 * from) * part - w / 2.0, 0.0), room - w)
+    let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.72 }
+    v.row("preview", ui.Box { pad: ui.Insets { left, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("window", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(black), clip_children: true }) }) { mut v =>
+            v.decorative()
+            if p.picture == 0 || p.sheet != a.sheet_for(at) { return }
+            let n = p.number(at) % (p.across * p.down)
+            let (x, y) = ((n % p.across).to_f32() * w, (n / p.across).to_f32() * h)
+            let size = ui.Size { w: p.across.to_f32() * w, h: p.down.to_f32() * h }
+            // `ui` takes no negative padding. But what is centred and too large sticks out evenly on both sides, so
+            // padding on one side moves it the other way, by half as much.
+            let (right, below) = (2.0 * x + w - size.w, 2.0 * y + h - size.h)
+            let pad = ui.Insets { left: std.num.max(-right, 0.0), top: std.num.max(-below, 0.0), right: std.num.max(right, 0.0), bottom: std.num.max(below, 0.0) }
+            v.row("place", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center }) { mut v =>
+                v.stack("sheet", ui.Box { w: .Fixed(size.w + pad.left + pad.right), h: .Fixed(size.h + pad.top + pad.bottom), pad }) { mut v =>
+                    if a.host.overlays { v.surface("all", p.picture, .Fixed(size.w), .Fixed(size.h)) } else { v.image("all", size, ui.ImageId { raw: p.picture }) }
+                    v.decorative()
+                }
+            }
+        }
     }
 }
 

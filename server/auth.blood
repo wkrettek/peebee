@@ -37,7 +37,7 @@ pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
 /// Rounds of PBKDF2 with SHA-512, as OWASP advises.
 priv const ROUNDS: u32 = 210000
 /// Checked when the name is unknown, so that takes as long as a wrong password does.
-priv const NOBODY: str = "210000.00000000000000000000000000000000.00"
+pub const NOBODY: str = "210000.00000000000000000000000000000000.00"
 
 pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.os.Errno } {
     let salt = std.sys.Random.bytes(16)?
