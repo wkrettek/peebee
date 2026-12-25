@@ -1363,6 +1363,22 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
   })
+  test('SHOW-9 SHOW-11 SHOW-12 DIFF-1160 shows kept in other ways', async () => {
+    const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), want = {
+      Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
+      Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
+      Romeo: { '[Grp] Romeo - 05 [1080p][ABCD1234]': [differs({ jellyfin: undefined, peebee: 1 }), 5], 'Season 1/[Grp]_Romeo_-_06_(720p)': [1, 6], 'Season 1/[Grp] Romeo - 07v2': [1, 7] },
+      Tango: { 'Tango Season 2/03': [2, 3] },
+    }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
+    for (const [f] of flat) { mkdirSync(dirname(join(shows, f)), { recursive: true }); copyFileSync(clip, join(shows, f)) }
+    if (TARGET === 'peebee') symlinkSync(join(shows, 'Papa'), join(shows, 'Papa/Season 1/again'))
+    assert.equal((await addLibrary(api, 'Kept shows', 'tvshows', shows)).status, 204)
+    try {
+      const here = async () => (await api.items('recursive=true&includeItemTypes=Episode&fields=Path')).Items.filter(e => e.Path.startsWith(shows))
+      await scan(api, 'the kept shows', async () => { const e = await here(); return e.length >= listed.length && e.every(e => e.RunTimeTicks > 0) })
+      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber]])), plain(listed))
+    } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
+  })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {
     await extraOne(); const n = 'Repainted (2009)', film = join(dir, n, `${n}.mp4`), poster = join(dir, n, 'poster.jpg'), red = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`
     const day = new Date('2020-01-02T03:04:05Z')
