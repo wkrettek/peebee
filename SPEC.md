@@ -165,6 +165,14 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
 
+### Updating
+
+| ID | Behaviour |
+|---|---|
+| UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts.json` has every way in which the database was ever laid out, and each is tried. |
+| UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
+| UPDATE-1092 | The version before starts with such a copy, put back in its place: see `docs/updating.md`. |
+
 ### Who can see what
 
 Every library is private. Browsing, playing, downloading and subtitles all need a sign-in on this

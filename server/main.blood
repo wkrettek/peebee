@@ -170,6 +170,13 @@ priv fn read_copy(database: str) -> (State, Option<u16>) needs { std.os.Libc, st
 
 /// Loads what there is, moves in from Jellyfin if that was asked for, and says which port is this server's own.
 priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot } {
+    if laid_out_differently()? {
+        let kept = copies.keep(o.data) catch { std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("peebee: this version lays out its data in another way, and there has to be a copy of the old before that. It could not be made: $path: $kind")
+            fail sql.Error.Internal
+        } }
+        std.sys.Stdio.eprintln("peebee: this version lays out its data in another way. A copy of how it was is in $kept")
+    }
     let loaded = State.load()?
     if !o.jellyfin.is_empty() {
         // The option may stay where the server is started from, so the second time it says nothing.

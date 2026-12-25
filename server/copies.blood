@@ -1,0 +1,43 @@
+/// Copies of the database, made before a new version changes how it is laid out. If the update goes wrong, or
+/// someone wants the old version back, the old one starts with such a copy: see `docs/updating.md`.
+namespace peebee.copies
+
+/// The last ones are kept.
+priv const KEPT: u64 = 3
+
+/// Copies the database in `data`, which nothing else may be changing, and says where. What was written last is in a
+/// file of its own beside it, so that comes along, and first: a copy without it must not look finished.
+pub fn keep(data: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let dir = "$data/copies"
+    // It holds password hashes and sign-ins, like the real one.
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+    let day = std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1000000000 * 1000000000 }).replace(":", "-").replace("Z", "")
+    let to = "$dir/peebee-$day.db"
+    for end in ["-wal", ""] {
+        if !std.sys.Fs.exists("$data/peebee.db$end")? || std.sys.Fs.stat("$data/peebee.db$end")?.len == 0 { continue }
+        copy("$data/peebee.db$end", "$dir/unfinished") catch { e => {
+            std.sys.Fs.remove("$dir/unfinished") ?? ()
+            std.sys.Fs.remove("$to-wal") ?? ()
+            fail e
+        } }
+        std.sys.Fs.rename("$dir/unfinished", "$to$end")?
+    }
+    tidy(dir)?
+    to
+}
+
+priv fn copy(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file(from, to)?
+    // The change comes right after this, so the copy has to be on the disk and not only on its way.
+    let fd = std.sys.Fs.open(to, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+/// Leaves the newest. Their names sort by time.
+priv fn tidy(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for f in std.sys.Fs.list(dir)? { if f.name.starts_with("peebee-") && f.name.ends_with(".db") { names.push(f.name.clone()) } }
+    names.sort_by { x, y => y.cmp(x) }
+    for n in KEPT..std.num.max(names.len(), KEPT) { for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$dir/${names[n]}$end") ?? () } }
+}
