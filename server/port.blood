@@ -1,0 +1,104 @@
+/// Which port the server listens on. Another program may be there already, most likely Jellyfin: people run
+/// both on one computer, and either one's apps try 8096 first.
+namespace peebee.port
+
+/// Jellyfin's port, which apps try when nobody typed one, and the last of those that we try instead.
+pub const USUAL: u16 = 8096
+priv const LAST: u16 = 8105
+/// How long to wait for whoever is there to say something, in nanoseconds.
+priv const PATIENCE: u64 = 1_000_000_000
+
+/// No port is left, or the one that was asked for is taken.
+pub struct Taken { pub why: str }
+
+/// Listens on the port `asked` for, or else on the server's `own` from last time, or else on the first that is
+/// free. Says on the way what was taken. The caller keeps the port, unless there was an `own` or `asked` one.
+pub fn open(asked: Option<u16>, own: Option<u16>, everywhere: bool) -> (std.os.Fd, u16) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Taken, std.sys.IoError } {
+    let first = asked ?? own ?? USUAL
+    if listen(first, everywhere)? is .Some(fd) { return (move fd, first) }
+    let by = who(first)
+    if asked is .Some(_) { fail Taken { why: "port $first is taken by $by. Stop that, or give another --port" } }
+    // Not 8096, for a server that has another: Jellyfin may be started later.
+    for port in USUAL + 1..LAST + 1 {
+        if port == first { continue }
+        let .Some(fd) = listen(port, everywhere)? else { continue }
+        std.sys.Stdio.eprintln(if own is .Some(_) { "peebee: this server's usual port $first is taken by $by. This time it uses $port, so apps won't find it at its usual address" } else { "peebee: port $first is taken by $by, so this server uses $port from now on" })
+        return (move fd, port)
+    }
+    fail Taken { why: "the ports $USUAL to $LAST are all taken, $first by $by. Give another one with --port" }
+}
+
+/// Listens on a port, or gives nothing if anybody else is there.
+priv fn listen(port: u16, everywhere: bool) -> Option<std.os.Fd> needs { std.sys.Net } fails { std.sys.IoError } {
+    // A container's port is sometimes only passed on, so that it looks free to those who want to listen on it.
+    for home in homes(port) { if answers(home) { return .None } }
+    // We don't listen on IPv6, but `localhost` may mean that, and then an app would knock at the other one's door.
+    let six = std.sys.SocketAddr.V6 { ip: if everywhere { std.sys.Ipv6Addr.UNSPECIFIED } else { std.sys.Ipv6Addr.LOCALHOST }, port }
+    match try std.sys.Net.listen(six, std.sys.ListenOptions {}) {
+        .Ok(fd) => std.sys.Net.close_quiet(move fd)
+        .Err(e) => if in_use(e) { return .None }
+    }
+    .Some(http.listen_on(if everywhere { http.ANY_ADDR } else { http.LOOPBACK }, port) catch { std.sys.IoError { path, kind } => {
+        if in_use(std.sys.io(kind, path)) { return .None }
+        fail std.sys.io(kind, path)
+    } })
+}
+/// EADDRINUSE
+priv fn in_use(e: std.sys.IoError) -> bool { e.kind is .Other { code } && code == 98 }
+
+priv fn homes(port: u16) -> [std.sys.SocketAddr; 2] { [std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.SocketAddr.V6 { ip: std.sys.Ipv6Addr.LOCALHOST, port }] }
+
+priv fn answers(at: std.sys.SocketAddr) -> bool needs { std.sys.Net } {
+    let fd = std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: 500000000 })) catch { std.sys.IoError { .. } => return false }
+    std.sys.Net.close_quiet(move fd)
+    true
+}
+
+/// Who has a port, as far as they say.
+priv fn who(port: u16) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    for home in homes(port) { if ask(home) is .Some(said) && named(said) is .Some(name) { return name } }
+    "another program"
+}
+
+/// What a server answers that is asked who it is.
+priv fn ask(at: std.sys.SocketAddr) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    try {
+        let fd = std.sys.Net.connect(at, .Some(std.os.Timespec { sec: 0, nsec: 500000000 }))?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, b"GET /System/Info/Public HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?
+        std.sys.Net.set_nonblocking(fd, true)?
+        let poll = std.sys.Poll.open()?
+        defer std.sys.Poll.close(mut poll) ?? ()
+        std.sys.Poll.register_fd(mut poll, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+        let until = std.sys.Clock.now() + PATIENCE
+        let got = std.bytes.Bytes.new()
+        let events: Vec<std.sys.PollEvent> = []
+        loop {
+            let now = std.sys.Clock.now()
+            if now >= until || got.len() > 65536 { break }
+            let _ = std.sys.Poll.wait(mut poll, mut events, .Some(until - now))?
+            if events.is_empty() { continue }
+            let n = std.sys.Net.recv(fd, mut got) catch { std.sys.IoError { path, kind } => {
+                if kind is .WouldBlock { continue }
+                fail std.sys.io(kind, path)
+            } }
+            if n == 0 { break }
+        }
+        return .Some(std.text.from_utf8_lossy(got))
+    } catch { std.sys.IoError { .. } => return .None }
+}
+
+/// Jellyfin and we both call the product `Jellyfin Server`, because apps insist on it. We also call the server Peebee.
+priv fn named(said: str) -> Option<str> {
+    // While Jellyfin starts it only says that it is loading, or writes its fields with small letters.
+    let low = std.text.ascii_lower_str(said)
+    if !low.contains("jellyfin server") { return .None }
+    .Some(if low.contains("\"servername\":\"peebee\"") { "another Peebee" } else { "Jellyfin" })
+}
+
+test "who is there" {
+    assert named("HTTP/1.1 200 OK\r\n\r\n{\"ServerName\":\"den\",\"ProductName\":\"Jellyfin Server\"}") == .Some("Jellyfin")
+    assert named("{\"ServerName\":\"Peebee\",\"ProductName\":\"Jellyfin Server\"}") == .Some("another Peebee")
+    assert named("HTTP/1.1 503 Service Unavailable\r\n\r\nJellyfin Server is loading. Please try again shortly.") == .Some("Jellyfin") && named("{\"serverName\":\"den\",\"productName\":\"Jellyfin Server\"}") == .Some("Jellyfin")
+    assert named("HTTP/1.1 404 Not Found\r\n\r\n") is .None && named("") is .None
+}
