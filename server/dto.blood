@@ -61,7 +61,7 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
 /// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it.
 pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false }
 /// Two with the same name say the same about every item.
-pub fn Detail.name(d: Detail) -> str { "${if d.stay { "!" } else { "" }}${if d.bare { "-" } else { "" }}${if d.full { "*" } else { std.text.ascii_lower_str(std.text.join(d.fields, ",")) }}" }
+pub fn Detail.name(d: Detail) -> str { "${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -291,4 +291,12 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     // Nothing goes in anywhere, so all of it comes before the cut.
     if d.bare { cut = j.len() }
     peebee.ready.Piece { id: i.id, plays, json: j.bytes(), cut, source }
+}
+
+test "what a list was asked for is never taken for the whole of an item" {
+    let names: Vec<str> = []
+    for d in [Detail { full: true }, Detail { full: true, stay: true }, Detail {}, Detail { stay: true }, Detail { fields: ["*"] }, Detail { fields: ["!"] }, Detail { fields: ["full"] }, Detail { fields: ["stay full"] }, Detail { bare: true }, Detail { fields: ["bare "] }, Detail { stay: true, bare: true }] {
+        assert !names.contains(d.name())
+        names.push(d.name())
+    }
 }
