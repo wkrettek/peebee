@@ -2,7 +2,8 @@
 //   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]
 // First, odd but whole films: what we read has to be what ffprobe says, or be left to ffprobe. mkvmerge and MP4Box
 // make some too, if they are installed. Then damaged copies of them, for as long as was asked: none may end the
-// reader or keep it busy. The ones that do are kept, and named. With FILEs, only those are compared.
+// reader or keep it busy, and AddressSanitizer watches it where it is installed. The ones that do are kept, and
+// named. With FILEs, only those are compared.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,7 +17,11 @@ let r = seed >>> 0; const random = n => { r = (r + 0x6D2B79F5) >>> 0; let t = r;
 const home = mkdtempSync(join(tmpdir(), 'files-')), kept = join(tmpdir(), 'peebee-bad-files'), at = n => join(home, n)
 process.on('exit', () => rmSync(home, { recursive: true, force: true }))
 const look = process.env.LOOK ?? at('look')
-if (!process.env.LOOK) execFileSync('blood', ['build', 'peebee.look.main', '--dev', '-o', look], { cwd: top, stdio: ['ignore', 'ignore', 'inherit'] })
+if (!process.env.LOOK) {
+  const build = (...how) => spawnSync('blood', ['build', 'peebee.look.main', '--dev', ...how, '-o', look], { cwd: top, encoding: 'utf8' })
+  // Clang's part of it is a package of its own on Ubuntu: libclang-rt-18-dev.
+  if (build('--asan').status) { const plain = build(); if (plain.status) throw Error(plain.stderr); console.log('built without AddressSanitizer: is libclang-rt-dev installed?') }
+}
 let bad = 0; const complain = text => { bad++; console.log(text) }
 
 /// What `look` says of each file, and the file it stopped at if it did. A trap ends it, so the last name it wrote is to blame.
