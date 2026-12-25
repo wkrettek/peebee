@@ -4,7 +4,7 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
@@ -297,5 +297,30 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
         disk('hanging'); assert.equal((await within(70000, start())).status, 503); disk(); await until('the drive', async () => (await start()).status === 206, 5000)
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
+
+  test('HARD-12000 an ffmpeg that the system ends', async () => {
+    const path = process.env.PATH, tmp = mkdtempSync(join(tmpdir(), 'full-')), tools = join(tmp, 'tools'), films = join(tmp, 'films'), full = join(tmp, 'no-memory'); mkdirSync(tools)
+    for (const name of ['ffmpeg', 'ffprobe']) { const real = execFileSync('sh', ['-c', `command -v ${name}`]).toString().trim(); writeFileSync(join(tools, name), `#!/bin/sh\n[ -e '${full}' ] && kill -9 $$\nexec '${real}' "$@"\n`, { mode: 0o755 }) }
+    mkdirSync(join(films, 'Old (1990)'), { recursive: true }); execFileSync('ffmpeg', ['-v', 'error', '-i', clip, '-t', '8', '-c:v', 'mpeg4', '-an', join(films, 'Old (1990)/Old (1990) - A.avi')]); copyFileSync(join(films, 'Old (1990)/Old (1990) - A.avi'), join(films, 'Old (1990)/Old (1990) - B.avi'))
+    process.env.PATH = `${tools}:${path}`
+    try {
+      await withServer(async (api, server) => {
+        const film = (await api.items('recursive=true&includeItemTypes=Movie')).Items.sort((a, b) => b.RunTimeTicks - a.RunTimeTicks)[0], fill = () => writeFileSync(full, ''), room = () => rmSync(full)
+        const piece = async n => {
+          const at = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=tv&ApiKey=${api.token}`
+          const u = new URL((await api.get(at)).text.split('\n').filter(l => l && !l.startsWith('#'))[n], `${api.url}/Videos/${film.Id}/`); return api.get(u.pathname + u.search)
+        }
+        fill(); assert.equal((await piece(1)).status, 500); assert.match(server.log, /could not convert .*the system ended ffmpeg, most likely because it ran out of memory/)
+        room(); assert.equal((await piece(1)).status, 200)
+        // A film comes at the worst moment.
+        fill(); assert.equal((await api.post('/Library/VirtualFolders?name=Old&collectionType=movies', { LibraryOptions: { PathInfos: [{ Path: films }] } })).status, 204); await api.post('/Library/Refresh')
+        const old = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Old&fields=MediaSources')).Items[0]
+        const { Id } = await until('the film', old); assert.match(server.log, /could not read .*Old.*the system ended ffmpeg/)
+        assert.notEqual((await api.get(`/Items/${Id}/Images/Primary`)).status, 200); room()
+        await until('its lengths', async () => { const s = (await old()).MediaSources; return s.length === 2 && s.every(m => m.RunTimeTicks > 7e7) }, 20000)
+        await until('its picture', async () => (await api.get(`/Items/${Id}/Images/Primary`)).status === 200, 5000)
+      })
+    } finally { process.env.PATH = path; rmSync(tmp, { recursive: true, force: true }) }
   })
 })
