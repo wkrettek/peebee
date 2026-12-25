@@ -7,6 +7,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { CALLS, verdict } from './access.mjs'
 import { Server } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 
@@ -1076,6 +1077,46 @@ describe('users', { concurrency: false }, () => {
     assert.equal((await a.get('/Users/Me')).status, differs({ jellyfin: 401, peebee: 200 }))
     api = await new Api(server.url).as('e2e-admin')
     assert.equal((await api.get('/Users/Me')).json.Policy.IsAdministrator, true)
+  })
+})
+
+describe('who may call what', { concurrency: false }, () => {
+  before(filled)
+  test('AUTH-11 every call, by everybody', async () => {
+    const password = 'caller-Pass', { status, json: made } = await api.post('/Users/New', { Name: 'caller', Password: password }); assert.equal(status, 200)
+    const user = await api.as('caller', 'caller', password), admin = await api.as('caller-admin'), ended = await api.as('caller-ended')
+    assert.equal((await ended.post('/Sessions/Logout')).status, 204)
+    const about = { film: (await api.movie('Red Tide')).Id, show: (await api.show()).Id, none: NOWHERE }, madeUp = 'f'.repeat(32), wrong = [], jellyfin = TARGET === 'jellyfin'
+    for (const [call, { who: may, at, body = () => ({}) }] of Object.entries(CALLS)) {
+      const method = call.split(' ')[0]
+      const ask = async (what, a, who, { whose = a.userId ?? admin.userId, key, method: m = method, ...o } = {}) => {
+        const other = who !== 'stranger' && whose !== a.userId, c = { ...about, me: whose }, path = at(c)
+        // Jellyfin passes over a `userId` that a call has no use for.
+        if (jellyfin && other && !path.includes(whose)) return
+        const more = [...(other && !path.includes(whose) ? [`userId=${whose}`] : []), ...(key ? [`ApiKey=${key}`] : [])].join('&')
+        const r = await a.call(m, path + (more && (path.includes('?') ? '&' : '?') + more), m === 'POST' ? body() : undefined, o)
+        const got = [401, 403].includes(r.status) ? r.status : 'in', want = verdict(call, who, other, jellyfin)
+        if (got !== want || (r.status >= 500 && !jellyfin)) wrong.push(`${m} ${call.split(' ')[1]} by ${what}: ${r.status}, not ${want}`)
+      }
+      await ask('nobody', api.anon(), 'stranger', { anonymous: true })
+      if (method === 'GET' && !jellyfin) await ask('nobody', api.anon(), 'stranger', { anonymous: true, method: 'HEAD' })
+      await ask('a made-up sign-in', new Api(server.url, 'x', madeUp), 'stranger')
+      await ask('a made-up API key', api.anon(), 'stranger', { anonymous: true, key: madeUp })
+      await ask('a sign-in that has ended', new Api(server.url, 'caller-ended', ended.token), 'stranger')
+      // An empty password is no error to Jellyfin, and DIFF-1180 is about setup.
+      if (jellyfin && (may === 'setup' || / users\/.*password$/.test(call))) continue
+      if (may === 'user' || may === 'account') {
+        await ask('a user about another', user, 'user', { whose: admin.userId })
+        await ask('an administrator about another', admin, 'admin', { whose: user.userId })
+      }
+      await ask('a user', user, 'user')
+      await ask('an administrator', admin, 'admin')
+    }
+    assert.equal((await api.del(`/Users/${made.Id}`)).status, 204)
+    assert.deepEqual(wrong, [])
+  })
+  test('DIFF-1180 an administrator repeating a setup call', async () => {
+    assert.equal((await api.get('/Startup/User')).status, differs({ jellyfin: 200, peebee: 401 }))
   })
 })
 
