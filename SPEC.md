@@ -80,6 +80,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
+| DIFF-1161 | A film with a picture size in its name, such as `Red Tide 1920x1080` | is from 1920 | has no year | It is the width of the picture |
+| DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -183,6 +185,8 @@ shares one address.
 | LIB-5 | A rescan keeps the ID and watch state of files that haven't changed. |
 | LIB-6 | A file that isn't really a video doesn't stop the scan. It is listed without a running time, so its owner can see that something is wrong. |
 | LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
+| LIB-28 | A year is also found elsewhere in a name, as in `Red.Tide.2019.1080p.WEB`, `Red Tide [2019]` or `Red Tide (2019) [1080p]`. The last one counts, and a name that starts with a number, such as `1917`, has none. |
+| LIB-29 | Films without years that lie together in a folder without a year are listed one by one, like those in LIB-11. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |

@@ -391,7 +391,8 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str,
         let file = std.path.join(path, inside[at].name)
         // The one that the folder is named after stays the folder's when others join it.
         let own = stem == e.name
-        add_film(library, if own { id } else { job.secret.id("Movie", file) }, stem, file, if own { poster } else { ("", 0) }, own_texts, job, bell, mut out)
+        let title = peebee.names.split_part(stem).0
+        add_film(library, if own { id } else { job.secret.id("Movie", file) }, title, file, if own { poster } else { ("", 0) }, own_texts, job, bell, mut out)
     }
     let any = !films.is_empty()
     if above.len() < DEEPEST && inside.any({ f => f.kind is .Dir }) {
@@ -416,7 +417,7 @@ priv fn film(library: peebee.Id, root: str, e: std.sys.DirEntry, texts: Map<str,
 }
 
 priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, picture: (str, i64), texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.split_year(name).1, name: name.clone(), path: path.clone(), poster: picture.0.clone(), poster_modified: picture.1 }, texts, job, bell, mut out)
+    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), year: peebee.names.year_in(name), name: name.clone(), path: path.clone(), poster: picture.0.clone(), poster_modified: picture.1 }, texts, job, bell, mut out)
 }
 
 /// Whether the last scan found something in a folder within this one.
@@ -430,29 +431,40 @@ priv fn is_aside(f: std.sys.DirEntry) -> bool {
     peebee.names.is_extra(stem) || std.text.ascii_lower_str(stem).ends_with(" sample")
 }
 
-/// The films that lie loose together in a folder: every video has a title and a year of its own, and
-/// they differ, or the folder itself has no year. Versions and parts of one film don't look like that.
+/// The films that lie loose together in a folder. With titles and years of their own they are, if they
+/// differ or the folder has no year. Without years they are too, if the folder has none either: a year there
+/// says that it is one film. Versions, which are named after the folder, and parts don't count apart.
 priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
     let out: Vec<u64> = []
     let titles: Vec<str> = []
+    let dated = true
+    let after = 0u64
     for n in 0..files.len() {
         if !is_film(files[n]) || is_aside(files[n]) { continue }
         let stem = peebee.names.split_ext(files[n].name).0
-        if peebee.names.split_year(stem).1 is .None { return [] }
-        let title = peebee.names.fold(stem)
-        // The same film in another format.
+        if peebee.names.split_year(stem).1 is .None { dated = false }
+        let title = peebee.names.fold(peebee.names.split_part(stem).0)
+        // The same film in another format, or its next part.
         if titles.contains(title) { continue }
         titles.push(title)
+        if peebee.names.named_after(folder, stem) {
+            after += 1
+            // Another version of the folder's own film.
+            if after > 1 && peebee.names.split_year(stem).1 is .None { continue }
+        }
         out.push(n)
     }
-    if out.len() == 1 && peebee.names.split_year(folder).1 is .Some(_) { [] } else { out }
+    let one_film = peebee.names.split_year(folder).1 is .Some(_)
+    if dated { return if out.len() == 1 && one_film { [] } else { out } }
+    if one_film || out.len() < 2 { [] } else { out }
 }
 
 /// A show is a folder of season folders, or of episodes, or of both.
 priv fn show(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if !(e.kind is .Dir) { return }
     let at = std.path.join(root, e.name)
-    let (name, year) = peebee.names.split_year(e.name)
+    let name = peebee.names.split_year(e.name).0
+    let year = peebee.names.year_in(e.name)
     let series = job.secret.id("Series", at)
     let seasons: Vec<i64> = []
     let taken: Set<peebee.Id> = Set.new()
@@ -514,4 +526,9 @@ test "films side by side, and versions and parts that are one film" {
     assert side_by_side("Red (2019)", [entry("Red (2019) - 1080p.mp4", .File), entry("Red (2019) - 720p.mp4", .File)]).is_empty()
     assert side_by_side("Long (2001)", [entry("Long (2001) cd1.mp4", .File), entry("Long (2001) cd2.mp4", .File)]).is_empty()
     assert side_by_side("C", [entry("abc.mp4", .File)]).is_empty()
+    // Without years
+    assert side_by_side("Sea", [entry("one.mkv", .File), entry("two.mkv", .File)]) == [0, 1] && side_by_side("Sea (2001)", [entry("one.mkv", .File), entry("two.mkv", .File)]).is_empty()
+    assert side_by_side("Sea", [entry("Sea.mkv", .File), entry("other (1999).mkv", .File)]) == [0, 1] && side_by_side("Sea", [entry("Sea 1.mkv", .File), entry("Sea 2.mkv", .File)]) == [0, 1]
+    assert side_by_side("Sea", [entry("Sea - 1080p.mkv", .File), entry("Sea - 720p.mkv", .File)]).is_empty() && side_by_side("Sea", [entry("Sea.mkv", .File), entry("Sea.mp4", .File)]).is_empty()
+    assert side_by_side("Sea", [entry("x cd1.mkv", .File), entry("x cd2.mkv", .File)]).is_empty() && side_by_side("Sea", [entry("x part 1.mkv", .File), entry("x part 2.mkv", .File), entry("z.mkv", .File)]) == [0, 2]
 }

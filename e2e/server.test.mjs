@@ -1223,6 +1223,18 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     for (const d of ['Loose', 'Omega (1986)', 'Sigma (1987)', 'Kappa (1988)', 'Extra Five (2006)']) rmSync(join(dir, d), { recursive: true })
     await scan(api, 'them to go', async () => !(await has('Extra Five')))
   })
+  test('LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them', async () => {
+    const films = join(tmp, 'odd-films'), clip = file('A Green Sea (2005)'), dated = { 'Nori.2021.1080p.WEB': 2021, 'Ulva [1954]': 1954, 'Dulse (2012) [1080p]': 2012, 'Wrack.1984.1999.DVDRip': 1999, 1917: undefined, 'Laver 1920x1080': differs({ jellyfin: 1920, peebee: undefined }) }
+    const together = ['Shore/one', 'Shore/two', 'Shore/two-trailer', 'Coast/Coast', 'Coast/other', 'Cliff/x cd1', 'Cliff/x cd2', 'Dune (2001)/Dune (2001)', 'Dune (2001)/making of']
+    for (const f of [...Object.keys(dated).map(n => `${n}/${n}`), ...together]) { mkdirSync(dirname(join(films, f)), { recursive: true }); copyFileSync(clip, join(films, `${f}.mp4`)) }
+    assert.equal((await addLibrary(api, 'Odd films', 'movies', films)).status, 204)
+    try {
+      const want = [...Object.entries(dated), ['Cliff', undefined], ['Coast', undefined], ['Dune', 2001], ['one', undefined], ['other', undefined], ['two', undefined], ...differs({ jellyfin: [['making of', undefined]], peebee: [] })]
+      const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(films)), order = l => l.map(([n, y]) => `${n} ${y}`).sort()
+      await scan(api, 'the odd films', async () => { const l = await here(); return l.length >= want.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual(order((await here()).map(i => [plain(i.Name), i.ProductionYear])), order(want))
+    } finally { await api.del('/Library/VirtualFolders?name=Odd%20films&refreshLibrary=true') }
+  })
   test('LIB-8 removing a library leaves the files alone', async () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
     await until('its films to go', async () => !(await has('Extra One')))

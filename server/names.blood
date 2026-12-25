@@ -10,6 +10,50 @@ pub fn split_year(name: str) -> (str, Option<i64>) {
     (name[0..n - 6].trim(), .Some(year))
 }
 
+/// The year that `name` says: `Red Tide (2019)`, `Red.Tide.2019.1080p`, `Red Tide [2019]`. The last one counts,
+/// because a title may have one too. A name that is or starts with a number, such as `1917`, doesn't say.
+pub fn year_in(name: str) -> Option<i64> {
+    if split_year(name).1 is .Some(y) { return .Some(y) }
+    let bs: [u8] = name
+    let found: Option<i64> = .None
+    for i in 1..bs.len {
+        if i + 4 > bs.len || !parts(bs[i - 1]) || !(i + 4 == bs.len || parts(bs[i + 4])) { continue }
+        let .Some((n, end)) = number_at(bs, i) else { continue }
+        if end == i + 4 && n >= 1900 && n < 2100 { found = .Some(n) }
+    }
+    found
+}
+/// What stands between the words of a file's name.
+priv fn parts(b: u8) -> bool { b == ' ' || b == '.' || b == '_' || b == '-' || b == '(' || b == ')' || b == '[' || b == ']' }
+
+/// A film's name without the `cd2` or `part 2` at its end, and that number, or 0 if there is none.
+pub fn split_part(stem: str) -> (str, i64) {
+    let low = std.text.ascii_lower_str(stem)
+    let bs: [u8] = low
+    let from = bs.len
+    while from > 0 && std.text.is_ascii_digit(bs[from - 1]) { from -= 1 }
+    if from == bs.len || bs.len - from > 2 { return (stem.clone(), 0) }
+    let n = std.num.parse_i64(low[from..]) ?? 0
+    let before = low[0..from].trim()
+    for word in ["cd", "dvd", "part", "pt", "disc", "disk"] {
+        if !before.ends_with(word) || before.len() == word.len() { continue }
+        let at = before.len() - word.len()
+        if !parts(bs[at - 1]) { continue }
+        while at > 0 && parts(bs[at - 1]) && bs[at - 1] != ')' && bs[at - 1] != ']' { at -= 1 }
+        if at > 0 { return (stem[0..at].clone(), n) }
+    }
+    (stem.clone(), 0)
+}
+
+/// Whether a file is named after its folder, alone or with something more, as versions of a film are:
+/// `Red Tide - 1080p` in `Red Tide`, but not `Red Tide 2`.
+pub fn named_after(folder: str, stem: str) -> bool {
+    let (f, s) = (std.text.ascii_lower_str(folder), std.text.ascii_lower_str(stem))
+    if !s.starts_with(f) { return false }
+    let rest = s[f.len()..].clone()
+    rest.is_empty() || rest.starts_with(" - ") || rest.starts_with(".") || rest.starts_with("[") || rest.starts_with(" [")
+}
+
 /// What `name` sorts by: folded, no leading article, numbers padded so 2 comes before 10.
 pub fn sort_name(name: str) -> str {
     let low = fold(name)
@@ -175,6 +219,17 @@ test "titles split into name and year" {
     assert split_year("Red Tide (2019)") == ("Red Tide", .Some(2019))
     assert split_year("Red Tide") == ("Red Tide", .None)
     assert split_year("Area (51x1)") == ("Area (51x1)", .None)
+}
+test "years in names" {
+    for name in ["Red (2019)", "Red.2019.1080p.WEB", "Red 2019", "Red [2019]", "Red (2019) [1080p]", "Red_2019_x", "Red - 2019", "Red (1984) (2019)", "Red.1984.2019.DVDRip", "Red 2160p 2019", "Red (2017-2019)", "Red  (2019) ", "2012 (2019)"] { assert year_in(name) == .Some(2019) }
+    for name in ["1917", "2001 A Space Thing", "Red.1080p", "Red 1920x1080", "Red 3021", "Red 1899.x", "Red x2019", "Red 20190", "Red", ""] { assert year_in(name) is .None }
+}
+test "parts, and files named after their folder" {
+    for name in ["Red cd2", "Red - part 2", "Red.CD2", "Red disc02"] { assert split_part(name) == ("Red", 2) }
+    assert split_part("Red (2019) cd1") == ("Red (2019)", 1)
+    for name in ["Red 2", "Red", "Rampart 2", "Red part 100", "cd1", "part 1", ""] { assert split_part(name) == (name.clone(), 0) }
+    assert named_after("Red", "red") && named_after("Red", "Red - 1080p") && named_after("Red", "Red [4K]") && named_after("Red", "Red.720p")
+    assert !named_after("Red", "Red 2") && !named_after("Red", "Redder") && !named_after("Red", "Blue")
 }
 test "sort names drop articles and pad numbers" {
     assert sort_name("The Sea") == "sea"
