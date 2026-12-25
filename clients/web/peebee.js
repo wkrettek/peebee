@@ -29,6 +29,7 @@ function take(fn) {
 }
 
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
+let mine = read('peebee.saved') // The sign-in that this tab has.
 let leaving = false // A request made while the page closes has to outlive it.
 const film = player(document.getElementById('picture'), hear)
 // Pictures come in many at a time, so they are told together, once a frame.
@@ -55,8 +56,9 @@ const jobs = {
     } catch { status = 0 }
     hear({ Reply: { id, status, body: text } })
   },
-  Save({ text }) { write('peebee.saved', text) },
-  Forget() { write('peebee.saved', null) },
+  Save({ text }) { mine = text; write('peebee.saved', text) },
+  // Another tab may have signed in again since, and that isn't ours to forget.
+  Forget() { if (read('peebee.saved') === mine) { mine = ''; write('peebee.saved', null) } },
   Picture({ url }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
     img.onload = () => { const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
@@ -201,7 +203,7 @@ const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//
 try {
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send, announce } = app)
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, overlays: true, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   send()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
   // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
@@ -221,6 +223,19 @@ try {
   }, true)
   addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })
+  // Another tab signed out or in. Tabs are one device to the server, so that ended this tab's sign-in too.
+  addEventListener('storage', () => { if (read('peebee.saved') !== mine) location.reload() })
+  // A browser fills in the password while the name has the focus, and the app only takes changes to the
+  // box that has it. So the box gets the focus for that moment.
+  access.addEventListener('input', e => {
+    const box = e.target, had = document.activeElement
+    if (box.tagName !== 'INPUT' || box === had) return
+    e.stopPropagation()
+    const text = box.value
+    box.focus({ preventScroll: true })
+    box.value = text; box.dispatchEvent(new Event('input'))
+    if (access.contains(had)) had.focus({ preventScroll: true })
+  }, true)
   // Boxes keep their keys to themselves. These two belong to the app.
   for (const box of [access, document.getElementById('access-overlay')]) {
     box?.addEventListener('keydown', e => {
