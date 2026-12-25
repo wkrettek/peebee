@@ -119,6 +119,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
 | DIFF-1880 | A film whose file has a name that isn't UTF-8 | lists it if its folder's name is good, but can't play it, and says nothing | not listed, and the log says so (LIB-1880) | Its owner can see what is wrong and rename it |
+| DIFF-1970 | Jumping in a film whose picture has to be encoded | waits until 3 s of it are encoded, because that is how long each piece is | pieces are 1 s long | The picture can come about twice as soon |
+| DIFF-1971 | An app says that it takes a playlist compressed | gets it as it is | gets it compressed | Every line repeats the film's address, so with short pieces a two-hour film's is 2 MB, or 23 kB compressed |
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
@@ -722,6 +724,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1227 | Words are as wide as their letters need. In headings, buttons, messages and subtitles they are neither cut short nor squeezed while there is room for them. |
 | APP-1228 | Names and subtitles can be in any writing that the system has a font for: Japanese, Korean, Hindi, Thai, Arabic and so on. None is drawn as empty boxes. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
+| APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 ---

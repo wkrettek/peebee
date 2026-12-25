@@ -46,7 +46,7 @@ pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answe
     .Some(.File(Sending { path, mime: kind_of(name), more, open: true }))
 }
 
-priv fn wants_gzip(accepted: str) -> bool {
+pub fn wants_gzip(accepted: str) -> bool {
     for one in accepted.split(",") {
         let parts = one.split(";")
         if !parts[0].trim().eq_ignore_ascii_case("gzip") { continue }

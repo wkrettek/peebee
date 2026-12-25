@@ -6,7 +6,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     match a.route {
         "GET items/*/playbackinfo" | "POST items/*/playbackinfo" => return .Some(info(a, req, mut st)?)
         "GET videos/*/master.m3u8" => return .Some(master(a, st)?)
-        "GET videos/*/main.m3u8" => return .Some(.Later(.Playlist(plan_of(a, st)?)))
+        "GET videos/*/main.m3u8" => return .Some(.Later(.Playlist { plan: plan_of(a, st)?, small: peebee.files.wants_gzip(req.header("Accept-Encoding") ?? "") }))
         "DELETE videos/activeencodings" => {
             let session = a.q("playSessionId") ?? fail peebee.Refuse { status: 400 }
             st.orders.push(.Stop { user: a.user()?.id, session })
