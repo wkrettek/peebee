@@ -729,13 +729,15 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     assert.ok(tb - ta > 5, `${ta} and ${tb}`)
     await segment(a, pa.segments[1]); await segment(b, pb.segments[later + 1])
   })
+  /// Ends a stream, so that the next test doesn't take its files for its own.
+  const end = session => api.call('DELETE', `/Videos/ActiveEncodings?deviceId=${api.device}&playSessionId=${session}`)
   test('DIFF-1970 a jump waits for a short piece only', async () => {
-    const { lengths } = await open(api, (await pick(api, deep.Id)).TranscodingUrl), longest = Math.max(...lengths)
+    const p = await pick(api, deep.Id), { lengths } = await open(api, p.TranscodingUrl), longest = Math.max(...lengths); await end(p.session)
     assert.equal(Math.round(longest), differs({ jellyfin: 3, peebee: 1 }), `${longest}`)
   })
   test('DIFF-1971 a playlist comes compressed to those who take it', async () => {
-    const at = (await open(api, (await pick(api, deep.Id)).TranscodingUrl)).main, ask = how => api.get(at, { headers: { 'Accept-Encoding': how } })
-    const small = await ask('gzip'), plain = await ask('identity')
+    const p = await pick(api, deep.Id), at = (await open(api, p.TranscodingUrl)).main, ask = how => api.get(at, { headers: { 'Accept-Encoding': how } })
+    const small = await ask('gzip'), plain = await ask('identity'); await end(p.session)
     assert.deepEqual([small.headers.get('content-encoding'), plain.headers.get('content-encoding')], [differs({ jellyfin: null, peebee: 'gzip' }), null]); assert.match(plain.text, /#EXT-X-ENDLIST/); assert.equal(small.text, plain.text)
   })
   test('HLS-5 stopping clears the temporary files', async () => {

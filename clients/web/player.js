@@ -35,7 +35,7 @@ export function abilities() {
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
 export function player(v, hear) {
-  let on = false, hls = null, turn = 0, late = 0, alarm = 0, alert = -1, start = 0
+  let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, alert = -1, start = 0
   // Until the film is open the element says 0, whatever was asked of it.
   const at = () => v.readyState ? v.currentTime : start
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
@@ -51,7 +51,7 @@ export function player(v, hear) {
   }
   function clear() {
     on = false; turn++; alert = -1; ready(); clearTimeout(alarm)
-    hls?.destroy(); hls = null
+    hls?.destroy(); hls = null; over = false
     v.pause(); v.removeAttribute('src'); v.load()
   }
   const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
@@ -59,9 +59,11 @@ export function player(v, hear) {
   v.addEventListener('timeupdate', () => { if (!v.paused && !v.seeking && !v.ended && late !== -1) say('Playing') })
   v.addEventListener('pause', () => { if (!v.ended) say('Paused') })
   v.addEventListener('seeked', () => { if (v.paused && !v.ended) say('Paused') })
-  v.addEventListener('waiting', wait)
+  v.addEventListener('waiting', () => { wait(); finish() })
   v.addEventListener('ended', () => say('Ended'))
   v.addEventListener('error', () => { if (v.error) say('Failed') })
+  // Nothing comes after what is loaded, and that has been shown.
+  const finish = () => { if (over && on && !v.paused && v.readyState < 3) { over = false; say('Ended') } }
   const jobs = {
     async Play({ url, hls: list, at, going }) {
       clear(); on = true; start = at; wait()
@@ -83,7 +85,11 @@ export function player(v, hear) {
         // A server that can't convert the film says 500 each time. By itself this would go on asking for a
         // minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0
-        hls.on(Hls.Events.FRAG_LOADED, () => { refused = 0 })
+        hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
+          refused = 0
+          // The film ended before its header said so. `hls.js` would ask for every place up to there, and never finish.
+          if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
+        })
         hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal || e.response?.code >= 500 && ++refused === 3) say('Failed') })
         hls.loadSource(url); hls.attachMedia(v)
       }
@@ -95,9 +101,10 @@ export function player(v, hear) {
       start = at; alert = -1; clearTimeout(alarm)
       // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
       const held = Array.from({ length: v.buffered.length }, (_, i) => i).some(i => at >= v.buffered.start(i) && at < v.buffered.end(i) - 0.1)
-      if (hls && !held) hls.stopLoad()
+      const again = hls && (!held || over); over = false
+      if (again) hls.stopLoad()
       v.currentTime = at
-      if (hls && !held) hls.startLoad(at)
+      if (again) hls.startLoad(at)
     },
     Alert({ at }) { alert = at; ring() },
     Volume({ level }) { v.volume = level },

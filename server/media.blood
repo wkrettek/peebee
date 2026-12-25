@@ -455,7 +455,7 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
 priv fn piece(s: Stream, n: u64) -> peebee.Answer needs { std.sys.Fs } {
     let path = if s.after_end(n) { "${s.dir}/$REST" } else { "${s.dir}/$n.${s.ending()}" }
     let skip = if s.mp4() { head_length(path) } else { 0 }
-    .File(peebee.files.Sending { path, mime: if s.mp4() { "video/mp4" } else { "video/mp2t" }, skip, more: "Cache-Control: no-store\r\n" })
+    .File(peebee.files.Sending { path, mime: if s.mp4() { "video/mp4" } else { "video/mp2t" }, skip, more: if s.after_end(n) { "Cache-Control: no-store\r\nX-Film-Over: 1\r\n" } else { "Cache-Control: no-store\r\n" } })
 }
 
 /// What comes before the pieces of a stream in MP4, taken from piece `n`.
