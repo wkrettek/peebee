@@ -68,6 +68,12 @@ class Web extends Client {
   screenshot(path) { return this.page.screenshot({ path }) }
   async resize(width, height) { await this.page.setViewportSize({ width, height }); await sleep(500) }
   async size() { return this.page.viewportSize() }
+  /// The icons that the page names, as the server sends them.
+  async icons() {
+    const links = await this.page.$$eval('link[rel~="icon"], link[rel="apple-touch-icon"]', ls => ls.map(l => [l.rel, l.href]))
+    const icons = await Promise.all(links.map(async ([, href]) => { const r = await fetch(href); if (!r.ok) throw Error(`${href}: ${r.status}`); return { type: r.headers.get('content-type'), bytes: Buffer.from(await r.arrayBuffer()) } }))
+    return { kind: links.map(([rel]) => rel), icons }
+  }
   async check() { if (this.errors.length) throw Error(`the page reported: ${this.errors.join('; ')}`) }
   close() { return this.ctx.close() }
 }
@@ -101,6 +107,13 @@ class Native extends Client {
   async size() {
     const g = Object.fromEntries(execFileSync('xdotool', ['getwindowgeometry', '--shell', this.win], { env: this.env }).toString().trim().split('\n').map(l => l.split('=')))
     return { width: +g.WIDTH, height: +g.HEIGHT }
+  }
+  /// The icon that a desktop would find for the menu, and for this window by its class.
+  async icons() {
+    const share = join(root, 'build/share'), entry = Object.fromEntries(readFileSync(join(share, 'applications/peebee.desktop'), 'utf8').split('\n').filter(l => l.includes('=')).map(l => l.split('=')))
+    const icon = { type: 'image/svg+xml', bytes: readFileSync(join(share, `icons/hicolor/scalable/apps/${entry.Icon}.svg`)) }
+    const windows = execFileSync('xdotool', ['search', '--onlyvisible', '--class', `^${entry.StartupWMClass}$`], { env: this.env }).toString().trim().split('\n')
+    return { kind: ['menu', ...windows.includes(this.win) ? ['window'] : []], icons: [icon] }
   }
   async check() { if (this.proc.exitCode !== null || this.proc.signalCode) throw Error(`the client closed (${this.proc.exitCode ?? this.proc.signalCode}):\n${this.log}`) }
   async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.x.kill() }

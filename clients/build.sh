@@ -14,12 +14,18 @@ for what in "$@"; do
       blood build peebee.web --emit cdylib --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
       node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new"
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
-      cp web/index.html web/peebee.js web/player.js web/hls/* "$out/web.new/"
+      cp web/index.html web/peebee.js web/player.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png "$out/web.new/"
       cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"
       # Browsers that take gzip get these, a third of the size.
       gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
-    native) if [ -d native ]; then blood build peebee.native.main -o "$out/peebee-native"; fi ;;
+    native)
+      [ -d native ] || continue
+      blood build peebee.native.main -o "$out/peebee-native"
+      # A Linux window has no icon of its own. The desktop finds it through these.
+      rm -rf "$out/share"; mkdir -p "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
+      cp native/peebee.desktop "$out/share/applications/"
+      cp icon/peebee.svg "$out/share/icons/hicolor/scalable/apps/" ;;
     # Needs a Mac with Xcode and XcodeGen. Then open ios/Peebee.xcodeproj to run it.
     ios)
       for one in iphoneos:ios-arm64 iphonesimulator:ios-sim-arm64; do

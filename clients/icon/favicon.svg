@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Peebee</title>
+  <!-- peebee.svg for small sizes: no crust, one slice of bread, and thicker lines. -->
+  <defs><path id="slice" d="M100 97.5A26 26 0 0 1 135.1 73.1L403.8 173.5A24 24 0 0 1 403.8 218.5L135.1 318.9A26 26 0 0 1 100 294.5Z"/></defs>
+  <rect width="512" height="512" rx="114" fill="#2F7A78"/>
+  <g fill="#2B1A16" stroke="#2B1A16" stroke-width="48" stroke-linejoin="round">
+    <use href="#slice"/>
+    <use href="#slice" y="120"/>
+    <path d="M100 120H160V392H100ZM160 196H419.4V316H160Z"/>
+  </g>
+  <use href="#slice" y="120" fill="#BE2C48"/>
+  <use href="#slice" y="84" fill="#2B1A16"/>
+  <use href="#slice" y="64" fill="#D8923F"/>
+  <use href="#slice" y="20" fill="#2B1A16"/>
+  <use href="#slice" fill="#FBEBCB"/>
+</svg>
