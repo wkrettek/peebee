@@ -117,7 +117,7 @@ fn serve(line: std.os.Fd, pass: Pass) needs { std.sys.Net, std.sys.Poll, std.sys
         let r = http.Client.execute(http.ClientRequest.get(url).with_header("Range", "bytes=$at-${at + part - 1}")?.with_max_response_bytes(MOST_PART * 2).with_timeout(http.ClientTimeout.streaming()))?
         if size is .None {
             if r.status != 206 { return refuse(line, if r.status == 416 { "416 Range Not Satisfiable" } else { "${r.status} Refused" }) }
-            let whole = length_in(r.headers.get("Content-Range") ?? "") ?? return refuse(line, "502 Bad Gateway")
+            let whole = length_in(r.headers.get("Content-Range") ?? "", at) ?? return refuse(line, "502 Bad Gateway")
             let (status, range) = if w.from is .Some(_) { ("206 Partial Content", "Content-Range: bytes $at-${whole - 1}/$whole\r\n") } else { ("200 OK", "") }
             std.sys.Net.send(line, "HTTP/1.1 $status\r\nContent-Type: ${r.headers.get("Content-Type") ?? "video/mp4"}\r\nContent-Length: ${whole - at}\r\nAccept-Ranges: bytes\r\n${range}Connection: close\r\n\r\n")?
             size = .Some(whole)
@@ -131,11 +131,11 @@ fn serve(line: std.os.Fd, pass: Pass) needs { std.sys.Net, std.sys.Poll, std.sys
     }
 }
 
-/// The whole length in `bytes 0-9/1000`.
-fn length_in(range: str) -> Option<u64> {
+/// The whole length in `bytes 0-9/1000`, unless it ends before `at`, which was asked for: that makes no sense.
+fn length_in(range: str, at: u64) -> Option<u64> {
     let slash = range.find("/") ?? return .None
     let n = std.num.parse_u64(range[slash + 1..range.len()].trim()) ?? return .None
-    if n == 0 { .None } else { .Some(n) }
+    if n <= at { .None } else { .Some(n) }
 }
 
 test "requests from ffmpeg" {
@@ -155,6 +155,7 @@ test "only the film's own files are fetched" {
 }
 
 test "the length in a range" {
-    assert length_in("bytes 0-9/1000") == .Some(1000)
-    for bad in ["", "bytes 0-9/*", "bytes 0-9/0", "x/"] { assert length_in(bad) is .None }
+    assert length_in("bytes 0-9/1000", 0) == .Some(1000) && length_in("bytes 990-999/1000", 999) == .Some(1000)
+    for bad in ["", "bytes 0-9/*", "bytes 0-9/0", "x/"] { assert length_in(bad, 0) is .None }
+    assert length_in("bytes 0-9/10", 500) is .None && length_in("bytes 0-9/1000", 1000) is .None
 }
