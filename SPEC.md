@@ -119,6 +119,7 @@ names, users and what anyone watches are never sent.
 | SYS-5 | After a restart, the server ID, sign-ins, libraries, item IDs and watch state are unchanged. |
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
+| SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
 
 ### What existing apps ask for
 
@@ -410,6 +411,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-4 | If ffmpeg is killed in the middle of a film, the viewer's next request starts it again. |
 | HARD-5 | 5,000 films are found, listed without gaps or repeats, and ready again within 5 s of a restart, in under 80 MB. |
 | HARD-6 | 200 damaged films are all listed, and the scan ends. |
+| HARD-7 | Strangers who send long bodies in tiny chunks, and never finish, cost next to no CPU and hold up nobody. |
 
 ---
 
