@@ -149,12 +149,14 @@ priv fn change_password(a: peebee.Ask, req: http.Request, state: std.sync.Shared
     if !own { let _ = a.admin()? }
     let body = peebee.body_of(req)?
     let password = peebee.field(body, "NewPw")
-    let old = std.sync.Shared.with_mutex(state) { mut st => if st.user(whose) is .Some(u) { u.hash.clone() } else { fail peebee.Refuse { status: 404 } } }
+    let old = std.sync.Shared.with_mutex(state) { mut st => if st.user(whose) is .Some(u) { u.hash.clone() } else { fail peebee.Refuse { status: if own { 401 } else { 404 } } } }
     if own && !peebee.auth.check_password(peebee.field(body, "CurrentPw"), old) { fail peebee.Refuse { status: 403 } }
     if password.is_empty() { fail peebee.Refuse { status: 400 } }
     let hash = peebee.auth.hash_password(password)?
     std.sync.Shared.with_mutex(state) { mut st =>
-        // Someone else may have changed it while the hashes were being worked out.
+        // The sign-in may have ended while the hashes were being worked out, with the account or the old password.
+        if own && st.sessions.get_view(me.token) is .None { fail peebee.Refuse { status: 401 } }
+        // Or the same device has changed it.
         if own && st.user(whose) is .Some(u) && u.hash != old { fail peebee.Refuse { status: 403 } }
         if !st.set_password(whose, hash.clone(), if own { .Some(me.token) } else { .None }) { fail peebee.Refuse { status: 404 } }
     }
