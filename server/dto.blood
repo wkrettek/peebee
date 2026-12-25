@@ -1,11 +1,12 @@
 /// The JSON that apps expect for each kind of thing.
 namespace peebee.dto
 
-pub fn user(mut j: peebee.J, u: peebee.User, server: peebee.Id) {
+pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.open("{")
     j.s("Name", u.name)
-    j.id("ServerId", server)
+    j.id("ServerId", st.server)
     j.id("Id", u.id)
+    if st.uploaded_tag(u.id) is .Some(tag) { j.s("PrimaryImageTag", tag) }
     j.all(["HasPassword", "HasConfiguredPassword"], true)
     j.all(["HasConfiguredEasyPassword", "EnableAutoLogin"], false)
     j.key("Configuration")

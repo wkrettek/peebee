@@ -1039,7 +1039,7 @@ priv fn State.dress(st: State, mut i: Item) {
     i.still = false
 }
 
-/// Notes that a picture of this kind was uploaded, or with no kind that the item shall have none. Gives back
+/// Notes that a picture of this kind was uploaded for an item or a user, or with no kind that the item shall have none. Gives back
 /// the file that isn't needed any more, or nothing.
 pub fn State.set_picture(mut st: State, id: Id, kind: str, modified: i64) -> str needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
     st.finish_saving()
@@ -1076,6 +1076,19 @@ pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db, std.sys.
 pub fn State.uploaded(st: State, id: Id) -> str {
     let .Some(u) = st.uploads.get_view(id) else { return "" }
     if u.kind.is_empty() { "" } else { st.upload_path(id, u.kind, u.modified) }
+}
+/// Names the picture that was uploaded for a user as it is now, so that apps can keep it until it changes.
+pub fn State.uploaded_tag(st: State, id: Id) -> Option<str> {
+    let .Some(u) = st.uploads.get_view(id) else { return .None }
+    .Some(std.enc.hex_str(std.crypto.md5("${id.hex()} ${u.modified}")))
+}
+/// Forgets a user's picture. Gives back its file, which isn't needed any more, or nothing.
+pub fn State.forget_picture(mut st: State, user: Id) -> str needs { sql.Db } fails { sql.Error } {
+    let old = st.uploaded(user)
+    if old.is_empty() { return "" }
+    let _ = sql"DELETE FROM uploads WHERE item = ${user.hex()}".exec()?
+    let _ = st.uploads.remove(user)
+    old
 }
 priv fn State.redress(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
     let .Some(at) = st.items.find_index({ i => i.id == id }) else { return }
