@@ -18,8 +18,47 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// Looks like the button of `ui.kit`, but that one is as wide as so many letters are on average.
 fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
-    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle {}, .Dark, move msg)
+    let t = ui.Theme.dark()
+    let lit = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let look = v.style(ui.Style {
+        font: BUTTON_FONT, bg: .Some(t.surface), color: .Some(t.text), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 6.0)
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, lit, 0.07)), pressed_bg: .Some(ui.Color.over_srgb(t.surface, lit, 0.14)), focus_for: v.scope_id().child(key)
+    })
+    let wide = button_width(mut v, label)
+    v.button_box(key, label, .Fixed(wide), .Fixed(32.0), look, move msg)
+}
+const BUTTON_FONT: ui.Font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+
+/// The room that `words` take on one line. Where `ui` can't ask the system, as in a browser, it only counts
+/// the letters, so a W is as wide as an i. Then the letters of Inter tell, one of the widest fonts for screens.
+fn width(mut v: ui.View<Msg>, words: str, font: ui.Font) -> f32 {
+    if v.measure_text("W", font) != v.measure_text("i", font) { return v.measure_text(words, font) }
+    let hundredths: u64 = 0
+    for c in words.chars() {
+        let n = c.to_u64()
+        hundredths += if n >= 32 && n < 127 { let at = (n - 32) * 2; (LETTERS.byte(at) - '0').to_u64() * 10 + (LETTERS.byte(at + 1) - '0').to_u64() }
+            // Accents that sit on the letter before them, other alphabets, and the square letters of East Asia.
+            else if n >= 0x300 && n < 0x370 { 0 } else if n < 0x1100 { 72 } else if n >= 0x2000 && n < 0x2e80 { 80 } else { 100 }
+    }
+    hundredths.to_f32() * font.effective_pt() / 100.0
+}
+/// How wide the characters from the space to "~" are in Inter SemiBold, in hundredths of its size, two digits each.
+const LETTERS: str = "2633536566996733383854683247323866436364676364586564323368686855997366747361597575285871579376776578666667747399727266383838494736586359636039636227275727916261636340553662598457595746364668"
+
+/// How wide `words` have to be, with `around` them. `ui` by itself goes by how many letters there are,
+/// and then cuts "Home" short or squeezes it. Words that are too long for the window are left to `ui`.
+fn as_wide(mut v: ui.View<Msg>, words: str, font: ui.Font, around: f32) -> ui.Sizing {
+    let need = (width(mut v, words, font) + around).ceil() + 1.0
+    if need > v.width() - 48.0 { .Hug } else { .Fixed(need) }
+}
+
+/// Words on one line, as wide as they are.
+fn say(mut v: ui.View<Msg>, key: str, words: str, look: ui.Style) {
+    let around = look.pad.left + look.pad.right
+    let w = as_wide(mut v, words, look.font, around)
+    v.text_box(key, words, w, .Hug, v.style(look))
 }
 
 /// What [[seen]] looks for to tell a heading from other text.
@@ -34,7 +73,7 @@ pub const STATUS: str = "status"
 const BESIDE: f32 = 12.0
 const AROUND: f32 = 26.0
 
-fn button_width(mut v: ui.View<Msg>, label: str) -> f32 { v.measure_text(label, ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)) + AROUND }
+fn button_width(mut v: ui.View<Msg>, label: str) -> f32 { width(mut v, label, BUTTON_FONT).ceil() + AROUND }
 
 /// Which of the buttons `labels` go on each line of a window `room` wide, as ranges.
 pub fn on_lines(mut v: ui.View<Msg>, labels: Vec<str>, room: f32) -> Vec<(u64, u64)> {
@@ -70,14 +109,14 @@ fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, t: ui.Them
     v.stack(key, ui.Box { w: .Fixed(room), h: .Fixed(32.0) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, face, move msg)
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            v.text("words", words[0], v.style(ui.Style { color: .Some(t.text), font }))
+            say(mut v, "words", words[0], ui.Style { color: .Some(t.text), font })
             v.decorative()
         }
     }
 }
 
 pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
-    v.text(key, words, v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
+    say(mut v, key, words, ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
     // Read by `seen`: this version of `ui` has no way to mark a heading.
     v.describe(0, HEADING)
 }
@@ -86,7 +125,7 @@ pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
 /// spaces, or inside a word that is too long by itself. What doesn't fit in `most` lines ends in "…".
 pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64) -> Vec<str> {
     let out: Vec<str> = []
-    if v.measure_text(words, font) <= room {
+    if width(mut v, words, font) <= room {
         out.push(words.clone())
         return out
     }
@@ -99,12 +138,12 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
             let next = end + 1
             while !words.is_char_boundary(next) { next += 1 }
             if words.byte(end) == ' ' { space = end }
-            if end > from && v.measure_text(words[from..next], font) > room { break }
+            if end > from && width(mut v, words[from..next], font) > room { break }
             end = next
         }
         let stop = if end < words.len() && space > from { space } else { end }
         if out.len() + 1 == most && stop < words.len() {
-            while end > from && v.measure_text("${words[from..end]}…", font) > room { end = words.floor_char_boundary(end - 1) }
+            while end > from && width(mut v, "${words[from..end]}…", font) > room { end = words.floor_char_boundary(end - 1) }
             out.push("${words[from..end].trim()}…")
             return out
         }
@@ -119,7 +158,7 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
 pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if a.note.is_empty() { return }
     v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-        v.text("words", a.note, v.style(ui.Style { color: .Some(t.text) }))
+        say(mut v, "words", a.note, ui.Style { color: .Some(t.text) })
         v.describe(0, ALERT)
         if a.failed is .Some(_) { button(mut v, "again", "Try again", .Retry) }
     }
@@ -208,9 +247,8 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
                 // The whole of it is the heading, and the lines are only how it looks.
                 v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
                 v.describe(0, HEADING)
-                let look = v.style(ui.Style { font })
                 for n in 0..lines.len() {
-                    v.text("line-$n", lines[n], look)
+                    say(mut v, "line-$n", lines[n], ui.Style { font })
                     v.decorative()
                 }
             }
