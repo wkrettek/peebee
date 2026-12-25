@@ -3,7 +3,10 @@ namespace peebee.app
 fn type_into(mut f: ui.TextField, s: str) { f.set(s) }
 
 fn fresh(server: str, saved: str) -> App {
-    App.start(Host { server: server.clone(), client: "Test", device: "box", device_id: "d1", version: "1", saved: saved.clone() })
+    let a = App.start(Host { server: server.clone(), client: "Test", device: "box", device_id: "d1", version: "1", saved: saved.clone() })
+    // Its question whether the server is set up: see `setup.blood`.
+    if a.screen() is .SignIn { let _ = a.take() }
+    a
 }
 
 /// Sends one message, as pressing something would.
@@ -41,7 +44,7 @@ test "signing in sends the name and password, then keeps only the token" {
     assert a.screen() == .Home && a.pass.value == ""
     let saved = ""
     for d in a.take() { if d is .Save { text } { saved = text.clone() } }
-    assert saved == r#"{"server":"http://s","token":"tok","user":"u1","name":"fin"}"#
+    assert saved == r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","admin":false}"#
 }
 
 test "a wrong password keeps the name and stays" {

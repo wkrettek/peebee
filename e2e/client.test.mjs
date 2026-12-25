@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
+import { Server } from './server.mjs'
 
 let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
@@ -101,6 +102,44 @@ scenario('APP-8 Peebee has its icon', async () => {
     if (type === 'image/png') assert.equal(bytes.subarray(1, 4).toString(), 'PNG'); else { assert.equal(type, 'image/svg+xml'); assert.match(bytes.toString(), /^<svg [^]*<\/svg>\s*$/) }
   }
   assert.deepEqual(kind, CLIENT === 'web' ? ['icon', 'icon', 'apple-touch-icon'] : ['menu', 'window'])
+})
+
+// --- setting up a server ----------------------------------------------------------------------
+/// One behaviour on a server that nobody has set up.
+const unset = (title, fn) => test(`${title} [${CLIENT}]`, { timeout: 60000 }, async () => {
+  const s = await Server.fresh(); person = new Person(s.url)
+  try { app = await person.open(); if (CLIENT === 'native') { await app.fill('Name', 'x'); await app.click('Sign in', 'button') }; await app.see('Welcome to Peebee', { role: 'heading' }); await fn(s); await app.check() } catch (e) {
+    const f = join(process.env.E2E_SHOTS ?? '/tmp', `${CLIENT}-${title.split(' ')[0]}.png`); await app?.screenshot(f).then(() => { e.message += `\n(screen: ${f})` }).catch(() => {}); throw e
+  } finally { await person.leave(); person = app = null; await s.close() }
+})
+const create = async (name, pass, again = pass) => { await app.fill('Name', name); await app.fill('Password', pass); await app.fill('Password again', again); await app.click('Create account', 'button') }
+/// Goes down to a folder from the top, as a person would.
+const walk = async path => {
+  // With several drives, those come first.
+  await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); if (!await app.find('Folder: /')) await app.click('Everything on the server', 'button')
+  await app.see('Folder: /'); let at = ''; for (const part of path.split('/').filter(Boolean)) { await app.fill('Find a folder', part); await app.click(part, 'button'); await app.see(`Folder: ${at += `/${part}`}`) }
+}
+unset('APP-40 APP-41 a new server welcomes its first person', async s => {
+  assert.equal(await app.find('Sign in', 'button'), undefined)
+  await create('fin', ''); await app.see('Choose a password'); await create('fin', 'Reef-Pass', 'Reef-Past'); await app.see("The passwords don't match")
+  assert.equal((await app.find('Password again')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Reef-Pa'))
+  assert.equal((await (await fetch(`${s.url}/System/Info/Public`)).json()).StartupWizardCompleted, false)
+  await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+  app = await person.reopen(); await app.see('Home', { role: 'heading' })
+  await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
+})
+unset('APP-42 APP-43 the first library', async s => {
+  await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await walk(`${MEDIA}/movies`); await app.see(`Folder: ${MEDIA}/movies`)
+  await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`); await app.click('shows', 'button'); await app.see(`Folder: ${MEDIA}/shows`); await app.click('Up', 'button'); await app.click('movies', 'button')
+  assert.equal((await app.find('Library name', 'textbox')).value, 'Films'); await app.click('Add library', 'button')
+  await app.see('Home', { role: 'heading' }); await app.see('Red Tide', { role: 'button', ms: 20000 }); await app.see('Films', { role: 'button' })
+  await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
+  await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
+})
+scenario('APP-44 only administrators add libraries', async () => {
+  await home(); await app.see('Add library', { role: 'button' }); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
+  const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
+  try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
 
 // --- finding something to watch ---------------------------------------------------------------

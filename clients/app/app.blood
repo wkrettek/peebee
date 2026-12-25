@@ -51,7 +51,7 @@ pub enum Event {
 
 /// What is remembered between starts. Never the password.
 @derive(std.Json, Eq, Show)
-pub struct Saved { pub server: str, pub token: str, pub user: str, pub name: str }
+pub struct Saved { pub server: str, pub token: str, pub user: str, pub name: str, pub admin: bool = false }
 
 /// How this copy of the client presents itself.
 @derive(std.Json)
@@ -77,6 +77,8 @@ pub struct Host {
 @derive(Eq, Show)
 pub enum Screen {
     SignIn, Home, Player
+    /// Making the first account, and adding a library.
+    Welcome, AddLibrary
     Library { id: str, name: str }
     /// The page of a film, a show or an episode.
     Page { id: str }
@@ -86,6 +88,10 @@ pub enum Screen {
 @derive(Eq)
 enum Want {
     SignIn, Views, Ignored
+    /// Whether the server is set up, making the first account, and the end of setup.
+    About, Account, Finish
+    /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
+    Drives, Folder { path: str }, Added, Scanned
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// A list of items, kept on the shelf `key`.
@@ -106,6 +112,18 @@ pub enum Msg {
     Pass(ui.FieldChange)
     SignIn
     SignOut
+    Again(ui.FieldChange)
+    CreateAccount
+    /// Opens the screen that adds a library, and what is on it.
+    NewLibrary
+    Holds(str)
+    Called(ui.FieldChange)
+    Sift(ui.FieldChange)
+    Into(str)
+    Up
+    AddLibrary
+    /// Looks whether the new library is scanned.
+    Look
     Retry
     Open(u64)
     Back
@@ -140,6 +158,13 @@ pub struct App {
     pub server: ui.TextField = ui.TextField {}
     pub name: ui.TextField = ui.TextField {}
     pub pass: ui.TextField = ui.TextField {}
+    /// The first account's password, a second time.
+    pub again: ui.TextField = ui.TextField {}
+    pub adding: Adding = Adding {}
+    /// Whether to go on with the first library after signing in.
+    first: bool = false
+    /// Whether a new library is being scanned, and an answer about that is due.
+    finding: bool = false, looking: bool = false
     /// What went wrong, in words for the person using it.
     pub note: str = ""
     /// The request to repeat when "Try again" is pressed.
@@ -192,6 +217,8 @@ pub fn App.start(move host: Host) -> App {
         a.go_home()
     } else {
         a.screens = [.SignIn]
+        // The web client knows its server, so it can see at once whether anyone has set it up.
+        if !a.asks_server() { a.ask_about() }
     }
     a
 }
@@ -257,6 +284,12 @@ fn App.leave(mut a: App, note: str) {
     a.waiting = []
     a.failed = .None
     a.pass.set("")
+    a.again.set("")
+    a.adding = Adding {}
+    a.first = false
+    a.finding = false
+    a.looking = false
+    a.me.admin = false
     a.screens = [.SignIn]
     a.behind = []
     a.note = note.clone()
@@ -288,15 +321,24 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let at = a.waiting.find_index({ w => w.id == id }) ?? return
     let w = a.waiting.remove(at) ?? return
     if w.want is .Ignored { return }
+    // This only helps to choose the first screen, and signing in says what is wrong.
+    if w.want is .About && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     if w.want is .Stopped {
         // What was watched may have changed what belongs on this screen.
         a.enter()
         return
     }
+    if w.want is .Scanned { a.looking = false }
+    if w.want is .Added { a.adding.sent = false }
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed = .Some(w)
+        return
+    }
+    if status == 401 && w.want is .Account | .Finish {
+        a.screens = [.SignIn]
+        a.note = "This server is set up already. Sign in instead."
         return
     }
     if status == 401 && !(w.want is .SignIn) {
@@ -307,22 +349,35 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         if w.want is .SignIn && status == 401 {
             a.note = "Wrong name or password"
             a.pass.set("")
+            // Or nobody has an account yet.
+            if a.asks_server() { a.ask_about() }
         } else if w.want is .SignIn && status == 429 {
             // The password box keeps what was typed, because it may well be right.
             a.note = "Too many tries. Wait a little, then try again."
         } else if w.want is .Stream {
             a.cannot_play()
+        } else if w.want is .Folder { .. } && status == 404 {
+            a.note = "Can't open that folder"
+        } else if w.want is .Added && status == 400 {
+            a.note = "The server didn't take that. There may be a library with this name already."
         } else {
             a.note = "The server answered with an error ($status)"
             a.failed = .Some(w)
         }
         return
     }
-    a.note = ""
+    if !(w.want is .About) { a.note = "" }
     if w.want is .Cues {
         a.got_cues(body)
         return
     }
+    // These answer with nothing.
+    if w.want is .Account { return a.ask(.Finish, "POST", "/Startup/Complete", "") }
+    if w.want is .Finish {
+        a.first = true
+        return a.sign_in()
+    }
+    if w.want is .Added { return a.library_added() }
     try {
         let v = std.json.Value.parse(body)?
         match w.want {
@@ -331,10 +386,17 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.me.token = text(v, "AccessToken")
                 a.me.user = text(user, "Id")
                 a.me.name = text(user, "Name")
+                a.me.admin = user.get_view("Policy") is .Some(p) && p.get_view("IsAdministrator") is .Some(.Bool(true))
                 a.pass.set("")
+                a.again.set("")
                 a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
                 a.go_home()
+                if std.mem.take(mut a.first) { a.new_library() }
             }
+            .About => a.got_about(v)
+            .Drives => a.got_drives(v)
+            .Folder { path } => a.got_folder(path, v)
+            .Scanned => a.got_scanned(v)
             .Views => {
                 let items = v.get("Items")?
                 a.views = []
@@ -346,7 +408,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to: _ } => a.marked(item, what, v)
             .Stream => a.got_stream(v)
-            .Cues | .Stopped | .Ignored => {}
+            .Account | .Finish | .Added | .Cues | .Stopped | .Ignored => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -384,6 +446,25 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Name(c) => { let _ = a.name.apply_change(c) }
         .Pass(c) => { let _ = a.pass.apply_change(unmask(a.pass.value, c)) }
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
+        .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
+        .CreateAccount => if a.screen() is .Welcome { a.create_account() }
+        .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
+        .Holds(kind) => a.holds(kind)
+        .Called(c) => {
+            let _ = a.adding.name.apply_change(c)
+            a.adding.named = true
+        }
+        .Sift(c) => { let _ = a.adding.sift.apply_change(c) }
+        .Into(path) => a.open_folder(path)
+        .Up => a.open_above()
+        .AddLibrary => if a.screen() is .AddLibrary && !a.adding.sent {
+            a.add_library()
+            if a.adding.sent { cmds.after(std.time.millis(LOOK_MS), .Look) }
+        }
+        .Look => if a.finding || a.adding.sent {
+            if a.finding { a.look_again() }
+            cmds.after(std.time.millis(LOOK_MS), .Look)
+        }
         .Retry => {
             let again = std.mem.take(mut a.failed)
             if again is .Some(w) {

@@ -61,7 +61,8 @@ fn App.list(a: App) -> ui.Id {
         .Home => ui.key("home").child("rows")
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => ui.key("page").child("episodes")
-        .SignIn | .Player => ui.Id.none()
+        .AddLibrary => ui.key("add-library").child("folders")
+        .SignIn | .Welcome | .Player => ui.Id.none()
     }
 }
 
@@ -100,7 +101,7 @@ pub enum Way { Up, Down, Left, Right }
 /// They aren't tied to the control that has the focus, or a key pressed before the next frame is lost.
 fn list_keys(a: App, mut v: ui.View<Msg>) {
     // The search box is the only place where they mean something else.
-    if !a.list().is_none() && a.focus != ui.key("home").child("search-box").child("search") {
+    if !a.list().is_none() && !a.typing() {
         v.key(.End, ui.Mods {}, .Far { end: true })
         v.key(.Home, ui.Mods {}, .Far { end: false })
     }
@@ -115,6 +116,12 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// Whether the focus is in a box above a list.
+fn App.typing(a: App) -> bool {
+    let add = ui.key("add-library")
+    a.focus == ui.key("home").child("search-box").child("search") || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
+}
+
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
 /// because `ui` presses only what is in it.
 fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
@@ -125,7 +132,8 @@ fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
 fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     let out: Vec<Vec<ui.Id>> = []
     match a.screen() {
-        .SignIn | .Player => {}
+        .SignIn | .Welcome | .Player => {}
+        .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
         .Home => {
             let rows = ui.key("home").child("rows")
             if !a.search.value.trim().is_empty() { a.lines_of("found", rows.child("found"), mut out) }
@@ -233,7 +241,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn | .Player => {}
+        .SignIn | .Welcome | .AddLibrary | .Player => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {
