@@ -1,0 +1,71 @@
+/// Keeps one bad file from stopping the server for good.
+///
+/// A scan runs at every start. If a file ended the server, it would do so at each start, and nobody could use it.
+/// So a scan notes what it is about to look at. What it was at when the server ended twice is left out from then on.
+/// Once may be chance, such as a power cut. Another version of the program tries it again, and so does another name.
+namespace peebee.stumble
+
+pub struct Stumble {
+    /// The file with the note, or -1. It isn't synced: only a server that ends has to leave it behind.
+    priv fd: i32 = -1
+    /// Where the server ended once.
+    priv once: str = ""
+    /// What is left out.
+    pub out: Vec<str> = []
+}
+
+@derive(std.Json)
+struct LeftOut { program: str, paths: Vec<str> }
+
+pub fn Stumble.none() -> Stumble { Stumble {} }
+
+/// Reads what the server before this one left behind, and says in the log what is left out. `program` is which one this is.
+pub fn begin(data: str, program: str) -> Stumble needs { std.sys.Fs, std.sys.Stdio } {
+    let s = Stumble {}
+    let list = "$data/left-out.json"
+    let note = "$data/scanning"
+    if read_note(std.sys.Fs.read_text(note) ?? "") is .Some((times, path)) { if times > 1 { s.out.push(path) } else { s.once = path } }
+    let old = try { std.json.decode<LeftOut>(std.sys.Fs.read_text(list)?)? } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => LeftOut { program: "", paths: [] } }
+    if old.program == program { for p in old.paths { if !s.out.contains(p) { s.out.push(p.clone()) } } }
+    if !s.out.is_empty() {
+        std.sys.Fs.write_atomic(list, std.json.encode<LeftOut>(LeftOut { program: program.clone(), paths: s.out.clone() })) ?? ()
+        for p in s.out { std.sys.Stdio.eprintln("peebee: left out, because looking at it ended the server twice: $p\npeebee: give it another name to try it again, and please report it") }
+    }
+    s.fd = std.os.into_raw(std.sys.Fs.open(note, .Truncate) catch { std.sys.IoError { .. } => return s })
+    s
+}
+
+/// Whether to pass over `path`. If not, notes that it is being looked at.
+pub fn Stumble.passes(s: Stumble, path: str) -> bool needs { std.sys.Fs } {
+    if s.out.contains(path) { return true }
+    s.keep(note(if s.once == path { 2 } else { 1 }, path))
+    false
+}
+/// Notes that nothing is being looked at.
+pub fn Stumble.rest(s: Stumble) needs { std.sys.Fs } { s.keep(note(0, "")) }
+
+priv fn Stumble.keep(s: Stumble, text: str) needs { std.sys.Fs } {
+    if s.fd < 0 { return }
+    let fd = std.os.from_raw(s.fd)
+    let _ = std.sys.write_at_non_append_fd(fd, 0, text) ?? 0
+    let _ = std.os.into_raw(move fd)
+}
+
+/// How often, and what. The length says where it ends, because an older note may have been longer.
+priv fn note(times: i64, path: str) -> str { "$times ${path.len()}\n$path" }
+priv fn read_note(text: str) -> Option<(i64, str)> {
+    let end = text.find("\n") ?? return .None
+    let gap = text.find(" ") ?? return .None
+    if gap > end { return .None }
+    let n = std.num.parse_u64(text[gap + 1..end]) ?? return .None
+    let bs: [u8] = text[end + 1..]
+    if n == 0 || n > bs.len { return .None }
+    let path = std.bytes.to_str(bs[..n]) ?? return .None
+    .Some((std.num.parse_i64(text[..gap]) ?? return .None, path.clone()))
+}
+
+test "a note is read as it was written" {
+    assert read_note(note(1, "/a\nb é")) == .Some((1, "/a\nb é"))
+    assert read_note("${note(2, "/b")}/longer before") == .Some((2, "/b"))
+    for none in ["", "1", note(0, ""), "0 0\n/what was there", "1 9\n/short", "x 2\n/a"] { assert read_note(none) is .None }
+}

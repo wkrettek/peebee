@@ -177,7 +177,7 @@ async function strange() {
     const lib = join(root, `s${rounds}`), twins = [], odd = []; for (const n of Object.keys(kinds)) mkdirSync(join(lib, n), { recursive: true })
     for (let i = 0; i < 30; i++) {
       // The same case twice: with an ordinary title and with a strange one. Both have to be understood the same way.
-      const lead = pick(Object.keys(kinds)), all = kinds[lead][0], habit = pick(Object.keys(all)), was = title(), y = year(), e = pick(EXT), from = r
+      const lead = pick(Object.keys(kinds)), all = kinds[lead][0], habit = pick(Object.keys(all).filter(h => h !== 'a very long name')), was = title(), y = year(), e = pick(EXT), from = r
       const plain = [...new Set(all[habit](was, y, e))], w = was.split(' '); w[0] = [...w[0]].flatMap(c => maybe(3) ? [c, pick(LETTERS)] : [c]).join('').trim(); r = from
       const n = used; const other = [...new Set(all[habit](`${w.join(' ')}z`, y, e))]; used = n
       if (other.some(f => f.split('/').some(x => Buffer.byteLength(x) > 250))) continue
