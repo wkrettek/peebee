@@ -242,7 +242,7 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
 
 /// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
 /// When a scan has to be repeated, it asks for one.
-priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Job>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Job>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
     let database = "$data/peebee.db"
@@ -257,7 +257,7 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
         let served = try {
             provide { sql.sqlite.Open(database, .{}) } {
                 std.sync.Shared.with_mutex(state) { mut st => st.mended() }
-                let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, errands, waker) } { lines.run(signals, busy)? } }
+                let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } { lines.run(signals, busy)? } }
                 // It closes here, and the one from before is still of no use.
                 std.sync.Shared.with_mutex(state) { mut st => if !st.is_broken() { st.closing() } }
                 ended
@@ -310,32 +310,43 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         defer std.sync.Channel.release(move sheets)
         let folders: std.sync.Channel<serve.Job> = std.sync.Channel.new(FOLDERS)
         defer std.sync.Channel.release(move folders)
+        let crews = std.sync.Shared.new_mutex(far.Crews.new())
+        defer std.sync.Shared.release_mutex(move crews)
+        let calls: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move calls)
+        let queues = Vec.new_linear<std.sync.Channel<far.Order>>()
+        for _ in 0..far.SLOTS { queues.push_linear(std.sync.Channel.unbounded()) }
+        defer Vec.drain_with(move queues) { move q => std.sync.Channel.release(move q) }
         let launches: std.sync.Channel<media.Launch> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { ring(bell, errands) }
-        provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, errands, waker) } {
-            serve_on(mut lines, signals, false, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, errands, waker)?
+        provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } {
+            serve_on(mut lines, signals, false, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)?
             if lines.over() { return }
             let served = scope {
                 let hashing = fork { answer_slow_ones(state, jobs, guard, desk, errands, waker) }
                 let looking = fork { answer_folders(state, folders, desk, errands, waker) }
+                let reading = fork { far.run(crews, queues, calls, desk, errands, waker) }
                 let scanning = fork { scan.run(state, bell, errands, waker) }
                 let transcoding = fork { media.run(data, events, launches, desk, errands, waker) }
                 let drawing = fork { pictures.run(data, state, sizes, desk, errands, waker) }
                 let previewing = fork { pictures.run(data, state, sheets, desk, errands, waker) }
                 let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
-                let ended = try { serve_on(mut lines, signals, true, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, errands, waker)? }
+                let ended = try { serve_on(mut lines, signals, true, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)? }
                 // One of the others may be stuck with a drive that is gone, and then the system soon ends us.
                 if lines.over() { save_all(state) }
                 bell.close()
                 folders.close()
+                calls.close()
+                for q in queues { q.close() }
                 jobs.close()
                 events.close()
                 sizes.close()
                 sheets.close()
                 std.tasks.Task.join_ok(move hashing)
                 std.tasks.Task.join_ok(move looking)
+                std.tasks.Task.join_ok(move reading)
                 std.tasks.Task.join_ok(move transcoding)
                 std.tasks.Task.join_ok(move drawing)
                 std.tasks.Task.join_ok(move previewing)
