@@ -526,7 +526,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'People', 'Add library', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume'], 'player') }
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -628,6 +628,18 @@ scenario('APP-1228 words in any writing', async () => {
     const look = async n => { const b = await app.find(n, 'button'); return execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', shot, '-vf', `crop=16:22:${Math.round(b.x + b.w / 2 - 8)}:${Math.round(b.y + 5)},format=gray`, '-f', 'rawvideo', '-']) }
     for (const [one, other] of pairs) { const a = await look(one), b = await look(other), off = a.reduce((n, x, i) => n + (Math.abs(x - b[i]) > 60 ? 1 : 0), 0); assert.ok(off > 20, `${one} and ${other} look the same (${off} dots differ)`) }
   } finally { for (const n of pairs.flat()) await api.del(`/Library/VirtualFolders?name=${encodeURIComponent(n)}&refreshLibrary=false`) }
+})
+scenario('APP-1229 faster and slower', async () => {
+  const is = want => until(`the speed at ${want}`, async () => (await app.see('Speed', { role: 'button' })).value === want, 3000)
+  // How many seconds of film go by in one.
+  const pace = async () => { const from = await app.position(), t = Date.now(); await sleep(3000); return (await app.position() - from) / ((Date.now() - t) / 1000) }
+  await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
+  await is('2×'); await app.key(']'); await is('2×'); await moves(); await sleep(500); near(await pace(), 2, 0.4, 'twice as fast is')
+  await app.key('right'); await moves(); await is('2×')
+  if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
+  // Round to the slowest, also while it is paused.
+  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); await moves(); await sleep(500); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); await moves(); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
