@@ -135,6 +135,9 @@ function work() {
 function onFrame(frame) {
   if (!ui) return
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
+  // When the button with the focus goes away, the browser gives the focus to the page, and the host
+  // doesn't take it back from there. It does from its own element.
+  if (frame?.focus && document.activeElement === document.body) { document.getElementById('surface').focus({ preventScroll: true }); queueMicrotask(() => send()) }
   work()
   guard()
   due ||= requestAnimationFrame(() => { due = 0; if (!ui.dead) mirror(take('app_seen') ?? []) })
@@ -152,13 +155,16 @@ try {
   ;({ ui, send, announce } = app)
   give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true, can: JSON.stringify(abilities()) })
   send()
-  // The host keeps arrow keys for moving between controls. In the player they move the film. These are
-  // `HOST_KEY_LEFT` and `HOST_KEY_RIGHT` in Blood's `ui`.
-  const arrows = { ArrowLeft: 0xF702, ArrowRight: 0xF703 }
+  // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
+  // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
+  const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }
   addEventListener('keydown', e => {
-    if (!film.shown() || !arrows[e.key] || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    const key = moves[e.key], playing = film.shown()
+    if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    if (playing ? !/Left|Right/.test(e.key) : e.target.tagName === 'INPUT') return
     e.preventDefault()
-    if (!e.repeat) send(EV.key, 0, arrows[e.key])
+    // Held down, it goes on through a list, but a film moves once.
+    if (!playing || !e.repeat) send(EV.key, 0, key)
   }, true)
   addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })

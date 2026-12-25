@@ -26,35 +26,47 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
 ///
 /// It also asks for the posters that are needed, so call it before taking what the app wants done.
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
-    let scrolled = a.keep_in_view(mut scene)
+    let was = a.focus
+    let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene)
+    let listed = a.in_list
+    // On the way to a line that wasn't drawn, nothing has the focus for a moment.
+    if a.focus != was { a.in_list = !a.going.is_none() || a.lines().any({ l => l.contains(a.focus) }) }
+    let redraw = scrolled || a.in_list != listed
+    a.across = across(scene.vp().w)
     let at: f32 = if a.screen() is .Library { id, name: _ } { scene.scroll_of(ui.key("library").child(id)) } else { 0.0 }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     let upto = line + (scene.vp().h / (LINE_H + GAP)).to_u64() + 6
     let same = from == a.from && upto == a.upto
-    if same && !a.moved { return scrolled }
+    if same && !a.moved { return redraw }
     a.moved = false
     a.from = from
     a.upto = upto
-    a.want_posters(across(scene.vp().w))
-    !same || scrolled
+    a.want_posters(a.across)
+    !same || redraw
 }
 
 /// How much of a list shows past the control that has the focus: enough for the next one to show too,
 /// across the heading between two rows, because the Tab key only goes to what is in the window.
 const PEEK: f32 = 110.0
 
-/// Moves the list along when the keyboard moves the focus. It leaves the wheel alone.
-fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
-    let now = if scene.focus_visible() { scene.focused() } else { ui.Id.none() }
-    if now == a.focus { return false }
-    let list = match a.screen() {
+/// The part of this screen that scrolls.
+fn App.list(a: App) -> ui.Id {
+    match a.screen() {
         .Home => ui.key("home").child("rows")
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => ui.key("page").child("episodes")
         .SignIn | .Player => ui.Id.none()
     }
+}
+
+/// Moves the list along when the keyboard moves the focus. It leaves the wheel alone.
+fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    let now = if scene.focus_visible() { scene.focused() } else { ui.Id.none() }
+    if now == a.going { a.going = ui.Id.none() }
+    if now == a.focus || !a.going.is_none() && now.is_none() { return false }
+    let list = a.list()
     let was = a.focus_y
     a.focus = now
     a.focus_y = 0.0
@@ -73,6 +85,91 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     } else {
         if under + PEEK > 0.0 { under + PEEK } else if over + spare > 0.0 { -(over + spare) } else { 0.0 }
     }
+    scroll(mut scene, list, by)
+}
+
+/// Where a key moves the focus to.
+@derive(Copy, Eq)
+pub enum Way { Up, Down, Left, Right, First, Last }
+
+/// The keys that move through a list, while the focus is in one. In the search box they move the caret.
+/// They aren't tied to the control that has the focus, or a key pressed before the next frame is lost.
+fn list_keys(a: App, mut v: ui.View<Msg>) {
+    if !a.in_list { return }
+    for (key, way) in [(ui.KeyIn.Up, Way.Up), (ui.KeyIn.Down, Way.Down), (ui.KeyIn.Left, Way.Left), (ui.KeyIn.Right, Way.Right), (ui.KeyIn.Home, Way.First), (ui.KeyIn.End, Way.Last)] {
+        v.key(key, ui.Mods {}, .Step(way))
+    }
+}
+
+/// The lines of the lists on this screen, drawn or not, each with the controls on it.
+fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
+    let out: Vec<Vec<ui.Id>> = []
+    match a.screen() {
+        .SignIn | .Player => {}
+        .Home => {
+            let rows = ui.key("home").child("rows")
+            if !a.search.value.trim().is_empty() { a.lines_of("found", rows.child("found"), mut out) }
+            else { for key in ["resume", "next", "latest"] { a.lines_of(key, rows.child(key).child("cards"), mut out) } }
+        }
+        .Library { id, name: _ } => a.lines_of("library/$id", ui.key("library").child(id).child("films"), mut out)
+        .Page { id } => if a.shelf("show/$id") is .Some(s) {
+            for e in s.items { out.push([ui.key("page").child("episodes").child(e.id).child("name").child("open")]) }
+        }
+    }
+    out
+}
+
+/// The lines of the [[cards]] drawn at `at`.
+fn App.lines_of(a: App, shelf: str, at: ui.Id, mut out: Vec<Vec<ui.Id>>) {
+    let .Some(s) = a.shelf(shelf) else { return }
+    for n in 0..s.items.len() {
+        if n % a.across == 0 { out.push([]) }
+        let last = out.len() - 1
+        out[last].push(at.index(n / a.across).child(s.items[n].id).child("card").child("open"))
+    }
+}
+
+/// Picks where the focus goes within a list, or gives false at an end. [[App.show_target]] shows it, and
+/// then `Arrive` moves the focus, because `ui` gives it to nothing that is outside the window.
+fn App.step(mut a: App, way: Way) -> bool {
+    let lines = a.lines()
+    // Keys can come faster than frames.
+    let from = if a.going.is_none() { a.focus } else { a.going }
+    let .Some(line) = lines.find_index({ l => l.contains(from) }) else { return false }
+    let at = lines[line].find_index({ id => id == from }) ?? return false
+    let end = lines.len() - 1
+    let (to, n) = match way {
+        .Up => (line - std.num.min(line, 1), at)
+        .Down => (std.num.min(line + 1, end), at)
+        .Left => if at > 0 { (line, at - 1) } else if line > 0 { (line - 1, lines[line - 1].len() - 1) } else { (line, at) }
+        .Right => if at + 1 < lines[line].len() { (line, at + 1) } else if line < end { (line + 1, 0u64) } else { (line, at) }
+        .First => (0u64, 0u64)
+        .Last => (end, lines[end].len() - 1)
+    }
+    let next = lines[to][std.num.min(n, lines[to].len() - 1)]
+    if next == from { return false }
+    a.going = next
+    a.going_line = to
+    true
+}
+
+/// Moves the list to where the focus is going.
+fn App.show_target(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    if a.going.is_none() { return false }
+    let list = a.list()
+    let .Some(area) = scene.rect_of(list) else { return false }
+    let at = scene.scroll_of(list)
+    // A line of a library that isn't drawn has no place yet, but they are all as high.
+    let (y, h) = if a.screen() is .Library { .. } { (a.going_line.to_f32() * (LINE_H + GAP), CARD_H) }
+        else if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) } else { return false }
+    let spare = std.num.min(std.num.max((area.h - h) / 2.0, 0.0), PEEK)
+    let by = if y - spare < at { y - spare - at } else { std.num.max(y + h + spare - area.h - at, 0.0) }
+    a.focus_y = y
+    scroll(mut scene, list, by)
+}
+
+/// Scrolls a list, no further than its ends, and tells whether it moved.
+fn scroll(mut scene: ui.Scene<Msg>, list: ui.Id, by: f32) -> bool {
     if by == 0.0 { return false }
     let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
     if !scene.eph.scroll_by(list, by, range.most, scene.now_ns) { return false }
@@ -337,7 +434,7 @@ fn show(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
                 heading(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
             }
             v.row(e.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                named_button(mut v, "open", e.title, v.width() - 2.0 * EDGE - 80.0, t, .Show(e.id.clone()))
+                named_button(mut v, "name", e.title, v.width() - 2.0 * EDGE - 80.0, t, .Show(e.id.clone()))
                 if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
             }
         }
