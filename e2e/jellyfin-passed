@@ -14,7 +14,8 @@ ec7bb773ad699526 SYS-8 however a body arrives
 3ab49445f3f3e472 APPS-2 settings are kept for each user and app
 55d67fa11578f1ba APPS-3 the addresses of older apps
 6b8051bb9d46ff7a APPS-4 a speed test
-fad756a6b54dc158 APPS-5 what a film does not have is an empty list
+2618ce034f252b2d APPS-1130 a paused player is still there
+1038aa2449a74602 APPS-5 what a film does not have is an empty list
 8a42233c78764e30 APPS-6 what an app can do, and where it is
 b078f911a9dcbe53 APPS-7 counts, years, and what an item is in
 fb513bc372cb210e APPS-8 fields that strict apps need
@@ -164,14 +165,18 @@ f058f73467b055a5 WATCH-2 favourites
 65c199c295230f29 DIFF-12 changes made at the same moment are all kept
 1822319642daa1fe WATCH-5 progress is saved while playing
 7d2f0c0d0d5dc2f5 WATCH-6 continue watching lists what can be resumed
+536f93f304e2add3 BROWSE-1133 files or folders only, and a search in what to go on with
 172b6cfdd1ca003d WATCH-7 each play counts once
 2f4186c255f8788d WATCH-8 rewatching keeps it watched
 7c6a44e60f1bd207 WATCH-10 what to go on with, by library and kind
 79289bc622ff6e04 WATCH-9 reports need a sign-in
 af92c82dbba72b22 SHOW-3 shows count what is left to watch
+3f10d79f728654c6 BROWSE-1130 DIFF-1133 suggestions
+907750242cd9c8e6 BROWSE-1131 BROWSE-1132 what an app asks for, and what it doesn't want
 33040e7306d4b80d BROWSE-24 what is new to this user
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
+75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 1a249121eeebcbaa LIVE-2 keeping it open
 c3cff13cd662a231 LIVE-3 what is watched on one device is heard on the others

@@ -12,6 +12,9 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
             .Some(if top { page_of_views(a, st)? } else { window(a, select(a, st)?, mut st)? })
         }
         "GET items/latest" => .Some(latest(a, mut st)?)
+        "GET items/suggestions" => .Some(suggestions(a, mut st)?)
+        // Nothing here says when an episode will come.
+        "GET shows/upcoming" => .Some(window(a, [], mut st)?)
         "GET items/*" => .Some(one(a.ids[0], a.user()?.id, mut st)?)
         "GET items/*/ancestors" => .Some(ancestors(a, mut st)?)
         "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, mut st)?)
@@ -97,6 +100,8 @@ priv fn items(mut j: peebee.J, places: [u64], user: peebee.Id, mut st: peebee.St
     st.made.keep(move made)
 }
 
+/// What a request wants to know about each item of a list.
+priv fn wanted(a: peebee.Ask, user: peebee.Id, st: peebee.State) -> peebee.dto.Detail { peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st), bare: a.q_is("enableUserData", "false") } }
 priv fn stays(user: peebee.Id, st: peebee.State) -> bool { if st.user(user) is .Some(u) { u.rights.stay || u.rights.mute } else { true } }
 
 /// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count. Every list ends here, so
@@ -109,7 +114,7 @@ pub fn window(a: peebee.Ask, move found: Vec<u64>, mut st: peebee.State) -> peeb
     let limit = a.q_int("limit")? ?? -1
     let from = std.num.min(start, total)
     let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
-    let d = peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st) }
+    let d = wanted(a, user, st)
     let j = peebee.J.new()
     j.open("{")
     j.key("Items")
@@ -185,9 +190,16 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
                 // Kinds of media nobody has heard of say nothing.
                 asked.retain { m => ["Video", "Unknown", "Audio", "Photo", "Book"].any({ x => m.eq_ignore_ascii_case(x) }) }
                 if !asked.is_empty() {
-                    w.files = asked.any({ m => m.eq_ignore_ascii_case("Video") })
-                    w.folders = asked.any({ m => m.eq_ignore_ascii_case("Unknown") })
+                    w.files = w.files && asked.any({ m => m.eq_ignore_ascii_case("Video") })
+                    w.folders = w.folders && asked.any({ m => m.eq_ignore_ascii_case("Unknown") })
                 }
+            }
+            // The others are about what the user has done: [[peebee.watch.Wanted]].
+            "filters" => {
+                let asked = a.q_all(k)
+                if asked.any({ f => f.eq_ignore_ascii_case("IsFolder") }) { w.files = false }
+                if asked.any({ f => f.eq_ignore_ascii_case("IsNotFolder") }) { w.folders = false }
+                known = !w.files || !w.folders
             }
             "minwidth" => w.wide = number(v)?
             "maxwidth" => w.wide_most = number(v)?
@@ -450,12 +462,26 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     // By itself an episode may be older than its show's newest.
     if !grouped { found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) } }
     let user = a.user()?.id
-    let d = peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st) }
+    let d = wanted(a, user, st)
     let j = peebee.J.new()
     j.open("[")
     items(mut j, found, user, mut st, d)
     j.close("]")
     j.reply()
+}
+
+/// Something to watch, by chance: films and shows, or the kinds asked for.
+priv fn suggestions(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs { std.sys.Clock } fails { peebee.Refuse } {
+    let all: Vec<peebee.Kind> = [.Movie, .Series, .Season, .Episode]
+    let (types, media) = (a.q_all("type"), a.q_all("mediaType"))
+    all.retain { k => if types.is_empty() { k is .Movie || k == (if media.is_empty() { peebee.Kind.Series } else { peebee.Kind.Episode }) } else { types.any({ t => t.eq_ignore_ascii_case(k.name()) }) } }
+    if !media.is_empty() { all.retain { k => k.plays() && media.any({ m => m.eq_ignore_ascii_case("Video") }) } }
+    let user = a.user()?.id
+    let found = st.made.find(all, "")
+    st.leave_seen(user, mut found)
+    let keys: Vec<(Key, bool)> = [(.Random, false)]
+    rank(mut found, found.len(), keys, std.sys.Clock.now(), user, st)
+    window(a, move found, mut st)?
 }
 
 /// Whether this user may see it, and has watched it or not, as asked.
@@ -471,6 +497,8 @@ priv fn seasons(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Refu
     let show = show(a, st)?
     let out: Vec<u64> = []
     for n in 0..st.items.len() { if st.items[n].kind is .Season && st.items[n].series == .Some(show) { out.push(n) } }
+    for on in [true, false] { if a.q_is("isSpecialSeason", if on { "true" } else { "false" }) { out.retain { n => (st.items[n].number == .Some(0)) == on } } }
+    if a.q_id("adjacentTo")? is .Some(middle) { neighbours(mut out, middle, st) }
     out
 }
 
@@ -484,7 +512,8 @@ priv fn episodes(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Ref
         let i = st.items[n]
         if !(i.kind is .Episode) || i.series != .Some(show) { continue }
         if season is .Some(_) && i.season != season { continue }
-        if number is .Some(_) && i.season_number != number { continue }
+        // The season's own ID says it better than its number.
+        if season is .None && number is .Some(_) && i.season_number != number { continue }
         out.push(n)
     }
     st.leave_seen(a.user()?.id, mut out)
