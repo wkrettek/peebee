@@ -1184,6 +1184,55 @@ describe('users', { concurrency: false }, () => {
   })
 })
 
+describe('files from strangers', { concurrency: false, timeout: 120000 }, () => {
+  before(filled)
+  const root = join(tmp, 'strangers'), away = join(tmp, 'private'), film = file('A Green Sea (2005)')
+  // As people and programs really write them, to be taken for a command, SQL, HTML, an option or an address.
+  const odd = ['$(touch pwned)', '`touch pwned`', "'; DROP TABLE items;--", '<img src=x onerror=alert(1)>', '-y', '%s%n', 'new\nline', 'a "quoted" \\ tab\t', 'concat:a|b', 'http:x', '${7*7} {{7*7}}']
+  const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root))
+  const ready = once(async () => {
+    mkdirSync(away, { recursive: true }); copyFileSync(film, join(away, 'secret.mp4'))
+    const put = (name, more = () => {}) => { const d = join(root, `${name} (2002)`); mkdirSync(d, { recursive: true }); more(d, join(d, `${name} (2002).mp4`)) }
+    for (const n of odd) put(n, (_, to) => copyFileSync(film, to))
+    const list = one => `ffconcat version 1.0\nfile ${one}\nduration 8\n`
+    put('Trap Link', (d, to) => { symlinkSync(join(away, 'secret.mp4'), join(d, 'part')); writeFileSync(to, list('part')) })
+    put('Trap List', (d, to) => { writeFileSync(join(d, 'part.m3u8'), `#EXTM3U\n#EXT-X-TARGETDURATION:8\n#EXTINF:8,\n${join(away, 'secret.mp4')}\n#EXT-X-ENDLIST\n`); writeFileSync(to, list('part.m3u8')) })
+    assert.equal((await addLibrary(api, 'Strangers', 'movies', root)).status, 204)
+    await scan(api, 'the odd names', async () => (await here()).filter(i => i.RunTimeTicks > 0).length >= odd.length)
+  })
+  after(() => api.del('/Library/VirtualFolders?name=Strangers'))
+  test('LIB-19 names that look like commands, SQL or HTML', async () => {
+    await ready(); const all = await here()
+    for (const n of odd) {
+      const i = all.find(i => i.Path === join(root, `${n} (2002)`, `${n} (2002).mp4`)); assert.ok(i, n)
+      const r = await api.get(`/Videos/${i.Id}/stream?static=true`); assert.equal(r.status, 200, n); assert.equal(r.buf.length, statSync(film).size, n)
+    }
+    for (const d of ['.', root, server.dir]) assert.ok(!existsSync(join(d, 'pwned')))
+  })
+  test('DIFF-1183 a film that is really a list of other files', async () => {
+    await ready(); const traps = (await here()).filter(i => i.Name.startsWith('Trap')), seen = []
+    for (const i of traps) seen.push([plain(i.Name), i.RunTimeTicks > 0, (await api.post(`/Items/${i.Id}/PlaybackInfo`, {})).json.MediaSources[0].MediaStreams.map(t => t.Type).join()])
+    assert.deepEqual(seen, ['Trap Link', 'Trap List'].map(n => [n, ...differs({ jellyfin: [true, 'Video,Audio'], peebee: [false, ''] })]))
+  })
+  test('DIFF-1183 a film that is swapped for a list of other files', async () => {
+    // It is known as a film, and nobody has looked at it again when an app asks for what is made from it. Its twin stays a film.
+    const d = join(tmp, 'swapped'), long = file('Red Tide (2019)'), at = n => join(d, `${n} (2002)`, `${n} (2002).mp4`), put = n => { mkdirSync(dirname(at(n)), { recursive: true }); copyFileSync(long, at(n)) }
+    put('Swap'); put('Twin'); mkdirSync(away, { recursive: true }); copyFileSync(long, join(away, 'long.mp4')); symlinkSync(join(away, 'long.mp4'), join(dirname(at('Swap')), 'part'))
+    assert.equal((await api.post('/Library/VirtualFolders?name=Swapped&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: d }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204)
+    const find = async n => (await api.movies('fields=Path')).Items.find(i => i.Path === at(n) && i.RunTimeTicks > 0)
+    await scan(api, 'both films', async () => await find('Swap') && await find('Twin')); writeFileSync(at('Swap'), 'ffconcat version 1.0\nfile part\nduration 20\n')
+    const ask = { DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac' }] }, MaxStreamingBitrate: 200000 }, got = {}
+    for (const n of ['Swap', 'Twin']) {
+      const { Id } = await find(n), stream = (await api.post(`/Items/${Id}/PlaybackInfo`, ask)).json.MediaSources[0].TranscodingUrl.replace('master', 'main'), list = await api.get(stream), piece = list.text.split('\n').find(l => l && !l.startsWith('#'))
+      got[n] = [(await api.get(new URL(piece, server.url + stream).href.slice(server.url.length))).status === 200]
+      // Jellyfin makes these while it scans, or in a task, and not when they are asked for.
+      if (TARGET === 'peebee') for (const p of [`/Videos/${Id}/Trickplay/320/0.jpg`, `/Items/${Id}/Images/Primary`]) got[n].push((await api.get(p)).status === 200)
+    }
+    await api.del('/Library/VirtualFolders?name=Swapped')
+    assert.deepEqual(got, differs({ jellyfin: { Swap: [true], Twin: [true] }, peebee: { Swap: [false, false, false], Twin: [true, true, true] } }))
+  })
+})
+
 describe('who may call what', { concurrency: false }, () => {
   before(filled)
   test('AUTH-11 every call, by everybody', async () => {
