@@ -52,7 +52,7 @@ if [ -n "$jellyfin" ]; then
   [ -e "$jellyfin/data/jellyfin.db" ] || jellyfin="$jellyfin/data"
   [ -e "$jellyfin/data/jellyfin.db" ] || stop "there is no data/jellyfin.db in ${jellyfin%/data}. Give the folder that Jellyfin calls its data path"
   # It keeps its database open as long as it runs. That can be seen from here, also when it runs in a container.
-  if systemctl is-active --quiet jellyfin || find -L /proc/[0-9]*/fd -maxdepth 1 -samefile "$jellyfin/data/jellyfin.db" 2>/dev/null | grep -q .; then
+  if systemctl is-active --quiet jellyfin || find -L /proc/[0-9]*/fd -maxdepth 1 -printf '%D:%i\n' 2>/dev/null | grep -qx "$(stat -L -c %d:%i "$jellyfin/data/jellyfin.db")"; then
     stop 'Jellyfin is still running. Stop it, and keep it from starting again: systemctl disable --now jellyfin, or if it is in a container, stop that'
   fi
 fi

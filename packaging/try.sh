@@ -79,7 +79,7 @@ if [ -d /root/jellyfin ]; then
   db=data/jellyfin.db; [ -e /var/lib/jellyfin/$db ] || db=data/$db
   unshare -m sh -c "mount --bind /var/lib/jellyfin /mnt; exec sleep 600 <>/mnt/$db" & other=$!; sleep 1
   # shellcheck disable=SC2086
-  if move $names; then fail 'moved while Jellyfin was running in a container'; fi; grep -q 'Jellyfin is still running' /tmp/said || fail "$(cat /tmp/said)"; kill $other
+  if move $names; then fail 'moved while Jellyfin was running in a container'; fi; grep -q 'Jellyfin is still running' /tmp/said || fail "$(cat /tmp/said)"; kill $other; wait $other || true
   if move; then fail 'moved without the films'; fi; grep -q "isn't here.*--folder" /tmp/said && grep -q 'nothing was moved' /tmp/said || fail "$(cat /tmp/said)"
   clean() { [ ! -e /var/lib/peebee/from-jellyfin ] && [ ! -e /run/systemd/system/peebee.service.d ] || fail 'left what it only needed for the move'; }
   clean; [ ! -e /var/lib/peebee/in-use ] || fail 'half moved'
