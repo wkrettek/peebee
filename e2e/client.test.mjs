@@ -1,6 +1,7 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
 import { test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createServer, request } from 'node:http'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -156,6 +157,17 @@ scenario('APP-44 only administrators add libraries', async () => {
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
   try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
+scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
+  const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
+  try {
+    await home(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits'); await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' })
+    await turns('Can download', p => !p.EnableContentDownloading); await turns('Can use it away from home', p => !p.EnableRemoteAccess); await turns('Sees every library', p => !p.EnableAllFolders); await turns('Sees Shows', p => p.EnabledFolders.length === 1)
+    await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
+    await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    // They see it at once, and have no such button.
+    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
+  } finally { await api.del(`/Users/${kid.Id}`) }
+})
 
 // --- finding something to watch ---------------------------------------------------------------
 scenario('APP-10 home shows only rows that have something', async () => {
@@ -283,6 +295,24 @@ scenario('APP-27 subtitles can be turned on and off', async () => {
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
+})
+scenario('APP-1190 a film from television has its shape and clean edges', async () => {
+  // 16 by 9 in 720 by 576 dots, 50 moments a second in 25 pictures, and white bars that move across.
+  const dir = mkdtempSync(join(tmpdir(), 'television-')); mkdirSync(join(dir, 'Televised (2004)'))
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=720x576:r=50:d=8,geq=lum='if(lt(mod(X-N*4+7200\\,180)\\,60)\\,235\\,16)':cb=128:cr=128", '-vf', 'interlace,setsar=64/45', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '25', '-flags', '+ildct+ilme', '-x264opts', 'tff=1', '-pix_fmt', 'yuv420p', join(dir, 'Televised (2004)/Televised (2004).mkv')])
+  assert.equal((await addLibrary(api, 'Television', 'movies', dir)).status, 204)
+  try {
+    await scan(api, 'the recording', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Televised' && i.RunTimeTicks > 0)); await home(); await library('Television'); await app.click('Televised', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    // Every shot has to be clean, so nothing is asserted while waiting for the film.
+    const { width } = await app.size(), look = async () => { const f = join(dir, 'shot.png'); await app.screenshot(f); return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'crop=iw:200:0:240', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: 1e8 }) }
+    await until('the film', async () => (await look()).filter(v => v > 200).length > 200 * width / 8, 15000); let left = width, right = 0
+    for (let n = 0; n < 4; n++) {
+      const dots = await look(), far = (a, b) => Math.abs(dots[a] - dots[b]) > 40; let rags = 0
+      for (let i = width; i < dots.length - width; i++) { if (dots[i] > 150) { left = Math.min(left, i % width); right = Math.max(right, i % width) } if (far(i, i - width) && far(i, i + width) && !far(i - width, i + width)) rags++ }
+      assert.ok(rags < 100, `${rags} ragged dots`); await sleep(230)
+    }
+    assert.ok(left < 60 && right > width - 60, `from ${left} to ${right} of ${width}`)
+  } finally { await api.del('/Library/VirtualFolders?name=Television'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-28 a film that cannot be played says so', async () => {
   const dir = join(person.home, 'broken'), name = 'Lost Reel (1999)'; mkdirSync(join(dir, name), { recursive: true })

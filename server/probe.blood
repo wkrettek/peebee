@@ -43,6 +43,9 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
         t.height = int_at(s, "height")
         t.fps = ratio(text_at(s, "avg_frame_rate"))
         t.level = int_at(s, "level")
+        let dots = ratio(text_at(s, "sample_aspect_ratio").replace(":", "/"))
+        // A film that says nothing gives 0:1, and what no screen has is damage.
+        if dots > 0.1 && dots < 10.0 { t.dots = dots }
         t.laced = match text_at(s, "field_order") { "tt" | "bb" | "tb" | "bt" => true, _ => false }
         t.channels = int_at(s, "channels")
         t.rate = int_at(s, "sample_rate")

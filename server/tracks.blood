@@ -123,7 +123,17 @@ pub fn range(i: peebee.Item) -> str {
 priv fn known_as(codec: str) -> str { match codec { "hdmv_pgs_subtitle" => "PGSSUB", "dvd_subtitle" => "DVDSUB", "dvb_subtitle" => "DVBSUB", _ => codec.clone() } }
 
 /// `16:9` for a picture 1920 wide and 1080 high.
+/// How wide a picture looks, counted in dots as high as they are wide.
+pub fn shown_width(t: peebee.Track) -> i64 { (t.width.to_f64() * t.dots + 0.5).to_i64() }
+/// Whether a picture has to be stretched. A thousandth off is somebody's rounding.
+pub fn is_stretched(t: peebee.Track) -> bool { t.dots < 0.99 || t.dots > 1.01 }
+
 priv fn shape(width: i64, height: i64) -> str {
+    // Stretched dots seldom come out even.
+    for (w, h) in [(16i64, 9i64), (4, 3)] {
+        let off = width * h - height * w
+        if off != 0 && (if off < 0 { -off } else { off }) * 200 < height * w { return "$w:$h" }
+    }
     let a = width
     let b = height
     while b != 0 {
@@ -155,14 +165,14 @@ pub fn begin(mut j: peebee.J, t: peebee.Track, index: i64, path: str) {
     if video {
         j.n("Width", t.width)
         j.n("Height", t.height)
-        j.s("AspectRatio", shape(t.width, t.height))
+        j.s("AspectRatio", shape(shown_width(t), t.height))
         j.n("BitDepth", t.bits)
         j.n("Level", t.level)
         j.s("PixelFormat", t.pixels)
         j.raw("AverageFrameRate", "${t.fps}")
         j.raw("RealFrameRate", "${t.fps}")
         if t.codec == "h264" { j.b("IsAVC", true) }
-        j.b("IsAnamorphic", false)
+        j.b("IsAnamorphic", is_stretched(t))
     }
     if t.kind == "Audio" {
         j.n("Channels", t.channels)

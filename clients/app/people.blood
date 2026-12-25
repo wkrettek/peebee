@@ -1,0 +1,208 @@
+/// The people who use the server, and what each may see and do. For administrators.
+namespace peebee.app
+
+pub struct Person {
+    pub id: str, pub name: str
+    /// All of their policy as the server gave it, because it wants all of it back.
+    pub policy: std.json.Value
+}
+
+/// What can be limited, as the switch for it.
+@derive(Eq)
+pub enum Limit { SignIn, Admin, Play, Download, Away, Every, Library(str), Age(Option<i64>) }
+
+/// The highest ratings to choose from. Jellyfin counts them as ages.
+const AGES: [i64; 6] = [0, 6, 10, 13, 16, 18]
+
+fn yes(p: std.json.Value, name: str) -> bool { p.get_view(name) is .Some(.Bool(true)) }
+fn listed(p: std.json.Value, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if p.get_view(name) is .Some(l) { for i in 0..l.len() { if l.at_view(i) is .Some(x) && x.as_str() is .Some(s) { out.push(s) } } }
+    out
+}
+/// `p` with another value for `name`.
+fn with(p: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let found = false
+    if p is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == name {
+                found = true
+                out.push(name, value)
+            } else { out.push(keys[i], values[i]) }
+        }
+    }
+    if !found { out.push(name, value) }
+    out.finish()
+}
+
+/// Whether the switch is on.
+pub fn Person.may(p: Person, what: Limit) -> bool {
+    match what {
+        .SignIn => !yes(p.policy, "IsDisabled")
+        .Admin => yes(p.policy, "IsAdministrator")
+        .Play => yes(p.policy, "EnableMediaPlayback")
+        .Download => yes(p.policy, "EnableContentDownloading")
+        .Away => yes(p.policy, "EnableRemoteAccess")
+        .Every => yes(p.policy, "EnableAllFolders")
+        .Library(id) => listed(p.policy, "EnabledFolders").any({ x => no_dashes(x) == no_dashes(id) })
+        .Age(most) => p.age() == most
+    }
+}
+pub fn Person.age(p: Person) -> Option<i64> { if p.policy.get_view("MaxParentalRating") is .Some(n) { n.as_i64() } else { .None } }
+/// An ID without dashes.
+fn no_dashes(id: str) -> str { std.text.lower(id.replace("-", "")) }
+
+/// Turns a switch over, or chooses an age.
+fn Person.turn(mut p: Person, what: Limit) {
+    let on = p.may(what)
+    let (name, to): (str, bool) = match what {
+        .SignIn => ("IsDisabled", on)
+        .Admin => ("IsAdministrator", !on)
+        .Play => ("EnableMediaPlayback", !on)
+        .Download => ("EnableContentDownloading", !on)
+        .Away => ("EnableRemoteAccess", !on)
+        .Every => ("EnableAllFolders", !on)
+        .Library(id) => {
+            let all = listed(p.policy, "EnabledFolders")
+            if on { all.retain { x => no_dashes(x) != no_dashes(id) } } else { all.push(id.clone()) }
+            p.policy = with(p.policy, "EnabledFolders", std.json.Value.parse(std.json.encode<Vec<str>>(all)) ?? return)
+            return
+        }
+        .Age(most) => {
+            p.policy = with(with(p.policy, "MaxParentalRating", if most is .Some(n) { std.json.Value.from_i64(n) } else { std.json.Value.Null }), "MaxParentalSubRating", .Null)
+            return
+        }
+    }
+    p.policy = with(p.policy, name, .Bool { value: to })
+}
+
+fn App.person(a: App, id: str) -> Option<u64> { a.people.find_index({ p => p.id == id }) }
+
+fn App.ask_people(mut a: App) {
+    a.ask(.People, "GET", "/Users", "")
+    a.ask(.Folders, "GET", "/Library/VirtualFolders", "")
+}
+fn App.got_people(mut a: App, v: std.json.Value) {
+    // What was changed since is newer than this.
+    if a.waiting.any({ w => w.want is .Limited }) { return }
+    a.people = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(x) && x.get_view("Policy") is .Some(p) { a.people.push(Person { id: text(x, "Id"), name: text(x, "Name"), policy: p.to_owned() }) } }
+}
+fn App.got_folders(mut a: App, v: std.json.Value) {
+    a.folders = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(x) { a.folders.push(View { id: text(x, "ItemId"), name: text(x, "Name"), kind: text(x, "CollectionType") }) } }
+}
+
+/// Changes a limit here and on the server. One change is sent at a time, so that none can overtake a later one.
+fn App.limit(mut a: App, id: str, what: Limit) {
+    let at = a.person(id) ?? return
+    // Nobody locks themselves out.
+    if a.people[at].id == a.me.user && what is .SignIn | .Admin { return }
+    a.people[at].turn(what)
+    a.note = ""
+    a.failed = .None
+    if a.waiting.any({ w => w.want is .Limited }) {
+        if !a.unsaved.contains(id) { a.unsaved.push(id.clone()) }
+    } else { a.save_limits(id) }
+}
+fn App.save_limits(mut a: App, id: str) {
+    let at = a.person(id) ?? return
+    a.ask(.Limited, "POST", "/Users/$id/Policy", a.people[at].policy.encode())
+}
+fn App.limited(mut a: App, status: u64) {
+    if status < 200 || status > 299 {
+        a.unsaved = []
+        // Shows what is true on the server.
+        a.ask_people()
+        a.note = if status == 0 { "Can't reach the server, so that wasn't saved" } else if status == 403 { "There has to be an administrator who can sign in" } else { "That wasn't saved. The server answered with an error ($status)" }
+        return
+    }
+    if !a.unsaved.is_empty() { if (try a.unsaved.remove(0)) is .Ok(next) { a.save_limits(next) } }
+}
+
+/// What someone's limits are, in a few words.
+fn Person.sum(p: Person) -> str {
+    if !p.may(.SignIn) { return "Switched off" }
+    let out: Vec<str> = []
+    if p.may(.Admin) { out.push("Administrator") }
+    if !p.may(.Every) { out.push("some libraries") }
+    if p.age() is .Some(n) { out.push("up to $n") }
+    if !p.may(.Play) { out.push("no playing") }
+    if !p.may(.Download) { out.push("no downloading") }
+    if !p.may(.Away) { out.push("only at home") }
+    if out.is_empty() { "No limits" } else { std.text.join(out, ", ") }
+}
+
+/// The switches for someone, with their names.
+fn App.switches(a: App, p: Person) -> Vec<(str, str, Limit)> {
+    let out: Vec<(str, str, Limit)> = []
+    if p.id != a.me.user {
+        out.push(("sign-in", "Can sign in", .SignIn))
+        out.push(("admin", "Is an administrator", .Admin))
+    }
+    out.push(("play", "Can play", .Play))
+    out.push(("download", "Can download", .Download))
+    out.push(("away", "Can use it away from home", .Away))
+    out.push(("every", "Sees every library", .Every))
+    if !p.may(.Every) { for f in a.folders { out.push(("library-${f.id}", "Sees ${f.name}", .Library(f.id.clone()))) } }
+    out
+}
+
+fn people(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let room = v.width() - 2.0 * EDGE
+    v.col("people", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
+        top(a, "People", mut v)
+        note(a, t, mut v)
+        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            for p in a.people {
+                v.col(p.id, ui.Box { gap: 4.0 }) { mut v =>
+                    named_button(mut v, "name", p.name, room, t, .OpenPerson(p.id.clone()))
+                    quiet(mut v, "limits", p.sum(), t)
+                }
+            }
+        }
+    }
+}
+
+/// A switch with its name. The one in `ui.kit` has no tick here, because that comes from a font of symbols.
+fn tick(mut v: ui.View<Msg>, key: str, label: str, on: bool, t: ui.Theme, move msg: Msg) {
+    v.stack(key, ui.Box { h: .Fixed(36.0) }) { mut v =>
+        let button = v.scope_id().child("action")
+        v.button_box("action", label, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) }), move msg)
+        v.describe_switch(on)
+        v.row("face", ui.Box { h: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            v.decorative()
+            let square = v.style(ui.Style { radius: 4.0, bg: .Some(if on { t.accent } else { t.bg }), border: .Some(if on { t.accent } else { t.muted }), border_w: 1.5, focus_for: button })
+            v.col("box", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: square }) { mut v =>
+                if on {
+                    v.text("mark", "✓", v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD) }))
+                    v.decorative()
+                }
+            }
+            v.text("words", label, v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_REGULAR) }))
+            v.decorative()
+        }
+    }
+}
+
+fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let room = std.num.min(v.width() - 2.0 * EDGE, 520.0)
+    let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+    v.col("person", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
+        let at = a.person(id)
+        top(a, if at is .Some(n) { a.people[n].name } else { "People" }, mut v)
+        note(a, t, mut v)
+        let .Some(n) = at else { return }
+        let p = a.people[n]
+        v.scroll("limits", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for (key, label, what) in a.switches(p) { tick(mut v, key, label, p.may(what), t, .Limit { id: id.clone(), what: what.clone() }) }
+            lines(mut v, "age-is", if p.age() is .Some(most) { "Sees films and shows rated up to $most. Those whose rating isn't known are hidden." } else { "Sees films and shows of every rating" }, font, room)
+            v.row("ages", ui.Box { gap: 6.0 }) { mut v =>
+                button(mut v, "any", "Any", .Limit { id: id.clone(), what: .Age(.None) })
+                for n in AGES { button(mut v, "up-to-$n", "$n", .Limit { id: id.clone(), what: .Age(.Some(n)) }) }
+            }
+            if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { lines(mut v, "more", "There are limits by tags, hours or devices too. They count, but can't be changed here yet.", font, room) }
+        }
+    }
+}
