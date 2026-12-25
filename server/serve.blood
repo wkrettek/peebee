@@ -634,7 +634,8 @@ priv fn Loop.limits(s: Loop, i: u64) -> http.ConnLimits {
 priv fn is_upload(start: [u8]) -> bool {
     if start.len() < 5 || start[0..5] != b"POST " { return false }
     let line = std.bytes.to_str(start[0..std.num.min(std.bytes.find_byte(start, 0, start.len(), '\n'), 200)]) ?? return false
-    std.text.ascii_lower_str(line).contains("/images/")
+    let low = std.text.ascii_lower_str(line)
+    low.contains("/images/") || low.contains("/userimage")
 }
 
 /// Takes the first `n` bytes, which are one request.
@@ -740,6 +741,6 @@ test "connections fit in the files we may open" {
 }
 
 test "only a picture may be large" {
-    assert is_upload(b"POST /Items/00/Images/Primary HTTP/1.1\r\nHost: x\r\n") && is_upload(b"POST /emby/items/00/images/primary?a=b HTTP/1.1\r\n")
+    assert is_upload(b"POST /UserImage?userId=0 HTTP/1.1\r\n") && is_upload(b"POST /Items/00/Images/Primary HTTP/1.1\r\nHost: x\r\n") && is_upload(b"POST /emby/items/00/images/primary?a=b HTTP/1.1\r\n")
     assert !is_upload(b"POST /Items/00 HTTP/1.1\r\nReferer: /images/\r\n") && !is_upload(b"GET /Items/00/Images/Primary HTTP/1.1\r\n") && !is_upload(b"") && !is_upload(b"POST ")
 }

@@ -22,11 +22,11 @@ const tmp = mkdtempSync(join(tmpdir(), 'peebee-days-')), LONG = 'movies/Long Dri
 const put = (from, to) => { mkdirSync(join(to, '..'), { recursive: true }); copyFileSync(join(MEDIA, from), to) }
 const LIBRARIES = { Ones: 'movies', Twos: 'movies', Shows: 'tvshows' }
 /// Things that can be taken away and put back, by name: the library, and whether it is long.
-const FILMS = { 'Long A': ['Ones', true], 'Long B': ['Ones', true], 'Short A': ['Ones', false], 'Long C': ['Twos', true], 'Short B': ['Twos', false], 'S01E01': ['Shows', false], 'S01E02': ['Shows', false], 'S02E01': ['Shows', false] }
+const FILMS = { 'Long A': ['Ones', true], 'Long B': ['Ones', true], 'Short A': ['Ones', false], 'Long C': ['Twos', true], 'Short B': ['Twos', false], 'S01E01': ['Shows', false], 'S01E02': ['Shows', true], 'S02E01': ['Shows', false] }
 /// The names its file may have in its folder. All of them are the same film (DIFF-19, DIFF-20), and two at once are versions.
 const file = (f, name) => { const [library] = FILMS[f], d = join(tmp, name ? 'here' : 'away', library); return library === 'Shows' ? join(d, 'Tales (2020)', `Season ${f.slice(1, 3)}`, `Tales ${f}${name === 'b' ? ' 720p' : ''}.mp4`) : join(d, `${f} (2001)`, `${f} (2001)${name === 'b' ? ' - 720p' : ''}.mp4`) }
 const FORMS = ['a', 'b', 'ab', '']
-for (const [f, [library, long]] of Object.entries(FILMS)) { for (const n of ['a', '']) put(library === 'Shows' ? EPISODE : long ? LONG : SHORT, file(f, n)) }
+for (const [f, [library, long]] of Object.entries(FILMS)) { for (const n of ['a', '']) put(long ? LONG : library === 'Shows' ? EPISODE : SHORT, file(f, n)) }
 /// Moves files until each film has the form in `forms`. A second version is copied beside it and then named, as a careful person does.
 const arrange = (was, forms) => { for (const f of Object.keys(FILMS)) if (was[f] !== forms[f]) {
   for (const n of 'ab') { if (was[f].includes(n) && !forms[f].includes(n)) rmSync(file(f, n)); else if (!was[f].includes(n) && forms[f].includes(n)) { mkdirSync(join(file(f, n), '..'), { recursive: true }); copyFileSync(file(f, ''), `${file(f, n)}.part`); renameSync(`${file(f, n)}.part`, file(f, n)) } }
@@ -40,7 +40,7 @@ const STAYS = { 'Stays Ones': 'Ones', 'Stays Twos': 'Twos', 'Stays S01E01': 'Sho
 // `users`: by handle, {name, pw, prefs, shown}. `sessions`: by handle, {user, device}. `watches`: `user/film`.
 // `soft` holds the resume points since the last one that has to be on the disk, and `maybe` those that a crash may
 // have gone back to while nobody could see it.
-const fresh = () => ({ users: { root: { name: USER, pw: PASS, prefs: '', shown: '' } }, sessions: { root: { user: 'root', device: 'root' } }, watches: {}, libraries: {}, forms: Object.fromEntries(Object.keys(FILMS).map(f => [f, 'a'])), listed: [], pictures: {} })
+const fresh = () => ({ users: { root: { name: USER, pw: PASS, prefs: '', shown: '' } }, sessions: { root: { user: 'root', device: 'root' } }, watches: {}, libraries: {}, forms: Object.fromEntries(Object.keys(FILMS).map(f => [f, 'a'])), listed: [], pictures: {}, chosen: {} })
 const NONE = { played: false, position: 0, plays: 0, favourite: false }
 const listing = w => { w.listed = Object.keys(FILMS).filter(f => w.libraries[FILMS[f][0]] !== undefined && w.forms[f]) }
 const parts = (w, item) => item === 'Tales' ? w.listed.filter(f => FILMS[f][0] === 'Shows') : w.listed.includes(item) ? [item] : []
@@ -62,7 +62,7 @@ function step(w, op) {
     case 'add user': if (!root) return 403; if (named(op.name)) return 400; w.users[op.id] = { name: op.name, pw: op.pw, prefs: '', shown: '' }; return 200
     case 'delete user':
       if (!root) return 403; if (!w.users[op.whom]) return 404; if (op.whom === 'root') return 400
-      delete w.users[op.whom]; drop(w, s => s.user === op.whom); for (const k of Object.keys(w.watches)) if (k.startsWith(`${op.whom}/`)) delete w.watches[k]
+      delete w.users[op.whom]; drop(w, s => s.user === op.whom); for (const kept of [w.watches, w.chosen]) for (const k of Object.keys(kept)) if (k.startsWith(`${op.whom}/`)) delete kept[k]
       return 204
     case 'password':
       if (op.whom !== me && !root) return 403; if (!w.users[op.whom]) return 404
@@ -85,6 +85,8 @@ function step(w, op) {
     }
     case 'play': case 'progress': case 'stop': {
       if (!w.listed.includes(op.item)) return 204
+      // A film with versions starts with the one that was played last.
+      if (op.kind === 'progress' && w.forms[op.item] === 'ab') w.chosen[key] = !!op.second
       const old = { ...NONE, ...w.watches[key] }, length = ticks[op.item], now = { ...old, soft: undefined }
       if (op.kind === 'play') now.plays++
       else {
@@ -101,10 +103,24 @@ function step(w, op) {
 }
 
 // ---- The server ----
-const server = await Server.fresh(); await finishSetup(server.url)
-const root = await new Api(server.url).as('root'), people = { root: root.userId }, tokens = { root }, items = {}, sockets = new Map()
+const server = await Server.fresh(), die = async () => { server.proc.kill('SIGKILL'); await server.exited; await server.start() }
+// Setting up is interrupted too. Whoever was told that the server is theirs still has it afterwards, and nobody else.
+{
+  const nobody = new Api(server.url, 'setup'), tries = [USER, 'other'].map(Name => nobody.post('/Startup/User', { Name, Password: PASS }).then(r => [Name, r.status], () => [Name, null]))
+  if (one(2)) await Promise.race(tries); else await sleep(below(400))
+  await die(); const won = (await Promise.all(tries)).filter(t => t[1] === 204).map(t => t[0]), name = (await nobody.get('/Startup/User')).json.Name
+  if (won.length > 1 || won.length && name !== won[0]) { console.log(`FOUND in setup, with seed ${seed}: ${won} was told yes, and the first user is "${name}"`); await server.close(); process.exit(1) }
+  if (name !== USER) { await server.close(); Object.assign(server, await Server.fresh()); await new Api(server.url, 'setup').post('/Startup/User', { Name: USER, Password: PASS }) }
+  {
+    const first = new Api(server.url, 'setup')
+    const done = first.post('/Startup/Complete').then(r => r.status, () => null); await (one(2) ? done : sleep(below(5))); await die()
+    if ((await done) === 204 && (await first.get('/Startup/User')).status !== 401) { console.log(`FOUND in setup, with seed ${seed}: it was finished, and is open again`); await server.close(); process.exit(1) }
+    if ((await first.get('/Startup/User')).status === 200) await first.post('/Startup/Complete')
+  }
+}
+const root = await new Api(server.url).as('root'), people = { root: root.userId }, tokens = { root }, items = {}, others = {}, sockets = new Map()
 const log = [], say = line => { log.push(line); if (log.length > 60) log.shift(); if (loud) console.log(line) }
-const list = async api => (await api.items('recursive=true&includeItemTypes=Movie,Episode,Series&fields=Path')).Items
+const list = async api => (await api.items('recursive=true&includeItemTypes=Movie,Episode,Series&fields=Path,MediaSources')).Items
 const called = i => i.Type === 'Series' ? basename(i.Path).replace(/ \(.*/, '') : basename(i.Path).replace(/^Tales /, '').replace(/( \(\d+\))?( - 720p| 720p)?\.mp4$/, '')
 
 const LANGUAGES = ['eng', 'ger', 'jpn']
@@ -128,21 +144,36 @@ const send = async op => {
     case 'remove library': return api.del(`/Library/VirtualFolders?name=${op.name}`)
     case 'favourite': return api.call(op.on ? 'POST' : 'DELETE', `/UserFavoriteItems/${id}?userId=${u}`)
     case 'mark': return api.call(op.on ? 'POST' : 'DELETE', `/UserPlayedItems/${id}?userId=${u}`)
-    default: return api.post(`/Sessions/Playing${{ play: '', progress: '/Progress', stop: '/Stopped' }[op.kind]}`, { ItemId: id, MediaSourceId: id, ...(op.at === null ? {} : { PositionTicks: op.at }), PlaySessionId: 'days' })
+    default: return api.post(`/Sessions/Playing${{ play: '', progress: '/Progress', stop: '/Stopped' }[op.kind]}`, { ItemId: id, MediaSourceId: op.second ? others[op.item] : id, ...(op.at === null ? {} : { PositionTicks: op.at }), PlaySessionId: 'days' })
   }
+}
+
+/// Every list has to agree with what the items say of themselves.
+async function agree(api, user, mine, seen) {
+  const u = `userId=${api.userId}`, all = Object.keys(mine), films = all.filter(f => f !== 'Tales'), stays = Object.keys(STAYS)
+  const ask = async path => { const r = await api.get(path); if (r.status !== 200) throw Error(`${path}: ${r.status}`); return r.json.Items.map(called) }
+  const same = (what, a, b, order) => { const [x, y] = [a, b].map(l => JSON.stringify(order ? l : l.filter(n => !stays.includes(n)).sort())); if (x !== y) seen.odd.push(`${what} for ${user.Name}: ${x}, not ${y}`) }
+  same('continue watching', await ask(`/UserItems/Resume?${u}&fields=Path`), films.filter(f => mine[f].PlaybackPositionTicks > 0).sort((a, b) => mine[a].LastPlayedDate < mine[b].LastPlayedDate ? 1 : -1), true)
+  const kinds = 'recursive=true&includeItemTypes=Movie,Episode&fields=Path', filters = { IsFavorite: d => d.IsFavorite, IsPlayed: d => d.Played, IsUnplayed: d => !d.Played, IsResumable: d => d.PlaybackPositionTicks > 0 }
+  const f = Object.keys(filters)[rounds % 4]; same(f, await ask(`/Items?${u}&${kinds}&filters=${f}`), films.filter(n => filters[f](mine[n])))
+  // The episode after the last one watched, or one that was begun in a show of which none is watched.
+  const episodes = films.filter(n => /^S\d/.test(n)).sort(), last = episodes.findLastIndex(e => mine[e].Played), next = last < 0 ? episodes.find(e => mine[e].PlaybackPositionTicks > 0) : episodes[last + 1]
+  same('next up', await ask(`/Shows/NextUp?${u}&fields=Path`), next ? [next] : [], true)
 }
 
 /// All that the server says it knows.
 async function look() {
   const good = async (r, what) => { if ((await r).status !== 200) throw Error(`${what}: ${(await r).status}`); return (await r).json }
   const users = await good(root.get('/Users'), 'listing users'), seen = { sessions: {}, users: {}, watches: {}, listed: {}, pictures: {}, odd: [] }
+  if ((await root.get('/Startup/User')).status !== 401) seen.odd.push('setup is open again')
   seen.libraries = (await good(root.get('/Library/VirtualFolders'), 'listing libraries')).map(l => l.Name).sort()
   for (const u of users) seen.users[u.Name] = { id: u.Id, admin: u.Policy.IsAdministrator, prefs: u.Configuration.SubtitleLanguagePreference }
   await Promise.all(Object.entries(tokens).map(async ([h, api]) => {
     const r = await api.get('/Users/Me'); if (r.status !== 200) { seen.sessions[h] = r.status; return }
     seen.sessions[h] = r.json.Id; if (seen.watches[r.json.Id]) return
     const mine = seen.watches[r.json.Id] = {}; seen.listed[r.json.Id] = []
-    for (const i of await list(api)) { const n = called(i); if (n !== 'Tales') seen.listed[r.json.Id].push(n); if (STAYS[n]) continue; if (items[n] && items[n] !== i.Id) seen.odd.push(`${n} has another ID now`); items[n] = i.Id; if (i.RunTimeTicks) ticks[n] = i.RunTimeTicks; mine[n] = i.UserData }
+    for (const i of await list(api)) { const n = called(i); if (n !== 'Tales') seen.listed[r.json.Id].push(n); if (STAYS[n]) continue; if (items[n] && items[n] !== i.Id) seen.odd.push(`${n} has another ID now`); items[n] = i.Id; if (i.RunTimeTicks) ticks[n] = i.RunTimeTicks; mine[n] = { ...i.UserData, first: i.MediaSources?.[0].Path, versions: i.MediaSources?.length }; for (const m of i.MediaSources ?? []) if (m.Id !== i.Id) others[n] = m.Id }
+    await agree(api, r.json, mine, seen)
     const shown = (await good(api.get('/DisplayPreferences/usersettings?client=days'), 'display settings')).CustomPrefs.a ?? ''; seen.users[r.json.Name].shown = shown
   }))
   await Promise.all(Object.keys(FILMS).filter(f => items[f]).map(async f => { const r = await fetch(`${server.url}/Items/${items[f]}/Images/Primary`), b = Buffer.from(await r.arrayBuffer()); seen.pictures[f] = r.status === 200 ? COLOURS.find(c => PICTURES[c].equals(b)) ?? 'another' : r.status }))
@@ -190,6 +221,7 @@ function wrong(w, seen, crashed) {
       const d = mine[f], m = { ...NONE, ...w.watches[`${h}/${f}`] }; if (!d) continue
       const positions = possible(m, crashed)
       same(`${f} for ${u.name}`, [d.Played, d.PlayCount, d.IsFavorite], [m.played, m.plays, m.favourite])
+      const [first, second] = FILMS[f][0] === 'Shows' ? 'ba' : 'ab', starts = w.forms[f] === 'ab' ? w.chosen[`${h}/${f}`] ? second : first : w.forms[f]; same(`the version of ${f} for ${u.name}`, [d.first, d.versions], [file(f, starts), w.forms[f].length])
       if (!positions.includes(d.PlaybackPositionTicks)) bad.push(`${f} for ${u.name}: at ${d.PlaybackPositionTicks}, not ${positions}`)
     }
     const all = parts(w, 'Tales'), left = all.filter(f => !w.watches[`${h}/${f}`]?.played).length
@@ -241,7 +273,7 @@ function invent(w, busy) {
     case 'picture': case 'no picture': admin(); if (!item() || op.item === 'Tales') return null; op.colour = kind === 'picture' ? pick(COLOURS) : undefined; break
     default:
       if (!item()) return null
-      if (kind === 'favourite' || kind === 'mark') { op.on = !one(3); if (one(12)) op.about = from } else { if (op.item === 'Tales') return null; const long = ticks[op.item] ?? 4e9; op.at = one(10) ? null : below(20) * Math.trunc(long / 19) }
+      if (kind === 'favourite' || kind === 'mark') { op.on = !one(3); if (one(12)) op.about = from } else { if (op.item === 'Tales') return null; const long = ticks[op.item] ?? 4e9; op.at = one(10) ? null : below(20) * Math.trunc(long / 19); if (kind === 'progress' && w.forms[op.item] === 'ab' && others[op.item]) op.second = one(2) }
   }
   return op
 }

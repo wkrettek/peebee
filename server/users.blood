@@ -1,7 +1,7 @@
 /// Users and what they may do.
 namespace peebee.users
 
-pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     match a.route {
         "GET users/me" => .Some(one(st, a.user()?.id)?)
         // Apps ask for this to offer names on the sign-in screen. A stranger is told none.
@@ -15,7 +15,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let _ = a.admin()?
             let j = peebee.J.new()
             j.open("[")
-            for u in st.users { peebee.dto.user(mut j, u, st.server) }
+            for u in st.users { peebee.dto.user(mut j, u, st) }
             j.close("]")
             .Some(j.reply())
         }
@@ -44,6 +44,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             // Without an administrator, nobody could look after the server again.
             if u.admin && !st.users.any({ o => o.admin && !o.rights.off && o.id != a.ids[0] }) { fail peebee.Refuse { status: 400 } }
             st.remove_user(a.ids[0])?
+            peebee.pictures.forget(a.ids[0], mut st)?
             .Some(peebee.status(204))
         }
         _ => .None
@@ -99,7 +100,7 @@ priv fn many(v: std.json.Value, name: str) -> Vec<str> fails { peebee.Refuse } {
 priv fn one(st: peebee.State, id: peebee.Id) -> peebee.Answer fails { peebee.Refuse } {
     let .Some(u) = st.user(id) else { fail peebee.Refuse { status: 404 } }
     let j = peebee.J.new()
-    peebee.dto.user(mut j, u, st.server)
+    peebee.dto.user(mut j, u, st)
     j.reply()
 }
 

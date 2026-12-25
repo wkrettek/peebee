@@ -180,6 +180,38 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.space()
             button(mut v, "go", "Sign in", .SignIn)
             note(a, t, mut v)
+            servers(a, t, mut v)
+        }
+    }
+}
+
+/// Servers to choose from: those that a search found, or else those near this computer. The Tab key only goes
+/// to what is in the window, so the rest is behind a button and not further down.
+fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let list = if a.found.is_empty() { a.near } else { a.found }
+    if a.hunting || list.is_empty() { return }
+    let room = std.num.min(v.width() - 2.0 * EDGE, 340.0)
+    let most: u64 = if v.height() >= 600.0 { 4 } else { 1 }
+    let from = if a.further < list.len() { a.further } else { 0 }
+    v.row("servers-are", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+        quiet(mut v, "words", if a.found.is_empty() { "Servers near you" } else { "Servers there" }, t)
+        if list.len() > most { button(mut v, "more", "More servers", .Further(from + most)) }
+    }
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 6.0 })
+    let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    v.col("servers", ui.Box { gap: 8.0 }) { mut v =>
+        for n in from..std.num.min(from + most, list.len()) {
+            let f = list[n]
+            // Two lines, because the address is what tells two servers apart, however long their names are.
+            v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(46.0) }) { mut v =>
+                v.button_box("open", f.label(), .Fill, .Fill, face, .Choose(f.address.clone()))
+                v.col("face", ui.Box { h: .Fill, justify: .Center, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
+                    for (key, words, ink) in [("title", f.title(), t.text), ("place", f.place(), t.muted)] {
+                        v.text(key, wrap(mut v, words, font, room - 40.0, 1)[0], v.style(ui.Style { color: .Some(ink), font }))
+                        v.decorative()
+                    }
+                }
+            }
         }
     }
 }

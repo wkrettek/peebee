@@ -19,6 +19,10 @@ pub struct Rights {
     pub mute: bool = false
     /// Can play films, but not download them.
     pub stay: bool = false
+    /// How many devices may be signed in at once. 0 is any number.
+    pub most: i64 = 0
+    /// Can only sign in on `devices`, by the names that apps give them.
+    pub known: bool = false, pub devices: Vec<str> = []
     /// Sees only `libraries`, by their IDs.
     pub some: bool = false, pub libraries: Vec<str> = []
     /// The highest rating they may see, and the kinds of which they may see none without a rating: `Movie`, `Series`.
@@ -35,6 +39,9 @@ pub struct Fact { pub age: Option<i64> = .None, pub finer: i64 = 0, pub tags: Ve
 /// Whether some items may be out of sight.
 pub fn Rights.narrow(r: Rights) -> bool { r.some || r.choosy() }
 priv fn Rights.choosy(r: Rights) -> bool { r.age is .Some(_) || !r.unrated.is_empty() || !r.never.is_empty() || !r.only.is_empty() }
+
+/// Whether they may sign in on a device.
+pub fn Rights.device(r: Rights, id: str) -> bool { !r.known || r.devices.any({ d => d.eq_ignore_ascii_case(id) }) }
 
 pub fn Rights.library(r: Rights, id: peebee.Id) -> bool { !r.some || r.libraries.contains(id.hex()) }
 
@@ -75,9 +82,10 @@ priv const DAYS: [str; 10] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thurs
 pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
     // An app sends all of it. Something short must not lift every limit. Jellyfin looks for the same.
     if !v.is_object() || peebee.field(v, "AuthenticationProviderId").is_empty() { fail peebee.Refuse { status: 400 } }
-    let r = Rights { off: yes(v, "IsDisabled", false)?, home: !yes(v, "EnableRemoteAccess", true)?, mute: !yes(v, "EnableMediaPlayback", true)?, stay: !yes(v, "EnableContentDownloading", true)?, some: !yes(v, "EnableAllFolders", true)?, age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
+    let r = Rights { off: yes(v, "IsDisabled", false)?, home: !yes(v, "EnableRemoteAccess", true)?, mute: !yes(v, "EnableMediaPlayback", true)?, stay: !yes(v, "EnableContentDownloading", true)?, some: !yes(v, "EnableAllFolders", true)?, known: !yes(v, "EnableAllDevices", true)?, most: std.num.max(number(v, "MaxActiveSessions")? ?? 0, 0), age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
     for one in words(v, "EnabledFolders")? { r.libraries.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
     r.unrated = words(v, "BlockUnratedItems")?
+    r.devices = words(v, "EnabledDevices")?
     r.never = words(v, "BlockedTags")?
     r.only = words(v, "AllowedTags")?
     if v.get_view("AccessSchedules") is .Some(list) && !list.is_null() {
@@ -122,6 +130,9 @@ pub fn write(mut j: peebee.J, r: Rights) {
     j.b("EnableMediaPlayback", !r.mute)
     j.b("EnableContentDownloading", !r.stay)
     j.b("EnableAllFolders", !r.some)
+    j.b("EnableAllDevices", !r.known)
+    j.raw("EnabledDevices", std.json.encode<Vec<str>>(r.devices))
+    j.n("MaxActiveSessions", r.most)
     if r.age is .Some(a) { j.n("MaxParentalRating", a) }
     if r.finer is .Some(f) { j.n("MaxParentalSubRating", f) }
     j.raw("EnabledFolders", std.json.encode<Vec<str>>(r.libraries))
