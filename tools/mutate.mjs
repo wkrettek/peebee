@@ -2,6 +2,7 @@
 //
 //   . ~/.peebee/env && node tools/mutate.mjs [--for SECONDS] [--seed N] [--again] [FILE ...]
 //   node tools/mutate.mjs --list [FILE ...]      what it would change
+//   node tools/mutate.mjs --quick [FILE ...]     what the file's own unit tests don't notice, in minutes
 //
 // FILE is such as `guard` for server/guard.blood. It works in a copy, so you can go on editing. What it has
 // tried is kept in ~/.peebee/mutate/tried, and the next run goes on from there; --again starts afresh.
@@ -14,11 +15,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..'), home = join(process.env.PEEBEE_TOOLS ?? join(process.env.HOME, '.peebee'), 'mutate')
-const args = process.argv.slice(2), files = []; let seconds = 600, seed = Date.now() % 1e6, list = false, again = false
-while (args.length) { const a = args.shift(); if (a === '--for') seconds = +args.shift(); else if (a === '--seed') seed = +args.shift(); else if (a === '--list') list = true; else if (a === '--again') again = true; else files.push(a) }
+const args = process.argv.slice(2), files = []; let seconds = 600, seed = Date.now() % 1e6, list = false, again = false, quick = false
+while (args.length) { const a = args.shift(); if (a === '--for') seconds = +args.shift(); else if (a === '--seed') seed = +args.shift(); else if (a === '--list') list = true; else if (a === '--again') again = true; else if (a === '--quick') quick = true; else files.push(a) }
 
 /** The tests most likely to notice a change to a file. They only go first: in the end all of them run. */
-const AREAS = { api: 'AUTH BROWSE', auth: 'AUTH', users: 'USER', guard: 'AUTH', scan: 'LIB SHOW', names: 'LIB SHOW', beside: 'SUBS', store: 'WATCH LIB USER SYS', watch: 'WATCH', first: 'PICK', pick: 'PICK HLS',
+const AREAS = { api: 'AUTH BROWSE', auth: 'AUTH', users: 'USER', guard: 'AUTH', rights: 'LIMIT USER', art: 'IMG', apps: 'SYS', tracks: 'PLAY PICK HLS', previews: 'IMG', environment: 'LIB', scan: 'LIB SHOW', names: 'LIB SHOW', beside: 'SUBS', store: 'WATCH LIB USER SYS', watch: 'WATCH', first: 'PICK', pick: 'PICK HLS',
   hls: 'HLS SUBS', media: 'HLS SUBS', keys: 'HLS', cues: 'SUBS', files: 'PLAY', serve: 'PLAY SYS', browse: 'BROWSE SHOW', dto: 'BROWSE SHOW IMG', ready: 'BROWSE', pictures: 'IMG', live: 'LIVE', notice: 'LIB', header: 'LIB PICK', probe: 'LIB PICK' }
 
 /** The code with the inside of comments, strings and characters blanked out. Every place stays where it was. */
@@ -72,8 +73,9 @@ if (list) { for (const m of every) console.log(`${m.file}:${m.line}  ${m.was}  -
 const copy = join(home, 'copy'), tried = join(home, 'tried'); mkdirSync(home, { recursive: true }); if (again) rmSync(tried, { force: true })
 const before = new Set(existsSync(tried) ? readFileSync(tried, 'utf8').split('\n').map(l => l.split(' | ').slice(1).join(' | ')) : [])
 for (const f of ['server', 'e2e', 'tools', 'SPEC.md', ...readdirSync(repo).filter(f => /\.(blood|lock)$/.test(f))]) { rmSync(join(copy, f), { recursive: true, force: true }); cpSync(join(repo, f), join(copy, f), { recursive: true }) }
-// Working out a password's hash is most of what the tests wait for, so here it is made easy.
-{ const f = join(copy, 'server/auth.blood'), s = readFileSync(f, 'utf8'), easy = s.replace('ROUNDS: u32 = 210000', 'ROUNDS: u32 = 1000').replace('"210000.', '"1000.'); if (easy.includes('210000')) throw Error('the rounds in auth.blood have moved'); writeFileSync(f, easy) }
+// Working out a password's hash is most of what the tests wait for, so here it is made easier. USER-6 deletes someone 30 ms
+// after they began to change theirs, so it can't be made much easier.
+{ const f = join(copy, 'server/auth.blood'), s = readFileSync(f, 'utf8'), easy = s.replace('ROUNDS: u32 = 210000', 'ROUNDS: u32 = 70000').replace('"210000.', '"70000.'); if (easy.includes('210000')) throw Error('the rounds in auth.blood have moved'); writeFileSync(f, easy) }
 const env = { ...process.env, PEEBEE: join(copy, 'mutant') }; for (const v of Object.keys(env)) if (v.startsWith('NODE_TEST')) delete env[v]
 const blood = (...a) => spawnSync('blood', a, { cwd: copy, env, encoding: 'utf8', timeout: 300000 })
 const build = () => /ok: built/.test((r => r.stdout + r.stderr)(blood('build', 'peebee.main', '--dev', '-o', 'mutant')))
@@ -98,14 +100,21 @@ console.log(`${every.length} possible changes, ${todo.length} left to try. Seed 
 blood('pkg', 'fetch'); if (!build()) throw Error("the code doesn't build even without a change")
 const sound = createHash('sha256'); for (const d of ['server', 'e2e']) for (const f of readdirSync(join(copy, d)).filter(f => /\./.test(f)).sort()) sound.update(readFileSync(join(copy, d, f)))
 const passed = join(home, 'passed'), now = sound.digest('hex')
-if (!existsSync(passed) || readFileSync(passed, 'utf8') !== now) { const wrong = (await firstFailure()) ?? unit(); if (wrong) throw Error(`fails even without a change: ${wrong}`); writeFileSync(passed, now) }
+if (!quick && (!existsSync(passed) || readFileSync(passed, 'utf8') !== now)) { const wrong = (await firstFailure()) ?? unit(); if (wrong) throw Error(`fails even without a change: ${wrong}`); writeFileSync(passed, now) }
 
 const end = Date.now() + seconds * 1000, count = { noticed: 0, missed: 0, unbuilt: 0 }
+/** Makes one change, has `look` see to it, and takes it back. */
+const changed = async (m, look) => { const file = join(copy, m.file), good = readFileSync(file, 'utf8'), lines = good.split('\n'); lines[m.line - 1] = m.whole; writeFileSync(file, lines.join('\n')); try { return await look() } finally { writeFileSync(file, good) } }
+const say = (m, what, by) => { count[what]++; appendFileSync(tried, `${what} | ${key(m)}\n`); if (what === 'missed' || by && !quick) console.log(`${what === 'missed' ? 'MISSED ' : 'noticed'} ${m.file}:${m.line}  ${m.was}  ->  ${m.now}${by ? `   (${by})` : ''}`) }
+// A file's own unit tests take a second, and all the others a minute or more. So those go first, for every change.
+for (let n = todo.length - 1; n >= 0 && Date.now() < end; n--) {
+  const m = todo[n], own = () => { const r = blood('test', '--engine', 'vm', '-x', m.file); return r.stdout + r.stderr }
+  if (/ failed=[1-9]/.test(await changed(m, own))) { say(m, 'noticed'); todo.splice(n, 1) } else if (quick) console.log(`${m.file}:${m.line}  ${m.was}  ->  ${m.now}`)
+}
+console.log(`${count.noticed} noticed by the files' own unit tests, ${todo.length} not.`); if (quick) process.exit()
 while (todo.length && Date.now() < end) {
-  const m = todo.splice(rnd(todo.length), 1)[0], file = join(copy, m.file), good = readFileSync(file, 'utf8'), lines = good.split('\n'); lines[m.line - 1] = m.whole; writeFileSync(file, lines.join('\n'))
-  let by = null, what = 'unbuilt'; const began = Date.now()
-  if (build()) { const areas = AREAS[m.file.match(/(\w+)\.blood/)[1]].split(' '); by = (await firstFailure(areas)) ?? unit() ?? (await elsewhere()); what = by ? 'noticed' : 'missed' }
-  writeFileSync(file, good); count[what]++; appendFileSync(tried, `${what} | ${key(m)}\n`)
-  if (what !== 'unbuilt') console.log(`${what === 'missed' ? 'MISSED ' : 'noticed'} ${m.file}:${m.line}  ${m.was}  ->  ${m.now}   (${by ? `${by}, ` : ''}${Math.round((Date.now() - began) / 1000)} s)`)
+  const m = todo.splice(rnd(todo.length), 1)[0]; let by = null, what = 'unbuilt'
+  await changed(m, async () => { if (build()) { const areas = AREAS[m.file.match(/(\w+)\.blood/)[1]].split(' '); by = (await firstFailure(areas)) ?? unit() ?? (await elsewhere()); what = by ? 'noticed' : 'missed' } })
+  say(m, what, by)
 }
 console.log(`${count.noticed} noticed, ${count.missed} missed, ${count.unbuilt} that the compiler refused. ${todo.length} left.`)
