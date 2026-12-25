@@ -132,12 +132,24 @@ function work() {
     queueMicrotask(() => jobs[name](data))
   }
 }
+// The host only makes buttons for what is in the window. When the one with the focus leaves it, the app
+// still knows, but the browser gives the focus to the page, and the host doesn't take it back from there.
+// So the surface holds it until there is a button again.
+const surface = document.getElementById('surface')
+let away = false
+function hold(id) {
+  const at = document.activeElement
+  away = !!id && (at === document.body || at === surface)
+  if (!away) return
+  const button = document.querySelector(`#access [data-id="${id.toString(16).padStart(16, '0')}"]`)
+  if (button || at !== surface) (button ?? surface).focus({ preventScroll: true })
+  away = !button
+}
+
 function onFrame(frame) {
   if (!ui) return
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
-  // When the button with the focus goes away, the browser gives the focus to the page, and the host
-  // doesn't take it back from there. It does from its own element.
-  if (frame?.focus && document.activeElement === document.body) { document.getElementById('surface').focus({ preventScroll: true }); queueMicrotask(() => send()) }
+  hold(frame?.focus)
   work()
   guard()
   due ||= requestAnimationFrame(() => { due = 0; if (!ui.dead) mirror(take('app_seen') ?? []) })
@@ -159,6 +171,11 @@ try {
   // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
   const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }
   addEventListener('keydown', e => {
+    // With no button to have them, these are for the control that is out of the window.
+    if (away && (e.key === 'Tab' || e.key === 'Enter') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault(); send(EV.key, e.shiftKey ? 2 : 0, e.key === 'Tab' ? 9 : 13)
+      return
+    }
     const key = moves[e.key], playing = film.shown()
     if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     if (playing ? !/Left|Right/.test(e.key) : e.target.tagName === 'INPUT') return

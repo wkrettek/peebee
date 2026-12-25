@@ -107,6 +107,8 @@ pub enum Msg {
     Search(ui.FieldChange)
     /// Empties the search box.
     StopSearching
+    /// Scrolls the list on this screen to its end, or its start, and leaves the focus where it is.
+    Far { end: bool }
     /// Moves the focus within a list.
     Step(Way)
     /// The list has moved along, so the control can have the focus. Only the last `trip` counts.
@@ -155,6 +157,12 @@ pub struct App {
     behind: Vec<Place> = []
     /// Whether the focus is in a list, so that the arrow keys move through it.
     in_list: bool = false
+    /// The line that the focus is on. It is drawn wherever the list is, or the focus would be lost.
+    focus_line: u64 = 0
+    /// Whether that line is out of the window.
+    adrift: bool = false
+    /// Set when the list has to scroll to its end or its start.
+    far: Option<bool> = .None
     /// Where a key is moving the focus to, and the line that is on.
     going: ui.Id = ui.Id.none(), going_line: u64 = 0, trip: u64 = 0
     /// What should have the focus next, after going back or moving through a list.
@@ -352,6 +360,7 @@ fn App.come_back(mut a: App) {
     a.refocus = was.focus
     a.focus = was.focus
     a.focus_y = was.y
+    a.placed()
 }
 
 pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
@@ -398,6 +407,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.look()
         }
         .StopSearching => a.search.set("")
+        .Far { end } => a.far = .Some(end)
         .Step(way) => if a.step(way) {
             a.trip += 1
             cmds.after(std.time.millis(1), .Arrive { trip: a.trip, tries: 8 })
