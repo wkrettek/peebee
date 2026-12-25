@@ -73,7 +73,7 @@ pub fn read(path: str, bell: std.sync.Channel<()>) -> Option<peebee.Media> needs
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
     cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-i", "file:$path"]
     try {
-        let m = parse(output(cmd, bell)?.to_str()?)?
+        let m = parse(output(cmd, { => bell.is_closed() })?.to_str()?)?
         if m.ticks > 0 { .Some(m) } else { .None }
     } catch {
         std.sys.IoError { path: what, kind } => {
@@ -87,7 +87,7 @@ pub fn read(path: str, bell: std.sync.Channel<()>) -> Option<peebee.Media> needs
 
 /// Runs `cmd` and gives what it wrote. It looks up every second, so a file on a drive that no longer
 /// answers can't keep the server from stopping.
-priv fn output(cmd: std.sys.Command, bell: std.sync.Channel<()>) -> std.bytes.Bytes needs { std.sys.Process } fails { std.sys.IoError } {
+pub fn output(cmd: std.sys.Command, over: () -> bool) -> std.bytes.Bytes needs { std.sys.Process } fails { std.sys.IoError } {
     let kid = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
     let out = std.bytes.Bytes.new()
     let waited: u64 = 0
@@ -98,14 +98,14 @@ priv fn output(cmd: std.sys.Command, bell: std.sync.Channel<()>) -> std.bytes.By
             .Ok(_) => {}
             .Err(e) => {
                 waited += 1
-                if !(e.kind is .TimedOut) || waited >= PATIENCE || bell.is_closed() {
+                if !(e.kind is .TimedOut) || waited >= PATIENCE || over() {
                     failed = .Some(e.clone())
                     break
                 }
             }
         }
     }
-    // Ends ffprobe if it's still there.
+    // Ends it if it's still there.
     kid.abort()
     if failed is .Some(e) { fail e }
     out

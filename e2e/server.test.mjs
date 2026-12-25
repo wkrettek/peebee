@@ -1078,6 +1078,25 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     await scan(api, 'the pictures', async () => (await pictured()).filter(i => i.ImageTags.Primary).length === 4)
     for (const i of await pictured()) { const r = await api.anon().get(`/Items/${i.Id}/Images/Primary`, { anonymous: true }); assert.equal(r.status, 200, i.Name); assert.match(r.type, i.Name.includes('Three') ? /png/ : /jpeg/, i.Name) }
   })
+  test('IMG-8 a picture from the film itself', async () => {
+    const root = mkdtempSync(join(tmp, 'still-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a]), at = (...p) => { mkdirSync(join(root, ...p.slice(0, -1)), { recursive: true }); return join(root, ...p) }
+    // Red for a second, then green, and blue from the ninth second on. About a tenth of 20 s is in the green.
+    const film = join(tmp, 'still.mp4'), cover = join(tmp, 'still.jpg'), clip = c => ['-f', 'lavfi', '-t', `${{ red: 1, green: 7, blue: 12 }[c]}`, '-i', `color=${c}:size=320x180:rate=10`]
+    ff(...clip('red'), ...clip('green'), ...clip('blue'), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', film); ff('-f', 'lavfi', '-i', 'color=white:size=200x300', '-frames:v', '1', cover)
+    copyFileSync(film, at('films', 'Still One (2001)', 'Still One (2001).mp4')); copyFileSync(film, at('shows', 'Still Show (2001)', 'Season 01', 'Still Show S01E01.mp4')); copyFileSync(film, at('none', 'Still None (2001)', 'Still None (2001).mp4'))
+    ff('-i', film, '-i', cover, '-map', '0', '-map', '1', '-c', 'copy', '-disposition:v:1', 'attached_pic', at('films', 'Still Cover (2001)', 'Still Cover (2001).mp4'))
+    const add = (name, kind, dir, from) => api.post(`/Library/VirtualFolders?name=${name}&collectionType=${kind}&refreshLibrary=false`, { LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(root, dir) }], TypeOptions: ['Movie', 'Series', 'Season', 'Episode'].map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: from })) } })
+    for (const [n, k, d, f] of [['StillFilms', 'movies', 'films', ['Embedded Image Extractor', 'Screen Grabber']], ['StillShows', 'tvshows', 'shows', ['Embedded Image Extractor', 'Screen Grabber']], ['StillNone', 'movies', 'none', []]]) assert.equal((await add(n, k, d, f)).status, 204)
+    const found = async () => (await api.items('recursive=true&includeItemTypes=Movie,Episode&searchTerm=still')).Items
+    await scan(api, 'the films without pictures', async () => { const f = await found(); return f.length === 4 && f.filter(i => i.ImageTags.Primary).length === 3 })
+    const all = await found(), colour = async (n, q = '') => {
+      const r = await api.anon().get(`/Items/${all.find(i => i.Name.includes(n)).Id}/Images/Primary${q}`, { anonymous: true }); if (r.status !== 200) return r.status
+      assert.match(r.type, /^image\/jpeg/); const f = join(tmp, 'still-got.jpg'); writeFileSync(f, r.buf); const { width, height } = probe(f).streams[0]
+      const [red, green, blue] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'scale=1:1,format=rgb24', '-f', 'rawvideo', '-']); return `${width}x${height} ${[red, green, blue].map(c => c > 90 ? 1 : 0).join('')}`
+    }
+    assert.equal(await colour('One'), '320x180 010'); assert.equal(await colour('One', '?maxWidth=160'), '160x90 010'); assert.equal(await colour('S01E01'), '320x180 010'); assert.equal(await colour('Cover'), '200x300 111')
+    assert.equal(await colour('None'), 404); assert.deepEqual(all.find(i => i.Name.includes('None')).ImageTags, {})
+  })
   test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
     // 600 by 900, 900 by 500, and one with transparent parts.
     const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])

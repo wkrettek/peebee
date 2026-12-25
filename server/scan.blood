@@ -76,18 +76,33 @@ priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> p
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
     let folders: Vec<str> = []
     let watched = true
+    let stills = true
     for (k, v) in a.query { if k.eq_ignore_ascii_case("paths") { folders.push(v.clone()) } }
     if req.body_bytes().len() > 0 {
         let body = peebee.body_of(req)?
         if body.get_view("LibraryOptions") is .Some(o) {
             if o.get_view("EnableRealtimeMonitor") is .Some(.Bool(on)) { watched = on }
+            stills = takes_stills(o, kind)
             if o.get_view("PathInfos") is .Some(list) { for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } } }
         }
     }
     for f in folders { if !(kind_of(f) is .Dir) { fail peebee.Refuse { status: 400 } } }
-    st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders, watched })?
+    st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders, watched, stills })?
     if a.q_is("refreshLibrary", "true") { st.scan_all() }
     peebee.status(204)
+}
+
+/// Whether a library's options let films have a picture from their own file. An app that says nothing about it means yes.
+priv fn takes_stills(options: std.json.Value, kind: str) -> bool {
+    let .Some(types) = options.get_view("TypeOptions") else { return true }
+    for i in 0..types.len() {
+        let .Some(t) = types.at_view(i) else { continue }
+        if peebee.field(t, "Type") != (if kind == "movies" { "Movie" } else { "Episode" }) { continue }
+        let .Some(from) = t.get_view("ImageFetchers") else { return true }
+        for n in 0..from.len() { if from.at_view(n) is .Some(f) && (f.as_str() == .Some("Screen Grabber") || f.as_str() == .Some("Embedded Image Extractor")) { return true } }
+        return false
+    }
+    true
 }
 
 /// What `path` is, once links are followed.
@@ -294,6 +309,7 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     // When this copy of the file came here. Its own date may be years older.
     i.added = std.num.max(st.changed.ns, st.modified.ns)
     i.beside = beside(i.path, texts, job)
+    i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
     if !same { i.media = peebee.header.read(i.path, st.len) ?? (peebee.probe.read(i.path, bell) ?? peebee.Media {}) }
     out.found.push(peebee.Found { item: move i, same })
