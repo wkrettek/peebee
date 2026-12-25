@@ -11,7 +11,8 @@ for what in "$@"; do
   case "$what" in
     web)
       rm -rf "$out/web.new"; mkdir -p "$out/web.new"
-      blood build peebee.web --emit cdylib --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
+      # Small comes first here: it has to be loaded and compiled before anything shows (PERF-11).
+      blood build peebee.web --emit cdylib --opt z --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
       node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new"
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
       cp web/index.html web/peebee.js web/player.js web/finger.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png "$out/web.new/"
