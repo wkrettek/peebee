@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS awaited(
+  user TEXT NOT NULL, path TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
+  PRIMARY KEY(user, path)) WITHOUT ROWID;
 """
 
 /// The 128-bit name of an item, a user, a library or a sign-in. Written as 32 hex digits.
@@ -239,6 +242,11 @@ pub struct State {
     /// The part of `order` that is each show's.
     priv shows: Map<Id, (u64, u64)> = Map.new()
     priv watches: Map<Seen, Watch> = Map.new()
+    /// What users did in Jellyfin with files that no scan has found yet, by path. It waits for as long as it takes:
+    /// a drive may be mounted later.
+    priv awaited: Map<str, Vec<(Id, Watch)>> = Map.new()
+    /// They have just come from there, so the first scan says what it didn't find.
+    priv moving: bool = false
     /// The tracks that viewers chose last.
     priv choices: Map<Seen, first.Choice> = Map.new()
     /// Resume points that are only in memory, and when the first of them came.
@@ -287,6 +295,9 @@ priv struct ItemRow {
     place: i64, id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
     series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, versions: str, poster: str, poster_modified: i64, still: i64
 }
+
+@derive(sql.Row)
+priv struct AwaitedRow { user: str, path: str, played: i64, position: i64, plays: i64, favourite: i64, last: i64 }
 
 @derive(sql.Row)
 priv struct WatchRow { user: str, item: str, played: i64, position: i64, plays: i64, favourite: i64, last: i64 }
@@ -348,6 +359,9 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT user, item, played, position, plays, favourite, last FROM watches".query_as<WatchRow>()? {
         let w = Watch { played: r.played != 0, position: r.position, plays: r.plays, favourite: r.favourite != 0, last: r.last }
         st.watches.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, w)
+    }
+    for r in move sql"SELECT user, path, played, position, plays, favourite, last FROM awaited".query_as<AwaitedRow>()? {
+        st.await(r.path, stored(r.user)?, Watch { played: r.played != 0, position: r.position, plays: r.plays, favourite: r.favourite != 0, last: r.last })
     }
     for r in move sql"SELECT item, kind, modified FROM uploads".query_as<UploadRow>()? { st.uploads.insert(stored(r.item)?, Upload { kind: r.kind, modified: r.modified }) }
     for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
@@ -495,7 +509,10 @@ pub fn State.save_more(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Std
         std.sys.Stdio.eprintln("peebee: could not save: $e")
         return
     } }
-    if s.removed == s.gone.len() && s.written == s.changed.len() { st.take_in(move s) } else { st.saving = .Some(move s) }
+    if s.removed == s.gone.len() && s.written == s.changed.len() {
+        st.take_in(move s)
+        st.recall() catch { e => std.sys.Stdio.eprintln("peebee: could not save what was watched in Jellyfin: $e") }
+    } else { st.saving = .Some(move s) }
 }
 /// For a change that must not be overtaken by the rest of a scan.
 priv fn State.finish_saving(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } { while st.is_saving() { st.save_more() } }
@@ -539,6 +556,66 @@ pub fn State.watched_by(st: State, user: Id) -> Vec<(Id, Watch)> {
     let values = st.watches.values_view()
     for i in 0..keys.len() { if keys[i].user == user { out.push((keys[i].item, values[i])) } }
     out
+}
+
+priv fn State.await(mut st: State, path: str, user: Id, w: Watch) {
+    let all = st.awaited.remove(path) ?? []
+    all.push((user, w))
+    st.awaited.insert(path.clone(), all)
+}
+
+/// Takes over what comes from Jellyfin, all of it or nothing, and finishes setup.
+pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fails { sql.Error } {
+    if old.server is .Some(id) { st.server = id }
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"UPDATE settings SET value = ${st.server.hex()} WHERE name = 'server'")?
+        for u in mut old.users {
+            // Nobody can sign in with this one, and finding that out takes as long as for any other.
+            if u.hash.is_empty() { u.hash = auth.NOBODY.clone() }
+            let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin, prefers) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, ${bit(u.admin)}, ${std.json.encode<first.Settings>(u.prefers)})")?
+        }
+        for s in old.sessions { let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version})")? }
+        for l in old.libraries { let _ = tx.exec(sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})")? }
+        for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
+        let _ = tx.exec(sql"INSERT INTO settings(name, value) VALUES('ready', '1')")?
+    }?
+    for s in old.seen { st.await(s.path, s.user, s.watch) }
+    for s in old.sessions { st.sessions.insert(s.token, s.clone()) }
+    st.users = std.mem.take(mut old.users)
+    st.libraries = std.mem.take(mut old.libraries)
+    st.libraries.sort_by { a, b => a.name.cmp(b.name) }
+    st.ready = true
+    st.moving = true
+    st.scan_all()
+}
+
+/// Gives the files that have been found what users did with them in Jellyfin. What someone did here since wins.
+priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.Error } {
+    if st.awaited.is_empty() { return }
+    let found: Vec<(str, Id)> = []
+    for i in st.items {
+        // A season has its show's folder, and that is the show's.
+        if i.kind != .Season && st.awaited.contains(i.path) { found.push((i.path.clone(), i.id)) }
+        for v in i.versions { if st.awaited.contains(v.path) { found.push((v.path.clone(), i.id)) } }
+    }
+    for (path, id) in found {
+        for (user, then) in st.awaited.get_cloned(path) ?? [] {
+            if st.user(user) is .None { continue }
+            let now = st.watch(user, id)
+            let w = if now.last > then.last { now } else { then }
+            st.set_watches(user, [(id, Watch { plays: std.num.max(now.plays, then.plays), favourite: now.favourite || then.favourite, ..w })])?
+        }
+        let _ = sql"DELETE FROM awaited WHERE path = $path".exec()?
+        let _ = st.awaited.remove(path)
+    }
+    if !st.moving { return }
+    st.moving = false
+    if st.awaited.is_empty() {
+        std.sys.Stdio.eprintln("peebee: every film and episode that someone watched in Jellyfin is here")
+        return
+    }
+    std.sys.Stdio.eprintln("peebee: ${st.awaited.len()} that someone watched in Jellyfin have not been found. They get it back when they turn up:")
+    for path in st.awaited.keys_view() { std.sys.Stdio.eprintln("  $path") }
 }
 
 /// Records what `user` did. Give the whole of each `Watch`, starting from what [[State.watch]] says.

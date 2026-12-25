@@ -1,0 +1,48 @@
+// Moves from a real Jellyfin to Peebee, as someone at home would: use the one, stop it, start the other in its
+// place. Needs both programs, so it isn't part of the server's tests, which use a small database made by hand.
+//   e2e/run.sh move
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Api, PASS, TARGET, USER, readyServer, sleep, until } from './lib.mjs'
+assert.equal(TARGET, 'jellyfin', 'run it with e2e/run.sh move')
+
+const root = dirname(dirname(fileURLToPath(import.meta.url))), bin = process.env.PEEBEE ?? join(root, 'build/peebee'), ok = t => console.log(`✔ ${t}`)
+const { server, admin } = await readyServer(), kid = (await admin.post('/Users/New', { Name: 'guppy', Password: 'guppy-Pass' })).json
+await admin.post('/Users/New', { Name: 'nemo', Password: 'nemo-Pass' }).then(r => admin.post(`/Users/${r.json.Id}/Policy`, { ...r.json.Policy, MaxParentalRating: 10 }))
+const tv = await admin.as('tv', 'guppy', 'guppy-Pass'), nemo = await admin.as('nemo-tv', 'nemo', 'nemo-Pass')
+const red = await tv.movie('Red Tide'), long = await tv.movie('Long Drift'), ep = (await tv.episodes())[1]
+await tv.watched(red.Id); await tv.watchTo(long.Id, 100); await tv.favourite(long.Id); await tv.watched(ep.Id); await tv.favourite((await tv.show()).Id); await nemo.watched(red.Id)
+await tv.post('/Users/Configuration', { ...kid.Configuration, SubtitleMode: 'Always', SubtitleLanguagePreference: 'fre' }); await sleep(1000)
+const before = { id: (await tv.get('/System/Info/Public')).json.Id, long: await tv.state(long.Id), red: await tv.state(red.Id) }; await server.stop()
+
+const files = (d, at = '') => readdirSync(join(d, at), { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(d, join(at, e.name)) : [join(at, e.name)])
+const print = () => { const h = createHash('sha256'); for (const f of files(server.dir).sort()) h.update(f).update(readFileSync(join(server.dir, f))).update(`${statSync(join(server.dir, f)).mtimeMs}`); return h.digest('hex') }
+const old = print(), data = join(mkdtempSync(join(tmpdir(), 'move-')), 'peebee')
+let log = '', proc
+const start = async (...more) => {
+  log = ''; proc = spawn(bin, ['--data', data, '--port', `${server.port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d }); const gone = new Promise(r => proc.on('exit', r))
+  return Promise.race([gone, until('Peebee', async () => (await fetch(`${server.url}/System/Ping`)).ok, 20000).then(() => 'up')])
+}
+const stop = () => new Promise(r => { proc.on('exit', r); proc.kill('SIGTERM') })
+try {
+  assert.equal(await start('--jellyfin', join(server.dir, 'data')), 'up', log)
+  // The same address and the same sign-in, as an app that knows nothing of this has them.
+  assert.equal((await tv.get('/System/Info/Public')).json.Id, before.id); assert.equal((await tv.get('/Users/Me')).json.Id, kid.Id); ok('apps stay signed in, on what they take for the same server')
+  await until('the scan', async () => (await tv.items('recursive=true&includeItemTypes=Movie,Episode')).Items.length === 8 && /someone watched in Jellyfin (is here|have)/.test(log), 30000)
+  const now = async n => (await tv.movie(n)).UserData, l = await now('Long Drift'), r = await now('Red Tide')
+  assert.deepEqual([r.Played, r.PlayCount, r.LastPlayedDate?.slice(0, 19)], [true, before.red.PlayCount, before.red.LastPlayedDate.slice(0, 19)]); assert.deepEqual([l.Played, l.IsFavorite, l.PlaybackPositionTicks], [false, true, before.long.PlaybackPositionTicks]); ok('watched, when, resume point and favourite')
+  assert.deepEqual((await tv.episodes()).map(e => e.UserData.Played), [false, true, false]); assert.equal((await tv.show()).UserData.IsFavorite, true); ok('episodes, and a favourite show')
+  assert.equal((await admin.get('/Users/Me')).json.Policy.IsAdministrator, true); assert.equal((await admin.movie('Red Tide')).UserData.Played, false); ok('the administrator is one, with a history of their own')
+  const as = (n, p) => new Api(server.url, `new-${n}`).signIn(n, p).then(r => r.status); assert.deepEqual([await as('guppy', 'guppy-Pass'), await as(USER, PASS), await as('guppy', 'wrong')], [200, 200, 401]); ok('everyone keeps their password')
+  assert.deepEqual([(await nemo.get('/Users/Me')).status, await as('nemo', 'nemo-Pass')], [401, 401]); assert.match(log, /nemo may not see or do everything/)
+  const n = (await admin.get('/Users')).json.find(u => u.Name === 'nemo'); assert.equal((await admin.post(`/Users/Password?userId=${n.Id}`, { NewPw: 'again-Pass' })).status, 204); const back = await admin.as('nemo-new', 'nemo', 'again-Pass'); assert.equal((await back.movie('Red Tide')).UserData.Played, true); ok('someone with limits waits for an administrator, and loses nothing')
+  const conf = (await tv.get('/Users/Me')).json.Configuration; assert.deepEqual([conf.SubtitleMode, conf.SubtitleLanguagePreference], ['Always', 'fre']); ok('settings')
+  await stop(); assert.equal(print(), old); assert.deepEqual(readdirSync(data).filter(f => /copy/.test(f)), []); ok("nothing in Jellyfin's folder has changed, and no copy of it is left")
+  assert.equal(await start('--jellyfin', join(server.dir, 'data')), 'up'); assert.match(log, /set up already/); assert.equal((await now('Red Tide')).Played, true); await stop(); ok('starting again with the same option changes nothing')
+  await server.start(); assert.equal((await tv.get('/Users/Me')).status, 200); assert.equal((await tv.state(red.Id)).Played, true); ok('and Jellyfin still works, for whoever wants to go back')
+} finally { if (proc?.exitCode === null) proc.kill('SIGKILL'); if (log) console.log(log.trim().replace(/^/gm, '    ')); await server.close().catch(() => {}); rmSync(dirname(data), { recursive: true, force: true }) }
