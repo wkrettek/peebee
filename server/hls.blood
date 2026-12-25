@@ -276,11 +276,11 @@ priv fn picture_words(v: peebee.Track) -> str {
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 priv fn sound_words(codec: str) -> str { match codec { "ac3" => "ac-3", "eac3" => "ec-3", "opus" => "opus", "flac" => "fLaC", "mp3" => "mp4a.40.34", _ => "mp4a.40.2" } }
 
+priv fn called(codec: str, profile: str, level: i64, bits: i64) -> str { picture_words(peebee.Track { index: 0, kind: "Video", codec: codec.clone(), profile: profile.clone(), width: 3840, height: 2160, level, bits }) }
 test "what a playlist calls a picture" {
-    let v = peebee.Track { index: 0, kind: "Video", codec: "av1", profile: "Main", width: 3840, height: 2160, level: 12, bits: 10 }
-    assert picture_words(v) == "av01.0.12M.10" && picture_words(peebee.Track { level: 0, bits: 8, ..v }) == "av01.0.00M.08"
-    assert picture_words(peebee.Track { codec: "hevc", profile: "Main 10", level: 150, ..v }) == "hvc1.2.4.L150.B0"
-    assert picture_words(peebee.Track { codec: "vp9", profile: "Profile 2", level: 0, ..v }) == "vp09.02.51.10"
+    assert called("av1", "Main", 12, 10) == "av01.0.12M.10" && called("av1", "Main", 0, 8) == "av01.0.00M.08"
+    assert called("hevc", "Main 10", 150, 10) == "hvc1.2.4.L150.B0" && called("hevc", "Main", 0, 8) == "hvc1.1.6.L153.B0"
+    assert called("vp9", "Profile 2", 0, 10) == "vp09.02.51.10"
 }
 
 priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {

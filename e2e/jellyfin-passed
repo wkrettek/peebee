@@ -93,6 +93,11 @@ f91c43a989be8370 HLS-5 stopping clears the temporary files
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
 0541917369811624 DIFF-4 a segment past the end
+b88ba2960437ca21 PICK-7 AV1 is played as it is by a device that takes it
+336d93742f366541 HLS-10 a late piece of a repacked film can be asked for first
+ea46b97c738ff483 DIFF-1500 what the list calls AV1
+2bab633819eef972 HLS-11 a device without the picture gets H.264
+a70c77fa4e68e0a3 HLS-11 DIFF-1501 on a slow line the picture is made smaller
 19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
 3f13606cc7987654 SUB-2 a subtitle comes with its address
 851918bb448897a1 SUB-3 subtitles as SRT and as a list
@@ -193,7 +198,5 @@ e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films tog
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
-9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
-84d8c653458cb608 IMG-10 DIFF-765 previews for seeking
 80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
