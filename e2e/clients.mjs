@@ -180,7 +180,11 @@ class Native extends Client {
     return { kind: ['menu', ...windows.includes(this.win) ? ['window'] : []], icons: [icon] }
   }
   async check() { if (this.proc.exitCode !== null || this.proc.signalCode) throw Error(`the client closed (${this.proc.exitCode ?? this.proc.signalCode}):\n${this.log}`) }
-  async close() { const done = new Promise(r => this.proc.exitCode === null ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.wm?.kill(); this.bus.kill(); this.x.kill() }
+  async close() {
+    const done = new Promise(r => this.proc.exitCode === null && !this.proc.signalCode ? this.proc.on('exit', r) : r()); this.proc.kill('SIGTERM'); await done; this.wm?.kill(); this.bus.kill(); this.x.kill()
+    // Killed by the signal, it couldn't have told the server anything.
+    if (this.proc.signalCode === 'SIGTERM') throw Error('the client was killed instead of closing')
+  }
 }
 
 /// A person at a computer: their saved settings live as long as this does, across restarts.

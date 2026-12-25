@@ -53,6 +53,12 @@ test "one server in several places is one, by HTTPS if it can" {
     assert sent_by(mut a)[0].1 == "https://nas/Users/AuthenticateByName"
 }
 
+test "a Jellyfin and the Peebee that took over from it are two" {
+    let a = typed("nas")
+    answer(mut a, [("http://nas:8096", "aa", "den"), ("http://nas:8097", "aa", "Peebee"), ("http://nas", "aa", "Peebee")])
+    assert sent_by(mut a).is_empty() && a.found.len() == 2 && a.found[1].address == "http://nas:8097"
+}
+
 test "with several servers someone has to choose" {
     let a = typed("nas")
     answer(mut a, [("http://nas:8097", "bb", "Peebee"), ("http://nas:8096", "aa", "den")])

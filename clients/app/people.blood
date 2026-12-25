@@ -202,7 +202,7 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 button(mut v, "any", "Any", .Limit { id: id.clone(), what: .Age(.None) })
                 for n in AGES { button(mut v, "up-to-$n", "$n", .Limit { id: id.clone(), what: .Age(.Some(n)) }) }
             }
-            if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 { lines(mut v, "more", "There are limits by tags or hours too. They count, but can't be changed here yet.", font, room) }
+            if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { lines(mut v, "more", "There are limits by tags, hours or devices too. They count, but can't be changed here yet.", font, room) }
         }
     }
 }

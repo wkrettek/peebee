@@ -58,6 +58,8 @@ pub struct Player {
     pub going: bool = true
     waiting: bool = false
     pub failed: bool = false
+    /// The place that is lost by starting over.
+    before: Option<Lost> = .None
     /// Whether the host has been given something to play.
     started: bool = false
     /// Set when the server was asked not to send the file as it is.
@@ -124,7 +126,8 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.failed = .None
     a.leave_place()
     a.screens.push(.Player)
-    a.player = Player { open: true, item: item.clone(), title: i.title.clone(), length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY }
+    a.player = Player { open: true, item: item.clone(), title: i.title.clone(), length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY, before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None } }
+    a.lost = .None
     a.ask_stream()
 }
 
@@ -235,6 +238,26 @@ fn App.cannot_play(mut a: App) {
     a.todo.push(.Stop)
 }
 
+/// Starts afresh a film that failed. The connection may have been gone for a moment, so what was given up on
+/// the way, such as playing the file as it is, gets another chance too.
+fn App.play_again(mut a: App) {
+    if !a.player.open || !a.player.failed { return }
+    // It gets a new session from the server, so the old one ends.
+    if a.player.told { a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", a.player.report()) }
+    a.player.told = false
+    a.player.failed = false
+    a.player.started = false
+    a.player.converted = false
+    a.player.encoded = false
+    a.player.going = true
+    a.player.waiting = true
+    a.player.alert = -1.0
+    a.player.awake = a.player.at + STAY
+    a.note = ""
+    a.failed = .None
+    a.ask_stream()
+}
+
 /// What the host's player says.
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
@@ -317,6 +340,9 @@ fn App.stop_playing(mut a: App) {
     if !a.player.open { return }
     let last = a.player.report()
     let told = a.player.told
+    let before = std.mem.take(mut a.player.before)
+    // Whoever got further than that has a better place now.
+    if told && before is .Some(l) && ticks(a.player.at) < l.position { a.lost = .Some(l.clone()) }
     for s in a.player.previews.sheets { if s.picture != 0 { a.todo.push(.Drop { id: s.picture }) } }
     a.player = Player {}
     a.fill_screen(false)
@@ -333,6 +359,7 @@ fn App.stop_playing(mut a: App) {
 
 /// The window is closing, or the browser is leaving the page. It may come back.
 fn App.closing(mut a: App) {
+    a.give_back_now()
     if !a.player.open { return }
     if !a.player.told { return }
     a.player.told = false
@@ -662,12 +689,14 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     v.space()
                     v.text("cannot", "Can't play this", v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) }))
                     v.describe(0, ALERT)
+                    button(mut v, "once more", "Try again", .PlayAgain)
                     v.space()
                 } else if p.waiting { {
                     v.text("wait", "Loading", v.style(ui.Style { color: .Some(t.text) }))
                     v.describe(0, STATUS)
                 } }
-                note(a, t, mut v)
+                // One way to try again is enough.
+                if !p.failed { note(a, t, mut v) }
                 let lines = p.line.split("\n")
                 if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
                 // It sticks out at the top of a box without any height, over the words, so that nothing moves for it.

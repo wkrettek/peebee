@@ -20,6 +20,8 @@ class Door {
     d.http = createServer((req, res) => {
       if (d.shut) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
+      // As a proxy does whose server is gone.
+      if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
       const pass = () => {
         const u = new URL(target)
         const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
@@ -35,7 +37,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = false }
+  mend() { this.shut = this.lost = false }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -402,6 +404,11 @@ scenario('APP-28 a film that cannot be played says so', async () => {
     await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
 })
+scenario('APP-1990 a film that failed can be tried again', async () => {
+  await home(); await film('Red Tide'); door.lost = true; await app.click('Play', 'button'); await app.see("Can't play this", { ms: 20000 })
+  door.mend(); await app.click('Try again', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide'); await moves()
+  assert.equal(await app.find("Can't play this"), undefined)
+})
 /// Whether there are light words in the bar at the bottom, against a dark blue film.
 const words = async () => {
   const { height } = await app.size(), f = join(person.home, 'bar.png'), { execFileSync } = await import('node:child_process'); await app.screenshot(f)
@@ -566,6 +573,19 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
   await app.press('toggle'); await app.see('Play', { role: 'button' }); await is('a pause', o => !o.going); await app.press('toggle'); await app.see('Pause', { role: 'button' }); await is('it to go on', o => o.going)
   await app.press('seek', 5); await until('5 s', async () => Math.abs(await app.position() - 5) <= 1.5, 4000); await app.press('skip', 10); await until('15 s', async () => await app.position() >= 14, 4000); await is('the jump', o => o.at >= 14)
   await app.press('stop'); await app.see('Mark watched', { role: 'button' }); await until('no film', async () => !(await app.outside()), 5000)
+})
+scenario('APP-1226 a lost place comes back', async () => {
+  const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }
+  await api.watchTo(Id, 100); await home(); await film('Long Drift'); await app.see('Resume from 1:40', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
+  await app.click('Mark watched', 'button'); await app.see('Marked as watched. You were at 1:40.'); await until('the server to have it', async () => (await at())[0])
+  await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
+  // "Play" where "Resume" was meant.
+  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
+  await app.click('Undo', 'button'); await app.gone('Undo'); await app.see('Resume from 1:40', { role: 'button' })
+  // Closing at once doesn't lose it again.
+  app = await person.reopen(); await app.see('Continue watching', { role: 'heading' }); assert.equal((await at()).join(), 'false,100')
+  // It is only there until the page is left.
+  await film('Long Drift'); await app.click('Mark watched', 'button'); await app.see('Undo', { role: 'button' }); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); await app.see('Mark unwatched', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

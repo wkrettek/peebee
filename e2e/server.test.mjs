@@ -1217,6 +1217,21 @@ describe('watch state', { concurrency: false }, () => {
     await api.watched((await api.show()).Id)
     assert.deepEqual((await api.episodes()).map(e => e.UserData.Played), [true, true, true])
   })
+  T('WATCH-1220 DIFF-1220 setting what is kept about an item', async () => {
+    const set = (id, body) => api.post(`/UserItems/${id}/UserData?userId=${api.userId}`, body), now = async () => { const s = await api.state(long); return [s.Played, s.PlaybackPositionTicks / 1e7, s.PlayCount, s.IsFavorite] }
+    await api.watched(long, false); await api.watchTo(long, 100); const plays = (await api.state(long)).PlayCount; await api.watched(long)
+    // As it was before it was marked.
+    const r = await set(long, { Played: false, PlaybackPositionTicks: 100e7 }); assert.equal(r.status, 200); assert.deepEqual([r.json.Played, r.json.PlaybackPositionTicks], [false, 100e7])
+    assert.deepEqual(await now(), [false, 100, plays, false]); assert.deepEqual(names((await api.get(`/UserItems/Resume?userId=${api.userId}`)).json), ['Long Drift'])
+    await set(long, { IsFavorite: true }); await set(long, { PlayCount: 3 }); await set(long, {}); await set(long, { Played: null }); assert.deepEqual(await now(), [false, 100, 3, true])
+    await set(long, { LastPlayedDate: '2020-01-02T03:04:05Z', IsFavorite: false }); assert.match((await api.state(long)).LastPlayedDate, /^2020-01-02T03:04:05/)
+    // Under 5%, which a player's report would drop.
+    await set(long, { PlaybackPositionTicks: 2e7 }); assert.deepEqual(await now(), [false, 2, 3, false])
+    for (const at of [-5e7, 9999e7]) assert.equal((await set(long, { PlaybackPositionTicks: at })).status, differs({ jellyfin: 200, peebee: 400 }))
+    await set(long, { PlaybackPositionTicks: 2e7 }); assert.equal((await set(long, { Played: 'yes' })).status, 400); assert.deepEqual(await now(), [false, 2, 3, false])
+    const show = (await api.show()).Id; await set(show, { Played: true, IsFavorite: true }); assert.deepEqual((await api.episodes()).map(e => e.UserData.Played), [false, false, false]); assert.equal((await api.state(show)).IsFavorite, true)
+    await set(show, { IsFavorite: false }); await set(long, { PlaybackPositionTicks: 0 }); assert.equal((await set(NOWHERE, {})).status, 404)
+  })
   T('WATCH-2 favourites', async () => {
     assert.equal((await api.favourite(red)).json.IsFavorite, true)
     assert.deepEqual(names(await api.items('recursive=true&filters=IsFavorite')), ['Red Tide'])
