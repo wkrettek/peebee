@@ -70,6 +70,10 @@ class Web extends Client {
     })
   }
   clickAt(x, y) { return this.page.mouse.click(x, y) }
+  /// Holds the pointer down at the first point and moves to the last. `release` lets go there.
+  async hold(...points) { await this.page.mouse.move(points[0].x, points[0].y); await this.page.mouse.down(); await this.pull(...points.slice(1)) }
+  async pull(...points) { for (const p of points) await this.page.mouse.move(p.x, p.y, { steps: 5 }) }
+  release() { return this.page.mouse.up() }
   type(text) { return this.page.keyboard.type(text) }
   key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
   screenshot(path) { return this.page.screenshot({ path }) }
@@ -119,6 +123,9 @@ class Native extends Client {
   x11(...args) { execFileSync('xdotool', args.map(String), { env: this.env, stdio: 'ignore' }) }
   async controls() { return existsSync(this.tree) ? JSON.parse(readFileSync(this.tree, 'utf8')) : [] }
   async clickAt(x, y) { this.x11('mousemove', Math.round(x), Math.round(y)); this.x11('click', 1) }
+  async hold(...points) { this.x11('mousemove', Math.round(points[0].x), Math.round(points[0].y)); this.x11('mousedown', 1); await this.pull(...points.slice(1)) }
+  async pull(...points) { for (const p of points) { this.x11('mousemove', Math.round(p.x), Math.round(p.y)); await sleep(50) } }
+  async release() { this.x11('mouseup', 1) }
   async type(text) { this.x11('type', '--delay', '15', text) }
   async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', up: 'Up', down: 'Down', home: 'Home', end: 'End', escape: 'Escape', enter: 'Return', tab: 'Tab', 'shift+tab': 'shift+Tab' }[k] ?? k) }
   async screenshot(path) { const { width, height } = await this.size(); execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`, '-i', `${this.display}.0+0,0`, '-frames:v', '1', path], { env: this.env }) }

@@ -220,10 +220,17 @@ pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.raw("RequiredHttpHeaders", "{}")
 }
 
-/// What a film's file is called among its versions: what its name adds to the folder's.
+/// What a file is called among a film's or an episode's versions: what its name adds to the folder's, or to what
+/// all of them share.
 priv fn called(i: peebee.Item) -> str {
     let stem = peebee.names.split_ext(std.path.file_name(i.path) ?? "").0
     if i.versions.is_empty() { return stem }
+    if i.kind is .Episode {
+        let all: Vec<str> = [stem.clone()]
+        for v in i.versions { all.push(peebee.names.split_ext(std.path.file_name(v.path) ?? "").0.clone()) }
+        let label = peebee.names.take(stem, all)
+        return if label.is_empty() { stem } else { label }
+    }
     let label = peebee.names.version(std.path.file_name(std.path.parent(i.path) ?? "") ?? "", stem) ?? ""
     if label.is_empty() { stem } else { label }
 }
