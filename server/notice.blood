@@ -1,0 +1,306 @@
+/// Notices films that come, change and go, so that nobody has to ask for a scan.
+///
+/// The system (`inotify`) tells us about changes in each folder that a scan went through, and the server
+/// sleeps until it does. What changed is looked at again a second after its last change. A scan notes what
+/// it watches in [[Seen]], and the serving thread keeps that in [[Notice]], so the two share nothing else.
+///
+/// Blood has a package for this, `watch`. It waits in a loop of its own, which would wake an idle server.
+namespace peebee.notice
+
+// These are system calls, and any thread may make them.
+pub shareable extern service Kernel {
+    fn start(flags: i32) -> i32 fails { std.os.Errno } = "inotify_init1";
+    fn watch(fd: i32, path: std.ffi.CStr, what: u32) -> i32 fails { std.os.Errno } = "inotify_add_watch";
+    fn forget(fd: i32, folder: i32) -> i32 fails { std.os.Errno } = "inotify_rm_watch";
+}
+
+// What the system can tell, from <sys/inotify.h>.
+priv const WRITTEN: u32 = 0x8
+priv const MOVED_FROM: u32 = 0x40
+priv const MOVED_TO: u32 = 0x80
+priv const CREATED: u32 = 0x100
+priv const DELETED: u32 = 0x200
+priv const SELF_DELETED: u32 = 0x400
+priv const SELF_MOVED: u32 = 0x800
+priv const UNMOUNTED: u32 = 0x2000
+priv const TOO_MANY: u32 = 0x4000
+priv const FORGOTTEN: u32 = 0x8000
+priv const FOLDER: u32 = 0x40000000
+/// `0x01000000` leaves out what isn't a folder.
+priv const ALL: u32 = WRITTEN | MOVED_FROM | MOVED_TO | CREATED | DELETED | SELF_DELETED | SELF_MOVED | 0x01000000
+/// Never wait, and don't pass the descriptor on to ffmpeg.
+priv const START: i32 = 0x800 | 0x80000
+
+/// How long something must be quiet before it is looked at, in milliseconds.
+priv const QUIET: u64 = 1000
+/// A file that was written to this recently, and that we didn't see being finished, may still be growing.
+priv const FRESH: i64 = 1500
+/// The same for one that is still open. Some programs never close what they have finished.
+priv const OPEN: i64 = 60000
+/// Everything is looked at this often, as Jellyfin does. Changes that a computer elsewhere makes to a
+/// network drive are never told, so with one of those it is every hour.
+priv const ROUND: u64 = 43200000
+priv const FAR_ROUND: u64 = 3600000
+
+/// What the serving thread knows. `paths` are the names by which each watched folder is reached.
+pub struct Notice {
+    /// The descriptor, or -1 if the system can't do this.
+    pub fd: i32 = -1
+    priv paths: Map<u32, Vec<str>> = Map.new()
+    /// When to look at a film, a show or a letter again.
+    priv due: Map<str, u64> = Map.new()
+    /// When to look at everything again.
+    priv round: u64 = std.u64.MAX
+    /// Files that are being written, and those that were finished since anyone looked.
+    priv open: Set<str> = Set.new(), priv whole: Set<str> = Set.new()
+    /// Changes in folders that the scan which is running hasn't told us of yet.
+    priv early: Vec<Change> = []
+    /// The libraries' folders, also by their names without links, and the drives mounted there.
+    priv places: Vec<str> = [], priv drives: str = ""
+    /// It was said that the system has no more to give.
+    priv said: bool = false
+}
+
+/// What a scan is told, and what it brings back.
+@derive(Default)
+pub struct Seen {
+    pub fd: i32 = -1, pub open: Set<str> = Set.new(), pub whole: Set<str> = Set.new()
+    pub folders: Vec<(u32, str)> = []
+    /// Where a file may still be growing, and in how many milliseconds to look again.
+    pub again: Vec<(str, u64)> = []
+    pub places: Vec<str> = []
+    /// A library is on another computer. The system had no room for more folders.
+    pub far: bool = false, pub full: bool = false
+}
+
+priv struct Change { folder: u32, what: u32, name: str }
+
+/// Whether `path` is `place`, or inside it.
+pub fn within(path: str, place: str) -> bool { path == place || (path.starts_with(place) && (place.ends_with("/") || path.byte(place.len()) == '/')) }
+
+/// Asks the system for a descriptor. Without one, only scans find changes.
+pub fn start() -> Notice needs { Kernel } { Notice { fd: Kernel.start(START) ?? -1 } }
+
+/// Watches a folder. Call it before listing the folder, so that nothing falls between the two.
+pub fn Seen.watch(mut s: Seen, path: str) needs { Kernel } {
+    if s.fd < 0 { return }
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return }
+        let folder = Kernel.watch(s.fd, c, ALL) catch { std.os.Errno { code } => {
+            // ENOSPC: there is a limit for each user.
+            if code == 28 { s.full = true }
+            return
+        } }
+        s.folders.push((folder.to_u32(), path.clone()))
+    }
+}
+
+/// Watches where a library's folder will appear, if it isn't there.
+pub fn Seen.await_folder(mut s: Seen, root: str) needs { Kernel, std.sys.Fs } {
+    let at = root.clone()
+    loop {
+        let up = std.path.parent(at) ?? return
+        if up == at || up.is_empty() { return }
+        at = up
+        if std.sys.Fs.exists(at) ?? false { return s.watch(at) }
+    }
+}
+
+/// Whether a file is still being written, as far as anyone can tell. Notes when to look again.
+/// `asked` is for a scan that someone asked for, which only leaves out what is certain.
+pub fn Seen.growing(mut s: Seen, path: str, modified: i64, now: i64, asked: bool) -> bool {
+    let wait = if s.open.contains(path) { OPEN } else if asked || s.fd < 0 || s.whole.contains(path) { return false } else { FRESH }
+    let age = (now - modified) / 1000000
+    // A date in the future says nothing.
+    if age < 0 || age >= wait { return false }
+    s.again.push((path.clone(), (wait - age).to_u64() + 100))
+    true
+}
+
+/// Which mounted drive holds `path`, in what /proc/self/mounts says, and whether it is on another computer.
+pub fn is_far(mounts: str, path: str) -> bool {
+    let longest: u64 = 0
+    let far = false
+    for line in mounts.split("\n") {
+        let parts = line.split(" ")
+        if parts.len() < 3 { continue }
+        let at = parts[1].replace("\\040", " ")
+        if !within(path, at) || at.len() < longest { continue }
+        longest = at.len()
+        far = parts[2].starts_with("nfs") || parts[2].starts_with("fuse") || ["cifs", "smb3", "9p", "ceph", "glusterfs", "afs"].any({ x => parts[2] == x })
+    }
+    far
+}
+
+/// The film, show or letter in a library that `path` is in, or `None` if it is in no library that is watched.
+priv fn entry(path: str, libraries: Vec<peebee.Library>) -> Option<str> {
+    for l in libraries {
+        if !l.watched { continue }
+        for root in l.folders {
+            let base = root.strip_suffix("/") ?? root
+            if !within(path, base) || path.len() <= base.len() + 1 { continue }
+            return .Some(path[..std.bytes.find_byte(path, base.len() + 1, path.len(), '/')].clone())
+        }
+    }
+    .None
+}
+/// Whether a library's folder is `path`, or in it.
+priv fn leads_to_library(path: str, libraries: Vec<peebee.Library>) -> bool { libraries.any({ l => l.watched && l.folders.any({ f => within(f, path) }) }) }
+
+priv fn Notice.soon(mut n: Notice, path: str, at: u64) { n.due.insert(path.clone(), at) }
+
+/// Takes in what the system wrote about changes.
+pub fn Notice.hear(mut n: Notice, said: [u8], libraries: Vec<peebee.Library>, scanning: bool, now: u64) needs { Kernel } {
+    let at: u64 = 0
+    while at + 16 <= said.len() {
+        let size = word(said, at + 12).to_u64()
+        let end = at + 16 + size
+        if end > said.len() { return }
+        let raw = said[at + 16..end]
+        let len = std.bytes.find_byte(raw, 0, raw.len(), 0)
+        // Folders and films whose names aren't text aren't listed either.
+        if (try std.text.from_utf8_slice(raw[..len])) is .Ok(name) { n.take(Change { folder: word(said, at), what: word(said, at + 4), name }, libraries, scanning, now) }
+        at = end
+    }
+}
+priv fn word(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+
+priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library>, scanning: bool, now: u64) needs { Kernel } {
+    if c.what & TOO_MANY != 0 {
+        n.round = now + QUIET
+        return
+    }
+    let paths = n.paths.get_cloned(c.folder) ?? {
+        if scanning && n.early.len() < 65536 { n.early.push(move c) }
+        return
+    }
+    if c.what & FORGOTTEN != 0 {
+        let _ = n.paths.remove(c.folder)
+        return
+    }
+    for dir in paths {
+        if c.what & (SELF_DELETED | SELF_MOVED | UNMOUNTED) != 0 {
+            // Of any other folder, the one it is in tells us.
+            if leads_to_library(dir, libraries) { n.round = now + QUIET } else if c.what & UNMOUNTED != 0 && entry(dir, libraries) is .Some(e) { n.soon(e, now + QUIET) }
+            continue
+        }
+        let path = std.path.join(dir, c.name)
+        if leads_to_library(path, libraries) {
+            n.round = now + QUIET
+            continue
+        }
+        let Some(e) = entry(path, libraries) else {
+            // The library is gone, or its folder came back and nobody needs to wait for it.
+            if entry(dir, libraries) is .None && !leads_to_library(dir, libraries) { let _ = Kernel.forget(n.fd, c.folder.to_i32()) ?? 0 }
+            continue
+        }
+        if c.name.starts_with(".") { continue }
+        if c.what & FOLDER != 0 {
+            if c.what & (MOVED_FROM | DELETED) != 0 { n.drop_paths(path) }
+            // At once, to see its files being finished. The scan that follows finds what this misses.
+            if c.what & CREATED != 0 {
+                let s = Seen { fd: n.fd }
+                s.watch(path)
+                n.keep(s.folders)
+            }
+        } else {
+            let ext = peebee.names.split_ext(c.name).1
+            let film = peebee.names.is_video(ext)
+            // A name without an ending may be a link to a folder.
+            if !film && !peebee.names.is_picture(ext) && c.what & WRITTEN != 0 { continue }
+            if film && c.what & CREATED != 0 { let _ = n.open.insert(path.clone()) } else { let _ = n.open.remove(path) }
+            if film && c.what & (WRITTEN | MOVED_TO) != 0 { let _ = n.whole.insert(path) }
+        }
+        n.soon(e, now + QUIET)
+    }
+}
+
+/// Forgets a folder that isn't at `path` any more, with those in it.
+priv fn Notice.drop_paths(mut n: Notice, path: str) needs { Kernel } {
+    let gone: Vec<u32> = []
+    for folder in n.paths.keys_view().to_vec() {
+        let left = (n.paths.get_cloned(folder) ?? []).filter({ p => !within(p, path) })
+        if left.is_empty() { gone.push(folder) } else { n.paths.insert(folder, left) }
+    }
+    for folder in gone {
+        let _ = n.paths.remove(folder)
+        let _ = Kernel.forget(n.fd, folder.to_i32()) ?? 0
+    }
+}
+
+/// The mounted drives that have to do with `places`.
+priv fn drives_at(mounts: str, places: Vec<str>) -> str {
+    let out = ""
+    for line in mounts.split("\n") {
+        let parts = line.split(" ")
+        if parts.len() < 3 { continue }
+        let at = parts[1].replace("\\040", " ")
+        if places.any({ p => within(p, at) || within(at, p) }) { out.push("$line\n") }
+    }
+    out
+}
+
+/// A drive was mounted or taken away somewhere.
+pub fn Notice.remounted(mut n: Notice, mounts: str, now: u64) {
+    let drives = drives_at(mounts, n.places)
+    if drives == n.drives { return }
+    n.drives = drives
+    n.round = now + QUIET
+}
+
+/// What to look at now. `None` is everything, and an empty list is nothing.
+pub fn Notice.ripe(mut n: Notice, now: u64) -> Option<Vec<str>> {
+    if n.round <= now {
+        n.round = std.u64.MAX
+        n.due = Map.new()
+        return .None
+    }
+    let out: Vec<str> = []
+    for path in n.due.keys_view() { if (n.due.get_cloned(path) ?? 0) <= now { out.push(path.clone()) } }
+    for path in out { let _ = n.due.remove(path) }
+    .Some(out)
+}
+
+/// When [[Notice.ripe]] next has something.
+pub fn Notice.next(n: Notice) -> u64 {
+    let first = n.round
+    for at in n.due.values_view() { first = std.num.min(first, at) }
+    first
+}
+
+/// What a scan needs to know. It takes over the list of files that were finished.
+pub fn Notice.brief(mut n: Notice) -> Seen { Seen { fd: n.fd, open: n.open.clone(), whole: std.mem.take(mut n.whole) } }
+
+priv fn Notice.keep(mut n: Notice, folders: Vec<(u32, str)>) {
+    for (folder, path) in folders {
+        let paths = n.paths.get_cloned(folder) ?? []
+        if !paths.contains(path) { paths.push(path.clone()) }
+        n.paths.insert(folder, paths)
+    }
+}
+
+/// Takes in what a scan saw. `all` says that it went through everything. Gives back something to tell the owner.
+pub fn Notice.learn(mut n: Notice, s: Seen, all: bool, libraries: Vec<peebee.Library>, mounts: str, now: u64) -> Option<str> needs { Kernel } {
+    n.keep(s.folders)
+    for (path, wait) in s.again { if entry(path, libraries) is .Some(e) && !n.due.contains(e) { n.soon(e, now + wait) } }
+    if all {
+        n.drives = drives_at(mounts, s.places)
+        n.places = s.places.clone()
+        // A file that nobody finished or removed in all this time was closed without our hearing of it.
+        n.round = std.num.min(n.round, now + if s.far || s.full { FAR_ROUND } else { ROUND })
+    }
+    for c in move std.mem.take(mut n.early) { n.take(move c, libraries, false, now) }
+    if !s.full || n.said { return .None }
+    n.said = true
+    .Some("the system lets us watch no more folders, so new films in some of them are only found once an hour. Raise fs.inotify.max_user_watches to change that")
+}
+
+pub fn Notice.none() -> Notice { Notice {} }
+
+test "far and near drives" {
+    let mounts = "/dev/sda1 / ext4 rw 0 0\nnas:/films /mnt/my\\040films nfs4 rw 0 0\n/dev/sdb1 /mnt/my\\040films/near ext4 rw 0 0\n"
+    assert !is_far(mounts, "/home/films")
+    assert is_far(mounts, "/mnt/my films") && is_far(mounts, "/mnt/my films/a")
+    assert drives_at(mounts, ["/mnt/my films/a"]).split("\n").len() == 3 && drives_at(mounts, ["/srv"]).starts_with("/dev/sda1")
+    assert !is_far(mounts, "/mnt/my films/near/b") && !is_far(mounts, "/mnt/my films too")
+}

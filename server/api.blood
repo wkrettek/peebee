@@ -216,7 +216,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
 pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn answer(line: u64, req: http.Request) -> Option<Answer> {
         if req.method() == .Options { return .Some(preflight()) }
@@ -269,8 +269,41 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
     }
 
     fn silent(token: Id) { std.sync.Shared.with_mutex(state) { mut st => st.ears.retain { t => t != token } } }
+    fn notice(now: u64, told: bool, remounted: bool) -> u64 {
+        let (scan, next) = std.sync.Shared.with_mutex(state) { mut st =>
+            if told { hear(mut st, now) }
+            if remounted { st.notice.remounted(std.sys.Fs.read_text("/proc/self/mounts") ?? "", now) }
+            match st.notice.ripe(now) {
+                .None => {
+                    st.scan_wanted = true
+                    st.everything = true
+                }
+                .Some(places) => if !places.is_empty() {
+                    st.scan_wanted = true
+                    for p in move places { if !st.look.contains(p) { st.look.push(move p) } }
+                }
+            }
+            (std.mem.take(mut st.scan_wanted), st.notice.next())
+        }
+        if scan { ring(bell, errands) }
+        next
+    }
 
     fn busy() -> bool { std.sync.Shared.with(errands) { n => n.load(.Acquire) > 0 } }
+}
+
+/// Reads all that the system has to say about changed folders.
+priv fn hear(mut st: State, now: u64) needs { notice.Kernel, std.sys.Fs } {
+    let said = std.bytes.Bytes.with_capacity(65536)
+    loop {
+        said.clear()
+        let fd = std.os.from_raw(st.notice.fd)
+        // It fails when there is nothing left.
+        let n = std.sys.Fs.read_some(fd, mut said) ?? 0
+        let _ = std.os.into_raw(move fd)
+        if n == 0 { return }
+        st.notice.hear(said, st.libraries, st.scanning, now)
+    }
 }
 
 /// What a browser asks before a web page from elsewhere may call us. `*` doesn't cover `Authorization`.
