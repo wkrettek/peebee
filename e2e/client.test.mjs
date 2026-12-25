@@ -288,6 +288,25 @@ scenario('APP-29 the controls get out of the way', async () => {
   await until('the controls to go again', async () => !(await words()), 8000)
 })
 
+scenario('APP-760 dragging the slider shows the film at that place', async () => {
+  const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)'; mkdirSync(join(dir, name), { recursive: true })
+  const part = c => ['-f', 'lavfi', '-t', '40', '-i', `color=${c}:size=320x180:rate=5`]
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...part('red'), ...part('lime'), ...part('blue'), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
+  assert.equal((await addLibrary(api, 'Stripes', 'movies', dir)).status, 204)
+  try {
+    await scan(api, 'Striped', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0))
+    await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await app.click('Pause', 'button')
+    const bar = await app.see('Position'), at = s => ({ x: bar.x + 7 + (bar.w - 14) * s / 120, y: bar.y + bar.h / 2 }), f = join(person.home, 'drag.png')
+    // The colours of a small box right above the pointer.
+    const above = async s => { await app.screenshot(f); const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=40:20:${Math.round(at(s).x) - 20}:${Math.round(bar.y) - 90},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-']); return { r, g, b } }
+    const asked = door.log.length; await app.hold(at(2), at(30), at(60)); await until('a green preview', async () => { const c = await above(60); return c.g > 150 && c.r < 90 && c.b < 90 }, 10000)
+    await app.pull(at(100)); await until('a blue preview', async () => { const c = await above(100); return c.b > 150 && c.r < 90 && c.g < 90 }, 2000)
+    assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(door.log.slice(asked).filter(l => /Trickplay/.test(l)).length, 1, 'one sheet is enough')
+    await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => { const c = await above(60); return !(c.g > 150) }, 3000)
+  } finally { await api.del('/Library/VirtualFolders?name=Stripes&refreshLibrary=true') }
+})
+
 // --- using it ---------------------------------------------------------------------------------
 /// Tabs until `name` has the focus.
 const tabTo = async name => {

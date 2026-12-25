@@ -170,3 +170,55 @@ test "the controls get out of the way but can still be found" {
     }
     assert names == ["Back", "Position", "Back 10 seconds", "Pause", "Forward 10 seconds", "Subtitles"]
 }
+
+/// The numbers of the sheets that the app wants, and which pictures it is done with.
+fn sheets(mut a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in a.take() {
+        if d is .Picture { url, whole: true } { out.push(url.clone()) }
+        if d is .Drop { id } { out.push("drop $id") }
+    }
+    out
+}
+
+test "previews are asked for when the slider is dragged, one sheet at a time" {
+    let a = watching(0.0, FILE)
+    let _ = a.take()
+    a.player.length = 3000.0
+    press(mut a, .Drag(5.0))
+    let (id, method, url, _, _) = request(mut a)
+    assert method == "GET" && url == "http://s/Items/f1?userId=u1"
+    a.hear(.Reply { id, status: 200, body: r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":300,"Interval":10000}}}}"# })
+    let first = "http://s/Videos/f1/Trickplay/320/0.jpg?mediaSourceId=f1&ApiKey=tok"
+    assert sheets(mut a) == [first.clone()]
+    // Over two more while the first is on its way: only the one it ends on is fetched.
+    press(mut a, .Drag(1500.0))
+    press(mut a, .Drag(2999.0))
+    assert sheets(mut a).is_empty()
+    a.hear(.Picture { url: first.clone(), id: 7 })
+    let last = first.replace("/0.jpg", "/2.jpg")
+    assert sheets(mut a) == ["drop 7", last.clone()]
+    a.hear(.Picture { url: last.clone(), id: 8 })
+    press(mut a, .Drag(2500.0))
+    press(mut a, .Jump(2500.0))
+    assert sheets(mut a).is_empty()
+    press(mut a, .Back)
+    assert sheets(mut a) == ["drop 8"]
+    // One that comes too late isn't kept.
+    a.hear(.Picture { url: last, id: 9 })
+    assert sheets(mut a) == ["drop 9"]
+}
+
+test "a film without previews can still be dragged" {
+    for (status, body) in [(404u64, ""), (200u64, "{}"), (200u64, "x"), (0u64, ""), (200u64, r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":0,"TileHeight":10,"ThumbnailCount":3,"Interval":10000}}}}"#)] {
+        let a = watching(0.0, FILE)
+        let _ = a.take()
+        press(mut a, .Drag(5.0))
+        let (id, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id, status, body: body.clone() })
+        press(mut a, .Drag(9.0))
+        assert a.take().is_empty() && a.note.is_empty() && a.screen() == .Player
+        press(mut a, .Jump(9.0))
+        assert a.player.at == 9.0
+    }
+}
