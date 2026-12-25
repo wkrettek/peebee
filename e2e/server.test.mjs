@@ -852,7 +852,9 @@ describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () 
   })
   after(async () => { await set({}); await api.del('/Library/VirtualFolders?name=Tongues'); for (const u of (await api.get('/Users')).json) if (u.Name === 'Tongue') await api.del(`/Users/${u.Id}`) })
   test('TRACK-1 DIFF-772 settings are kept', async () => {
-    const mine = async () => (await api.get('/Users/Me')).json.Configuration, want = { ...usual, SubtitleMode: 'Smart', SubtitleLanguagePreference: 'fre', AudioLanguagePreference: 'eng', PlayDefaultAudioTrack: false, RememberAudioSelections: false, HidePlayedInLatest: false }
+    const mine = async () => (await api.get('/Users/Me')).json.Configuration, library = (await api.get('/UserViews')).json.Items[0].Id
+    // Every one is changed, so that none can be forgotten.
+    const want = { ...Object.fromEntries(Object.entries(usual).map(([k, v]) => [k, typeof v === 'boolean' ? !v : Array.isArray(v) ? [library] : v])), SubtitleMode: 'Smart', SubtitleLanguagePreference: 'fre', AudioLanguagePreference: 'eng' }
     assert.equal((await set(want)).status, 204); assert.deepEqual(await mine(), want)
     for (const bad of [{ SubtitleMode: 'Whatever' }, { PlayDefaultAudioTrack: 'yes' }]) assert.equal((await set(bad)).status, 400)
     assert.deepEqual(await mine(), want); assert.equal((await api.post('/Users/Configuration', { SubtitleMode: 'Always' })).status, 204); assert.deepEqual(await mine(), { ...usual, SubtitleMode: 'Always' })
