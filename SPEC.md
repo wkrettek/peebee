@@ -233,6 +233,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
+| APPS-170 | A date in a request may leave out the time, the seconds or the zone: `2025-12-25`, `2025-12-25T10:00`. Without a zone it is UTC. Anything that isn't a date is 400. |
 
 ### Signing in
 
@@ -282,7 +283,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | ID | Behaviour |
 |---|---|
 | LIMIT-1 | Someone who sees only some libraries finds nothing of the others: not in lists, searches, counts, filters, "latest", "next up" or "continue watching", and not by its ID. Asking for it, its picture, its file, its subtitles or its stream is 404, as if it weren't there, and so is marking it. |
-| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. |
+| LIMIT-2 | Someone who is switched off can't sign in (403), and all their sign-ins end. They stay ended when the user is switched on again. `isDisabled` lists only those who are, or only the others. |
 | LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
 | LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
@@ -343,7 +344,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-16 | A list leaves out an item's file and tracks unless `fields` asks for them. Whatever `fields` says, it changes no other answer. |
 | BROWSE-17 | A list can be narrowed by year, by first letter, by kind of media, and by kinds and items to leave out. |
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
-| BROWSE-19 | A parameter with nothing after it, such as `limit=`, counts as not given. |
+| BROWSE-19 | A parameter with nothing after it, such as `limit=`, or nothing but spaces, counts as not given. |
 | BROWSE-20 | A list asked for something that nothing here has, such as a genre, an actor or a rating, is empty. It never ignores the question. |
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |

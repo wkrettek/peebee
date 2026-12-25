@@ -15,7 +15,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let _ = a.admin()?
             let j = peebee.J.new()
             j.open("[")
-            for u in st.users { peebee.dto.user(mut j, u, st) }
+            for u in st.users { if !a.q_is("isDisabled", if u.rights.off { "false" } else { "true" }) { peebee.dto.user(mut j, u, st) } }
             j.close("]")
             .Some(j.reply())
         }
