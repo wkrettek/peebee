@@ -396,3 +396,31 @@ test "nobody gets anywhere by an address without signing in" {
     a.hear(.Follow { trail: ["item/f1"] })
     assert a.screen() is .SignIn && a.trail().is_empty()
 }
+
+test "a running time that can't be is not believed" {
+    let a = signed_in()
+    let _ = a.take()
+    press(mut a, .Show("f1"))
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id, status: 200, body: r#"{"Id":"f1","Name":"Long","Type":"Movie","RunTimeTicks":9223372036854775807,"UserData":{"PlaybackPositionTicks":-9223372036854775808}}"# })
+    assert screen_of(a).any({ s => s.ends_with(" h") }) && !screen_of(a).any({ s => s.contains("Resume") })
+}
+
+test "a change that the server doesn't make is asked for once, and shown as it is" {
+    for (answer, played) in [(r#"{"Played":false}"#, false), ("{}", true), (r#"{"Played":"yes"}"#, true), (r#"{"Played":true}"#, true)] {
+        let a = signed_in()
+        let _ = a.take()
+        press(mut a, .Show("f1"))
+        let (page, _, _, _, _) = request(mut a)
+        a.hear(.Reply { id: page, status: 200, body: r#"{"Id":"f1","Name":"Red Tide","Type":"Movie"}"# })
+        let _ = a.take()
+        press(mut a, .Flip { id: "f1", what: .Played })
+        let (id, method, _, _, _) = request(mut a)
+        assert method == "POST"
+        a.hear(.Reply { id, status: 200, body: answer.clone() })
+        let (_, more, _, _, _) = request(mut a)
+        assert more == ""
+        let i = a.item("f1") ?? Item { id: "", title: "", kind: "" }
+        assert i.played == played
+    }
+}

@@ -1,0 +1,351 @@
+/// A person who presses anything, and a server that answers anything: `e2e/run.sh answers`.
+///
+/// Each round starts the app afresh, from a seed of its own, so a round can be repeated by itself. The app
+/// must never stop, never show nothing, always leave a way on, and never ask without end.
+namespace peebee.odd
+
+priv const USAGE: str = "usage: odd [--seed N] [--for SECONDS] [--round N]   (--round repeats one, and says what happens)"
+
+priv struct Asked { id: u64, url: str }
+
+priv struct Round {
+    rng: std.rand.Rng
+    say: bool
+    asked: Vec<Asked> = []
+    /// The answers given already, which can come again.
+    given: Vec<Asked> = []
+    pictures: Vec<str> = []
+    /// The last things that happened.
+    story: Vec<str> = []
+}
+
+fn Round.one_in(mut r: Round, n: u64) -> bool { r.rng.below(n) == 0 }
+fn Round.pick(mut r: Round, all: [str]) -> str { all[r.rng.below(all.len())].clone() }
+
+fn Round.tell(mut r: Round, what: str) needs { std.sys.Stdio } {
+    let line = if what.len() > 700 { "${what[0..what.floor_char_boundary(700)]}…" } else { what.clone() }
+    if r.say { std.sys.Stdio.eprintln(line) }
+    if r.story.len() > 25 { let _ = try r.story.remove(0) }
+    r.story.push(line)
+}
+
+/// A number as JSON that some program somewhere would send.
+fn Round.number(mut r: Round) -> str {
+    r.pick(["0", "1", "-1", "2", "1999", "42000000000", "9223372036854775807", "-9223372036854775808", "9223372036854775000", "18446744073709551616", "1e19", "-1e19", "1e308", "1e400", "-1e400", "0.1", "1.5", "-0", "4294967296", "1e-300", "9007199254740993"])
+}
+
+fn Round.words(mut r: Round) -> str {
+    r.pick(["", " ", "x", "\\n", "\\u0000", "\\t\\t", "Red Tide (2019)", " (2019)", "(2019)", "é", "東京物語 (1953)", "\\ud83c\\udf7f (2020)", "\\ud800", "مرحبا بالعالم", "e\\u0301\\u0301\\u0301\\u0301", "a/b", "../..", "?x=1&y", "#", "\\\"", "<b>x</b>", "00000000000000000000000000000001", "Series", "Episode", "Movie", "http://elsewhere/", "//elsewhere", "${"long ".repeat(400)}", "${"w".repeat(3000)}", "\\u202eback", "\\ufeff"])
+}
+
+/// Anything at all.
+fn Round.odd(mut r: Round, deep: u64) -> str {
+    match r.rng.below(if deep > 2 { 6 } else { 8 }) {
+        0 => "null"
+        1 => r.pick(["true", "false"])
+        2 | 3 => r.number()
+        4 | 5 => "\"${r.words()}\""
+        6 => {
+            let parts: Vec<str> = []
+            for _ in 0..r.rng.below(4) { parts.push(r.odd(deep + 1)) }
+            "[${std.text.join(parts, ",")}]"
+        }
+        _ => {
+            let parts: Vec<str> = []
+            for _ in 0..r.rng.below(4) { parts.push("\"${r.pick(["Id", "Items", "Name", "0", "", "Width"])}\":${r.odd(deep + 1)}") }
+            "{${std.text.join(parts, ",")}}"
+        }
+    }
+}
+
+/// An object whose fields are mostly as they should be.
+fn Round.object(mut r: Round, fields: Vec<(str, str)>) -> str {
+    let parts: Vec<str> = []
+    for (key, usual) in fields {
+        if r.one_in(14) { continue }
+        let value = if r.one_in(9) { r.odd(0) } else { usual.clone() }
+        parts.push("\"$key\":$value")
+        if r.one_in(60) { parts.push("\"$key\":${r.odd(0)}") }
+    }
+    "{${std.text.join(parts, ",")}}"
+}
+
+fn Round.id(mut r: Round) -> str { r.pick(["f1", "f2", "f3", "s1", "e1", "e2", "m", "t"]) }
+
+fn Round.item(mut r: Round, kind: str) -> str {
+    let seen = r.object([("Played", r.pick(["true", "false"])), ("IsFavorite", r.pick(["true", "false"])), ("PlaybackPositionTicks", r.pick(["0", "600000000", "1200000000"]))])
+    let tags = r.object([("Primary", "\"t1\"")])
+    let sheet = r.object([("Width", "320"), ("Height", "180"), ("TileWidth", "10"), ("TileHeight", "10"), ("ThumbnailCount", "57"), ("Interval", "10000")])
+    let widths = r.object([("320", sheet)])
+    let previews = r.object([("f1", widths)])
+    r.object([("Id", "\"${r.id()}\""), ("Name", if r.one_in(3) { "\"${r.words()}\"" } else { "\"Red Tide (2019)\"" }), ("Type", "\"$kind\""), ("RunTimeTicks", "4000000000"), ("ProductionYear", "2019"), ("SeriesName", if kind == "Episode" { "\"The Show\"" } else { "null" }), ("SeriesId", "\"s1\""), ("SeriesPrimaryImageTag", "\"t2\""), ("SeasonName", r.pick(["\"Season 1\"", "\"Season 2\""])), ("ImageTags", tags), ("UserData", seen), ("Trickplay", previews)])
+}
+
+fn Round.list(mut r: Round, kind: str) -> str {
+    let parts: Vec<str> = []
+    let most: u64 = if r.one_in(12) { 300 } else { 7 }
+    for _ in 0..r.rng.below(most) { parts.push(if r.one_in(15) { r.odd(1) } else { r.item(kind) }) }
+    let all = "[${std.text.join(parts, ",")}]"
+    if r.one_in(5) { all } else { r.object([("Items", all), ("TotalRecordCount", "3")]) }
+}
+
+fn Round.stream(mut r: Round) -> str {
+    let streams: Vec<str> = [r.object([("Type", "\"Video\""), ("Index", "0"), ("Width", "1920"), ("Height", "1080"), ("RealFrameRate", "24")])]
+    for n in 0..r.rng.below(5) { streams.push(r.object([("Type", "\"Subtitle\""), ("Index", "${n + 1}"), ("DisplayTitle", "\"English\""), ("DeliveryUrl", "\"/sub$n.vtt\"")])) }
+    let all = "[${std.text.join(streams, ",")}]"
+    let source = r.object([("Id", "\"f1\""), ("RunTimeTicks", "4000000000"), ("SupportsDirectPlay", r.pick(["true", "false"])), ("TranscodingUrl", "\"/videos/f1/master.m3u8?x=1\""), ("TranscodingContainer", r.pick(["\"ts\"", "\"mp4\""])), ("DefaultSubtitleStreamIndex", "1"), ("MediaStreams", all)])
+    r.object([("PlaySessionId", "\"p1\""), ("MediaSources", "[$source]")])
+}
+
+fn Round.cues(mut r: Round) -> str {
+    let out = "WEBVTT\n\n"
+    for _ in 0..r.rng.below(12) {
+        let from = r.pick(["00:01.000", "00:00:05.500", "01:02", "99:59:59.999", "nan:00", "inf:01", "1e9:00", "-1:00", "00:00", ":", "0x1:00"])
+        let to = r.pick(["00:02.000", "00:00:09.500", "01:05", "99999:59:59.999", "00:00", "nan:nan"])
+        out = "$out$from ${r.pick(["-->", "--> -->", "->"])} $to${r.pick(["", " line:0%", "\r"])}\n${r.pick(["Hello", "<i>x</i>", "<", ">", "<<>>", "<a", "&amp;lt;", "\n", "é<é>é", "\u{0}"])}\n${r.pick(["\n", "", "\n\n"])}"
+    }
+    out
+}
+
+/// What the server says to a question. One in a few is broken in some way.
+fn Round.answer(mut r: Round, url: str) -> (u64, str) {
+    let usual = if url.contains("/Users/AuthenticateByName") {
+        let policy = r.object([("IsAdministrator", "true")])
+        let user = r.object([("Id", "\"u1\""), ("Name", "\"fin\""), ("Policy", policy)])
+        "{\"User\":$user,\"AccessToken\":${if r.one_in(20) { r.odd(0) } else { "\"tok\"" }}}"
+    } else if url.contains("/UserViews") {
+        let parts: Vec<str> = []
+        for _ in 0..r.rng.below(5) { parts.push(r.object([("Id", "\"${r.id()}\""), ("Name", "\"${r.words()}\""), ("CollectionType", "\"movies\"")])) }
+        r.object([("Items", "[${std.text.join(parts, ",")}]")])
+    } else if url.contains("/PlaybackInfo") { r.stream() }
+    else if url.contains(".vtt") { r.cues() }
+    else if url.contains("/System/Info") { r.object([("StartupWizardCompleted", r.pick(["true", "false"])), ("Id", "\"x\"")]) }
+    else if url.contains("/Environment/") {
+        let parts: Vec<str> = []
+        for _ in 0..r.rng.below(8) { parts.push(r.object([("Name", "\"${r.words()}\""), ("Path", "\"/${r.words()}\""), ("Type", "\"Directory\"")])) }
+        "[${std.text.join(parts, ",")}]"
+    }
+    else if url.contains("UserPlayedItems") || url.contains("UserFavoriteItems") { r.object([("Played", "true"), ("IsFavorite", "true"), ("PlaybackPositionTicks", "0")]) }
+    else if url.contains("/Episodes") || url.contains("NextUp") { r.list("Episode") }
+    else if url.contains("/Items/") && !url.contains("Latest") { r.item(r.pick(["Movie", "Series", "Episode", "Season", "Folder"])) }
+    else { r.list(r.pick(["Movie", "Series", "Episode"])) }
+    if r.one_in(12) { return (r.rng.below(4) * 100 + 200 + r.rng.below(5), usual) }
+    if r.one_in(12) { return (r.pick_status(), r.pick(["", "<html><body>502 Bad Gateway</body></html>", "null", "[", "0", "\"\"", "[]", "{}", "[[[[]]]]", "\u{feff}{}"])) }
+    if r.one_in(15) && usual.len() > 1 { return (200, usual[0..usual.floor_char_boundary(r.rng.below(usual.len()))].clone()) }
+    if r.one_in(25) { return (200, r.odd(0)) }
+    (200, usual)
+}
+fn Round.pick_status(mut r: Round) -> u64 {
+    let all: [u64] = [0, 0, 200, 204, 301, 400, 401, 403, 404, 429, 500, 502, 503, 999]
+    all[r.rng.below(all.len())]
+}
+
+fn Round.time(mut r: Round) -> f64 {
+    let all: [f64] = [0.0, 1.0, 5.6, 200.0, 399.9, 400.0, 1e9, 1e300, -1.0, -1e300, std.f64.INFINITY, -std.f64.INFINITY, std.f64.NAN, 0.0001]
+    if r.one_in(3) { all[r.rng.below(all.len())] } else { r.rng.unit() * 400.0 }
+}
+
+/// Something a person or the window does.
+fn Round.press(mut r: Round) -> peebee.app.Msg {
+    match r.rng.below(24) {
+        0 => .SignIn
+        1 => .Enter
+        2 => .Retry
+        3 | 4 => .Open(r.rng.below(4))
+        5 | 6 => .Back
+        7 => .Far { end: r.one_in(2) }
+        8 => .Step([peebee.app.Way.Up, peebee.app.Way.Down, peebee.app.Way.Left, peebee.app.Way.Right][r.rng.below(4)])
+        9 | 10 => .Show(r.id())
+        11 => .Flip { id: r.id(), what: if r.one_in(2) { .Played } else { .Favourite } }
+        12 | 13 => .Play { id: r.id(), from: if r.one_in(2) { 0 } else { 600000000 } }
+        14 => .Toggle
+        15 => .Skip(if r.one_in(2) { 10.0 } else { -10.0 })
+        16 => .Jump(r.rng.unit() * 400.0)
+        17 => .Drag(r.rng.unit() * 400.0)
+        18 => .Undrag
+        19 => .Subtitles
+        20 => .Tap
+        21 => if r.one_in(4) { .SignOut } else { .Look }
+        22 => .NewLibrary
+        _ => if r.one_in(2) { .Up } else { .Into("/${r.id()}") }
+    }
+}
+
+/// Plays one round, and gives what is wrong, or nothing.
+fn Round.play(mut r: Round) -> str needs { std.sys.Stdio } {
+    let saved = r.pick(["", "{", "null", r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","admin":true}"#, r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","admin":true}"#])
+    let trail: Vec<str> = if r.one_in(3) { ["library/m", "item/s1", "item/e1"] } else { [] }
+    let a = peebee.app.App.start(peebee.app.Host { server: r.pick(["", "http://s"]), client: "Odd", device: "box", device_id: "d1", version: "1", saved, overlays: r.one_in(2), windowed: r.one_in(2), trail })
+    let w = ui.Scene.open<peebee.app.Msg>(256, r.pick_size(480.0), r.pick_size(640.0))
+    let now: u64 = 1_000_000_000
+    for step in 0..120u64 {
+        match r.rng.below(12) {
+            0 | 1 | 2 | 3 | 4 | 5 => if r.asked.len() > 0 {
+                // Mostly in order, sometimes not.
+                let n = if r.one_in(4) { r.rng.below(r.asked.len()) } else { 0 }
+                let q = r.asked.remove(n) ?? return "nothing asked"
+                let (status, body) = r.answer(q.url)
+                r.tell("$status to ${q.url}: $body")
+                a.hear(.Reply { id: q.id, status, body })
+                r.given.push(q)
+            }
+            6 => if r.given.len() > 0 {
+                let q = r.given[r.rng.below(r.given.len())].id
+                r.tell("again to $q")
+                a.hear(.Reply { id: q, status: 200, body: r.odd(0) })
+            }
+            7 => {
+                let at = r.time()
+                let state = [peebee.app.Playback.Playing, peebee.app.Playback.Playing, peebee.app.Playback.Paused, peebee.app.Playback.Waiting, peebee.app.Playback.Ended, peebee.app.Playback.Failed][r.rng.below(6)]
+                r.tell("media ${show_now(state)} $at")
+                a.hear(.Media { now: state, at })
+            }
+            8 => if r.pictures.len() > 0 {
+                let url = r.pictures[r.rng.below(r.pictures.len())].clone()
+                a.hear(.Picture { url, id: r.rng.below(5).to_u32() })
+            }
+            9 => {
+                let (word, e) = r.happen()
+                r.tell(word)
+                a.hear(move e)
+            }
+            _ => {
+                if a.screen() is .SignIn | .Welcome {
+                    a.server.set("s")
+                    a.name.set("fin")
+                    a.pass.set("secret")
+                    a.again.set("secret")
+                    let m: peebee.app.Msg = if a.screen() is .Welcome { .CreateAccount } else { .SignIn }
+                    r.tell("sign in")
+                    let _ = peebee.app.on(mut a, move m, ui.Cmds.new<peebee.app.Msg>())
+                } else if r.one_in(8) && a.screen() is .Home {
+                    let words = r.pick(["red", " ", "%", "é", "a&b=c"])
+                    r.tell("search $words")
+                    w.input_with(mut a, .Focus { id: ui.key("home").child("search-box").child("search") }, peebee.app.draw, peebee.app.on)
+                    w.input_with(mut a, .Commit { text: words }, peebee.app.draw, peebee.app.on)
+                } else {
+                    let m = r.press()
+                    r.tell("press ${word_for(m)}")
+                    let _ = peebee.app.on(mut a, move m, ui.Cmds.new<peebee.app.Msg>())
+                }
+            }
+        }
+        let asked = r.take(mut a)
+        if asked > 60 { return "it asks $asked things at once" }
+        // Not after every step: things also happen between two frames.
+        if r.one_in(3) { continue }
+        now += 16_000_000
+        w.input_with(mut a, .Tick { now_ns: now }, peebee.app.draw, peebee.app.on)
+        if r.one_in(6) { w.input_with(mut a, .Key { key: [ui.KeyIn.Tab, ui.KeyIn.Down, ui.KeyIn.Up, ui.KeyIn.Enter, ui.KeyIn.End, ui.KeyIn.Escape][r.rng.below(6)], mods: ui.Mods {} }, peebee.app.draw, peebee.app.on) }
+        let _ = a.follow(mut w)
+        w.invalidate()
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(a, mut sh, ui.OutlineText {}, peebee.app.draw)
+        let seen = peebee.app.seen(w)
+        let _ = r.take(mut a)
+        if seen.is_empty() { return "nothing on the screen at step $step" }
+        let out = a.screen() is .SignIn | .Welcome | .Home
+        if !out && !seen.any({ s => s.name == "Back" }) { return "no way back at step $step from ${std.text.join(a.trail(), "/")}" }
+    }
+    // Once everything has been answered, it has to come to rest.
+    let left: u64 = 400
+    while r.asked.len() > 0 {
+        if left == 0 { return "it never stops asking: ${r.asked[0].url}" }
+        left -= 1
+        let q = r.asked.remove(0) ?? return "nothing asked"
+        a.hear(.Reply { id: q.id, status: 200, body: "{}" })
+        let _ = r.take(mut a)
+    }
+    ""
+}
+
+/// The windows that SPEC.md promises: APP-32.
+fn Round.pick_size(mut r: Round, least: f32) -> f32 { least + [0.0f32, 0.0, 160.0, 440.0, 1440.0][r.rng.below(5)] }
+
+fn Round.happen(mut r: Round) -> (str, peebee.app.Event) {
+    match r.rng.below(7) {
+        0 => ("moved", .Moved)
+        1 => ("touched", .Touched)
+        2 => ("closing", .Closing)
+        3 => ("full", .FullScreen { on: r.one_in(2) })
+        4 => ("film", .Film { id: 3, w: r.time().to_f32(), h: r.time().to_f32() })
+        _ => {
+            let t: Vec<str> = []
+            for _ in 0..r.rng.below(5) { t.push(r.pick(["library/m", "item/f1", "item/s1", "play/f1", "add-library", "item/", "x", "play/../x", "library/zz"])) }
+            ("follow ${std.text.join(t, " ")}", .Follow { trail: t })
+        }
+    }
+}
+
+/// Takes what the app wants done, and gives how many questions that was.
+fn Round.take(mut r: Round, mut a: peebee.app.App) -> u64 {
+    let n: u64 = 0
+    for d in a.take() {
+        if d is .Fetch { id, url, .. } {
+            n += 1
+            r.asked.push(Asked { id, url: url.clone() })
+        }
+        if d is .Picture { url, .. } { if r.pictures.len() < 50 { r.pictures.push(url.clone()) } }
+    }
+    n
+}
+
+fn word_for(m: peebee.app.Msg) -> str {
+    match m {
+        .Open(n) => "open $n"
+        .Show(id) => "show $id"
+        .Play { id, from } => "play $id $from"
+        .Flip { id, .. } => "flip $id"
+        .Jump(to) => "jump $to"
+        .Drag(to) => "drag $to"
+        .Skip(by) => "skip $by"
+        .Back => "back"
+        .Toggle => "toggle"
+        .Tap => "tap"
+        .Retry => "retry"
+        .SignOut => "sign out"
+        .Subtitles => "subtitles"
+        .NewLibrary => "new library"
+        .Into(p) => "into $p"
+        _ => "something"
+    }
+}
+
+fn show_now(p: peebee.app.Playback) -> str { match p { .Playing => "playing", .Paused => "paused", .Waiting => "waiting", .Ended => "ended", .Failed => "failed" } }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let (seed, seconds, only): (u64, u64, Option<u64>) = (1, 10, .None)
+        let i: u64 = 0
+        while i + 1 < args.len() {
+            let n = std.num.parse_u64(args[i + 1]) ?? 0
+            match args[i] {
+                "--seed" => seed = n
+                "--for" => seconds = n
+                "--round" => only = .Some(n)
+                _ => {
+                    std.sys.Stdio.eprintln(USAGE)
+                    return 2
+                }
+            }
+            i += 2
+        }
+        let end = std.sys.Clock.now() + seconds * 1_000_000_000
+        let (n, bad): (u64, u64) = (only ?? 0, 0)
+        while true {
+            // Before it starts, because one that stops the program can't say so afterwards.
+            std.sys.Stdio.eprintln("round $n")
+            let r = Round { rng: std.rand.seeded(seed * 1_000_003 + n), say: only is .Some(_) }
+            let wrong = r.play()
+            if !wrong.is_empty() {
+                bad += 1
+                std.sys.Stdio.eprintln("wrong $wrong")
+            }
+            n += 1
+            if only is .Some(_) || bad >= 5 || std.sys.Clock.now() > end { break }
+        }
+        std.sys.Stdio.eprintln("done $n")
+        if bad > 0 { 1 } else { 0 }
+    }
+}

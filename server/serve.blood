@@ -29,6 +29,8 @@ pub service Answers {
     fn notice(now: u64, told: bool, remounted: bool) -> u64
     /// Whether other threads have work that isn't finished.
     fn busy() -> bool
+    /// How many nanoseconds until the database should be opened again, if something is wrong with it.
+    fn trouble() -> Option<u64>
 }
 
 /// A C function that we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
@@ -188,7 +190,7 @@ pub fn Loop.over(s: Loop) -> bool { s.stopping && s.open == 0 }
 /// Stops waiting for anything.
 pub fn Loop.end(mut s: Loop) needs { std.sys.Poll } { std.sys.Poll.close(mut s.poll) ?? () }
 
-/// Serves until it is over, or until [[Answers.busy]] is no longer `busy`.
+/// Serves until it is over, until [[Answers.busy]] is no longer `busy`, or until the database should be opened again.
 pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
     needs { Answers, Kernel, std.os.Libc, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError }
 {
@@ -199,6 +201,10 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
     let ready: Vec<u64> = []
     while !s.over() && Answers.busy() == busy {
         let wait: Option<u64> = if s.next_due == std.u64.MAX { .None } else { .Some((s.next_due - std.num.min(s.now, s.next_due)) * 1000000) }
+        if Answers.trouble() is .Some(left) {
+            if left == 0 { return }
+            wait = .Some(std.num.min(wait ?? left, left))
+        }
         let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
         s.tell_time()
         for e in events {

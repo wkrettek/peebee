@@ -1,0 +1,6 @@
+/// Runs `peebee.app` without a window, against answers that make little sense. For tests only.
+Package {
+    name: "peebee.odd"
+    entry: "peebee.odd.main"
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "peebee.app" }]
+}
