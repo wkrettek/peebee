@@ -1,0 +1,169 @@
+/// Which sound and which subtitle a film starts with: what the viewer chose last, or what their settings
+/// say. The rules are TRACK-2 to TRACK-5 in SPEC.md.
+namespace peebee.first
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Default, Always, OnlyForced, None, Smart }
+
+/// A user's settings for playing, and those that only their apps read.
+@derive(std.Json, Eq)
+pub struct Settings {
+    pub sound: Option<str> = .None, pub default_sound: bool = true
+    pub subtitle: str = "", pub mode: str = "Default"
+    pub keep_sound: bool = true, pub keep_subtitle: bool = true
+    pub hide_played: bool = true, pub next_episode: bool = true, pub missing: bool = false, pub collections: bool = false, pub local_password: bool = false
+    pub grouped: Vec<str> = [], pub ordered: Vec<str> = [], pub not_latest: Vec<str> = [], pub not_mine: Vec<str> = []
+    pub cast: Option<str> = .None
+}
+
+/// The tracks a viewer chose for a film, as [[mark]] describes them. Empty for one they didn't choose.
+@derive(Eq, Show)
+pub struct Choice { pub sound: str = "", pub subtitle: str = "" }
+
+/// By the numbers that apps know them by. A subtitle of -1 means that the viewer wants none.
+@derive(Copy, Eq, Show)
+pub struct First { pub sound: Option<i64>, pub subtitle: Option<i64> }
+
+priv const MODES: [(str, Mode); 5] = [("Default", .Default), ("Always", .Always), ("OnlyForced", .OnlyForced), ("None", .None), ("Smart", .Smart)]
+/// How Jellyfin spells a mode, for a name in any case.
+pub fn mode_named(name: str) -> Option<str> {
+    for (known, _) in MODES { if name.eq_ignore_ascii_case(known) { return .Some(known.clone()) } }
+    .None
+}
+/// Jellyfin's modes also have numbers.
+pub fn mode_numbered(n: i64) -> Option<str> { if n >= 0 && n < 5 { .Some(MODES[n.to_u64()].0.clone()) } else { .None } }
+priv fn Settings.how(s: Settings) -> Mode {
+    for (known, m) in MODES { if s.mode == known { return m } }
+    .Default
+}
+
+priv fn language(word: str) -> str { if word == "und" { "" } else { peebee.tracks.language_code(std.text.ascii_lower_str(word)) ?? word.clone() } }
+
+/// What tells a track from the others of its film. A number would do until the next subtitle file.
+pub fn mark(i: peebee.Item, kind: str, index: i64) -> str {
+    if kind == "Subtitle" && index == -1 { return "none" }
+    if index < 0 { return "" }
+    let n = index.to_u64()
+    if n < i.beside.len() { return if kind == "Subtitle" { "beside ${std.path.file_name(i.beside[n].path) ?? ""}" } else { "" } }
+    for t in i.media.tracks { if t.kind == kind && t.index == index - i.beside.len().to_i64() { return inside(t) } }
+    ""
+}
+priv fn inside(t: peebee.Track) -> str { "inside ${t.index} ${t.codec} ${t.lang} ${t.title}" }
+
+/// The number of a track that [[mark]] described, if it is still there.
+priv fn marked(i: peebee.Item, kind: str, mark: str) -> Option<i64> {
+    if mark.is_empty() { return .None }
+    if kind == "Subtitle" {
+        if mark == "none" { return .Some(-1) }
+        for n in 0..i.beside.len() { if mark == "beside ${std.path.file_name(i.beside[n].path) ?? ""}" { return .Some(n.to_i64()) } }
+    }
+    for t in i.media.tracks { if t.kind == kind && inside(t) == mark { return .Some(i.beside.len().to_i64() + t.index) } }
+    .None
+}
+
+pub fn choose(i: peebee.Item, s: Settings, c: Choice) -> First {
+    let sound = either(if s.keep_sound { marked(i, "Audio", c.sound) } else { Option<i64>.None }, usual_sound(i, s))
+    let mode = s.how()
+    if mode is .None { return First { sound, subtitle: .None } }
+    let last = if s.keep_subtitle { marked(i, "Subtitle", c.subtitle) } else { Option<i64>.None }
+    First { sound, subtitle: either(last, usual_subtitle(i, mode, language(s.subtitle), spoken(i, sound))) }
+}
+priv fn either(a: Option<i64>, b: Option<i64>) -> Option<i64> { if a is .Some(_) { a } else { b } }
+
+priv fn spoken(i: peebee.Item, sound: Option<i64>) -> str {
+    let .Some(n) = sound else { return "" }
+    for t in i.media.tracks { if t.index == n - i.beside.len().to_i64() { return language(t.lang) } }
+    ""
+}
+
+/// The default sound if the file has one and the viewer wants it, then their language, then the default, then any.
+priv fn usual_sound(i: peebee.Item, s: Settings) -> Option<i64> {
+    let want = language(s.sound ?? "")
+    let best: Option<i64> = .None
+    let least: u64 = 9
+    for t in i.media.tracks {
+        if t.kind != "Audio" { continue }
+        let mine = !want.is_empty() && language(t.lang) == want
+        let rank: u64 = if t.default && (s.default_sound || mine) { 0 } else if mine { 1 } else if t.default { 2 } else { 3 }
+        if rank < least {
+            least = rank
+            best = .Some(i.beside.len().to_i64() + t.index)
+        }
+    }
+    best
+}
+
+priv fn usual_subtitle(i: peebee.Item, mode: Mode, want: str, spoken: str) -> Option<i64> {
+    match mode {
+        .None => .None
+        .Default => best(i, want, { t, own, _ => own || t.default || t.forced })
+        .OnlyForced => forced(i, want, true)
+        .Always => either(best(i, want, { t, _, fits => fits && !t.forced }), forced(i, want, true))
+        .Smart => if !want.is_empty() && spoken == want { forced(i, want, true) } else { either(best(i, want, { t, _, fits => fits && !t.forced }), forced(i, want, false)) }
+    }
+}
+/// `unsaid` also takes one that doesn't say its language.
+priv fn forced(i: peebee.Item, want: str, unsaid: bool) -> Option<i64> { best(i, want, { t, _, fits => t.forced && (fits || (unsaid && language(t.lang).is_empty())) }) }
+
+/// The best subtitle that `takes` says yes to, given the track, whether it is a file of its own, and
+/// whether it is in the language wanted.
+priv fn best(i: peebee.Item, want: str, takes: (view peebee.Track, bool, bool) -> bool) -> Option<i64> {
+    let found: Option<i64> = .None
+    let least: u64 = 99
+    for n in 0..i.beside.len() + i.media.tracks.len() {
+        let own = n < i.beside.len()
+        let t = if own { i.beside[n].track.clone() } else { i.media.tracks[n - i.beside.len()].clone() }
+        let fits = want.is_empty() || language(t.lang) == want
+        if t.kind != "Subtitle" || !takes(t, own, fits) { continue }
+        let rank: u64 = (if own { 0 } else { 6 }) + (if t.default { 0 } else { 3 }) + (if !fits { 2 } else if t.forced { 1 } else { 0 })
+        if rank < least {
+            least = rank
+            found = .Some(if own { n.to_i64() } else { i.beside.len().to_i64() + t.index })
+        }
+    }
+    found
+}
+
+/// A film for a test, from tracks such as `a eng*`, `s fre!` or `b deu`, for a sound, a subtitle and a file beside it.
+priv fn film(tracks: Vec<str>) -> peebee.Item fails { std.NotFound } {
+    let id = peebee.Id.parse("00000000000000000000000000000001") ?? fail std.NotFound {}
+    let i = peebee.Item { id, kind: .Movie, library: id, parent: id, name: "", sort: "", search: "", path: "" }
+    i.media.tracks.push(peebee.Track { index: 0, kind: "Video", codec: "h264" })
+    for w in tracks {
+        let t = peebee.Track { index: i.media.tracks.len().to_i64(), kind: if w.starts_with("a") { "Audio" } else { "Subtitle" }, codec: "x", lang: w[2..5].clone(), default: w.contains("*"), forced: w.contains("!") }
+        if w.starts_with("b") { i.beside.push(peebee.Beside { path: "/$w${i.beside.len()}", size: 0, modified: 0, track: t }) } else { i.media.tracks.push(t) }
+    }
+    i
+}
+
+test "sounds by language" {
+    let i = film(["a jpn", "a fre", "a fre*", "a eng"])?
+    assert usual_sound(i, Settings {}) == .Some(3)
+    assert usual_sound(i, Settings { sound: .Some("en") }) == .Some(3) && usual_sound(i, Settings { sound: .Some("en"), default_sound: false }) == .Some(4)
+    assert usual_sound(i, Settings { sound: .Some("fr"), default_sound: false }) == .Some(3) && usual_sound(i, Settings { sound: .Some("ger"), default_sound: false }) == .Some(3)
+    assert usual_sound(film(["a ger", "a fre"])?, Settings { sound: .Some("fra") }) == .Some(2) && usual_sound(film(["s eng"])?, Settings {}) is .None
+}
+
+test "subtitles that don't say their language, and those of equal worth" {
+    let i = film(["a jpn", "s und!", "s und", "s eng"])?
+    assert usual_subtitle(i, .Always, "", "jpn") == .Some(3) && usual_subtitle(i, .Always, "eng", "jpn") == .Some(4) && usual_subtitle(i, .Always, "fra", "jpn") == .Some(2) && usual_subtitle(i, .Smart, "fra", "jpn") is .None && usual_subtitle(i, .OnlyForced, "fra", "jpn") == .Some(2)
+    let j = film(["a eng", "s eng!", "s fre*!", "s fre", "s eng*"])?
+    assert usual_subtitle(j, .Default, "", "eng") == .Some(5) && usual_subtitle(j, .Default, "fra", "eng") == .Some(3) && usual_subtitle(j, .Always, "fra", "eng") == .Some(4) && usual_subtitle(j, .Smart, "eng", "eng") == .Some(2) && usual_subtitle(j, .Smart, "fra", "eng") == .Some(4)
+}
+
+test "a choice outlives a new subtitle file" {
+    let i = film(["b eng", "a eng", "a fre", "s fre"])?
+    let c = Choice { sound: mark(i, "Audio", 3), subtitle: mark(i, "Subtitle", 0) }
+    assert choose(i, Settings {}, c) == First { sound: .Some(3), subtitle: .Some(0) }
+    i.beside.insert(0, peebee.Beside { path: "/a new one", size: 0, modified: 0, track: peebee.Track { index: 0, kind: "Subtitle", codec: "x" } })?
+    assert choose(i, Settings {}, c) == First { sound: .Some(4), subtitle: .Some(1) }
+    assert choose(i, Settings { keep_sound: false }, c) == First { sound: .Some(3), subtitle: .Some(1) }
+    assert choose(i, Settings { mode: "None" }, c).subtitle is .None && choose(i, Settings {}, Choice { sound: "", subtitle: "none" }).subtitle == .Some(-1)
+    assert mark(i, "Audio", 77) == "" && mark(i, "Audio", 0) == "" && mark(i, "Audio", -1) == "" && mark(i, "Subtitle", 77) == ""
+}
+
+test "settings are kept as JSON" {
+    let s = Settings { sound: .Some("fre"), mode: "Smart", ordered: ["a"] }
+    assert std.json.decode<Settings>(std.json.encode<Settings>(s))? == s
+    assert mode_named("onlyforced") == .Some("OnlyForced") && mode_named("x") is .None && mode_numbered(1) == .Some("Always") && mode_numbered(9) is .None
+}

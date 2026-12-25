@@ -18,6 +18,8 @@ export function abilities() {
     Name: 'Peebee Web', DirectPlayProfiles: direct,
     TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }],
     CodecProfiles: [
+      // A browser plays a file's first sound and offers no other.
+      { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] },
       { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false }] },
       ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
     ],

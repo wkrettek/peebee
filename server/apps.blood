@@ -17,6 +17,7 @@ pub fn update(mut a: peebee.Ask) {
     let new = match rest {
         "items/resume" => "useritems/resume"
         "views" => "userviews"
+        "configuration" => "users/configuration"
         "playeditems/*" => "userplayeditems/*"
         "favoriteitems/*" => "userfavoriteitems/*"
         _ => if rest == "items" || rest.starts_with("items/") { rest } else { return }

@@ -33,6 +33,7 @@ e2e/  perf/        tests and measurements
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
 | `tracks.blood` | the JSON for a file and its tracks |
+| `first.blood` | which sound and subtitle a film starts with, by the viewer's settings and last choice |
 | `pick.blood` | choosing how a device plays a file |
 | `hls.blood` | what apps ask about playing: the choice, playlists, pieces, subtitles |
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
