@@ -27,8 +27,8 @@ pub struct Ask {
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
 priv const OPEN: [str; 11] = ["GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#", "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
-/// These work out a password's hash, which takes a tenth of a second, so they run on another thread.
-priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
+/// These work out a password's hash, which takes a tenth of a second, or ask a disk that may be asleep, so they run on another thread.
+priv const SLOW: [str; 10] = ["GET environment/drives", "GET environment/defaultdirectorybrowser", "GET environment/directorycontents", "GET environment/parentpath", "POST environment/validatepath", "POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
 
 /// Calls about an account, which `users` checks for itself. Any other call that names a user is refused
 /// unless that is who is asking, so an area never has to look.
@@ -168,11 +168,12 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
-priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<State>>) -> Answer needs { std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn answer_slowly(req: http.Request, state: std.sync.Shared<std.sync.Mutex<State>>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     try {
         let a = take_apart(req)?
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
+        if a.route.contains(" environment/") { return environment.route(a, req)? }
         if a.route == "POST users/authenticatebyname" { auth.sign_in(a, req, state)? } else { users.slow(a, req, state)? }
     } catch {
         Refuse { status: code } => status(code)
@@ -200,7 +201,7 @@ priv fn visitor(a: Ask, req: http.Request, st: State) -> guard.Visitor {
 
 /// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
 pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (try jobs.recv()) is .Ok(_) {
         let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }

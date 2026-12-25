@@ -1,4 +1,5 @@
 3e02d225b047e5f8 SETUP-1 a new server says it is not set up
+e486dbde61c4c2b9 DIFF-30 the folders are not for strangers
 021afe54c37c0082 SETUP-2 the first user is named without signing in, and is an administrator
 132d43a45e52e204 SETUP-3 setup is closed afterwards
 0cfa334d3adf3f59 SYS-1 public info has what apps look for
@@ -34,6 +35,7 @@ ac21e14cff796150 AUTH-9 the right password works while others guess
 be6fcd0c14fca373 DIFF-29 guessing gets slower and slower
 4dbed75d93397e24 AUTH-10 the address behind a proxy
 af60337e5b5e7ed0 LIB-1 added libraries are listed with their kind and folders
+4e62bb43e9e23009 LIB-17 looking through folders
 026cf121b7bb1529 LIB-2 a folder that does not exist is refused
 269225a2ffbb1cac LIB-7 names and years come from the folders
 d078c29301828c83 SYS-3 paths ignore case and IDs may have dashes

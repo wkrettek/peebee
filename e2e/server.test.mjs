@@ -25,6 +25,9 @@ describe('setup', { concurrency: false }, () => {
     const r = await api.anon().get('/System/Info/Public', { anonymous: true })
     assert.equal(r.status, 200); assert.equal(r.json.StartupWizardCompleted, false)
   })
+  test('DIFF-30 the folders are not for strangers', async () => {
+    assert.equal((await api.anon().get('/Environment/Drives', { anonymous: true })).status, differs({ jellyfin: 200, peebee: 401 }))
+  })
   test('SETUP-2 the first user is named without signing in, and is an administrator', async () => {
     await signedIn()
     assert.equal((await api.get('/System/Info/Public')).json.StartupWizardCompleted, true)
@@ -270,6 +273,19 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('LIB-1 added libraries are listed with their kind and folders', async () => {
     const all = (await api.get('/Library/VirtualFolders')).json
     assert.deepEqual(all.map(l => [l.Name, l.CollectionType, l.Locations]).sort(), [['Movies', 'movies', [`${MEDIA}/movies`]], ['Shows', 'tvshows', [`${MEDIA}/shows`]]])
+  })
+  test('LIB-17 looking through folders', async () => {
+    const d = join(tmp, 'look'), q = encodeURIComponent, inside = async (path, more = '&includeDirectories=true') => { const r = await api.get(`/Environment/DirectoryContents?path=${q(path)}${more}`); return r.status === 200 ? r.json.map(e => [e.Name, e.Path, e.Type]) : r.status }
+    for (const n of ['B b', 'a']) mkdirSync(join(d, n), { recursive: true }); writeFileSync(join(d, 'f.txt'), 'x'); symlinkSync(join(d, 'a'), join(d, 'link'))
+    const folders = ['a', 'B b', 'link'].map(n => [n, join(d, n), 'Directory']), f = ['f.txt', join(d, 'f.txt'), 'File']
+    assert.deepEqual(await inside(d), folders); assert.deepEqual(await inside(d, '&includeFiles=true'), [f]); assert.deepEqual(await inside(d, '&includeFiles=true&includeDirectories=true'), [...folders.slice(0, 2), f, folders[2]]); assert.deepEqual(await inside(d, ''), [])
+    assert.deepEqual([await inside(join(d, 'gone')), await inside(join(d, 'f.txt')), await inside('')], [404, 404, 400])
+    const [first] = (await api.get('/Environment/Drives')).json; assert.deepEqual([first.Path, first.Type], ['/', 'Directory']); assert.equal((await api.get('/Environment/DefaultDirectoryBrowser')).status, 200)
+    for (const [p, up] of [[d, tmp], ['/tmp', '/'], ['/', null]]) assert.equal((await api.get(`/Environment/ParentPath?path=${q(p)}`)).json, up)
+    const there = async (Path, IsFile) => (await api.post('/Environment/ValidatePath', { Path, IsFile })).status
+    assert.deepEqual([await there(d), await there(d, false), await there(d, true), await there(f[1], true), await there(join(d, 'gone'))], [204, 204, 404, 204, 404])
+    await api.post('/Users/New', { Name: 'looker', Password: 'look-Pass1' }); const guest = await api.as('looker', 'looker', 'look-Pass1')
+    assert.deepEqual([(await guest.get(`/Environment/DirectoryContents?path=/`)).status, (await api.anon().get('/Environment/Drives')).status], [403, 401]); await api.del(`/Users/${guest.userId}`)
   })
   test('LIB-2 a folder that does not exist is refused', async () => {
     const r = await api.post('/Library/VirtualFolders?name=Ghost&collectionType=movies&paths=/no/such/folder', { LibraryOptions: {} })
