@@ -130,14 +130,14 @@ pub fn fields(mut j: peebee.J, n: u64, id: peebee.Id, plays: bool, user: peebee.
             return
         }
         let ticks = st.items[n].media.ticks
-        if w.position > 0 && ticks > 0 { j.n("PlayedPercentage", w.position / std.num.max(ticks / 100, 1)) }
+        if w.position > 0 && ticks > 0 { j.raw("PlayedPercentage", "${w.position.to_f64() * 100.0 / ticks.to_f64()}") }
         j.b("Played", w.played)
         j.n("PlayCount", w.plays)
         // Jellyfin's own dates have seven digits after the second, and some apps read no more.
         if w.last > 0 { j.s("LastPlayedDate", std.time.format_rfc3339(std.time.Timestamp { ns: w.last - w.last % 100 })) }
     } else {
         let (all, unwatched) = left(st.items[n], user, st)
-        j.n("PlayedPercentage", if all == 0 { 0 } else { (all - unwatched) * 100 / all })
+        j.raw("PlayedPercentage", if all == 0 { "0" } else { "${(all - unwatched).to_f64() * 100.0 / all.to_f64()}" })
         j.n("UnplayedItemCount", unwatched)
         j.b("Played", all > 0 && unwatched == 0)
         j.n("PlayCount", 0)
