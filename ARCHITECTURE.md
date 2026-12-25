@@ -27,7 +27,7 @@ e2e/  perf/        tests and measurements
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
-| `pictures.blood` | posters in the size that an app asks for: making them once and keeping them |
+| `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
 | `files.blood` | which file to send and which part, and the web client's files |
@@ -96,6 +96,10 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
 already. One thread makes them with Blood's `image` package, because starting ffmpeg for each would take
 longer than the work. They are files under `pictures` in the data folder, one folder for each item, with at
 most 24 in it. Posters need no sign-in, so without a limit anyone could fill the disk.
+
+A film without a picture has `Item.still`. The same thread has ffmpeg take one from the file when an app first
+asks, and never the scan, which can't wait for thousands. `poster` must not name a film, or a request without
+a sign-in could be answered with all of it.
 
 **Decisions**
 
