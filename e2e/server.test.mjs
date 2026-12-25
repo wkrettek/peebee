@@ -1991,6 +1991,30 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     // DIFF-762
     assert.equal(await send(bare, b64(Buffer.from('<html>hello</html>'))), differs({ jellyfin: 204, peebee: 400 })); assert.equal(await shown(bare) !== 404, differs({ jellyfin: true, peebee: false }))
   })
+  test('IMG-763 IMG-764 DIFF-7602 DIFF-7603 uploading and deleting other pictures, and the list of them', async () => {
+    // Which backdrop is which is down to chance in Jellyfin.
+    const chance = TARGET === 'jellyfin', root = mkdtempSync(join(tmp, 'kinds-')), name = 'Kinds (2001)', pic = (w, f, to = tmp) => { const p = join(to, f); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=blue:size=${w}x60`, '-frames:v', '1', p]); return readFileSync(p) }
+    mkdirSync(join(root, name)); copyFileSync(file('A Green Sea (2005)'), join(root, name, `${name}.mp4`)); pic(100, 'backdrop.jpg', join(root, name)); pic(102, 'poster.jpg', join(root, name)); const [a, b, c] = [pic(200, 'k1.png'), pic(202, 'k2.jpg'), pic(204, 'k3.jpg')]
+    assert.equal((await api.post('/Library/VirtualFolders?name=Kinds&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })).status, 204)
+    const item = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=kinds')).Items[0]; await scan(api, 'the film', async () => (await item())?.RunTimeTicks > 0); const { Id } = await item(), at = `/Items/${Id}/Images`
+    const other = new Api(api.url); assert.equal((await api.post('/Users/New', { Name: 'Kinds', Password: PASS })).status, 200); const plainUser = await other.as('kinds', 'Kinds', PASS)
+    const send = (p, body, type = 'image/jpeg', who = api) => fetch(`${api.url}${at}/${p}`, { method: 'POST', headers: { Authorization: `MediaBrowser Token="${who.token}"`, 'Content-Type': type }, body: body.toString('base64') }).then(async r => { await r.arrayBuffer(); return r.status }), del = async (p, who = api) => (await who.del(`${at}/${p}`)).status
+    const list = async (who = api) => { const r = await who.get(at); assert.equal(r.status, 200); return r.json }, widths = async () => (await list()).map(i => `${i.ImageType}${i.ImageIndex ?? ''} ${i.Width}`).sort()
+    assert.deepEqual(await widths(), ['Backdrop0 100', 'Primary 102'])
+    assert.equal(await send('Backdrop', a, 'image/png'), 204); assert.equal(await send('Backdrop/0', b), 204); assert.equal(await send('Logo', a, 'image/png'), 204); assert.equal(await send('Logo', b), 204); assert.equal(await send('Thumb/0', c), 204)
+    assert.deepEqual((await widths()).map(w => chance ? w.replace(/\d /, ' ') : w).sort(), ['Backdrop0 100', 'Backdrop1 200', 'Backdrop2 202', 'Logo 202', 'Primary 102', 'Thumb 204'].map(w => chance ? w.replace(/\d /, ' ') : w))
+    const i = await item(), all = await list(plainUser); assert.equal(i.BackdropImageTags.length, 3); assert.deepEqual(Object.keys(i.ImageTags).sort(), ['Logo', 'Primary', 'Thumb'])
+    for (const p of all) { if (chance && p.ImageType === 'Backdrop') { assert.ok(i.BackdropImageTags.includes(p.ImageTag)); continue } assert.equal(p.ImageTag, p.ImageType === 'Backdrop' ? i.BackdropImageTags[p.ImageIndex] : i.ImageTags[p.ImageType]); assert.equal(p.Height, 60); const r = await api.anon().get(`${at}/${p.ImageType}/${p.ImageIndex ?? 0}`, { anonymous: true }); assert.equal(r.status, 200); assert.equal(r.buf.length, p.Size); assert.ok(p.Path.length > 5) }
+    assert.equal((await api.get(`/Items/${NOWHERE}/Images`)).status, 404); assert.equal(await send('Logo', a, 'image/png', plainUser), 403); assert.equal(await del('Logo', plainUser), 403)
+    // A scan leaves what was uploaded.
+    const backs = async (...want) => { const have = (await widths()).filter(w => /^B/.test(w)).map(w => +w.split(' ')[1]); assert.deepEqual(chance ? have.length : have, chance ? want.length : want) }, again = async () => { await sleep(20); const f = join(root, `Kinds ${Date.now()} (2002).mp4`); copyFileSync(file('A Green Sea (2005)'), f); const n = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=kinds&limit=100')).TotalRecordCount, was = await n(); await scan(api, 'another film', async () => await n() > was) }, find = async () => (await api.get(`/Items/${Id}`)).json
+    await again(); assert.equal((await find()).BackdropImageTags.length, 3); assert.equal((await find()).ImageTags.Logo, i.ImageTags.Logo)
+    assert.equal(await del('Backdrop/1'), 204); await backs(100, 202); assert.equal(await del('Logo'), 204); assert.equal(await del('Logo'), 204); assert.equal(await del('Backdrop/9'), 204); assert.equal((await find()).ImageTags.Logo, undefined)
+    // DIFF-7602: the film's own file.
+    assert.equal(await del('Backdrop'), 204); await backs(202); if (!chance) assert.ok(existsSync(join(root, name, 'backdrop.jpg'))); await again(); await backs(202)
+    await sleep(20); pic(106, 'backdrop.jpg', join(root, name)); await again(); await until('the new backdrop', async () => (await widths()).filter(w => /^B/.test(w)).length === 2)
+    await api.del(`/Users/${plainUser.userId}`)
+  })
   test('IMG-10 DIFF-765 previews for seeking', async () => {
     // Red, then green from 5 s and blue from 15 s, so that what belongs to 0, 10 and 20 s is told apart.
     const root = mkdtempSync(join(tmp, 'seek-')), name = 'Seek Me (2001)', path = join(root, name, `${name}.mp4`), clip = (c, t) => ['-f', 'lavfi', '-t', `${t}`, '-i', `color=${c}:size=480x200:rate=5`]; mkdirSync(join(root, name))

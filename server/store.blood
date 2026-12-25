@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS uploads(item TEXT PRIMARY KEY, kind TEXT NOT NULL, modified INTEGER NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS extras(item TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, modified INTEGER NOT NULL, hidden INTEGER NOT NULL, PRIMARY KEY(item, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
@@ -134,6 +135,12 @@ pub struct Media { pub ticks: i64 = 0, pub container: str = "", pub bitrate: i64
 /// What a picture shows. Posters and pictures of episodes are apart, in [[Item.poster]].
 @derive(std.Json, Copy, Eq)
 pub enum Shows { Backdrop, Logo, Thumb, Banner, Art, Disc }
+/// What Jellyfin calls a kind, whatever the case.
+pub fn Shows.named(name: str) -> Option<Shows> {
+    let all: [Shows; 6] = [.Backdrop, .Logo, .Thumb, .Banner, .Art, .Disc]
+    for s in all { if name.eq_ignore_ascii_case(s.name()) { return .Some(s) } }
+    .None
+}
 /// Jellyfin's name for it.
 pub fn Shows.name(s: Shows) -> str { match s { .Backdrop => "Backdrop", .Logo => "Logo", .Thumb => "Thumb", .Banner => "Banner", .Art => "Art", .Disc => "Disc" } }
 @derive(std.Json, Eq)
@@ -219,6 +226,11 @@ priv struct Upload { kind: str, modified: i64 }
 @derive(sql.Row)
 priv struct UploadRow { item: str, kind: str, modified: i64 }
 
+/// A picture that isn't a poster and that someone uploaded, or one in the library that is `hidden` as long as the file stays as it is.
+priv struct Extra { image: Image, hidden: bool }
+@derive(sql.Row)
+priv struct ExtraRow { item: str, path: str, kind: str, modified: i64, hidden: i64 }
+
 /// Something a scan found. `same` means the file is as it was, so its header wasn't read again.
 pub struct Found { pub item: Item, pub same: bool = false }
 
@@ -295,6 +307,8 @@ pub struct State {
     pub pictures: Map<Id, pictures.Shelf> = Map.new()
     /// Pictures that someone uploaded, which come before any other, by item.
     priv uploads: Map<Id, Upload> = Map.new()
+    /// What people changed about the other pictures, by item, the oldest first.
+    priv extras: Map<Id, Vec<Extra>> = Map.new()
     /// The data folder.
     pub data: str = ""
     /// Items that came, changed and went since open sockets last heard.
@@ -408,6 +422,10 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.await(r.path, stored(r.user)?, Watch { played: r.played != 0, position: r.position, plays: r.plays, favourite: r.favourite != 0, last: r.last })
     }
     for r in move sql"SELECT item, kind, modified FROM uploads".query_as<UploadRow>()? { st.uploads.insert(stored(r.item)?, Upload { kind: r.kind, modified: r.modified }) }
+    for r in move sql"SELECT item, path, kind, modified, hidden FROM extras ORDER BY modified".query_as<ExtraRow>()? {
+        let .Some(kind) = Shows.named(r.kind) else { continue }
+        st.extras.push_entry(stored(r.item)?, Extra { image: Image { kind, path: r.path, modified: r.modified }, hidden: r.hidden != 0 })
+    }
     for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
@@ -1053,6 +1071,15 @@ pub fn State.upload_path(st: State, id: Id, kind: str, modified: i64) -> str { "
 
 /// Gives an item the picture that was uploaded for it, if there is one.
 priv fn State.dress(st: State, mut i: Item) {
+    if st.extras.get_cloned(i.id) is .Some(all) {
+        i.images.retain { p => !all.any({ e => e.image.path == p.path && (!e.hidden || e.image.modified == p.modified) }) }
+        for e in all {
+            if e.hidden { continue }
+            // One of these takes the place of the library's own. Backdrops come after it.
+            if !(e.image.kind is .Backdrop) { i.images.retain { p => p.kind != e.image.kind } }
+            i.images.push(e.image.clone())
+        }
+    }
     let .Some(u) = st.uploads.get_view(i.id) else { return }
     i.poster = if u.kind.is_empty() { "" } else { st.upload_path(i.id, u.kind, u.modified) }
     i.poster_modified = u.modified
@@ -1079,19 +1106,69 @@ pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db, std.sys.
         if i.id != id { continue }
         i.poster = ""
         i.poster_modified = 0
-        // A scan looks at whole entries of a library's folder.
-        for l in st.libraries { for f in l.folders { if l.id == i.library && notice.within(i.path, f) {
-            let rest = i.path[f.len()..].clone()
-            let from: u64 = if rest.starts_with("/") { 1 } else { 0 }
-            let name = rest[from..].clone()
-            let entry = name.split("/")[0].clone()
-            st.look.push(std.path.join(f, entry))
-        } } }
     }
-    st.scan_wanted = true
+    st.look_at(id)
     st.redress(id)?
     old
 }
+/// Has an item's folder looked at again, for the pictures that it has by itself.
+priv fn State.look_at(mut st: State, id: Id) {
+    let .Some(i) = st.item(id) else { return }
+    let (path, library) = (i.path.clone(), i.library)
+    // A scan looks at whole entries of a library's folder.
+    for l in st.libraries { for f in l.folders { if l.id == library && notice.within(path, f) {
+        let rest = path[f.len()..].clone()
+        let from: u64 = if rest.starts_with("/") { 1 } else { 0 }
+        let name = rest[from..].clone()
+        let entry = name.split("/")[0].clone()
+        st.look.push(std.path.join(f, entry))
+    } } }
+    st.scan_wanted = true
+}
+/// Keeps an uploaded picture that isn't a poster. Gives back the file whose place it takes, or nothing.
+pub fn State.add_image(mut st: State, id: Id, image: Image) -> str needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let gone = ""
+    if !(image.kind is .Backdrop) && st.extras.get_cloned(id) is .Some(all) { for e in all { if !e.hidden && e.image.kind == image.kind { gone = e.image.path.clone() } } }
+    if !gone.is_empty() { st.forget_extra(id, gone)? }
+    let _ = sql"INSERT OR REPLACE INTO extras(item, path, kind, modified, hidden) VALUES(${id.hex()}, ${image.path}, ${image.kind.name()}, ${image.modified}, 0)".exec()?
+    st.extras.push_entry(id, Extra { image: image.clone(), hidden: false })
+    st.redress(id)?
+    gone
+}
+/// Takes away the `n`th picture of a kind. One that was uploaded is forgotten, and its file given back. The
+/// library's own are only hidden.
+pub fn State.remove_image(mut st: State, id: Id, kind: Shows, n: u64) -> str needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let .Some(i) = st.item(id) else { return "" }
+    let all = i.images.filter({ p => p.kind == kind })
+    if n >= all.len() { return "" }
+    let p = all[n].clone()
+    let ours = st.extras.get_view(id) is .Some(known) && known.any({ e => !e.hidden && e.image.path == p.path })
+    if ours {
+        st.forget_extra(id, p.path)?
+        // The library may have one that it stood in front of.
+        if !(kind is .Backdrop) { st.look_at(id) }
+    } else {
+        let _ = sql"INSERT OR REPLACE INTO extras(item, path, kind, modified, hidden) VALUES(${id.hex()}, ${p.path}, ${kind.name()}, ${p.modified}, 1)".exec()?
+        if st.extras.get_view(id) is .Some(_) { st.drop_extra(id, p.path) }
+        st.extras.push_entry(id, Extra { image: p.clone(), hidden: true })
+    }
+    for x in mut st.items { if x.id == id { x.images.retain { y => y.path != p.path } } }
+    st.redress(id)?
+    if ours { p.path } else { "" }
+}
+priv fn State.forget_extra(mut st: State, id: Id, path: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM extras WHERE item = ${id.hex()} AND path = $path".exec()?
+    st.drop_extra(id, path)
+}
+priv fn State.drop_extra(mut st: State, id: Id, path: str) {
+    let all = st.extras.remove(id) ?? []
+    all.retain { e => e.image.path != path }
+    if !all.is_empty() { st.extras.insert(id, all) }
+}
+/// Where an uploaded picture of this kind goes.
+pub fn State.image_path(st: State, id: Id, kind: Shows, ext: str, modified: i64) -> str { "${st.data}/uploads/${id.hex()}-${std.text.ascii_lower_str(kind.name())}-$modified.$ext" }
 /// The file that was uploaded for an item, or nothing.
 pub fn State.uploaded(st: State, id: Id) -> str {
     let .Some(u) = st.uploads.get_view(id) else { return "" }
@@ -1114,7 +1191,7 @@ priv fn State.redress(mut st: State, id: Id) needs { sql.Db } fails { sql.Error 
     let .Some(at) = st.items.find_index({ i => i.id == id }) else { return }
     let i = st.items[at].clone()
     st.dress(mut i)
-    let _ = sql"UPDATE items SET poster = ${i.poster}, poster_modified = ${i.poster_modified}, still = ${bit(i.still)} WHERE id = ${id.hex()}".exec()?
+    let _ = sql"UPDATE items SET poster = ${i.poster}, poster_modified = ${i.poster_modified}, still = ${bit(i.still)}, images = ${std.json.encode<Vec<Image>>(i.images)} WHERE id = ${id.hex()}".exec()?
     st.items[at] = move i
     if !st.ears.is_empty() { st.altered.push(id) }
     st.arrange()
