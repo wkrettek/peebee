@@ -10,8 +10,11 @@ namespace peebee.far
 pub const SLOTS: u64 = 8
 /// How many read from one drive at once.
 priv const HELPERS: u64 = 4
-/// How much is read at once. A viewer has one piece that is being sent, and one that is ready.
+/// How much is read at once, at most and at least. A viewer has one piece that is being sent, and one that is ready.
 priv const PIECE: u64 = 524288
+priv const SMALLEST: u64 = 65536
+/// How much memory all of them may take together, as long as that leaves each the smallest pieces.
+priv const ALL: u64 = 33554432
 /// Room for what comes before the first piece.
 priv const HEAD: u64 = 1024
 /// How long a helper waits for more to do, in nanoseconds.
@@ -26,7 +29,11 @@ pub enum Work {
     Read { fd: i32, at: u64, left: u64, into: std.bytes.Bytes }
     Close(i32)
 }
-pub struct Order { pub line: u64, pub slot: u64, pub work: Work }
+/// `piece` is how much to read, from [[piece_for]].
+pub struct Order { pub line: u64, pub slot: u64, pub piece: u64 = 0, pub work: Work }
+
+/// How much to read at once when so many are watching.
+pub fn piece_for(viewers: u64) -> u64 { std.num.max(SMALLEST, std.num.min(PIECE, ALL / 2 / std.num.max(viewers, 1))) }
 
 /// What came of it: the bytes to send next, and the file with what is left of it, or -1.
 pub struct Piece {
@@ -175,7 +182,7 @@ priv fn help(slot: u64, crews: std.sync.Shared<std.sync.Mutex<Crews>>, queues: V
 }
 
 priv fn work(move o: Order) -> Option<Piece> needs { std.sys.Fs } {
-    let Order { line, slot, work } = move o
+    let Order { line, slot, piece, work } = move o
     match move work {
         .Open { f, req, date, keep } => {
             let p = Piece { line, slot, bytes: std.bytes.Bytes.new() }
@@ -183,14 +190,14 @@ priv fn work(move o: Order) -> Option<Piece> needs { std.sys.Fs } {
                 p.fd = fd
                 p.at = at
                 p.left = left
-                p.fill()
+                p.fill(piece)
             }
             .Some(move p)
         }
         .Read { fd, at, left, into } => {
             let p = Piece { line, slot, bytes: move into, fd, at, left }
             p.bytes.clear()
-            p.fill()
+            p.fill(piece)
             .Some(move p)
         }
         .Close(fd) => {
@@ -201,11 +208,11 @@ priv fn work(move o: Order) -> Option<Piece> needs { std.sys.Fs } {
 }
 
 /// Reads the next piece, and closes the file after the last one.
-priv fn Piece.fill(mut p: Piece) needs { std.sys.Fs } {
+priv fn Piece.fill(mut p: Piece, piece: u64) needs { std.sys.Fs } {
     let fd = std.os.from_raw(p.fd)
-    let want = std.num.min(p.left, PIECE)
-    // Growing by itself, it would take twice as much.
-    if p.bytes.cap() < p.bytes.len() + want {
+    let want = std.num.min(p.left, piece)
+    // Growing by itself, it would take twice as much. And what was right for a few is too much for many.
+    if p.bytes.cap() < p.bytes.len() + want || p.bytes.cap() > piece * 2 + HEAD {
         let roomy = std.bytes.Bytes.with_capacity(want + HEAD)
         roomy.push_bytes(p.bytes.view_of())
         p.bytes = move roomy
@@ -224,6 +231,11 @@ priv fn Piece.fill(mut p: Piece) needs { std.sys.Fs } {
     std.sys.Fs.close_quiet(move fd)
     p.fd = -1
     p.left = 0
+}
+
+test "a hundred viewers take no more memory than thirty" {
+    assert piece_for(0) == PIECE && piece_for(1) == PIECE && piece_for(32) == PIECE
+    assert piece_for(100) * 200 <= ALL && piece_for(100) > SMALLEST && piece_for(4096) == SMALLEST
 }
 
 test "a stuck drive takes no more" {

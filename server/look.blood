@@ -16,8 +16,9 @@ pub fn main() -> u8 {
                 std.sys.Stdio.write_out("$path\n")?
                 let size = std.sys.Fs.stat(path)?.len
                 let ours = said(peebee.header.read(path, size))
+                let stopped = false
                 // ffprobe goes by the header alone.
-                let theirs = if !ask { "null" } else if peebee.probe.read(path, bell) is .Some(m) {
+                let theirs = if !ask { "null" } else if peebee.probe.read(path, bell, mut stopped) is .Some(m) {
                     if m.container == peebee.header.MATROSKA { m.ticks = peebee.header.lasting(m.ticks, peebee.header.late(path, size)) }
                     said(.Some(m))
                 } else { said(.None) }

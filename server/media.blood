@@ -56,7 +56,8 @@ pub enum Event {
     Asked { order: Order, waiter: Option<Waiter> }
     /// ffmpeg number `run` finished piece `n`.
     Made { run: u64, n: u64 }
-    Ended { run: u64, ok: bool }
+    /// `killed` is when it was ended by force, by us or by the system.
+    Ended { run: u64, ok: bool, killed: bool }
 }
 
 /// A running ffmpeg, on its way to a thread that listens to it.
@@ -145,7 +146,7 @@ pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channe
                     m.asked(move order, move waiter, launches)
                 }
                 .Made { run, n } => m.made(run, n)
-                .Ended { run, ok } => m.ended(run, ok, launches)
+                .Ended { run, ok, killed } => m.ended(run, ok, killed, launches)
             }
         }
         m.sweep()
@@ -175,8 +176,8 @@ pub fn listen(launches: std.sync.Channel<Launch>, events: std.sync.Channel<Event
                 text.consume(at + 1)
             }
         }
-        let ok = (try kid.wait()) is .Ok(.Code(0))
-        let _ = events.send(.Ended { run, ok })
+        let end = try kid.wait()
+        let _ = events.send(.Ended { run, ok: end is .Ok(.Code(0)), killed: end is .Ok(.Signal(n)) && n.to_i32() == std.sys.SIGKILL })
     }
 }
 
@@ -571,12 +572,13 @@ priv fn Media.hand_out(mut m: Media, i: u64) needs { std.sys.Fs } {
     }
 }
 
-priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     m.running -= 1
     for i in 0..m.streams.len() {
         let .Some(r) = m.streams[i].run else { continue }
         if r.id != run { continue }
         m.streams[i].run = .None
+        if killed { complain(m.streams[i].plan.path) }
         // The last piece of an ffmpeg that failed may be cut short, so it isn't kept.
         if !ok && r.next > r.from && r.next <= m.streams[i].made.len() && m.streams[i].made[r.next - 1] {
             std.sys.Fs.remove("${m.streams[i].dir}/${r.next - 1}.${m.streams[i].ending()}") ?? ()
@@ -588,7 +590,8 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
         if ok && n >= r.from + BATCH && m.want(i, n, launches) { return }
         // The film ended before its header said it would, or it isn't there any more, or it can't be read.
         let there = std.sys.Fs.exists(m.streams[i].plan.path) catch { std.sys.IoError { .. } => true }
-        // A copied picture has the film's own keyframes as its places, so there it can't happen.
+        // Not for a copied picture: ours would be of another kind. It hardly happens there, because the places come from
+        // the film's index, and most kinds of file have that at the end.
         if ok && there && !m.streams[i].copy && !m.streams[i].after_end(r.from) && n >= r.next {
             m.streams[i].stops = .Some(r.next)
             if m.want(i, n, launches) {
@@ -605,6 +608,7 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
     for i in 0..m.extracts.len() {
         if m.extracts[i].run != run { continue }
         let x = m.extracts.swap_remove(i) ?? return
+        if killed { complain("a film with subtitles") }
         let Extract { name, run: _, pid: _, all, waiting } = move x
         let dir = "${m.data}/subtitles"
         std.sys.Fs.remove("$dir/$run.words") ?? ()
@@ -618,6 +622,11 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
         }
         return
     }
+}
+
+/// One that we ended ourselves belongs to nobody any more, so this was the system.
+priv fn complain(what: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("peebee: could not convert $what: ${peebee.probe.KILLED}. Give the computer or the container more, or choose a lower quality")
 }
 
 /// Where a subtitle is once it has been taken out.

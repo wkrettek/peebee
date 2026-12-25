@@ -1,38 +1,19 @@
 // Uses Jellyfin's own web client as a person would, and lists every call that didn't work.
 //   TARGET=peebee|jellyfin node e2e/apps/web.mjs
 // The client comes with real Jellyfin: tools/setup.sh reference. It is run, never read or copied.
-import { createServer, request } from 'node:http'
-import { connect } from 'node:net'
-import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join, normalize } from 'node:path'
+import { dirname, join } from 'node:path'
+import { openDoor } from './door.mjs'
 import { readyServer, MEDIA, USER, PASS, scan, sleep, until } from '../lib.mjs'
 
 const files = join(dirname(process.env.JELLYFIN ?? ''), 'jellyfin-web'), shots = process.env.E2E_SHOTS ?? '/tmp'
 if (!existsSync(files)) throw Error('Jellyfin\'s web client is missing: run tools/setup.sh reference, then . ~/.peebee/env')
-const { server, admin } = await readyServer(), to = new URL(server.url), calls = []
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' }
-const door = createServer((req, res) => {
-  const path = decodeURIComponent(req.url.split('?')[0])
-  if (path === '/' || path.startsWith('/web')) {
-    const f = join(files, normalize(path.replace(/^\/(web)?\/?/, '/') || '/')), at = f.endsWith('/') ? `${f}index.html` : f
-    // A few calls start with /web too.
-    if (existsSync(at)) { res.writeHead(200, { 'content-type': TYPES[extname(at)] ?? 'application/octet-stream' }); return res.end(readFileSync(at)) }
-  }
-  const call = { method: req.method, url: req.url, step, status: 0, body: '' }; calls.push(call)
-  req.on('data', d => { if (call.body.length < 4000) call.body += d })
-  const up = request({ host: to.hostname, port: to.port, method: req.method, path: req.url, headers: req.headers }, r => { call.status = r.statusCode; res.writeHead(r.statusCode, r.headers); r.pipe(res) })
-  up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
-})
-door.on('upgrade', (req, socket, head) => {
-  const call = { method: 'SOCKET', url: req.url, step, status: 0, body: '' }; calls.push(call)
-  const up = connect(+to.port, to.hostname, () => { up.write(`${req.method} ${req.url} HTTP/1.1\r\n${Object.entries(req.headers).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`); up.write(head); up.once('data', d => { call.status = +d.toString('latin1').split(' ')[1] }); up.pipe(socket); socket.pipe(up) })
-  for (const s of [up, socket]) s.on('error', () => { up.destroy(); socket.destroy() })
-})
+const { server, admin } = await readyServer(), calls = []
 let step = 'start'
-await new Promise(r => door.listen(0, '127.0.0.1', r))
-const home = mkdtempSync(join(tmpdir(), 'jfweb-')), url = `http://127.0.0.1:${door.address().port}`
+const url = await openDoor(server.url, files, call => { call.step = step; calls.push(call) })
+const home = mkdtempSync(join(tmpdir(), 'jfweb-'))
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? 'playwright')
 const ctx = await chromium.launchPersistentContext(home, { channel: process.env.CHROME_CHANNEL ?? 'chrome', headless: true, viewport: { width: 1280, height: 720 }, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
 const page = ctx.pages()[0] ?? await ctx.newPage(), said = []
@@ -91,4 +72,4 @@ const seen = new Map()
 for (const c of calls) { if (c.status > 0 && c.status < 400) continue; const k = `${c.status} ${c.method} ${c.url.split('?')[0].replace(/[0-9a-f]{32}|[0-9a-f-]{36}/g, 'ID')}`; const e = seen.get(k) ?? { n: 0, steps: new Set(), c }; e.n++; e.steps.add(c.step); seen.set(k, e) }
 console.log(`\n${calls.length} calls. Those that failed:`); for (const [k, e] of seen) console.log(`${k}  x${e.n}  (${[...e.steps].join(', ')})  ${process.env.LONG ? e.c.url + ' ' + e.c.body : ''}`)
 console.log('\nWhat the page complained of:'); for (const [m, n] of said.reduce((a, m) => a.set(m, (a.get(m) ?? 0) + 1), new Map())) console.log(`x${n} ${m}`)
-await ctx.close(); rmSync(home, { recursive: true, force: true }); door.close(); await server.close(); process.exit(0)
+await ctx.close(); rmSync(home, { recursive: true, force: true }); await server.close(); process.exit(0)
