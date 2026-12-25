@@ -1,5 +1,6 @@
 // Measures a jump in our own players: from the press on the slider to the right picture in the window.
-//   CLIENT=web|native node perf/jump.mjs [--jumps N] [--seed N] [KIND ...]
+//   CLIENT=web|native|jellyfin node perf/jump.mjs [--jumps N] [--seed N] [KIND ...]
+// With jellyfin it is real Jellyfin and its own web client, watched in the same way.
 // Kinds: near (what the player holds already), direct (the file as it is), repack (its picture, in a stream),
 // convert (encoded again), record (the same, from a file without an index).
 // The films show which second they are in, as black and white blocks, so the first right picture can't be mistaken.
@@ -7,11 +8,13 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-process.env.CLIENT ??= 'web'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+process.env.CLIENT ??= 'web'; const theirs = process.env.CLIENT === 'jellyfin'
+if (theirs) { process.env.TARGET = 'jellyfin'; process.env.CLIENT = 'web'; process.env.PEEBEE_WEB = join(dirname(process.env.JELLYFIN), 'jellyfin-web') }
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../e2e/lib.mjs')
 const { Server } = await import('../e2e/server.mjs')
-const { CLIENT, Person } = await import('../e2e/clients.mjs')
+const { CLIENT, Person } = await import('../e2e/clients.mjs'), NAME = theirs ? 'jellyfin' : CLIENT
 
 const args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
 const jumps = +flag('--jumps', 50), LONG = 240, FPS = 24; let r = +flag('--seed', 1) >>> 0
@@ -40,9 +43,10 @@ async function watch(app) {
     await app.page.exposeFunction('showed', (at, p) => { seen.push({ at, second: second(p) }) })
     // The page's own clock, moved to this program's.
     await app.page.evaluate(() => {
-      const v = document.querySelector('video'), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = 10; c.height = 1
+      let v; const c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true }); c.width = 10; c.height = 1
       let last = ''; const look = now => { g.drawImage(v, 0, v.videoHeight * 0.45, v.videoWidth, v.videoHeight * 0.1, 0, 0, 10, 1); const d = g.getImageData(0, 0, 10, 1).data, p = Array.from({ length: 10 }, (_, i) => d[i * 4 + 1]), k = p.map(x => x > 125 ? 1 : 0).join(''); if (k !== last) { last = k; window.showed(performance.timeOrigin + now, p) } v.requestVideoFrameCallback(look) }
-      v.requestVideoFrameCallback(look)
+      // Jellyfin's client only makes it when a film starts.
+      const find = () => { v = document.querySelector('video'); if (v) v.requestVideoFrameCallback(look); else requestAnimationFrame(find) }; find()
       addEventListener('pointerup', e => { window.pressed = performance.timeOrigin + e.timeStamp }, true)
     })
     return () => {}
@@ -55,9 +59,26 @@ async function watch(app) {
 }
 /// Presses the slider so that the film goes to about `to`. Gives the time of the press.
 async function jump(app, to) {
-  const c = await app.see('Position'), x = c.x + c.w * to / LONG, y = c.y + c.h / 2
+  // Jellyfin's slider is hidden until the pointer moves.
+  if (theirs) { await app.page.mouse.move(300 + random(50), 300); await app.page.mouse.move(400, 320) }
+  const c = theirs ? await app.page.locator('.osdPositionSlider:visible').boundingBox().then(b => ({ x: b.x, y: b.y, w: b.width, h: b.height })) : await app.see('Position'), x = c.x + c.w * to / LONG, y = c.y + c.h / 2
   if (CLIENT === 'web') { await app.page.mouse.move(x, y); await app.page.mouse.down(); await app.page.mouse.up(); return app.page.evaluate(() => window.pressed) }
   app.x11('mousemove', Math.round(x), Math.round(y)); app.x11('mousedown', 1); const at = performance.timeOrigin + performance.now(); app.x11('mouseup', 1); return at
+}
+
+/// A client with a film open and ready to play. `press` plays it.
+async function open(film, api) {
+  if (!theirs) {
+    const person = new Person(server.url), app = await person.open()
+    await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Films', { role: 'button' }); await app.click('Films', 'button'); await app.see('Films', { role: 'heading' }); await app.click(film, 'button'); await app.see('Play', { role: 'button' })
+    return { app, press: () => app.click('Play', 'button'), leave: () => person.leave() }
+  }
+  const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT ?? 'playwright'), dir = mkdtempSync(join(tmpdir(), 'theirs-'))
+  const ctx = await chromium.launchPersistentContext(dir, { channel: process.env.CHROME_CHANNEL ?? 'chrome', headless: true, viewport: { width: 1280, height: 720 }, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] }), page = ctx.pages()[0]
+  page.setDefaultTimeout(30000); await page.goto(`${server.url}/web/`); const box = page.locator('#txtManualName'), manual = page.locator('.btnManual:visible'); await Promise.race([box.waitFor(), manual.waitFor()]); await sleep(800); if (await manual.isVisible()) await manual.click()
+  await box.fill(USER); await page.locator('#txtManualPassword').fill(PASS); await page.locator('.manualLoginForm button[type=submit]').click(); await page.locator('.card:visible', { hasText: 'Films' }).first().waitFor()
+  const { Id } = (await api.movies()).Items.find(i => i.Name === film); await page.goto(`${server.url}/web/#/details?id=${Id}`); const play = page.locator('.btnPlay:visible').first(); await play.waitFor(); await sleep(1500)
+  return { app: { page }, press: () => play.click(), leave: async () => { await ctx.close(); rmSync(dir, { recursive: true, force: true }) } }
 }
 
 const KINDS = ['near', 'direct', 'repack', 'convert', 'record'], unknown = args.filter(a => !KINDS.includes(a)); if (unknown.length) { console.error(`jump: no kind ${unknown.join(', ')}. There are ${KINDS.join(', ')}.`); process.exit(2) }
@@ -67,10 +88,9 @@ try {
   await finishSetup(server.url); const api = await new Api(server.url).as('jump'); await addLibrary(api, 'Films', 'movies', root)
   await scan(api, 'the films', async () => { const i = (await api.movies()).Items; return i.length === 4 && i.every(i => i.RunTimeTicks) })
   for (const kind of kinds) {
-    const person = new Person(server.url), app = await person.open(), film = kind === 'near' ? 'direct' : kind; let stop = () => {}
+    const { app, press: play, leave } = await open(kind === 'near' ? 'direct' : kind, api); let stop = () => {}
     try {
-      await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Films', { role: 'button' }); await app.click('Films', 'button'); await app.see('Films', { role: 'heading' })
-      await app.click(film, 'button'); await app.see('Play', { role: 'button' }); stop = await watch(app); await sleep(300); seen.length = 0; const press = performance.timeOrigin + performance.now(); await app.click('Play', 'button'); await until('the first picture', () => seen.find(s => s.second === 0 || s.second === 1), 20000); const first = Math.round(seen.find(s => s.second === 0 || s.second === 1).at - press); await app.see('Pause', { role: 'button', ms: 20000 }); await sleep(4000)
+      stop = await watch(app); await sleep(300); seen.length = 0; const press = performance.timeOrigin + performance.now(); await play(); await until('the first picture', () => seen.find(s => s.second === 0 || s.second === 1), 20000); const first = Math.round(seen.find(s => s.second === 0 || s.second === 1).at - press); if (!theirs) await app.see('Pause', { role: 'button', ms: 20000 }); await sleep(4000)
       const took = []; let now = seen.at(-1).second
       for (let n = 0; n < jumps; n++) {
         // Never to where it nearly is, because that couldn't be told apart.
@@ -80,7 +100,7 @@ try {
         const hit = await until(`second ${to}`, () => seen.slice(from).find(s => s.at > at && Math.abs(s.second - to) <= 1), 20000).catch(e => { throw Error(`${e.message}; seen ${seen.slice(from).map(s => s.second).join(' ')}`) })
         took.push(Math.round(hit.at - at)); now = to; await sleep(700 + random(600))
       }
-      all[kind] = took; console.log(`${CLIENT} ${kind.padEnd(8)} middle ${String(middle(took)).padStart(5)} ms, one in 20 over ${String(slow(took)).padStart(5)} ms   (${Math.min(...took)} to ${Math.max(...took)}, ${took.length} jumps; ${first} ms from Play to the first picture)`)
-    } catch (e) { console.log(`${CLIENT} ${kind}: ${e.message.slice(0, 300)}`); process.exitCode = 1 } finally { stop(); seen.length = 0; await person.leave() }
+      all[kind] = took; console.log(`${NAME} ${kind.padEnd(8)} middle ${String(middle(took)).padStart(5)} ms, one in 20 over ${String(slow(took)).padStart(5)} ms   (${Math.min(...took)} to ${Math.max(...took)}, ${took.length} jumps; ${first} ms from Play to the first picture)`)
+    } catch (e) { console.log(`${NAME} ${kind}: ${e.message.slice(0, 300)}`); process.exitCode = 1 } finally { stop(); seen.length = 0; await leave() }
   }
 } finally { await server.close(); rmSync(root, { recursive: true, force: true }) }
