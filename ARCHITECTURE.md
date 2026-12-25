@@ -22,6 +22,7 @@ e2e/  perf/        tests and measurements
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `notice.blood` | noticing files that come, change and go |
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names and numbers, and comparing names without accents |
@@ -146,6 +147,11 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
 | `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
+
+`clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
+because the full one blurs at 16 pixels. The PNGs, and the one in `clients/ios/host/Assets.xcassets`, are
+made from them with square corners where the system rounds them itself. A Linux window can't bring its own
+icon, so `native/peebee.desktop` names it: Wayland matches that file's name and X11 its `StartupWMClass`.
 
 | File in `clients/ios/` | Owns |
 |---|---|

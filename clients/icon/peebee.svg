@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Peebee</title>
+  <defs>
+    <!-- Every layer is this shape, moved down. A dark copy 13 above the next one draws the line between them. -->
+    <path id="slice" d="M112 107.6A26 26 0 0 1 147.2 83.3L396.6 177.5A24 24 0 0 1 396.6 222.5L147.2 316.7A26 26 0 0 1 112 292.4Z"/>
+    <clipPath id="face"><use href="#slice"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="114" fill="#2F7A78"/>
+  <g fill="#2B1A16" stroke="#2B1A16" stroke-width="32" stroke-linejoin="round">
+    <use href="#slice"/>
+    <use href="#slice" y="112"/>
+    <path d="M112 130H172V382H112ZM172 200H412.1V312H172Z"/>
+  </g>
+  <use href="#slice" y="112" fill="#FBEBCB"/>
+  <use href="#slice" y="89" fill="#2B1A16"/>
+  <use href="#slice" y="76" fill="#BE2C48"/>
+  <use href="#slice" y="53" fill="#2B1A16"/>
+  <use href="#slice" y="40" fill="#D8923F"/>
+  <use href="#slice" y="13" fill="#2B1A16"/>
+  <use href="#slice" fill="#FBEBCB"/>
+  <path d="M107 65H146V335H107Z" fill="#8A4B22" clip-path="url(#face)"/>
+</svg>

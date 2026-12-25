@@ -1,3 +1,5 @@
+<img src="clients/icon/peebee.svg" width="128" height="128" alt="Peebee's icon: half a peanut butter and jelly sandwich, pointing right like a play button">
+
 # Peebee
 
 A media server and clients in [Blood](https://github.com/anomalyco/blood) that speak Jellyfin's API.
@@ -11,6 +13,9 @@ anything yet, and there are no clients. [SPEC.md](SPEC.md) says what it must do,
 [ARCHITECTURE.md](ARCHITECTURE.md) says where things go.
 
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
+
+For the desktop client to have its icon and be in the menu on Linux, put `build/peebee-native` on your
+`PATH` and run `cp -r build/share ~/.local/`.
 
 | Command | Checks |
 |---|---|

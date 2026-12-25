@@ -61,7 +61,11 @@ pub fn Detail.name(d: Detail) -> str { if d.full { "*" } else { std.text.ascii_l
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
-pub fn etag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5("${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified}")) }
+pub fn etag(i: peebee.Item) -> str {
+    let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified}"
+    for b in i.beside { all.push(" ${b.path} ${b.size} ${b.modified}") }
+    std.enc.hex_str(std.crypto.md5(all))
+}
 
 /// Names the picture as it is now, so that apps can keep it until it changes.
 pub fn picture_tag(i: peebee.Item) -> str { std.enc.hex_str(std.crypto.md5("${i.id.hex()} ${i.poster_modified}")) }
@@ -155,14 +159,14 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail) -> peebee.ready.Piece 
         j.s("VideoType", "VideoFile")
         j.s("Container", peebee.tracks.container(i))
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
-        j.b("HasSubtitles", i.media.tracks.any({ t => t.kind == "Subtitle" }))
+        j.b("HasSubtitles", !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }))
         if d.has("MediaSources") {
             j.key("MediaSources")
             peebee.tracks.sources(mut j, i)
         }
         if d.has("MediaStreams") {
             j.key("MediaStreams")
-            peebee.tracks.list(mut j, i.media.tracks)
+            peebee.tracks.list(mut j, i)
         }
         if d.has("Width") || d.has("Height") {
             for t in i.media.tracks {

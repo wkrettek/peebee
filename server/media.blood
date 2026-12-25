@@ -25,8 +25,9 @@ pub enum Order {
     Playlist(Plan)
     Piece { plan: Plan, n: u64 }
     /// One of a film's text subtitles. `all` are the film's text tracks: reading a film takes as
-    /// long for one as for all of them. `name` changes with the file.
-    Subtitle { name: peebee.Id, path: str, all: Vec<i64>, index: i64, form: peebee.cues.Form }
+    /// long for one as for all of them. `name` changes with the file. `loose` is for a subtitle that is
+    /// a file of its own.
+    Subtitle { name: peebee.Id, path: str, loose: Option<peebee.Track>, all: Vec<i64>, index: i64, form: peebee.cues.Form }
     /// The viewer is done.
     Stop { user: peebee.Id, session: str }
 }
@@ -322,9 +323,9 @@ priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>
             m.streams[i].waiting.push(Waiting { n, since: m.now, waiter: move w })
             if !m.want(i, n, launches) { m.give_up(i, 503) }
         }
-        .Subtitle { name, path, all, index, form } => {
+        .Subtitle { name, path, loose, all, index, form } => {
             let .Some(w) = move waiter else { return }
-            m.subtitle(name, path, move all, index, form, move w, launches)
+            m.subtitle(name, path, loose, move all, index, form, move w, launches)
         }
         .Stop { user, session } => {
             let i: u64 = 0
@@ -445,6 +446,7 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, launches: std.sync.Channel
         let x = m.extracts.swap_remove(i) ?? return
         let Extract { name, run: _, pid: _, all, waiting } = move x
         let dir = "${m.data}/subtitles"
+        std.sys.Fs.remove("$dir/$run.words") ?? ()
         for t in all { if ok { std.sys.Fs.rename("$dir/$run-$t.part", "$dir/${name.hex()}-$t.vtt") ?? () } else { std.sys.Fs.remove("$dir/$run-$t.part") ?? () } }
         for w in move waiting {
             let (index, form, waiter) = move w
@@ -472,7 +474,7 @@ priv fn subtitle_file(dir: str, name: peebee.Id, index: i64, form: peebee.cues.F
     .File(peebee.files.Sending { path: "$dir/${name.hex()}-$index.vtt", mime: "text/vtt; charset=utf-8", more: "Cache-Control: private, no-cache\r\n" })
 }
 
-priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, move all: Vec<i64>, index: i64, form: peebee.cues.Form, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<peebee.Track>, move all: Vec<i64>, index: i64, form: peebee.cues.Form, move w: Waiter, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let dir = "${m.data}/subtitles"
     if std.sys.Fs.exists("$dir/${name.hex()}-$index.vtt") ?? false { return m.reply(move w, subtitle_file(dir, name, index, form)) }
     for i in 0..m.extracts.len() {
@@ -485,13 +487,31 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, move all: Vec<i
     let run = m.last_run
     let cmd = std.sys.command("ffmpeg")
     cmd.cwd = dir.clone()
-    add(mut cmd.args, ["-nostdin", "-v", "error", "-y", "-i", "file:$path"])
+    add(mut cmd.args, ["-nostdin", "-v", "error", "-y"])
+    let from = path.clone()
+    if loose is .Some(t) {
+        // Said outright, or a file that only calls itself a subtitle could have ffmpeg open others.
+        add(mut cmd.args, ["-f", if t.codec == "subrip" { "srt" } else { t.codec.clone() }])
+        let words = std.sys.Fs.read_regular_bounded(path, peebee.beside.LARGEST) catch { std.sys.IoError { .. } => return m.refuse(move w, 404) }
+        if peebee.beside.from_utf16(words) is .Some(text) {
+            from = "$run.words"
+            try {
+                std.sys.Fs.make_dir_all(dir)?
+                std.sys.Fs.write_atomic("$dir/$run.words", text)?
+            } catch { std.sys.IoError { path: what, kind } => {
+                std.sys.Stdio.eprintln("peebee: $what: $kind")
+                return m.refuse(move w, 503)
+            } }
+        } else if peebee.beside.charset(words, t.lang) is .Some(c) { add(mut cmd.args, ["-sub_charenc", c]) }
+    }
+    add(mut cmd.args, ["-i", "file:$from"])
     for t in all { add(mut cmd.args, ["-map", "0:$t", "-f", "webvtt", "$run-$t.part"]) }
     let pid = try {
         std.sys.Fs.make_dir_all(dir)?
         m.launch(run, cmd, launches)?
     } catch { std.sys.IoError { path: what, kind } => {
         std.sys.Stdio.eprintln("peebee: could not start ffmpeg: $what: $kind")
+        std.sys.Fs.remove("$dir/$run.words") ?? ()
         return m.refuse(move w, 503)
     } }
     m.extracts.push(Extract { name, run, pid, all: move all, waiting: [(index, form, move w)] })

@@ -61,6 +61,7 @@ fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
 facf94b303cb4729 SHOW-1 seasons and episodes are in order
 4809f364b800b631 SHOW-2 episodes of one season
 6124478920e27e59 IMG-1 a poster beside the film is its image, with no sign-in
+c51b07e5d4306a2d DIFF-33 DIFF-34 the quality and the kind of a smaller picture
 fc53f83dba6413d5 DIFF-13 item IDs on another server with the same files
 fc60589c1b804dcf IMG-2 a missing image is 404
 3804f2cee622d0f4 PLAY-1 the file arrives unchanged
@@ -91,6 +92,12 @@ ab697419df8bd382 HLS-8 pieces in any order are the same film
 3f13606cc7987654 SUB-2 a subtitle comes with its address
 851918bb448897a1 SUB-3 subtitles as SRT and as a list
 17ca7cc3f2472212 DIFF-3 a subtitle track that does not exist
+249d2735dc8797b5 SUB-4 SUB-5 files beside a film are its subtitles
+b1dccdee8d9c2567 SUB-6 subtitle files come before what is in the film
+057603c91338290a SUB-7 DIFF-31 the words are right in each form
+ef1dcb4484b69aa1 DIFF-32 a language with a country
+13bd1d7d12eb719f SUB-9 choosing the sound by its number in the list
+9a7346236a8411c1 SUB-8 subtitle files that come and go
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 2cddecd46b0ea215 WATCH-2 favourites
@@ -146,5 +153,5 @@ d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
 48343991c5742552 LIB-8 removing a library leaves the files alone
 645588fd33b40eaf IMG-3 pictures of shows, and by other names
-300badb498320acd IMG-5 IMG-6 IMG-7 DIFF-31 DIFF-32 pictures in the size that is asked for
+9116b1ec5b9e5c53 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
 837f3523e352dbbf DIFF-24 a link to a folder that it is in
