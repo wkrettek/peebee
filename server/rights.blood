@@ -168,6 +168,94 @@ test "ages, ratings and tags" {
 }
 test "hours" {
     let r = Rights { hours: [Hours { day: 8, from: 16.5, to: 20.0 }, Hours { day: 9, from: 8.0, to: 24.0 }] }
+    let work = Rights { hours: [Hours { day: 8, from: 0.0, to: 24.0 }] }
+    assert work.at(1, 9.0) && work.at(5, 9.0) && !work.at(6, 9.0) && !work.at(0, 9.0)
     assert r.at(1, 16.5) && !r.at(1, 16.4) && !r.at(5, 20.0) && r.at(6, 23.9) && r.at(0, 8.0) && !r.at(0, 7.0)
     assert Rights {}.at(3, 3.0) && Rights { hours: [Hours { day: 7, from: 0.0, to: 24.0 }] }.at(3, 3.0) && !Rights { hours: [Hours { day: 2, from: 0.0, to: 24.0 }] }.at(3, 3.0)
+}
+
+/// A clock that says it is `at` seconds since 1970, in a place that is `ahead` of Greenwich.
+priv layer At(at: i64, ahead: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: at * 1000000000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { ahead }
+    fn sleep(_d: std.time.Duration) {}
+}
+test "hours by the clock of the place" {
+    // Friday, 25 December 2026, half past eleven at night.
+    let friday = 1798241400
+    let late = Rights { hours: [Hours { day: 5, from: 23.5, to: 24.0 }] }
+    provide { At(friday, 0) } { assert late.now() && Rights {}.now() }
+    provide { At(friday - 1, 0) } { assert !late.now() }
+    provide { At(friday + 1799, 0) } { assert late.now() }
+    provide { At(friday + 1800, 0) } { assert !late.now() && Rights { hours: [Hours { day: 6, from: 0.0, to: 0.5 }] }.now() }
+    // An hour further east it is Saturday already.
+    provide { At(friday, 3600) } { assert !late.now() && Rights { hours: [Hours { day: 6, from: 0.5, to: 1.0 }] }.now() }
+}
+
+/// What is sent back for a policy with these fields, or `None` if it is refused.
+priv fn back(fields: str) -> Option<(bool, str)> {
+    let v = std.json.decode<std.json.Value>("{\"AuthenticationProviderId\":\"x\"${if fields.is_empty() { "" } else { "," }}$fields}") ?? return .None
+    let (admin, r) = read(v) ?? return .None
+    let j = peebee.J.new()
+    j.open("{")
+    write(mut j, r)
+    j.close("}")
+    .Some((admin, std.text.from_utf8_slice(j.bytes().view_of()) ?? ""))
+}
+test "a policy comes back as it was sent" {
+    let none = r#"{"IsDisabled":false,"EnableRemoteAccess":true,"EnableMediaPlayback":true,"EnableContentDownloading":true,"EnableAllFolders":true,"EnableAllDevices":true,"EnabledDevices":[],"MaxActiveSessions":0,"EnabledFolders":[],"BlockUnratedItems":[],"BlockedTags":[],"AllowedTags":[],"AccessSchedules":[]}"#
+    // What isn't said is no limit, and neither is `null`.
+    assert back("") == .Some((false, none.clone()))
+    assert back(r#""IsDisabled":null,"EnableAllFolders":null,"MaxParentalRating":null,"BlockedTags":null,"AccessSchedules":null"#) == .Some((false, none.clone()))
+    let all = r#"{"IsDisabled":true,"EnableRemoteAccess":false,"EnableMediaPlayback":false,"EnableContentDownloading":false,"EnableAllFolders":false,"EnableAllDevices":false,"EnabledDevices":["tv"],"MaxActiveSessions":2,"MaxParentalRating":12,"MaxParentalSubRating":1,"EnabledFolders":["0123456789abcdef0123456789abcdef"],"BlockUnratedItems":["Movie"],"BlockedTags":["scary"],"AllowedTags":["kids","fun"],"AccessSchedules":[{"DayOfWeek":"Sunday","StartHour":0.0,"EndHour":24.0},{"DayOfWeek":"Weekend","StartHour":8.5,"EndHour":20.0}]}"#
+    assert back(all[1..all.len() - 1]) == .Some((false, all.clone()))
+    assert back(r#""IsAdministrator":true"#) == .Some((true, none.clone()))
+    // Each one by itself, so that none stands for another.
+    for (name, on) in [("IsDisabled", true), ("EnableRemoteAccess", false), ("EnableMediaPlayback", false), ("EnableContentDownloading", false), ("EnableAllFolders", false), ("EnableAllDevices", false)] {
+        assert back("\"$name\":$on") == .Some((false, none.replace("\"$name\":${!on}", "\"$name\":$on")))
+    }
+    // Fewer than none is any number.
+    assert back(r#""MaxActiveSessions":-1"#) == .Some((false, none.clone()))
+    // Empty words are left out, and the others are trimmed.
+    assert back(r#""BlockedTags":[""," ","  a b "]"#) == .Some((false, none.replace(r#""BlockedTags":[]"#, r#""BlockedTags":["a b"]"#)))
+}
+/// The status that a policy with these fields is refused with, or 0.
+priv fn refused(fields: str) -> u16 {
+    let v = std.json.decode<std.json.Value>("{\"AuthenticationProviderId\":\"x\",$fields}") ?? return 1
+    let _ = read(v) catch { peebee.Refuse { status } => return status }
+    0
+}
+priv fn takes(day: str, from: str, to: str) -> bool { back("\"AccessSchedules\":[{\"DayOfWeek\":\"$day\",\"StartHour\":$from,\"EndHour\":$to}]") is .Some(_) }
+priv fn many(one: str, count: u64) -> str {
+    let out = one.clone()
+    for _ in 1..count { out.push(",$one") }
+    out
+}
+test "a policy that makes no sense is refused" {
+    // Without a provider it isn't all of it.
+    for short in ["{}", "[]", "null", r#"{"IsDisabled":false}"#] { assert (try read(std.json.decode<std.json.Value>(short)?)) is .Err(e) && e.status == 400 }
+    for bad in [r#""IsDisabled":"no""#, r#""IsAdministrator":1"#, r#""MaxParentalRating":"PG""#, r#""BlockedTags":"scary""#, r#""BlockedTags":[1]"#, r#""EnabledFolders":["films"]"#, r#""AccessSchedules":{}"#] { assert refused(bad) == 400 }
+    assert takes("monday", "0", "24") && takes("Everyday", "8", "8.5")
+    assert !takes("Noday", "8", "9") && !takes("Monday", "-1", "9") && !takes("Monday", "8", "24.5") && !takes("Monday", "9", "9") && !takes("Monday", "9", "8") && !takes("Monday", "true", "9") && !takes("Monday", "8", "null")
+    assert refused(r#""AccessSchedules":[{"DayOfWeek":"Noday","StartHour":8,"EndHour":9}]"#) == 400
+    // Only so much of anything.
+    let day = r#"{"DayOfWeek":"Monday","StartHour":8,"EndHour":9}"#
+    assert back("\"AccessSchedules\":[${many(day, 100)}]") is .Some(_) && refused("\"AccessSchedules\":[${many(day, 101)}]") == 400
+    assert back("\"BlockedTags\":[${many("\"a\"", 1000)}]") is .Some(_) && refused("\"BlockedTags\":[${many("\"a\"", 1001)}]") == 400
+    assert back("\"BlockedTags\":[\"${"a".repeat(200)}\"]") is .Some(_) && refused("\"BlockedTags\":[\"${"a".repeat(201)}\"]") == 400
+}
+test "libraries and devices" {
+    // Someone new has no limit at all.
+    let free = Rights {}
+    assert !free.off && !free.home && !free.mute && !free.stay && !free.known && !free.some && free.most == 0 && !free.narrow()
+    let one = peebee.Id.parse("0123456789abcdef0123456789abcdef") ?? fail std.NotFound {}
+    let other = peebee.Id.parse("fedcba9876543210fedcba9876543210") ?? fail std.NotFound {}
+    let few = Rights { some: true, libraries: [one.hex()] }
+    assert few.library(one) && !few.library(other) && few.narrow() && free.library(other)
+    // What was chosen counts only while the choice does.
+    assert Rights { libraries: [one.hex()] }.library(other) && !Rights { some: true }.library(one)
+    let known = Rights { known: true, devices: ["tv", "Phone"] }
+    assert known.device("TV") && known.device("phone") && !known.device("tablet") && free.device("tablet") && Rights { devices: ["tv"] }.device("tablet")
+    assert Rights { age: .Some(10) }.narrow() && Rights { unrated: ["Movie"] }.narrow() && Rights { never: ["a"] }.narrow() && Rights { only: ["a"] }.narrow() && !known.narrow()
 }
