@@ -14,6 +14,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "POST sessions/playing/progress" => .Some(report(a, req, .Progress, mut st)?)
         "POST sessions/playing/stopped" => .Some(report(a, req, .Stop, mut st)?)
         "GET useritems/*/userdata" => .Some(state_of(a.ids[0], a.user()?.id, st)?)
+        "POST useritems/*/userdata" => .Some(set_state(a, req, mut st)?)
         "GET useritems/resume" => .Some(resume(a, mut st)?)
         "GET shows/nextup" => .Some(next_up(a, mut st)?)
         _ => .None
@@ -41,6 +42,33 @@ priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer n
     if st.item(id) is .None { fail peebee.Refuse { status: 404 } }
     st.set_watches(user, [(id, peebee.Watch { favourite: on, ..st.watch(user, id) })])?
     state_of(id, user, st)?
+}
+
+/// Sets what is kept about an item, field by field.
+priv fn set_state(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    let user = a.user()?.id
+    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    let body = peebee.body_of(req)?
+    if !(body is .Object { .. }) { fail peebee.Refuse { status: 400 } }
+    let (id, plays_itself, length) = (i.id, i.kind.plays(), i.media.ticks)
+    let w = st.watch(user, id)
+    if switched(body, "IsFavorite")? is .Some(on) { w.favourite = on }
+    let (played, at, plays) = (switched(body, "Played")?, whole(body, "PlaybackPositionTicks")?, whole(body, "PlayCount")?)
+    let last = peebee.field(body, "LastPlayedDate")
+    let when = if last.is_empty() { w.last } else { (std.time.parse_rfc3339(last) catch { _ => fail peebee.Refuse { status: 400 } }).ns }
+    // What is watched of a show comes from its episodes.
+    if plays_itself {
+        if at is .Some(n) && length > 0 && n > length { fail peebee.Refuse { status: 400 } }
+        w = peebee.Watch { played: played ?? w.played, position: at ?? w.position, plays: plays ?? w.plays, last: when, ..w }
+    }
+    st.set_watches(user, [(id, w)])?
+    state_of(id, user, st)?
+}
+
+priv fn switched(body: std.json.Value, name: str) -> Option<bool> fails { peebee.Refuse } {
+    let .Some(v) = body.get_view(name) else { return .None }
+    if v.is_null() { return .None }
+    .Some(v.as_bool() ?? fail peebee.Refuse { status: 400 })
 }
 
 /// The files that make up an item: itself, or the episodes of a show or a season that `user` may see.
@@ -105,9 +133,12 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
 /// A track's number in a report, or nothing if it doesn't say.
 priv fn track(body: std.json.Value, name: str) -> Option<i64> { if body.get_view(name) is .Some(v) { v.as_i64() } else { .None } }
 
-/// The position in a report. Jellyfin takes a number written as text too, so apps may send one.
-priv fn position(body: std.json.Value) -> Option<i64> fails { peebee.Refuse } {
-    let .Some(v) = body.get_view("PositionTicks") else { return .None }
+/// The position in a report.
+priv fn position(body: std.json.Value) -> Option<i64> fails { peebee.Refuse } { whole(body, "PositionTicks")? }
+
+/// A number from 0 up. Jellyfin takes one written as text too, so apps may send that.
+priv fn whole(body: std.json.Value, name: str) -> Option<i64> fails { peebee.Refuse } {
+    let .Some(v) = body.get_view(name) else { return .None }
     if v.is_null() { return .None }
     let n = if v.as_str() is .Some(s) { std.num.parse_i64(s) catch { _ => fail peebee.Refuse { status: 400 } } } else { v.as_i64() ?? fail peebee.Refuse { status: 400 } }
     if n < 0 { fail peebee.Refuse { status: 400 } }
