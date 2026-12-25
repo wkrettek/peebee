@@ -17,7 +17,7 @@ priv const MATROSKA: str = "matroska,webm"
 
 /// A part of a header: what it's called, and where its content is.
 @derive(Copy)
-priv struct Part { name: u64, from: u64, to: u64 }
+pub struct Part { pub name: u64, pub from: u64, pub to: u64 }
 
 /// What `path` holds, or `.None` if ffprobe should say.
 pub fn read(path: str, size: u64) -> Option<peebee.Media> needs { std.sys.Fs } {
@@ -52,7 +52,7 @@ priv fn piece(fd: std.os.Fd, start: [u8], from: u64, to: u64) -> Option<std.byte
 }
 
 /// The whole number in the `count` bytes at `at`, the largest first.
-priv fn number(b: [u8], at: u64, count: u64) -> Option<u64> {
+pub fn number(b: [u8], at: u64, count: u64) -> Option<u64> {
     if count > 8 || at > b.len() || count > b.len() - at { return .None }
     let n: u64 = 0
     for i in at..at + count { n = (n << 8) | b[i].to_u64() }
@@ -148,7 +148,7 @@ priv fn aac(mut t: peebee.Track, setup: [u8]) -> bool {
 // --- MP4 ----------------------------------------------------------------------------------------
 
 /// The box at `at`, or `.None` past the last one or if it's damaged. `size` is where the file or the box around it ends.
-priv fn box_at(b: [u8], at: u64, size: u64) -> Option<Part> {
+pub fn box_at(b: [u8], at: u64, size: u64) -> Option<Part> {
     let length = number(b, at, 4)?
     let name = number(b, at + 4, 4)?
     let head: u64 = 8
@@ -163,7 +163,7 @@ priv fn box_at(b: [u8], at: u64, size: u64) -> Option<Part> {
 }
 
 /// The first box called `name` inside `p`.
-priv fn inside(b: [u8], p: Part, name: str) -> Option<Part> {
+pub fn inside(b: [u8], p: Part, name: str) -> Option<Part> {
     let want = number(std.bytes.of_str(name), 0, 4)?
     let at = p.from
     while at < p.to {

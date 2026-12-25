@@ -728,6 +728,12 @@ describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
     const start = o => +o.streams.find(t => t.codec_type === 'video').start_time, off = start(there) - start(first) - late.lengths.slice(0, n).reduce((x, y) => x + y, 0)
     assert.ok(Math.abs(off) < 0.1, `${off} s out of place`)
   })
+  test('HLS-10 no picture of a repacked film is early or late', async () => {
+    // Here some pictures are shown before the keyframe that they come after.
+    const s = await follow((await source('Heron', device([mp4]))).TranscodingUrl), f = join(tmp, 'order.mp4'); writeFileSync(f, Buffer.concat((await load(s.head, ...s.pieces)).map(r => r.buf)))
+    const times = kind => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', kind, '-show_entries', 'packet=pts_time', '-of', 'json', f])).packets.map(p => +p.pts_time).sort((a, b) => a - b), v = times('v'), a = times('a')
+    assert.equal(v.length, 480); assert.deepEqual(v.map((t, i) => [i, t - v[0] - i / 24]).filter(([, off]) => Math.abs(off) > 0.01), []); assert.ok(Math.abs(v[0] - a[0]) < 0.03)
+  })
   test('DIFF-1500 what the list calls AV1', async () => {
     const { master } = await follow((await source('Aurora', device([mp4]))).TranscodingUrl); assert.match(master, /VIDEO-RANGE=SDR/)
     assert.equal(/CODECS="av01\.0\.\d\dM\.10,opus"/i.test(master), differs({ jellyfin: false, peebee: true }), master)

@@ -1,0 +1,113 @@
+/// Puts the pieces of a stream in MP4 at their right times.
+///
+/// ffmpeg writes each piece as a film of its own, with a head that may hold an edit list: "begin so far into this
+/// track". How far depends on the order of the piece's first pictures, so it can differ from piece to piece. But a
+/// player gets one head for all of them. Where the keyframe is followed by pictures that are shown before it, as x265
+/// makes them, every later piece was an eighth of a second late. So the edit goes into the piece's own time.
+namespace peebee.fragment
+
+/// A number to write: where, how many bytes, and what.
+priv struct Change { at: u64, width: u64, value: u64 }
+
+/// Changes the piece at `path`. False if it isn't as expected, and then nothing is changed.
+pub fn settle(path: str) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadWrite) catch { std.sys.IoError { .. } => return false }
+    defer std.sys.Fs.close_quiet(move fd)
+    let b = std.bytes.Bytes.new()
+    // `ftyp`, `moov` and `moof` stand before the pictures. A `moof` has a few bytes for each picture and sound.
+    let size: u64 = 65536
+    while size <= 4194304 {
+        while b.len() < size && (std.sys.Fs.read_at(fd, b.len(), size - b.len(), mut b) ?? 0) > 0 {}
+        if changes(b) is .Some(all) {
+            for c in all {
+                let out = std.bytes.Bytes.new()
+                for i in 0..c.width { out.push_byte((c.value >> (8 * (c.width - 1 - i)) & 255).to_u8()) }
+                if (std.sys.write_at_non_append_fd(fd, c.at, out) ?? 0) != c.width { return false }
+            }
+            return true
+        }
+        if b.len() < size { return false }
+        size *= 4
+    }
+    false
+}
+
+/// What to change, or `.None` if `b` ends too early or holds something else.
+priv fn changes(b: [u8]) -> Option<Vec<Change>> {
+    let ftyp = peebee.header.box_at(b, 0, b.len())?
+    let moov = peebee.header.box_at(b, ftyp.to, b.len())?
+    let moof = peebee.header.box_at(b, moov.to, b.len())?
+    if ftyp.name != named("ftyp") || moov.name != named("moov") || moof.name != named("moof") { return .None }
+    let out: Vec<Change> = []
+    // How much each track is put back.
+    let back: Map<u64, u64> = Map.new()
+    let at = moov.from
+    while at < moov.to {
+        let trak = peebee.header.box_at(b, at, moov.to)?
+        at = trak.to
+        if trak.name != named("trak") { continue }
+        let .Some(edts) = peebee.header.inside(b, trak, "edts") else { continue }
+        let list = peebee.header.inside(b, edts, "elst")?
+        let tkhd = peebee.header.inside(b, trak, "tkhd")?
+        let long = peebee.header.number(b, list.from, 1)? == 1
+        let width: u64 = if long { 8 } else { 4 }
+        // One edit, from a place in the track.
+        if peebee.header.number(b, list.from + 4, 4)? != 1 { return .None }
+        let place = list.from + 8 + width
+        let skipped = peebee.header.number(b, place, width)?
+        if skipped > 0x7fff_ffff { return .None }
+        let id = peebee.header.number(b, tkhd.from + (if peebee.header.number(b, tkhd.from, 1)? == 1 { 20 } else { 12 }), 4)?
+        back.insert(id, skipped)
+        out.push(Change { at: place, width, value: 0 })
+    }
+    at = moof.from
+    while at < moof.to {
+        let traf = peebee.header.box_at(b, at, moof.to)?
+        at = traf.to
+        if traf.name != named("traf") { continue }
+        let tfhd = peebee.header.inside(b, traf, "tfhd")?
+        let tfdt = peebee.header.inside(b, traf, "tfdt")?
+        let skipped = back.get_cloned(peebee.header.number(b, tfhd.from + 4, 4)?) ?? 0
+        let width: u64 = if peebee.header.number(b, tfdt.from, 1)? == 1 { 8 } else { 4 }
+        let time = peebee.header.number(b, tfdt.from + 4, width)?
+        // Every stream begins a second in, so there is room.
+        if time < skipped { return .None }
+        out.push(Change { at: tfdt.from + 4, width, value: time - skipped })
+    }
+    .Some(out)
+}
+priv fn named(kind: str) -> u64 { peebee.header.number(std.bytes.of_str(kind), 0, 4) ?? 0 }
+
+priv fn wrap(kind: str, inner: std.bytes.Bytes) -> std.bytes.Bytes {
+    let out = plain(inner.len() + 8)
+    out.push_str(kind)
+    out.push_bytes(inner)
+    out
+}
+priv fn plain(n: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for i in 0..4u64 { out.push_byte((n >> (24 - 8 * i) & 255).to_u8()) }
+    out
+}
+priv fn row(numbers: Vec<u64>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for n in numbers { out.push_bytes(plain(n)) }
+    out
+}
+priv fn joined(parts: Vec<std.bytes.Bytes>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for p in parts { out.push_bytes(p) }
+    out
+}
+/// A piece with one track, that skips `edit` and is at `time`.
+priv fn sample(edit: u64, time: u64) -> std.bytes.Bytes {
+    let trak = wrap("trak", joined([wrap("tkhd", row([0, 0, 0, 7])), wrap("edts", wrap("elst", row([0, 1, 0, edit, 65536])))]))
+    joined([wrap("ftyp", row([1])), wrap("moov", trak), wrap("moof", wrap("traf", joined([wrap("tfhd", row([0, 7])), wrap("tfdt", row([0, time]))]))), wrap("mdat", row([9]))])
+}
+test "the edit goes into the time of the piece" {
+    let all = changes(sample(2556, 61440)) ?? []
+    assert all.len() == 2 && all[0].value == 0 && all[1].value == 58884
+    assert peebee.header.number(sample(2556, 61440), all[0].at, 4) == .Some(2556) && peebee.header.number(sample(2556, 61440), all[1].at, 4) == .Some(61440)
+    // Too early, cut off, or something else.
+    assert changes(sample(2556, 100)) is .None && changes(b"") is .None && changes(sample(1, 2).view_of()[..90]) is .None
+}
