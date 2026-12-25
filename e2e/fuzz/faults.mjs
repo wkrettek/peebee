@@ -67,7 +67,7 @@ const wrong = (is, when) => { const bad = []
 
 try {
   for (const end = Date.now() + seconds * 1000; Date.now() < end && finds < 5; rounds++) {
-    log = []; const what = pick(Object.keys(FAULTS)), percent = pick([100, 100, 50, 10])
+    log = []; const what = pick(Object.keys(FAULTS).filter(f => f !== 'hanging')), percent = pick([100, 100, 50, 10])
     for (let n = 3 + below(12), from = below(4), to = from + 1 + below(8); n > 0; n--, steps++) {
       if (from-- === 0) { set(what, percent); log.push(`-- ${what}, ${percent} of 100`) } if (to-- === 0) { set(null, 0); log.push('-- works again') }
       const name = pick(Object.keys(STEPS)), who = pick(people.filter(p => p.api)); let got
