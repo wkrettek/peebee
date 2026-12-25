@@ -143,6 +143,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
+| MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
 
 ### Who can see what
 

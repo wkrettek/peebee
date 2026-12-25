@@ -36,7 +36,8 @@ sudo systemctl stop jellyfin
 peebee --data ~/peebee --public --web build/web --jellyfin /var/lib/jellyfin
 ```
 
-Peebee uses port 8096, as Jellyfin does, so apps find it at the same address. `--public` lets other devices in.
+Peebee moves to port 8096, which is Jellyfin's usual one, so apps find it at the same address. If yours had another,
+add `--port` with that. `--public` lets other devices in.
 From then on, start it without `--jellyfin`. If you forget, it says so and leaves it out.
 
 **Going back:** stop Peebee and start Jellyfin. It doesn't know what was watched in Peebee.
