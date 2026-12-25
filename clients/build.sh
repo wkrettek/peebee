@@ -14,7 +14,7 @@ for what in "$@"; do
       blood build peebee.web --emit cdylib --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
       node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new"
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
-      cp web/index.html web/peebee.js web/player.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png "$out/web.new/"
+      cp web/index.html web/peebee.js web/player.js web/finger.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png "$out/web.new/"
       cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"
       # Browsers that take gzip get these, a third of the size.
       gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"

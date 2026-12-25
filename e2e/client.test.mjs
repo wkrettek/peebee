@@ -276,10 +276,12 @@ scenario('APP-28 a film that cannot be played says so', async () => {
     await app.see("Can't play this", { ms: 20000 }); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
   } finally { await api.del('/Library/VirtualFolders?name=Lost&refreshLibrary=true') }
 })
+/// Whether there are light words in the bar at the bottom, against a dark blue film.
+const words = async () => {
+  const { height } = await app.size(), f = join(person.home, 'bar.png'), { execFileSync } = await import('node:child_process'); await app.screenshot(f)
+  return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=iw:120:0:${height - 120},format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 26 }).some(p => p > 150)
+}
 scenario('APP-29 the controls get out of the way', async () => {
-  const { height } = await app.size(), f = join(person.home, 'bar.png'), { execFileSync } = await import('node:child_process')
-  // The light words in the bar at the bottom, against a dark blue film.
-  const words = async () => { await app.screenshot(f); return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=iw:120:0:${height - 120},format=gray`, '-frames:v', '1', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 26 }).some(p => p > 150) }
   await home(); await play('Long Drift'); await shows('Long Drift')
   await until('the controls to go', async () => !(await words()), 8000); for (const n of ['Pause', 'Position', 'Back']) await app.see(n)
   await app.key('right'); await until('the controls to return', words, 2000)
@@ -384,6 +386,10 @@ if (CLIENT === 'web') {
     await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await app.see('Long Drift', { role: 'heading' })
     await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
   })
+  scenario('APP-57 a tap brings the controls back', async () => {
+    await home(); await play('Long Drift'); await shows('Long Drift'); await until('the controls to go', async () => !(await words()), 8000)
+    await app.touch([{ x: 640, y: 300 }]); await until('the controls to return', words, 2000)
+  })
   scenario('APP-55 a page can be opened by its address', async () => {
     await home(); const start = app.page.url(); await film('Red Tide'); const at = app.page.url(); assert.notEqual(at, start)
     app = await person.reopen(); await app.see('Home', { role: 'heading' })
@@ -418,6 +424,24 @@ scenario('APP-33 the Tab key reaches all of a long list, and Back returns to whe
   // Back up again, past what was let go of on the way down.
   for (let i = 44; i >= 1; i--) { await app.key('shift+tab'); await until(`the focus on Film ${i}`, async () => (await focused())?.name === `Film ${i}`, 3000) }
 }), 180000)
+if (CLIENT === 'web') {
+scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
+  await library('Documentaries'); await app.see('Film 1', { role: 'button' })
+  const films = async () => (await app.controls()).filter(c => c.role === 'button' && /^Film \d+$/.test(c.name)).map(c => ({ n: +c.name.slice(5) - 1, y: c.y }))
+  const first = await films(), top = first[0].y, across = first.filter(c => c.y === top).length, line = first[across].y - top
+  // How far the list is scrolled, going by the lowest film, because one that is partly out at the top says where it is cut off.
+  const at = async () => { const c = (await films()).filter(c => c.y > top + 1).at(-1); return Math.floor(c.n / across) * line - (c.y - top) }
+  const still = async () => { let was; await until('the list to be still', async () => { const now = await at(), same = now === was; was = now; return same }); return was }
+  // Held still before it lets go, so the list ends where the finger does.
+  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 300 }], 200); near(await still(), 300, 2, 'after 300 up')
+  await app.touch([{ x: 300, y: 300 }, { x: 300, y: 500 }], 200); near(await still(), 100, 2, 'and 200 down')
+  // A flick glides on. The touch that stops it opens nothing, and nor did any swipe.
+  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 350 }]); await sleep(100); const gliding = await at(); await app.touch([{ x: 300, y: 400 }]); const stopped = await still()
+  assert.ok(gliding > 360, `a flick of 250 went ${gliding - 100}`); near(stopped, gliding, 150, 'stopped at'); await app.see('Documentaries', { role: 'heading' })
+  for (let i = 0; i < 6; i++) await app.touch([{ x: 300, y: 650 }, { x: 300, y: 150 }])
+  await app.see('Film 45', { role: 'button' }); await still(); const c = await app.find('Film 45', 'button'); await app.touch([{ x: c.x + 40, y: c.y + 40 }]); await app.see('Film 45', { role: 'heading' })
+}), 180000)
+}
 scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   await app.resize(480, 640); const { width } = await app.size()
   for (const n of ['Documentaries', 'Films For Children', 'Concerts And Music']) { const c = await app.see(n, { role: 'button' }); assert.ok(c.w > 6 * n.length && c.x + c.w <= width, `"${n}" is ${c.w} wide, at ${c.x}`) }

@@ -4,6 +4,7 @@ import { start } from './host.js'
 import { hasOverlayQuads } from './render.js'
 import { EV } from './abi.js'
 import { abilities, player } from './player.js'
+import { finger } from './finger.js'
 
 const read = key => { try { return localStorage.getItem(key) ?? '' } catch { return '' } }
 const write = (key, text) => { try { text === null ? localStorage.removeItem(key) : localStorage.setItem(key, text) } catch { /* Private windows may refuse. Then you sign in each time. */ } }
@@ -270,6 +271,7 @@ try {
     box.value = text; box.dispatchEvent(new Event('input'))
     if (access.contains(had)) had.focus({ preventScroll: true })
   }, true)
+  finger(surface, () => !film.shown() && !ui.dead, () => ui.exports.app_scrolled(ui.handle))
   // Boxes keep their keys to themselves. These two belong to the app.
   for (const box of [access, document.getElementById('access-overlay')]) {
     box?.addEventListener('keydown', e => {
