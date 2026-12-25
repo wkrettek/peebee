@@ -26,7 +26,7 @@ e2e/  perf/        tests and measurements
 | `found.blood` | answering apps that look for servers on the network |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `fragment.blood` | putting each piece of a repacked stream at its right time |
-| `copies.blood` | a copy of the database before a new version changes its layout |
+| `copies.blood` | copies of the database: one a day, which the thread that looks through folders reads through, and one before a new version changes its layout |
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |

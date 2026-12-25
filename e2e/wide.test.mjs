@@ -4,11 +4,12 @@ import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { failingDisk } from './fuzz/disk.mjs'
 import { MEDIA, PASS, USER, addLibrary, readyServer, scan, sleep, until } from './lib.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
@@ -326,6 +327,18 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
         assert.equal((await soon(api.get('/Users/Me'))).status, 200)
       })
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
+
+  test('HARD-1213 the copy of the day of a large database', async () => {
+    await withServer(async (api, server) => {
+      await server.stop(); const at = join(server.dir, 'peebee.db'), copies = join(server.dir, 'copies'), made = () => existsSync(copies) && readdirSync(copies).some(f => f.endsWith('.db'))
+      // As large as that of 200,000 films, with something that the server doesn't look at.
+      const db = new DatabaseSync(at); db.exec("CREATE TABLE filler(id TEXT PRIMARY KEY, what TEXT); WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 600000) INSERT INTO filler SELECT hex(randomblob(16)), hex(randomblob(100)) FROM n; PRAGMA wal_checkpoint(TRUNCATE)")
+      const t = performance.now(); assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok'); const reading = performance.now() - t; db.close()
+      rmSync(copies, { recursive: true, force: true }); await server.start(); let worst = 0
+      await until('the copy', async () => { const s = performance.now(); assert.equal((await api.get('/Users/Me')).status, 200); worst = Math.max(worst, performance.now() - s); return made() }, 20000)
+      assert.ok(worst < reading / 2, `somebody waited for ${worst.toFixed()} ms, and reading it takes ${reading.toFixed()} ms`)
+    })
   })
 
   test('HARD-1211 more viewers than ffmpegs', () => withServer(async (api, server) => {
