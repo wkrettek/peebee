@@ -63,6 +63,8 @@ pub struct Player {
     pub line: str = ""
     /// Where the line next changes, as the host was asked to report.
     alert: f64 = -1.0
+    /// The host's picture of the film, and its size, if it draws one.
+    film: u32 = 0, film_w: f32 = 0.0, film_h: f32 = 0.0
     /// The controls are shown until the film gets here.
     awake: f64 = 0.0
     /// Where the slider is being dragged.
@@ -124,7 +126,17 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         a.player.tracks = first
     }
     a.player.started = true
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going })
+    let (width, height, rate): (i64, i64, f64) = (0, 0, 0.0)
+    if s.get_view("MediaStreams") is .Some(streams) {
+        for i in 0..streams.len() {
+            let .Some(t) = streams.at_view(i) else { continue }
+            if text(t, "Type") != "Video" || width > 0 { continue }
+            width = number(t, "Width")
+            height = number(t, "Height")
+            rate = if t.get_view("RealFrameRate") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
+        }
+    }
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate })
 }
 
 fn App.cannot_play(mut a: App) {
@@ -367,7 +379,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.key(.Left, ui.Mods {}, .Skip(-SKIP))
     v.key(.Right, ui.Mods {}, .Skip(SKIP))
     v.stack("player", ui.Box.fill()) { mut v =>
-        v.surface("picture", FILM, .Fill, .Fill)
+        if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else { screen(p, mut v) }
         v.col("over", ui.Box { h: .Fill }) { mut v =>
             v.col("above", ui.Box { style: bar(shown, mut v) }) { mut v => top(a, p.title, mut v) }
             v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
@@ -385,6 +397,17 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
             }
             if !p.failed { v.col("below", ui.Box { gap: 12.0, style: bar(shown, mut v) }) { mut v => controls(p, t, mut v) } }
+        }
+    }
+}
+
+/// The film as large as the window allows, on black.
+fn screen(p: Player, mut v: ui.View<Msg>) {
+    let (id, w, h) = (p.film, p.film_w, p.film_h)
+    v.col("picture", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }) }) }) { mut v =>
+        if id != 0 && w > 0.0 && h > 0.0 {
+            let by = std.num.min(v.width() / w, v.height() / h)
+            v.image("film", ui.Size { w: w * by, h: h * by }, ui.ImageId { raw: id })
         }
     }
 }

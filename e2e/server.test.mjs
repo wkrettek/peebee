@@ -3,6 +3,7 @@ import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync, existsSync } from 'node:fs'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Server } from './server.mjs'
@@ -133,7 +134,7 @@ describe('noticing changes', { concurrency: false }, () => {
   const sees = (n, ms = 12000) => until(`${n} to be noticed`, async () => (await listed()).includes(n), ms), loses = n => until(`${n} to go`, async () => !(await listed()).includes(n), 12000)
   before(async () => {
     s = await Server.fresh(); await finishSetup(s.url); a = await new Api(s.url).as('e2e-notice')
-    if (TARGET === 'jellyfin') { const c = (await a.get('/System/Configuration')).json; await a.post('/System/Configuration', { ...c, LibraryMonitorDelay: 1 }) }
+    if (TARGET === 'jellyfin') { const c = (await a.get('/System/Configuration')).json; await a.post('/System/Configuration', { ...c, LibraryMonitorDelay: 1, LibraryUpdateDuration: 1 }) }
     ;[root, quiet, away] = ['watched', 'quiet', 'away'].map(n => { const d = join(tmp, n); mkdirSync(d); put(d, `First ${n} (2001)`); return d })
     for (const d of [root, quiet, away]) assert.equal((await addLibrary(a, d.split('/').at(-1), 'movies', d, d !== quiet)).status, 204)
     await scan(a, 'the first films', async () => (await listed()).length === 3); await sleep(TARGET === 'jellyfin' ? 3000 : 200)
@@ -164,6 +165,15 @@ describe('noticing changes', { concurrency: false }, () => {
     put(quiet, 'Unasked (2004)'); put(root, 'Marker One (2004)'); await sees('Marker One'); await sleep(1500); assert.ok(!(await listed()).includes('Unasked'))
     await scan(a, 'the unasked one', async () => (await listed()).includes('Unasked'))
   })
+  test('LIVE-6 open apps hear about films that come and go', async () => {
+    const w = new WebSocket(`${s.url.replace('http', 'ws')}/socket?ApiKey=${a.token}&deviceId=${a.device}`), heard = []; w.onmessage = m => heard.push(JSON.parse(m.data)); await new Promise((yes, no) => { w.onopen = yes; w.onerror = no })
+    const all = k => heard.filter(m => m.MessageType === 'LibraryChanged').flatMap(m => m.Data[k])
+    try {
+      put(root, 'Heard Of (2004)'); await sees('Heard Of'); const { Id } = await a.movie('Heard Of'); await until('the news', () => all('ItemsAdded').includes(Id), 12000)
+      rmSync(join(root, 'Heard Of (2004)'), { recursive: true }); await until('the film to go', () => all('ItemsRemoved').includes(Id), 12000)
+      if (process.env.SHOW) console.log(JSON.stringify(heard, null, 1))
+    } finally { w.close() }
+  })
   test('DIFF-27 a folder that goes away and is made anew', async () => {
     renameSync(away, `${away}-gone`); const wait = TARGET === 'jellyfin' ? 2500 : 1300; await sleep(wait); assert.ok((await listed()).includes('First away'), 'what was there is kept')
     mkdirSync(away); put(away, 'First away (2001)'); await sleep(wait); put(away, 'Second away (2002)')
@@ -177,6 +187,12 @@ describe('noticing changes', { concurrency: false }, () => {
 
 describe('signing in', { concurrency: false }, () => {
   before(signedIn)
+  // Every 127.x.x.x address is this computer, so the tests can come from several.
+  const from = (localAddress, name, Pw, { device = `d${localAddress}`, headers = {}, path = '/Users/AuthenticateByName', method = 'POST' } = {}) => new Promise((done, fail) => {
+    const u = new URL(server.url), body = JSON.stringify({ Username: name, Pw })
+    const q = request({ host: u.hostname, port: u.port, method, path, localAddress, headers: { Authorization: deviceHeader(device), 'Content-Type': 'application/json', 'Content-Length': body.length, ...headers } }, r => { r.resume(); r.on('end', () => done({ status: r.statusCode, wait: +r.headers['retry-after'] })) })
+    q.on('error', fail); q.end(body)
+  })
   test('AUTH-1 a sign-in returns a token, the user and a session', async () => {
     const r = await new Api(server.url, 'auth-1').signIn()
     assert.equal(r.status, 200); assert.match(r.json.AccessToken, /^[0-9a-f]{32}$/)
@@ -192,7 +208,8 @@ describe('signing in', { concurrency: false }, () => {
     assert.deepEqual([wrong.status, unknown.status], [401, 401]); assert.equal(wrong.text, unknown.text)
   })
   test('DIFF-6 how long a refused sign-in takes', async () => {
-    const a = new Api(server.url, 'diff-6'), time = async name => { const s = performance.now(); await a.signIn(name, 'nope'); return performance.now() - s }
+    // Each from an address of its own, because guessing from one gets slower (DIFF-29).
+    let n = 0; const time = async name => { const s = performance.now(); assert.equal((await from(`127.0.2.${++n}`, name, 'nope')).status, 401); return performance.now() - s }
     const real = [], unknown = []; for (let i = 0; i < 9; i++) { real.push(await time(USER)); unknown.push(await time(`nobody${i}`)) }
     const mid = x => x.sort((p, q) => p - q)[4], ratio = mid(real) / mid(unknown)
     assert.equal(ratio > 0.67 && ratio < 1.5, differs({ jellyfin: false, peebee: true }), `a real name takes ${ratio.toFixed(2)} times as long`)
@@ -221,6 +238,29 @@ describe('signing in', { concurrency: false }, () => {
     const old = await api.as('auth-8a'), other = await api.as('auth-8b'), fresh = await api.as('auth-8a')
     const seen = []; for (const a of [old, fresh, other]) seen.push((await a.get('/Users/Me')).status)
     assert.deepEqual(seen, [401, 200, 200])
+  })
+  test('AUTH-9 the right password works while others guess', async () => {
+    const guesses = Promise.all(Array.from({ length: 40 }, (_, i) => from('127.0.1.1', USER, `guess ${i}`))); await sleep(50)
+    const owner = from('127.0.1.2', USER, PASS); const t = performance.now(); assert.equal((await api.get('/Users/Me')).status, 200); assert.ok(TARGET === 'jellyfin' || performance.now() - t < 300)
+    assert.equal((await owner).status, 200); for (const { status } of await guesses) assert.ok(status === 401 || (TARGET === 'peebee' && status === 429), `${status}`)
+  })
+  test('DIFF-29 guessing gets slower and slower', async () => {
+    const known = await api.as('sofa'), seen = []; for (let i = 0; i < 8; i++) seen.push(await from('127.0.1.3', USER, `guess ${i}`))
+    assert.deepEqual(seen.map(r => r.status), differs({ jellyfin: Array(8).fill(401), peebee: [401, 401, 401, 401, 401, 429, 429, 429] }))
+    if (TARGET === 'peebee') { assert.ok(seen[5].wait >= 1); assert.equal((await from('127.0.1.3', USER, PASS)).status, 429, 'the right password, too early') }
+    // The owner gets in from elsewhere, and from a device that is signed in already, even at the same address.
+    assert.equal((await from('127.0.1.4', USER, PASS)).status, 200); assert.equal((await from('127.0.1.3', USER, PASS, { device: 'sofa' })).status, 200)
+    if (TARGET === 'jellyfin') return
+    await sleep(1100)
+    assert.equal((await from('127.0.1.3', USER, 'guess again')).status, 401); assert.ok((await from('127.0.1.3', USER, 'and again')).wait >= 2); await sleep(2100)
+    assert.equal((await from('127.0.1.3', USER, PASS)).status, 200); assert.equal((await from('127.0.1.3', USER, 'a slip')).status, 401); assert.equal((await from('127.0.1.3', USER, PASS)).status, 200)
+  })
+  test('AUTH-10 the address behind a proxy', async () => {
+    const via = (who, first = '') => ({ headers: { 'X-Forwarded-For': `${first}${who}` } })
+    for (let i = 0; i < 6; i++) await from('127.0.0.1', USER, `guess ${i}`, { device: 'far', ...via('203.0.113.7', `198.51.100.${i}, `) })
+    // Whoever is behind the proxy can put anything in front, so only the last one counts.
+    assert.equal((await from('127.0.0.1', USER, PASS, { device: 'far', ...via('203.0.113.7', '198.51.100.99, ') })).status, TARGET === 'peebee' ? 429 : 200)
+    assert.equal((await from('127.0.0.1', USER, PASS, { device: 'near', ...via('203.0.113.8') })).status, 200)
   })
 })
 

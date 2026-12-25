@@ -19,6 +19,7 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
 | `notice.blood` | noticing files that come, change and go |
@@ -135,6 +136,8 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `main.blood` | the options, the window and its loop |
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in |
 | `poster.blood` | fetching pictures and making them the right size |
+| `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
+| `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 
 | File in `clients/ios/` | Owns |
@@ -174,6 +177,12 @@ event, `Media`, sent when something changes and about four times a second while 
 timer: it counts in the film's own time. It reads the subtitles itself and asks with `Alert` to be told
 when the line changes. `Host.can` says what the device decodes. If a file fails that the host said it
 could play, the app asks the server once for a converted one.
+
+In the native client, `player.blood` runs two ffmpegs. One sends pictures, which wait three deep in a
+queue until they are due. The other plays the sound itself and says ten times a second how far it is. The
+sound leads and the pictures follow, because a skipped picture is hardly seen but a gap in the sound is
+heard. A jump ends both and starts two new ones. A 1080p picture takes 4.6 ms to put in the window, so
+none larger is asked for.
 
 In the browser, `web/player.js` lets `<video>` play the playlist where it can (Chrome and Safari).
 `web/hls/hls.js` is fetched only where it can't, such as in Firefox.
