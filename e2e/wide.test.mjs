@@ -274,16 +274,31 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })
 
+  test('HARD-1211 more viewers than ffmpegs', () => withServer(async (api, server) => {
+    const film = await api.movie('Long Drift'), deep = await api.movie('Deep Trench'), at = u => u.pathname + u.search
+    const pieces = async n => { const u = `/Videos/${film.Id}/main.m3u8?mediaSourceId=${film.Id}&videoCodec=h264&audioCodec=aac&videoBitRate=300000&maxHeight=240&segmentContainer=ts&playSessionId=crowd${n}&ApiKey=${api.token}`; return (await api.get(u)).text.split('\n').filter(l => l && !l.startsWith('#')).map(l => at(new URL(l, `${api.url}/Videos/${film.Id}/`))) }
+    const all = await Promise.all(Array.from({ length: 16 }, (_, n) => pieces(n))), got = []
+    // Everybody jumps somewhere else at the same moment, twice, and somebody wants to read along.
+    for (const more of [3, 20]) got.push(...await Promise.all([...all.map((p, n) => api.get(p[(n * 5 + more) % p.length])), ...(more === 3 ? [api.get(`/Videos/${deep.Id}/${deep.Id}/Subtitles/2/0/Stream.vtt`)] : [])]))
+    assert.deepEqual([...new Set(got.map(r => r.status))], [200]); assert.ok(got.every(r => r.buf.length > 0))
+    // It counts right, too: once everyone has gone, no ffmpeg is left.
+    for (let n = 0; n < 16; n++) await api.call('DELETE', `/Videos/ActiveEncodings?deviceId=e2e-admin&playSessionId=crowd${n}`)
+    await until('the ffmpegs to end', () => { try { return !execFileSync('pgrep', ['-P', `${server.proc.pid}`, 'ffmpeg']).length } catch { return true } }, 10000)
+  }))
+
   test('HARD-1210 a film that is deleted while it plays', () => withServer(async (api, server) => {
     const dir = mkdtempSync(join(tmpdir(), 'wide-')), device = { MaxStreamingBitrate: 200000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
     const pieces = async id => { const url = (await api.post(`/Items/${id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: device })).json.MediaSources[0].TranscodingUrl, list = (await api.get(url)).text.match(/^[^#\s].*$/m)[0], main = new URL(list, `http://x${url}`); return (await api.get(main.pathname + main.search)).text.match(/^[^#\s].*$/gm).map(l => { const u = new URL(l, main); return u.pathname + u.search }) }
     try {
       const film = join(dir, 'Short Life (2020)'); mkdirSync(film); copyFileSync(`${MEDIA}/movies/Long Drift (2010)/Long Drift (2010).mp4`, join(film, 'Short Life (2020).mp4'))
+      const read = join(dir, 'Short Story (2021)'); mkdirSync(read); copyFileSync(`${MEDIA}/movies/Deep Trench (2023)/Deep Trench (2023).mkv`, join(read, 'Short Story (2021).mkv'))
       await addLibrary(api, 'Short', 'movies', dir); await api.post('/Library/Refresh')
       const { Id } = await until('the film', async () => (await api.items('recursive=true&searchTerm=Short%20Life')).Items.find(i => i.RunTimeTicks > 0)), all = await pieces(Id)
       assert.equal((await api.get(all[0])).status, 200)
       // The library isn't watched, so the server still lists it.
-      rmSync(film, { recursive: true })
+      const story = await until('the other', async () => (await api.items('recursive=true&searchTerm=Short%20Story')).Items.find(i => i.RunTimeTicks > 0))
+      rmSync(film, { recursive: true }); rmSync(read, { recursive: true })
+      assert.equal((await api.get(`/Videos/${story.Id}/${story.Id}/Subtitles/2/0/Stream.vtt`)).status, 404)
       assert.equal((await api.get(all.at(-1))).status, 404); assert.equal((await api.get(all.at(-1))).status, 404)
       const other = await pieces((await api.movie('Long Drift')).Id); assert.equal((await api.get(other.at(-1))).status, 200); assert.ok(server.running)
     } finally { rmSync(dir, { recursive: true, force: true }) }
