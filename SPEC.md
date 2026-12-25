@@ -82,7 +82,6 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
 | DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
-| DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -98,6 +97,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1184 | The database, when others may look into the folder it is in | everyone on the computer can read it | only the server's user can | It holds sign-ins that work, and the passwords' hashes. The folder may have been made by hand, or by the system |
 | DIFF-1500 | An AV1 film whose level is the lowest there is, in the list that names a stream's tracks | names only the sound | names both | A player would take it for music |
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
+| DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
