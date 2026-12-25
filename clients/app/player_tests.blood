@@ -19,7 +19,7 @@ fn wishes(mut a: App) -> Vec<str> {
     let out: Vec<str> = []
     for d in a.take() {
         match d {
-            .Play { url, hls, at, going } => out.push("play $url $hls $at $going")
+            .Play { url, hls, at, going, .. } => out.push("play $url $hls $at $going")
             .Pause => out.push("pause")
             .Resume => out.push("resume")
             .Seek { at } => out.push("seek $at")

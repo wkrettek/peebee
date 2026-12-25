@@ -294,16 +294,23 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   for (const n of ['Documentaries', 'Films For Children', 'Concerts And Music']) { const c = await app.see(n, { role: 'button' }); assert.ok(c.w > 6 * n.length && c.x + c.w <= width, `"${n}" is ${c.w} wide, at ${c.x}`) }
   const c = await app.see(LONG, { role: 'button' }); assert.ok(c.x >= 0 && c.x + c.w <= width, `the long name is ${c.w} wide, at ${c.x}`)
 }), 180000)
-scenario('APP-36 the arrow keys, End and Home move through a list', manyFilms(async () => {
+scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async () => {
+  // The one with the focus can be out of the window until the list has moved.
   const on = async (key, name) => {
-    await app.key(key); const c = await until(`the focus on ${name} after ${key}`, async () => { const c = await focused(); return c?.name === name && c }, 5000), { height } = await app.size()
-    assert.ok(c.y + c.h / 2 > 0 && c.y + c.h / 2 < height, `${name} is at ${c.y}, in a window ${height} high`)
+    await app.key(key); const { height } = await app.size()
+    await until(`the focus on ${name}, in the window, after ${key}`, async () => { const c = await focused(); return c?.name === name && c.y + c.h / 2 > 0 && c.y + c.h / 2 < height }, 5000)
   }
   await library('Documentaries'); await tabTo('Film 1')
   const at = (await app.controls()).filter(c => /^Film \d/.test(c.name) && c.role === 'button'), across = at.filter(c => Math.abs(c.y - at[0].y) < 5).length
   assert.ok(across > 1 && across < 23, `${across} beside each other`)
   await on('right', 'Film 2'); await on('down', `Film ${2 + across}`); await on('down', `Film ${2 + 2 * across}`); await on('up', `Film ${2 + across}`); await on('left', `Film ${1 + across}`)
-  await on('end', 'Film 45'); await on('down', 'Film 45'); await on('home', 'Film 1'); await on('up', 'Film 1')
+  // End and Home only scroll. What comes next goes on from the film that has the focus.
+  const last = async () => { const c = await app.find('Film 45', 'button'), { height } = await app.size(); return !!c && c.y >= 0 && c.y + c.h <= height + 1 }
+  const end = async () => { await app.key('end'); await until('the last film', last, 5000) }
+  await end(); await on('down', `Film ${1 + 2 * across}`); await on('up', `Film ${1 + across}`)
+  await end(); await on('tab', `Film ${2 + across}`); await on('shift+tab', `Film ${1 + across}`)
+  await end(); await on('home', `Film ${1 + across}`); assert.equal(await last(), false)
+  await end(); await app.key('enter'); await app.see('Play', { role: 'button' }); await app.see(`Film ${1 + across}`, { role: 'heading' }); await app.key('escape')
   await app.key('escape'); await app.fill('Search', 'ilm 4'); await app.see('Film 45', { role: 'button' })
   // In a text box they still move the caret.
   await app.key('home'); await app.type('F'); await app.key('end'); await app.type('5')
