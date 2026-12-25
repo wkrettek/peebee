@@ -3,11 +3,12 @@
 import { test, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MEDIA, PASS, USER, addLibrary, readyServer, sleep, until } from './lib.mjs'
+import { Server } from './server.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
 const withServer = async f => { const s = await readyServer(); try { await f(s.admin, s.server) } finally { if (s.server.running) await s.server.close() } }
@@ -147,4 +148,13 @@ describe('hard days', { concurrency: false, timeout: 600000 }, () => {
       await server.restart(); assert.equal(await count(), 20000)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
+
+  test('HLS-1340 the check of what the graphics chip can do', async () => {
+    const [bin] = Server.prototype.command.call({ dir: tmpdir(), port: 1 }), left = () => readdirSync('/tmp').filter(n => n.includes('peebee-check')), before = left()
+    const p = spawn(bin, ['--check-video'], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', bad = ''; p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { bad += d })
+    assert.equal(await new Promise(r => p.on('close', r)), 0, bad); assert.equal(bad, '')
+    for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
+    assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
+    assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
+  })
 })
