@@ -92,7 +92,7 @@ f91c43a989be8370 HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
-c4b474b57679cd88 HLS-9 DIFF-779 HDR films on ordinary screens
+83c664991f64527d HLS-9 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
 0541917369811624 DIFF-4 a segment past the end
 19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
 3f13606cc7987654 SUB-2 a subtitle comes with its address

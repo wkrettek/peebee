@@ -39,8 +39,9 @@ export function lights(kind, width, height, colours) {
   return Buffer.concat([plane(width, height, 0), plane(width / 2, height / 2, 1), plane(width / 2, height / 2, 2)])
 }
 
-/// The colours of `count` upright bars in a video's first picture, each as [red, green, blue].
-export function bars(file, count) {
-  const b = execFileSync('ffmpeg', ['-v', 'quiet', '-i', file, '-frames:v', '1', '-vf', `format=rgb24,crop=iw:2:0:ih/2,scale=${count * 9}:1:flags=neighbor`, '-f', 'rawvideo', '-'])
+/// The colours of `count` upright bars in a video's first picture, or the part of it that `crop` cuts out, each
+/// as [red, green, blue].
+export function bars(file, count, crop = '') {
+  const b = execFileSync('ffmpeg', ['-v', 'quiet', '-i', file, '-frames:v', '1', '-vf', `${crop}format=rgb24,crop=iw:2:0:ih/2,scale=${count * 9}:1:flags=neighbor`, '-f', 'rawvideo', '-'])
   return Array.from({ length: count }, (_, n) => [...b.subarray((n * 9 + 4) * 3, (n * 9 + 4) * 3 + 3)])
 }
