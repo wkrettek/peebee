@@ -298,6 +298,9 @@ priv fn Stream.command(s: Stream, run: u64, n: u64) -> std.sys.Command {
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
     if early > 0 { add(mut a, ["-ss", seconds(early)]) }
+    // The last subtitle of a DVD or a recording may never say when it ends, and the picture would stand still under it
+    // for minutes.
+    if draws && last == s.cuts.len() { add(mut a, ["-t", seconds(s.end - from)]) }
     // Without `copypriorss`, a copied track begins at the keyframe before the place we want.
     add(mut a, ["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1", "-copypriorss", "0"])
     if s.copy {
@@ -510,11 +513,12 @@ priv fn Media.trim(mut m: Media, i: u64) needs { std.sys.Fs } {
     }
 }
 
-priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.Process } {
+priv fn Media.made(mut m: Media, run: u64, n: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     for i in 0..m.streams.len() {
         let .Some(r) = m.streams[i].run else { continue }
         if r.id != run || n >= m.streams[i].made.len() { continue }
         let dir = m.streams[i].dir.clone()
+        if m.streams[i].mp4() && !peebee.fragment.settle("$dir/$run-$n.part") { std.sys.Stdio.eprintln("peebee: piece $n of a film isn't as expected, so its picture may be a little late") }
         if (try std.sys.Fs.rename("$dir/$run-$n.part", "$dir/$n.${m.streams[i].ending()}")).is_ok() { m.streams[i].made[n] = true }
         m.streams[i].run = .Some(Run { next: n + 1, ..r })
         for w in move std.mem.take(mut m.streams[i].waiting) {

@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const TARGET = process.env.TARGET ?? 'peebee'
 if (!['jellyfin', 'peebee'].includes(TARGET)) throw Error(`TARGET must be jellyfin or peebee, not ${TARGET}`)
-const freePort = () => new Promise(r => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
+export const freePort = () => new Promise(r => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
 
 export class Server {
   static async fresh() {

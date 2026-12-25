@@ -32,6 +32,8 @@ const put = (r, k, v) => { if (r.status < 300) sure(k, v); else unsure(k, v) }
 /// Films that come and go. Nobody watches them, because their places change.
 const coming = () => readdirSync(films).filter(n => n.startsWith('New ')).sort(), clip = join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), done = text => [{ status: 200 }, text]
 const STEPS = {
+  // Long enough for a scan to run into what fails.
+  wait: async () => { await sleep(1500); return done('') },
   'film comes': async () => { const n = `New ${made++} (2001)`; mkdirSync(join(films, n)); copyFileSync(clip, join(films, n, `${n}.mp4`)); return done(n) },
   'film goes': async () => { const n = pick(coming()); if (!n) return; rmSync(join(films, n), { recursive: true }); return done(n) },
   'film moves': async () => { const n = pick(coming()); if (!n) return; const to = `New ${made++} (2002)`; renameSync(join(films, n), join(films, to)); return done(`${n} -> ${to}`) },
