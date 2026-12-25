@@ -24,6 +24,7 @@ export const TARGETS = [
 // The web client's. A frame is 17 ms, and times only come in whole frames, so `noise` allows for one.
 const FRAME = 17, soon = f => f + FRAME
 export const CLIENT_TARGETS = [
+  { id: 'PERF-11', what: 'sign-in screen, requests', key: 'start_requests', limit: () => 11 },
   { id: 'PERF-11', what: 'sign-in screen, KB', key: 'start_kb', limit: () => 400 },
   { id: 'PERF-11', what: 'sign-in screen, ms', key: 'start_ms', limit: () => 100, noise: FRAME },
   { id: 'PERF-11', what: 'sign-in screen again, ms', key: 'start_again_ms', limit: () => 70, noise: FRAME },
