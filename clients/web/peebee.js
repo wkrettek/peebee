@@ -147,7 +147,9 @@ function mirror(all) {
   for (const key of left) { shown.get(key).remove(); shown.delete(key) }
   // The page never loads again, so nothing else says that this is another screen.
   const title = all.find(s => s.role === 'heading')?.name ?? ''
-  if (title && title !== screen) { document.title = title === 'Peebee' ? title : `${title} - Peebee`; if (screen !== null) announce(title); screen = title }
+  if (title && title !== screen) {
+    document.title = title === 'Peebee' ? title : `${title} - Peebee`; if (screen !== null) announce(title); screen = title
+  }
 }
 // The app already sends dots, never the password. This makes the browser treat the box as one.
 function guard() {
@@ -211,8 +213,16 @@ addEventListener('popstate', () => {
   settle()
 })
 
+// Firefox has the Tab key go on from where a box was that is gone, and leaves out what is above it.
+let typing = null
+function forget() {
+  if (typing && !typing.isConnected) getSelection()?.removeAllRanges()
+  typing = document.activeElement?.tagName === 'INPUT' ? document.activeElement : null
+}
+
 function onFrame(frame) {
   if (!ui) return
+  forget()
   if (frame) bare(frame)
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
   hold(frame?.focus)
@@ -279,6 +289,9 @@ try {
     })
   }
 } catch (err) {
+  // Firefox ends what is still loading when someone goes to another page, before this one is told.
+  await new Promise(done => setTimeout(done, 300))
+  addEventListener('pageshow', e => { if (e.persisted) location.reload() })
   const e = document.createElement('p')
   e.id = 'error'; e.setAttribute('role', 'alert'); e.textContent = `Peebee could not start: ${err.message}`
   document.body.append(e)

@@ -605,6 +605,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
 | APP-1222 | On a touch screen, a tap while the controls are hidden only shows them, whatever is under the finger. |
+| APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 
 ---
 
@@ -612,7 +613,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 
 | | Web | Native |
 |---|---|---|
-| Runs in | Chrome | A virtual X11 display, with software Vulkan |
+| Runs in | Chrome, or Firefox with `BROWSER=firefox` | A virtual X11 display, with software Vulkan |
 | Clicks and typing | Real browser input | Real X11 input (`xdotool`) |
 | Finds controls by | The page's accessibility tree | The same tree, written to the file named by `--a11y-file` |
 | Checks the picture by | Screenshot | Screenshot |
@@ -626,7 +627,7 @@ client, and never includes a password.
 
 - **Sound.** Tests check that the audio track is sent, not that it is heard.
 - **Real graphics cards, Wayland, and hardware video decoding.** These need a real machine.
-- **Browsers other than Chrome.**
+- **Browsers other than Chrome and Firefox,** and Firefox on Windows and macOS.
 - **Existing Jellyfin apps.** `node e2e/apps/web.mjs` drives Jellyfin's own web client. It isn't run with every change.
 
 ## Not specified yet
