@@ -521,16 +521,26 @@ pub fn State.leave_seen(st: State, user: Id, mut places: Vec<u64>) { if st.barre
 /// The libraries that `user` may see.
 pub fn State.libraries_of(st: State, user: Id) -> Vec<Library> { st.libraries.filter({ l => st.sees_library(user, l.id) }) }
 
-/// Sets whether someone is an administrator, and their limits. Whoever is switched off is signed out.
+/// On how many devices someone is signed in, besides this one.
+pub fn State.devices_of(st: State, user: Id, but: str) -> i64 {
+    let n: i64 = 0
+    for s in st.sessions.values_view() { if s.user == user && s.device_id != but { n += 1 } }
+    n
+}
+
+/// Sets whether someone is an administrator, and their limits. Whoever is switched off is signed out, and so are
+/// devices that they may not use.
 pub fn State.set_rights(mut st: State, id: Id, admin: bool, r: rights.Rights) needs { sql.Db } fails { sql.Error } {
     let .Some(at) = st.users.find_index({ u => u.id == id }) else { return }
+    let out: Vec<Id> = []
+    for s in st.sessions.values_view() { if s.user == id && (r.off || !r.device(s.device_id)) { out.push(s.token) } }
     sql.tx_write { mut tx =>
         let _ = tx.exec(sql"UPDATE users SET admin = ${bit(admin)}, rights = ${std.json.encode<rights.Rights>(r)} WHERE id = ${id.hex()}")?
-        if r.off { let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${id.hex()}")? }
+        for t in out { let _ = tx.exec(sql"DELETE FROM sessions WHERE token = ${t.hex()}")? }
     }?
     st.users[at].admin = admin
     st.users[at].rights = r.clone()
-    if r.off { st.sessions.retain { _, s => s.user != id } }
+    st.sessions.retain { t, _ => !out.contains(t) }
     st.bar()
 }
 priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
