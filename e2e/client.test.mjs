@@ -355,7 +355,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Sign out'], 'home') }
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Position'], 'player') }
+  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position'], 'player') }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -379,6 +379,30 @@ scenario('APP-59 an ended sign-in goes on where it was, for the same person', as
     await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await end()
     await signIn(); await app.see('Home', { role: 'heading' })
   } finally { await api.del(`/Users/${made.json.Id}`) }
+})
+
+scenario('APP-1220 the keys and the click that people know from other players', async () => {
+  await home(); await play('Long Drift'); await moves()
+  for (const act of [() => app.key('k'), () => app.clickAt(640, 300)]) {
+    await act(); await app.see('Play', { role: 'button' }); await act(); await app.see('Pause', { role: 'button' })
+    // Two clicks this close would be a double click.
+    await sleep(600)
+  }
+  const jump = async (key, by) => { const a = await app.position(); await app.key(key); await until(`a jump of ${by} s`, async () => Math.abs((await app.position()) - a - by) <= 2, 6000) }
+  await jump('l', 10); await jump('j', -10); await moves()
+  // Pressing the film doesn't make it a stop for the Tab key. In a browser, the page itself is one after the last control.
+  const tabs = async key => { const all = []; for (let i = 0; i < 8; i++) { await app.key(key); await sleep(120); all.push((await app.controls()).find(c => c.focused && c.role !== 'application')?.name) } return all }
+  if (CLIENT === 'native') for (const key of ['tab', 'shift+tab']) { const all = await tabs(key); assert.ok(all.every(Boolean) && all.includes('Back') && all.includes('Forward 10 seconds'), `${key}: ${all.map(n => n ?? '(nothing)').join(', ')}`) }
+})
+scenario('APP-1221 filling the screen', async () => {
+  if (CLIENT === 'native') await app.manage()
+  await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
+  const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => (await app.full()) === on && !!(await app.find(on ? 'Leave full screen' : 'Full screen', 'button')), 5000)
+  await app.click('Full screen', 'button'); await goes(true, 'the button'); await app.click('Leave full screen', 'button'); await goes(false, 'the button')
+  await app.key('f'); await goes(true, 'F'); await app.key('f'); await goes(false, 'F')
+  await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
+  await app.key('escape'); await goes(false, 'Escape'); await app.see('Pause', { role: 'button' })
+  await app.key('f'); await goes(true, 'F'); await app.click('Back', 'button'); await app.see('Mark watched', { role: 'button' }); await until('a window again', async () => !(await app.full()), 5000)
 })
 
 // --- habits, in a browser -----------------------------------------------------------------------
@@ -450,6 +474,14 @@ if (CLIENT === 'web') {
   scenario('APP-57 a tap brings the controls back', async () => {
     await home(); await play('Long Drift'); await shows('Long Drift'); await until('the controls to go', async () => !(await words()), 8000)
     await app.touch([{ x: 640, y: 300 }]); await until('the controls to return', words, 2000)
+  })
+  scenario('APP-1222 a tap on hidden controls only shows them', async () => {
+    await home(); await play('Long Drift'); await shows('Long Drift'); const tap = async name => { const c = await app.find(name); await app.touch([{ x: c.x + c.w / 2, y: c.y + c.h / 2 }]) }
+    for (const act of [() => tap('Pause'), () => tap('Back'), () => app.touch([{ x: 640, y: 300 }])]) {
+      await until('the controls to go', async () => !(await words()), 8000); await act(); await until('the controls to return', words, 2000); await sleep(400); await app.see('Pause', { role: 'button' })
+    }
+    // Now they are there, so it counts.
+    await tap('Pause'); await app.see('Play', { role: 'button' })
   })
   scenario('APP-55 a page can be opened by its address', async () => {
     await home(); const start = app.page.url(); await film('Red Tide'); const at = app.page.url(); assert.notEqual(at, start)
