@@ -182,13 +182,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Forget => keep.forget()
                 .Keep { text: kept } => keep.keep(kept) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the volume and subtitles: ${e.kind}") }
                 .Volume { level } => std.sync.Shared.with_mutex(booth) { mut b => b.level = level }
-                .Play { url, hls, at, going, width, height, rate } => {
+                .Play { url, hls, at, going, width, height, rate, guessed } => {
                     let (w, h) = size_for(width, height)
                     film.url = admit(url, hls, port, booth) ?? ""
                     film.w = w
                     film.h = h
                     film.rate = if rate >= 1.0 && rate <= 60.0 { rate } else if rate > 60.0 { 60.0 } else { 25.0 }
                     film.going = going
+                    film.guessed = guessed
                     film.cut(.Some(at), reels, shots, booth)
                 }
                 .Pause => film.pause(booth)

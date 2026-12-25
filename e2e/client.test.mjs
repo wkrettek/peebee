@@ -402,6 +402,23 @@ scenario('APP-1190 a film from television has its shape and clean edges', async 
     assert.ok(left < 60 && right > width - 60, `from ${left} to ${right} of ${width}`)
   } finally { await api.del('/Library/VirtualFolders?name=Television'); rmSync(dir, { recursive: true, force: true }) }
 })
+scenario('APP-1970 a jump in a recording goes where it should', async () => {
+  // Each second is brighter than the last. Between two keyframes are 8 s, and only there can a player start.
+  const dir = mkdtempSync(join(tmpdir(), 'recorded-')); mkdirSync(join(dir, 'Recorded (2005)'))
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=320x180:r=25:d=40,geq=lum='20+5*floor(N/25)':cb=128:cr=128", '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '200', '-keyint_min', '200', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', join(dir, 'Recorded (2005)/Recorded (2005).ts')])
+  assert.equal((await addLibrary(api, 'Recordings', 'movies', dir)).status, 204)
+  try {
+    await scan(api, 'the recording', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Recorded' && i.RunTimeTicks > 0)); await home(); await library('Recordings'); await app.click('Recorded', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+    await app.key('space'); await app.see('Play', { role: 'button' })
+    const { width } = await app.size(), f = join(dir, 'shot.png')
+    // A window shows black as 0 and white as 255, and the film has them at 16 and 235.
+    const shown = async () => { await app.screenshot(f); const d = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=40:40:${width / 2 - 20}:240`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-']); return ((d.reduce((a, b) => a + b) / d.length) * 219 / 255 + 16 - 20) / 5 }
+    for (let n = 0; n < 2; n++) {
+      const from = await app.position(); await app.key('right'); await until('the jump', async () => (await app.position()) >= from + 5, 8000)
+      const at = await app.position(); let last; await until(`the picture at ${at} s`, async () => { last = await shown(); return Math.abs(last - at) <= 1.5 }, 6000).catch(() => assert.fail(`${at} s was asked for, and ${last.toFixed(1)} s is shown`))
+    }
+  } finally { await api.del('/Library/VirtualFolders?name=Recordings'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-28 a film that cannot be played says so', async () => {
   const dir = join(person.home, 'broken'), name = 'Lost Reel (1999)'; mkdirSync(join(dir, name), { recursive: true })
   const f = join(dir, name, `${name}.mp4`); writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`))

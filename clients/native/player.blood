@@ -20,12 +20,17 @@ const GAP_NS: u64 = 500_000_000
 /// How often the app hears where the film is.
 const TELL_NS: u64 = 250_000_000
 
+/// In a file without an index ffmpeg lands between two keyframes, and shows nothing until the next one. They are
+/// hardly ever further apart than this many seconds.
+const RUN_UP: f64 = 10.0
+
 /// The largest picture asked of ffmpeg. Moving more than this takes longer than it is shown.
 const MOST_W: i64 = 1920
 const MOST_H: i64 = 1080
 
 /// One go at playing, from one place on. A jump makes a new one.
-struct Reel { run: u64, url: str, at: f64, w: u64, h: u64, rate: f64 }
+/// `early` is how long before that place ffmpeg starts to read.
+struct Reel { run: u64, url: str, at: f64, w: u64, h: u64, rate: f64, early: f64 = 0.0 }
 
 /// What the thread for pictures gives. `pixels` are RGBA, row by row.
 enum Shot {
@@ -66,9 +71,9 @@ fn command(r: Reel) -> std.sys.Command needs { std.sys.Fs } {
     if tied { for a in ["--pdeathsig", "KILL", "ffmpeg"] { c.args.push(a.clone()) } }
     // A connection that drops is made again where it was. It never goes through a proxy: it stays here.
     for a in ["-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-http_proxy", "none"] { c.args.push(a.clone()) }
-    if r.at > 0.0 {
+    if r.at > r.early {
         c.args.push("-ss")
-        c.args.push("${r.at}")
+        c.args.push("${r.at - r.early}")
     }
     c.args.push("-i")
     c.args.push(r.url.clone())
@@ -84,7 +89,9 @@ fn project(reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: 
         let cmd = command(r)
         // A picture from television is two halves of different moments, and moving things would have ragged edges.
         // Pixels that aren't square are made so, and a turned film is turned back and fitted in.
-        let shape = "bwdif=mode=send_frame:deint=interlaced,fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
+        // What comes before the place is dropped first, because the rest is work.
+        let skip = if r.early > 0.0 { "trim=start=${r.early},setpts=PTS-${r.early}/TB," } else { "" }
+        let shape = "${skip}bwdif=mode=send_frame:deint=interlaced,fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
         for a in ["-nostdin", "-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { cmd.args.push(a.clone()) }
         if (try std.sys.spawn_io(cmd, listened())) is .Ok(kid) {
             let pid = kid.pid().to_u64()
@@ -208,6 +215,8 @@ enum Stage {
 /// The window's side: what is on the screen and what comes next.
 struct Film {
     url: str = "", w: u64 = 0, h: u64 = 0, rate: f64 = 25.0
+    /// Whether the file has no index.
+    guessed: bool = false
     run: u64 = 0, stage: Stage = .Off, going: bool = true
     /// Where this run started, and how many of its pictures were taken from the queue.
     from: f64 = 0.0, taken: u64 = 0
@@ -255,7 +264,7 @@ fn Film.cut(mut f: Film, at: Option<f64>, reels: std.sync.Channel<Reel>, shots: 
         f.from = t
         f.at = t
         f.stage = .Opening
-        let _ = reels.send(Reel { run, url: f.url.clone(), at: t, w: f.w, h: f.h, rate: f.rate })
+        let _ = reels.send(Reel { run, url: f.url.clone(), at: t, w: f.w, h: f.h, rate: f.rate, early: if f.guessed { std.num.min(t, RUN_UP) } else { 0.0 } })
     } else { f.stage = .Off }
 }
 
