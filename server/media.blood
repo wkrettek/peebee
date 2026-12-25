@@ -562,8 +562,9 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: st
         // One ffmpeg makes only so many pieces, so the next one may still be wanted.
         let n = m.streams[i].waiting[0].n
         if ok && n >= r.from + BATCH && m.want(i, n, launches) { return }
-        // The film ended before its header said it would, or it can't be read.
-        m.give_up(i, if ok { 404 } else { 500 })
+        // The film ended before its header said it would, or it isn't there any more, or it can't be read.
+        let there = std.sys.Fs.exists(m.streams[i].plan.path) catch { std.sys.IoError { .. } => true }
+        m.give_up(i, if ok || !there { 404 } else { 500 })
         return
     }
     for i in 0..m.extracts.len() {

@@ -91,6 +91,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
 | DIFF-804 | Films, for someone who may only use the server from home and isn't there | sends the file and the stream | 403 | That is what the limit is for |
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
+| DIFF-806 | Signing in again on a device that is signed in, at the most devices that someone may have | 403 | a new sign-in, and the old one ends | It isn't one more device |
+| DIFF-807 | Wrong passwords, for a user with `LoginAttemptsBeforeLockout` | switches the user off after so many | goes on as in DIFF-29, and the policy says -1 | Otherwise any stranger could lock someone out |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -111,6 +113,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1501 | A picture that has to be encoded, for a device that takes AV1, HEVC, VP9 and H.264 | encodes VP9 | encodes H.264 | It is made several times as fast, and every device takes it |
 | DIFF-1540 | Port 8096 is taken, and nobody asked for a port | stops | takes the next free one, says so, and keeps it | People run both side by side |
 | DIFF-1541 | Someone on the internet asks which servers there are (UDP 7359) | answers | says nothing | The answer is longer than the question, and the asker's address is easily forged, so a server could be made to flood somebody else |
+| DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
+| DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
@@ -161,7 +165,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 |---|---|
 | MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
-| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
 
@@ -245,6 +249,7 @@ shares one address.
 | USER-6 | Deleting a user ends their sign-ins. |
 | USER-7 | `/Users/Public`, which apps ask for before anyone signs in, answers with an empty list. It never names anyone. |
 | USER-8 | An administrator can set another user's password without knowing the old one. That user is then signed out everywhere. |
+| USER-760 | Users can give themselves a picture and take it away again, and an administrator can do so for everyone. For anyone else it is 403. It needs no sign-in to be shown, like all pictures, its tag is in what the server says of the user, and it can be had in a size. Without one it is 404. It goes when the user does. |
 
 ### Limits
 
@@ -260,6 +265,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
 | LIMIT-7 | Open apps hear only of new films that their user may see. |
 | LIMIT-8 | Someone who may only use the server from home gets 403 for every call from anywhere else, and for signing in. Home is this computer and the private addresses of a home network. Behind a proxy, every address in `X-Forwarded-For` has to be one of those. |
+| LIMIT-9 | Someone who may only be signed in on so many devices at once gets 403 on one more, until they sign out on another. |
+| LIMIT-10 | Someone who may only use certain devices gets 403 when signing in on another, and sign-ins on others end. |
 
 ### Libraries
 
@@ -279,7 +286,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
-| LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. |
+| LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. What is listed and hasn't changed stays listed all the while. |
 | LIB-14 | A library added with `EnableRealtimeMonitor: false` only changes when a scan is asked for. |
 | LIB-15 | A rescan only reads files whose size or date has changed, so a large library stays quick. |
 | LIB-16 | A trailer or a sample beside a film or an episode is never taken for it, nor listed. |
@@ -545,6 +552,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1207 | A server that is told to stop saves everything first, and only then waits for what is still at work, which may be stuck with a drive that is gone. |
 | HARD-1208 | While a network drive hangs, films, posters and a new library on it wait or are refused, and nobody else notices: what is elsewhere plays, and people sign in. When a few wait already, whoever else asks for something on that drive gets 503 at once. After a minute, those who wait do too. |
 | HARD-1209 | A film from a network drive that hangs for less than a minute goes on where it was, with every byte right. |
+| HARD-1210 | When a film is deleted while someone watches it, their next piece is 404, and they can watch another. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 
 ---
@@ -566,6 +574,20 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-6 | "Sign out" returns to the sign-in screen, ends the token on the server, and is remembered after reopening. |
 | APP-7 | If the token stops working, the client returns to the sign-in screen and says "Please sign in again". |
 | APP-8 | Peebee has its icon: in the browser's tab and on a phone's home screen for the web client, and in the desktop's menu and for its window for the native client. |
+
+### Finding the server
+
+For the clients that ask for a server. The web client comes from its own, so it has nothing to look for.
+
+| ID | Behaviour |
+|---|---|
+| APP-1540 | An address without a port, such as `nas`, is tried at all the places where a server could be, at the same time: ports 8096 to 8105, 8920 (HTTPS), 443 and 80. Who doesn't answer within two seconds isn't there, and keeps nobody waiting longer. If one server answers, it goes on with that. One that answers in several places is one server, and HTTPS is preferred. |
+| APP-1541 | If several answer, each is a button with its name, whether it is Jellyfin or Peebee, Jellyfin's version, and its address. No name or password is sent before one is chosen. Where they don't all fit in the window, "More servers" shows the next ones. |
+| APP-1542 | An address with a port means that port. If no server is there, the client says so, and offers those that it finds on the same computer. It never goes to one by itself. |
+| APP-1543 | The Linux client's sign-in screen lists the servers on the network and on this computer, without anything being typed. Choosing one fills in "Server". |
+| APP-1544 | A server that you are signed in to is found again if it has moved to another port, and you stay signed in. |
+| APP-1545 | The saved sign-in only goes to the server that it is from, which is known by its ID. Before that is certain, nothing of it is sent, not even your name. If another server is in its place, the client says so, and "Try again" looks again. |
+| APP-1546 | A server that was saved with HTTPS is never tried without it. |
 
 ### Setting up a server
 

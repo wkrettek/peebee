@@ -172,6 +172,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 |---|---|
 | `app.blood` | the state, messages, requests and what each answer changes |
 | `draw.blood` | the page around every screen, the sign-in screen and home |
+| `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
@@ -182,7 +183,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | File in `clients/native/` | Owns |
 |---|---|
 | `main.blood` | the options, the window and its loop |
-| `net.blood` | requests, made on four other threads that wake the window when an answer is in |
+| `net.blood` | requests, made on four other threads that wake the window when an answer is in, and looking for servers |
 | `poster.blood` | fetching pictures and making them the right size |
 | `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
 | `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
