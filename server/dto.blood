@@ -165,6 +165,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     j.s("LocationType", "FileSystem")
     j.n_opt("ProductionYear", i.year)
     j.n_opt("IndexNumber", i.number)
+    if i.kind is .Episode && i.number is .Some(n) { j.n_opt("IndexNumberEnd", peebee.names.last_episode(i.name, n)) }
     j.n_opt("ParentIndexNumber", i.season_number)
     if i.series is .Some(id) && st.item(id) is .Some(s) {
         j.id("SeriesId", id)
