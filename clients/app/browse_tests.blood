@@ -352,3 +352,15 @@ test "keys that come faster than frames all count" {
     for n in 25..29 { frame(mut a, mut w, n, []) }
     assert w.focused() == lines[22][0]
 }
+
+test "posters are asked for in the size that the screen shows" {
+    for (sharpness, want) in [(1.0f64, "&fillWidth=150&fillHeight=225&"), (1.25, "&fillWidth=188&fillHeight=282&"), (2.0, "&fillWidth=300&fillHeight=450&"), (9.0, "&fillWidth=450&fillHeight=675&"), (0.5, "&fillWidth=150&")] {
+        let a = with_posters(1)
+        a.host.sharpness = sharpness
+        let (wanted, _) = followed(mut a)
+        assert wanted.len() == 1 && wanted[0].contains(want)
+        a.hear(.Picture { url: wanted[0].clone(), id: 7 })
+        press(mut a, .Show("p0"))
+        assert screen_of(a).contains("img Poster of Film 0")
+    }
+}

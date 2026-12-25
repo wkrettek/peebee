@@ -1,6 +1,7 @@
 // The browser's half of the client. The app (WebAssembly) decides everything. This does what it
 // asks for: requests, remembering the sign-in, and telling screen readers what is on the canvas.
 import { start } from './host.js'
+import { hasOverlayQuads } from './render.js'
 import { EV } from './abi.js'
 import { abilities, player } from './player.js'
 
@@ -66,23 +67,57 @@ const jobs = {
 }
 
 // Pictures lie over the canvas, in the places the app keeps free for them. A film can be in two rows
-// at once, so each place has an element of its own.
-const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map()
+// at once, so each place has an element of its own. Those in one list are on one sheet, behind a window
+// that cuts them off where the list ends. Scrolling moves the sheet: moving each picture has Chrome lay
+// them out and paint them again for every frame.
+const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map(), sheets = new Map()
 let lastPicture = 0
+function sheet(x, y, w, h) {
+  const key = w || h ? `${x} ${y} ${w} ${h}` : ''
+  let s = sheets.get(key)
+  if (!s) {
+    s = { window: document.createElement('div'), sheet: document.createElement('div'), x: 0, y: 0, dx: key ? x : 0, dy: key ? y : 0 }
+    // An empty clip means none.
+    s.window.style.cssText = key ? `left:${x}px;top:${y}px;width:${w}px;height:${h}px` : 'inset:0'
+    s.window.append(s.sheet); frames.append(s.window); sheets.set(key, s)
+  }
+  return s
+}
 function hang(places) {
-  const left = new Set(hung.keys()), count = new Map()
-  for (const { slotId, visible, rect: [x, y, w, h], clip: [cx, cy, cw, ch] } of places) {
+  const left = new Set(hung.keys()), count = new Map(), used = new Set()
+  for (const { slotId, visible, rect: [x, y, w, h], clip } of places) {
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
-    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(...clip)
     count.set(slotId, n + 1); left.delete(key)
-    let img = hung.get(key)
-    if (!img) { img = picture.cloneNode(); hung.set(key, img); frames.append(img) }
-    // Clipping costs time, so only what the edge of a list cuts off gets it. An empty clip means none.
-    const cut = cw || ch ? [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x] : [], trim = cut.some(n => n > 0) ? `;clip-path:inset(${cut.map(n => `${Math.max(0, n)}px`).join(' ')})` : ''
-    img.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px${trim}`
+    let p = hung.get(key)
+    if (!p) { p = { img: picture.cloneNode() }; hung.set(key, p) }
+    // The first one that was there already tells how far its sheet has moved.
+    if (!used.has(on)) {
+      used.add(on)
+      if (p.on === on) { on.x = x - on.dx - p.x; on.y = y - on.dy - p.y }
+      on.sheet.style.transform = `translate(${on.x}px,${on.y}px)`
+    }
+    const at = [x - on.dx - on.x, y - on.dy - on.y]
+    if (p.on !== on || Math.abs(p.x - at[0]) > 0.01 || Math.abs(p.y - at[1]) > 0.01 || p.w !== w || p.h !== h) {
+      if (p.on !== on) on.sheet.append(p.img)
+      Object.assign(p, { on, x: at[0], y: at[1], w, h })
+      p.img.style.cssText = `left:${p.x}px;top:${p.y}px;width:${w}px;height:${h}px`
+    }
   }
-  for (const key of left) { hung.get(key).remove(); hung.delete(key) }
+  for (const key of left) { hung.get(key).img.remove(); hung.delete(key) }
+  for (const [key, s] of sheets) if (!used.has(s)) { s.window.remove(); sheets.delete(key) }
+}
+
+// Four canvases as large as the window cost time for each frame of a film under them, even with nothing
+// on them.
+const layers = [['overlay', true], ['overlay-labels', true], ['back', false], ['labels', false]]
+function bare(frame) {
+  const over = hasOverlayQuads(frame) || frame.runs.some(r => r.overlay), empty = !frame.count && !frame.runs.length
+  for (const [id, above] of layers) {
+    const e = document.getElementById(id), hide = above ? !over : empty
+    if (e && e.hidden !== hide) e.hidden = hide
+  }
 }
 
 // The browser host makes elements for buttons and boxes. Headings, text and pictures are added here.
@@ -148,6 +183,7 @@ function hold(id) {
 
 function onFrame(frame) {
   if (!ui) return
+  if (frame) bare(frame)
   if (frame?.surfaces) { hang(frame.surfaces); film.place(frame.surfaces) }
   hold(frame?.focus)
   work()
@@ -165,7 +201,7 @@ const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//
 try {
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send, announce } = app)
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: read('peebee.saved'), overlays: true, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   send()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
   // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.

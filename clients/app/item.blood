@@ -49,7 +49,7 @@ fn item_in(v: std.json.Value) -> Item {
         of = text(v, "SeriesId")
     }
     // Twice as wide as it is drawn, for screens with small pixels.
-    if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag&fillWidth=300&fillHeight=450&quality=90" }
+    if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }

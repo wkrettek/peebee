@@ -70,6 +70,8 @@ pub struct Host {
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
     /// a picture's number is one `ui` can draw.
     pub overlays: bool = false
+    /// How many of the screen's dots make up one unit of the page, across. Posters are asked for in that size.
+    pub sharpness: f64 = 2.0
 }
 
 @derive(Eq, Show)
