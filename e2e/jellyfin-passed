@@ -9,6 +9,7 @@ b0210ee9d78f7d70 SYS-2 ping is open, full info is not
 eaa779a8432facca SYS-4 an unknown path is 404
 c639a44f4979510b SYS-6 other origins may call the API
 ec7bb773ad699526 SYS-8 however a body arrives
+48887ac78ee3d2c8 SYS-744 SYS-745 DIFF-743 DIFF-744 what the dashboard offers to choose from
 44183d0fe8f4714e SYS-7 / leads to the web client
 47cf2ba1d8b68ff9 APPS-1 what is asked before signing in
 3ab49445f3f3e472 APPS-2 settings are kept for each user and app
@@ -162,6 +163,7 @@ dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 e850a130b0251502 WATCH-1220 DIFF-1220 setting what is kept about an item
 f058f73467b055a5 WATCH-2 favourites
 986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
+03475a60194a8ff1 SYS-740 SYS-741 SYS-742 SYS-743 DIFF-740 DIFF-741 DIFF-742 DIFF-745 the settings
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way
 9301579ba8390700 DIFF-14 progress from before the start
@@ -234,7 +236,7 @@ ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 182841d8cb373d66 SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
-50be9e7aef679f28 SYS-5 everything survives a restart
+6eed651af7003a27 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
 205f1359399557f3 LIB-10 films in folders within folders
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
