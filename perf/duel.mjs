@@ -10,7 +10,7 @@
 // It says so when another machine took time from this one meanwhile. Nothing is saved: put what you find into the pull
 // request, with both films, because an easy one hides what films cost.
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -40,13 +40,18 @@ class App {
     const first = await until('the first picture', () => eye.seen.find(s => s.top >= 0), 20000); await sleep(1500); if (!this.stands) await eye.press('key space'); await eye.still(); return first.t - at
   }
   async end() { this.eye.tell('key Escape'); await sleep(500); if (!(await this.app.find('Play', 'button'))) { this.eye.tell('key Escape'); await sleep(500) } if (await this.app.find('Back', 'button')) await this.app.click('Back', 'button'); await this.app.see('Films', { role: 'heading' }) }
+  /// The dot of the slider for a time, and the time of that dot, which is all that a hand can ask for: in two hours a
+  /// dot is 6 s, and a keyframe more or less on the way makes a second.
+  dot(to) {
+    // The knob's middle stays half its width inside.
+    const b = this.bar, KNOB = 7, c = { x: b.x + KNOB, w: b.w - 2 * KNOB }, x = Math.round(c.x + c.w * to / this.film.long); return { x, to: (x - c.x) / c.w * this.film.long }
+  }
   /// Goes to about `to`. Gives the press, and the place that it asked for.
   async jump(to, warm) {
     const { app, eye } = this; if (!(await app.find('Position'))) { eye.tell('move 640 300', 'move 660 310'); await app.see('Position') }
-    // The knob's middle stays half its width inside.
-    const b = await app.see('Position'), KNOB = 7, c = { ...b, x: b.x + KNOB, w: b.w - 2 * KNOB }, x = Math.round(c.x + c.w * to / this.film.long), y = Math.round(c.y + c.h / 2), move = `move ${x} ${y}`
+    const b = this.bar = await app.see('Position'), { x, to: asked } = this.dot(to), y = Math.round(b.y + b.h / 2), move = `move ${x} ${y}`
     if (warm) { eye.tell(move); await sleep(300) } else { eye.tell(`move ${x + (x > 640 ? -200 : 200)} ${y - 60}`); await sleep(100) }
-    const at = await eye.press(...warm ? ['click'] : [move, 'click']); return { at, to: (x - c.x) / c.w * this.film.long, loose: 0.02 }
+    const at = await eye.press(...warm ? ['click'] : [move, 'click']); return { at, to: asked, loose: 0.02 }
   }
   async close() { this.eye.close(); await this.person.leave() }
 }
@@ -87,6 +92,12 @@ async function held(p) {
   const from = eye.presses[n], end = eye.presses.at(-1), whole = eye.seen.filter((s, i, a) => s.t > from && s.top >= 0 && s.top !== a[i - 1]?.top && (s.bottom === s.top || s.bottom < 0)), at = [from, ...whole.filter(s => s.t <= end).map(s => s.t), end], gaps = at.slice(1).map((t, i) => t - at[i])
   return { pictures: whole.filter(s => s.t <= end).length, gap: middle(gaps), worst: Math.max(...gaps), last: whole.length ? whole.at(-1).t - end : NaN }
 }
+/// Reads what lies around these parts of a file, so that the system has it in memory.
+function load(file, parts) {
+  const { size } = statSync(file), wide = 40 << 20, fd = openSync(file), b = Buffer.alloc(1 << 20)
+  for (const p of parts) for (let at = Math.max(0, Math.round(size * p) - wide * 3 / 4), end = Math.min(size, at + wide); at < end; at += b.length) readSync(fd, b, 0, b.length, at)
+  closeSync(fd)
+}
 const cpu = () => { const [, ...n] = readFileSync('/proc/stat', 'utf8').split('\n')[0].trim().split(/\s+/).map(Number); return { stolen: n[7] ?? 0, all: n.reduce((a, b) => a + b, 0) } }
 
 const server = await Server.fresh(), dir = mkdtempSync(join(tmpdir(), 'player-')), players = {}
@@ -124,6 +135,9 @@ try {
       for (const w of who) {
         const x = await one(players[w], start, false); if (!x.right) console.log(`${w} ${f.file} ${what}: the starting seek did not show the expected picture: ${x.off} pictures off at ${x.asked.toFixed(2)} s`)
       }
+      // mpv goes to just the places that our slider gives. The disk is left out: whoever comes second would have it easier.
+      const app = players.ours ?? players.app; if (app) for (const s of steps) s.to = app.dot(s.to).to
+      load(film(f.file), steps.map(s => s.to / f.long))
       for (const { player, block } of seekTurns(steps, who)) {
         const before = cpu()
         for (const { to, wait } of block) {
