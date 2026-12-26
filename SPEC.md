@@ -174,6 +174,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
+| DIFF-7604 | Two backdrops from the film's folder change places | swaps what is in the two files. After a scan the order may be another again | leaves the files, and remembers the order | Peebee never changes the films' folders (DIFF-764), and an order that someone chose has to last |
+| DIFF-7605 | A backdrop is moved to the place where it is | 500 | 204 | There is nothing to do |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -531,6 +533,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-762 | An episode and a season say which pictures their show has, so that an app can show those where they have none. |
 | IMG-763 | An administrator can upload and delete every kind of picture. A backdrop is added to those there are, and one of another kind takes the place of the old one. Deleting a backdrop takes away the one of that number, or the first. Deleting one that isn't there is fine too. For anyone else it is 403. |
 | IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
+| IMG-765 | `POST /Items/ID/Images/Backdrop/N/Index?newIndex=M` lets backdrops N and M change places, for an administrator. The order stays after a scan. A number that no backdrop has changes nothing, and a picture of another kind is 400. |
 
 ### Playing the original file
 
