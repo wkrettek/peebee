@@ -16,13 +16,6 @@ priv fn List.edits(l: List, user: peebee.Id) -> bool { !l.set && (l.owner == use
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
     needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno }
 {
-    if a.route == "DELETE items/*" {
-        let me = a.user()?
-        let .Some(l) = st.list(me.id, a.ids[0]) else { return .None }
-        if !me.admin && l.owner != me.id.hex() { fail peebee.Refuse { status: 401 } }
-        st.drop_list(a.ids[0])?
-        return .Some(peebee.status(204))
-    }
     if a.route == "POST collections" || a.route == "POST collections/*/items" || a.route == "DELETE collections/*/items" { return .Some(collection(a, mut st)?) }
     if a.route == "POST playlists" { return .Some(create(a, req, mut st)?) }
     if !a.route.contains(" playlists/*") { return .None }

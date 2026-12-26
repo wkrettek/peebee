@@ -207,6 +207,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if browse.route(a, mut st)? is .Some(o) { return o }
     if lists.route(a, req, mut st)? is .Some(o) { return o }
     if edits.route(a, req, mut st)? is .Some(o) { return o }
+    if remove.route(a, mut st)? is .Some(o) { return o }
     if pictures.route(a, req, mut st)? is .Some(o) { return o }
     if previews.route(a, st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }
@@ -232,7 +233,7 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
             return environment.storage(data, web, libraries)
         }
         if listed(NEW_FOLDERS, a.route) {
-            checked = .Some(scan.has_folders(a, req)?)
+            checked = .Some(if a.route.starts_with("DELETE ") { remove.files(a, state)? } else { scan.has_folders(a, req)? })
             return status(500)
         }
         if a.route == "GET items/*/images" { return pictures.list(a, state)? }
@@ -293,8 +294,9 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
     }
 }
 
-/// Whether its folders are there is for the thread that looks through folders to say. Then it is answered like any other.
-priv const NEW_FOLDERS: [str; 2] = ["POST library/virtualfolders", "POST library/virtualfolders/paths"]
+/// Whether its folders are there is for the thread that looks through folders to say, and it deletes films. Then it is
+/// answered like any other.
+priv const NEW_FOLDERS: [str; 4] = ["POST library/virtualfolders", "POST library/virtualfolders/paths", "DELETE items", "DELETE items/*"]
 
 /// How many may wait to look through the server's folders.
 pub const FOLDERS: u64 = 16

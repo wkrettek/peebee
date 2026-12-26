@@ -1,12 +1,12 @@
 // Uses Jellyfin's own web client as a person would, and lists every call that didn't work.
 //   TARGET=peebee|jellyfin node e2e/apps/web.mjs
 // The client comes with real Jellyfin: tools/setup.sh reference. It is run, never read or copied.
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { openDoor } from './door.mjs'
-import { readyServer, MEDIA, USER, PASS, scan, sleep, until } from '../lib.mjs'
+import { readyServer, MEDIA, USER, PASS, addLibrary, scan, sleep, until } from '../lib.mjs'
 
 const files = join(dirname(process.env.JELLYFIN ?? ''), 'jellyfin-web'), shots = process.env.E2E_SHOTS ?? '/tmp'
 if (!existsSync(files)) throw Error('Jellyfin\'s web client is missing: run tools/setup.sh reference, then . ~/.peebee/env')
@@ -93,6 +93,16 @@ await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashbo
 for (const [at, says] of [['settings', 'Server name'], ['branding', 'Login disclaimer'], ['libraries/display', 'Date added'], ['libraries/metadata', 'United States'], ['libraries/nfo', 'NFO Settings'], ['playback/transcoding', 'Hardware acceleration'], ['playback/resume', 'Minimum resume percentage'], ['playback/streaming', 'bitrate limit'], ['playback/trickplay', 'Trickplay'], ['libraries', 'Add Media Library'], ['tasks', 'Scan Media Library'], ['activity', 'successfully authenticated'], ['devices', 'Jellyfin Web'], ['keys', 'New API Key'], ['logs', '.log'], ['networking', 'HTTP port'], ['plugins', 'Plugins']]) await part(`dashboard ${at}`, async () => { await page.goto(`${url}/web/#/dashboard/${at}`); await page.getByText(says).filter({ visible: true }).first().waitFor() })
 await part('run a task', async () => { await page.goto(`${url}/web/#/dashboard/tasks`); const was = (await admin.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary').LastExecutionResult.StartTimeUtc; await page.getByText('Scan Media Library').first().hover(); await page.locator('li:visible', { hasText: 'Scan Media Library' }).getByRole('button').last().click(); await until('the scan', async () => (await admin.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary').LastExecutionResult.StartTimeUtc > was, 10000) })
 await part('save a setting', async () => { await page.goto(`${url}/web/#/dashboard/playback/resume`); const box = page.locator('input:visible').nth(1); await box.waitFor(); await box.fill('85'); await page.getByRole('button', { name: 'Save' }).click(); await until('the server to know', async () => (await admin.get('/System/Configuration')).json.MaxResumePct === 85, 5000) })
+await part('delete a film', async () => {
+  const at = mkdtempSync(join(tmpdir(), 'jfweb-films-')), dir = join(at, 'Not wanted (2001)'), of = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`; mkdirSync(dir); copyFileSync(of, join(dir, 'Not wanted (2001).mp4'))
+  try {
+    await addLibrary(admin, 'Old', 'movies', at); const find = async () => (await admin.movies()).Items.find(i => i.Name.startsWith('Not wanted')); await scan(admin, 'the copy', async () => (await find())?.RunTimeTicks > 0); await open((await find()).Id)
+    await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: 'Delete' }).last().click(); await page.locator('.dialog:visible button, .dialogContainer:visible button', { hasText: 'Delete' }).last().click()
+    await until('the film to go', async () => !existsSync(dir) && !await find()); if (!existsSync(of)) throw Error('the wrong one went')
+    // The page went back to the library, which is about to go as well.
+    await page.goto(`${url}/web/#/home`); await card('Movies').waitFor()
+  } finally { await admin.del('/Library/VirtualFolders?name=Old'); rmSync(at, { recursive: true, force: true }) }
+})
 await part('settings', async () => { await page.goto(`${url}/web/#/mypreferencesmenu`); await sleep(2000) })
 await part('sign out', async () => { await page.goto(`${url}/web/#/home`); await sleep(2000); await page.locator('header button:visible, .headerUserButton:visible').last().click(); await sleep(500); await page.locator('li:visible, a:visible, button:visible', { hasText: /sign out/i }).first().click(); await page.locator('#txtManualName, .btnManual').first().waitFor() })
 

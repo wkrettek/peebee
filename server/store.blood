@@ -1406,6 +1406,16 @@ pub fn State.remove_library(mut st: State, id: Id) needs { sql.Db, std.sys.Clock
     st.arrange()
 }
 
+/// Takes items off the lists for which `gone` says so.
+pub fn State.forget(mut st: State, gone: (view Item) -> bool) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let ids: Vec<Id> = []
+    for it in st.items { if gone(it) { ids.push(it.id) } }
+    sql.tx_write { mut tx => for id in ids { let _ = tx.exec(sql"DELETE FROM items WHERE id = ${id.hex()}")? } }?
+    st.items.retain { it => !ids.contains(it.id) }
+    st.arrange()
+}
+
 /// Whether `path` is one of `places`, or inside one.
 priv fn within(path: str, places: Vec<str>) -> bool { places.any({ p => notice.within(path, p) }) }
 

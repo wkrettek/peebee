@@ -75,7 +75,7 @@ priv fn listed(user: peebee.Id, mine: Vec<peebee.Library>, st: peebee.State, fro
 priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let j = peebee.J.new()
     if st.place(id) is .Some(n) {
-        items(mut j, [n], user, mut st, peebee.dto.Detail { full: true, stay: stays(user, st) })
+        items(mut j, [n], user, mut st, peebee.dto.Detail { full: true, stay: stays(user, st), clears: clears(user, st) })
         return j.reply()
     }
     if st.list(user, id) is .Some(l) {
@@ -162,7 +162,8 @@ priv fn items(mut j: peebee.J, places: [u64], user: peebee.Id, mut st: peebee.St
 }
 
 /// What a request wants to know about each item of a list.
-priv fn wanted(a: peebee.Ask, user: peebee.Id, st: peebee.State) -> peebee.dto.Detail { peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st), bare: a.q_is("enableUserData", "false"), entry: a.route == "GET playlists/*/items" } }
+priv fn wanted(a: peebee.Ask, user: peebee.Id, st: peebee.State) -> peebee.dto.Detail { peebee.dto.Detail { fields: a.q_all("fields"), stay: stays(user, st), clears: clears(user, st), bare: a.q_is("enableUserData", "false"), entry: a.route == "GET playlists/*/items" } }
+priv fn clears(user: peebee.Id, st: peebee.State) -> str { if st.user(user) is .Some(u) { u.rights.clears(u.admin) } else { "" } }
 priv fn stays(user: peebee.Id, st: peebee.State) -> bool { if st.user(user) is .Some(u) { u.rights.stay || u.rights.mute } else { true } }
 
 /// Writes the part of `found` that `startIndex` and `limit` ask for, with the full count. Every list ends here, so
