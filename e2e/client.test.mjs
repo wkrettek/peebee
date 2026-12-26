@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -136,6 +136,17 @@ if (CLIENT === 'native') {
   scenario('APP-4790 no Vulkan driver', async () => {
     const none = { VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }, r = spawnSync(process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-native', import.meta.url).pathname, [], { env: { ...app.env, ...none }, encoding: 'utf8', timeout: 10000 })
     assert.deepEqual([r.status, r.signal], [1, null], r.stderr); assert.match(r.stderr, /^ui wgpu: there is no Vulkan driver$/m); assert.match(r.stderr, /It needs a display and a Vulkan driver/)
+  })
+  scenario('APP-4970 the menu starts it', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'menu-')), bin = join(home, '.local/bin'), said = join(home, 'said'), build = new URL('../build/', import.meta.url).pathname; mkdirSync(bin, { recursive: true }); mkdirSync(join(home, 'tools'))
+    symlinkSync(process.env.PEEBEE_NATIVE ?? join(build, 'peebee-native'), join(bin, 'peebee-native')); writeFileSync(join(home, 'tools/notify-send'), `#!/bin/sh\nprintf '%s\\n' "$@" >'${said}'\n`, { mode: 0o755 })
+    const start = more => execFileSync('gio', ['launch', join(build, 'share/applications/peebee.desktop')], { env: { ...app.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), PATH: `/usr/bin:/bin:${join(home, 'tools')}`, ...more }, stdio: 'ignore', timeout: 5000 })
+    const windows = () => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--class', '^Peebee-native$'], { env: app.env, encoding: 'utf8' }).trim().split('\n') } catch { return [] } }, before = windows()
+    let pid; try {
+      start({}); let win; await until('its window', () => win = windows().find(w => !before.includes(w)), 5000); pid = +execFileSync('xdotool', ['getwindowpid', win], { env: app.env, encoding: 'utf8' })
+      process.kill(pid, 'SIGTERM'); await until('it is closed', () => !windows().includes(win), 5000); pid = 0; assert.ok(!existsSync(said), 'closing is no fault')
+      start({ VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }); await until('it says so', () => existsSync(said) && readFileSync(said, 'utf8').endsWith('why.\n'), 5000); assert.match(readFileSync(said, 'utf8'), /^Peebee\n.*Start ~\/.local\/bin\/peebee-native in a terminal/)
+    } finally { if (pid) process.kill(pid); app.x11('windowfocus', app.win); rmSync(home, { recursive: true, force: true }) }
   })
   scenario('APP-1540 a server is found without its port', alone(async () => {
     // One that takes connections and never says a word keeps nobody waiting.
