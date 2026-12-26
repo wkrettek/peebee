@@ -3174,8 +3174,8 @@ describe('links that lead back', 180000, ({ test }) => {
   })
 })
 
-describe('plugins', 60000, ({ test, before, after }) => {
-  if (TARGET !== 'peebee') return
+describe('plugins', 60000, ({ test: any, before, after }) => {
+  const ours = f => TARGET === 'peebee' ? f : () => {}, test = (name, f) => any(name, ours(f))
   let own, a, kid, web, at, asked = []; const said = () => asked.map(x => x.body).filter(Boolean)
   const put = (name, toml, lua, kept) => { const d = join(own.dir, 'plugins', name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'plugin.toml'), toml); writeFileSync(join(d, 'main.lua'), lua); if (kept) writeFileSync(`${d}.json`, JSON.stringify(kept)) }
   const list = async () => (await a.get('/Plugins')).json, one = async name => (await list()).find(p => p.Name === name)
@@ -3183,13 +3183,17 @@ describe('plugins', 60000, ({ test, before, after }) => {
   /// Lets somebody watch a film to its end.
   const watched = async (who, title = 'Red Tide') => { const f = await a.movie(title); await who.watched(f.Id, false); await who.report('', f.Id, 0); await who.report('/Stopped', f.Id, f.RunTimeTicks / 1e7) }
   const head = (name, more) => `name = "${name}"\nversion = "1.0"\napi = 1\n${more}`
-  before(async () => {
+  before(ours(async () => {
     web = createHttp((q, r) => { let body = ''; q.on('data', d => { body += d }); q.on('end', () => { asked.push({ method: q.method, path: q.url, headers: q.headers, body }); if (q.url === '/away') { r.writeHead(302, { Location: `http://127.0.0.1:${at}/secret` }); return r.end() } if (q.url === '/slow') return; r.end(q.url === '/huge' ? 'x'.repeat(3e6) : '{"ok":true,"list":[1,2,3]}') }) })
     await new Promise(ok => web.listen(0, '127.0.0.1', ok)); at = web.address().port; ({ server: own, admin: a } = await readyServer())
     await a.post('/Users/New', { Name: 'kid', Password: 'kid-kid-kid' }); kid = await new Api(own.url).as('kids-tv', 'kid', 'kid-kid-kid')
-  })
+  }))
   after(async () => { await own?.close(); web?.closeAllConnections(); web?.close() })
 
+  any('PLUG-1 the list, as Jellyfin gives its own', async () => {
+    if (TARGET === 'peebee') put('tell-me', head('Tell me', ''), ''); else await signedIn()
+    const l = (await (a ?? api).get('/Plugins')).json; assert.ok(l.length); for (const p of l) assert.deepEqual(Object.keys(p).sort(), ['CanUninstall', 'ConfigurationFileName', 'Description', 'HasImage', 'Id', 'Name', 'Status', 'Version'])
+  })
   test('PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished', async () => {
     const example = fileURLToPath(new URL('../docs/plugins/tell-me', import.meta.url)), read = f => readFileSync(join(example, f), 'utf8')
     put('tell-me', read('plugin.toml').replace('"ntfy.sh"', `"127.0.0.1:${at}"`), read('main.lua').replace('https://ntfy.sh', `http://127.0.0.1:${at}`), { enabled: false, home: [`127.0.0.1:${at}`] })

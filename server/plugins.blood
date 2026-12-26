@@ -63,7 +63,7 @@ pub fn Plugs.waits(p: Plugs) -> bool { !p.queue.is_empty() }
 /// Every plugin, by folder. An unreadable one is there too, with what is wrong.
 priv fn all(st_secret: peebee.Secret, data: str) -> Vec<Plugin> needs { std.sys.Fs } {
     let found: Vec<Plugin> = []
-    let entries = std.sys.Fs.list("$data/plugins") catch { _ => return found }
+    let entries = std.sys.Fs.list("$data/plugins") catch { std.sys.IoError { .. } => return found }
     for e in entries {
         let folder = e.name.clone()
         if folder.starts_with(".") || !(std.sys.Fs.exists("$data/plugins/$folder/$MANIFEST") ?? false) { continue }
@@ -75,8 +75,8 @@ priv fn all(st_secret: peebee.Secret, data: str) -> Vec<Plugin> needs { std.sys.
 
 priv fn read(id: peebee.Id, path: str, folder: str) -> Plugin needs { std.sys.Fs } {
     let p = Plugin { id, folder: folder.clone(), name: folder.clone() }
-    let raw = std.sys.Fs.read_regular_bounded("$path/$MANIFEST", LARGEST) catch { _ => { p.wrong = "$MANIFEST can't be read"; return p } }
-    let m = toml.parse_bytes(raw.view_of()) catch { _ => { p.wrong = "$MANIFEST isn't right"; return p } }
+    let raw = std.sys.Fs.read_regular_bounded("$path/$MANIFEST", LARGEST) catch { e => { p.wrong = "$MANIFEST can't be read (${e.kind})"; return p } }
+    let m = toml.parse_bytes(raw.view_of()) catch { e => { p.wrong = "$MANIFEST isn't right: ${line("$e", 200)}"; return p } }
     p.name = line(m.get_str("name") ?? folder, 80)
     p.version = line(m.get_str("version") ?? "0", 20).replace("/", "-")
     p.about = line(m.get_str("about") ?? "", 300)
@@ -107,8 +107,8 @@ priv fn read(id: peebee.Id, path: str, folder: str) -> Plugin needs { std.sys.Fs
             p.options.push(Choice { key: e.key.clone(), text: line(e.value.get_str("text") ?? "", 200), secret: e.value.get_bool("secret") == .Some(true), usual })
         }
     }
-    let kept = std.sys.Fs.read_regular_bounded("$path.json", LARGEST) catch { _ => return p }
-    let v = std.json.Value.parse_bytes(kept.view_of()) catch { _ => { p.wrong = "$folder.json isn't right"; return p } }
+    let kept = std.sys.Fs.read_regular_bounded("$path.json", LARGEST) catch { std.sys.IoError { kind, .. } => { if kind != .NotFound { p.wrong = "$folder.json can't be read ($kind)" }; return p } }
+    let v = std.json.Value.parse_bytes(kept.view_of()) catch { e => { p.wrong = "$folder.json isn't right: ${line("$e", 200)}"; return p } }
     p.on = if v.get_view("enabled") is .Some(x) { x.as_bool() == .Some(true) } else { false }
     // Without it somebody wrote the file by hand, and knows the plugin as it is now.
     if v.get_view("agreed") is .Some(x) { p.agreed = x.as_str() }
@@ -360,7 +360,7 @@ function _fire(name, e) local f = on[(string.gsub(name, "%.", "_"))] if f then f
 priv fn play(p: Plugin, path: str, t: Told, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> Option<str>
     needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
-    let source = std.sys.Fs.read_regular_bounded("$path/$PROGRAM", LARGEST) catch { _ => return .Some("$PROGRAM can't be read") }
+    let source = std.sys.Fs.read_regular_bounded("$path/$PROGRAM", LARGEST) catch { e => return .Some("$PROGRAM can't be read (${e.kind})") }
     let count = std.sync.Shared.new_mutex((0u64, 0u64))
     defer std.sync.Shared.release_mutex(move count)
     let given: Vec<lua.Entry> = []
@@ -378,7 +378,7 @@ priv fn play(p: Plugin, path: str, t: Told, state: std.sync.Shared<std.sync.Mute
         .None
     } catch {
         lua.Error { kind, message } => .Some(if kind is .Limit { "it took too much time or memory ($message)" } else { message })
-        _ => .Some("no random numbers")
+        std.os.Errno { .. } => .Some("no random numbers")
     }
 }
 
