@@ -43,6 +43,16 @@ await part('sign in', async () => {
   await box.fill(USER); await page.locator('#txtManualPassword').fill(PASS); await page.locator('.manualLoginForm button[type=submit]').click()
   await card('Movies').waitFor()
 })
+await part('sign in with a code', async () => {
+  // Another device shows the code, and this one, which is signed in, confirms it.
+  const other = mkdtempSync(join(tmpdir(), 'jfweb-')), tv = await chromium.launchPersistentContext(other, { channel: process.env.CHROME_CHANNEL ?? 'chrome', headless: true, args: ['--no-sandbox'] })
+  try {
+    const its = tv.pages()[0] ?? await tv.newPage(); await its.goto(`${url}/web/`); await its.getByRole('button', { name: 'Use Quick Connect' }).click()
+    const code = await until('the code', async () => (await its.locator('.dialog:visible').innerText()).replace(/\s/g, '').match(/\d{6}/)?.[0], 15000)
+    await page.goto(`${url}/web/#/quickconnect`); await page.locator('#txtQuickConnectCode').fill(code); await page.getByRole('button', { name: 'Authorize' }).click()
+    await its.locator('.card:visible', { hasText: 'Movies' }).first().waitFor({ timeout: 20000 })
+  } finally { await tv.close(); rmSync(other, { recursive: true, force: true }); await page.goto(`${url}/web/#/home`); await card('Movies').waitFor() }
+})
 await part('home', async () => { await page.locator('h2:visible', { hasText: 'Next Up' }).first().waitFor(); return (await page.locator('h2:visible').allInnerTexts()).join(', ') })
 await part('films', async () => { await card('Movies').click(); await card('Red Tide').waitFor(); await sleep(1000); return `${await page.locator('.card:visible').count()} cards` })
 await part('a film', async () => { await open((await admin.movie('Long Drift')).Id); return page.locator('.itemName:visible, h1:visible').first().innerText() })
@@ -61,7 +71,7 @@ await part('subtitles', async () => {
 })
 await part('stop converted', leave)
 await part('mark watched and favourite', async () => { const m = await admin.movie('Blue Reef'); await open(m.Id); await page.locator('.btnPlaystate:visible').first().click(); await page.locator('.btnUserRating:visible').first().click(); await until('the server to know', async () => { const s = await admin.state(m.Id); return s.Played && s.IsFavorite }, 5000) })
-await part('a show', async () => { const s = (await admin.items('recursive=true&includeItemTypes=Series')).Items[0]; await open(s.Id); await page.getByText('Season 1').first().waitFor(); await page.locator('.cardText:visible a, a.cardText:visible, .cardText:visible button', { hasText: 'Season 1' }).first().click(); await page.getByText('Fin Tales S01E02').first().waitFor(); return (await page.locator('.listItem:visible, .card:visible').count()) + ' rows' })
+await part('a show', async () => { const s = (await admin.items('recursive=true&includeItemTypes=Series')).Items[0]; await open(s.Id); await page.getByText('Season 1').first().waitFor(); await page.locator('.cardText:visible a, a.cardText:visible, .cardText:visible button', { hasText: 'Season 1' }).first().click(); await page.locator('.listItem:visible', { hasText: 'Fin Tales S01E02' }).first().waitFor(); return (await page.locator('.listItem:visible, .card:visible').count()) + ' rows' })
 await part('search', async () => { await page.goto(`${url}/web/#/search`); await page.locator('input:visible').first().fill('tide'); await card('Red Tide').waitFor() })
 // The client keeps the libraries that it knows for a while.
 const shelf = async n => { await page.goto(`${url}/web/#/home`); await until(n, async () => { await page.reload(); await card('Movies').waitFor(); await sleep(1500); return card(n).isVisible() }); await card(n).click() }

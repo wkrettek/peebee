@@ -128,6 +128,26 @@ priv fn nothing(mut j: peebee.J) {
     j.lists(["BackdropImageTags"])
 }
 
+/// An item as a search shows it while someone types.
+pub fn hint(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
+    let plays = i.kind.plays()
+    j.open("{")
+    for name in ["ItemId", "Id"] { j.id(name, i.id) }
+    j.s("Name", i.name)
+    j.s("Type", i.kind.name())
+    j.s("MediaType", if i.kind is .Audio { "Audio" } else if plays { "Video" } else { "Unknown" })
+    j.n_opt("ProductionYear", i.year)
+    j.n_opt("IndexNumber", i.number)
+    j.n_opt("ParentIndexNumber", i.season_number)
+    if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
+    if !plays && !(i.kind is .Audio) { j.b("IsFolder", true) }
+    if !i.poster.is_empty() || i.still { j.s("PrimaryImageTag", picture_tag(i)) }
+    if i.series is .Some(s) && st.item(s) is .Some(show) { j.s("Series", show.name) }
+    j.raw("ChannelId", "null")
+    j.lists(["Artists"])
+    j.close("}")
+}
+
 /// Which pictures an item has. An episode and a season name their show's as well, for where they have none.
 priv fn pictures(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
     j.raw("ChannelId", "null")
@@ -172,51 +192,48 @@ priv fn backdrops(i: peebee.Item) -> str {
 pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.path} ${p.modified}")) }
 
 /// IDs name a genre, studio or person independently of any one movie.
-priv fn named(mut j: peebee.J, name: str, kind: str, secret: peebee.Secret) {
+priv fn named(mut j: peebee.J, name: str, kind: peebee.credits.Kind, secret: peebee.Secret) {
     j.s("Name", name)
-    j.id("Id", secret.id(kind, std.text.lower(name)))
+    j.id("Id", kind.id(name, secret))
 }
 
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
-    if !d.has("Genres") && !d.has("Studios") && !d.has("People") { return }
-    let empty = peebee.nfo.Credits {}
-    let found = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
-    let c = found.clone()
-    if i.told is .Some(e) {
-        if e.genres is .Some(x) { c.genres = x.clone() }
-        if e.studios is .Some(x) { c.studios = x.clone() }
-        if e.people is .Some(x) { c.people = x.clone() }
-    }
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
-        j.raw("Genres", std.json.encode<Vec<str>>(c.genres))
+        j.raw("Genres", if i.genres() is .Some(names) { std.json.encode<Vec<str>>(names) } else { "[]" })
         j.key("GenreItems")
         j.open("[")
-        for name in c.genres {
-            j.open("{")
-            named(mut j, name, "genre", st.secret)
-            j.close("}")
+        if i.genres() is .Some(names) {
+            for name in names.view_of() {
+                j.open("{")
+                named(mut j, name, .Genre, st.secret)
+                j.close("}")
+            }
         }
         j.close("]")
     }
     if d.has("Studios") {
         j.key("Studios")
         j.open("[")
-        for name in c.studios {
-            j.open("{")
-            named(mut j, name, "studio", st.secret)
-            j.close("}")
+        if i.studios() is .Some(names) {
+            for name in names.view_of() {
+                j.open("{")
+                named(mut j, name, .Studio, st.secret)
+                j.close("}")
+            }
         }
         j.close("]")
     }
     if d.has("People") {
         j.key("People")
         j.open("[")
-        for person in c.people {
-            j.open("{")
-            named(mut j, person.name, "person", st.secret)
-            j.s("Role", person.role)
-            j.s("Type", person.kind)
-            j.close("}")
+        if i.people() is .Some(names) {
+            for person in names.view_of() {
+                j.open("{")
+                named(mut j, person.name, .Person, st.secret)
+                j.s("Role", person.role)
+                j.s("Type", person.kind)
+                j.close("}")
+            }
         }
         j.close("]")
     }

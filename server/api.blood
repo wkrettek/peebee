@@ -24,14 +24,16 @@ pub struct Ask {
     pub outside: bool = true
     /// Another thread has seen that the folders this names are there.
     pub has_folders: bool = false
+    /// Where it comes from. Only filled in for a sign-in with a code, which writes it down.
+    pub address: str = ""
 }
 
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 29] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 32] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "POST quickconnect/initiate", "GET quickconnect/connect", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
-    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "GET getutctime", "POST users/authenticatebyname", "GET users/public"]
+    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "GET getutctime", "POST users/authenticatebyname", "POST users/authenticatewithquickconnect", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, or ask a disk that may be asleep, so they run on another thread.
 priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
@@ -85,6 +87,8 @@ pub enum Answer {
     Later(media.Order)
     /// `pictures.blood` will.
     Picture(pictures.Order)
+    /// `far.blood` will: where to begin reading this film to show the moment `at`, in microseconds.
+    Key { path: str, at: i64 }
     /// The connection becomes a WebSocket. `accept` proves to the other side that we understood.
     Live { user: Id, token: Id, accept: str }
 }
@@ -103,7 +107,35 @@ pub fn moment(text: str) -> i64 fails { Refuse } {
 
 /// The body as JSON, or 400.
 pub fn body_of(req: http.Request) -> std.json.Value fails { Refuse } {
-    std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail Refuse { status: 400 } }
+    std.json.Value.parse_bytes(capitals(req.body_bytes())) catch { _ => fail Refuse { status: 400 } }
+}
+/// Fields are called `UserName` here. Jellyfin doesn't mind the case, and some apps send `userName`.
+priv fn capitals(body: [u8]) -> Vec<u8> {
+    let b = body.to_vec()
+    let (at, depth): (u64, u64) = (0, 0)
+    // The names in `CustomPrefs` are an app's own.
+    let own: Option<u64> = .None
+    while at < b.len() {
+        match b[at] {
+            '{' | '[' => depth += 1
+            '}' | ']' => depth -= std.num.min(depth, 1)
+            '"' => {
+                let from = at + 1
+                at = from
+                while at < b.len() && b[at] != '"' { at += if b[at] == '\\' { 2 } else { 1 } }
+                let next = at + 1
+                while next < b.len() && (b[next] == ' ' || b[next] == '\n' || b[next] == '\r' || b[next] == '\t') { next += 1 }
+                if next < b.len() && b[next] == ':' && own is .None {
+                    if b[from] >= 'a' && b[from] <= 'z' { b[from] -= 32 }
+                    if b[from..at] == b"CustomPrefs" { own = .Some(depth) }
+                }
+            }
+            _ => {}
+        }
+        if own is .Some(d) && (depth < d || depth == d && b.len() > at && b[at] == ',') { own = .None }
+        at += 1
+    }
+    b
 }
 /// A text field of `v`, or nothing.
 pub fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -167,7 +199,7 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } }
     if !u.rights.now() { fail Refuse { status: 403 } }
     if u.rights.home && a.outside { fail Refuse { status: 403 } }
-    if u.rights.mute && (a.route.contains(" videos/*") || a.route.contains(" audio/*")) || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
+    if u.rights.mute && (a.route.contains("videos/*") || a.route.contains(" audio/*")) || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
     if listed(ACCOUNTS, a.route) { return }
     for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
@@ -191,7 +223,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     admit(mut a, st)?
     apps.update(mut a)
     // What is said of a version is said of its film. Only what plays it cares which one it is.
-    if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") && !a.route.ends_with("/download") && !a.route.ends_with("/file") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
+    if !a.ids.is_empty() && !a.route.contains("videos/") && !a.route.ends_with("/playbackinfo") && !a.route.ends_with("/download") && !a.route.ends_with("/file") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if together.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
@@ -202,8 +234,10 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if scripts.route(a, mut st)? is .Some(o) { return o }
+    if quick.route(a, req, mut st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
+    if credits.route(a, st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
     if lists.route(a, req, mut st)? is .Some(o) { return o }
     if edits.route(a, req, mut st)? is .Some(o) { return o }
@@ -404,6 +438,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let _ = jobs.try_send(())
                 return .None
             }
+            if a.route == "POST users/authenticatewithquickconnect" { a.address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) } }
             let (out, scan, orders, news) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
                 (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders), !a.route.starts_with("GET ") && live.due(st))

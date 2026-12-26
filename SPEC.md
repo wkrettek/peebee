@@ -65,9 +65,14 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-170 | How many things a search found, in `/Search/Hints` with a `limit` | the limit | how many there are | An app can say that there is more |
 | DIFF-720 | A device that nobody knows is given a name | keeps it | 404 | It would stay for ever |
 | DIFF-721 | A script with an API key asks for a user's films, or what they watched | acts for that user, whoever it is | 403 | As for an administrator (DIFF-16). It can list all films without a user |
 | DIFF-722 | A script with an API key asks for something that needs a user, and names none | 400, 500, or nothing at all happens | 400 | It isn't the server's fault, and somebody should notice |
+| DIFF-723 | A device signs in twice with one confirmed code | signs it in | 404 the second time | It could undo the end of a sign-in (AUTH-721) |
+| DIFF-724 | A code is confirmed a second time | 500 | 409 | It isn't the server's fault |
+| DIFF-725 | A code was confirmed for someone who has been switched off since | signs them in | 403 | As with a password |
+| DIFF-726 | An administrator confirms a code for somebody else | signs the device in as them | 403 | As for all that belongs to a user (DIFF-16) |
 | DIFF-730 | Someone whom the others needn't wait for (`SetIgnoreWait`) has to load | everyone stops, and only goes on when that device says so | the others go on | That is what they asked for |
 | DIFF-731 | A group is asked to go to something that isn't in its list | no film is the current one any more, and nobody hears of it | nothing changes | The list may just have changed |
 | DIFF-732 | A photo that says it has to be turned, as phones save them, in a smaller size | lies on its side | the whole photo, which says so still | It is seen the right way up |
@@ -108,6 +113,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
 | DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
+| DIFF-780 | Peebee applies a pipe-separated list of genre IDs. Jellyfin 12.4 documents this separator but can return all films in the library for it, including films with neither genre. |
 | DIFF-790 | A static song stream is requested without a token | sends it | 401 | Song files require a sign-in just like films |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
@@ -147,6 +153,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1972 | A recording in MPEG-TS, whose picture the device can play | copied for everyone, and each piece begins at the next keyframe, later than the playlist says. Players that trust the playlist, such as Safari's, are up to that much off after a jump | copied only for a player that says it goes by the times in the pieces (`GoesByPieceTimes` in its DeviceProfile), and only if a look into the file finds true keyframes at most 12 s apart, soon enough. Otherwise it is encoded | Jumps are ten times as fast, and never to the wrong place |
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
+| DIFF-3490 | Where to begin reading a recording in MPEG-TS, which has no index, to show a moment of it | says nothing: a player reads here and there until it finds it | `GET /Peebee/Videos/ID/Key?at=` says it at once (PLAY-3490) | A jump needs one request in place of several |
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
 | DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
@@ -154,7 +161,6 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
-| DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -205,6 +211,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
 
@@ -273,12 +280,13 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-2 | Each app can keep its settings (`/DisplayPreferences`). They are separate for each user and each app, and survive a restart. Before that, usual values are sent. |
 | APPS-3 | The addresses of older apps, such as `/Users/ID/Items`, give the same answers as today's `/Items`. |
 | APPS-4 | A speed test sends as many bytes as were asked for, up to 10 MB, and needs a sign-in. Jellyfin rounds the number up. |
-| APPS-5 | What Peebee doesn't have, such as extras, trailers, theme songs, people, studios and live TV, is an empty list, not an error. |
+| APPS-5 | Requests for things the library lacks return an empty list. This includes extras, trailers, theme songs and live TV. |
 | APPS-1130 | A player that is paused may say that it is still there (`/Sessions/Playing/Ping`). |
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
 | APPS-170 | A date in a request may leave out the time, the seconds or the zone: `2025-12-25`, `2025-12-25T10:00`. Without a zone it is UTC. Anything that isn't a date is 400. |
+| APPS-171 | An app may leave out the quotes in its `Authorization` header, and may write a field's name in a request with a small first letter: `userName` for `UserName`. Kodi's does both. |
 
 ### Signing in
 
@@ -302,6 +310,9 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-723 | What an app says that it can do (`/Sessions/Capabilities`) is in `/Sessions` too. |
 | AUTH-724 | An administrator can make API keys for scripts (`/Auth/Keys`), see them, and take them away again. They stay after a restart. A key is sent like a sign-in, in `Authorization` or as `ApiKey`, and may do what an administrator may: look after users, libraries, settings and tasks, and list and fetch films. |
 | AUTH-725 | A key that was taken away is 401 at once. It isn't a user or a device, so it is in no list of those. |
+| AUTH-726 | Quick Connect signs a device in without typing a password there. The device shows a code of six digits. Somebody who is signed in elsewhere confirms it (`/QuickConnect/Authorize`), and the device is signed in as them. |
+| AUTH-727 | Until its code is confirmed, the device can't sign in. A wrong or used code, or one that is ten minutes old, does nothing. |
+| AUTH-728 | An administrator can switch Quick Connect off. Then no code is given out, confirmed or used. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
@@ -382,6 +393,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
 | LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
 | LIB-782 | A movie's NFO supplies its genres, studios, actors and their roles, directors and writers. Genres separated by slashes are listed separately. Repeated genres and studios keep the first spelling. Actors with an order number come first in numerical order. Other actors keep their file order. The movie page includes them. Movie lists include `Genres` and `GenreItems` when asked for `Genres`, `Studios` when asked for it, and `People` when asked for it. The same genre, studio or person has the same ID on different movies. |
+| LIB-783 | `GET /Persons`, `GET /Genres` and `GET /Studios` list the people, genres and studios of visible items. A list can be narrowed to a library or by name and paged. On `/Persons`, `appearsInItemId` restricts the list to one title. `personTypes` and `excludePersonTypes` apply to each credit on the visible titles, with the spelling shown in `Type`. A named entry opens by name or through `GET /Items/ID`, with its film count. Movie lists use `person`, `personIds`, `genres`, `genreIds`, `studios` and `studioIds` to find films with those credits. `personTypes` limits the kind of credit. Person names in the `person` filter match their spelling. Genre and studio IDs can be separated by commas or pipes. |
+| DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 
 ### Browsing
 
@@ -392,7 +405,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-3 | Sorting by name ignores a leading "A", "An" or "The", and works in both directions. |
 | BROWSE-4 | Sorting by year works. |
 | BROWSE-5 | `startIndex` and `limit` return a window, with the full total. A window past the end is empty, not an error. |
-| BROWSE-6 | Search finds part of a name in any case. |
+| BROWSE-6 | Search finds part of a name in any case, in lists and in the short answers for someone who is typing (`/Search/Hints`). |
 | BROWSE-7 | Text in a search is never treated as a database query. |
 | BROWSE-8 | One item gives its file, container, running time, and each video, audio and subtitle track. |
 | BROWSE-9 | An unknown item is 404. |
@@ -457,6 +470,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 |---|---|
 | MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
 | MUSIC-2 | PlaybackInfo describes the original MP3 or FLAC and reports direct play for a matching audio profile. A player can read the file or a byte range at the static audio address or at the universal audio address when it asks for the original format. |
+| MUSIC-3 | Albums and songs link to the artists in their music library by name and ID. ArtistItems includes the performers, including guests. AlbumArtists names the album artist even on a guest's song. |
 
 ### Images
 
@@ -491,6 +505,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | PLAY-6 | Several viewers can read different parts of one file at the same time. |
 | PLAY-7 | If the file changed since the client saw it (`If-Range`), the whole file is sent. If it hasn't (`If-Modified-Since`), the answer is 304. |
 | PLAY-750 | `/Items/ID/Download` sends the same file for a browser to save under its own name, whatever is in that name, and `/Items/ID/File` sends it without that. Ranges work for both. What has no file, such as a show, is 400 and 404. A version of a film has an ID of its own, and gives its own file. |
+| PLAY-3490 | `GET /Peebee/Videos/ID/Key?at=` is for our own players, with `mediaSourceId` for a version. For a recording in MPEG-TS with H.264, HEVC or MPEG-2 it gives the last keyframe that is shown at `at` or before, or the first one if there is none: `Time`, `Byte`, where its packet begins, and `Next`, the time of the one after it, if there is one. Times are microseconds from the film's start. The film is read as it is now, also while it is still being recorded, and `Last-Modified` is the file's own. Everything else is 404, such as a film with an index, or one that would take longer than a quarter of a second: the player then looks by itself. In a recording whose clock starts again somewhere, a moment can be in two places, and that isn't always noticed, so the player goes by the time of the picture that it gets. |
 
 ### Choosing how to play
 
@@ -560,7 +575,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | ID | Behaviour |
 |---|---|
 | SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
-| SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. |
+| SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. One that reads the subtitle in the film itself is told so (`Embed`), if it gets the film as it is. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
 | SUB-4 | An SRT, WebVTT or ASS file next to a video is one of its subtitles if its name starts with the video's, up to a dot: `Film (2020).en.srt` for `Film (2020).mkv`. Files with nothing to show in them are left out. |
 | SUB-5 | The rest of the file's name says the language (`en`, `eng` or `english`), and whether it is `default`, `forced` (or `foreign`), or for the hearing impaired (`sdh`, `cc` or `hi`). Other words are its title. |
@@ -843,6 +858,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
 | APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
 | APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
+| APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
@@ -874,6 +890,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; remote control; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; remote control;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
 Windows clients.

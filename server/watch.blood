@@ -221,7 +221,7 @@ pub fn Wanted.of(a: peebee.Ask) -> Wanted {
         match std.text.ascii_lower_str(name) {
             "isplayed" => w.played = .Some(true)
             "isunplayed" => w.played = .Some(false)
-            "isfavorite" => w.favourite = .Some(true)
+            "isfavorite" | "isfavoriteorlikes" => w.favourite = .Some(true)
             "isresumable" => w.resumable = .Some(true)
             _ => {}
         }

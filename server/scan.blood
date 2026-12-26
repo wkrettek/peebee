@@ -134,7 +134,7 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
         // Peebee has none of these choices. Apps with strict types still need each one.
         j.b("EnableRealtimeMonitor", l.watched)
         j.all(["EnableAutomaticSeriesGrouping"], true)
-        j.all(["EnablePhotos", "EnableLUFSScan", "EnableChapterImageExtraction", "ExtractChapterImagesDuringLibraryScan", "EnableTrickplayImageExtraction", "ExtractTrickplayImagesDuringLibraryScan", "SaveLocalMetadata", "EnableEmbeddedTitles", "EnableEmbeddedExtrasTitles", "EnableEmbeddedEpisodeInfos", "SkipSubtitlesIfEmbeddedSubtitlesPresent", "SkipSubtitlesIfAudioTrackMatches", "RequirePerfectSubtitleMatch", "SaveSubtitlesWithMedia", "SaveLyricsWithMedia", "SaveTrickplayWithMedia", "PreferNonstandardArtistsTag", "UseCustomTagDelimiters", "AutomaticallyAddToCollection"], false)
+        j.all(["EnablePhotos", "EnableLUFSScan", "EnableChapterImageExtraction", "ExtractChapterImagesDuringLibraryScan", "EnableTrickplayImageExtraction", "ExtractTrickplayImagesDuringLibraryScan", "SaveLocalMetadata", "EnableInternetProviders", "EnableEmbeddedTitles", "EnableEmbeddedExtrasTitles", "EnableEmbeddedEpisodeInfos", "SkipSubtitlesIfEmbeddedSubtitlesPresent", "SkipSubtitlesIfAudioTrackMatches", "RequirePerfectSubtitleMatch", "SaveSubtitlesWithMedia", "SaveLyricsWithMedia", "SaveTrickplayWithMedia", "PreferNonstandardArtistsTag", "UseCustomTagDelimiters", "AutomaticallyAddToCollection"], false)
         j.n("AutomaticRefreshIntervalDays", 0)
         j.s("SeasonZeroDisplayName", "Specials")
         j.s("AllowEmbeddedSubtitles", "AllowAll")

@@ -4,7 +4,7 @@ namespace peebee.auth
 /// Who a request says it is from. Nothing here is trusted until its token is found.
 pub struct Caller { pub token: Option<peebee.Id> = .None, pub device_id: str = "", pub device: str = "", pub client: str = "", pub version: str = "" }
 
-/// Reads `MediaBrowser Client="...", Device="...", ...`, and the token from there or from `ApiKey`.
+/// Reads `MediaBrowser Client="...", Device=..., ...`, and the token from there or from `ApiKey`.
 pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
     let c = Caller {}
     let rest: view str = header
@@ -12,11 +12,14 @@ pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
     let scheme = rest.find(" ") catch { std.NotFound { .. } => rest.len() - std.num.min(rest.len(), 1) }
     if !rest.is_empty() { rest = rest[scheme + 1..] }
     loop {
-        let eq = rest.find("=\"") catch { std.NotFound { .. } => break }
+        let eq = rest.find("=") catch { std.NotFound { .. } => break }
         let name = rest[..eq].trim()
-        let from = eq + 2
-        let end = rest.find_from("\"", from) catch { std.NotFound { .. } => break }
-        let raw = rest[from..end].clone()
+        rest = rest[eq + 1..]
+        // Most apps put quotes around it. The one for Kodi doesn't.
+        let quoted = rest.starts_with("\"")
+        if quoted { rest = rest[1..] }
+        let end = rest.find(if quoted { "\"" } else { "," }) catch { std.NotFound { .. } => rest.len() }
+        let raw = rest[..end].clone()
         let value = ""
         std.url.decode_component(raw, mut value) catch { std.Malformed { .. } => value = raw }
         match std.text.ascii_lower_str(name) {
@@ -27,8 +30,8 @@ pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
             "version" => c.version = value
             _ => {}
         }
-        rest = rest[end + 1..]
-        if rest.starts_with(",") { rest = rest[1..] }
+        rest = rest[std.num.min(end + 1, rest.len())..]
+        if quoted && rest.starts_with(",") { rest = rest[1..] }
     }
     if c.token is .None && peebee.param(query, "ApiKey") is .Some(t) { c.token = peebee.Id.parse(t) }
     c
@@ -118,29 +121,33 @@ pub fn sign_in(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync
     let hash = std.sync.Shared.with_mutex(state) { mut st => if st.user_named(name) is .Some(u) { u.hash.clone() } else { NOBODY.clone() } }
     if !check_password(peebee.field(body, "Pw"), hash) { fail peebee.Refuse { status: 401 } }
     let token = peebee.Id.random()?
-    let now = std.sys.Clock.wall().ns
     std.sync.Shared.with_mutex(state) { mut st =>
-        // The user may have been deleted, or their password changed, while the hash was being worked out.
-        let .Some(found) = st.user_named(name) else { fail peebee.Refuse { status: 401 } }
-        if found.hash != hash { fail peebee.Refuse { status: 401 } }
-        if found.rights.off || !found.rights.now() || found.rights.home && a.outside || !found.rights.device(a.caller.device_id) { fail peebee.Refuse { status: 403 } }
-        // A device that is signed in already only gets a new sign-in.
-        if found.rights.most > 0 && st.devices_of(found.id, a.caller.device_id) >= found.rights.most { fail peebee.Refuse { status: 403 } }
-        let u = found.clone()
-        let c = a.caller
-        let s = peebee.Session { token, user: u.id, device_id: c.device_id.clone(), device: c.device.clone(), client: c.client.clone(), version: c.version.clone(), seen: now }
-        let j = peebee.J.new()
-        j.open("{")
-        j.key("User")
-        peebee.dto.user(mut j, u, st)
-        j.key("SessionInfo")
-        peebee.devices.write(mut j, u, s, peebee.devices.Live { token }, "", st)
-        j.id("AccessToken", token)
-        j.id("ServerId", st.server)
-        j.close("}")
-        st.sign_in(move s)
-        j.reply()
+        let user = if st.user_named(name) is .Some(u) { u.id } else { fail peebee.Refuse { status: 401 } }
+        enter(mut st, user, hash, a.caller, a.outside, token)?
     }
+}
+
+/// Signs `user` in on the device `c`, if they may. `hash` is what their password was when they showed who they are:
+/// they may have been deleted since, or their password changed.
+pub fn enter(mut st: peebee.State, user: peebee.Id, hash: str, c: Caller, outside: bool, token: peebee.Id) -> peebee.Answer needs { std.sys.Clock } fails { peebee.Refuse } {
+    let .Some(found) = st.user(user) else { fail peebee.Refuse { status: 401 } }
+    if found.hash != hash { fail peebee.Refuse { status: 401 } }
+    if found.rights.off || !found.rights.now() || found.rights.home && outside || !found.rights.device(c.device_id) { fail peebee.Refuse { status: 403 } }
+    // A device that is signed in already only gets a new sign-in.
+    if found.rights.most > 0 && st.devices_of(found.id, c.device_id) >= found.rights.most { fail peebee.Refuse { status: 403 } }
+    let u = found.clone()
+    let s = peebee.Session { token, user: u.id, device_id: c.device_id.clone(), device: c.device.clone(), client: c.client.clone(), version: c.version.clone(), seen: std.sys.Clock.wall().ns }
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("User")
+    peebee.dto.user(mut j, u, st)
+    j.key("SessionInfo")
+    peebee.devices.write(mut j, u, s, peebee.devices.Live { token }, "", st)
+    j.id("AccessToken", token)
+    j.id("ServerId", st.server)
+    j.close("}")
+    st.sign_in(move s)
+    j.reply()
 }
 
 /// Names the first user, while setup is open.

@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
 [ $# -gt 0 ] || set -- web native
+film/patch.sh
 blood pkg fetch
 blood check ios # Only a Mac can build it, but any machine can tell that it still fits.
 out="$(cd .. && pwd)/build"

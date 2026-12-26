@@ -8,22 +8,23 @@ priv const LONGEST_ANSWER: u64 = 134217728
 
 /// Takes requests from `line` until it closes, and leaves each answer on the desk. Connections stay open
 /// for the next request, and lists come compressed.
-fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
-    needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, posters: str)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
+    tidy(posters)
     // The server is usually on the home network, without HTTPS.
     let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
     provide { http.DnsLookup, http.Client.Reactor(config), http.Client.DecompressWith(http.DecompressConfig { max_bytes: LONGEST_ANSWER }) } {
         scope {
             let all = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..HANDS { all.push_linear(fork { answer_some(line, desk, ring) }) }
+            for _ in 0..HANDS { all.push_linear(fork { answer_some(line, desk, ring, posters) }) }
             Vec.drain_with(move all) { move t => std.tasks.Task.join_ok(move t) }
         }
     }
 }
 
-priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
-    needs { http.Client, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
+priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, posters: str)
+    needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
 {
     while (try line.recv()) is .Ok(d) {
         if d is .Fetch { id, method, url, auth, body, within: _ } {
@@ -36,7 +37,7 @@ priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared
             let _ = try std.sys.Net.send(ring, b"!")
         }
         if d is .Picture { url, whole } {
-            let p = picture(url, whole) catch { _ => Poster { url: url.clone() } }
+            let p = picture(url, whole, posters) catch { _ => Poster { url: url.clone() } }
             std.sync.Shared.with_mutex(desk, { mut k => k.posters.push(std.mem.replace(mut p, Poster { url: "" })) })
             let _ = try std.sys.Net.send(ring, b"!")
         }

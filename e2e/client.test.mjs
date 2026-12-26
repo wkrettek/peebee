@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -697,6 +697,15 @@ scenario('APP-12202 a window like any other', async () => {
 scenario('APP-12203 a very large library', async () => {
   const met = door.met; await home(); door.grows = /[?&]parentId=/; await library('Movies'); await app.see('Red Tide', { role: 'button', ms: 20000 })
   await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); assert.ok(door.packed); assert.ok(door.met - met <= 8, `${door.met - met} connections`)
+})
+scenario('APP-12204 posters are kept for the next start', async () => {
+  const posters = from => door.log.slice(from).filter(l => /Images.Primary/.test(l)).length, start = door.log.length
+  const red = async () => { await film('Red Tide'); await app.see('Poster of Red Tide', { role: 'img' }) }
+  await home(); await red(); assert.ok(posters(start) > 0); const again = door.log.length
+  app = await person.reopen(); await app.see('Movies', { role: 'button' }); await red(); assert.equal(posters(again), 0)
+  if (CLIENT === 'web') return
+  await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Sign out', 'button'); await app.see('Password', { role: 'textbox' })
+  await until('the posters to go', () => !existsSync(join(person.home, '.cache/peebee/posters')), 5000)
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
