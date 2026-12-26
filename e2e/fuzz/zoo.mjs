@@ -25,12 +25,16 @@ const films = {
   'old.wmv': 'wmv2', 'camera.avi': 'mjpeg', 'camera.mov': 'mjpeg', 'theora.ogv': 'libtheora',
   'uneven.mkv': h + ' -vf setpts=PTS+floor(N/5)*3 -fps_mode passthrough',
   'wide.mp4': h + ' -vf setsar=4/3', 'turned.mov': h, 'late.ts': h + ' -output_ts_offset 7',
+  // Cross the 33-bit MPEG-TS clock wrap within the first five pictures.
+  'wrap.ts': h + ' -mpegts_copyts 1 -output_ts_offset 95443.56',
+  'late-video.mp4': h,
   'fields.ts': 'mpeg2video -flags +ilme+ildct -top 1',
   'odd.avi': 'mpeg4 -vf crop=95:63:0:0:exact=1', 'odd.webm': vp9 + ' -vf crop=95:63:0:0:exact=1',
   'crop.mp4': h + ' -bsf:v h264_metadata=crop_right=4:crop_bottom=2',
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
+const required = new Set([...smoke, 'wrap.ts', 'late-video.mp4'])
 const { values, positionals: names } = parseArgs({ allowPositionals: true, options: {
   quick: { type: 'boolean' }, keep: { type: 'boolean' }, seed: { type: 'string', default: '349' },
 } })
@@ -41,6 +45,11 @@ function make(name, file) {
   if (!Object.hasOwn(films, name)) throw Error('unknown film')
   const src = ['-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=0.8']
   const opts = ['-threads:v', '1', '-g', '8', '-c:v', ...films[name].split(' ')]
+  if (name === 'late-video.mp4') {
+    src.unshift('-itsoffset', '0.24')
+    src.push('-f', 'lavfi', '-i', 'sine=d=1.04', '-map', '0:v', '-map', '1:a')
+    opts.push('-c:a', 'aac', '-fps_mode', 'passthrough')
+  }
   if (name === 'tracks.mkv') {
     src.push('-f', 'lavfi', '-i', 'color=blue:s=64x48:d=0.8', '-f', 'lavfi', '-i', 'sine=d=0.8',
       '-map', '0:v', '-map', '1:v', '-map', '2:a', '-map', '2:a', '-c:a', 'aac', '-disposition:v:0', 'default')
@@ -61,12 +70,15 @@ function make(name, file) {
 function trial(name) {
   const file = join(dir, name)
   make(name, file)
-  const { streams } = JSON.parse(execFileSync('ffprobe', ['-v', 'error',
-    '-show_streams', '-of', 'json', file], { timeout: 10000 }))
+  const { streams, format: container } = JSON.parse(execFileSync('ffprobe', ['-v', 'error',
+    '-show_streams', '-show_format', '-of', 'json', file], { timeout: 10000 }))
   const video = streams.filter(s => s.codec_type === 'video' && !s.disposition.attached_pic)
   const { width, height, pix_fmt, sample_aspect_ratio, field_order, side_data_list } = video[0]
   const angle = side_data_list?.find(x => x.rotation != null)?.rotation ?? 0
-  if (name === 'cover.mp4' && !streams.some(s => s.disposition.attached_pic) ||
+  if (name === 'wrap.ts' && !(+container.start_time < 0 && +container.duration > -container.start_time) ||
+      name === 'late-video.mp4' && !(+container.start_time === 0 && +video[0].start_time === 0.24 &&
+        streams.some(s => s.codec_type === 'audio' && +s.start_time === 0)) ||
+      name === 'cover.mp4' && !streams.some(s => s.disposition.attached_pic) ||
       name === 'tracks.mkv' && (video.length !== 2 || streams.filter(s => s.codec_type === 'audio').length !== 2) ||
       name === 'turned.mov' && angle !== 90 || name === 'fields.ts' && field_order !== 'tt' ||
       name === 'wide.mp4' && sample_aspect_ratio !== '4:3' || name.startsWith('odd.') && (width !== 95 || height !== 63) ||
@@ -79,6 +91,13 @@ function trial(name) {
   })
   if (!ref.includes('#tb 0: 1/1000000') || frames.length !== 20) throw Error('bad reference')
   const goals = frames.map(f => f.us)
+  if (name === 'late-video.mp4') {
+    const first = frames[0].us
+    if (first !== 240000) throw Error('unexpected first picture time')
+    // After reaching the end, seek back across the first picture. The
+    // helper must mark it NEAREST only for goals before its timestamp.
+    goals.push(first - 1, 0, first, first + 1, first - 1)
+  }
   let seed = +values.seed
   for (let i = 0; i < (values.quick ? 8 : 200); i++) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
@@ -87,7 +106,7 @@ function trial(name) {
   const r = spawnSync(driver, [helper, file, ...goals.map(String)], { timeout: 15000, maxBuffer: 16 << 20 })
   if (r.error) throw r.error
   if (r.status === 2 && !r.stdout.length) {
-    if (smoke.includes(name)) throw Error('required decoder refused')
+    if (required.has(name)) throw Error('required decoder refused')
     return 'says no'
   }
   if (r.status !== 0) throw Error(r.stderr.toString().trim() || r.signal || 'helper refused')
