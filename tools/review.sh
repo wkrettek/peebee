@@ -44,6 +44,7 @@ if [ "$what" = main ] || git diff --name-only "origin/main...refs/review/$what" 
   step e2e/run.sh film --for 60
   suite source
   suite sound
+  suite player
   [ ! -d build/web ] || suite web
   [ ! -x build/peebee-native ] || suite native
 fi

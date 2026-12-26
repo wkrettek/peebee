@@ -13,10 +13,10 @@ import { sleep, until } from './lib.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_FILM ?? join(root, 'build/peebee-film'); let dir, mp4, mkv, other
 // Picture N shows N in 32 cells. 3 Mbit/s, so that a jump has something to fetch.
-const film = (name, rate) => {
+const film = (name, rate, more = ['-x264-params', 'nal-hrd=cbr']) => {
   const f = join(dir, name), N = 1500, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(N * one, 128)
   for (let i = 0; i < N; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-c:v', 'libx264', '-preset', 'fast', '-bf', '3', '-g', '96', '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate, '-x264-params', 'nal-hrd=cbr', f], { input: raw, stdio: ['pipe', 'ignore', 'inherit'] })
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-c:v', 'libx264', '-preset', 'fast', '-bf', '3', '-g', '96', '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate, ...more, f], { input: raw, stdio: ['pipe', 'ignore', 'inherit'] })
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n')); return f
 }
 /// Random jumps with the film from this address, and as much memory as in the window. With --blocks 12 it has to ask more often. Ends when all of them are right, or at the first that isn't.
@@ -54,5 +54,12 @@ describe('the film\'s bytes', { concurrency: false }, () => {
   })
   test('APP-3513 what the server refuses isn\'t asked for again', async () => {
     for (const refuse of [401, 403, 404]) await through(mp4, async door => { door.next({ refuse }); const r = await jumps(mp4, `${door.url}/film`, '--jumps 1 --seed 1'); assert.equal(r.code, 1); assert.match(r.said, /the server doesn't give the film/); assert.equal(door.log.length, 1); door.next({}); door.next({ refuse }); const later = await jumps(mp4, `${door.url}/film`, '--jumps 50 --seed 1 --blocks 12'); assert.equal(later.code, 1); assert.match(later.said, new RegExp(`the server said ${refuse}`)); assert.equal(door.log.length, 3) })
+  })
+  test('APP-3514 a recording without an index', async () => {
+    // 1500 pictures in 23 MB, a keyframe every 4 s, and the first pictures after one need the one before.
+    const ts = film('a.ts', '3M', ['-x264-params', 'nal-hrd=cbr:open-gop=1'])
+    // Straight from the file, to count the blocks of 256 KB. All of it has 90.
+    const one = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 512 --jumps 1 --to 58000000 2>&1`], { encoding: 'utf8' }), read = +one.match(/, (\d+) blocks and/)[1] / 10; assert.ok(read < 45, one)
+    await through(ts, async door => { right(await jumps(ts, `${door.url}/film`, '--jumps 200 --seed 1')); right(await jumps(ts, `${door.url}/film`, '--jumps 40 --press 3 --hurry 2000 --kill 7 --blocks 12 --seed 2')) })
   })
 })

@@ -51,7 +51,41 @@ export class Room {
   async listen(sink = 'a', ms = 10) {
     this.parts = []; this.bytes = 0; this.zero = Infinity
     this.rec = spawn('parec', [`--latency-msec=${ms}`, '--format=float32le', '--rate=48000', '--channels=1', '-d', sink + '.monitor'], { env: this.env })
-    this.all.push(this.rec); await new Promise(ok => this.rec.stdout.on('data', d => { const t = now(); this.parts.push(d); this.bytes += d.length; this.zero = Math.min(this.zero, t - this.bytes / 4 / RATE * 1e9); ok() }))
+    const rec = this.rec
+    this.all.push(rec)
+    const recording = { rec, error: null }
+    this.recording = recording
+    rec.on('error', error => { recording.error = error })
+    rec.on('close', (code, signal) => { recording.error ??= Error(`parec exited with ${signal ?? code}`) })
+    rec.stdout.on('data', d => {
+      if (this.recording !== recording) return
+      const t = now()
+      this.parts.push(d)
+      this.bytes += d.length
+      this.zero = Math.min(this.zero, t - this.bytes / 4 / RATE * 1e9)
+    })
+    await this.recorded(() => this.bytes > 0, 5000)
+  }
+  recorded(enough, ms) {
+    const recording = this.recording
+    if (!recording) throw Error('start recording before waiting for samples')
+    if (enough()) return
+    if (recording.error) throw recording.error
+    const { rec } = recording
+    return new Promise((resolve, reject) => {
+      const clean = () => {
+        clearTimeout(timer)
+        rec.stdout.off('data', data)
+        rec.off('error', closed)
+        rec.off('close', closed)
+      }
+      const data = () => { if (this.recording === recording && enough()) { clean(); resolve() } }
+      const closed = () => { clean(); reject(recording.error) }
+      const timer = setTimeout(() => { clean(); reject(Error(`parec did not deliver enough samples within ${ms} ms`)) }, ms)
+      rec.stdout.on('data', data)
+      rec.once('error', closed)
+      rec.once('close', closed)
+    })
   }
   heard() { const b = Buffer.concat(this.parts); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~3))) }
   /// Every chirp: when it was heard, and the number of its second.
@@ -81,7 +115,10 @@ export class Room {
     return found
   }
   /// Waits until the recording has come this many milliseconds further than now.
-  async further(ms) { const to = now() + ms * 1e6; while (this.zero + this.bytes / 4 / RATE * 1e9 < to) await sleep(10) }
+  async further(ms) {
+    const to = now() + ms * 1e6
+    await this.recorded(() => this.bytes > 0 && this.zero + this.bytes / 4 / RATE * 1e9 >= to, ms + 5000)
+  }
   after(film, i) { return (this.zero + i / RATE * 1e9 - film.began()) / 1e6 }
   close() { for (const p of this.all.reverse()) p.kill('SIGKILL'); rmSync(this.dir, { recursive: true, force: true }) }
 }
