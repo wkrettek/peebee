@@ -60,8 +60,8 @@ int main(int c, char **v) {
   // Nothing of the person's own mpv, and nothing that a film could ask for: no scripts, no lists, no other files.
   static const char *const set[][2] = {
       {"config", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"access-references", "no"}, {"autoload-files", "no"}, {"input-default-bindings", "no"}, {"terminal", "no"},
-      {"vo", "libmpv"}, {"ao", "pulse,alsa"}, {"audio-fallback-to-null", "yes"}, {"audio-client-name", "Peebee"}, {"hr-seek", "yes"}, {"keep-open", "yes"}, {"sid", "no"}, {"vid", "1"}, {"aid", "1"},
-      // Pictures from television are two halves of different moments. Others are left as they are.
+      {"vo", "libmpv"}, {"ao", "pulse,alsa"}, {"audio-fallback-to-null", "yes"}, {"audio-client-name", "Peebee"}, {"hr-seek", "yes"}, {"keep-open", "yes"}, {"keepaspect", "no"}, {"sid", "no"}, {"vid", "1"}, {"aid", "1"},
+      // The window gives a film its shape (keepaspect). Pictures from television are two halves of different moments. Others are left as they are.
       {"vf", "lavfi=[bwdif=mode=send_frame:deint=interlaced]"}, {"stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"}, {"cache", "yes"}, {"demuxer-max-bytes", "100MiB"}, {"demuxer-max-back-bytes", "100MiB"}};
   for (size_t i = 0; i < sizeof set / sizeof *set; i++)
     if (mpv_set_option_string(m, set[i][0], set[i][1]) < 0) fprintf(stderr, "peebee-player: this mpv doesn't know %s\n", set[i][0]);
@@ -144,7 +144,10 @@ int main(int c, char **v) {
     if (mpv_render_context_update(r) & MPV_RENDER_UPDATE_FRAME) {
       mpv_render_frame_info next = {0};
       mpv_render_context_get_info(r, (mpv_render_param){MPV_RENDER_PARAM_NEXT_FRAME_INFO, &next});
-      due = next.target_time > 0 ? next.target_time : 1;
+      // mpv 0.37 gives it in billionths of a second, not in millionths as it says. No picture comes a second early.
+      const int64_t soon = mpv_get_time_us(m) + 1000000;
+      due = next.target_time > soon ? next.target_time / 1000 : next.target_time;
+      if (due < 1 || due > soon) due = 1;
     }
     if (due && (unsure || due <= mpv_get_time_us(m) + 1000)) {
       due = 0;
