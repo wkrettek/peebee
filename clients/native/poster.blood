@@ -39,6 +39,47 @@ fn picture(url: str, whole: bool, folder: str) -> Poster needs { http.Client, st
     Poster { url: url.clone(), pixels, w, h }
 }
 
+/// The one sheet of previews that is wanted, and its number, which grows. An empty address means none. `busy` is the
+/// number of the one that the server is being asked for, or 0.
+struct Ahead { url: str = "", n: u64 = 0, busy: u64 = 0 }
+
+/// Another sheet, or none any more.
+fn look_ahead(want: std.sync.Shared<std.sync.Mutex<Ahead>>, url: str, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>) {
+    std.sync.Shared.with_mutex(want) { mut w =>
+        w.n += 1
+        w.url = url.clone()
+    }
+    let _ = ends.try_send(())
+    let _ = nudges.try_send(())
+}
+
+/// Fetches sheets of previews, until `nudges` closes. The server may have to make one first, which takes seconds, so they
+/// keep nothing else waiting, and one that nobody wants any more is ended.
+fn fetch_ahead(want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    provide { http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        scope {
+            let ending = fork { end_old(want, ends) }
+            while (try nudges.recv()).is_ok() {
+                let (url, n) = std.sync.Shared.with_mutex(want, { mut w => w.busy = if w.url.is_empty() { 0 } else { w.n }; (w.url.clone(), w.n) })
+                if url.is_empty() { continue }
+                let p = picture(url, true, "") catch { _ => Poster { url: url.clone() } }
+                if !std.sync.Shared.with_mutex(want, { mut w => w.busy = 0; w.n == n }) { continue }
+                std.sync.Shared.with_mutex(desk, { mut k => k.posters.push(std.mem.replace(mut p, Poster { url: "" })) })
+                let _ = try std.sys.Net.send(ring, b"!")
+            }
+            ends.close()
+            std.tasks.Task.join_ok(move ending)
+        }
+    }
+}
+
+priv fn end_old(want: std.sync.Shared<std.sync.Mutex<Ahead>>, ends: std.sync.Channel<()>) needs { http.ClientReactorCtrl } {
+    // Under the lock, or it could hit the next one.
+    while (try ends.recv()).is_ok() { std.sync.Shared.with_mutex(want, { mut w => if w.busy != 0 && w.busy != w.n { http.ClientReactorCtrl.cancel_all() } }) }
+}
+
 /// The middle of a `w` by `h` picture in a poster's shape, two wide and three high, and how large it is. The
 /// server sent it in the size that is shown. If it is larger all the same, each point is the average of the
 /// part it stands for, so that small letters stay readable.
