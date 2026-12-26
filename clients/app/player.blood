@@ -202,7 +202,7 @@ fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
 }
 
 /// Whether the server has to be told which sound will be heard. Jellyfin says that a device can play a file as it is, whatever
-/// its sound, if the file marks none as the usual one. The picture would run without any.
+/// its sound, if the file marks none as the usual one. The picture would run without any. Peebee looks at the sound, so it isn't asked again.
 fn unsure_of_sound(source: view std.json.Value) -> bool {
     let .Some(streams) = source.get_view("MediaStreams") else { return false }
     let any = false
@@ -244,7 +244,7 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     if !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") || unsure_of_sound(s) { return }
+    if !truth(s, "SupportsDirectPlay") || !a.ours && unsure_of_sound(s) { return }
     // The first button goes on from there, if there is such a place.
     let from = if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
@@ -260,7 +260,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     let .Some(all) = list else { a.cannot_play(); return }
     let .Some(s) = all.at_view(0) else { a.cannot_play(); return }
     a.player.source = text(s, "Id")
-    if a.player.wish < 0 && truth(s, "SupportsDirectPlay") && unsure_of_sound(s) {
+    if !a.ours && a.player.wish < 0 && truth(s, "SupportsDirectPlay") && unsure_of_sound(s) {
         a.player.wish = number(s, "DefaultAudioStreamIndex")
         return a.ask_stream()
     }

@@ -330,6 +330,8 @@ pub struct App {
     /// Whose limits were changed while others were being saved.
     unsaved: Vec<str> = []
     people_again: bool = false
+    /// Whether the server is a Peebee, which answers what no Jellyfin knows.
+    ours: bool = false
     /// Whether to go on with the first library after signing in.
     first: bool = false
     /// Whether a new server was asked who its first person is.
@@ -622,6 +624,7 @@ fn App.leave(mut a: App, note: str) {
     a.adding = Adding {}
     a.invite = Invite {}
     a.report = Complaint {}
+    a.ours = false
     a.first = false
     a.finding = false
     a.looking = false
