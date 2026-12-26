@@ -382,6 +382,46 @@ static int seek_to(Film *f, int64_t ts, int flags) {
     return timed_out(&f->reader) ? AVERROR_EXIT : rc;
 }
 
+static int replaced(Film *f) {
+    pthread_mutex_lock(&lock);
+    int is = goal.run != f->reader.run;
+    pthread_mutex_unlock(&lock);
+    return is;
+}
+
+/* A transport stream has no index. FFmpeg finds a packet by its time,
+ * here and there in the file, but not a keyframe. So begin a little
+ * earlier and read on without decoding, for the last keyframe that shows
+ * at `ts` or before it. If there is none, go further back. Gives where it
+ * begins and sets its time, or the start of the file. A new goal cancels
+ * this, which spoils nothing. */
+static int64_t find_key(Film *f, int64_t ts, int64_t *time) {
+    AVFormatContext *s = f->format;
+    AVStream *v = f->video;
+    int64_t back = av_rescale_q(2, (AVRational){1, 1}, v->time_base), until = ts, key = -1;
+    for (int first = 0; key < 0 && !first && !replaced(f); back *= 3) {
+        int64_t from = ts - back;
+        int past = 0;
+        first = v->start_time == AV_NOPTS_VALUE || from <= v->start_time;
+        s->pb->error = s->pb->eof_reached = 0;
+        if (av_seek_frame(s, first ? -1 : v->index, first ? 0 : from,
+                          first ? AVSEEK_FLAG_BYTE : AVSEEK_FLAG_BACKWARD) < 0) break;
+        while (!past && av_read_frame(s, f->packet) >= 0) {
+            AVPacket *p = f->packet;
+            if (p->stream_index == v->index) {
+                past = p->dts != AV_NOPTS_VALUE && p->dts > until;
+                if (!past && (p->flags & AV_PKT_FLAG_KEY) && p->pts != AV_NOPTS_VALUE && p->pts <= ts && p->pos >= 0) {
+                    key = p->pos;
+                    *time = p->pts;
+                }
+            }
+            av_packet_unref(p);
+        }
+        until = from;
+    }
+    return FFMAX(key, 0);
+}
+
 static int jump(Film *f, int64_t target, int64_t hint) {
     AVFormatContext *s = f->format;
     AVStream *v = f->video;
@@ -397,12 +437,19 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     f->flags = FILM_FINAL;
     if (before_first) ts = v->start_time;
 
-    /* A transport-stream byte hint names a safe point from the server.
-     * With no hint, begin at the start to keep the setup packets. */
+    /* A byte hint names a safe point from the server. */
     if (!strcmp(s->iformat->name, "mpegts")) {
-        if (hint >= limits.open.size || seek_to(f, hint < 0 ? 0 : hint, AVSEEK_FLAG_BYTE) < 0)
-            return 0;
-        return decode_to(f, target, before_first) == FOUND;
+        int64_t shows = INT64_MIN, at = hint >= 0 ? hint : before_first ? 0 : find_key(f, ts, &shows);
+        if (at >= limits.open.size || seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
+        int result = decode_to(f, target, before_first);
+        // As below: what looks like damage may only be an open GOP.
+        if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST) && f->time > target)) && at && hint < 0) {
+            at = shows == INT64_MIN ? 0 : find_key(f, shows - 1, &shows);
+            f->flags = FILM_FINAL;
+            if (seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
+            result = decode_to(f, target, 0);
+        }
+        return result == FOUND;
     }
 
     /* MP4 indexes keyframes by decode time. With an open GOP a keyframe
