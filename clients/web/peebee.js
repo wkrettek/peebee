@@ -61,10 +61,14 @@ const jobs = {
   // Another tab may have signed in again since, and that isn't ours to forget.
   Keep({ text }) { write('peebee.kept', text) },
   Forget() { if (read('peebee.saved') === mine) { mine = ''; write('peebee.saved', null) } },
-  Picture({ url }) {
+  // Sheets of previews may have to be made first. Those of a film that was left are of no use any more, and a browser only has six
+  // connections to a server.
+  Stop() { film.jobs.Stop(); for (const img of ahead) { img.onload = img.onerror = null; img.src = '' } ahead.clear() },
+  Picture({ url, whole }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
-    img.onload = () => { const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
-    img.onerror = () => framed(url, 0)
+    if (whole) ahead.add(img)
+    img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
+    img.onerror = () => { ahead.delete(img); framed(url, 0) }
     img.src = url
   },
   Drop({ id }) { pictures.delete(id) },
@@ -76,6 +80,7 @@ const jobs = {
 // them out and paint them again for every frame.
 const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map(), sheets = new Map()
 let lastPicture = 0
+const ahead = new Set()
 function sheet(x, y, w, h) {
   const key = w || h ? `${x} ${y} ${w} ${h}` : ''
   let s = sheets.get(key)
