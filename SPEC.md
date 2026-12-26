@@ -914,6 +914,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3493 | While the film is paused, our own player begins the jump as soon as the slider is pressed, and shows it when it is let go. Until then the picture stays. Let go somewhere else, it goes there. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
 | APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
+| APP-4730 | Once a film's page has been open for 300 ms, our own player gets the film ready, up to the first picture that Play will show. Nothing is seen or heard of it, the server isn't told that anything plays, and it needn't convert anything. Leaving the page ends it, also while the server keeps it waiting, and the next film plays as ever. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
