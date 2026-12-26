@@ -17,7 +17,7 @@ priv const CACHE: i64 = 64
 priv const SCHEMA: str = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL, prefers TEXT NOT NULL DEFAULT '', rights TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL, seen INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL, name TEXT NOT NULL, json TEXT NOT NULL, PRIMARY KEY(user, client, name));
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS uploads(item TEXT PRIMARY KEY, kind TEXT NOT NULL, modified INTEGER NOT NULL) WITHOUT ROWID;
@@ -97,7 +97,7 @@ pub fn Secret.id(s: Secret, kind: str, text: str) -> Id { Id.of_bytes(std.crypto
 pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub prefers: first.Settings = first.Settings {}, pub rights: rights.Rights = rights.Rights {} }
 
 /// One device, signed in.
-pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
+pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str, pub seen: i64 = 0 }
 
 /// `kind` is `movies`, `tvshows`, `mixed` or empty. `watched` says whether changes are noticed without a scan, and `stills`
 /// whether a film without a picture gets one from its own file.
@@ -335,6 +335,8 @@ pub struct State {
     priv extras: Map<Id, Vec<Extra>> = Map.new()
     /// What an administrator has set.
     pub settings: settings.Settings = settings.Settings.usual()
+    /// Who has been here since the start, and the names that administrators gave to devices.
+    pub lives: Vec<devices.Live> = [], pub names: Map<str, str> = Map.new()
     /// The scan of everything, as people see it.
     pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
@@ -368,7 +370,7 @@ priv struct ListRow { json: str }
 @derive(sql.Row)
 priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str, version: str }
 @derive(sql.Row)
-priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str }
+priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str, seen: i64 }
 @derive(sql.Row)
 priv struct LibraryRow { id: str, name: str, kind: str, folders: str, watched: i64, stills: i64 }
 @derive(sql.Row)
@@ -421,11 +423,12 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
     st.settings = settings.load()?
+    st.names = devices.names()?
     st.task = tasks.load()?
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
-    for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
+    for r in move sql"SELECT token, user, device_id, device, client, version, seen FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
-        st.sessions.insert(token, Session { token, user: stored(r.user)?, device_id: r.device_id, device: r.device, client: r.client, version: r.version })
+        st.sessions.insert(token, Session { token, user: stored(r.user)?, device_id: r.device_id, device: r.device, client: r.client, version: r.version, seen: r.seen })
     }
     for r in move sql"SELECT id, name, kind, folders, watched, stills FROM libraries ORDER BY name".query_as<LibraryRow>()? {
         st.libraries.push(Library { id: stored(r.id)?, folders: std.json.decode<Vec<str>>(r.folders) ?? [], name: r.name, kind: r.kind, watched: r.watched != 0, stills: r.stills != 0 })
@@ -490,6 +493,7 @@ pub fn State.keep_port(_st: State, port: u16) needs { sql.Db } fails { sql.Error
 /// What was added to the tables later.
 priv fn add_columns() needs { sql.Db } fails { sql.Error } {
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("watched") { sql.exec_script("ALTER TABLE libraries ADD COLUMN watched INTEGER NOT NULL DEFAULT 1")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'sessions'".scalar<str>()?.contains("seen") { sql.exec_script("ALTER TABLE sessions ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("prefers") { sql.exec_script("ALTER TABLE users ADD COLUMN prefers TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'users'".scalar<str>()?.contains("rights") { sql.exec_script("ALTER TABLE users ADD COLUMN rights TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
@@ -947,7 +951,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
             if u.hash.is_empty() { u.hash = auth.NOBODY.clone() }
             let _ = tx.exec(sql"INSERT INTO users(id, name, hash, admin, prefers, rights) VALUES(${u.id.hex()}, ${u.name}, ${u.hash}, ${bit(u.admin)}, ${std.json.encode<first.Settings>(u.prefers)}, ${std.json.encode<rights.Rights>(u.rights)})")?
         }
-        for s in old.sessions { let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version})")? }
+        for s in old.sessions { let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version, seen) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version}, ${s.seen})")? }
         for l in old.libraries { let _ = tx.exec(sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})")? }
         for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
@@ -1097,7 +1101,7 @@ priv fn watch_row(k: Seen, w: Watch) -> sql.Query {
 priv fn save_session(s: Session) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { mut tx =>
         let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${s.user.hex()} AND device_id = ${s.device_id}")?
-        let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version})")?
+        let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version, seen) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version}, ${s.seen})")?
     }?
 }
 
@@ -1105,8 +1109,12 @@ priv fn save_session(s: Session) needs { sql.Db } fails { sql.Error } {
 pub fn State.sign_in(mut st: State, move s: Session) {
     st.sessions.retain { _, old => old.user != s.user || old.device_id != s.device_id }
     st.sessions.insert(s.token, s.clone())
+    let n = devices.place(mut st, s.token)
+    st.lives[n].at = s.seen
     st.late.push(.SignedIn(move s))
 }
+/// Notes when a sign-in was last used.
+pub fn State.seen(mut st: State, token: Id, now: i64) { if st.sessions.get_cloned(token) is .Some(s) { st.sessions.insert(token, Session { seen: now, ..s }) } }
 
 /// Names the first user, unless someone has. Safe to call from any thread.
 pub fn State.name_first_user(mut st: State, move u: User) -> bool {

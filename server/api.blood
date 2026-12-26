@@ -191,6 +191,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if system.route(a, st)? is .Some(o) { return o }
     if settings.route(a, req, mut st)? is .Some(o) { return o }
     if tasks.route(a, req, mut st)? is .Some(o) { return o }
+    if devices.route(a, req, mut st)? is .Some(o) { return o }
     if activity.route(a, st)? is .Some(o) { return o }
     if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
@@ -271,8 +272,11 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
             // What a sign-in answers, and what changing one's own password does.
             let (wrong, right): (u16, u16) = if who.changing is .Some(_) { (403, 204) } else { (401, 200) }
             if who.changing is .None && (code == wrong || code == right) {
-                let device = auth.read_caller(j.req.header("Authorization") ?? "", []).device
-                std.sync.Shared.with_mutex(state) { mut st => activity.signed(mut st, who.name, code == right, device, who.address) }
+                let c = auth.read_caller(j.req.header("Authorization") ?? "", [])
+                std.sync.Shared.with_mutex(state) { mut st =>
+                    activity.signed(mut st, who.name, code == right, c.device, who.address)
+                    if code == right { devices.came(mut st, who.name, c.device_id, who.address) }
+                }
             }
             std.sync.Shared.with_mutex(guard) { mut g => if code == wrong { g.wrong(who, now) } else if code == right { g.right(who) } }
         }
@@ -361,6 +365,10 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
             a.has_folders = checked ?? false
+            if a.caller.token is .Some(token) && std.sync.Shared.with_mutex(state, { mut st => devices.quiet(st, token) }) {
+                let address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) }
+                std.sync.Shared.with_mutex(state) { mut st => devices.heard(mut st, token, address) }
+            }
             if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)

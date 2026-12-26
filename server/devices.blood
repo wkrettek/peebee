@@ -1,0 +1,300 @@
+/// The devices that are signed in: when each was last heard from, what it plays, and ending its sign-in.
+namespace peebee.devices
+
+/// What is known of a sign-in since the server started. Only when it was last heard from is saved, once an hour.
+pub struct Live {
+    pub token: peebee.Id
+    /// Where it was last heard from, and when, by the clock on the wall.
+    pub address: str = "", pub at: i64 = 0
+    pub playing: Option<Playing> = .None
+    /// What it says that it can do.
+    pub media: Vec<str> = [], pub commands: Vec<str> = [], pub steered: bool = false
+}
+/// What a player said last.
+pub struct Playing {
+    pub item: peebee.Id, pub at: i64, pub position: i64 = 0, pub source: str = "", pub method: str = ""
+    pub seeks: bool = false, pub muted: bool = false, pub volume: Option<i64> = .None, pub sound: Option<i64> = .None, pub subtitle: Option<i64> = .None
+    /// Since when it is paused, if it is.
+    pub paused: Option<i64> = .None
+}
+
+priv const SECOND: i64 = 1_000_000_000
+/// A player that has said nothing for this long is gone. They say something every ten seconds, also while they are paused.
+priv const GONE: i64 = 300 * SECOND
+priv const NEVER: str = "0001-01-01T00:00:00.0000000Z"
+/// The most that an app may say that it can do, and how long each word may be.
+priv const MOST: u64 = 100
+/// The names that administrators give to devices are in the table `settings`, after this.
+priv const NAMED: str = "device/"
+
+priv fn date(ns: i64) -> str { if ns == 0 { NEVER.clone() } else { std.time.format_rfc3339(std.time.Timestamp { ns }) } }
+
+/// Whether a sign-in was not heard from in the last second, so that it is worth writing down.
+pub fn quiet(st: peebee.State, token: peebee.Id) -> bool needs { std.sys.Clock } {
+    if st.sessions.get_view(token) is .None { return false }
+    if st.lives.find_index({ l => l.token == token }) is .Some(n) { std.sys.Clock.wall().ns - st.lives[n].at >= SECOND } else { true }
+}
+/// A sign-in was used from `address`.
+pub fn heard(mut st: peebee.State, token: peebee.Id, address: str) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+    let .Some(s) = st.sessions.get_view(token) else { return }
+    let now = std.sys.Clock.wall().ns
+    let old = now - s.seen >= 3600 * SECOND
+    let n = place(mut st, token)
+    st.lives[n].at = now
+    if st.lives[n].address != address { st.lives[n].address = address.clone() }
+    if !old { return }
+    // If that can't be saved, the next hour will do.
+    if (try sql"UPDATE sessions SET seen = $now WHERE token = ${token.hex()}".exec()) is .Err(e) { std.sys.Stdio.eprintln("peebee: could not save when a device was last here: $e") }
+    st.seen(token, now)
+}
+/// Somebody has just signed in on `device`, from `address`.
+pub fn came(mut st: peebee.State, name: str, device: str, address: str) {
+    let .Some(u) = st.user_named(name) else { return }
+    let who = u.id
+    for s in st.sessions.values() { if s.user == who && s.device_id == device { st.lives[place(mut st, s.token)].address = address.clone() } }
+}
+pub fn place(mut st: peebee.State, token: peebee.Id) -> u64 {
+    if st.lives.find_index({ l => l.token == token }) is .Some(n) { return n }
+    // Those whose sign-in is over leave room for it.
+    let kept: Vec<peebee.Id> = st.sessions.keys()
+    st.lives.retain { l => kept.contains(l.token) }
+    st.lives.push(Live { token })
+    st.lives.len() - 1
+}
+
+/// A player has said where it is, or that it has stopped.
+pub fn report(mut st: peebee.State, token: peebee.Id, item: peebee.Id, body: std.json.Value, stops: bool) needs { std.sys.Clock } {
+    let n = place(mut st, token)
+    if stops {
+        st.lives[n].playing = .None
+        return
+    }
+    let now = std.sys.Clock.wall().ns
+    let was: Option<i64> = if st.lives[n].playing is .Some(p) && p.item == item { p.paused } else { .None }
+    let old: i64 = if st.lives[n].playing is .Some(p) && p.item == item { p.position } else { 0 }
+    st.lives[n].playing = .Some(Playing {
+        item, at: now, position: number(body, "PositionTicks") ?? old, source: peebee.field(body, "MediaSourceId"), method: peebee.field(body, "PlayMethod")
+        seeks: on(body, "CanSeek"), muted: on(body, "IsMuted"), volume: number(body, "VolumeLevel"), sound: number(body, "AudioStreamIndex"), subtitle: number(body, "SubtitleStreamIndex")
+        paused: if on(body, "IsPaused") { .Some(was ?? now) } else { .None }
+    })
+}
+priv fn on(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(b) { b.as_bool() ?? false } else { false } }
+priv fn number(v: std.json.Value, name: str) -> Option<i64> { if v.get_view(name) is .Some(n) { n.as_i64() } else { .None } }
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "GET sessions" => .Some(sessions(a, mut st)?)
+        "POST sessions/capabilities" | "POST sessions/capabilities/full" => {
+            let token = a.user()?.token
+            let (media, commands, steered) = if a.route == "POST sessions/capabilities" {
+                (a.q_all("playableMediaTypes"), a.q_all("supportedCommands"), a.q_is("supportsMediaControl", "true"))
+            } else {
+                let body = peebee.body_of(req)?
+                (words(body, "PlayableMediaTypes"), words(body, "SupportedCommands"), on(body, "SupportsMediaControl"))
+            }
+            if media.len() > MOST || commands.len() > MOST || media.any({ w => w.len() > MOST }) || commands.any({ w => w.len() > MOST }) { fail peebee.Refuse { status: 400 } }
+            let n = place(mut st, token)
+            st.lives[n].media = media
+            st.lives[n].commands = commands
+            st.lives[n].steered = steered
+            .Some(peebee.status(204))
+        }
+        // A player that is paused says that it is still there. A stream that ended meanwhile starts again when it goes on.
+        "POST sessions/playing/ping" => {
+            let n = place(mut st, a.user()?.token)
+            if std.mem.take(mut st.lives[n].playing) is .Some(p) { st.lives[n].playing = .Some(Playing { at: std.sys.Clock.wall().ns, ..p }) }
+            .Some(peebee.status(204))
+        }
+        "GET devices" => {
+            let _ = a.admin()?
+            let all = known(st)
+            let j = peebee.J.new()
+            j.open("{")
+            j.key("Items")
+            j.open("[")
+            for s in all { device(mut j, s, st) }
+            j.close("]")
+            j.n("TotalRecordCount", all.len().to_i64())
+            j.n("StartIndex", 0)
+            j.close("}")
+            .Some(j.reply())
+        }
+        "GET devices/info" => {
+            let id = named(a)?
+            let of = known(st).filter({ s => s.device_id == id })
+            if of.is_empty() { fail peebee.Refuse { status: 404 } }
+            let j = peebee.J.new()
+            device(mut j, of[0], st)
+            .Some(j.reply())
+        }
+        "GET devices/options" => {
+            let id = named(a)?
+            let .Some(name) = st.names.get_cloned(id) else { fail peebee.Refuse { status: 404 } }
+            let j = peebee.J.new()
+            j.open("{")
+            j.n("Id", 1)
+            j.s("DeviceId", id)
+            j.s("CustomName", name)
+            j.close("}")
+            .Some(j.reply())
+        }
+        "POST devices/options" => {
+            let id = named(a)?
+            let name = peebee.field(peebee.body_of(req)?, "CustomName").trim()
+            if name.len() > 200 || id.len() > 200 { fail peebee.Refuse { status: 400 } }
+            if !st.sessions.values().any({ s => s.device_id == id }) { fail peebee.Refuse { status: 404 } }
+            let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES(${"$NAMED$id"}, $name)".exec()?
+            st.names.insert(id, name)
+            .Some(peebee.status(204))
+        }
+        "DELETE devices" => {
+            let _ = a.admin()?
+            for (k, id) in a.query {
+                if !k.eq_ignore_ascii_case("id") { continue }
+                let gone = st.sessions.values().filter({ s => s.device_id == id })
+                if gone.is_empty() { fail peebee.Refuse { status: 400 } }
+                for s in gone { st.sign_out(s.token)? }
+            }
+            .Some(peebee.status(204))
+        }
+        _ => .None
+    }
+}
+/// The device that an administrator asks about.
+priv fn named(a: peebee.Ask) -> str fails { peebee.Refuse } {
+    let _ = a.admin()?
+    let id = a.q("id") ?? ""
+    if id.is_empty() { fail peebee.Refuse { status: 400 } }
+    id
+}
+priv fn words(v: std.json.Value, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if v.get_view(name) is .Some(list) { for n in 0..list.len() { if list.at_view(n) is .Some(w) && w.as_str() is .Some(text) { out.push(text) } } }
+    out
+}
+
+pub fn names() -> Map<str, str> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, str> = Map.new()
+    for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'device/%'".query_as<Row>()? { out.insert(r.name[NAMED.len()..r.name.len()].clone(), r.value) }
+    out
+}
+@derive(sql.Row)
+priv struct Row { name: str, value: str }
+
+/// When a sign-in was last used.
+priv fn last(s: peebee.Session, st: peebee.State) -> i64 { if st.lives.find_index({ l => l.token == s.token }) is .Some(n) { std.num.max(st.lives[n].at, s.seen) } else { s.seen } }
+/// Every sign-in, the one that was used last first.
+priv fn known(st: peebee.State) -> Vec<peebee.Session> {
+    let all: Vec<(i64, peebee.Session)> = []
+    for s in st.sessions.values_view() { all.push((last(s, st), s.clone())) }
+    all.sort_by { x, y => y.0.cmp(x.0) }
+    let out: Vec<peebee.Session> = []
+    for (_, s) in move all { out.push(s) }
+    out
+}
+
+priv fn device(mut j: peebee.J, s: peebee.Session, st: peebee.State) {
+    j.open("{")
+    j.s("Name", s.device)
+    if st.names.get_view(s.device_id) is .Some(name) && !name.is_empty() { j.s("CustomName", name) }
+    j.s("Id", s.device_id)
+    if st.user(s.user) is .Some(u) { j.s("LastUserName", u.name) }
+    j.s("AppName", s.client)
+    j.s("AppVersion", s.version)
+    j.id("LastUserId", s.user)
+    j.s("DateLastActivity", date(last(s, st)))
+    can(mut j, s, st)
+    j.close("}")
+}
+priv fn can(mut j: peebee.J, s: peebee.Session, st: peebee.State) {
+    let l = if st.lives.find_index({ l => l.token == s.token }) is .Some(n) { st.lives[n].clone() } else { Live { token: s.token } }
+    j.key("Capabilities")
+    j.open("{")
+    j.raw("PlayableMediaTypes", std.json.encode<Vec<str>>(l.media))
+    j.raw("SupportedCommands", std.json.encode<Vec<str>>(l.commands))
+    j.b("SupportsMediaControl", l.steered)
+    j.b("SupportsPersistentIdentifier", true)
+    j.close("}")
+}
+
+/// Who has been here since the server started. An administrator sees everyone, others their own devices.
+priv fn sessions(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs { std.sys.Clock } fails { peebee.Refuse } {
+    let me = a.user()?
+    let within = a.q_int("activeWithinSeconds")? ?? 0
+    let since = if within > 0 { std.sys.Clock.wall().ns - std.num.min(within, 1_000_000_000) * SECOND } else { 0 }
+    let only = a.q("deviceId") ?? ""
+    let j = peebee.J.new()
+    j.open("[")
+    // No app can be told what to do by another yet.
+    if a.q("controllableByUserId") is .None {
+        for s in known(st) {
+            if !me.admin && s.user != me.id || !only.is_empty() && s.device_id != only { continue }
+            let .Some(n) = st.lives.find_index({ l => l.token == s.token }) else { continue }
+            if last(s, st) < since { continue }
+            let item = ""
+            let l = st.lives[n].clone()
+            // What the viewer may not see stays a secret, whoever watches it.
+            if l.now() is .Some(p) && st.sees(me.id, p.item) && st.place(p.item) is .Some(at) {
+                let d = peebee.dto.Detail { bare: true, fields: ["MediaStreams", "Path", "DateCreated", "Width", "Height"] }
+                let made = st.made.take(d.name(), st.items.len())
+                let one = peebee.J.new()
+                peebee.dto.item(mut one, at, me.id, st, d, mut made)
+                st.made.keep(move made)
+                item = one.text_of()
+            }
+            if st.user(s.user) is .Some(u) { write(mut j, u, s, l, item, st) }
+        }
+    }
+    j.close("]")
+    j.reply()
+}
+
+/// What plays there, unless the player is gone.
+priv fn Live.now(l: Live) -> Option<Playing> needs { std.sys.Clock } { if l.playing is .Some(p) && std.sys.Clock.wall().ns - p.at < GONE { .Some(p.clone()) } else { .None } }
+
+/// A device's session. `item` is what plays there, as JSON.
+pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: str, st: peebee.State) needs { std.sys.Clock } {
+    let p = l.now()
+    let name = st.names.get_cloned(s.device_id) ?? ""
+    j.open("{")
+    j.id("Id", st.secret.id("Session", "${u.id.hex()}/${s.device_id}"))
+    j.id("ServerId", st.server)
+    j.id("UserId", u.id)
+    j.s("UserName", u.name)
+    j.s("Client", s.client)
+    j.s("ApplicationVersion", s.version)
+    j.s("DeviceId", s.device_id)
+    j.s("DeviceName", if name.is_empty() { s.device } else { name })
+    j.b("HasCustomDeviceName", !name.is_empty())
+    j.s("RemoteEndPoint", l.address)
+    j.s("LastActivityDate", date(std.num.max(l.at, s.seen)))
+    j.s("LastPlaybackCheckIn", if p is .Some(x) { date(x.at) } else { NEVER })
+    j.b("IsActive", true)
+    // Nobody can tell another app what to do yet, whatever that one can.
+    j.all(["SupportsMediaControl", "SupportsRemoteControl"], false)
+    j.key("PlayState")
+    j.open("{")
+    if p is .Some(x) { j.n("PositionTicks", x.position) }
+    j.b("CanSeek", if p is .Some(x) { x.seeks } else { false })
+    j.b("IsPaused", if p is .Some(x) { x.paused is .Some(_) } else { false })
+    j.b("IsMuted", if p is .Some(x) { x.muted } else { false })
+    if p is .Some(x) {
+        j.n_opt("VolumeLevel", x.volume)
+        j.n_opt("AudioStreamIndex", x.sound)
+        j.n_opt("SubtitleStreamIndex", x.subtitle)
+        if !x.source.is_empty() { j.s("MediaSourceId", x.source) }
+        if ["Transcode", "DirectStream", "DirectPlay"].any({ m => x.method == m }) { j.s("PlayMethod", x.method) }
+    }
+    j.s("RepeatMode", "RepeatNone")
+    j.s("PlaybackOrder", "Default")
+    j.close("}")
+    if p is .Some(x) {
+        if x.paused is .Some(since) { j.s("LastPausedDate", date(since)) }
+        if !item.is_empty() { j.raw("NowPlayingItem", item) }
+    }
+    can(mut j, s, st)
+    j.raw("PlayableMediaTypes", std.json.encode<Vec<str>>(l.media))
+    j.raw("SupportedCommands", std.json.encode<Vec<str>>(l.commands))
+    j.lists(["AdditionalUsers", "NowPlayingQueue"])
+    j.close("}")
+}

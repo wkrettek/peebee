@@ -26,6 +26,7 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `devices.blood` | who is signed in on what, when they were last here, and what they play |
 | `activity.blood` | what happened: who signed in, who watched what |
 | `log.blood` | the log, which also goes to a file for each day |
 | `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |
