@@ -1,6 +1,7 @@
 // Measures a web client, with its own server behind it, on a library of 2,000 films with posters:
 //   node perf/client.mjs jellyfin|peebee|floor [STAGE,...]
 // Stages: start browse scroll play idle. Naming some runs only those, and keeps the other saved results.
+// DRY=1 node perf/client.mjs peebee start,browse prints counts without reading or writing saved results.
 // The floor is the same Chrome with a page that does nothing but the thing measured.
 // Nothing else may run meanwhile. Jellyfin's scan alone takes a few minutes.
 import { execFileSync } from 'node:child_process'
@@ -21,7 +22,7 @@ const { Server } = await import('../e2e/server.mjs')
 const { chromium } = createRequire(join(here, '../e2e/clients.mjs'))(process.env.PLAYWRIGHT ?? 'playwright')
 
 const saved = join(here, `results/client-${target}.json`), dir = mkdtempSync(join(tmpdir(), 'client-'))
-const out = existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { target, films: FILMS, cpu: '', results: {} }
+const out = !process.env.DRY && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { target, films: FILMS, cpu: '', results: {} }
 if (out.cpu && out.cpu !== cpus()[0].model) throw Error(`the saved results are from another machine (${out.cpu}): measure everything again`)
 out.cpu = cpus()[0].model
 const note = (k, v) => { out.results[k] = v; if (!process.env.DRY) writeFileSync(saved, JSON.stringify(out, null, 2) + '\n'); console.log(`${k.padEnd(28)} ${String(v).padStart(10)}`) }
@@ -66,6 +67,38 @@ class Browser {
   }
   pids() { return chromes(this.dir) }
   close() { return this.ctx.close() }
+}
+
+// Charge HTTP requests and encoded response bytes to the press that started them. A poster can
+// finish after the next press. Count the first visit only, before the warm repeats.
+function browseCounts(net) {
+  const totals = {}, pending = new Map()
+  let current
+  net.on('Network.requestWillBeSent', ({ requestId, request, redirectResponse }) => {
+    const step = redirectResponse ? pending.get(requestId) : current
+    if (!step || !/^https?:/.test(request.url)) return
+    if (redirectResponse) step.bytes += redirectResponse.encodedDataLength
+    step.requests++
+    pending.set(requestId, step)
+  })
+  net.on('Network.loadingFinished', ({ requestId, encodedDataLength }) => {
+    const step = pending.get(requestId)
+    if (!step) return
+    step.bytes += encodedDataLength
+    pending.delete(requestId)
+  })
+  net.on('Network.loadingFailed', ({ requestId }) => pending.delete(requestId))
+  return {
+    begin(name) { current = totals[name] = { requests: 0, bytes: 0 } },
+    stop() { current = null },
+    save(write) {
+      if (pending.size) throw Error(`browse: ${pending.size} unfinished requests`)
+      for (const [name, step] of Object.entries(totals)) {
+        write(`${name}_requests`, step.requests)
+        write(`${name}_bytes`, step.bytes)
+      }
+    }
+  }
 }
 
 /// Clicks where something is, as a hand does. A quarter in, because Jellyfin shows more buttons in the middle.
@@ -155,14 +188,23 @@ try {
     note('start_kb', round(bytes / 1024)); note('start_requests', requests); note('start_ms', round(middle(cold), 0)); note('start_again_ms', round(middle(warm), 0))
   }
   if (only.some(s => s !== 'start')) {
-    const b = await Browser.open(), p = b.page; await p.goto(url); await b.shown(ui.signIn); await ui.enter(p); await b.shown(ui.home); await sleep(3000)
+    const b = await Browser.open(), p = b.page
+    await p.goto(url); await b.shown(ui.signIn)
+    const counts = want('browse') ? browseCounts(b.net) : null
+    counts?.begin('home')
+    await ui.enter(p); await b.shown(ui.home); await sleep(3000)
+    counts?.begin('library')
     const first = await b.after(() => ui.openLibrary(p), ui.library); await sleep(2000)
     if (want('browse')) {
       note('library_ms', round(first, 0)); const film = [], back = []
       for (let i = 0; i < times; i++) {
+        if (!i) counts.begin('film')
         film.push(await b.after(() => ui.openFilm(p), ui.film)); await sleep(700)
+        if (!i) counts.begin('back')
         const from = performance.now(); await ui.back(p); await b.shown(ui.library); back.push(performance.now() - from); await sleep(700)
+        if (!i) counts.stop()
       }
+      try { counts.save(note) } catch (e) { await b.close(); throw e }
       note('film_ms', round(middle(film), 0)); note('back_ms', round(middle(back), 0))
     }
     if (want('scroll')) {

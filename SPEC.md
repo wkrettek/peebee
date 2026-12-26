@@ -609,7 +609,7 @@ CPU and memory are for all of Chrome's processes, so most of the floor is Chrome
 
 | ID | Behaviour | Jellyfin | Floor | First target |
 |---|---|---|---|---|
-| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 2,115 KB, 1,340 and 1,144 ms | 1 KB, 43 and 37 ms | 400 KB, 100 and 70 ms |
+| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 120 requests, 2,115 KB, 1,340 and 1,144 ms | 2 requests, 1 KB, 43 and 37 ms | 13 requests, 400 KB, 100 and 70 ms |
 | PERF-12 | From a press to the library, to a film, and back | 1,168, 164 and 360 ms | 136, 29 and 50 ms | one frame more than the floor |
 | PERF-13 | Scrolling 6,000 pixels of posters: late frames, and CPU | 23%, 4.2 s | 0%, 1.7 s | 1%, 1.5 times the floor |
 | PERF-14 | Memory after scrolling, and while playing | 784 and 610 MB | 597 and 593 MB | 100 MB more than the floor |
