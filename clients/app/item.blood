@@ -21,6 +21,8 @@ pub struct Item {
     pub series: str = "", pub season: str = ""
     /// The show's ID.
     show: str = ""
+    /// How many files a film is in, if it is in more than one. The first is the film itself.
+    parts: i64 = 0
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
     /// How many of the same come before it in its list.
@@ -123,6 +125,7 @@ fn item_in(v: std.json.Value) -> Item {
         i.show = text(v, "SeriesId")
         of = i.show.clone()
     }
+    i.parts = number(v, "PartCount")
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
@@ -165,6 +168,8 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
             c.doubt = c.doubt || place
         } else if place { again = true }
     } } } }
+    // The server calls them all like the film.
+    if key.starts_with("parts/") { for n in 0..items.len() { items[n].title = "${items[n].title}, part ${n + 2}" } }
     number_copies(mut items)
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), items })
@@ -172,6 +177,7 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
     if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.expects(.Shelf { key: "show/$id" }) {
         if a.item(id) is .Some(i) {
             if i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
+            if i.parts > 1 { a.ask_parts(id) }
             if a.music && i.kind == "MusicAlbum" { a.ask_for("tracks/$id", "/Items?userId=${a.me.user}&parentId=$id&includeItemTypes=Audio&sortBy=IndexNumber") }
         }
     }
@@ -184,6 +190,18 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
 pub fn App.item(a: App, id: str) -> Option<Item> {
     if a.shelf("page/$id") is .Some(s) && !s.items.is_empty() { return .Some(s.items[0].clone()) }
     for s in a.shelves { for i in s.items { if i.id == id { return .Some(i.clone()) } } }
+    .None
+}
+
+/// Asks for the other files of a film that is in several.
+fn App.ask_parts(mut a: App, film: str) { a.ask_for("parts/$film", "/Videos/$film/AdditionalParts?userId=${a.me.user}") }
+/// The file that comes after `id` in the same film.
+fn App.part_after(a: App, id: str) -> Option<Item> {
+    for s in a.shelves {
+        if !s.key.starts_with("parts/") { continue }
+        if s.key == "parts/$id" { return if s.items.is_empty() { .None } else { .Some(s.items[0].clone()) } }
+        if s.items.find_index({ i => i.id == id }) is .Some(n) { return if n + 1 < s.items.len() { .Some(s.items[n + 1].clone()) } else { .None } }
+    }
     .None
 }
 

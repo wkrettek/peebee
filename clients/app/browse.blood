@@ -514,10 +514,25 @@ fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("about", ui.Box { gap: 20.0 }) { mut v =>
         if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
         actions(i, mut v)
+        if a.shelf("parts/${i.id}") is .Some(s) { parts(s.items, mut v) }
         if a.lost is .Some(l) && l.id == i.id {
             // On a phone there is no room for both side by side.
             if v.width() < NARROW { v.col("lost", ui.Box { gap: 8.0 }) { mut v => way_back(l, t, mut v) } }
             else { v.row("lost", ui.Box { gap: 12.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
+        }
+    }
+}
+
+/// The other files of a film that is in several. Each goes on from its own place.
+fn parts(all: Vec<Item>, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = []
+    for n in 0..all.len() { labels.push(if all[n].position > 0 { "Resume part ${n + 2} from ${clock(all[n].position)}" } else { "Play part ${n + 2}" }) }
+    let lines = on_lines(mut v, labels, v.width() - 2.0 * EDGE - (if v.width() >= 720.0 { CARD_W + 24.0 } else { 0.0 }))
+    v.col("parts", ui.Box { gap: 8.0 }) { mut v =>
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
+                for b in lines[n].0..lines[n].1 { button(mut v, all[b].id, labels[b], .Play { id: all[b].id.clone(), from: all[b].position }) }
+            }
         }
     }
 }

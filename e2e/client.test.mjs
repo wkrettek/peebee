@@ -560,6 +560,21 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
 })
+scenario('APP-5160 a film in two files', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'halves-')), d = join(dir, 'Two Reels (2004)'), names = ['Red Tide (2019)', 'Long Drift (2010)']; mkdirSync(d); names.forEach((n, i) => copyFileSync(join(MEDIA, 'movies', n, `${n}.mp4`), join(d, `Two Reels (2004) CD${i + 1}.mp4`)))
+  try {
+    assert.equal((await addLibrary(api, 'Reels', 'movies', dir)).status, 204); const found = async () => (await api.items('recursive=true&searchTerm=Two Reels&includeItemTypes=Movie')).Items; await scan(api, 'the film', async () => (await found()).some(i => i.PartCount === 2 && i.RunTimeTicks > 0))
+    const [{ Id }] = await found(), [two] = (await api.get(`/Videos/${Id}/AdditionalParts?userId=${api.userId}`)).json.Items, playing = async id => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === id)
+    if (CLIENT === 'native') await app.manage()
+    await home(); await app.click('Reels', 'button'); await app.see('Back', { role: 'button' }); await app.click('Two Reels', 'button'); await app.see('Play part 2', { role: 'button' })
+    await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
+    await until('the second part', () => playing(two.Id), 30000); assert.equal((await api.state(Id)).Played, true); assert.equal(await app.full(), true); await moves()
+    // Whoever stops in it is on the page of the film again, and can go on there.
+    for (let i = 0; i < 3; i++) await app.key('right'); await until('30 seconds', async () => (await app.position()) >= 30, 10000); await app.click('Back', 'button'); await app.see('Two Reels', { role: 'heading' })
+    let label; await until('its place', async () => { for (let n = 30; n < 45; n++) if (await app.find(label = `Resume part 2 from 0:${n}`)) return true }, 5000); assert.equal(await app.find('Play part 2'), undefined)
+    await app.click(label, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('it to go on there', async () => (await app.position()) >= 30, 5000); await until('the server to know', () => playing(two.Id), 5000)
+  } finally { await api.del('/Library/VirtualFolders?name=Reels'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
   // As a download that stopped: the header says 400 s, and there are about 180. No client takes this kind of picture as it is in a browser.
   const dir = mkdtempSync(join(tmpdir(), 'broken-')), d = join(dir, 'Half Moon (2004)'), f = join(d, 'Half Moon (2004).mkv'); mkdirSync(d)
