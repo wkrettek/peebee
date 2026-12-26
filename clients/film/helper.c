@@ -397,7 +397,8 @@ static int jump(Film *f, int64_t target, int64_t hint) {
 static int picture(Film *f, unsigned slot, uint64_t number) {
     uint8_t *dst = pixels + (size_t)slot * limits.open.picture_bytes;
     AVFrame *p = f->best;
-    if (p->format != AV_PIX_FMT_YUV420P || p->width <= 0 || p->height <= 0 ||
+    unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
+    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P) || p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
         return 0;
     int bytes = av_image_get_buffer_size(p->format, p->width, p->height, 1);
@@ -405,13 +406,14 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         av_image_copy_to_buffer(dst, bytes, (const uint8_t *const *)p->data,
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
     unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
+    unsigned y = w * sample, uv = cw * sample;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
     put((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
         .picture = number, .slot = slot, .at_us = f->time,
         .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
-        .width = w, .height = h, .layout = FILM_YUV420P, .bits = 8,
-        .offset = {0, w*h, w*h + cw*((h+1)/2)}, .stride = {w, cw, cw},
+        .width = w, .height = h, .layout = FILM_YUV420P, .bits = sample == 2 ? 10 : 8,
+        .offset = {0, y*h, y*h + uv*((h+1)/2)}, .stride = {y, uv, uv},
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
         .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
         .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
@@ -524,7 +526,31 @@ static uint8_t *pool(int fd, size_t bytes, int access) {
     return p;
 }
 
-int main(void) {
+/* Only advertise video that this helper can deliver. AAC is linked for
+ * stream discovery, but the sound ring is not fed yet. The decoder names
+ * let the app check which implementation the build actually contains. */
+static int kinds(void) {
+    static const enum AVCodecID ids[] = {
+        AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_AV1,
+        AV_CODEC_ID_MPEG4, AV_CODEC_ID_MPEG2VIDEO, AV_CODEC_ID_AAC
+    };
+    fputs("{\"video\":[", stdout);
+    for (int names = 0; names < 2; ++names) {
+        if (names) fputs("],\"audio\":[],\"decoders\":[", stdout);
+        const char *sep = "";
+        for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
+            const AVCodec *codec = avcodec_find_decoder(ids[i]);
+            if (!codec || (!names && codec->type != AVMEDIA_TYPE_VIDEO)) continue;
+            printf("%s\"%s\"", sep, names ? codec->name : avcodec_get_name(ids[i]));
+            sep = ",";
+        }
+    }
+    return puts("],\"pixel_formats\":[\"yuv420p\",\"yuv420p10le\"]}") < 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--kinds")) return kinds();
+    if (argc != 1) return 1;
     struct timeval timeout = { .tv_sec = 2 };
     if (setsockopt(FILM_SOCKET_FD, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) return 1;
     av_log_set_level(AV_LOG_QUIET);
