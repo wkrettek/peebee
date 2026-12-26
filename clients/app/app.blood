@@ -846,7 +846,14 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .About => a.got_about(v)
             .Drives => a.got_drives(v)
             .Folder { path } => a.got_folder(path, v)
-            .Scanned => a.got_scanned(v)
+            .Scanned => {
+                let finding = a.finding
+                a.got_scanned(v)
+                if finding && !a.finding && a.screen() is .Page { id } && a.item(id) is .Some(i) && i.kind == "MusicAlbum" {
+                    // Jellyfin can list an album before it has read the tracks' tags.
+                    a.enter()
+                }
+            }
             .People => a.got_people(v)
             .Plugins => a.got_plugins(v)
             .Folders => a.got_folders(v)
