@@ -75,6 +75,8 @@ pub struct Ear {
     priv offs: Vec<i64> = []
 }
 
+pub fn Ear.new() -> Ear { Ear {} }
+
 /// Forgets all sound, for a jump. What comes from now on belongs to the new place.
 pub fn Ear.jump(mut e: Ear, line: Line) {
     e.tapes = []
