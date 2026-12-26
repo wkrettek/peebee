@@ -38,6 +38,7 @@ e2e/  perf/        tests and measurements
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `music.blood` | tags on songs and what they tell us about an album |
 | `stumble.blood` | leaving out a file that ends the server each time it is looked at |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `art.blood` | backdrops, logos and other pictures beside films, by their names |

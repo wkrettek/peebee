@@ -106,12 +106,14 @@ pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<
 pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Movie, Series, Season, Episode }
+pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio }
 
 /// The name Jellyfin's API gives a kind.
-pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode" } }
-priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, _ => .Episode } }
-/// Whether the item is a file to play, and not a folder of others.
+pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio" } }
+priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, _ => .Episode } }
+/// Whether this is a file, including songs.
+pub fn Kind.file(k: Kind) -> bool { k.plays() || k is .Audio }
+/// Whether the video player can play this item.
 pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode }
 
 /// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
@@ -163,6 +165,7 @@ pub struct Item {
     pub sort: str
     /// What the name is searched by, from `names.fold`.
     pub search: str
+    pub song: Option<std.Box<music.Song>> = .None
     pub note: Option<nfo.File> = .None
     pub year: Option<i64> = .None, pub number: Option<i64> = .None, pub season_number: Option<i64> = .None
     pub series: Option<Id> = .None, pub season: Option<Id> = .None
@@ -273,6 +276,7 @@ pub struct State {
     pub sessions: Map<Id, Session> = Map.new()
     /// Every item, always in name order, so a list by name needs no sorting.
     pub items: Vec<Item> = []
+    pub albums: Map<Id, music.Album> = Map.new()
     priv places: Map<Id, u64> = Map.new()
     /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
     priv children: Map<Id, i64> = Map.new()
@@ -431,11 +435,13 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         if page.is_empty() { break }
         last = page[page.len() - 1].place
         for r in move page {
+            let kind = Kind.parse(r.kind)
             st.items.push(Item {
-                id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
+                id: stored(r.id)?, kind, library: stored(r.library)?, parent: stored(r.parent)?
                 year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
                 size: r.size, modified: r.modified, added: r.added
-                note: if r.note.is_empty() { .None } else { (try std.json.decode<nfo.File>(r.note)).ok() }
+                song: if !(kind is .Audio) || r.note.is_empty() { .None } else { (try std.json.decode<music.Song>(r.note)).ok().map({ move s => std.Box.new(move s) }) }
+                note: if kind is .Audio || r.note.is_empty() { .None } else { (try std.json.decode<nfo.File>(r.note)).ok() }
                 media: Media { description: r.description, ticks: r.ticks, bitrate: r.bitrate, tracks: snug(std.json.decode<Vec<Track>>(r.tracks) ?? []), container: r.container }
                 beside: if r.beside == "[]" { [] } else { snug(std.json.decode<Vec<Beside>>(r.beside) ?? []) }
                 versions: if r.versions == "[]" { [] } else { snug(std.json.decode<Vec<Version>>(r.versions) ?? []) }
@@ -522,6 +528,7 @@ priv fn snug<T>(move v: Vec<T>) -> Vec<T> {
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
+    st.albums = Map.new()
     st.children = Map.new()
     st.episodes = Map.new()
     let order: Vec<u64> = []
@@ -531,6 +538,7 @@ priv fn State.arrange(mut st: State) {
         st.places.insert(it.id, i)
         for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
         add_one(mut st.children, it.parent)
+        if it.kind is .Audio { music.collect(mut st.albums, it) }
         if !(it.kind is .Episode) { continue }
         order.push(i)
         if it.season is .Some(s) { add_one(mut st.episodes, s) }
@@ -1163,6 +1171,15 @@ pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails 
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
 }
 
+/// Changes a library. What was found in a folder that isn't one of its own any more goes with the next scan.
+pub fn State.set_library(mut st: State, l: Library) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let _ = sql"UPDATE libraries SET name = ${l.name}, folders = ${std.json.encode<Vec<str>>(l.folders)}, watched = ${bit(l.watched)}, stills = ${bit(l.stills)} WHERE id = ${l.id.hex()}".exec()?
+    st.libraries.retain { x => x.id != l.id }
+    st.libraries.push(l.clone())
+    st.libraries.sort_by { a, b => a.name.cmp(b.name) }
+}
+
 /// Where an uploaded picture is. The name changes with the picture, so that nobody gets half of each.
 pub fn State.upload_path(st: State, id: Id, kind: str, modified: i64) -> str { "${st.data}/uploads/${id.hex()}-$modified.$kind" }
 
@@ -1334,6 +1351,8 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         st.dress(mut item)
         if st.item(item.id) is .Some(old) {
             item.added = old.added
+            // All the song's details, including its title, came from that same file.
+            if same && item.kind is .Audio { continue }
             if same { item.media = old.media.clone() }
             if item == old { continue }
         }
@@ -1345,8 +1364,12 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     }
     if !unread.is_empty() {
         for it in st.items {
-            if kept.contains(it.id) || !it.kind.plays() || !within(it.path, unread) { continue }
+            if kept.contains(it.id) || !it.kind.file() || !within(it.path, unread) { continue }
             let _ = kept.insert(it.id)
+            if it.kind is .Audio {
+                let _ = kept.insert(it.parent)
+                if st.item(it.parent) is .Some(album) { let _ = kept.insert(album.parent) }
+            }
             // An episode needs its season and its show.
             if it.season is .Some(s) { let _ = kept.insert(s) }
             if it.series is .Some(s) { let _ = kept.insert(s) }
@@ -1358,7 +1381,9 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
 }
 
 priv fn item_row(i: Item) -> sql.Query {
-    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images, note, description) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)}, ${if i.note is .Some(f) { std.json.encode<nfo.File>(f) } else { "" }}, ${i.media.description})"
+    // The local metadata in note is a song's tags for Audio and the NFO file for a film.
+    let note = if i.song is .Some(s) { std.json.encode<music.Song>(s.view()) } else if i.note is .Some(f) { std.json.encode<nfo.File>(f) } else { "" }
+    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images, note, description) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)}, ${note}, ${i.media.description})"
 }
 
 /// Puts what the database has now into `items`.

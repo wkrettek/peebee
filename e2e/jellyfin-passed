@@ -152,6 +152,7 @@ a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
 c972472d49903035 VER-5 previews of each version
 b94e67b3134a01cc VER-6 DIFF-7700 versions of an episode
 4936ca8e48b45536 DIFF-777 DIFF-778 versions named in other ways
+5de20d712a117d27 MUSIC-1 artists, albums and tagged songs
 844dd92bf73a291a TRACK-1 DIFF-772 settings are kept
 6526541d8fff070e TRACK-2 the sound
 53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
@@ -251,6 +252,7 @@ f0fb1ebf120127b6 SYS-5 everything survives a restart
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
+613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
 18695a638cc10c21 LIB-8 removing a library leaves the files alone
 8cf6757ec9bfd51b SHOW-10 DIFF-1132 shows that were only begun
 8f26b4eb46f30367 APPS-170 dates that leave something out

@@ -137,9 +137,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1880 | A film whose file has a name that isn't UTF-8 | lists it if its folder's name is good, but can't play it, and says nothing | not listed, and the log says so (LIB-1880) | Its owner can see what is wrong and rename it |
 | DIFF-1970 | Jumping in a film whose picture has to be encoded | waits until 3 s of it are encoded, because that is how long each piece is | pieces are 1 s long | The picture can come about twice as soon |
 | DIFF-1971 | An app says that it takes a playlist compressed | gets it as it is | gets it compressed | Every line repeats the film's address, so with short pieces a two-hour film's is 2 MB, or 23 kB compressed |
-| DIFF-1972 | A recording in MPEG-TS, whose picture the device can play | copied for everyone, and each piece begins at the next keyframe, later than the playlist says. Players that trust the playlist, such as Safari's, are up to that much off after a jump | copied only for a player that says it goes by the times in the pieces (`GoesByPieceTimes` in its DeviceProfile), and only if a look into the file finds true keyframes at most 12 s apart. Otherwise it is encoded | Jumps are ten times as fast, and never to the wrong place |
+| DIFF-1972 | A recording in MPEG-TS, whose picture the device can play | copied for everyone, and each piece begins at the next keyframe, later than the playlist says. Players that trust the playlist, such as Safari's, are up to that much off after a jump | copied only for a player that says it goes by the times in the pieces (`GoesByPieceTimes` in its DeviceProfile), and only if a look into the file finds true keyframes at most 12 s apart, soon enough. Otherwise it is encoded | Jumps are ten times as fast, and never to the wrong place |
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
+| DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
@@ -339,6 +340,9 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-28 | A year is also found elsewhere in a name, as in `Red.Tide.2019.1080p.WEB`, `Red Tide [2019]` or `Red Tide (2019) [1080p]`. The last one counts, and a name that starts with a number, such as `1917`, has none. |
 | LIB-29 | Films without years that lie together in a folder without a year are listed one by one, like those in LIB-11. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
+| LIB-750 | An administrator can rename a library. Everything in it stays, with what was watched and who may see it. A name that is taken is 409, none is 400, and a library that isn't there is 404. |
+| LIB-751 | An administrator can give a library another folder, or take one away. With the next scan its films come, or go. The files are never touched. A folder that isn't there is 404. |
+| LIB-752 | An administrator can change what LIB-14 says of a library later, too. Others get 403 for all of these. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
@@ -424,6 +428,10 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 The test library in `music/` has four tracks on three albums by two album artists.
 One track has a guest artist. The filenames leave out the titles so that a test can
 tell whether the scanner read the tags. Each track plays a different steady tone.
+
+| ID | Behaviour |
+|---|---|
+| MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
 
 ### Images
 

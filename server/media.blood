@@ -269,7 +269,7 @@ priv fn seconds(us: i64) -> str {
     "${if us < 0 { "-" } else { "" }}${n / 1000000}.$rest"
 }
 
-priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.sys.Fs } {
+priv fn Stream.open(move plan: Plan, dir: str, now: u64) -> Stream needs { std.sys.Clock, std.sys.Fs } {
     let end = std.num.max(plan.ticks / 10, 1)
     let keys: Vec<i64> = if plan.recipe.copy_video { peebee.keys.read(plan.path) } else { [] }
     let cuts = key_cuts(keys, end)
@@ -422,7 +422,7 @@ priv fn Media.reply(mut m: Media, move w: Waiter, move a: peebee.Answer) {
 priv fn Media.refuse(mut m: Media, move w: Waiter, code: u16) { m.reply(move w, peebee.status(code)) }
 
 /// The stream for `plan`, opened if need be.
-priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Fs } {
+priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Clock, std.sys.Fs } {
     for i in 0..m.streams.len() {
         if m.streams[i].plan.key == plan.key {
             m.streams[i].touched = m.now
@@ -434,7 +434,7 @@ priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Fs } 
     m.streams.len() - 1
 }
 
-priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.asked(mut m: Media, move order: Order, move waiter: Option<Waiter>, launches: std.sync.Channel<Launch>) needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     match move order {
         .Prepare { plan, at } => {
             let i = m.stream(move plan)

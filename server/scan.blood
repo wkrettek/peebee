@@ -15,11 +15,22 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         "DELETE library/virtualfolders" => {
             let _ = a.admin()?
-            let name = a.q("name") ?? fail peebee.Refuse { status: 400 }
-            let .Some(at) = st.libraries.find_index({ l => l.name == name }) else { fail peebee.Refuse { status: 404 } }
-            st.remove_library(st.libraries[at].id)?
+            st.remove_library(named(a.q("name"), st)?.id)?
             .Some(peebee.status(204))
         }
+        "POST library/virtualfolders/name" | "POST library/virtualfolders/paths" | "DELETE library/virtualfolders/paths" | "POST library/virtualfolders/paths/update" | "POST library/virtualfolders/libraryoptions" => {
+            let _ = a.admin()?
+            .Some(change(a, req, mut st)?)
+        }
+        "GET library/physicalpaths" => {
+            let _ = a.admin()?
+            let j = peebee.J.new()
+            j.open("[")
+            for l in st.libraries { for f in l.folders { j.text(f) } }
+            j.close("]")
+            .Some(j.reply())
+        }
+        "GET libraries/availableoptions" => .Some(choices(a))
         "POST library/refresh" => {
             let _ = a.admin()?
             st.scan_all()
@@ -27,6 +38,74 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         _ => .None
     }
+}
+
+/// The library that an administrator names.
+priv fn named(name: Option<str>, st: peebee.State) -> peebee.Library fails { peebee.Refuse } {
+    let wanted = name ?? ""
+    if wanted.is_empty() { fail peebee.Refuse { status: 400 } }
+    let .Some(at) = st.libraries.find_index({ l => l.name == wanted }) else { fail peebee.Refuse { status: 404 } }
+    st.libraries[at].clone()
+}
+
+/// Changes a library: its name, a folder more or less, or its options. It keeps its ID, and with it who may see it.
+priv fn change(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error } {
+    let l = if a.route == "POST library/virtualfolders/name" {
+        let name = (a.q("newName") ?? "").trim()
+        if name.is_empty() { fail peebee.Refuse { status: 400 } }
+        let l = named(a.q("name"), st)?
+        if st.libraries.any({ x => x.id != l.id && std.text.lower(x.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 409 } }
+        l.name = name
+        l
+    } else if a.route == "DELETE library/virtualfolders/paths" {
+        let path = a.q("path") ?? ""
+        if path.is_empty() { fail peebee.Refuse { status: 400 } }
+        let l = named(a.q("name"), st)?
+        l.folders.retain { f => f != path }
+        l
+    } else if a.route == "POST library/virtualfolders/libraryoptions" {
+        let body = peebee.body_of(req)?
+        let .Some(o) = body.get_view("LibraryOptions") else { fail peebee.Refuse { status: 400 } }
+        let id = peebee.Id.parse(peebee.field(body, "Id")) ?? fail peebee.Refuse { status: 400 }
+        let .Some(at) = st.libraries.find_index({ x => x.id == id }) else { fail peebee.Refuse { status: 404 } }
+        let l = st.libraries[at].clone()
+        if o.get_view("EnableRealtimeMonitor") is .Some(.Bool(on)) { l.watched = on }
+        l.stills = takes_stills(o, l.kind)
+        l
+    } else {
+        let l = named(.Some(peebee.field(peebee.body_of(req)?, "Name")), st)?
+        // What else could be said of a folder, Peebee doesn't have.
+        if a.route == "POST library/virtualfolders/paths/update" { return peebee.status(204) }
+        let folders = named_folders(a, req)?
+        if folders.is_empty() { fail peebee.Refuse { status: 400 } }
+        if !a.has_folders { fail peebee.Refuse { status: 404 } }
+        for f in folders { if !l.folders.contains(f) { l.folders.push(f.clone()) } }
+        l
+    }
+    st.set_library(l)?
+    if a.q_is("refreshLibrary", "true") { st.scan_all() }
+    peebee.status(204)
+}
+
+/// What an app can offer for a new library. Of all that Jellyfin has, there is one choice here: pictures from the films.
+priv fn choices(a: peebee.Ask) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    j.lists(["MetadataSavers", "MetadataReaders", "SubtitleFetchers", "LyricFetchers", "MediaSegmentProviders"])
+    j.key("TypeOptions")
+    j.open("[")
+    let kind = a.q("libraryContentType") ?? ""
+    if kind == "movies" || kind == "tvshows" {
+        j.open("{")
+        j.s("Type", if kind == "movies" { "Movie" } else { "Episode" })
+        j.lists(["MetadataFetchers", "SimilarItemProviders", "DefaultImageOptions"])
+        j.raw("ImageFetchers", "[{\"Name\":\"Screen Grabber\",\"DefaultEnabled\":true}]")
+        j.raw("SupportedImageTypes", "[\"Primary\"]")
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    j.reply()
 }
 
 priv fn folders(st: peebee.State) -> peebee.Answer {
@@ -59,7 +138,17 @@ priv fn folders(st: peebee.State) -> peebee.Answer {
         j.n("AutomaticRefreshIntervalDays", 0)
         j.s("SeasonZeroDisplayName", "Specials")
         j.s("AllowEmbeddedSubtitles", "AllowAll")
-        j.lists(["TypeOptions", "DisabledLocalMetadataReaders", "DisabledSubtitleFetchers", "SubtitleFetcherOrder", "DisabledMediaSegmentProviders", "MediaSegmentProviderOrder", "DisabledLyricFetchers", "LyricFetcherOrder", "CustomTagDelimiters", "DelimiterWhitelist"])
+        // Without a word about it, pictures are taken from the films.
+        j.key("TypeOptions")
+        j.open("[")
+        if !l.stills {
+            j.open("{")
+            j.s("Type", if l.kind == "movies" { "Movie" } else { "Episode" })
+            j.lists(["MetadataFetchers", "MetadataFetcherOrder", "ImageFetchers", "ImageFetcherOrder", "ImageOptions", "SimilarItemProviders", "SimilarItemProviderOrder"])
+            j.close("}")
+        }
+        j.close("]")
+        j.lists(["DisabledLocalMetadataReaders", "DisabledSubtitleFetchers", "SubtitleFetcherOrder", "DisabledMediaSegmentProviders", "MediaSegmentProviderOrder", "DisabledLyricFetchers", "LyricFetcherOrder", "CustomTagDelimiters", "DelimiterWhitelist"])
         j.close("}")
         j.s("RefreshStatus", if st.scanning || st.is_saving() { "Active" } else { "Idle" })
         j.close("}")
@@ -79,6 +168,12 @@ pub fn has_folders(a: peebee.Ask, req: http.Request) -> bool needs { std.sys.Fs 
 priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peebee.Refuse } {
     let folders: Vec<str> = []
     for (k, v) in a.query { if k.eq_ignore_ascii_case("paths") { folders.push(v.clone()) } }
+    if a.route == "POST library/virtualfolders/paths" {
+        let body = peebee.body_of(req)?
+        let path = peebee.field(body, "Path")
+        if path.is_empty() && body.get_view("PathInfo") is .Some(p) { path = peebee.field(p, "Path") }
+        return if path.is_empty() { [] } else { [path] }
+    }
     if req.body_bytes().len() > 0 && peebee.body_of(req)?.get_view("LibraryOptions") is .Some(o) && o.get_view("PathInfos") is .Some(list) {
         for i in 0..list.len() { if list.at_view(i) is .Some(p) { folders.push(peebee.field(p, "Path")) } }
     }
@@ -88,7 +183,7 @@ priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peeb
 priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
-    if name.is_empty() || (!kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed") { fail peebee.Refuse { status: 400 } }
+    if name.is_empty() || (!kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" && kind != "music") { fail peebee.Refuse { status: 400 } }
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
     let folders = named_folders(a, req)?
     let watched = true
@@ -101,7 +196,10 @@ priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> p
         }
     }
     if !a.has_folders { fail peebee.Refuse { status: 400 } }
-    st.add_library(peebee.Library { id: st.secret.id("Library", std.text.lower(name)), name, kind, folders, watched, stills })?
+    // One that was called this before it was renamed still has the ID.
+    let key = std.text.lower(name)
+    while st.libraries.any({ l => l.id == st.secret.id("Library", key) }) { key.push(" ") }
+    st.add_library(peebee.Library { id: st.secret.id("Library", key), name, kind, folders, watched, stills })?
     if a.q_is("refreshLibrary", "true") { st.scan_all() }
     peebee.status(204)
 }
@@ -266,6 +364,10 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
             for e in inside {
                 if ends(job, bell, state) { return }
                 if !wanted(std.path.join(root, e.name), job.only) { continue }
+                if l.kind == "music" {
+                    artist(l.id, root, e, job, bell, state, mut out)
+                    continue
+                }
                 let _ = scan_entry(l, root, e, texts, art, top, job, bell, state, mut out)
             }
         }
@@ -399,14 +501,50 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     }
     // When this copy of the file came here. Its own date may be years older.
     i.added = std.num.max(st.changed.ns, st.modified.ns)
-    i.beside = beside(i.path, texts, job)
-    i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
+    if !(i.kind is .Audio) {
+        i.beside = beside(i.path, texts, job)
+        i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
+    }
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
     if !same {
-        i.media = measure(i.path, st.len, bell, mut out.again)
+        if i.kind is .Audio {
+            peebee.probe.song(mut i, bell, mut out.again)
+        } else { i.media = measure(i.path, st.len, bell, mut out.again) }
         if i.media.ticks == 0 && stuck(i.path) { out.again = true }
     }
     out.found.push(peebee.Found { item: move i, same })
+}
+
+/// In a music library a folder holds an artist's albums. Empty folders don't count.
+priv fn artist(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if !(e.kind is .Dir) { return }
+    let dir = std.path.join(root, e.name)
+    let who = job.secret.id("MusicArtist", dir)
+    let before = out.found.len()
+    let albums = listing(dir, mut out)
+    let texts: Map<str, Vec<str>> = Map.new()
+    for a in albums {
+        if !(a.kind is .Dir) { continue }
+        let at = std.path.join(dir, a.name)
+        let album = job.secret.id("MusicAlbum", at)
+        let start = out.found.len()
+        let files = listing(at, mut out)
+        for f in files {
+            if ends(job, bell, state) { return }
+            if !(f.kind is .File) { continue }
+            let (name, ext) = peebee.names.split_ext(f.name)
+            if ext != "mp3" && ext != "flac" { continue }
+            let path = std.path.join(at, f.name)
+            let id = job.secret.id("Audio", path)
+            add(peebee.Item { id, kind: .Audio, library, parent: album, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), name, path }, texts, job, bell, state, mut out)
+        }
+        if out.found.len() > start {
+            out.found.push(peebee.Found { item: peebee.Item { id: album, kind: .MusicAlbum, library, parent: who, sort: peebee.names.sort_name(a.name), search: peebee.names.fold(a.name), name: a.name.clone(), path: at } })
+        }
+    }
+    if out.found.len() > before {
+        out.found.push(peebee.Found { item: peebee.Item { id: who, kind: .MusicArtist, library, parent: library, sort: peebee.names.sort_name(e.name), search: peebee.names.fold(e.name), name: e.name.clone(), path: dir } })
+    }
 }
 
 /// A season's or an episode's number, so that they sort by it.

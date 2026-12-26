@@ -220,7 +220,7 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
             let (data, web, libraries) = std.sync.Shared.with_mutex(state) { mut st => (st.data.clone(), st.web.clone(), st.libraries.clone()) }
             return environment.storage(data, web, libraries)
         }
-        if a.route == NEW_LIBRARY {
+        if listed(NEW_FOLDERS, a.route) {
             checked = .Some(scan.has_folders(a, req)?)
             return status(500)
         }
@@ -276,7 +276,7 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
 }
 
 /// Whether its folders are there is for the thread that looks through folders to say. Then it is answered like any other.
-priv const NEW_LIBRARY: str = "POST library/virtualfolders"
+priv const NEW_FOLDERS: [str; 2] = ["POST library/virtualfolders", "POST library/virtualfolders/paths"]
 
 /// How many may wait to look through the server's folders.
 pub const FOLDERS: u64 = 16
@@ -355,7 +355,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
             a.has_folders = checked ?? false
-            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (a.route == NEW_LIBRARY && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }
