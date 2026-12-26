@@ -2707,6 +2707,26 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       assert.deepEqual((await here()).map(i => `${i.Path.slice(films.length + 1, -4)}: ${i.Name} ${i.ProductionYear}`).sort(), all)
     } finally { await api.del('/Library/VirtualFolders?name=Nested%20films&refreshLibrary=true') }
   })
+  test('LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows', async () => {
+    const root = join(tmp, 'loose-shows'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(root, `${f}.mp4`)) }
+    const loose = ['Dabchick 2x05 - Dawn', 'Dabchick S02E04', 'Just a name', 'S03E07'], twins = ['Smew S01E01', 'Teal S01E01']
+    for (const f of ['Eider/Season 1/Eider S01E01', ...loose, 'Dabchick S02E04-sample', 'trailer', ...twins]) put(f); writeFileSync(join(root, 'Dabchick S02E04.en.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHello\n')
+    assert.equal((await addLibrary(api, 'Loose shows', 'tvshows', root)).status, 204)
+    try {
+      const at = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Loose shows').ItemId, list = async (p, more = '') => { const r = (await api.get(`${p}parentId=${at}${more}`)).json; return r.Items ?? r }, all = () => list('/Items?', '&recursive=true&includeItemTypes=Episode&fields=Path'), sorted = l => l.map(i => i.Name).sort()
+      const want = ['Eider S01E01', ...loose, ...differs({ jellyfin: ['Smew S01E01'], peebee: twins })].sort(); await scan(api, 'the loose ones', async () => { const l = await all(); return l.length >= want.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual(sorted(await all()).map(n => TARGET === 'jellyfin' && n === 'Teal S01E01' ? 'Smew S01E01' : n), want)
+      const one = (await all()).find(i => i.Name === 'Dabchick S02E04'), { json } = await api.get(`/Items/${one.Id}`), none = (await all()).find(i => i.Name === 'Just a name')
+      assert.deepEqual([one, json].map(i => [i.Type, i.ParentIndexNumber, i.IndexNumber, i.SeriesId ?? null, i.SeriesName, i.SeasonId ?? null, i.SeasonName, i.HasSubtitles]), Array(2).fill(['Episode', 2, 4, null, undefined, null, 'Season Unknown', true])); assert.deepEqual([none.ParentIndexNumber, none.IndexNumber], [undefined, undefined])
+      // Beside the shows in their library, and those with a number come first, in its order.
+      const beside = (await list('/Items?', '&sortBy=SortName')).filter(i => !/^(Smew|Teal)/.test(i.Name)); assert.deepEqual(beside.map(i => `${i.Type} ${i.Name}`), ['Episode Dabchick S02E04', 'Episode Dabchick 2x05 - Dawn', 'Episode S03E07', 'Series Eider', 'Episode Just a name'])
+      assert.deepEqual(sorted((await api.get('/Items?recursive=true&searchTerm=dabchick')).json.Items), ['Dabchick 2x05 - Dawn', 'Dabchick S02E04']); assert.equal((await api.get(`/Items/${one.Id}/PlaybackInfo`)).json.MediaSources.length, 1)
+      await api.watched(one.Id); assert.equal((await api.state(one.Id)).Played, true)
+      for (const p of ['/Items/Latest?', '/Shows/NextUp?']) assert.deepEqual((await list(p)).filter(i => !/^Eider/.test(i.Name)), [], p)
+      // One that goes takes nothing else with it.
+      rmSync(join(root, 'S03E07.mp4')); await scan(api, 'it to go', async () => !(await all()).some(i => i.Name === 'S03E07')); assert.equal((await api.state(one.Id)).Played, true)
+    } finally { await api.del('/Library/VirtualFolders?name=Loose%20shows&refreshLibrary=true') }
+  })
   test('LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library', async () => {
     const at = '/Library/VirtualFolders', root = mkdtempSync(join(tmp, 'change-')), one = join(root, 'one'), two = join(root, 'two'), put = (d, n) => { mkdirSync(join(d, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(d, n, `${n}.mp4`)) }; put(one, 'First Wave (2001)'); put(two, 'Second Wave (2002)')
     assert.equal((await addLibrary(api, 'Waves', 'movies', one)).status, 204); const has = async n => names(await api.movies()).includes(n), lib = async n => (await api.get(at)).json.find(l => l.Name === n)
