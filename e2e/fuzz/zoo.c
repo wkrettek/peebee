@@ -78,6 +78,13 @@ int main(int argc, char **argv) {
         case FILM_READY: assert(!run); break;
         case FILM_TROUBLE:
             if (run <= 1 && !shown && m.trouble.code == FILM_UNSUPPORTED) {
+                // Only a whole-film refusal tells the player to convert.
+                // A missed first goal leaves the screen black.
+                if (m.trouble.scope != FILM_WHOLE) {
+                    fprintf(stderr, "unsupported on one goal only, no conversion\n");
+                    peebee_joint_free(host);
+                    return 1;
+                }
                 peebee_joint_free(host);
                 return 2;
             }

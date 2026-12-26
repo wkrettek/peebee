@@ -1,4 +1,4 @@
-// APP-60, APP-1691, APP-34944. Play through END, seek to every frame, then try 200 random jumps against
+// APP-60, APP-1691, APP-3495, APP-34944. Play through END, seek to every frame, then try 200 random jumps against
 // FFmpeg's own presentation times and hashes. No downloaded films.
 // e2e/run.sh zoo [--seed N] [--keep] [film ...]    e.g. e2e/run.sh zoo --keep hevc.mkv
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -14,6 +14,7 @@ const h = 'libx264', hevc = 'libx265 -preset ultrafast -x265-params pools=none:f
 const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'
 const films = {
   'plain.mp4': h, 'plain.mkv': h, 'plain.mov': h, 'plain.ts': h, 'plain.m2ts': h, 'plain.flv': h,
+  'screen.mkv': h + ' -pix_fmt yuv444p', 'studio.mp4': h + ' -pix_fmt yuv422p',
   'open.mp4': h + ' -bf 3 -x264-params open-gop=1:b-adapt=0:scenecut=0',
   'ten.mkv': h + ' -pix_fmt yuv420p10le', 'ten.mp4': h + ' -pix_fmt yuv420p10le',
   'full.mp4': h + ' -color_range pc', 'full.mkv': hevc + ' -color_range pc',
@@ -133,6 +134,8 @@ function trial(name) {
   if (name === 'open.mp4' && !pictures.some((p, i) => i && p.key_frame && +pictures[i - 1].pkt_pos > +p.pkt_pos))
     throw Error('expected an open GOP')
   const { width, height, pix_fmt, color_range, sample_aspect_ratio, field_order, side_data_list } = video[0]
+  if (name === 'screen.mkv' && pix_fmt !== 'yuv444p' || name === 'studio.mp4' && pix_fmt !== 'yuv422p')
+    throw Error('wrong chroma sampling')
   if (name.startsWith('full.') && color_range !== 'pc') throw Error('expected full range')
   const angle = side_data_list?.find(x => x.rotation != null)?.rotation ?? 0
   if (name === 'wrap.ts' && !(+container.start_time < 0 && +container.duration > -container.start_time) ||
