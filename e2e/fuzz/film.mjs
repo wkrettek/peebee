@@ -72,11 +72,13 @@ try {
   if (films.length) {
     // Keep the precise open-GOP seek that used to land on a picture shown too late.
     go('--to 35252535 --blocks 16', 1, join(dir, 'open.mp4'))
+    go('--seed 266850610 --blocks 16', 300, join(dir, 'open.mp4'))
     go('--to 0 --blocks 4', 1, join(dir, 'late.mp4'))
     const pressure = join(dir, 'pressure')
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
     for (const trial of ['late', 'room', 'large-room', 'follow']) execFileSync(pressure, [REAL, plain, trial], { timeout: 15000 })
+    execFileSync(pressure, [REAL, plain, 'threads'], { timeout: 15000 })
     execFileSync(pressure, [REAL, join(dir, 'full.mp4'), 'full'], { timeout: 15000 })
     // Ten-bit samples occupy two bytes. Check both chroma planes and the drawn number.
     const deep = join(dir, 'main10.mp4')
