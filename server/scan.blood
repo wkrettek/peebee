@@ -1088,6 +1088,8 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
         // same number, or one without, is known by its path.
         let id = if number is .Some(e) { job.secret.id("Episode", "${s.at}#$n#$e") } else { job.secret.id("Episode", path) }
         if !s.taken.insert(id) { id = job.secret.id("Episode", path) }
+        // Not as sure as the others, so it says where the episode comes, but not which one it is.
+        if number is .None && of_files is .Some(_) && peebee.names.day_in(stem) is .None { number = peebee.names.leading_number(stem, s.title) }
         let (poster, poster_modified) = peebee.art.poster(art, [std.text.ascii_lower_str(peebee.names.split_ext(std.path.file_name(path) ?? "").0)], false, true, job.pictures)
         add(peebee.Item { id, kind: .Episode, library: s.library, parent: part, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(name)}", search: peebee.names.fold(name), name, year: peebee.names.day_in(stem), number, season_number: .Some(n), series: .Some(s.series), season: .Some(part), path, poster, poster_modified }, texts, job, bell, state, mut out)
         with_versions(id, more, texts, job, bell, state, mut out)
