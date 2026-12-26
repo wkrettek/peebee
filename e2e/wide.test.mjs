@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { cpus, homedir, tmpdir } from 'node:os'
@@ -16,6 +16,7 @@ import { failingDisk } from './fuzz/disk.mjs'
 import { Api, MEDIA, PASS, USER, addLibrary, finishSetup, readyServer, scan, sleep, until } from './lib.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
 import { Room, apart, clicks, film as chirps, hum, play } from './ear.mjs'
+import { openDoor, trouble } from './door.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
 const withServer = async f => { const s = await readyServer(); try { await f(s.admin, s.server) } finally { if (s.server.running) await s.server.close() } }
@@ -480,6 +481,70 @@ describe('hard days', { concurrency: false }, () => {
       })
     } finally { process.env.PATH = path; rmSync(tmp, { recursive: true, force: true }) }
   })
+
+  test('HARD-34900 where to begin reading a damaged recording', () => withServer(async api => {
+    const seed = +(process.env.SEED ?? Date.now() % 1e9), next = random(seed), below = n => Math.floor(next() * n), tmp = mkdtempSync(join(tmpdir(), 'damaged-')); console.log(`HARD-34900 seed ${seed}`)
+    try {
+      const x264 = ['-c:v', 'libx264', '-x264-params', 'open-gop=1:keyint=20:bframes=3'], how = { Aa: ['ts', ...x264], Bb: ['ts', '-c:v', 'mpeg2video', '-bf', '2', '-g', '25'], Cc: ['ts', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=30'], Dd: ['m2ts', ...x264, '-f', 'mpegts', '-mpegts_m2ts_mode', '1'] }, films = []
+      for (const [name, [end, ...more]] of Object.entries(how)) { const f = join(tmp, `${name} (2001)`, `${name} (2001).${end}`); mkdirSync(join(tmp, `${name} (2001)`)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=10:d=30', '-f', 'lavfi', '-i', 'sine=300:d=30', '-pix_fmt', 'yuv420p', '-c:a', 'mp2', ...more, f]); films.push({ name, f, good: readFileSync(f), step: end === 'ts' ? 188 : 192 }) }
+      await addLibrary(api, 'Damaged', 'movies', tmp); const all = async () => (await api.movies()).Items.filter(i => i.RunTimeTicks > 0); await scan(api, 'the films', async () => { const l = await all(); return films.every(f => { f.id = l.find(i => i.Name.startsWith(f.name))?.Id; return f.id }) })
+      const put = (b, at, v) => { if (at < b.length) b[at] = v }, damage = [
+        (b, step) => { for (let i = below(40) + 1; i--;) put(b, below(b.length), below(256)); return b },
+        // Each packet still begins as it should, and says something wrong.
+        (b, step, skip) => { for (let i = below(300) + 1; i--;) put(b, below(b.length / step) * step + skip + 1 + below(20), below(256)); return b },
+        (b, step, skip) => { for (let p = skip; p < b.length; p += step) if (next() < 0.3) { put(b, p + 3, 48); put(b, p + 4, below(256)) } return b },
+        (b, step, skip) => { const p = below(b.length / step) * step + skip; for (let i = 4; i < 188; i++) put(b, p + i, [0, 0, 1, 255][below(4)]); return b },
+        b => b.subarray(0, below(b.length)),
+        b => { const p = below(b.length); return Buffer.concat([b.subarray(0, p), b.subarray(p + below(500))]) },
+        // Its clock goes back in the middle.
+        (b, step) => Buffer.concat([b.subarray(below(b.length / step) * step), b.subarray(0, below(b.length / step) * step)])]
+      const said = {}
+      for (let n = 0; n < 3000; n++) {
+        const { id, f, good, step } = films[n % films.length], kind = below(damage.length), b = damage[kind](Buffer.from(good), step, step - 188), at = [0, below(30e6), 9e15][below(3)]; writeFileSync(f, b)
+        const r = await within(1000, api.get(`/Peebee/Videos/${id}/Key?at=${at}`)), what = `seed ${seed}, question ${n}, damage ${kind}, at ${at}: ${r.status} ${r.text}`
+        assert.ok(r.status === 404 || r.status === 200 && r.json.Byte >= 0 && r.json.Byte < b.length && r.json.Byte % step === 0 && !(r.json.Next <= r.json.Time), what); said[r.status] = (said[r.status] ?? 0) + 1
+      }
+      // Or it would only have been asked about films that nothing can be said of.
+      assert.ok(said[200] > 600 && said[404] > 300, JSON.stringify(said))
+    } finally { rmSync(tmp, { recursive: true, force: true }) }
+  }))
+  test('HARD-34901 a film over a bad line', () => withServer(async (api, server) => {
+    const seed = +(process.env.SEED ?? Date.now() % 1e9), next = random(seed), tmp = mkdtempSync(join(tmpdir(), 'line-')), f = join(tmp, 'Long (2001)', 'Long (2001).mp4'); console.log(`HARD-34901 seed ${seed}`); mkdirSync(join(tmp, 'Long (2001)'))
+    // A film, and as much after it as a player reads for a while.
+    const make = () => Buffer.concat([readFileSync(clip), randomBytes(12e6)]); let film = make(); writeFileSync(f, film); let door
+    try {
+      await addLibrary(api, 'Line', 'movies', tmp); const find = async () => (await api.movies()).Items.find(i => i.Name.startsWith('Long')); await scan(api, 'the film', find); const id = (await find()).Id; door = await openDoor(server.url)
+      const held = () => readdirSync(`/proc/${server.proc.pid}/fd`).filter(n => { try { return readlinkSync(`/proc/${server.proc.pid}/fd/${n}`).startsWith(tmp) } catch { return false } }).length
+      // It asks again from where it was, when the line ends or nothing has come for a second.
+      const read = async (during = () => {}) => {
+        let got = [], at = 0, stamp, size = Infinity
+        for (let tries = 0; at < size; tries++) {
+          assert.ok(tries < 300, `seed ${seed}: only ${at} of ${size} bytes came`); const stop = new AbortController(); let timer; const fresh = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), 1000) }; fresh()
+          try {
+            const r = await fetch(`${door.url}/Videos/${id}/stream?static=true`, { signal: stop.signal, headers: { Authorization: `MediaBrowser Token="${api.token}"`, Range: `bytes=${at}-`, ...stamp ? { 'If-Range': stamp } : {} } })
+            // sleep: a player doesn't ask again at once when it was refused.
+            if (r.status === 503 || r.status === 502) { await r.body?.cancel(); await sleep(20); continue }
+            // The whole film although a part was asked for: it is another one.
+            if (r.status === 200) { got = []; at = 0 } else { assert.equal(r.status, 206); assert.match(r.headers.get('content-range'), new RegExp(`^bytes ${at}-`)) }
+            stamp = r.headers.get('last-modified'); size = at + +r.headers.get('content-length')
+            for await (const b of r.body) { got.push(b); at += b.length; fresh(); await during(at) }
+            // sleep: nor when the line was cut.
+          } catch (e) { if (e instanceof assert.AssertionError) throw e; await sleep(20) } finally { clearTimeout(timer) }
+        }
+        return Buffer.concat(got)
+      }
+      const quiet = () => until('the server to let go of the film', () => held() === 0, 10000)
+      // Each kind of trouble by itself, and that it really happened.
+      for (const how of [{ after: 3e6, cut: true }, { after: 2e6, hang: Infinity }, { rate: 2e7 }, { late: 300 }, { refuse: 503 }]) { const n = door.log.length; door.next(how); assert.ok((await read()).equals(film), JSON.stringify(how)); assert.equal(door.log.length - n, how.cut || how.hang || how.refuse ? 2 : 1); if (how.cut) assert.deepEqual([door.log[n].given, door.log[n].ended, door.log[n + 1].from], [3e6, 'cut', 3e6]) }
+      door.always(trouble(next)); for (let n = 0; n < 6; n++) assert.ok((await read()).equals(film), `seed ${seed}`); door.always({}); await quiet()
+      let once = false; assert.ok((await read(async at => { if (at > 4e6 && !once) { once = true; await door.shut(); await server.stop(); await server.start(); await door.open() } })).equals(film)); assert.ok(once); await quiet()
+      // Another film takes its place, and the line is cut.
+      // sleep: dates in HTTP are whole seconds, so it has to be a later one.
+      await sleep(1100); const other = make(); once = false; door.next({ after: 5e6, cut: true })
+      const mixed = await read(at => { if (at > 1e6 && !once) { once = true; writeFileSync(`${f}.new`, other); renameSync(`${f}.new`, f) } }); assert.ok(once && mixed.equals(other), 'not the new film alone'); await quiet()
+      assert.ok(door.log.every(l => !JSON.stringify(l).includes(api.token)))
+    } finally { await door?.close(); rmSync(tmp, { recursive: true, force: true }) }
+  }))
 })
 
 // The player isn't in the app yet, so its sound is tested by itself: see sound.test.mjs.
@@ -504,17 +569,17 @@ describe('the sound of our own player', { concurrency: false }, () => {
   })
   for (const kind of ['pulse', 'pipewire'])
     test(`HARD-34942 a hundred changes at random moments (${kind})`, async t => {
-    let seed = Math.floor(Date.now() / 86400000); t.diagnostic(`seed ${seed}`); const any = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 2147483648 * n))
-    const what = ['0:at=0']; let at = 0, held = false
-    for (let i = 0; i < 100; i++) {
-      at += 1 + any(400); const k = any(4)
-      if (k === 0 || held) { what.push(`${at}:${held ? 'go' : 'hold'}`); held = !held } else if (k === 1) what.push(`${at}:speed=${[.5, .75, 1, 1.5, 2][any(5)]}`); else what.push(`${at}:at=${1 + any(20)}`)
-    }
-    // PipeWire works in blocks of 21 ms if nobody listens closely, and faults only showed then. PulseAudio's recording
-    // has clicks of its own that way, which the speakers don't have.
-    hum(f, 60); let room = await new Room(kind).open()
-    try { await room.listen('a', kind === 'pipewire' ? 100 : 10); await room.further(200); const p = play(room, f, [...what, `${at + 500}:end`]); await p.done; await room.further(200); assert.deepEqual(clicks(room, p), [], what.join(' ')) } finally { room.close() }
-    chirps(f, 60); room = await new Room(kind).open()
-    try { await room.listen(); await room.further(200); const p = play(room, f, [...what, `${at + 100}:go`, `${at + 200}:at=30.5`, `${at + 5200}:end`]); await p.done; await room.further(200); near(room.marks(), p, at + 200) } finally { room.close() }
-  })
+      let seed = Math.floor(Date.now() / 86400000); t.diagnostic(`seed ${seed}`); const any = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 2147483648 * n))
+      const what = ['0:at=0']; let at = 0, held = false
+      for (let i = 0; i < 100; i++) {
+        at += 1 + any(400); const k = any(4)
+        if (k === 0 || held) { what.push(`${at}:${held ? 'go' : 'hold'}`); held = !held } else if (k === 1) what.push(`${at}:speed=${[.5, .75, 1, 1.5, 2][any(5)]}`); else what.push(`${at}:at=${1 + any(20)}`)
+      }
+      // PipeWire works in blocks of 21 ms if nobody listens closely, and faults only showed then. PulseAudio's recording
+      // has clicks of its own that way, which the speakers don't have.
+      hum(f, 60); let room = await new Room(kind).open()
+      try { await room.listen('a', kind === 'pipewire' ? 100 : 10); await room.further(200); const p = play(room, f, [...what, `${at + 500}:end`]); await p.done; await room.further(200); assert.deepEqual(clicks(room, p), [], what.join(' ')) } finally { room.close() }
+      chirps(f, 60); room = await new Room(kind).open()
+      try { await room.listen(); await room.further(200); const p = play(room, f, [...what, `${at + 100}:go`, `${at + 200}:at=30.5`, `${at + 5200}:end`]); await p.done; await room.further(200); near(room.marks(), p, at + 200) } finally { room.close() }
+    })
 })

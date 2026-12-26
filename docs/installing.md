@@ -67,6 +67,19 @@ after the equals sign, it now reads `PEEBEE_OPTIONS=--public`. Keep any other op
 Run `sudo systemctl restart peebee`. On another device at home, use the server's name or IP address and the
 port the installer printed, for example `http://192.168.1.20:8096`. Sign in with the account you made.
 
+## Delete films from the apps
+
+Installed like this, Peebee can only read your films, so deleting one from an app fails. To allow it, run
+`sudo systemctl edit peebee`, add these lines with your own folder, and restart it with `sudo systemctl restart peebee`:
+
+```ini
+[Service]
+ReadWritePaths=/srv/films
+```
+
+The user `peebee` also needs the right to write there. **What is deleted is gone for good, files and all.** Only the first
+administrator may do it, until you allow somebody else.
+
 ## Convert films on the graphics chip
 
 This is new, and **nobody has tried it on a real chip yet**. It is meant for AMD and Intel (VA-API). Run

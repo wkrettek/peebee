@@ -2,8 +2,8 @@
 # want: gh workflow run checks --ref BRANCH
 #
 # This repository is private, so minutes are few, and GitHub rounds each job up to a whole one. The tests
-# run on our own machines: whoever opens a pull request runs those of the change, and tools/review.sh runs all
-# of them on the commit that is merged. `nightly` runs them on main. So nothing runs here for main, or for
+# run on our own machines: whoever opens a pull request runs those of the change, and the maintainer runs all
+# of them on main with tools/review.sh. `nightly` runs them there too. So nothing runs here for main, or for
 # the maintainer's branch `batch`, which has been through that already.
 name: checks
 on:

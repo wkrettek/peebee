@@ -1,0 +1,39 @@
+/// The film's own way to the screen, in `clients/film/screen.inc`.
+namespace peebee.native
+
+/// One picture among the bytes that hold it. The C side checks that it lies inside them.
+@repr(C) @derive(Copy)
+struct ScreenPicture {
+    /// Where each plane starts, and how many bytes one of its rows takes. NV12 has two planes.
+    offset: [u32; 3], stride: [u32; 3]
+    w: u32, h: u32
+    /// 0 I420, 1 NV12, 2 I422, 3 I444.
+    shape: u32 = 0
+    /// 8, or 9 to 16 in the lower bits of two bytes.
+    bits: u32 = 8
+    /// 0 BT.601, 1 BT.709, 2 BT.2020.
+    matrix: u32 = 1
+    /// 1 if black is 0 and not 16.
+    full: u32 = 0
+    /// Quarters clockwise to turn it before it is shown.
+    turn: u32 = 0
+    /// Its shape on the screen, once it is turned.
+    shown_w: u32, shown_h: u32
+    spare: u32 = 0
+}
+
+extern service FilmScreen {
+    /// The next frame shows this picture, under everything that the app draws. `id` is its number, from 1 on. 1 if it
+    /// was taken; the bytes aren't needed afterwards.
+    fn put(bytes: [u8], about: [ScreenPicture], id: u64) -> u64 = "peebee_screen_put"
+    /// The number of the last picture that went out to the screen, and what the clock said then.
+    fn shown(mut to: [u64]) -> u64 = "peebee_screen_shown"
+    /// There is no film any more.
+    fn clear() = "peebee_screen_clear"
+}
+
+/// A picture as ffmpeg writes it with `-pix_fmt yuv420p`. Both sides are even.
+fn i420(w: u64, h: u64) -> ScreenPicture {
+    let (a, b) = (w.to_u32(), h.to_u32())
+    ScreenPicture { offset: [0, a * b, a * b / 4 * 5], stride: [a, a / 2, a / 2], w: a, h: b, shown_w: a, shown_h: b }
+}

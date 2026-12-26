@@ -23,6 +23,8 @@ pub struct Old {
     pub libraries: Vec<peebee.Library> = [], pub seen: Vec<Seen> = []
     /// Ratings and tags of films, shows and episodes, by path.
     pub facts: Vec<(str, peebee.rights.Fact)> = []
+    /// Playlists and collections. Their items are paths until a scan has found them.
+    pub lists: Vec<peebee.lists.List> = []
     /// What the administrator should know.
     pub notes: Vec<str> = []
 }
@@ -46,6 +48,10 @@ priv struct HoursRow { user: str, day: i64, start: f64, stop: f64 }
 priv struct AboutRow { path: str, age: Option<i64>, finer: i64, tags: str }
 @derive(sql.Row)
 priv struct DeviceRow { user: str, token: str, id: str, name: str, app: str, version: str }
+@derive(sql.Row)
+priv struct ListRow { id: str, kind: str, name: str, data: str, made: str }
+@derive(sql.Row)
+priv struct ChildRow { list: str, path: str }
 @derive(sql.Row)
 priv struct SeenRow { user: str, path: str, played: i64, position: i64, plays: i64, favourite: i64, last: Option<str> }
 
@@ -131,11 +137,12 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         whose.push(r.user)
         limits.push(peebee.rights.Rights { age: r.age, finer: r.finer, most: std.num.max(r.most ?? 0, 0), together: match r.together ?? 0 { 0 => peebee.together.EVERYTHING, 1 => "JoinGroups", _ => "None" } })
     }
-    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 11 is downloading, 14 is using any device and 16 is seeing every library.
+    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 10 is deleting films, 11 is downloading, 14 is using any device and 16 is seeing every library.
     for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
-        if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } } else {
+        if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } else if r.kind == 10 { limits[at].deletes = .Some(true) } } else {
             match r.kind {
+                10 => limits[at].deletes = .Some(false)
                 4 => limits[at].home = true
                 7 => limits[at].mute = true
                 11 => limits[at].stay = true
@@ -148,8 +155,8 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
     // Ours have other IDs, so libraries go by their names.
     let named: Map<str, str> = Map.new()
     for r in move sql"SELECT Id AS id, Name AS name FROM BaseItems WHERE Type LIKE '%.CollectionFolder' AND Name IS NOT NULL".query_as<FolderRow>()? { named.insert(plain(r.id), r.name) }
-    // Preference 0 is the tags that are kept from them, 3 the devices they may use, 5 the libraries they see, 10 the kinds without a rating that they don't, and 12 the only tags they may see.
-    for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Preferences WHERE Kind IN (0, 3, 5, 10, 12) AND Value <> ''".query_as<PreferRow>()? {
+    // Preference 0 is the tags that are kept from them, 3 the devices they may use, 5 the libraries they see, 6 those in which they may delete, 10 the kinds without a rating that they don't, and 12 the only tags they may see.
+    for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Preferences WHERE Kind IN (0, 3, 5, 6, 10, 12) AND Value <> ''".query_as<PreferRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
         let list: Vec<str> = []
         for one in r.value.split(",") { if !one.trim_view().is_empty() { list.push(one.trim()) } }
@@ -158,7 +165,7 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
             3 => limits[at].devices = list
             10 => limits[at].unrated = list
             12 => limits[at].only = list
-            _ => for one in list { if named.get_cloned(plain(one)) is .Some(name) { for lib in old.libraries { if lib.name == name { limits[at].libraries.push(lib.id.hex()) } } } }
+            _ => for one in list { if named.get_cloned(plain(one)) is .Some(name) { for lib in old.libraries { if lib.name == name { if r.kind == 6 { limits[at].deletes_in.push(lib.id.hex()) } else { limits[at].libraries.push(lib.id.hex()) } } } } }
         }
     }
     for r in move sql"SELECT UserId AS user, DayOfWeek AS day, StartHour AS start, EndHour AS stop FROM AccessSchedules".query_as<HoursRow>()? { if whose.find_index({ w => w == r.user }) is .Some(at) { limits[at].hours.push(peebee.rights.Hours { day: r.day, from: r.start, to: r.stop }) } }
@@ -194,14 +201,26 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         let last = if r.last is .Some(text) { time(text) } else { 0 }
         old.seen.push(Seen { user, path: here(r.path, renamed), watch: peebee.Watch { played: r.played != 0, position: if r.played != 0 { 0 } else { std.num.max(r.position, 0) }, plays: std.num.max(r.plays, 0), favourite: r.favourite != 0, last } })
     }
-    for (what, kind) in [("playlists", "%.Playlist"), ("collections", "%.BoxSet")] {
-        let n = sql"SELECT count(*) FROM BaseItems WHERE Type LIKE $kind".scalar<i64>()?
-        if n > 0 { old.notes.push("$n $what stay behind, because Peebee has none yet") }
+    let within: Map<str, Vec<str>> = Map.new()
+    for r in move sql"SELECT c.ParentId AS list, b.Path AS path FROM LinkedChildren c JOIN BaseItems b ON b.Id = c.ChildId WHERE b.Path IS NOT NULL ORDER BY c.ParentId, c.SortOrder".query_as<ChildRow>()? { within.push_entry(plain(r.list), here(r.path, renamed)) }
+    for r in move sql"SELECT Id AS id, Type AS kind, coalesce(Name, '') AS name, coalesce(Data, '') AS data, coalesce(DateCreated, '') AS made FROM BaseItems WHERE Type LIKE '%.Playlist' OR Type LIKE '%.BoxSet'".query_as<ListRow>()? {
+        if peebee.Id.parse(r.id) is .None { continue }
+        let l = peebee.lists.List { id: plain(r.id), set: r.kind.ends_with(".BoxSet"), name: r.name, items: within.get_cloned(plain(r.id)) ?? [], added: time(r.made) }
+        if !l.set {
+            let v = std.json.Value.parse(r.data) ?? std.json.Value.Null
+            l.owner = plain(peebee.field(v, "OwnerUserId"))
+            l.open = if v.get_view("OpenAccess") is .Some(x) { x.as_bool() ?? false } else { false }
+            if v.get_view("Shares") is .Some(all) { for n in 0..all.len() { if all.at_view(n) is .Some(s) {
+                l.shares.push(peebee.lists.Share { user: plain(peebee.field(s, "UserId")), edit: if s.get_view("CanEdit") is .Some(x) { x.as_bool() ?? false } else { false } })
+            } } }
+        }
+        old.lists.push(l)
     }
     if !old.users.any({ u => u.admin && !u.hash.is_empty() && !u.rights.off }) { fail Cannot { why: "none of Jellyfin's administrators has a password that can come along. Set one in Jellyfin first" } }
 }
 
-/// Each library is a folder. `movies.collection` in it says its kind, and each `.mblink` holds the path of one of its folders.
+/// Each library is a folder. A mixed library has `mixed.collection` or no `.collection` file.
+/// Each `.mblink` holds the path of one of its folders.
 priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut notes: Vec<str>) -> Vec<peebee.Library> needs { std.sys.Fs } fails { Cannot, std.sys.IoError } {
     let out: Vec<peebee.Library> = []
     for l in std.sys.Fs.list(root)? {
@@ -214,7 +233,7 @@ priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut n
             if !path.is_empty() { folders.push(here(path, renamed)) }
         }
         if kind == "boxsets" || folders.is_empty() { continue }
-        if kind != "movies" && kind != "tvshows" {
+        if !kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" {
             notes.push("the library ${l.name} stays behind, because Peebee only has films and shows yet")
             continue
         }

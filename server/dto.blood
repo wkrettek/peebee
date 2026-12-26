@@ -23,9 +23,9 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.open("{")
     j.b("IsAdministrator", u.admin)
     j.all(["EnableUserPreferenceAccess", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableAllChannels"], true)
-    peebee.rights.write(mut j, u.rights)
-    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
-    j.lists(["EnableContentDeletionFromFolders", "EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
+    peebee.rights.write(mut j, u.rights, u.admin)
+    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
+    j.lists(["EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
     j.n("InvalidLoginAttemptCount", 0)
     j.n("LoginAttemptsBeforeLockout", -1)
     j.n("RemoteClientBitrateLimit", 0)
@@ -36,11 +36,11 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-/// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
+/// `clears` names the libraries in which someone may delete, or is `all`. `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
 /// where apps name it by the item's own ID, as in Jellyfin.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false }
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false, pub clears: str = "" }
 /// Two with the same name say the same about every item.
-pub fn Detail.name(d: Detail) -> str { "${if d.entry { "entry " } else { "" }}${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
+pub fn Detail.name(d: Detail) -> str { "${if d.entry { "entry " } else { "" }}${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }} ${d.clears}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -128,6 +128,26 @@ priv fn nothing(mut j: peebee.J) {
     j.lists(["BackdropImageTags"])
 }
 
+/// An item as a search shows it while someone types.
+pub fn hint(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
+    let plays = i.kind.plays()
+    j.open("{")
+    for name in ["ItemId", "Id"] { j.id(name, i.id) }
+    j.s("Name", i.name)
+    j.s("Type", i.kind.name())
+    j.s("MediaType", if i.kind is .Audio { "Audio" } else if plays { "Video" } else { "Unknown" })
+    j.n_opt("ProductionYear", i.year)
+    j.n_opt("IndexNumber", i.number)
+    j.n_opt("ParentIndexNumber", i.season_number)
+    if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
+    if !plays && !(i.kind is .Audio) { j.b("IsFolder", true) }
+    if !i.poster.is_empty() || i.still { j.s("PrimaryImageTag", picture_tag(i)) }
+    if i.series is .Some(s) && st.item(s) is .Some(show) { j.s("Series", show.name) }
+    j.raw("ChannelId", "null")
+    j.lists(["Artists"])
+    j.close("}")
+}
+
 /// Which pictures an item has. An episode and a season name their show's as well, for where they have none.
 priv fn pictures(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
     j.raw("ChannelId", "null")
@@ -172,51 +192,48 @@ priv fn backdrops(i: peebee.Item) -> str {
 pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.path} ${p.modified}")) }
 
 /// IDs name a genre, studio or person independently of any one movie.
-priv fn named(mut j: peebee.J, name: str, kind: str, secret: peebee.Secret) {
+priv fn named(mut j: peebee.J, name: str, kind: peebee.credits.Kind, secret: peebee.Secret) {
     j.s("Name", name)
-    j.id("Id", secret.id(kind, std.text.lower(name)))
+    j.id("Id", kind.id(name, secret))
 }
 
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
-    if !d.has("Genres") && !d.has("Studios") && !d.has("People") { return }
-    let empty = peebee.nfo.Credits {}
-    let found = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
-    let c = found.clone()
-    if i.told is .Some(e) {
-        if e.genres is .Some(x) { c.genres = x.clone() }
-        if e.studios is .Some(x) { c.studios = x.clone() }
-        if e.people is .Some(x) { c.people = x.clone() }
-    }
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
-        j.raw("Genres", std.json.encode<Vec<str>>(c.genres))
+        j.raw("Genres", if i.genres() is .Some(names) { std.json.encode<Vec<str>>(names) } else { "[]" })
         j.key("GenreItems")
         j.open("[")
-        for name in c.genres {
-            j.open("{")
-            named(mut j, name, "genre", st.secret)
-            j.close("}")
+        if i.genres() is .Some(names) {
+            for name in names.view_of() {
+                j.open("{")
+                named(mut j, name, .Genre, st.secret)
+                j.close("}")
+            }
         }
         j.close("]")
     }
     if d.has("Studios") {
         j.key("Studios")
         j.open("[")
-        for name in c.studios {
-            j.open("{")
-            named(mut j, name, "studio", st.secret)
-            j.close("}")
+        if i.studios() is .Some(names) {
+            for name in names.view_of() {
+                j.open("{")
+                named(mut j, name, .Studio, st.secret)
+                j.close("}")
+            }
         }
         j.close("]")
     }
     if d.has("People") {
         j.key("People")
         j.open("[")
-        for person in c.people {
-            j.open("{")
-            named(mut j, person.name, "person", st.secret)
-            j.s("Role", person.role)
-            j.s("Type", person.kind)
-            j.close("}")
+        if i.people() is .Some(names) {
+            for person in names.view_of() {
+                j.open("{")
+                named(mut j, person.name, .Person, st.secret)
+                j.s("Role", person.role)
+                j.s("Type", person.kind)
+                j.close("}")
+            }
         }
         j.close("]")
     }
@@ -353,7 +370,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("SortName") { j.s("SortName", i.sort) }
     if d.has("DateCreated") { j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.has("Etag") { j.s("Etag", etag(i)) }
-    if d.has("CanDelete") { j.b("CanDelete", false) }
+    if d.has("CanDelete") { j.b("CanDelete", (d.clears == "all" || d.clears.contains(i.library.hex())) && peebee.remove.possible(i, st)) }
     if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.full {
         unknown(mut j, i.id, i.told)

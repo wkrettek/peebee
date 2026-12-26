@@ -14,7 +14,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         "POST sessions/playing/stopped" => {
             // The watch state is another area's. This only hears that the viewer is done.
-            if (try std.json.Value.parse_bytes(req.body_bytes())) is .Ok(body) {
+            if (try peebee.body_of(req)) is .Ok(body) {
                 let session = peebee.field(body, "PlaySessionId")
                 if !session.is_empty() { st.orders.push(.Stop { user: a.user()?.id, session }) }
             }
@@ -140,8 +140,8 @@ priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile:
         peebee.tracks.begin(mut j, t, index, "")
         if profile is .Some(p) {
             let form = subtitle_form(p, t.codec)
-            deliver(mut j, i, index, form, me)
-            if form is .None && peebee.tracks.is_picture(t) { j.s("DeliveryMethod", if !(way is .Stream(_)) && takes(p, "Embed", t.codec) { "Embed" } else { "Encode" }) }
+            // One that plays the film as it is has the subtitle already.
+            if !(way is .Stream(_)) && takes(p, "Embed", t.codec, peebee.tracks.container(i)) { j.s("DeliveryMethod", "Embed") } else if form is .None && peebee.tracks.is_picture(t) { j.s("DeliveryMethod", "Encode") } else { deliver(mut j, i, index, form, me) }
         }
         j.close("}")
     }
@@ -167,16 +167,18 @@ priv fn pictures(profile: Option<view std.json.Value>, i: peebee.Item, chosen: O
     let n = in_film(chosen, i.beside.len().to_i64())?
     let .Some(t) = find(i, "Subtitle", n) else { return .None }
     if !peebee.tracks.is_picture(t) || subtitle_form(p, t.codec) is .Some(_) { return .None }
-    .Some((n, takes(p, "Embed", t.codec)))
+    .Some((n, takes(p, "Embed", t.codec, peebee.tracks.container(i))))
 }
 
-/// Whether the device takes this kind of picture subtitle in one way, such as `Embed`.
-priv fn takes(p: std.json.Value, method: str, codec: str) -> bool {
+/// Whether the device takes this kind of subtitle in one way, such as `Embed`, from a file of this kind.
+priv fn takes(p: std.json.Value, method: str, codec: str, container: str = "") -> bool {
     let .Some(list) = p.get_view("SubtitleProfiles") else { return false }
     for n in 0..list.len() {
         let .Some(s) = list.at_view(n) else { continue }
         if peebee.field(s, "Method") != method { continue }
-        let known = match std.text.ascii_lower_str(peebee.field(s, "Format")) { "pgssub" | "pgs" | "sup" => "hdmv_pgs_subtitle", "dvdsub" | "vobsub" => "dvd_subtitle", "dvbsub" => "dvb_subtitle", other => other }
+        let from = peebee.field(s, "Container")
+        if !from.is_empty() && !peebee.pick.fits_container(from, container) { continue }
+        let known = match std.text.ascii_lower_str(peebee.field(s, "Format")) { "pgssub" | "pgs" | "sup" => "hdmv_pgs_subtitle", "dvdsub" | "vobsub" => "dvd_subtitle", "dvbsub" => "dvb_subtitle", "srt" => "subrip", "vtt" => "webvtt", other => other }
         if known == codec { return true }
     }
     false

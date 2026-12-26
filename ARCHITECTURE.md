@@ -28,6 +28,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `devices.blood` | who is signed in on what, when they were last here, and what they play |
 | `scripts.blood` | API keys, and what someone who has one may ask for |
+| `quick.blood` | Quick Connect: signing in with a code that somebody else confirms |
 | `activity.blood` | what happened: who signed in, who watched what |
 | `log.blood` | the log, which also goes to a file for each day |
 | `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |
@@ -57,7 +58,7 @@ e2e/  perf/        tests and measurements
 | `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
 | `serve.blood` | the connections: the loop, deadlines, and having the kernel send files |
-| `far.blood` | reading files on network drives, which may hang |
+| `far.blood` | reading files on network drives, which may hang, and looking for keyframes on any drive |
 | `files.blood` | which file to send and which part, and the web client's files |
 | `tracks.blood` | the JSON for a file and its tracks |
 | `first.blood` | which sound and subtitle a film starts with, by the viewer's settings and last choice |
@@ -66,7 +67,7 @@ e2e/  perf/        tests and measurements
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
 | `look.blood` | not part of the server: says what we read from a film, a picture or a subtitle, for `e2e/run.sh files` |
 | `light.blood` | the colours of HDR films on ordinary screens |
-| `keys.blood` | where a film can be cut, from the index in MP4 and Matroska |
+| `keys.blood` | where a film can be cut, from the index in MP4 and Matroska, and where to begin reading a recording |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
 | `live.blood` | telling open apps what changed, over their WebSockets |
@@ -113,7 +114,7 @@ no way to ask first. So the first thread never touches what is on one: `Drives` 
 list of mounts and by following links whether a path leads there. A few helpers for each such drive read the
 file in pieces, and the loop sends them from memory. FUSE counts as somewhere else, also `mergerfs` over disks
 in the same computer, because nobody can tell what is behind it. Files on the computer's own disks go straight
-from the disk to the network. An answer that needs to look into a library's folder belongs on another thread too.
+from the disk to the network. Only for looking for a keyframe in a recording have they helpers too. An answer that needs to look into a library's folder belongs on another thread too.
 
 **Live updates.** A WebSocket is one more connection in the loop of `serve.blood`, without a thread or a
 timer of its own. `State.changed` notes what changed for users who have one open. The request that did
@@ -258,6 +259,11 @@ timer: it counts in the film's own time. It reads the subtitles itself and asks 
 when the line changes. `Host.can` says what the device decodes. If a file fails that the host said it
 could play, the app asks the server once for a converted one.
 
+In the native client the film has a way of its own to the screen, `clients/film/screen.inc`: the film first, from its
+YUV, and the interface over it. With a graphics chip a shader makes the colours. Without one the processor does, and
+they are copied into the window's buffer, because painting in software takes three times as long. `clients/film/ui.patch`
+hooks it into Blood's `ui`, and `clients/build.sh` puts the patch in. `PEEBEE_SCREEN=draw` takes the shader anyway.
+
 In the native client, `player.blood` runs two ffmpegs. One sends pictures, which wait three deep in a
 queue until they are due. The other plays the sound itself and says ten times a second how far it is. The
 sound leads and the pictures follow, because a skipped picture is hardly seen but a gap in the sound is
@@ -274,6 +280,9 @@ Draw them with `poster()` in `browse.blood`.
 
 **Clients don't have to wait for the server.** Real Jellyfin can serve the web client and answer the
 native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
+
+A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with
+the picture. The folder is emptied when it holds more than 10,000. `perf/native.mjs` measures the native client.
 
 ## What we learned about Blood 0.0.22
 
