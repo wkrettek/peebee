@@ -202,7 +202,13 @@ priv fn named(mut j: peebee.J, name: str, kind: str, secret: peebee.Secret) {
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
     if !d.has("Genres") && !d.has("Studios") && !d.has("People") { return }
     let empty = peebee.nfo.Credits {}
-    let c = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
+    let found = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
+    let c = found.clone()
+    if i.told is .Some(e) {
+        if e.genres is .Some(x) { c.genres = x.clone() }
+        if e.studios is .Some(x) { c.studios = x.clone() }
+        if e.people is .Some(x) { c.people = x.clone() }
+    }
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
         j.raw("Genres", std.json.encode<Vec<str>>(c.genres))
         j.key("GenreItems")
