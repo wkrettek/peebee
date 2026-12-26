@@ -1,0 +1,51 @@
+/// How everything looks. The colours are those of the icon: a sandwich of peanut butter and jelly on a teal plate.
+namespace peebee.app
+
+fn paint(hex: u32) -> ui.Color { ui.Color { r: ((hex >> 16) & 255).to_f32() / 255.0, g: ((hex >> 8) & 255).to_f32() / 255.0, b: (hex & 255).to_f32() / 255.0, a: 1.0 } }
+
+const NIGHT: u32 = 0x0f1d1d
+const PLATE: u32 = 0x2f7a78
+const BREAD: u32 = 0xfbebcb
+const PEANUT: u32 = 0xe9a54e
+const PEANUT_IN: u32 = 0xd8923f
+const JELLY: u32 = 0xbe2c48
+const CRUST: u32 = 0x8a4b22
+const INK: u32 = 0x2b1a16
+
+/// The night around a film, and what is on it. `accent` is for what goes on, such as how far a film is.
+pub fn look() -> ui.Theme {
+    ui.Theme { bg: paint(NIGHT), surface: paint(0x1b2e2d), border: paint(0x2c4543), text: paint(0xfcf3e0), muted: paint(0xa7bab4), subtle: paint(0x5e7d79), accent: paint(0xe0506b) }
+}
+
+/// The icon, as clients/icon/peebee.svg has it: each layer is a slice, moved down, with a dark one behind it.
+fn logo(mut v: ui.View<Msg>, key: str, size: f32) {
+    let plate = v.style(ui.Style { bg: .Some(paint(PLATE)), radius: size * 0.223 })
+    v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: plate }) { mut v =>
+        v.canvas_static("sandwich", ui.Size { w: size, h: size }) { mut c => sandwich(mut c, size / 512.0) }
+        v.decorative()
+    }
+}
+
+priv fn at(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
+priv fn stroke(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, wide: f32, ink: ui.Color) { c.line(a, b, ui.canvas.StrokeStyle { width: wide, ink, caps: ui.CAP_ROUND }) }
+/// A slice `down` below the uppermost, whose corners have the radius `round`.
+priv fn slice(mut c: ui.canvas.Ctx, k: f32, down: f32, round: f32, ink: ui.Color) {
+    let (a, b, d) = (at(138.0, 107.6 + down, k), at(388.0, 200.0 + down, k), at(138.0, 292.4 + down, k))
+    c.tri_solid(a, b, d, ink, 0)
+    stroke(mut c, a, b, round * 2.0 * k, ink)
+    stroke(mut c, b, d, round * 2.0 * k, ink)
+    stroke(mut c, d, a, round * 2.0 * k, ink)
+}
+priv fn sandwich(mut c: ui.canvas.Ctx, k: f32) {
+    let ink = paint(INK)
+    // The dark edge around all of it, with its sides.
+    slice(mut c, k, 0.0, 41.0, ink)
+    slice(mut c, k, 112.0, 41.0, ink)
+    c.tri_solid(at(138.0, 107.6, k), at(388.0, 200.0, k), at(388.0, 312.0, k), ink, 0)
+    c.tri_solid(at(138.0, 107.6, k), at(388.0, 312.0, k), at(138.0, 404.4, k), ink, 0)
+    stroke(mut c, at(138.0, 107.6, k), at(138.0, 404.4, k), 82.0 * k, ink)
+    stroke(mut c, at(388.0, 200.0, k), at(388.0, 312.0, k), 82.0 * k, ink)
+    for (down, hex) in [(112.0f32, BREAD), (89.0f32, INK), (76.0f32, JELLY), (53.0f32, INK), (40.0f32, PEANUT_IN), (13.0f32, INK), (0.0f32, BREAD)] { slice(mut c, k, down, 25.0, paint(hex)) }
+    // The crust along the upper slice's straight side.
+    stroke(mut c, at(129.0, 101.0, k), at(129.0, 299.0, k), 34.0 * k, paint(CRUST))
+}

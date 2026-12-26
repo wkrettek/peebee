@@ -406,7 +406,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
     for line in first..last { drawn.push(line) }
     if apart && held >= last { drawn.push(held) }
     // A button's own words don't wrap, so they are left clear and the title is drawn over it.
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND })
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
     let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
     v.col(key, ui.Box { gap: GAP }) { mut v =>
@@ -514,7 +514,7 @@ fn way_back(l: Lost, t: ui.Theme, mut v: ui.View<Msg>) {
 /// A film's or an episode's poster, beside or above its facts and what can be done with it.
 fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
-    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
+    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND })
     v.stack("card", ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), style: card }) { mut v =>
         if a.pictures.get_cloned(i.poster) is .Some(.Here(_)) {
             v.text_box("name", "Poster of ${i.title}", .Fixed(CARD_W), .Fixed(CARD_H), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
