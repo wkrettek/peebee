@@ -1,0 +1,90 @@
+/// The plugins installed on this server. The server describes what each is allowed to do.
+namespace peebee.app
+
+struct Plugin { id: str, name: str, version: str, status: str, about: str }
+
+fn App.ask_plugins(mut a: App) {
+    if a.me.admin && !a.expects(.ChangedPlugin) {
+        a.plugins = []
+        a.ask(.Plugins, "GET", "/Plugins", "")
+    }
+}
+
+fn App.got_plugins(mut a: App, v: std.json.Value) {
+    if !(v is .List { .. }) { a.note = "The server didn't send a list of plugins"; return }
+    a.plugins = []
+    for i in 0..v.len() {
+        let .Some(p) = v.at_view(i) else { continue }
+        let id = text(p, "Id")
+        if !is_id(id) { continue }
+        a.plugins.push(Plugin { id, name: text(p, "Name"), version: text(p, "Version"), status: text(p, "Status"), about: text(p, "Description") })
+    }
+    // On Linux a lost answer means checking the server again. Say what happened after that, when we know.
+    if std.mem.take(mut a.plugin_change) is .Some((id, enable)) {
+        let saved = if enable { "Active" } else { "Disabled" }
+        if !a.plugins.any({ p => p.id == id && p.status == saved }) { a.note = "Couldn't change the plugin" }
+    }
+}
+
+fn Plugin.action(p: Plugin) -> str {
+    if p.version.is_empty() || p.version == "." || p.version == ".." { return "" }
+    match p.status {
+        "Disabled" => "Enable"
+        "Active" | "Malfunctioned" => "Disable"
+        _ => ""
+    }
+}
+
+fn App.change_plugin(mut a: App, id: str, enable: bool) {
+    if !a.me.admin || !(a.screen() is .Plugins) || a.expects(.ChangedPlugin) || a.expects(.Plugins) { return }
+    let at = a.plugins.find_index({ p => p.id == id }) ?? return
+    let action = a.plugins[at].action()
+    if action.is_empty() || enable != (action == "Enable") { return }
+    let version = ""
+    std.url.encode_component(mut version, a.plugins[at].version)
+    a.note = ""
+    a.plugin_change = .Some((id.clone(), enable))
+    a.ask(.ChangedPlugin, "POST", "/Plugins/$id/$version/$action", "")
+}
+
+/// The change may have reached the server even if the answer was lost. Ask again instead of sending it twice.
+fn App.changed_plugin(mut a: App, status: u64) {
+    if status >= 200 && status <= 299 || !(a.screen() is .Plugins) { a.plugin_change = .None }
+    if a.screen() is .Plugins { a.ask_plugins() }
+}
+
+fn plugins(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let room = std.num.min(v.width() - 2.0 * EDGE, 640.0)
+    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(16.0) })
+    v.col("plugins", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
+        top(a, "Plugins", mut v)
+        note(a, t, mut v)
+        if a.plugins.is_empty() && a.note.is_empty() {
+            quiet(mut v, "empty", if a.expects(.Plugins) || a.expects(.ChangedPlugin) { "Loading plugins…" } else { "No plugins installed" }, t)
+        }
+        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            for p in a.plugins {
+                v.col(p.id, ui.Box { max_w: 640.0, gap: 8.0, style: card }) { mut v =>
+                    lines(mut v, "name", p.name, ui.Font.sized(18.0, ui.FACE_SEMIBOLD), room - 34.0)
+                    let state = match p.status {
+                        "Active" => "Enabled"
+                        "Malfunctioned" => "Stopped after errors"
+                        "NotSupported" => "Unavailable"
+                        _ => p.status.clone()
+                    }
+                    quiet(mut v, "status", "$state · Version ${p.version}", t)
+                    // A long description must not hide the permissions at its end.
+                    let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+                    let words = wrap(mut v, p.about, font, room - 34.0, p.about.len() + 1)
+                    v.col("about", ui.Box {}) { mut v =>
+                        for i in 0..words.len() { say(mut v, "line-$i", words[i], ui.Style { font }) }
+                    }
+                    let action = p.action()
+                    if !action.is_empty() {
+                        shown_button(mut v, "turn", "$action ${p.name}", action, false, "", .ChangePlugin { id: p.id.clone(), enable: action == "Enable" })
+                    }
+                }
+            }
+        }
+    }
+}

@@ -75,7 +75,7 @@ class Web extends Client {
         if (e.closest('[aria-hidden="true"], [inert]')) continue
         const r = e.getBoundingClientRect(), role = e.getAttribute('role') ?? roles[e.tagName]
         out.push({ role, name: (e.getAttribute('aria-label') ?? e.alt ?? e.textContent ?? '').trim(), value: e.type === 'password' ? '' : e.getAttribute('aria-valuetext') ?? (e.value || e.getAttribute('aria-description') || ''),
-          secret: e.type === 'password', disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true', focused: document.activeElement === e, x: r.x, y: r.y, w: r.width, h: r.height })
+          secret: e.type === 'password', disabled: !!e.disabled || e.getAttribute('aria-disabled') === 'true', focused: document.activeElement === e, checked: e.getAttribute('aria-checked') === 'true', x: r.x, y: r.y, w: r.width, h: r.height })
       }
       return out
     })

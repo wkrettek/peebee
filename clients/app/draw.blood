@@ -13,8 +13,10 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         .Welcome => welcome(a, t, page, mut v)
         .Moving => moving(a, t, page, mut v)
         .People => people(a, t, page, mut v)
+        .Plugins => plugins(a, t, page, mut v)
         .Person { id } => person(a, id, t, page, mut v)
         .AddLibrary => add_library(a, t, page, mut v)
+        .InLists { id } => in_lists(a, id, t, page, mut v)
         .Library { id, name } => library(a, id, name, t, page, mut v)
         .Page { id } => page_of(a, id, t, page, mut v)
         .Player => player(a, t, mut v)
@@ -288,7 +290,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     // Over a film, a long title may not hide the picture.
     let lines = wrap(mut v, title, font, std.num.max(v.width() - 2.0 * EDGE - back - taken - 4.0, 60.0), if a.player.open && v.width() < NARROW { 2 } else { 5 })
     let first = a.screens.len() == 1
-    let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Change password", "Sign out"] } else { ["Change password", "Sign out"] }
+    let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Plugins", "Change password", "Sign out"] } else { ["Change password", "Sign out"] }
     if first && a.reports() { doors.insert(doors.len() - 1, BUTTON.clone()) ?? () }
     let need = width(mut v, title, font) + BESIDE
     for d in doors { need += button_width(mut v, d) + BESIDE }
@@ -329,6 +331,7 @@ fn ways_out(a: App, doors: Vec<str>, from: u64, upto: u64, mut v: ui.View<Msg>) 
         match doors[n] {
             "People" => button(mut v, "people", doors[n], .OpenPeople)
             "Add library" => button(mut v, "add", doors[n], .NewLibrary)
+            "Plugins" => button(mut v, "plugins", doors[n], .OpenPlugins)
             "Change password" => button(mut v, "password", doors[n], .EditPassword)
             "Sign out" => button(mut v, "out", doors[n], .SignOut)
             _ => button(mut v, "tell", doors[n], .WriteReport)

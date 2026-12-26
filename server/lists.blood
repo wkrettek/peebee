@@ -11,6 +11,9 @@ pub struct Share { pub user: str, pub edit: bool = false }
 @derive(std.Json)
 pub struct List { pub id: str, pub set: bool, pub name: str, pub owner: str = "", pub open: bool = true, pub shares: Vec<Share> = [], pub items: Vec<str> = [], pub added: i64 = 0 }
 
+/// So many may be in one playlist. Without an end, anyone who is signed in could fill the memory with one request.
+priv const MOST: u64 = 100_000
+
 pub fn List.kind(l: List) -> str { if l.set { "BoxSet" } else { "Playlist" } }
 priv fn List.edits(l: List, user: peebee.Id) -> bool { !l.set && (l.owner == user.hex() || l.shares.any({ s => s.edit && s.user == user.hex() })) }
 
@@ -51,7 +54,9 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
                 "POST playlists/*" => change(mut l, peebee.body_of(req)?, me, st)?
                 "POST playlists/*/items" => {
                     let at = a.q_int("position")?
-                    put(mut l, films(a.q_all("ids"), me, st, false)?, if at is .Some(n) { std.num.max(n, 0).to_u64() } else { std.u64.MAX }, me, st)
+                    let more = films(a.q_all("ids"), me, st, false)?
+                    if l.items.len() + more.len() > MOST { fail peebee.Refuse { status: 400 } }
+                    put(mut l, more, if at is .Some(n) { std.num.max(n, 0).to_u64() } else { std.u64.MAX }, me, st)
                 }
                 "DELETE playlists/*/items" => {
                     let out = hexes(a.q_all("entryIds"))
@@ -145,7 +150,8 @@ priv fn hexes(ids: Vec<str>) -> Vec<str> {
 }
 
 /// What there is to play in each of `ids`: a film, all of a show, a season, a library or another list. One that isn't
-/// there is 400 if `strict`, and left out otherwise.
+/// there is 400 if `strict`, and left out otherwise. Another list gives each film once, so that one that is put into itself
+/// doesn't double.
 pub fn films(ids: Vec<str>, me: peebee.Id, st: peebee.State, strict: bool) -> Vec<str> fails { peebee.Refuse } {
     let out: Vec<str> = []
     for text in ids {
@@ -158,9 +164,11 @@ pub fn films(ids: Vec<str>, me: peebee.Id, st: peebee.State, strict: bool) -> Ve
         } else if st.libraries.any({ l => l.id == id }) {
             for n in 0..st.items.len() { if st.items[n].library == id && st.items[n].kind.plays() { places.push(n) } }
         } else if st.list(me, id) is .Some(l) {
-            for i in st.inside(l, me) { if st.items[i].kind.plays() { places.push(i) } }
+            let had: Set<u64> = Set.new()
+            for i in st.inside(l, me) { if st.items[i].kind.plays() && had.insert(i) { places.push(i) } }
         } else if strict { fail peebee.Refuse { status: 400 } }
         st.leave_seen(me, mut places)
+        if out.len() + places.len() > MOST { fail peebee.Refuse { status: 400 } }
         for n in places { out.push(st.items[n].id.hex()) }
     }
     out

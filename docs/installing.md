@@ -1,11 +1,18 @@
 # Installing on Linux
 
-For computers with systemd and an Intel or AMD processor (x86-64). Tried on Debian 12 and 13 and on Ubuntu 24.04. The
-program also runs on Fedora 43 and Arch. Ubuntu 22.04 is too old.
+For computers with systemd and an Intel or AMD processor that supports x86-64-v3. Tried on Debian 12 and 13 and on
+Ubuntu 24.04. The program also runs on Fedora 43 and Arch. Ubuntu 22.04 is too old.
 
 Rather a container? See [Running it in a container](container.md).
 
 ## What you need
+
+**Processor.** The server download, container and Linux app use x86-64-v3. On Debian or Ubuntu, check on
+the computer that will run them. This should print `x86-64-v3 (supported, searched)`.
+
+```sh
+LC_ALL=C /lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v3
+```
 
 **ffmpeg**, from your system: `sudo apt install ffmpeg`, or `sudo pacman -S ffmpeg`. Fedora's own can't make H.264, so
 take the one from [RPM Fusion](https://rpmfusion.org).
@@ -44,6 +51,7 @@ others, on Ubuntu too. For films in `/home/anna/Videos`, let Peebee pass through
 sudo setfacl -m u:peebee:x /home/anna
 ```
 
+In the app, type the whole path under **Find a folder**, `/home/anna/Videos`: Peebee can't list the folders before it.
 `sudo -u peebee ls /home/anna/Videos` shows whether that is enough. If `setfacl` is missing, install the package `acl`. When a
 scan meets a folder that it may not read, `journalctl -u peebee` names it.
 

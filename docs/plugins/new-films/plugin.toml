@@ -1,0 +1,14 @@
+name = "New films"
+version = "1.0"
+api = 1
+about = "Posts to a Discord channel when something new is in the library."
+
+wants = ["library.changed"]
+
+[needs]
+web = ["discord.com"]
+
+[setting.webhook]
+text = "The address that Discord gives you: a channel's settings, Integrations, Webhooks, Copy Webhook URL"
+default = ""
+secret = true

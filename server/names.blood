@@ -78,6 +78,14 @@ pub fn show_name(folder: str) -> str {
     (out.to_str() ?? name).trim()
 }
 
+/// The show and the season that a folder names, as in `Fin.Tales.S02.1080p` or `Fin Tales Season 2`.
+pub fn season_of_show(folder: str) -> Option<(str, i64)> {
+    let name = show_name(folder)
+    // Without a show's name in front, it is a season in a show's folder.
+    if name.len() >= split_year(folder).0.len() { return .None }
+    .Some((name, season_number(folder)?))
+}
+
 /// A show's name as its files say it: folded, and without the `[tvdbid-1]` that programs add to the folder.
 pub fn show_key(name: str) -> str {
     let low = fold(name)
@@ -233,6 +241,14 @@ pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
         if number_at(bs, i) is .Some((n, end)) && low[end..].starts_with("of") && number_at(bs, end + 2) is .Some((all, to)) && edge(bs, to) && n >= 1 && n <= all { return (season, .Some(n)) }
     }
     (season, word_number(bs, "part"))
+}
+
+/// The number in front of a title, as in `02 Name` in a season's folder, unless the show's own name starts with it.
+pub fn leading_number(stem: str, show: str) -> Option<i64> {
+    let bs: [u8] = stem
+    let .Some((n, end)) = number_at(bs, 0) else { return .None }
+    if end > 2 || end >= bs.len || bs[end] != ' ' || !show.is_empty() && spaced(fold(stem)).starts_with(show) { return .None }
+    .Some(n)
 }
 
 /// The last episode in a file that starts with `number` and holds more than one, as in `S01E01-E02`,
