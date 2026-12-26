@@ -419,6 +419,10 @@ The test library in `music/` has four tracks on three albums by two album artist
 One track has a guest artist. The filenames leave out the titles so that a test can
 tell whether the scanner read the tags. Each track plays a different steady tone.
 
+| ID | Behaviour |
+|---|---|
+| MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
+
 ### Images
 
 | ID | Behaviour |

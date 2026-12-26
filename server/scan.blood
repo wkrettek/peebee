@@ -88,7 +88,7 @@ priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peeb
 priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
-    if name.is_empty() || (!kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed") { fail peebee.Refuse { status: 400 } }
+    if name.is_empty() || (!kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" && kind != "music") { fail peebee.Refuse { status: 400 } }
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
     let folders = named_folders(a, req)?
     let watched = true
@@ -245,6 +245,10 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee
             for e in inside {
                 if bell.is_closed() { return }
                 if !wanted(std.path.join(root, e.name), job.only) { continue }
+                if l.kind == "music" {
+                    artist(l.id, root, e, job, bell, mut out)
+                    continue
+                }
                 let _ = scan_entry(l, root, e, texts, art, top, job, bell, mut out)
             }
         }
@@ -378,14 +382,50 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
     }
     // When this copy of the file came here. Its own date may be years older.
     i.added = std.num.max(st.changed.ns, st.modified.ns)
-    i.beside = beside(i.path, texts, job)
-    i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
+    if !(i.kind is .Audio) {
+        i.beside = beside(i.path, texts, job)
+        i.still = i.poster.is_empty() && job.libraries.any({ l => l.id == i.library && l.stills })
+    }
     let same = job.known.get_view(i.path) is .Some(k) && k.0 == i.size && k.1 == i.modified && k.2 == i.id
     if !same {
-        i.media = measure(i.path, st.len, bell, mut out.again)
+        if i.kind is .Audio {
+            peebee.probe.song(mut i, bell, mut out.again)
+        } else { i.media = measure(i.path, st.len, bell, mut out.again) }
         if i.media.ticks == 0 && stuck(i.path) { out.again = true }
     }
     out.found.push(peebee.Found { item: move i, same })
+}
+
+/// In a music library a folder holds an artist's albums. Empty folders don't count.
+priv fn artist(library: peebee.Id, root: str, e: std.sys.DirEntry, job: Job, bell: std.sync.Channel<()>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if !(e.kind is .Dir) { return }
+    let dir = std.path.join(root, e.name)
+    let who = job.secret.id("MusicArtist", dir)
+    let before = out.found.len()
+    let albums = listing(dir, mut out)
+    let texts: Map<str, Vec<str>> = Map.new()
+    for a in albums {
+        if !(a.kind is .Dir) { continue }
+        let at = std.path.join(dir, a.name)
+        let album = job.secret.id("MusicAlbum", at)
+        let start = out.found.len()
+        let files = listing(at, mut out)
+        for f in files {
+            if bell.is_closed() { return }
+            if !(f.kind is .File) { continue }
+            let (name, ext) = peebee.names.split_ext(f.name)
+            if ext != "mp3" && ext != "flac" { continue }
+            let path = std.path.join(at, f.name)
+            let id = job.secret.id("Audio", path)
+            add(peebee.Item { id, kind: .Audio, library, parent: album, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), name, path }, texts, job, bell, mut out)
+        }
+        if out.found.len() > start {
+            out.found.push(peebee.Found { item: peebee.Item { id: album, kind: .MusicAlbum, library, parent: who, sort: peebee.names.sort_name(a.name), search: peebee.names.fold(a.name), name: a.name.clone(), path: at } })
+        }
+    }
+    if out.found.len() > before {
+        out.found.push(peebee.Found { item: peebee.Item { id: who, kind: .MusicArtist, library, parent: library, sort: peebee.names.sort_name(e.name), search: peebee.names.fold(e.name), name: e.name.clone(), path: dir } })
+    }
 }
 
 /// A season's or an episode's number, so that they sort by it.
