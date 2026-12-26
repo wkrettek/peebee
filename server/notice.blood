@@ -210,7 +210,7 @@ priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library
             let ext = peebee.names.split_ext(c.name).1
             let film = peebee.names.is_video(ext)
             // A name without an ending may be a link to a folder.
-            if !film && !peebee.names.is_picture(ext) && peebee.beside.codec(ext) is .None && c.what & WRITTEN != 0 { continue }
+            if !film && ext != "nfo" && !peebee.names.is_picture(ext) && peebee.beside.codec(ext) is .None && c.what & WRITTEN != 0 { continue }
             if film && c.what & CREATED != 0 { let _ = n.open.insert(path.clone()) } else { let _ = n.open.remove(path) }
             if film && c.what & (WRITTEN | MOVED_TO) != 0 { let _ = n.whole.insert(path) }
         }

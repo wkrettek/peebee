@@ -1,0 +1,67 @@
+/// A movie's local description. Only text directly under the movie counts.
+namespace peebee.nfo
+
+@derive(std.Json, Eq)
+pub struct File {
+    pub path: str, pub size: u64, pub modified: i64
+    pub title: str = "", pub year: Option<i64> = .None, pub plot: str = ""
+}
+
+/// Like subtitles, reuse a file until its size or date changes. Never read an unbounded file.
+pub fn read(path: str, known: Map<str, File>) -> Option<File> needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        if !(st.kind is .File) || st.len > 1048576 { return .None }
+        if known.get_view(path) is .Some(old) && old.size == st.len && old.modified == st.modified.ns { return .Some(old.to_owned()) }
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let b = std.bytes.Bytes.new()
+        while b.len() < st.len {
+            if std.sys.Fs.read_at(fd, b.len(), st.len - b.len(), mut b)? == 0 { return .None }
+        }
+        let f = File { path: path.clone(), size: st.len, modified: st.modified.ns }
+        if parse(b, mut f) { .Some(move f) } else { .None }
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+priv fn parse(b: [u8], mut f: File) -> bool {
+    let s = xml.Scanner.new()
+    s.push(b)
+    s.finish()
+    let depth: u64 = 0
+    let field = ""
+    let value = ""
+    loop {
+        let .Token { token } = s.next() ?? return false else { return false }
+        match token.kind {
+            .StartTag => {
+                if depth == 0 && !token.named(b, "movie") { return false }
+                depth += 1
+                if depth == 2 {
+                    field = std.text.from_utf8_slice(token.local(b)) ?? return false
+                    value = ""
+                }
+            },
+            .EndTag => {
+                if depth == 0 { return false }
+                if depth == 1 { return token.named(b, "movie") }
+                if depth == 2 {
+                    if !token.named(b, field) { return false }
+                    match field {
+                        "title" => f.title = value.trim(),
+                        "plot" => f.plot = value.trim(),
+                        "year" => {
+                            let year = std.num.parse_i64(value.trim()) ?? 0
+                            if year > 0 && year <= 9999 { f.year = .Some(year) }
+                        },
+                        _ => (),
+                    }
+                }
+                depth -= 1
+            },
+            .Text if depth == 2 => value.push(xml.decode(token.content(b))),
+            .Cdata if depth == 2 => value.push(std.text.from_utf8_slice(token.content(b)) ?? return false),
+            _ => (),
+        }
+    }
+}

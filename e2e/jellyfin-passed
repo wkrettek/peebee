@@ -114,7 +114,7 @@ b1d429bdf275864e HLS-5 stopping clears the temporary files
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
 032175a42aa06385 HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
-a094b232e7837d7f HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 the right picture without an index, one in halves, and one with wide dots
+a6ac2cdc13ebab71 HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the right picture without an index, one in halves, and one with wide dots
 0541917369811624 DIFF-4 a segment past the end
 44018c4dc8c0f94c DIFF-2020 a clock that starts late
 c84a038ab0ae1798 DIFF-2021 a film that breaks off ends there
@@ -142,6 +142,7 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
+449797205d202271 LIB-780 LIB-781 film titles, years and plots from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
 963fde07bfc0e59e VER-3 each version by its own ID
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last

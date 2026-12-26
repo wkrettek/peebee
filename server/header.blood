@@ -270,6 +270,7 @@ priv fn movie(b: [u8]) -> Option<peebee.Media> {
     let all = Part { name: 0, from: 0, to: b.len() }
     // In fragments: the lengths here are not the whole of it.
     if inside(b, all, "mvex") is .Some(_) { return .None }
+    out.description = description(b, all) ?? ""
     let clock = clock_of(b, inside(b, all, "mvhd")?)?
     let trak = number(b"trak", 0, 4)?
     let at: u64 = 0
@@ -285,6 +286,16 @@ priv fn movie(b: [u8]) -> Option<peebee.Media> {
         out.tracks.push(move t)
     }
     .Some(out)
+}
+
+/// The UTF-8 description in the MP4 header we already have. A bad tag cannot spoil the film.
+priv fn description(b: [u8], all: Part) -> Option<str> {
+    let meta = inside(b, inside(b, all, "udta")?, "meta")?
+    meta.from += 4
+    let tags = inside(b, meta, "ilst")?
+    let data = inside(b, inside(b, tags, "desc")?, "data")?
+    if data.to < data.from + 8 || data.to - data.from > 65544 || number(b, data.from, 4)? != 1 { return .None }
+    .Some(std.text.from_utf8_slice(b[data.from + 8..data.to]) ?? return .None)
 }
 
 /// How many units a second has in `mvhd` or `mdhd`, which start alike.

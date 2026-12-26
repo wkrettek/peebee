@@ -126,7 +126,7 @@ class Web extends Client {
 
 let display = Number(process.env.E2E_DISPLAY ?? 80)
 class Native extends Client {
-  static async open(url, home) {
+  static async open(url, home, own = false) {
     const bin = process.env.PEEBEE_NATIVE ?? join(root, 'build/peebee-native')
     if (!existsSync(bin)) throw Error(`no native client at ${bin}: build it first, or set PEEBEE_NATIVE`)
     const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(home, 'a11y.json'); rmSync(c.tree, { force: true })
@@ -137,7 +137,8 @@ class Native extends Client {
     c.bus = spawn('dbus-daemon', ['--session', '--nofork', '--nopidfile', `--address=${bus}`], { stdio: 'ignore' }); await until('the bus', () => existsSync(join(home, 'bus')), 10000)
     await until('the display', () => { execFileSync('xdotool', ['getdisplaygeometry'], { env: c.env, stdio: 'ignore' }); return true }, 10000)
     c.log = ''
-    c.proc = spawn(bin, ['--size', `${SIZE.width}x${SIZE.height}`, '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Unless a test is about the window's own size.
+    c.proc = spawn(bin, [...(own ? [] : ['--size', `${SIZE.width}x${SIZE.height}`]), '--a11y-file', c.tree], { env: c.env, stdio: ['ignore', 'pipe', 'pipe'] })
     for (const p of [c.proc.stdout, c.proc.stderr]) p.on('data', d => { c.log = (c.log + d).slice(-10000) })
     await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000)
     c.win = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', `${c.proc.pid}`], { env: c.env }).toString().trim().split('\n').at(-1)
@@ -190,7 +191,8 @@ class Native extends Client {
 /// A person at a computer: their saved settings live as long as this does, across restarts.
 export class Person {
   constructor(url) { this.url = url; this.home = mkdtempSync(join(tmpdir(), `${CLIENT}-`)) }
-  async open() { this.app = await (CLIENT === 'web' ? Web : Native).open(this.url, this.home); return this.app }
-  async reopen() { await this.app.close(); return this.open() }
+  /// `own` leaves the size of the window to the client.
+  async open(own) { this.app = await (CLIENT === 'web' ? Web : Native).open(this.url, this.home, own); return this.app }
+  async reopen(own) { await this.app.close(); return this.open(own) }
   async leave() { await this.app?.close().catch(() => {}); rmSync(this.home, { recursive: true, force: true }) }
 }

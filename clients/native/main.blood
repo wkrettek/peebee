@@ -4,15 +4,25 @@
 /// [[Desk]] and wake the window through a socket. With nothing to do, the loop sleeps.
 namespace peebee.native
 
-priv struct Options { width: f32 = 1100.0, height: f32 = 700.0, tree: str = "" }
+/// `sized` says that the person chose the size this time.
+priv struct Options { width: f32 = 1100.0, height: f32 = 700.0, sized: bool = false, tree: str = "" }
 priv struct BadOption { text: str }
 
 priv const USAGE: str = """
 usage: peebee-native [--size WIDTHxHEIGHT] [--a11y-file FILE]
-  --size       the window's first size, in points
+  --size       the window's size, in points. Otherwise it is as large as last time
   --a11y-file  keep FILE up to date with the names, roles and places of what is on the screen,
                for tests. Passwords are never in it.
 """
+
+/// `1280x720`, if that is a size for a window.
+priv fn size_in(text: str) -> Option<(f32, f32)> {
+    let parts = text.split("x")
+    if parts.len() != 2 { return .None }
+    let w = std.num.parse_u64(parts[0]) ?? 0
+    let h = std.num.parse_u64(parts[1]) ?? 0
+    if w < 200 || h < 200 || w > 16000 || h > 16000 { .None } else { .Some((w.to_f32(), h.to_f32())) }
+}
 
 priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
     let o = Options {}
@@ -23,12 +33,10 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
         match name {
             "--a11y-file" => o.tree = value
             "--size" => {
-                let parts = value.split("x")
-                let w = if parts.len() == 2 { std.num.parse_u64(parts[0]) ?? 0 } else { 0 }
-                let h = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
-                if w < 200 || h < 200 || w > 16000 || h > 16000 { fail BadOption { text: "--size needs something like 1280x720" } }
-                o.width = w.to_f32()
-                o.height = h.to_f32()
+                let (w, h) = size_in(value) ?? fail BadOption { text: "--size needs something like 1280x720" }
+                o.width = w
+                o.height = h
+                o.sized = true
             }
             _ => fail BadOption { text: "unknown option $name" }
         }
@@ -63,11 +71,16 @@ pub fn main() -> u8 {
     }
 }
 
-priv fn run(o: Options) -> u8
+priv fn run(asked: Options) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.TlsRoots, std.sys.Dns, std.os.Libc, std.tasks.Tasks, ui.WindowHost }
     fails { std.sys.IoError, std.os.Errno }
 {
     let keep = Keep.open()?
+    let o = asked.clone()
+    if !o.sized && size_in(keep.size()) is .Some((w, h)) {
+        o.width = w
+        o.height = h
+    }
     // Before the window, which starts threads of its own: a signal kills the app through any thread that
     // was there first, and then the server never hears where the film was left.
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -139,6 +152,10 @@ priv fn run(o: Options) -> u8
     window.close()
     0
 }
+
+/// `UI_MOD_CMD`, which is Ctrl here, and `UI_MOD_OPT` in ui's `ui_host_abi.h`.
+priv const PRIMARY: u32 = 1
+priv const ALT: u32 = 4
 
 /// How long closing waits for the server to hear the last place.
 priv const LAST_WORD_NS: u64 = 1_500_000_000
@@ -241,6 +258,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 16)
         if !window.poll_inputs_with(wait, mut into, mut scene, mut app, text, peebee.app.draw, peebee.app.on) { break }
         if last_call is .Some(_) && (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { break }
+        let quit = false
+        for i in 0..16 {
+            let e = events[i]
+            if e.kind != ui.engine.EV_KEY { continue }
+            if e.a == 'w' && e.mods == PRIMARY { quit = true }
+            if e.a == ui.engine.HOST_KEY_LEFT && e.mods == ALT { scene.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on) }
+        }
+        if quit { break }
         if film.stage != .Off {
             // Moving the pointer brings the controls back, but not a hundred times a second.
             let t = std.sys.Clock.now()
@@ -269,6 +294,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             scene.invalidate()
         }
     }
+    let size = scene.vp()
+    if !app.full { keep.keep_size(size.w, size.h) ?? () }
     // What was just done is said first, and in order: a place is given back only after what lost it.
     let enough = std.sys.Clock.now() + ORDER_NS
     while app.unsaid() && std.sys.Clock.now() < enough {

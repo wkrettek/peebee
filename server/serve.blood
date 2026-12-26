@@ -14,6 +14,8 @@ pub struct Job {
     /// It doesn't come from home. Until that is known it doesn't.
     pub outside: bool = true
 }
+/// What the thread that looks through folders does.
+pub enum Errand { Answer(Job), ReadCopy(str) }
 /// Answers from other threads.
 pub struct Desk { pub done: Vec<Done>, pub pieces: Vec<peebee.far.Piece> = [] }
 /// One of them. A file needs its request, which says what part to send.

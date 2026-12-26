@@ -27,6 +27,8 @@ pub struct Recipe {
     pub draw: Option<i64> = .None
     /// The picture is copied into pieces of MP4, because MPEG-TS can't carry it, or not for this device.
     pub mp4: bool = false
+    /// The picture of a recording is copied, though its pieces begin a little after where the playlist says.
+    pub rough: bool = false
 }
 
 /// What an app asks for, apart from what its device can do.

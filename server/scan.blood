@@ -134,6 +134,7 @@ struct Job {
     subtitles: Map<str, peebee.Beside>
     /// The other files of films that have several, by where they are.
     versions: Map<str, peebee.Version>
+    notes: Map<str, peebee.nfo.File>
     pictures: peebee.art.Known
     /// The films, shows and letters to look at, or nothing for everything. Whether someone asked for this.
     only: Vec<str>, asked: bool
@@ -179,13 +180,16 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
     let asked = std.mem.take(mut st.asked)
     let only = std.mem.take(mut st.look)
     if all { only = [] } else if only.is_empty() { return .None }
-    // A subtitle that lies loose in a library is about the film next to it.
+    // A subtitle or NFO file that lies loose in a library is about the film next to it.
     for o in only.clone() {
         let (dir, name) = (std.path.parent(o) ?? "", std.path.file_name(o) ?? "")
-        if peebee.beside.codec(peebee.names.split_ext(name).1) is .None { continue }
+        let (stem, ext) = peebee.names.split_ext(name)
+        if ext != "nfo" && peebee.beside.codec(ext) is .None { continue }
         for i in st.items {
             if !i.kind.plays() || (std.path.parent(i.path) ?? "") != dir { continue }
-            if peebee.beside.rest_of(peebee.names.split_ext(std.path.file_name(i.path) ?? "").0, name) is .Some(_) { only.push(i.path.clone()) }
+            let base = peebee.names.split_ext(std.path.file_name(i.path) ?? "").0
+            let matches = if ext == "nfo" { base.eq_ignore_ascii_case(stem) } else { peebee.beside.rest_of(base, name) is .Some(_) }
+            if matches { only.push(i.path.clone()) }
         }
     }
     st.scanning = true
@@ -200,12 +204,14 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
     }
     let versions: Map<str, peebee.Version> = Map.new()
     for i in st.items { for v in i.versions { if v.media.ticks > 0 { versions.insert(v.path.clone(), v.clone()) } } }
+    let notes: Map<str, peebee.nfo.File> = Map.new()
     let pictures: Map<str, i64> = Map.new()
     for i in st.items {
+        if i.note is .Some(f) && wanted(i.path, only) { notes.insert(f.path.clone(), f.clone()) }
         if !i.poster.is_empty() { pictures.insert(i.poster.clone(), i.poster_modified) }
         for p in i.images { pictures.insert(p.path.clone(), p.modified) }
     }
-    .Some(Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
+    .Some(Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, notes, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
 }
 
 /// Whether `path` is in what is to be looked at.
@@ -486,7 +492,17 @@ priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, art: p
     if own && !names.contains(title) { names.push(title) }
     let (poster, poster_modified) = peebee.art.poster(art, names, own, false, job.pictures)
     let images = peebee.art.others(art, names, own, job.pictures)
-    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(called), search: peebee.names.fold(called), year: peebee.names.year_in(name), name: called, path: path.clone(), poster, poster_modified, images }, texts, job, bell, mut out)
+    let year = peebee.names.year_in(name)
+    let note: Option<peebee.nfo.File> = .None
+    let file = if own && art.notes.contains("movie") { "movie" } else { names[0].clone() }
+    if art.notes.get_cloned(file) is .Some(n) {
+        note = peebee.nfo.read(std.path.join(std.path.parent(path) ?? "", n), job.notes)
+        if note is .Some(f) {
+            if !f.title.is_empty() { called = f.title.clone() }
+            if f.year.is_some() { year = f.year }
+        }
+    }
+    add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(called), search: peebee.names.fold(called), year, note, name: called, path: path.clone(), poster, poster_modified, images }, texts, job, bell, mut out)
 }
 
 /// Which of the files in a film's folder are versions of it, the one to play first at the front.
