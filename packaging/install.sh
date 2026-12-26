@@ -87,6 +87,15 @@ if [ -n "$jellyfin" ]; then
   mkdir -p /var/lib/peebee/from-jellyfin/data /var/lib/peebee/from-jellyfin/root
   for f in jellyfin.db jellyfin.db-wal device.txt; do if [ -e "$jellyfin/data/$f" ]; then cp "$jellyfin/data/$f" /var/lib/peebee/from-jellyfin/data/; fi; done
   cp -R "$jellyfin/root/default" /var/lib/peebee/from-jellyfin/root/
+  # The service can't open Jellyfin's private folder. Stage only regular pictures in the layout and size
+  # that move_in.poster reads. Keep their dates and leave links, previews and other files behind.
+  if [ ! -L "$jellyfin/metadata" ] && [ ! -L "$jellyfin/metadata/library" ] && [ -d "$jellyfin/metadata/library" ]; then
+    pictures=/var/lib/peebee/from-jellyfin/metadata/library
+    mkdir -p "$pictures"
+    (cd "$jellyfin/metadata/library" && find . -regextype posix-extended -mindepth 3 -maxdepth 3 -type f ! -size +16777216c \
+      -iregex './[0-9a-f]{2}/[0-9a-f]{32}/[^/]+\.(jpg|jpeg|png|webp)' \
+      -exec cp --parents --no-dereference --preserve=timestamps --reflink=auto -t "$pictures" {} +)
+  fi
   # A folder of films that is closed to others: Peebee joins its group if Jellyfin is in it, and no other group. Never one
   # that can do more than read files, such as those that can become root.
   theirs=" $(id -Gn jellyfin 2>/dev/null || true) "

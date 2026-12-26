@@ -177,6 +177,7 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
     }
     // Or it is behind a film, and asks for its episodes afterwards.
     if a.screen() is .Player && key.starts_with("page/") && a.shelves[a.shelves.len() - 1].items.any({ i => i.kind == "Series" }) { a.missed = true }
+    if !a.whole.is_empty() { a.start_whole() }
     if again { a.enter() }
 }
 
@@ -227,6 +228,8 @@ fn App.enter(mut a: App) {
         // The page below asks when the film is closed.
         .Player => a.missed = true
         .People | .Person { .. } => a.ask_people()
+        .Plugins => a.ask_plugins()
+        .InLists { id } => a.ask_lists(id)
         .Home => {
             a.shelves.retain { s => !s.key.contains("/") }
             a.ask(.Views, "GET", "/UserViews?$user", "")

@@ -65,7 +65,7 @@ fn App.ask_reports(mut a: App) {
 /// A server without this, such as Jellyfin, says 404. Then there is no button, and nobody is told.
 fn App.got_reports(mut a: App, status: u64, body: str) {
     a.report.to = ""
-    if status == 0 { a.report.asked = false }
+    if status == 0 { a.report.asked = false } else { a.ours = status == 200 }
     if status != 200 { return }
     let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
     if !truth(v, "On") { return }
@@ -144,7 +144,7 @@ fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move
     let (id, words, build) = (a.report.id.clone(), a.report.words.value.trim().clone(), a.host.version.clone())
     let body = if !a.likes.details { std.json.encode<Short>(Short { id, text: words, details: false, app: Build { build } }) } else {
         let p = a.player
-        let page = match a.screen() { .Player => "player", .SignIn | .Welcome | .Moving => "sign-in", .Home => "home", .Library { .. } => "library", .Page { .. } => "film", .People | .Person { .. } => "people", .AddLibrary | .Settings => "settings" }
+        let page = match a.screen() { .Player => "player", .SignIn | .Welcome | .Moving => "sign-in", .Home => "home", .Library { .. } => "library", .Page { .. } | .InLists { .. } => "film", .People | .Person { .. } => "people", .AddLibrary | .Plugins | .Settings => "settings" }
         let item = match a.screen() { .Player => p.item.clone(), .Page { id: of } => of.clone(), _ => "" }
         let doing = if !p.open { "" } else { "${if p.failed { "can't play" } else if p.waiting { "loading" } else if a.report.was { "playing" } else { "paused" }} at ${p.at.to_i64()} s of ${p.length.to_i64()}" }
         let method = if !p.open || !p.started { "" } else if p.direct { "as it is" } else if p.repacked { "repacked" } else { "converted" }

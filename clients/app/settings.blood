@@ -14,6 +14,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 quiet(mut v, "server", "This server, for everybody", t)
                 button(mut v, "people", "People", .OpenPeople)
                 button(mut v, "add", "Add library", .NewLibrary)
+                button(mut v, "plugins", "Plugins", .OpenPlugins)
             }
         }
     }

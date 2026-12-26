@@ -22,6 +22,9 @@ A plugin is a folder. Try [tell-me](plugins/tell-me), which sends a message to y
 4. Restart Peebee. Its log says what the plugin may do: `it hears who watches what, talks to ntfy.sh`.
 5. In the ntfy app on your phone, subscribe to the same topic.
 
+Another one is [new-films](plugins/new-films), which posts to a Discord channel when something new is in the library. Its
+one setting is `webhook`, the address that Discord gives you.
+
 Only put in plugins from people you trust with what they ask for. `plugin.toml` in the folder says what that is, and
 a plugin can do nothing else: it can't read files, start programs, or reach a website that it doesn't name.
 
@@ -29,7 +32,11 @@ When Peebee first sees that you enabled a plugin, it writes down what the plugin
 more than that, it stops until you enable it again: take the `agreed` line out, or use the request below. After five failures
 in a row it is stopped too, and the log says why. To take one out, stop Peebee and delete the folder and its `.json` file.
 
-There is no screen for plugins yet. Scripts can use the same requests as with Jellyfin, as an administrator:
+In the web or Linux app, sign in as an administrator and open **Settings**, then **Plugins**. Read what a plugin
+may do before choosing **Enable**. **Disable** turns it off and keeps its settings. If it stopped after repeated
+errors, check the last error, fix the cause and disable it before enabling it again.
+
+Scripts can use the same requests as with Jellyfin, as an administrator:
 `GET /Plugins`, `POST /Plugins/ID/VERSION/Enable` and `Disable`, `GET` and `POST /Plugins/ID/Configuration`,
 and `DELETE /Plugins/ID`.
 
