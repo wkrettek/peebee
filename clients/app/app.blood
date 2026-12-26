@@ -304,6 +304,7 @@ pub struct App {
     invite: Invite = Invite {}
     pub people: Vec<Person> = [], folders: Vec<View> = []
     plugins: Vec<Plugin> = []
+    plugin_change: Option<(str, bool)> = .None
     /// Whose limits were changed while others were being saved.
     unsaved: Vec<str> = []
     people_again: bool = false
@@ -563,6 +564,7 @@ fn App.leave(mut a: App, note: str) {
     a.me.token = ""
     a.people = []
     a.plugins = []
+    a.plugin_change = .None
     a.unsaved = []
     a.people_again = false
     a.me.user = ""
@@ -713,7 +715,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         }
         return
     }
-    if !(w.want is .About | .People | .Folders | .Plugins) && a.failed.is_empty() { a.note = "" }
+    if !(w.want is .About | .People | .Folders) && a.failed.is_empty() { a.note = "" }
     if w.want is .Cues {
         a.got_cues(body)
         return

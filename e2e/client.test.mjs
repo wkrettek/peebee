@@ -27,6 +27,8 @@ class Door {
       const pass = () => {
         const u = new URL(target), grow = d.grows?.test(req.url)
         const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: grow ? { ...req.headers, 'accept-encoding': 'identity' } : req.headers }, async r => {
+          // The server made the change. Only the proxy saw its answer.
+          if (d.dropReply?.test(req.url)) { d.dropReply = null; r.resume(); res.writeHead(502); return res.end() }
           // Hold the answer, so it still says what was true before a later request.
           if (d.holdReply?.test(req.url)) {
             d.holdReply = null
@@ -51,7 +53,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.loses = this.grows = null }
+  mend() { this.shut = this.lost = false; this.loses = this.grows = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -308,7 +310,10 @@ scenario('APP-1310 installed plugins and what they may do', async () => {
     door.loses = /\/Disable$/i
     await app.click('Disable Bells', 'button'); await app.see("Couldn't change the plugin"); door.mend()
     await app.see('Disable Bells', { role: 'button' }); assert.equal(await state(), 'Active')
+    // This time the change goes through and only its answer is lost. Show what was saved, without replaying it.
+    door.dropReply = /\/Disable$/i
     await app.click('Disable Bells', 'button'); await app.see('Enable Bells', { role: 'button' }); assert.equal(await state(), 'Disabled')
+    assert.equal(door.log.filter(s => /POST .*\/Disable$/i.test(s)).length, 1); assert.equal(await app.find("Couldn't change the plugin"), undefined)
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(folder + '.json', { force: true }) }
 })
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {

@@ -19,6 +19,11 @@ fn App.got_plugins(mut a: App, v: std.json.Value) {
         if !is_id(id) { continue }
         a.plugins.push(Plugin { id, name: text(p, "Name"), version: text(p, "Version"), status: text(p, "Status"), about: text(p, "Description") })
     }
+    // On Linux a lost answer means checking the server again. Say what happened after that, when we know.
+    if std.mem.take(mut a.plugin_change) is .Some((id, enable)) {
+        let saved = if enable { "Active" } else { "Disabled" }
+        if !a.plugins.any({ p => p.id == id && p.status == saved }) { a.note = "Couldn't change the plugin" }
+    }
 }
 
 fn Plugin.action(p: Plugin) -> str {
@@ -38,14 +43,14 @@ fn App.change_plugin(mut a: App, id: str, enable: bool) {
     let version = ""
     std.url.encode_component(mut version, a.plugins[at].version)
     a.note = ""
+    a.plugin_change = .Some((id.clone(), enable))
     a.ask(.ChangedPlugin, "POST", "/Plugins/$id/$version/$action", "")
 }
 
 /// The change may have reached the server even if the answer was lost. Ask again instead of sending it twice.
 fn App.changed_plugin(mut a: App, status: u64) {
-    if !(a.screen() is .Plugins) { return }
-    if status < 200 || status > 299 { a.note = "Couldn't change the plugin" }
-    a.ask_plugins()
+    if status >= 200 && status <= 299 || !(a.screen() is .Plugins) { a.plugin_change = .None }
+    if a.screen() is .Plugins { a.ask_plugins() }
 }
 
 fn plugins(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
