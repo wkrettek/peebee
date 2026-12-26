@@ -33,6 +33,8 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     for (const how of [{ after: 200000, cut: true }, { after: 5000, cut: true }, { refuse: 503 }, { late: 700 }, { rate: 1e6 }]) await through(mp4, async door => {
       door.next(how); right(await jumps(mp4, `${door.url}/film`, '--jumps 1 --to 1 --seed 1')); if (how.cut) assert.deepEqual([door.log[0].given, door.log[1].from], [how.after, how.after]); if (how.refuse) assert.equal(door.log[1].from, 0)
     })
+    // Slower than the helper waits for a search when the place isn't wanted any more (#411).
+    for (const f of [mp4, mkv]) await through(f, async door => { door.always({ late: 500 }); right(await jumps(f, `${door.url}/film`, '--jumps 3 --seed 1')) })
     const seed = +(process.env.SEED ?? Date.now() % 1e9); let n = seed; const next = () => { n = n + 0x6d2b79f5 | 0; let t = Math.imul(n ^ n >>> 15, 1 | n); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }; console.log(`APP-3509 seed ${seed}`)
     for (const [f, args] of [[mp4, '--jumps 40'], [mkv, '--jumps 40'], [mp4, '--jumps 40 --press 3 --hurry 2000 --kill 7']]) await through(f, async door => { door.always(trouble(next)); right(await jumps(f, `${door.url}/film`, `${args} --seed ${seed}`)); assert.ok(door.log.some(l => l.ended !== 'whole' || l.status === 503)) })
   })
