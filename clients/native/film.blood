@@ -32,6 +32,9 @@ struct Own {
     /// A newer place, which waits until the jump under way has shown something. Else nothing would move while a key is
     /// held, because each press would end the jump before it. Since when that jump is under way, and whether it has.
     later: Option<peebee.film.Mode> = .None, aimed: u64 = 0, glimpsed: bool = false
+    /// The slider is held here, and the jump there has begun behind the picture that stands. `unveil` says that it was let
+    /// go there. The newest place that it was held at waits until the one before is done.
+    veiled: Option<i64> = .None, unveil: bool = false, wish: Option<(i64, i64)> = .None
     /// Since when a picture is missing, or 0, and whether the app knows.
     since: u64 = 0, said: bool = false
     shown: bool = false
@@ -79,13 +82,33 @@ fn Own.seek(mut f: Own, at: f64, loose: f64) needs { std.sys.Clock, std.sys.Stdi
     if !f.on { return }
     f.note("goal")
     for p in std.mem.take(mut f.next) { f.core.give(p) }
+    let there = f.veiled == .Some(micros(at))
     f.settle()
     f.at = micros(at)
     let busy = f.since != 0 && !f.glimpsed
     f.wait()
     if !f.opened { return }
+    if there {
+        f.unveil = true
+        f.aimed = f.since
+        f.glimpsed = false
+        return
+    }
     f.later = .Some(if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact })
     if !busy || f.since - f.aimed >= GLIMPSE_NS { f.aim() }
+}
+/// The slider is held at `at`. It will very probably be let go there, so the jump begins. Not while the film plays, which
+/// needs the decoder for itself.
+fn Own.peek(mut f: Own, at: f64, loose: f64) {
+    if f.opened && !f.going && f.since == 0 { f.wish = .Some((micros(at), micros(loose))) }
+}
+/// It wasn't let go there after all.
+fn Own.unpeek(mut f: Own) needs { std.sys.Clock } {
+    f.wish = .None
+    if f.veiled is .None { return }
+    f.veiled = .None
+    f.wait()
+    f.core.jump(f.at, .Exact)
 }
 /// The newest place gets its turn.
 fn Own.aim(mut f: Own) needs { std.sys.Clock } {
@@ -101,6 +124,9 @@ fn Own.aim(mut f: Own) needs { std.sys.Clock } {
 fn Own.settle(mut f: Own) {
     f.next.clear()
     f.later = .None
+    f.veiled = .None
+    f.unveil = false
+    f.wish = .None
     f.rolling = false
     f.over = false
     f.starved = false
@@ -141,6 +167,7 @@ fn Own.pause(mut f: Own) needs { std.sys.Clock } {
     f.due = 0
 }
 fn Own.resume(mut f: Own) needs { std.sys.Clock } {
+    f.unpeek()
     f.going = true
     if f.opened && f.since == 0 && !f.rolling && !f.starved { f.roll(f.at) }
 }
@@ -248,6 +275,39 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
     ScreenMemory.put(peebee.film.JointHost.pictures(f.joint) + p.slot * bytes, bytes, [about], f.pictures) == 1
 }
 
+/// Does what the core says. Gives false if the film can't go on.
+fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, mut news: Vec<peebee.app.Event>, mut drawn: bool) -> bool needs { std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ScreenMemory } {
+    for act in acts {
+        match act {
+            .Show { picture } => if f.show(picture) {
+                f.glimpsed = true
+                f.note("put")
+                drawn = true
+                if !f.shown {
+                    f.shown = true
+                    news.push(.Film { id: 1, w: picture.w.to_f32() * picture.dot_w.to_f32() / picture.dot_h.to_f32(), h: picture.h.to_f32() })
+                }
+            }
+            .Arrived { at_us: _ } if f.later is .Some(_) => {}
+            .Arrived { at_us } => {
+                f.at = at_us
+                f.until = at_us
+                f.since = 0
+                if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
+            }
+            .Follow { picture } => f.next.push(picture)
+            .Missed { code: _ } if f.later is .Some(_) => f.glimpsed = true
+            .Missed { code: _ } => {
+                f.since = 0
+                news.push(.Media { now: .Paused, at: f.at.to_f64() / 1000000.0 })
+            }
+            .Over => f.over = true
+            .Failed { code: _ } => return false
+        }
+    }
+    true
+}
+
 /// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
 fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool)
     needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, FilmScreen, ScreenMemory }
@@ -280,6 +340,10 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
     let before = f.supply.ordered
     let _ = f.supply.take(mut f.core, line)
     if f.supply.ordered < before { f.note("block here") }
+    if f.unveil {
+        f.unveil = false
+        if !f.act_on(f.core.unveil(), mut news, mut drawn) { return (f.fail(mut news, line), true) }
+    }
     let gone = false
     let buffer = std.bytes.Bytes.new()
     for _ in 0..peebee.film.MESSAGE { buffer.push_byte(0) }
@@ -309,38 +373,12 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                 }
             }
             let .Some(acts) = f.core.hear(it) else { gone = true; break }
-            for act in acts {
-                match act {
-                    .Show { picture } => if f.show(picture) {
-                        f.glimpsed = true
-                        f.note("put")
-                        drawn = true
-                        if !f.shown {
-                            f.shown = true
-                            news.push(.Film { id: 1, w: picture.w.to_f32() * picture.dot_w.to_f32() / picture.dot_h.to_f32(), h: picture.h.to_f32() })
-                        }
-                    }
-                    .Arrived { at_us: _ } if f.later is .Some(_) => {}
-                    .Arrived { at_us } => {
-                        f.at = at_us
-                        f.until = at_us
-                        f.since = 0
-                        if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
-                    }
-                    .Follow { picture } => f.next.push(picture)
-                    .Missed { code: _ } if f.later is .Some(_) => f.glimpsed = true
-                    .Missed { code: _ } => {
-                        f.since = 0
-                        news.push(.Media { now: .Paused, at: f.at.to_f64() / 1000000.0 })
-                    }
-                    .Over => f.over = true
-                    .Failed { code: _ } => return (f.fail(mut news, line), true)
-                }
-            }
+            if !f.act_on(acts, mut news, mut drawn) { return (f.fail(mut news, line), true) }
         }
         if f.glimpsed || std.sys.Clock.now() - f.aimed >= GLIMPSE_NS { f.aim() }
         if gone {
             f.aim()
+            f.unpeek()
             if !f.core.died() { return (f.fail(mut news, line), true) }
             // Where the film is now, and not where the last jump went.
             if f.rolling { f.core.jump(f.place(std.sys.Clock.now()), .Exact) }
@@ -348,6 +386,11 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             f.wait()
             if !f.begin(mut window) { return (f.fail(mut news, line), true) }
             gone = false
+            busy = true
+        }
+        if f.core.state == .Ready && std.mem.take(mut f.wish) is .Some((at, loose)) && f.veiled != .Some(at) {
+            f.veiled = .Some(at)
+            f.core.peek(at, .Snap { slack_us: loose })
             busy = true
         }
         let asked = f.supply.ordered

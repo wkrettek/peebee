@@ -27,7 +27,8 @@ fn Own.sing(mut f: Own, ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, 
         }
     }
     if f.on && f.opened && !f.broken {
-        pour(f.joint, mut f.core, ear)
+        // The sound of a place where the slider is only held isn't wanted yet.
+        if f.veiled is .None { pour(f.joint, mut f.core, ear) }
         // It should know at once that there is room again.
         while f.core.speech() is .Some(words) {
             if peebee.film.JointHost.send(f.joint, words.view_of()) <= 0 { break }

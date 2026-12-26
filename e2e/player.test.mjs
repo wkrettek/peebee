@@ -104,6 +104,23 @@ test('APP-3492 the picture moves while a key is held', { timeout: 30000 }, async
   } finally { door.always({}) }
 })
 
+test('APP-3493 the jump begins when the slider is pressed', { timeout: 40000 }, async () => {
+  door.always({ rate: 5e5 })
+  try {
+    await watching(LONG, async t => {
+      await rest(); const spots = []; for (const s of [70, 45, 20]) spots.push(await slider(s, 90))
+      const up = async () => { const n = eye.ups.length; eye.tell('up'); await until('it is let go', () => eye.ups.length > n, 2000); return eye.ups[n] }
+      const down = async ({ x, y }) => { eye.tell(`move ${x} ${y}`); await eye.still(300); eye.seen.length = 0; await eye.press('down'); await sleep(1200) } // sleep: long enough for the slow line
+      const comes = async ({ to, dot }) => { await until('a picture', () => eye.seen.some(s => s.top >= 0), 5000); await eye.still(600); only(t, eye.seen, to, dot) }
+      // Each piece takes 150 ms to come, and a jump needs more than one.
+      door.always({ late: 150 }); await down(spots[0]); assert.deepEqual(eye.seen.filter(s => s.top >= 0), [], 'nothing is seen while it is held')
+      let at = await up(); await comes(spots[0]); const ms = eye.seen.find(s => s.top >= 0).t - at; assert.ok(ms < 150, `it came ${ms.toFixed(0)} ms after it was let go`)
+      // Held in one place, and let go in another.
+      await down(spots[1]); eye.tell(`move ${spots[2].x} ${spots[2].y}`); await up(); await comes(spots[2])
+    })
+  } finally { door.always({}) }
+})
+
 test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
   await app.click(named('h264.mp4'), 'button'); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   const { x, y } = await slider(18); eye.seen.length = 0; await eye.press(`move ${x} ${y}`, 'click'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })

@@ -471,14 +471,17 @@ fn App.toggle(mut a: App) {
     a.tell_now()
 }
 
+/// The place that a jump to `to` ends at. Jumping to the very end would close the player at once.
+fn Player.within(p: Player, to: f64) -> f64 {
+    let last = if p.length > 1.0 { p.length - 1.0 } else { to }
+    if to < 0.0 { 0.0 } else if to > last { last } else { to }
+}
 fn App.jump(mut a: App, to: f64) { a.jump_near(to, 0.0) }
 /// Goes to `to`, or up to `loose` seconds beside it if the player gets there sooner.
 fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     if a.player.failed { return }
-    // Jumping to the very end would close the player at once.
-    let last = if a.player.length > 1.0 { a.player.length - 1.0 } else { to }
-    a.player.at = if to < 0.0 { 0.0 } else if to > last { last } else { to }
+    a.player.at = a.player.within(to)
     a.player.awake = a.player.at + STAY
     a.player.drag = .None
     a.player.over = .None
@@ -497,10 +500,11 @@ fn App.skip(mut a: App, by: f64) {
     a.player.hop = a.player.at + STAY
     a.want_sheet()
 }
-/// The slider is held at `to`.
-fn App.drag(mut a: App, to: f64) {
+/// The slider is held at `to`, and `loose` as in [[App.jump_near]].
+fn App.drag(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     a.player.drag = .Some(to)
+    if a.host.peeks && a.player.started && !a.player.failed { a.todo.push(.Peek { at: a.player.within(to), loose }) }
     a.want_sheet()
 }
 /// The pointer is over `to`.
@@ -921,7 +925,8 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
         v.describe(0, clock(ticks(at)))
         v.on_drag({ e: ui.DragEvent =>
             let to = length * along(e)
-            match e.kind { .Start | .Move => .Some(Msg.Drag(to)), .End => .Some(Msg.Slide { to, dot: length / std.num.max(e.rect.w - THUMB, 1.0).to_f64() }), .Cancel => .Some(Msg.Undrag) }
+            let dot = length / std.num.max(e.rect.w - THUMB, 1.0).to_f64()
+            match e.kind { .Start | .Move => .Some(Msg.Drag { to, dot }), .End => .Some(Msg.Slide { to, dot }), .Cancel => .Some(Msg.Undrag) }
         })
         // On the button too, because whatever hears the pointer is a stop for the Tab key.
         v.on_input({ move e =>
