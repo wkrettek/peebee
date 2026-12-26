@@ -5,12 +5,12 @@
 //   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N]
 // With --visits somebody only opens and leaves films, N times, some of them before the first picture. Afterwards the app
 // needs no more memory, files and threads than after the tenth.
-// Needs build/peebee-film (clients/film/build.sh). Without it the app would quietly play with the old player.
+// Needs build/peebee-film (clients/film/build.sh). Without it the app would have every film converted, and play none.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-Object.assign(process.env, { CLIENT: 'native', TARGET: 'peebee', PEEBEE_OWN_PLAYER: '1' })
+Object.assign(process.env, { CLIENT: 'native', TARGET: 'peebee' })
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../lib.mjs')
 const { Person } = await import('../clients.mjs'), { Server } = await import('../server.mjs'), { film } = await import('../films.mjs')
 

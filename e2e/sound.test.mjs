@@ -107,7 +107,7 @@ describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSy
   const places = (x, from) => Object.assign(Object.create(Room.prototype), { zero: 0, heard: () => x }).marks().map(m => ({ second: m.second, off: from + m.at / 1e6 - m.second * 1000 }))
   const hear = (name, seconds, ...what) => {
     const out = at(`${name}.out`), said = execFileSync(at('hear'), [HELPER, at(name), out, `${seconds}`, ...what.map(String)], { encoding: 'utf8', timeout: 60000 }); assert.match(said, /exit 0\n$/)
-    return said.split('\n').filter(l => l.startsWith('sound')).map((l, i) => { const [, picture, from, frames, holes] = l.split(' ').map(Number); return { picture, from, frames, holes, sound: left(readFileSync(`${out}.${i}`)) } })
+    return said.split('\n').filter(l => l.startsWith('sound')).map((l, i) => { const [, picture, from, frames, holes, , blocks] = l.split(' ').map(Number); return { picture, from, frames, holes, blocks, sound: left(readFileSync(`${out}.${i}`)) } })
   }
   before(() => { film(at('chirps'), 45); execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', at('hear'), join(import.meta.dirname, '../clients/film/try/hear.c')]) })
   after(() => rmSync(films, { recursive: true, force: true }))
@@ -126,6 +126,13 @@ describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSy
       assert.ok(from >= picture - 1000 && from - picture < 50000, `picture at ${picture} µs, sound from ${from}`); assert.equal(holes, 0)
       const found = places(sound, from / 1000); assert.ok(found.length >= 1 && found[0].second <= from / 1e6 + 1.01, 'a second is missing'); assert.deepEqual(found.filter(m => !(Math.abs(m.off - first - usual) < 6)), [])
     }
+  })
+  test('APP-34955 in a recording the sound needs little reading after a jump', () => {
+    ffmpeg(...PICTURE, ...SOUND(), ...CODE, '-b:v', '4M', '-minrate', '4M', '-maxrate', '4M', '-bufsize', '1M', '-x264-params', 'nal-hrd=cbr', '-c:a', 'ac3', at('wide.ts'))
+    const heard = hear('wide.ts', 1.2, 10e6, 20.5e6, 5013000, 26e6)
+    assert.deepEqual(heard.map(h => [h.holes, h.from - h.picture < 50000]), heard.map(() => [0, true]))
+    // Blocks of 256 KiB, each asked of the app. It was 8 to 13, and the sound of a film that the server converts came half a second late.
+    assert.ok(heard.every(h => h.blocks <= 6), `blocks: ${heard.map(h => h.blocks)}`)
   })
   test('APP-34944 low-rate PCM stays continuous when upsampled', () => {
     const name = 'lowrate.mkv'

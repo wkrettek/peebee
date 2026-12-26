@@ -22,6 +22,7 @@ static unsigned char *input;
 static const float *ring;
 static uint64_t loan, heard, lent[BLOCKS], loans[BLOCKS];
 static struct stat file;
+static unsigned wanted; // Blocks that the sound asked for.
 
 static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static void say(FilmMessage m) { m.version = FILM_VERSION; assert(send(conn, &m, sizeof m, MSG_NOSIGNAL) == sizeof m); }
@@ -39,6 +40,7 @@ static int next(FilmMessage *m, int wait) {
       loans[i] = lent[i] = 0;
     } else if (m->kind == FILM_NEED) {
       uint64_t block = m->need.byte / FILM_BLOCK_BYTES;
+      wanted += m->need.cursor == FILM_AUDIO;
       if (m->need.byte >= (uint64_t)file.st_size) {
         say((FilmMessage){.kind = FILM_NONE, .run = m->run, .none = {.block = block, .cursor = m->need.cursor, .reason = FILM_PAST_END}});
         continue;
@@ -90,9 +92,11 @@ int main(int argc, char **argv) {
   for (int i = 5, out = 0; i < argc; i++) {
     double wait = 0;
     int again = argv[i][0] == 't', asked = 0;
+    unsigned blocks_first = 0;
     if (argv[i][0] == 'w') continue;
     if (i + 1 < argc && argv[i + 1][0] == 'w') wait = atof(argv[i + 1] + 2);
     voice++;
+    wanted = 0;
     if (again) {
       track = atoi(argv[i] + 2);
       say((FilmMessage){.kind = FILM_TRACK, .run = run, .track = {voice, place, track}});
@@ -114,7 +118,7 @@ int main(int argc, char **argv) {
         assert(m.sound.frames && m.sound.place == heard && m.sound.place % FRAMES + m.sound.frames <= FRAMES);
         if (m.sound.voice == voice) {
           assert(asked);
-          if (from < 0) { from = until = m.sound.at_us; first = ms() - began; }
+          if (from < 0) { from = until = m.sound.at_us; first = ms() - began; blocks_first = wanted; }
           if (llabs(m.sound.at_us - until) > 5000) holes++;
           until = m.sound.at_us + m.sound.frames * 1000000LL / 48000;
           frames += m.sound.frames;
@@ -126,8 +130,8 @@ int main(int argc, char **argv) {
       else if (m.kind == FILM_TROUBLE) { printf("trouble %u %u\n", m.trouble.scope, m.trouble.code); if (m.trouble.scope) return 1; break; }
     }
     fclose(f);
-    // picture, first sound, how long, holes, whether it ended, and after how many ms the first came.
-    printf("sound %lld %lld %lld %u %u %.1f\n", (long long)place, (long long)from, (long long)frames, holes, ended, first);
+    // picture, first sound, how long, holes, whether it ended, and after how many blocks and ms the first came.
+    printf("sound %lld %lld %lld %u %u %u %.1f\n", (long long)place, (long long)from, (long long)frames, holes, ended, blocks_first, first);
   }
   close(conn);
   int status;
