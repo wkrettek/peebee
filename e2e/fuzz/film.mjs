@@ -40,7 +40,7 @@ const films = []
 const make = (name, args) => {
   const f = join(dir, name), n = /^(hevc|av1)/.test(name) ? 240 : 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
   for (let i = 0; i < n; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(/late|sound|pieces/.test(name) ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(/late|sound|pieces|record/.test(name) ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 }))
   if (name.startsWith('damaged')) {
     // Holes in the pictures, not in the index: three places of 40 pictures each.
