@@ -838,7 +838,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. |
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
-| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume. |
+| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume, at once, also when the server is slow to answer. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |

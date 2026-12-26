@@ -57,6 +57,28 @@ test "paused" {
     assert feed(mut c) == 0
 }
 
+/// The sound still waits at the place before, and the new one takes a while. In a film that is converted, the two dropped
+/// each other's block without end, and the film stood still.
+test "two places" {
+    let c = at_rest()
+    let _ = c.hear(.Need { run: 1, cursor: .Sound, file: 0, byte: 2 * BLOCK })
+    c.jump(9_000_000, .Exact)
+    let _ = c.hear(.Need { run: 2, cursor: .Picture, file: 0, byte: 40 * BLOCK })
+    assert c.starves()
+    while c.want() is .Some((block, slot)) { if block == 2 { c.fetched(slot, false); break } }
+    assert !c.starves()
+    // Neither does the sound of the new place.
+    let _ = c.hear(.Need { run: 2, cursor: .Sound, file: 0, byte: 50 * BLOCK })
+    assert !c.starves()
+    // While a film is being opened there is no place yet, and what is only read ahead mustn't keep it waiting.
+    let new = Core.new(Shape { size: 100_000_000, blocks: 64 })
+    let _ = new.hear(.Need { run: 0, cursor: .Picture, file: 0, byte: 0 })
+    if new.want() is .Some((_, slot)) { new.fetched(slot, true) }
+    let _ = new.want()
+    let _ = new.hear(.Need { run: 0, cursor: .Picture, file: 0, byte: 99_000_000 })
+    assert new.starves()
+}
+
 /// Three helpers that end at the same place are enough, and elsewhere another one may try.
 test "deaths" {
     let c = at_rest()

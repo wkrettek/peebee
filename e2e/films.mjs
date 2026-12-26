@@ -50,8 +50,10 @@ export const FILMS = {
   'line.mp4': out => encode(out, { seconds: 90, video: x264('veryfast', 48, '-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M', '-x264-params', 'nal-hrd=cbr') }),
   // Small and long, to jump about in.
   'long.mp4': out => encode(out, { seconds: 240, video: x264('ultrafast', 96, '-bf', 2) }),
-  // The server has to convert this one, for our own player.
+  // As downloaded from the web.
   'long.webm': (out, need) => ff('-i', need('long.mp4'), '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', 8, '-g', 120, '-b:v', '1500k', '-c:a', 'libopus', out),
+  // One that our player can't decode, so the server converts it.
+  'long.wmv': (out, need) => ff('-i', need('long.mp4'), '-c:v', 'wmv2', '-g', 120, '-b:v', '3M', '-c:a', 'wmav2', out),
   // Large, for measuring. `plain` is easy to decode: no B-pictures, no loop filter. `real` is what films are like.
   'plain.mp4': out => encode(out, { size: '1920x1080', seconds: 240, video: x264('ultrafast', 96, '-b:v', '8M', '-maxrate', '10M', '-bufsize', '20M'), more: ['-movflags', 'faststart'] }),
   'plain.mkv': (out, need) => ff('-i', need('plain.mp4'), '-c:v', 'copy', '-c:a', 'ac3', out),
