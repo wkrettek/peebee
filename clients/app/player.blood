@@ -180,6 +180,11 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
     a.lost = .None
+    // It was asked while the film's page was open.
+    if a.usual.item == i.id {
+        a.player.source = a.usual.source.clone()
+        a.player.wish = a.usual.sound
+    }
     a.ask_stream()
 }
 
@@ -215,6 +220,9 @@ fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
     all
 }
 
+/// The sound that the server would pick for a film, and the file that it is in.
+struct Usual { item: str = "", source: str = "", sound: i64 = -1 }
+
 /// Whether the server has to be told which sound will be heard. Jellyfin says that a device can play a file as it is, whatever
 /// its sound, if the file marks none as the usual one. The picture would run without any. Peebee looks at the sound, so it isn't asked again.
 fn unsure_of_sound(source: view std.json.Value) -> bool {
@@ -236,6 +244,7 @@ fn App.turned_page(mut a: App) -> bool {
     if !a.host.readies || now == a.page { return false }
     a.page = now
     a.pages += 1
+    a.usual = Usual {}
     !a.page.is_empty()
 }
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
@@ -252,13 +261,18 @@ fn App.ask_ready(mut a: App) {
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false${a.most()},\"DeviceProfile\":$can}")
+    let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
+    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false${a.most()},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     if !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") || !a.ours && unsure_of_sound(s) { return }
+    if !truth(s, "SupportsDirectPlay") { return }
+    if !a.ours && a.usual.item != item && unsure_of_sound(s) {
+        a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: number(s, "DefaultAudioStreamIndex") }
+        return a.ask_ready()
+    }
     // The first button goes on from there, if there is such a place.
     let from = if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }

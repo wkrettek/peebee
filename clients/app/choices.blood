@@ -43,10 +43,11 @@ fn App.order(a: App, library: str) -> (By, bool) {
 fn App.part(a: App, library: str) -> Part { if a.parts.find_index({ p => p.library == library }) is .Some(n) { a.parts[n].clone() } else { Part { library: library.clone() } } }
 fn Part.count(p: Part) -> u64 { p.genres.len() + (if p.seen == .All { 0 } else { 1 }) + (if p.favourites { 1 } else { 0 }) }
 
-/// Where a library's list is asked for.
+/// Where a library's list is asked for. Without the kinds, Jellyfin gives the folders that films are kept in, as in
+/// `Films/Marvel/Iron (2008)`, and not the films.
 fn App.library_path(a: App, library: str) -> str {
     let (by, down) = a.order(library)
-    let out = "/Items?userId=${a.me.user}&parentId=$library&sortBy=${by.asked()}"
+    let out = "/Items?userId=${a.me.user}&parentId=$library&recursive=true&includeItemTypes=Movie,Series,Video,MusicVideo&sortBy=${by.asked()}"
     // Those that are equal are by name, from A on.
     if by != .Name && by != .Random { out.push(",SortName") }
     if down { out.push(if by == .Name { "&sortOrder=Descending" } else { "&sortOrder=Descending,Ascending" }) }
