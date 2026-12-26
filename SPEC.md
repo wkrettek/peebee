@@ -908,6 +908,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1117 | "Add to a list" on the page of a film or an episode shows the playlists that this person may change, and for administrators the collections, each with a tick if it is in there. Pressing one puts it in or takes it out at once, and a refusal brings the tick back and says so. A new playlist can be made there, with the film in it. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-790 | On the web a music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
+| APP-791 | Next song starts the following track at its beginning without leaving the player. It is offered only when another song remains in the album. Automatic advance keeps the same player open too. A film's saved quality limit does not apply to songs. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type. With none, it says "Nothing found". |
 | APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |

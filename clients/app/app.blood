@@ -284,6 +284,7 @@ pub enum Msg {
     Undo
     /// Plays an item from this many ticks on.
     Play { id: str, from: i64 }
+    NextSong
     Toggle
     Skip(f64)
     Jump(f64)
@@ -1029,6 +1030,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
+        .NextSong => if a.player.song && a.item(a.player.next) is .Some(i) { a.play_on(i) }
         .Toggle => a.toggle()
         .Skip(by) => a.skip(by)
         .Jump(to) => a.jump(to)

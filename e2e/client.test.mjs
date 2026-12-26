@@ -490,7 +490,7 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
 })
 
 if (CLIENT === 'web') {
-  scenario('APP-790 play an album, then start with a song', async () => {
+  scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
     assert.equal((await api.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
       LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -499,16 +499,34 @@ if (CLIENT === 'web') {
     try {
       const songs = async () => (await api.items('recursive=true&includeItemTypes=Audio')).Items
       await scan(api, 'four songs', async () => (await songs()).filter(i => i.RunTimeTicks > 0).length === 4)
+      const audioPlans = []
+      await app.page.route('**/PlaybackInfo?*', async route => {
+        const req = route.request(), body = req.postDataJSON()
+        if (body?.DeviceProfile?.DirectPlayProfiles?.some(profile => profile.Type === 'Audio')) audioPlans.push(body)
+        await route.continue()
+      })
+      await app.page.evaluate(() => localStorage.setItem('peebee.kept', JSON.stringify({ quality: 420000 })))
+      await app.page.reload()
       await home(); await library('Records')
       await app.click('Low Water', 'button')
       await app.click('Play album', 'button')
       await app.see('Sand Flats', { role: 'heading' }); await moves()
+      await app.see('Next song', { role: 'button' })
       await app.see('The Ferry', { role: 'heading', ms: 15000 }); await moves()
+      assert.equal(await app.find('Next song', 'button'), undefined)
       await app.see('Play album', { role: 'button', ms: 15000 })
+      await app.click('Play album', 'button')
+      await app.see('Sand Flats', { role: 'heading' }); await moves()
+      await app.click('Pause', 'button')
+      await app.click('Next song', 'button')
+      await app.see('The Ferry', { role: 'heading' }); await moves()
+      await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
       await app.click('Back', 'button'); await app.click('Wind Map', 'button')
       await app.click('East Wind', 'button')
       await app.see('East Wind', { role: 'heading' }); await moves()
       await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+      assert.equal(audioPlans.length, 5)
+      assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
     } finally { await api.del('/Library/VirtualFolders?name=Records') }
   })
 }

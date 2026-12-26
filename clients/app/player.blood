@@ -75,7 +75,7 @@ pub struct Player {
     pub open: bool = false
     pub item: str = ""
     title: str = ""
-    /// The episode that starts by itself after this one, or empty, and whether the server was asked about it.
+    /// The song or episode that starts after this one, or empty. `sought` is for episodes.
     next: str = "", sought: bool = false
     /// Where the film is, or will be once it has started or jumped.
     pub at: f64 = 0.0
@@ -161,21 +161,35 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.screens.push(.Player)
     a.open_film(i, from)
 }
-/// Puts a film into the player.
+/// Finds the next track on the album immediately behind the player.
+fn App.song_after(a: App, song: str) -> str {
+    if a.screens.len() < 2 { return "" }
+    let .Page { id } = a.screens[a.screens.len() - 2] else { return "" }
+    let .Some(s) = a.shelf("tracks/$id") else { return "" }
+    let .Some(n) = s.items.find_index({ i => i.id == song }) else { return "" }
+    if s.items.get_view(n + 1) is .Some(i) { i.id.clone() } else { "" }
+}
+
+/// Puts a film or song into the player.
 fn App.open_film(mut a: App, i: Item, from: f64) {
-    a.player = Player { open: true, item: i.id.clone(), title: i.title.clone(), length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY, before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None } }
+    let song = a.music && i.kind == "Audio"
+    let next = if song { a.song_after(i.id) } else { "" }
+    a.player = Player {
+        open: true, item: i.id.clone(), title: i.title.clone(), song, next
+        length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY
+        before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
+    }
     a.lost = .None
     a.ask_stream()
 }
 
 
 /// The quality that somebody chose, for the server.
-fn App.most(a: App) -> str { if a.likes.quality > 0 { ",\"MaxStreamingBitrate\":${a.likes.quality}" } else { "" } }
+fn App.most(a: App) -> str { if !a.player.song && a.likes.quality > 0 { ",\"MaxStreamingBitrate\":${a.likes.quality}" } else { "" } }
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    a.player.song = a.music && a.item(a.player.item) is .Some(i) && i.kind == "Audio"
     let as_it_is = !a.player.converted
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
     if a.player.wish >= 0 { body = "{\"MediaSourceId\":\"${a.player.source}\",\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
@@ -384,11 +398,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         .Paused => a.player.going = false
         .Ended => {
             if a.player.song {
-                let song = a.player.item.clone()
-                a.stop_playing()
-                if a.screen() is .Page { id } && a.shelf("tracks/$id") is .Some(s) && s.items.find_index({ i => i.id == song }) is .Some(n) && n + 1 < s.items.len() {
-                    a.play(s.items[n + 1].id.clone(), 0.0)
-                }
+                if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
                 return
             }
             // A player may be a little off at the end. One that stops long before that has come to where the file
@@ -470,7 +480,7 @@ fn App.stop_playing(mut a: App) {
     }
     if missed { a.enter() }
 }
-/// The next episode, in the same player. The full screen stays, and so does the page behind it.
+/// The next song or episode in the same player. The full screen stays, as does the page behind it.
 fn App.play_on(mut a: App, i: Item) {
     a.missed = a.end_film()
     a.open_film(i, 0.0)
@@ -658,7 +668,7 @@ fn App.ask_previews(mut a: App) {
 
 /// An episode is followed by the next one of its show, also across seasons.
 fn App.ask_next(mut a: App) {
-    if a.player.sought { return }
+    if a.player.song || a.player.sought { return }
     a.player.sought = true
     let .Some(i) = a.item(a.player.item) else { return }
     if i.show.is_empty() { return }
@@ -921,6 +931,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     v.space()
                     heading(mut v, "album", i.album)
                     quiet(mut v, "artist", i.artist, t)
+                    if !p.next.is_empty() { button(mut v, "next-song", "Next song", .NextSong) }
                     v.space()
                 }
                 if p.failed {
@@ -999,6 +1010,7 @@ fn chooser(all: Vec<(str, bool, Msg)>, mut v: ui.View<Msg>) {
 /// Which ones make a difference for this film, and the one that is on.
 fn App.rates(a: App) -> Vec<i64> {
     let out: Vec<i64> = [0]
+    if a.player.song { return out }
     for r in QUALITIES { if r < a.player.bitrate || r == a.likes.quality { out.push(r) } }
     out
 }
