@@ -155,6 +155,11 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     if a.caller.token is .Some(t) && st.sessions.get_view(t) is .Some(s) && st.user(s.user) is .Some(u) {
         a.me = .Some(Me { id: u.id, admin: u.admin, token: t })
     }
+    if a.caller.token is .Some(t) && st.scripts.contains(t) {
+        if listed(OPEN, a.route) { return }
+        a.me = .Some(scripts.who(a, t, listed(ACCOUNTS, a.route))?)
+        return
+    }
     let .Some(me) = a.me else {
         if listed(OPEN, a.route) { return }
         fail Refuse { status: 401 }
@@ -195,6 +200,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if activity.route(a, st)? is .Some(o) { return o }
     if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
+    if scripts.route(a, mut st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }

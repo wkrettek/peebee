@@ -337,6 +337,8 @@ pub struct State {
     pub settings: settings.Settings = settings.Settings.usual()
     /// Who has been here since the start, and the names that administrators gave to devices.
     pub lives: Vec<devices.Live> = [], pub names: Map<str, str> = Map.new()
+    /// What scripts sign in with.
+    pub scripts: Map<Id, scripts.Key> = Map.new()
     /// The scan of everything, as people see it.
     pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
@@ -424,6 +426,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     }
     st.settings = settings.load()?
     st.names = devices.names()?
+    st.scripts = scripts.load()?
     st.task = tasks.load()?
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version, seen FROM sessions".query_as<SessionRow>()? {
