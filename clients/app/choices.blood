@@ -1,0 +1,183 @@
+/// Sorting a library, and showing only part of it. The server does both, so it is the same with Jellyfin.
+namespace peebee.app
+
+@derive(Copy, Eq)
+pub enum By { Name, Added, Released, Length, Watched, Random }
+const BYS: [By; 6] = [.Name, .Added, .Released, .Length, .Watched, .Random]
+
+/// What a button says, what is saved, and what the server is asked for.
+fn By.label(b: By) -> str { match b { .Name => "Name", .Added => "Date added", .Released => "Release date", .Length => "Length", .Watched => "Last watched", .Random => "Random" } }
+fn By.asked(b: By) -> str { match b { .Name => "SortName", .Added => "DateCreated", .Released => "PremiereDate", .Length => "Runtime", .Watched => "DatePlayed", .Random => "Random" } }
+/// The two ways round, the usual one first. It is `down` for dates, because what is new comes first there.
+fn By.ways(b: By) -> [(str, bool); 2] {
+    match b {
+        .Name | .Random => [("A to Z", false), ("Z to A", true)]
+        .Added | .Released => [("Newest first", true), ("Oldest first", false)]
+        .Length => [("Shortest first", false), ("Longest first", true)]
+        .Watched => [("Latest first", true), ("Longest ago first", false)]
+    }
+}
+
+/// How one library is sorted. Kept after closing the client.
+@derive(std.Json, Eq)
+pub struct Order { pub library: str, pub by: str, pub down: bool }
+/// More libraries than this are forgotten, the oldest first.
+const ORDERS: u64 = 50
+
+/// What a library shows. Not kept, because films seem lost to whoever has forgotten that.
+@derive(Copy, Eq)
+pub enum Viewed { All, Unwatched, Watched }
+pub struct Part { pub library: str, pub seen: Viewed = .All, pub favourites: bool = false, pub genres: Vec<str> = [] }
+
+/// Which choices are open above a library.
+@derive(Copy, Eq)
+pub enum Choices { Closed, Sorting, Filtering }
+
+fn App.order(a: App, library: str) -> (By, bool) {
+    if a.likes.orders.find_index({ o => o.library == library }) is .Some(n) {
+        for b in BYS { if b.asked() == a.likes.orders[n].by { return (b, a.likes.orders[n].down) } }
+    }
+    (.Name, false)
+}
+
+fn App.part(a: App, library: str) -> Part { if a.parts.find_index({ p => p.library == library }) is .Some(n) { a.parts[n].clone() } else { Part { library: library.clone() } } }
+fn Part.count(p: Part) -> u64 { p.genres.len() + (if p.seen == .All { 0 } else { 1 }) + (if p.favourites { 1 } else { 0 }) }
+
+/// Where a library's list is asked for.
+fn App.library_path(a: App, library: str) -> str {
+    let (by, down) = a.order(library)
+    let out = "/Items?userId=${a.me.user}&parentId=$library&sortBy=${by.asked()}"
+    // Those that are equal are by name, from A on.
+    if by != .Name && by != .Random { out.push(",SortName") }
+    if down { out.push(if by == .Name { "&sortOrder=Descending" } else { "&sortOrder=Descending,Ascending" }) }
+    let p = a.part(library)
+    let only: Vec<str> = []
+    if p.seen == .Watched { only.push("IsPlayed") }
+    if p.seen == .Unwatched { only.push("IsUnplayed") }
+    if p.favourites { only.push("IsFavorite") }
+    if !only.is_empty() { out.push("&filters=${std.text.join(only, ",")}") }
+    if !p.genres.is_empty() {
+        out.push("&genres=")
+        std.url.encode_component(mut out, std.text.join(p.genres, "|"))
+    }
+    out
+}
+
+fn App.open_choices(mut a: App, which: Choices) {
+    let .Library { id, name: _ } = a.screen() else { return }
+    a.choices = if a.choices == which { .Closed } else { which }
+    a.more_genres = 0
+    if a.choices == .Filtering { a.ask(.Genres { library: id.clone() }, "GET", "/Genres?userId=${a.me.user}&parentId=$id&sortBy=SortName", "") }
+}
+
+fn App.got_genres(mut a: App, library: str, v: std.json.Value) {
+    let names: Vec<str> = []
+    for i in items_in(v) { names.push(i.title.clone()) }
+    a.genres_of = library.clone()
+    a.genres = names
+}
+
+fn App.sort_by(mut a: App, by: By, down: bool) {
+    let .Library { id, name: _ } = a.screen() else { return }
+    a.likes.orders.retain { o => o.library != id }
+    if by != .Name || down { a.likes.orders.push(Order { library: id.clone(), by: by.asked(), down }) }
+    if a.likes.orders.len() > ORDERS { let _ = try a.likes.orders.remove(0) }
+    a.keep_likes()
+    a.list_anew()
+}
+
+/// Changes what the library on the screen shows.
+fn App.show_part(mut a: App, what: Only) {
+    let .Library { id, name: _ } = a.screen() else { return }
+    let p = a.part(id)
+    match what {
+        // Pressed once more, it no longer counts.
+        .Seen(s) => p.seen = if p.seen == s { .All } else { s }
+        .Favourites => p.favourites = !p.favourites
+        .Genre(name) => if p.genres.contains(name) { p.genres.retain { g => g != name } } else { p.genres.push(name.clone()) }
+        .Everything => p = Part { library: id.clone() }
+    }
+    a.parts.retain { x => x.library != id }
+    if p.count() > 0 { a.parts.push(p) }
+    a.list_anew()
+}
+
+pub enum Only { Seen(Viewed), Favourites, Genre(str), Everything }
+
+fn App.list_anew(mut a: App) {
+    a.note = ""
+    a.failed = []
+    a.far = .Some(false)
+    a.enter()
+}
+
+/// The two buttons above a library, and the choices of the one that is open.
+fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (by, down) = a.order(id)
+    let p = a.part(id)
+    let n = p.count()
+    v.row("choose", ui.Box { gap: BESIDE }) { mut v =>
+        let sort = "Sort: ${by.label()}"
+        shown_button(mut v, "sort", sort, sort, a.choices == .Sorting, if a.choices == .Sorting { "open" } else { "" }, .Choices(.Sorting))
+        let filter = if n == 0 { "Filter" } else { "Filter ($n)" }
+        shown_button(mut v, "filter", filter, filter, a.choices == .Filtering || n > 0, if a.choices == .Filtering { "open" } else { "" }, .Choices(.Filtering))
+        if n > 0 { button(mut v, "everything", "Show all", .Only(.Everything)) }
+    }
+    if a.choices == .Closed { return }
+    v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
+        if a.choices == .Sorting {
+            let all: Vec<Chip> = []
+            for b in BYS { all.push(Chip { label: b.label(), on: b == by, does: Does.Sort(b, b.ways()[0].1) }) }
+            chips(mut v, "by", all)
+            if by != .Random {
+                let ways: Vec<Chip> = []
+                for (label, d) in by.ways() { ways.push(Chip { label: label.clone(), on: d == down, does: Does.Sort(by, d) }) }
+                chips(mut v, "way", ways)
+            }
+            return
+        }
+        chips(mut v, "seen", [Chip { label: "Unwatched", on: p.seen == .Unwatched, does: Does.Unwatched }, Chip { label: "Watched", on: p.seen == .Watched, does: Does.Watched }, Chip { label: "Favourites", on: p.favourites, does: Does.Favourites }])
+        if a.genres_of != id || a.genres.is_empty() { return }
+        let all: Vec<Chip> = []
+        let room = v.width() - 2.0 * EDGE
+        let names: Vec<str> = []
+        for g in a.genres { names.push(wrap(mut v, g, BUTTON_FONT, room - AROUND, 1)[0].clone()) }
+        // The Tab key only goes to what is in the window, so the rest is behind a button and not further down.
+        let most: u64 = if v.height() >= 600.0 { 3 } else { 1 }
+        let on = on_lines(mut v, names, room)
+        let first = if a.more_genres < on.len() { a.more_genres } else { 0 }
+        for l in first..std.num.min(first + most, on.len()) { for n in on[l].0..on[l].1 { all.push(Chip { label: a.genres[n].clone(), on: p.genres.contains(a.genres[n]), does: Does.Genre }) } }
+        chips(mut v, "genres", all)
+        if on.len() > most { button(mut v, "more", "More genres", .MoreGenres(first + most)) }
+    }
+}
+
+/// A choice, and whether it is taken.
+struct Chip { label: str, on: bool, does: Does }
+@derive(Copy)
+enum Does { Sort(By, bool), Unwatched, Watched, Favourites, Genre }
+
+fn Chip.msg(c: Chip) -> Msg {
+    match c.does {
+        .Sort(by, down) => .SortBy { by, down }
+        .Unwatched => .Only(.Seen(.Unwatched))
+        .Watched => .Only(.Seen(.Watched))
+        .Favourites => .Only(.Favourites)
+        .Genre => .Only(.Genre(c.label.clone()))
+    }
+}
+
+/// Choices side by side, on as many lines as they need.
+fn chips(mut v: ui.View<Msg>, key: str, all: Vec<Chip>) {
+    let room = v.width() - 2.0 * EDGE
+    let names: Vec<str> = []
+    for c in all { names.push(wrap(mut v, c.label, BUTTON_FONT, room - AROUND, 1)[0].clone()) }
+    let on = on_lines(mut v, names, room)
+    v.col(key, ui.Box { gap: 8.0 }) { mut v =>
+        for l in 0..on.len() {
+            v.row_ix(l, ui.Box { gap: BESIDE }) { mut v =>
+                for n in on[l].0..on[l].1 { shown_button(mut v, all[n].label, all[n].label, names[n], all[n].on, if all[n].on { "chosen" } else { "" }, all[n].msg()) }
+            }
+        }
+    }
+}

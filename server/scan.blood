@@ -31,6 +31,11 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             .Some(j.reply())
         }
         "GET libraries/availableoptions" => .Some(choices(a))
+        "POST library/media/updated" => {
+            let _ = a.user()?
+            told(peebee.body_of(req)?, mut st)?
+            .Some(peebee.status(204))
+        }
         "POST library/refresh" => {
             let _ = a.admin()?
             st.scan_all()
@@ -38,6 +43,21 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         _ => .None
     }
+}
+
+/// Looks at the places that a program names, such as the one that brought a film.
+priv fn told(v: std.json.Value, mut st: peebee.State) fails { peebee.Refuse } {
+    if !v.is_object() { fail peebee.Refuse { status: 400 } }
+    let .Some(all) = v.get_view("Updates") else { return }
+    let places: Vec<str> = []
+    // Text has a length too.
+    if all.is_null() || all.is_object() || all.as_str() is .Some(_) { fail peebee.Refuse { status: 400 } }
+    for n in 0..all.len() {
+        let path = if all.at_view(n) is .Some(one) { peebee.field(one, "Path") } else { "" }
+        if path.is_empty() { fail peebee.Refuse { status: 400 } }
+        places.push(path)
+    }
+    for p in places { st.look_in(p, .None) }
 }
 
 /// The library that an administrator names.
@@ -183,7 +203,7 @@ priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peeb
 priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
-    if name.is_empty() || (!kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" && kind != "music") { fail peebee.Refuse { status: 400 } }
+    if name.is_empty() || !peebee.Library.supports(kind) { fail peebee.Refuse { status: 400 } }
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
     let folders = named_folders(a, req)?
     let watched = true
@@ -243,8 +263,8 @@ struct Job {
 }
 
 /// What a scan brings back. `unread` and `again` are in [[peebee.Late]].
-/// `nameless` is what has a name that isn't UTF-8.
-struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "", nameless: Vec<str> = [] }
+/// `nameless` is what has a name that isn't UTF-8, and `closed` are folders that the server may not read.
+struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "", nameless: Vec<str> = [], closed: Vec<str> = [] }
 
 /// Scans whenever `bell` rings, until it is closed.
 pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
@@ -282,6 +302,10 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
                 st.nameless = haul.nameless.len()
                 if st.nameless > 0 { std.sys.Stdio.eprintln("peebee: not listed, because the names aren't UTF-8: ${haul.nameless[0]}${if st.nameless > 1 { " and ${st.nameless - 1} more" } else { "" }}. Give them other names; convmv does many at once") }
             }
+            if job.only.is_empty() && haul.closed.len() != st.closed {
+                st.closed = haul.closed.len()
+                if st.closed > 0 { std.sys.Stdio.eprintln("peebee: may not read ${haul.closed[0]}${if st.closed > 1 { " and ${st.closed - 1} more" } else { "" }}, so what is in there is missing. docs/installing.md says how to allow it") }
+            }
             if st.notice.learn(haul.seen, job.only.is_empty(), st.libraries, haul.mounts, std.sys.Clock.now() / 1000000) is .Some(advice) { std.sys.Stdio.eprintln("peebee: $advice") }
         }
         peebee.finished(errands, 1, waker)
@@ -311,6 +335,12 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
     for o in only.clone() {
         let (dir, name) = (std.path.parent(o) ?? "", std.path.file_name(o) ?? "")
         let (stem, ext) = peebee.names.split_ext(name)
+        // So does a film's part.
+        let (whole, part) = peebee.names.split_part(stem)
+        if part > 0 && peebee.names.is_video(ext) {
+            for i in st.items { if i.kind is .Movie | .Video && (std.path.parent(i.path) ?? "") == dir && peebee.names.split_part(peebee.names.split_ext(std.path.file_name(i.path) ?? "").0).0.eq_ignore_ascii_case(whole) { only.push(i.path.clone()) } }
+            continue
+        }
         if ext != "nfo" && peebee.beside.codec(ext) is .None { continue }
         for i in st.items {
             if !i.kind.plays() || (std.path.parent(i.path) ?? "") != dir { continue }
@@ -382,7 +412,7 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
                 out.seen.places.push(move real)
             }
             let texts = texts_in(inside)
-            let art = art_in(root, inside, false, mut out)
+            let art = art_in(root, inside, l.kind == "tvshows", mut out)
             let top: Vec<std.sys.Stat> = []
             if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))) is .Ok(st) { top.push(st) }
             let joined: Set<str> = Set.new()
@@ -399,7 +429,7 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
                     artist(l.id, root, e, job, bell, state, mut out)
                     continue
                 }
-                let _ = scan_entry(l, root, e, texts, art, top, job, bell, state, mut out)
+                let _ = scan_entry(l, root, e, inside, texts, art, top, job, bell, state, mut out)
             }
         }
     }
@@ -426,6 +456,7 @@ priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee
     let std.os.DirListing { entries: all, invalid } = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { kind, .. } => {
         out.unread.push(dir.clone())
         if passing(kind) { out.again = true }
+        if kind is .Denied && !out.closed.contains(dir) { out.closed.push(dir.clone()) }
         return []
     } }
     for raw in invalid { out.nameless.push("${std.path.join(dir, std.text.from_utf8_lossy(raw))}") }
@@ -521,8 +552,9 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
         if passing(kind) { out.again = true }
         return
     } }
-    i.size = st.len.to_i64()
-    i.modified = st.modified.ns
+    let (size, modified) = peebee.probe.extent(i.path, st.len.to_i64(), st.modified.ns)
+    i.size = size
+    i.modified = modified
     // What was there before it stays until the new one is whole.
     if out.seen.growing(i.path, i.modified, job.now, job.asked) {
         out.unread.push(i.path.clone())
@@ -591,8 +623,7 @@ priv const DEEPEST: u64 = 16
 /// Look for a show or a film. A film is a folder with a video in it, or a video on its own. A folder without a video of its own, or
 /// with several films side by side, is a box set, a letter or the like, so what is inside it counts too.
 /// `above` says which folders this one is in. Gives back whether it found anything.
-priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: Map<str, Vec<str>>, art: peebee.art.Folder, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) -> bool needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    if lib.kind == "tvshows" && !(e.kind is .Dir) { return false }
+priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, beside: Vec<std.sys.DirEntry>, texts: Map<str, Vec<str>>, art: peebee.art.Folder, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) -> bool needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let library = lib.id
     let path = std.path.join(root, e.name)
     if job.stumble.passes(path) {
@@ -601,6 +632,16 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     }
     if !(e.kind is .Dir) {
         if !is_film(e) { return false }
+        if lib.kind == "tvshows" {
+            loose(library, move path, peebee.names.split_ext(e.name).0.clone(), texts, art, job, bell, state, mut out)
+            return true
+        }
+        let parts = parts_of(e.name, beside)
+        // Each file comes by itself, and a later part goes with the first.
+        if !parts.is_empty() && parts[0] != e.name {
+            add_part(library, job.secret.id("Movie", std.path.join(root, parts[0])), path, texts, job, bell, state, mut out)
+            return true
+        }
         add_film(library, job.secret.id("Movie", path), peebee.names.split_ext(e.name).0, path, art, false, texts, job, bell, state, mut out)
         return true
     }
@@ -620,6 +661,10 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     let id = job.secret.id("Movie", path)
     let own_art = art_in(path, inside, false, mut out)
     let own_texts = texts_in(inside)
+    if disc_in(path, inside, mut out) is .Some(main) {
+        add_film(library, id, e.name, main, own_art, true, own_texts, job, bell, state, mut out)
+        return true
+    }
     let films = side_by_side(e.name, inside)
     if films.is_empty() && inside.any({ f => is_film(f) && !is_aside(f) }) {
         let .Some(at) = film_in(inside) else { return false }
@@ -629,14 +674,17 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
             // A loose film beside folders of films: this one is a box, and not named for it.
             let file = std.path.join(path, inside[at].name)
             add_film(library, job.secret.id("Movie", file), peebee.names.split_part(stem).0, file, own_art, false, own_texts, job, bell, state, mut out)
+            add_parts(library, job.secret.id("Movie", file), file, inside, own_texts, job, bell, state, mut out)
             return true
         }
         let files = whole(path, versions_in(e.name, inside), job, mut out)
         // None is whole, so whatever was there stays as it was.
         if files is .None { return true }
         let paths = files ?? []
-        add_film(library, id, e.name, if paths.is_empty() { std.path.join(path, inside[at].name) } else { paths[0].clone() }, own_art, true, own_texts, job, bell, state, mut out)
+        let main = if paths.is_empty() { std.path.join(path, inside[at].name) } else { paths[0].clone() }
+        add_film(library, id, e.name, main, own_art, true, own_texts, job, bell, state, mut out)
         with_versions(id, if paths.is_empty() { [] } else { paths[1..].to_vec() }, own_texts, job, bell, state, mut out)
+        add_parts(library, id, main, inside, own_texts, job, bell, state, mut out)
         return true
     }
     for at in films {
@@ -645,7 +693,9 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
         // The one that the folder is named after stays the folder's when others join it.
         let own = stem == e.name
         let title = peebee.names.split_part(stem).0
-        add_film(library, if own { id } else { job.secret.id("Movie", file) }, title, file, own_art, own, own_texts, job, bell, state, mut out)
+        let film = if own { id } else { job.secret.id("Movie", file) }
+        add_film(library, film, title, file, own_art, own, own_texts, job, bell, state, mut out)
+        add_parts(library, film, file, inside, own_texts, job, bell, state, mut out)
     }
     let any = !films.is_empty()
     if films_below(lib, path, inside, own_texts, own_art, above, .None, job, bell, state, mut out) { any = true }
@@ -654,6 +704,30 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     let .Some(at) = film_in(inside) else { return false }
     add_film(library, id, e.name, std.path.join(path, inside[at].name), own_art, true, own_texts, job, bell, state, mut out)
     true
+}
+
+/// The film on a disc that was copied whole into `dir`: the largest title of a DVD, by its first file, or the largest
+/// stream of a Blu-ray. Nothing if there is a film of the usual kind too, or no disc.
+priv fn disc_in(dir: str, inside: Vec<std.sys.DirEntry>, mut out: Haul) -> Option<str> needs { peebee.notice.Kernel, std.sys.Fs } {
+    if inside.any({ f => is_film(f) }) { return .None }
+    let (at, files) = (dir.clone(), inside.clone())
+    for step in ["video_ts", "bdmv", "stream"] {
+        let .Some(n) = files.find_index({ f => f.kind is .Dir && f.name.eq_ignore_ascii_case(step) }) else { continue }
+        at = std.path.join(at, files[n].name)
+        files = listing(at, mut out)
+    }
+    let sizes: Map<str, i64> = Map.new()
+    for f in files {
+        let low = std.text.ascii_lower_str(f.name)
+        // `VTS_02_0.VOB` is a menu. ffmpeg has no way to say a `|` in a name when it joins files.
+        let title = if low.starts_with("vts_") && low.ends_with(".vob") && low.len() == 12 && low.byte(7) != '0' && !at.contains("|") { "${f.name[0..7]}1${f.name[8..]}" } else if low.ends_with(".m2ts") && at != dir { f.name.clone() } else { continue }
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(at, f.name))) catch { std.sys.IoError { .. } => continue }
+        let before = sizes.get_cloned(title) ?? 0
+        sizes.insert(title, before + st.len.to_i64())
+    }
+    let best: Option<(str, i64)> = .None
+    for (name, size) in move sizes.into_entries() { if files.any({ f => f.name == name }) && !(best is .Some((b, s)) && (s > size || s == size && b < name)) { best = .Some((name, size)) } }
+    if best is .Some((name, _)) { .Some(std.path.join(at, name)) } else { .None }
 }
 
 /// Whether `f` is a folder to look for films in. `own` is the film whose folder it is in, if any.
@@ -676,7 +750,7 @@ priv fn films_below(lib: peebee.Library, path: str, inside: Vec<std.sys.DirEntry
     let any = false
     for f in inside {
         if ends(job, bell, state) { return any }
-        if may_hold(own, f) && scan_entry(lib, path, f, texts, art, chain, job, bell, state, mut out) { any = true }
+        if may_hold(own, f) && scan_entry(lib, path, f, inside, texts, art, chain, job, bell, state, mut out) { any = true }
     }
     any
 }
@@ -700,6 +774,34 @@ priv fn add_film(library: peebee.Id, id: peebee.Id, name: str, path: str, art: p
         }
     }
     add(peebee.Item { id, kind: .Movie, library, parent: library, sort: peebee.names.sort_name(called), search: peebee.names.fold(called), year, note, name: called, path: path.clone(), poster, poster_modified, images }, texts, job, bell, state, mut out)
+}
+
+/// The parts of the film that `name` is one of, such as `cd1` and `cd2`, in order. Empty if it is all there is.
+priv fn parts_of(name: str, files: Vec<std.sys.DirEntry>) -> Vec<str> {
+    let (base, own) = peebee.names.split_part(peebee.names.split_ext(name).0)
+    if own == 0 { return [] }
+    let all: Vec<(i64, str)> = []
+    for f in files {
+        if !is_film(f) || is_aside(f) { continue }
+        let (b, n) = peebee.names.split_part(peebee.names.split_ext(f.name).0)
+        if n > 0 && b.eq_ignore_ascii_case(base) && !all.any({ x => x.0 == n }) { all.push((n, f.name.clone())) }
+    }
+    if all.len() < 2 { return [] }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    all.map({ x => x.1.clone() })
+}
+
+/// Adds what comes behind `path`, the first part of the film `id`.
+priv fn add_parts(library: peebee.Id, id: peebee.Id, path: str, files: Vec<std.sys.DirEntry>, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let first = std.path.file_name(path) ?? ""
+    let all = parts_of(first, files)
+    if all.is_empty() || all[0] != first { return }
+    for name in all[1..] { add_part(library, id, std.path.join(std.path.parent(path) ?? "", name), texts, job, bell, state, mut out) }
+}
+priv fn add_part(library: peebee.Id, film: peebee.Id, path: str, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let stem = peebee.names.split_ext(std.path.file_name(path) ?? "").0
+    let name = peebee.names.title_in(peebee.names.split_part(stem).0)
+    add(peebee.Item { id: job.secret.id("Part", path), kind: .Video, library, parent: film, sort: peebee.names.sort_name(stem), search: peebee.names.fold(name), year: peebee.names.year_in(stem), name, path: path.clone() }, texts, job, bell, state, mut out)
 }
 
 /// Which of the files in a film's folder are versions of it, the one to play first at the front.
@@ -873,14 +975,17 @@ priv fn by_season(inside: Vec<std.sys.DirEntry>) -> Vec<Vec<std.sys.DirEntry>> {
 }
 priv fn season_in(folder: str) -> i64 { if peebee.names.season_of_show(folder) is .Some((_, n)) { n } else { -1 } }
 
-/// Goes through a show's folders. It is known by the one that it was known by before, or else by the first.
+/// Goes through a show's folders. It is known by its name, as if it had one folder, so that what was watched stays when a
+/// season's folder goes. A show that was here before, known by one of its folders, stays known by that.
 priv fn in_seasons(lib: peebee.Library, root: str, all: Vec<std.sys.DirEntry>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let paths = all.map({ e => std.path.join(root, e.name) })
     if paths.any({ p => job.stumble.passes(p) }) {
         for p in paths { out.unread.push(p.clone()) }
         return
     }
-    let at = paths[paths.find_index({ p => job.shows.contains(job.secret.id("Series", p)) }) ?? 0].clone()
+    let own = std.path.join(root, peebee.names.show_name(all[0].name))
+    let known = if job.shows.contains(job.secret.id("Series", own)) { Option<u64>.None } else { paths.find_index({ p => job.shows.contains(job.secret.id("Series", p)) }) }
+    let at = if season_in(all[0].name) < 0 { paths[0].clone() } else if known is .Some(n) { paths[n].clone() } else { own }
     let folders: Vec<Folder> = []
     for n in 0..all.len() { folders.push(Folder { path: paths[n].clone(), name: all[n].name.clone(), season: if season_in(all[n].name) >= 0 { .Some(season_in(all[n].name)) } else { .None }, inside: listing(paths[n], mut out) }) }
     show(lib, at, folders, job, bell, state, mut out)
@@ -919,6 +1024,16 @@ priv fn show(lib: peebee.Library, at: str, folders: Vec<Folder>, job: Job, bell:
         }
         out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: padded(n), search: peebee.names.fold(title), name: title, number: .Some(n), series: .Some(series), path: first.clone(), poster, poster_modified, images } })
     }
+}
+
+/// An episode beside the shows' folders. Its name may not say which show it is from, so it has none (DIFF-5080).
+priv fn loose(library: peebee.Id, move path: str, move name: str, texts: Map<str, Vec<str>>, art: peebee.art.Folder, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if peebee.names.is_extra(name) { return }
+    let (season_number, number) = peebee.names.episode_numbers(name, "")
+    let sort = ""
+    for n in [season_number, number] { if n is .Some(x) { sort = "$sort${padded(x)} " } }
+    let (poster, poster_modified) = peebee.art.poster(art, [std.text.ascii_lower_str(name)], false, true, job.pictures)
+    add(peebee.Item { id: job.secret.id("Episode", path), kind: .Episode, library, parent: library, sort: "$sort${peebee.names.sort_name(name)}", search: peebee.names.fold(name), name, number, season_number, path, poster, poster_modified }, texts, job, bell, state, mut out)
 }
 
 /// Goes through `dir`, a show's own folder or one inside it called `folder`. `season` is what the folders so

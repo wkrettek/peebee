@@ -229,7 +229,8 @@ pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
     }
     // `Name - 15` and `Name - 15 - Title`, also when the folder calls the show something else
     for i in 1..bs.len {
-        if !low[i..].starts_with("- ") || bs[i - 1] != ' ' { continue }
+        // Only a dash may be sliced at: within a letter such as `é` the server would stop.
+        if bs[i] != '-' || bs[i - 1] != ' ' || !low[i..].starts_with("- ") { continue }
         if number_at(bs, i + 2) is .Some((n, end)) && end - i <= 5 && (end == bs.len || low[end..].starts_with(" - ")) { return (season, .Some(n)) }
     }
     // `1of3`, and `Part 1`, as short series are named
@@ -468,7 +469,7 @@ test "episodes and seasons by the names of their files" {
         assert episode_numbers(name, "kilo") == (.None, .Some(number))
     }
     assert episode_numbers("The 100 05", "the 100") == (.None, .Some(5))
-    for name in ["plain", "Yes1e2", "The 100", "2001 A Name", "Kilo 1080p", "Kilo 1920x1080", "3 Friends", "100% Name", "Kilo", "Kilometre 5", ""] {
+    for name in ["plain", "Yes1e2", "The 100", "2001 A Name", "Kilo 1080p", "Kilo 1920x1080", "3 Friends", "100% Name", "Kilo", "Kilometre 5", "", "Été à l’ombre", "海 の 日"] {
         assert episode_numbers(name, "kilo") == (.None, .None)
     }
     for name in ["Kilo S01E01-E02", "Kilo S01E01E02", "Kilo S01E01-02 - Name", "Kilo S01E01-S01E02", "Kilo 1x01-1x02", "Kilo 1x01-02", "Kilo Episode 1-2", "Kilo.s01e01-e02.1080p"] { assert last_episode(name, 1) == .Some(2) }

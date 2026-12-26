@@ -10,20 +10,28 @@ priv struct Known { path: str, size: i64, modified: i64 }
 /// What goes with an item. With a `folder` that is all of it, or else its `files` and what is named like them.
 priv struct Job { files: Vec<Known>, folder: str = "" }
 
-priv fn belongs(it: peebee.Item, id: peebee.Id) -> bool { it.id == id || it.series == .Some(id) || it.season == .Some(id) }
+priv fn belongs(it: peebee.Item, id: peebee.Id) -> bool { it.id == id || it.kind is .Video && it.parent == id || it.series == .Some(id) || it.season == .Some(id) }
+
+priv fn called(path: str, name: str) -> bool { (std.path.file_name(path) ?? "").eq_ignore_ascii_case(name) }
 
 /// Nothing for what can't be deleted by itself, such as a season without a folder of its own.
 priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
     if !(i.kind is .Movie | .Episode | .Season | .Series) { return .None }
     let files: Vec<Known> = []
     for it in st.items {
-        if !it.kind.plays() || !belongs(it, i.id) { continue }
+        if !(it.kind is .Movie | .Episode) || !belongs(it, i.id) { continue }
         files.push(Known { path: it.path.clone(), size: it.size, modified: it.modified })
         for v in it.versions { files.push(Known { path: v.path.clone(), size: v.size, modified: v.modified }) }
     }
     let folder = match i.kind {
         .Series => i.path.clone()
-        .Movie => std.path.parent(i.path) ?? ""
+        .Movie => {
+            let dir = std.path.parent(i.path) ?? ""
+            let up = std.path.parent(dir) ?? ""
+            // A disc's files lie deeper. A folder that is only called like one of a disc's isn't one.
+            if called(dir, "stream") && called(up, "bdmv") { dir = std.path.parent(up) ?? "" } else if called(dir, "video_ts") { dir = up }
+            dir
+        }
         .Season => {
             let dir = if files.is_empty() { "" } else { std.path.parent(files[0].path) ?? "" }
             if dir == i.path || files.any({ f => (std.path.parent(f.path) ?? "") != dir }) { "" } else { dir }
@@ -48,7 +56,7 @@ priv fn kept(st: peebee.State) -> Vec<str> {
 }
 
 /// Whether `i` can be deleted by itself.
-pub fn possible(i: peebee.Item, st: peebee.State) -> bool { i.kind.plays() || plan(i, st) is .Some(_) }
+pub fn possible(i: peebee.Item, st: peebee.State) -> bool { i.kind is .Movie | .Episode || plan(i, st) is .Some(_) }
 
 priv fn asked(a: peebee.Ask) -> Vec<peebee.Id> fails { peebee.Refuse } {
     if a.route == "DELETE items/*" { return [a.ids[0]] }
@@ -102,7 +110,7 @@ priv fn as_seen(j: Job, keep: Vec<str>) -> bool needs { std.sys.Fs } fails { pee
             .Err(e) if e.kind is .NotFound | .NotDir => continue
             .Err(e) => fail e
         }
-        if !(s.kind is .File) || s.len.to_i64() != f.size || s.modified.ns != f.modified { fail peebee.Refuse { status: 409 } }
+        if !(s.kind is .File) || peebee.probe.extent(f.path, s.len.to_i64(), s.modified.ns) != (f.size, f.modified) { fail peebee.Refuse { status: 409 } }
         any = true
     }
     if !any || j.folder.is_empty() || std.sys.Fs.lstat(j.folder)?.kind is .Symlink { return any }
