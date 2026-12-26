@@ -24,14 +24,16 @@ pub struct Ask {
     pub outside: bool = true
     /// Another thread has seen that the folders this names are there.
     pub has_folders: bool = false
+    /// Where it comes from. Only filled in for a sign-in with a code, which writes it down.
+    pub address: str = ""
 }
 
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 28] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 31] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "POST quickconnect/initiate", "GET quickconnect/connect", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
-    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
+    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "POST users/authenticatewithquickconnect", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, or ask a disk that may be asleep, so they run on another thread.
 priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
@@ -201,6 +203,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if scripts.route(a, mut st)? is .Some(o) { return o }
+    if quick.route(a, req, mut st)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
@@ -403,6 +406,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let _ = jobs.try_send(())
                 return .None
             }
+            if a.route == "POST users/authenticatewithquickconnect" { a.address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) } }
             let (out, scan, orders, news) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
                 (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders), !a.route.starts_with("GET ") && live.due(st))

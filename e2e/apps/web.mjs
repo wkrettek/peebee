@@ -43,6 +43,16 @@ await part('sign in', async () => {
   await box.fill(USER); await page.locator('#txtManualPassword').fill(PASS); await page.locator('.manualLoginForm button[type=submit]').click()
   await card('Movies').waitFor()
 })
+await part('sign in with a code', async () => {
+  // Another device shows the code, and this one, which is signed in, confirms it.
+  const other = mkdtempSync(join(tmpdir(), 'jfweb-')), tv = await chromium.launchPersistentContext(other, { channel: process.env.CHROME_CHANNEL ?? 'chrome', headless: true, args: ['--no-sandbox'] })
+  try {
+    const its = tv.pages()[0] ?? await tv.newPage(); await its.goto(`${url}/web/`); await its.getByRole('button', { name: 'Use Quick Connect' }).click()
+    const code = await until('the code', async () => (await its.locator('.dialog:visible').innerText()).replace(/\s/g, '').match(/\d{6}/)?.[0], 15000)
+    await page.goto(`${url}/web/#/quickconnect`); await page.locator('#txtQuickConnectCode').fill(code); await page.getByRole('button', { name: 'Authorize' }).click()
+    await its.locator('.card:visible', { hasText: 'Movies' }).first().waitFor({ timeout: 20000 })
+  } finally { await tv.close(); rmSync(other, { recursive: true, force: true }); await page.goto(`${url}/web/#/home`); await card('Movies').waitFor() }
+})
 await part('home', async () => { await page.locator('h2:visible', { hasText: 'Next Up' }).first().waitFor(); return (await page.locator('h2:visible').allInnerTexts()).join(', ') })
 await part('films', async () => { await card('Movies').click(); await card('Red Tide').waitFor(); await sleep(1000); return `${await page.locator('.card:visible').count()} cards` })
 await part('a film', async () => { await open((await admin.movie('Long Drift')).Id); return page.locator('.itemName:visible, h1:visible').first().innerText() })

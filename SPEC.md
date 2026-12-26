@@ -68,6 +68,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-720 | A device that nobody knows is given a name | keeps it | 404 | It would stay for ever |
 | DIFF-721 | A script with an API key asks for a user's films, or what they watched | acts for that user, whoever it is | 403 | As for an administrator (DIFF-16). It can list all films without a user |
 | DIFF-722 | A script with an API key asks for something that needs a user, and names none | 400, 500, or nothing at all happens | 400 | It isn't the server's fault, and somebody should notice |
+| DIFF-723 | A device signs in twice with one confirmed code | signs it in | 404 the second time | It could undo the end of a sign-in (AUTH-721) |
+| DIFF-724 | A code is confirmed a second time | 500 | 409 | It isn't the server's fault |
+| DIFF-725 | A code was confirmed for someone who has been switched off since | signs them in | 403 | As with a password |
+| DIFF-726 | An administrator confirms a code for somebody else | signs the device in as them | 403 | As for all that belongs to a user (DIFF-16) |
 | DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
 | DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
 | DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
@@ -299,6 +303,9 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-723 | What an app says that it can do (`/Sessions/Capabilities`) is in `/Sessions` too. |
 | AUTH-724 | An administrator can make API keys for scripts (`/Auth/Keys`), see them, and take them away again. They stay after a restart. A key is sent like a sign-in, in `Authorization` or as `ApiKey`, and may do what an administrator may: look after users, libraries, settings and tasks, and list and fetch films. |
 | AUTH-725 | A key that was taken away is 401 at once. It isn't a user or a device, so it is in no list of those. |
+| AUTH-726 | Quick Connect signs a device in without typing a password there. The device shows a code of six digits. Somebody who is signed in elsewhere confirms it (`/QuickConnect/Authorize`), and the device is signed in as them. |
+| AUTH-727 | Until its code is confirmed, the device can't sign in. A wrong or used code, or one that is ten minutes old, does nothing. |
+| AUTH-728 | An administrator can switch Quick Connect off. Then no code is given out, confirmed or used. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
@@ -854,6 +861,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
 Windows clients.
