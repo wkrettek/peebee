@@ -46,6 +46,11 @@ export class Room {
   unplug(name) { this.tell('unload-module', this[name]) }
   /// To record other speakers at the same time.
   beside() { return Object.assign(Object.create(Room.prototype), { dir: this.dir, env: this.env, all: this.all }) }
+  /// The same for a player that knows ALSA only.
+  card() {
+    const conf = join(this.dir, 'asound.conf'); writeFileSync(conf, `pcm.!default { type pulse server "unix:${this.dir}/pulse/native" }\n`)
+    return { env: { ...this.env, ALSA_CONFIG_PATH: conf, PULSE_SERVER: `unix:${this.dir}/none` } }
+  }
   /// Records from now on. A piece can only come late, never early, so the earliest one says when the first frame was.
   /// Whoever listens closely makes the sound server work in small blocks of `ms`. With 100 it does as it likes.
   async listen(sink = 'a', ms = 10) {

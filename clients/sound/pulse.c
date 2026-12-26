@@ -13,6 +13,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#include "way.h"
 
 typedef struct { int format; uint32_t rate; uint8_t channels; } Spec;
 typedef struct { uint32_t maxlength, tlength, prebuf, minreq, fragsize; } Buffer;
@@ -39,6 +40,7 @@ enum { RATE = 48000, FRAME = 8, PAST = 24000 };
     X(const Timing *, stream_get_timing_info, (void *)) X(void, operation_unref, (void *))
 
 typedef struct {
+    const Way *way;
     void *lib, *loop, *context, *stream;
     int bell, corked;
     int64_t since;               // When we began to wait for the sound server.
@@ -128,9 +130,12 @@ static void timed(void *stream, int ok, void *us) {
     e->seen_at = e->heard_at;
 }
 
+static const Way PULSE;
+
 void *peebee_ear_open(int32_t bell) {
     Ear *e = calloc(1, sizeof *e);
     if (!e) return 0;
+    e->way = &PULSE;
     e->bell = bell;
     e->block = RATE / 1000 * 40; // Until we know better.
     e->before = INT64_MAX;
@@ -161,7 +166,7 @@ static int begin(Ear *e) {
 // the room in frames, the next frame to be written, a frame, and when that one was heard, or 0 if that isn't known,
 // and which frame the sound server was to take next then.
 // Answers 1 once it plays, 0 as long as it isn't ready, and -1 if there is no sound any more.
-int32_t peebee_ear_step(void *ear, int64_t wait_us, int64_t least, int64_t *out, size_t n) {
+static int32_t step(void *ear, int64_t wait_us, int64_t least, int64_t *out, size_t n) {
     Ear *e = ear;
     if (n < 5 || !e->loop || !e->context || e->context_get_state(e->context) > READY_CONTEXT) return -1;
     int64_t t = now();
@@ -200,7 +205,7 @@ int32_t peebee_ear_step(void *ear, int64_t wait_us, int64_t least, int64_t *out,
     return 1;
 }
 
-int32_t peebee_ear_write(void *ear, const float *sound, size_t n) {
+static int32_t give(void *ear, const float *sound, size_t n) {
     Ear *e = ear;
     if (e->stream_write(e->stream, sound, n * sizeof *sound, 0, -e->back * FRAME, 0) < 0) return -1;
     e->back = 0;
@@ -211,7 +216,7 @@ int32_t peebee_ear_write(void *ear, const float *sound, size_t n) {
 // Goes back to the first frame that surely isn't on its way to the ears yet. The next write goes over what lies there.
 // `old` gets what that was, so that it can be faded out. Answers how many frames that is. If it is less than 0, so many
 // frames are missing up to there.
-int64_t peebee_ear_back(void *ear, float *old, size_t n) {
+static int64_t back(void *ear, float *old, size_t n) {
     Ear *e = ear;
     int64_t back = e->written - still_ours(e);
     if (back < 0) return back;
@@ -225,16 +230,9 @@ int64_t peebee_ear_back(void *ear, float *old, size_t n) {
     return back;
 }
 
-// Without a sound server: waits for our own bell, but not for longer than `ms`.
-void peebee_ear_nap(int32_t bell, int32_t ms) {
-    struct pollfd f = { .fd = bell, .events = POLLIN };
-    char rung[64];
-    if (poll(&f, 1, ms) > 0) while (read(bell, rung, sizeof rung) == sizeof rung) {}
-}
-
 static void ask_again(Ear *e) { e->looks = 0; e->before = INT64_MAX; e->heard_at = 0; e->next = 0; e->eager = now() + 1000000000; }
 
-void peebee_ear_hold(void *ear, int32_t on) {
+static void hold(void *ear, int32_t on) {
     Ear *e = ear;
     if (!e->stream || e->corked == on) return;
     e->corked = on;
@@ -245,12 +243,12 @@ void peebee_ear_hold(void *ear, int32_t on) {
 }
 
 // The frame that is being heard, or -1 if that isn't known.
-int64_t peebee_ear_heard(void *ear) {
+static int64_t heard(void *ear) {
     Ear *e = ear;
     return e->heard_at ? e->heard + (now() - e->heard_at) / 1000000 * (RATE / 1000) : -1;
 }
 
-void peebee_ear_close(void *ear) {
+static void end(void *ear) {
     Ear *e = ear;
     if (e->stream) { e->stream_disconnect(e->stream); e->stream_unref(e->stream); }
     if (e->context) { e->context_disconnect(e->context); e->context_unref(e->context); }
@@ -258,3 +256,5 @@ void peebee_ear_close(void *ear) {
     dlclose(e->lib);
     free(e);
 }
+
+static const Way PULSE = { step, give, back, heard, hold, end };
