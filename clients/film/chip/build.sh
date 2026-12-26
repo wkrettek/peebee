@@ -1,40 +1,40 @@
 #!/bin/sh
-# Builds what tries out the graphics chip: build/peebee-chip and its films in build/chip.
-# Needs a C compiler, make, nasm, curl, xz, node, the ffmpeg program with x264, x265, libvpx and SVT-AV1 for the films,
-# and libva-dev (libva 2, which every system with VA-API has).
+# Builds what uses the graphics chip: build/peebee-film-chip, the helper of ../build.sh with VA-API, and build/peebee-chip,
+# which tries out what a chip can do, with its films in build/chip.
+# Needs what ../build.sh needs, libva-dev and libdrm-dev (libva 2, which every system with VA-API has), node, and for the
+# films the ffmpeg program with x264, x265, libvpx and SVT-AV1.
+#   --false   also build/false_drv_video.so, for trying both where there is no chip
 set -eu
 cd "$(dirname "$0")/../../.."
+clients/film/build.sh
 tools=${PEEBEE_TOOLS:-"$HOME/.peebee"}
-# The same version as in ../build.sh.
-v=8.1.4
-sha=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
-mkdir -p "$tools/dl" build
 tools=$(cd "$tools" && pwd)
-archive="$tools/dl/ffmpeg-$v.tar.xz"
-prefix="$tools/film-chip-$v-1"
-if [ ! -f "$prefix/lib/libavformat.a" ]; then
+# The same sources, which that script has checked, and its dav1d.
+v=$(sed -n 's/^v=//p' clients/film/build.sh)
+plain="$tools/film-$v-$(uname -m)-$(sha256sum clients/film/build.sh | cut -c1-16)"
+prefix="$tools/film-chip-$v-$(uname -m)-$(cat clients/film/build.sh clients/film/chip/build.sh | sha256sum | cut -c1-16)"
+if [ ! -d "$prefix" ]; then
     work=$(mktemp -d "$tools/film.XXXXXXXX")
-    if [ ! -f "$archive" ]; then
-        curl -fsSL --retry 3 "https://ffmpeg.org/releases/ffmpeg-$v.tar.xz" -o "$work/archive"
-        mv "$work/archive" "$archive"
-    fi
-    echo "$sha  $archive" | sha256sum -c -
-    tar -xf "$archive" -C "$work"
+    trap 'rm -rf "$work"' EXIT
+    tar -xf "$tools/dl/ffmpeg-$v.tar.xz" -C "$work"
     (
         cd "$work/ffmpeg-$v"
-        ./configure --prefix="$work/install" --disable-autodetect --disable-network \
+        PKG_CONFIG_PATH="$plain/lib/pkgconfig" ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
             --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
-            --disable-everything --enable-demuxer=mov,matroska --enable-parser=h264,hevc,vp9,av1 \
-            --enable-decoder=h264,hevc,vp9,av1 --enable-libdrm --enable-vaapi \
-            --enable-hwaccel=h264_vaapi,hevc_vaapi,vp9_vaapi,av1_vaapi
-        make -j"${JOBS:-2}" install
+            --extra-cflags="-I$plain/include" --extra-ldflags="-L$plain/lib" \
+            --disable-everything --enable-demuxer=mov,matroska,mpegts,avi \
+            --enable-parser=h264,hevc,av1,vp9,aac,mpeg4video,mpegvideo --enable-libdav1d \
+            --enable-decoder=h264,hevc,libdav1d,av1,vp9,aac,mpeg4,mpeg2video --enable-libdrm --enable-vaapi \
+            --enable-hwaccel=h264_vaapi,hevc_vaapi,vp9_vaapi,av1_vaapi,mpeg2_vaapi
+        make -j"${JOBS:-2}" DESTDIR="$work/install" install
     )
     mv -T "$work/install" "$prefix"
 fi
-cc -std=gnu11 -Wall -Wextra -O2 -pthread -I"$prefix/include" clients/film/chip/check.c \
-    "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" "$prefix/lib/libavutil.a" \
-    -lva -lva-drm -ldrm -lm -latomic -o build/peebee-chip
-# For trying the check where there is no chip.
+libs="$prefix/lib/libavformat.a $prefix/lib/libavcodec.a $prefix/lib/libavutil.a $plain/lib/libdav1d.a -lva -lva-drm -ldrm -lm -latomic"
+# shellcheck disable=SC2086
+cc -std=gnu11 -Wall -Wextra -O2 -pthread -I"$prefix/include" clients/film/chip/check.c $libs -o build/peebee-chip
+# shellcheck disable=SC2086
+cc -std=c11 -D_POSIX_C_SOURCE=200809L -DFILM_CHIP -Wall -Wextra -O2 -pthread -I"$prefix/include" clients/film/helper.c $libs -o build/peebee-film-chip
 [ "${1:-}" != --false ] || cc -std=gnu11 -Wall -Wextra -Wno-parentheses -Wno-cast-function-type -O2 -fPIC -shared clients/film/chip/false.c -o build/false_drv_video.so
 [ -f build/chip/films.txt ] || node clients/film/chip/films.mjs build/chip

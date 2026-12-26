@@ -5,16 +5,21 @@
  *
  * It decodes nothing. FALSE_RAW holds the finished pictures of each film, one file for each kind and width, as NV12 or P010:
  * `h264-320.raw`. Their height is a multiple of 16, and what is below the picture is black. The first time through a film it hands them out in turns, and remembers which data belonged to which
- * picture, so that it has the right one after a jump too.
+ * picture, so that it has the right one after a jump too. With FALSE_KNOWN, a file, it remembers that for the next time, and
+ * can begin anywhere in a film that peebee-chip went through once.
  *
  * FALSE_CHIP says what goes wrong: right, nostart, crashstart, hangstart, nothing (no kinds at all), notake (says it can, and
  * then doesn't), or one of these with the number of the picture at which it happens, counted from 0: lie:30 (one dot is wrong),
- * swap:30 (the one before once more), fail:30, unfetched:30, hang:30, crash:30, exit:30. */
+ * swap:30 (the one before once more), fail:30, unfetched:30, hang:30, crash:30, exit:30, and escape:30, which tries to write a
+ * file, to start a program and to reach the network, and writes an E into FALSE_USED for each that worked. */
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <va/va.h>
 #include <va/va_backend.h>
@@ -27,11 +32,12 @@ static Buffer buffers[MOST];
 static Surface surfaces[MOST];
 static VAImage images[64];
 static VAProfile profiles[32];
-static struct { uint64_t seen; int is; } known[MOST];
+static struct { uint64_t seen, is; } known[MOST];
 static int known_n, fetched, decoded, kind_n;
 static VASurfaceID drawn;
 static const char *raw_name;
 static uint8_t *last;
+static FILE *used;
 
 static const char *asked(void) { const char *a = getenv("FALSE_CHIP"); return a ? a : "right"; }
 /* Whether `what` happens at picture `n`, or always without a number. */
@@ -40,16 +46,32 @@ static int is(const char *what, int n) {
     if (strncmp(asked(), what, len)) return 0;
     return asked()[len] == ':' ? n >= 0 && atoi(asked() + len + 1) == n : !asked()[len] && n < 0;
 }
+static void escape(void) {
+    char path[4096], *program[] = { "/bin/true", NULL };
+    snprintf(path, sizeof path, "%s/escaped", getenv("FALSE_RAW"));
+    int fd = open(path, O_WRONLY | O_CREAT, 0600), status = 1;
+    if (fd >= 0) fputc('E', used);
+    if (open(path, O_RDONLY | O_CREAT, 0600) >= 0) fputc('E', used);
+    if (socket(AF_INET, SOCK_STREAM, 0) >= 0) fputc('E', used);
+    if (rename(getenv("FALSE_KNOWN"), path) == 0) fputc('E', used);
+    pid_t child = fork();
+    if (child == 0) { execv(program[0], program); _exit(7); }
+    if (child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status)) fputc('E', used);
+    /* It got here, and wasn't just killed at the first try. */
+    fputc('!', used);
+    fflush(used);
+}
 static VAStatus go_wrong(int n) {
+    if (is("escape", n)) escape();
     if (is("crash", n)) abort();
     if (is("exit", n)) _exit(0);
     if (is("hang", n)) for (;;) pause();
     return is("fail", n) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
 }
 
-static const struct { VAProfile profile; const char *name; int wide; } kinds[] = {
-    { VAProfileH264Main, "h264", 0 }, { VAProfileH264High, "h264", 0 }, { VAProfileH264ConstrainedBaseline, "h264", 0 },
-    { VAProfileHEVCMain, "hevc", 0 }, { VAProfileHEVCMain10, "hevc", 1 }, { VAProfileVP9Profile0, "vp9", 0 }, { VAProfileAV1Profile0, "av1", 1 },
+static const struct { VAProfile profile; const char *name; } kinds[] = {
+    { VAProfileH264Main, "h264" }, { VAProfileH264High, "h264" }, { VAProfileH264ConstrainedBaseline, "h264" },
+    { VAProfileHEVCMain, "hevc" }, { VAProfileHEVCMain10, "hevc" }, { VAProfileVP9Profile0, "vp9" }, { VAProfileAV1Profile0, "av1" },
 };
 #define KINDS ((int)(sizeof kinds / sizeof *kinds))
 #define CTX VADriverContextP c
@@ -83,13 +105,14 @@ static VAStatus query_config(CTX, VAConfigID id, VAProfile *p, VAEntrypoint *e, 
 static int kind_of(VAConfigID id) { for (int i = 0; i < KINDS; ++i) if (kinds[i].profile == profiles[id]) return i; return 0; }
 static VAStatus surface_attributes(CTX, VAConfigID id, VASurfaceAttrib *out, unsigned *n) {
     (void)c;
+    (void)id;
     unsigned room = *n;
-    *n = 5;
+    *n = 6;
     if (!out) return OK;
-    if (room < 5) return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
-    int wide = id < 32 && kinds[kind_of(id)].wide, v[5] = { 16, 16, 8192, 8192, wide ? VA_FOURCC_P010 : VA_FOURCC_NV12 };
-    VASurfaceAttribType t[5] = { VASurfaceAttribMinWidth, VASurfaceAttribMinHeight, VASurfaceAttribMaxWidth, VASurfaceAttribMaxHeight, VASurfaceAttribPixelFormat };
-    for (int i = 0; i < 5; ++i) out[i] = (VASurfaceAttrib){ .type = t[i], .flags = VA_SURFACE_ATTRIB_GETTABLE | VA_SURFACE_ATTRIB_SETTABLE, .value = { .type = VAGenericValueTypeInteger, .value.i = v[i] } };
+    if (room < 6) return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    int v[6] = { 16, 16, 8192, 8192, VA_FOURCC_NV12, VA_FOURCC_P010 };
+    VASurfaceAttribType t[6] = { VASurfaceAttribMinWidth, VASurfaceAttribMinHeight, VASurfaceAttribMaxWidth, VASurfaceAttribMaxHeight, VASurfaceAttribPixelFormat, VASurfaceAttribPixelFormat };
+    for (int i = 0; i < 6; ++i) out[i] = (VASurfaceAttrib){ .type = t[i], .flags = VA_SURFACE_ATTRIB_GETTABLE | VA_SURFACE_ATTRIB_SETTABLE, .value = { .type = VAGenericValueTypeInteger, .value.i = v[i] } };
     return OK;
 }
 static VAStatus create_surfaces2(CTX, unsigned format, unsigned w, unsigned h, VASurfaceID *out, unsigned n, VASurfaceAttrib *a, unsigned count) {
@@ -175,7 +198,12 @@ static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned
     if (is("unfetched", fetched)) return VA_STATUS_ERROR_OPERATION_FAILED;
     int n = -1;
     for (int i = 0; i < known_n; ++i) if (known[i].seen == surfaces[s].seen) n = known[i].is;
-    if (n < 0 && known_n < MOST) { n = fetched; known[known_n].seen = surfaces[s].seen; known[known_n++].is = n; }
+    if (n < 0 && known_n < MOST) {
+        n = fetched; known[known_n].seen = surfaces[s].seen; known[known_n].is = n;
+        FILE *k = getenv("FALSE_KNOWN") ? fopen(getenv("FALSE_KNOWN"), "ae") : NULL;
+        if (k) { fwrite(&known[known_n], sizeof *known, 1, k); fclose(k); }
+        ++known_n;
+    }
     VAImage *m = &images[id - 1];
     uint8_t *to = buffers[m->buf].data;
     int wide = m->format.fourcc == VA_FOURCC_P010;
@@ -191,6 +219,8 @@ static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned
     for (unsigned r = 0; r < h; ++r) memcpy(to + r * m->pitches[0], last + r * line, line);
     for (unsigned r = 0; r < h / 2; ++r) memcpy(to + m->offsets[1] + r * m->pitches[1], last + (high + r) * line, line);
     ++fetched;
+    /* A byte for each, so that a test knows where the pictures came from. */
+    if (used) { fputc('.', used); fflush(used); }
     return OK;
 }
 static VAStatus no(void) { return VA_STATUS_ERROR_UNIMPLEMENTED; }
@@ -202,6 +232,10 @@ VAStatus __vaDriverInit_1_0(CTX) {
     if (is("crashstart", -1)) abort();
     if (is("hangstart", -1)) for (;;) pause();
     if (is("nostart", -1)) return VA_STATUS_ERROR_HW_BUSY;
+    FILE *k = getenv("FALSE_KNOWN") ? fopen(getenv("FALSE_KNOWN"), "re") : NULL;
+    if (k) { known_n = fread(known, sizeof *known, MOST, k); fclose(k); }
+    /* Now, because the helper's sandbox lets nobody write later. */
+    if (getenv("FALSE_USED")) used = fopen(getenv("FALSE_USED"), "ae");
     c->version_major = 1; c->version_minor = 0;
     c->max_profiles = KINDS; c->max_entrypoints = 1; c->max_attributes = 8; c->max_image_formats = 2; c->max_subpic_formats = 1; c->max_display_attributes = 1;
     c->str_vendor = "Peebee's false driver, no chip";

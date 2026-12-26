@@ -15,6 +15,9 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
+#ifdef FILM_CHIP
+#include "chip/chip.h"
+#endif
 
 enum { MAX_SLOTS = 64, MAX_BLOCKS = 512, RETURN_LIMIT = 2 * MAX_BLOCKS };
 static FilmMessage limits;
@@ -219,6 +222,9 @@ static int discover(Film *f, int announce) {
     if (index < 0) return 0;
     f->video = f->format->streams[index];
     AVCodecParameters *p = f->video->codecpar;
+#ifdef FILM_CHIP
+    decoder = chip_decoder(decoder);
+#endif
     f->codec = avcodec_alloc_context3(decoder);
     if (!f->codec || avcodec_parameters_to_context(f->codec, p) < 0) return 0;
     /* MPEG-4 also checks its padded work buffers. The visible dimensions
@@ -229,6 +235,9 @@ static int discover(Film *f, int announce) {
     // unmarked duplicate. Let decode_to recover at a clean keyframe.
     if (p->codec_id == AV_CODEC_ID_H264) f->codec->err_recognition |= AV_EF_EXPLODE;
     f->codec->pkt_timebase = f->video->time_base;
+#ifdef FILM_CHIP
+    if (!chip_use(f->codec)) return 0;
+#endif
     if (avcodec_open2(f->codec, decoder, NULL) < 0) return 0;
     f->packet = av_packet_alloc();
     f->frame = av_frame_alloc();
@@ -255,7 +264,7 @@ enum { RECOVERY_PACKETS = 300 };
 
 /* When a packet is lost, the last good picture may still cover the goal. */
 static int covers(Film *f, int64_t target) {
-    if (!f->best->data[0] || f->time > target) return 0;
+    if (!f->best->buf[0] || f->time > target) return 0;
     if (f->time == target) return 1;
     int64_t duration = av_rescale_q(f->best->duration, f->video->time_base, AV_TIME_BASE_Q);
     return f->time >= 0 && duration > target - f->time;
@@ -286,7 +295,7 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         int rc = avcodec_receive_frame(f->codec, f->frame);
         if (rc == AVERROR_EOF) {
             if (missing && !covers(f, target)) f->nearest = 1;
-            return f->best->data[0] ? FOUND : NOT_FOUND;
+            return f->best->buf[0] ? FOUND : NOT_FOUND;
         }
         if (rc == AVERROR_INVALIDDATA) {
             if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
@@ -331,10 +340,10 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         if (us > target && missing) {
             if (covers(f, target)) return FOUND;
             f->nearest = 1;
-            if (f->best->data[0] && f->time >= 0 && target - f->time <= us - target)
+            if (f->best->buf[0] && f->time >= 0 && target - f->time <= us - target)
                 return FOUND;
         } else if (us > target && !before_first) {
-            return f->best->data[0] ? FOUND : OVERSHOT;
+            return f->best->buf[0] ? FOUND : OVERSHOT;
         }
         missing = 0;
         av_frame_unref(f->best);
@@ -403,9 +412,35 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     return result == FOUND;
 }
 
+/* Tells the app about the picture in `slot`. */
+static void announce(Film *f, unsigned slot, uint64_t number, int layout, int bits, const unsigned *offset, const unsigned *stride) {
+    AVFrame *p = f->best;
+    AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
+    if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
+    put((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
+        .picture = number, .slot = slot, .at_us = f->time,
+        .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
+        .width = p->width, .height = p->height, .layout = layout, .bits = bits,
+        .offset = {offset[0], offset[1], offset[2]}, .stride = {stride[0], stride[1], stride[2]},
+        .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
+        .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
+        .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
+    } });
+}
+
 static int picture(Film *f, unsigned slot, uint64_t number) {
     uint8_t *dst = pixels + (size_t)slot * limits.open.picture_bytes;
     AVFrame *p = f->best;
+#ifdef FILM_CHIP
+    if (p->format == AV_PIX_FMT_VAAPI) {
+        unsigned stride, colours;
+        int bits;
+        if (p->width <= 0 || p->height <= 0 || (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height ||
+            !chip_fetch(p, dst, limits.open.picture_bytes, &stride, &colours, &bits)) return 0;
+        announce(f, slot, number, bits == 10 ? FILM_P010 : FILM_NV12, bits, (unsigned[3]){0, colours}, (unsigned[3]){stride, stride});
+        return 1;
+    }
+#endif
     unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
     if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P) || p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
@@ -416,17 +451,7 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
     unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
     unsigned y = w * sample, uv = cw * sample;
-    AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
-    if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
-    put((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
-        .picture = number, .slot = slot, .at_us = f->time,
-        .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
-        .width = w, .height = h, .layout = FILM_YUV420P, .bits = sample == 2 ? 10 : 8,
-        .offset = {0, y*h, y*h + uv*((h+1)/2)}, .stride = {y, uv, uv},
-        .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
-        .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
-        .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
-    } });
+    announce(f, slot, number, FILM_YUV420P, sample == 2 ? 10 : 8, (unsigned[3]){0, y*h, y*h + uv*((h+1)/2)}, (unsigned[3]){y, uv, uv});
     return 1;
 }
 
@@ -491,7 +516,20 @@ static void *decode(void *unused) {
         FilmMessage next = goal;
         pthread_mutex_unlock(&lock);
         f.reader.run = next.run;
-        int found = jump(&f, next.goal.at_us, next.goal.byte_hint);
+        int found;
+#ifdef FILM_CHIP
+again:
+#endif
+        found = jump(&f, next.goal.at_us, next.goal.byte_hint);
+#ifdef FILM_CHIP
+        if (chip_broken) {
+            /* The processor takes over, with the same goal. */
+            chip_broken = 0;
+            reopen(&f);
+            f.reader.run = next.run;
+            goto again;
+        }
+#endif
         if (f.reader.expired) {
             // The partial index is unusable. Reopen without a second READY
             // and retry at most once, only if this goal is still wanted.
@@ -525,6 +563,14 @@ static void *decode(void *unused) {
             pthread_mutex_lock(&lock);
             outstanding[slot] = 0;
             pthread_mutex_unlock(&lock);
+#ifdef FILM_CHIP
+            if (chip_broken) {
+                chip_broken = 0;
+                reopen(&f);
+                f.reader.run = next.run;
+                goto again;
+            }
+#endif
             trouble(next.run, FILM_UNSUPPORTED);
         } else if (past_end) {
             put((FilmMessage){ .kind = FILM_END, .run = next.run, .end.cursor = FILM_VIDEO });
@@ -590,11 +636,18 @@ int main(int argc, char **argv) {
     close(FILM_BLOCKS_FD);
     close(FILM_PICTURES_FD);
     close(FILM_SOUND_FD);
+#ifdef FILM_CHIP
+    chip_find();
+#endif
     pthread_t worker;
     pthread_mutex_lock(&lock);
     if (pthread_create(&worker, NULL, decode, NULL)) _exit(1);
     while (!worker_ready) pthread_cond_wait(&changed, &lock);
+#ifdef FILM_CHIP
+    if (chip ? confine_chip() : confine_film()) _exit(1);
+#else
     if (confine_film()) _exit(1);
+#endif
     confined = 1;
     pthread_cond_signal(&changed);
     pthread_mutex_unlock(&lock);
