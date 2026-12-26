@@ -1,9 +1,9 @@
-// APP-60, APP-1691. Play through END, seek to every frame, then try 200 random jumps against
+// APP-60, APP-1691, APP-34944. Play through END, seek to every frame, then try 200 random jumps against
 // FFmpeg's own presentation times and hashes. No downloaded films.
 // e2e/run.sh zoo [--seed N] [--keep] [film ...]    e.g. e2e/run.sh zoo --keep hevc.mkv
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -38,12 +38,64 @@ const films = {
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
 const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv', 'xvid-b.avi'])
+const sound = {
+  'mono.mov': ['pcm_s16le', 1], 'stereo.mov': ['pcm_f32le', 2], 'six.mov': ['pcm_s24le', 6],
+  'eight.mov': ['pcm_s24le', 8], 'eight.mp4': ['alac', 8], 'eight.mkv': ['flac', 8],
+}
+const source = join(root, 'clients/film/try/hear.c')
+const all = Object.keys(films)
+// A checkout before #418 has neither sound output nor its test driver.
+if (existsSync(source) || JSON.parse(execFileSync(helper, ['--kinds'])).audio?.length) {
+  smoke.push('stereo.mov')
+  all.push(...Object.keys(sound))
+}
 const { values, positionals: names } = parseArgs({ allowPositionals: true, options: {
   quick: { type: 'boolean' }, keep: { type: 'boolean' }, seed: { type: 'string', default: '349' },
 } })
 if (!Number.isSafeInteger(+values.seed)) throw Error('expected a seed number')
 const dir = mkdtempSync(join(tmpdir(), 'zoo-')), driver = join(dir, 'read')
 const ff = (...args) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-threads', '1', ...args], { timeout: 15000 })
+function jumps(limit) {
+  let seed = +values.seed
+  return Array.from({ length: values.quick ? 8 : 200 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    return Math.floor(seed / 2 ** 32 * limit)
+  })
+}
+
+// Different noise in every channel exposes a one-sample slip or a swapped
+// pair. Decode the reference once, without seeks.
+function listen(name) {
+  const [codec, channels] = sound[name], file = join(dir, name), raw = join(dir, 'noise')
+  const hear = join(dir, 'hear'), out = join(dir, 'heard')
+  if (!existsSync(hear)) execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', source, '-o', hear])
+  // Take successive samples of one long noise track as interleaved channels.
+  writeFileSync(raw, ff('-f', 'lavfi', '-i', 'anoisesrc=r=48000:s=349:d=' + channels, '-f', 's16le', '-'))
+  ff('-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=1', '-f', 's16le', '-ar', '48000', '-ac', String(channels),
+    '-i', raw, '-c:v', h, '-threads:v', '1', '-g', '8', '-c:a', codec, file)
+  const ref = ff('-i', file, '-map', '0:a:0', '-af', 'aresample=48000:rematrix_maxval=1:ochl=stereo:osf=flt', '-f', 'f32le', '-')
+  if (ref.length !== 48000 * 8) throw Error('expected one second of stereo')
+  const goals = [0, ...jumps(1000000)]
+  const log = execFileSync(hear, [helper, file, out, '2', ...goals.map(String)], { timeout: 45000, encoding: 'utf8' })
+  const replies = log.split('\n').filter(l => l.startsWith('sound '))
+  if (!log.endsWith('exit 0\n') || log.includes('trouble') || replies.length !== goals.length) throw Error('incomplete sound run')
+  for (const [i, goal] of goals.entries()) {
+    const [, picture, start, frames, holes, end] = replies[i].split(' ').map(Number)
+    const want = Math.floor(goal / 40000) * 40000
+    // Rounding a packet time to microseconds can put the first sample
+    // just before the picture. The helper then starts one sample later.
+    const first = Math.round(start * 48 / 1000)
+    const expected = ref.subarray(first * 8), got = readFileSync(out + '.' + i)
+    if (picture !== want || !(start >= want && start <= want + 21) || holes !== 0 || end !== 1 ||
+        frames * 8 !== expected.length || got.length !== expected.length)
+      throw Error('goal ' + goal + ' us, ' + replies[i])
+    for (let j = 0; j < got.length; j += 4)
+      if (!(Math.abs(got.readFloatLE(j) - expected.readFloatLE(j)) <= 1e-6))
+        throw Error('goal ' + goal + ' us, wrong sample ' + (j / 4))
+  }
+  return 'works'
+}
+
 function make(name, file) {
   if (!Object.hasOwn(films, name)) throw Error('unknown film')
   const src = ['-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=0.8']
@@ -110,11 +162,7 @@ function trial(name) {
     // helper must mark it NEAREST only for goals before its timestamp.
     goals.push(first - 1, 0, first, first + 1, first - 1)
   }
-  let seed = +values.seed
-  for (let i = 0; i < (values.quick ? 8 : 200); i++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    goals.push(Math.floor(seed / 2 ** 32 * frames.at(-1).us))
-  }
+  goals.push(...jumps(frames.at(-1).us))
   // FFmpeg 7 counts AAC priming in the Matroska start time and 8 does
   // not. Give OPEN the reference clock for this film alone.
   const origin = name === 'tracks.mkv' ? Math.round(+container.start_time * 1e6) : 'auto'
@@ -172,8 +220,8 @@ function trial(name) {
 
 try {
   execFileSync(process.env.CC ?? 'cc', ['-std=gnu17', '-Wall', '-Wextra', '-O2', join(import.meta.dirname, 'zoo.c'), '-o', driver])
-  for (const name of values.quick ? smoke : names.length ? names : Object.keys(films)) {
-    try { console.log(name, trial(name)) }
+  for (const name of values.quick ? smoke : names.length ? names : all) {
+    try { console.log(name, Object.hasOwn(sound, name) ? listen(name) : trial(name)) }
     catch (e) { console.log(name, 'broken', e.message); process.exitCode = 1 }
   }
 } finally {
