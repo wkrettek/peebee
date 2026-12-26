@@ -174,8 +174,8 @@ f058f73467b055a5 WATCH-2 favourites
 986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
 03475a60194a8ff1 SYS-740 SYS-741 SYS-742 SYS-743 DIFF-740 DIFF-741 DIFF-742 DIFF-745 the settings
 6eac47c72eab9bab SYS-746 SYS-747 SYS-748 DIFF-746 DIFF-747 the scan as a task
-fe4eea67924cf733 SYS-7400 SYS-7401 SYS-7402 what happened, and the log
-16bd162633c1d0b9 AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play
+1924dc0a78b18dbe SYS-7400 SYS-7401 SYS-7402 what happened, and the log
+903dcf20cbd1b13e AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play
 8ae2d0bb89d79ebf AUTH-724 AUTH-725 DIFF-721 DIFF-722 keys for scripts
 3a51ff78f2452790 AUTH-726 AUTH-727 AUTH-728 DIFF-723 DIFF-724 DIFF-725 DIFF-726 signing in with a code
 982278beab30c0a5 WATCH-4 short videos have no resume point
