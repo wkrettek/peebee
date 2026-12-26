@@ -962,7 +962,9 @@ seeking again. For a hidden goal the first SHOW reveals the prepared
 picture and another starts playback. Following pictures come in display
 order, only while a slot is free. A new goal stops them. After the last
 picture the helper sends END for that run. Full-range pictures keep
-their original samples and tell the screen to use the full range.
+their original samples and tell the screen to use the full range. The software
+helper passes 8-bit planar 4:2:2 and 4:4:4 pictures to the screen
+with their original luma and chroma samples.
 When an AVI's first picture is later than its reported start, a jump
 before that picture shows it at its actual time and marks it NEAREST.
 The last delayed picture of an AVI can lack a time. If it decodes cleanly,

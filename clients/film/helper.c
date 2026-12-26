@@ -279,9 +279,11 @@ typedef struct {
     unsigned flags, rotation;
 } Film;
 
-// FFmpeg also represents full-range 8-bit 4:2:0 as a separate format.
+// FFmpeg also represents full-range 8-bit planar pictures as separate formats.
 static unsigned range(int format, enum AVColorRange color_range) {
-    return format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : color_range;
+    if (format == AV_PIX_FMT_YUVJ420P || format == AV_PIX_FMT_YUVJ422P ||
+        format == AV_PIX_FMT_YUVJ444P) return AVCOL_RANGE_JPEG;
+    return color_range;
 }
 
 enum { HEVC_ANNEX_B = -1, HEVC_SPS_NAL = 33, HEVC_CONFIG_BYTES = 23 };
@@ -916,19 +918,40 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         return 1;
     }
 #endif
-    unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
-    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P && p->format != AV_PIX_FMT_YUVJ420P) ||
-        p->width <= 0 || p->height <= 0 ||
+    unsigned sample = 1, layout;
+    switch (p->format) {
+    case AV_PIX_FMT_YUV420P10LE:
+        sample = 2;
+        layout = FILM_YUV420P;
+        break;
+    case AV_PIX_FMT_YUV420P:
+    case AV_PIX_FMT_YUVJ420P:
+        layout = FILM_YUV420P;
+        break;
+    case AV_PIX_FMT_YUV422P:
+    case AV_PIX_FMT_YUVJ422P:
+        layout = FILM_YUV422P;
+        break;
+    case AV_PIX_FMT_YUV444P:
+    case AV_PIX_FMT_YUVJ444P:
+        layout = FILM_YUV444P;
+        break;
+    default:
+        return 0;
+    }
+    if (p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
         return 0;
     int bytes = av_image_get_buffer_size(p->format, p->width, p->height, 1);
     if (bytes <= 0 || (unsigned)bytes > limits.open.picture_bytes ||
         av_image_copy_to_buffer(dst, bytes, (const uint8_t *const *)p->data,
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
-    unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
+    unsigned w = p->width, h = p->height;
+    unsigned cw = layout == FILM_YUV444P ? w : (w + 1) / 2;
+    unsigned ch = layout == FILM_YUV420P ? (h + 1) / 2 : h;
     unsigned y = w * sample, uv = cw * sample;
-    return announce(f, slot, number, FILM_YUV420P, sample == 2 ? 10 : 8,
-                    (unsigned[3]){0, y*h, y*h + uv*((h+1)/2)}, (unsigned[3]){y, uv, uv});
+    return announce(f, slot, number, layout, sample == 2 ? 10 : 8,
+                    (unsigned[3]){0, y*h, y*h + uv*ch}, (unsigned[3]){y, uv, uv});
 }
 
 static unsigned available(void) {
