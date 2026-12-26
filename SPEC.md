@@ -157,6 +157,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
 | DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
+| DIFF-7503 | Deleting a film in whose folder another film has a folder, such as `Outer/Inner/` | deletes the other one too | deletes only what belongs to the one that was named | Nobody asked for the other film to go |
+| DIFF-7504 | Deleting an episode called `S01E1`, beside `S01E10` | the other one's subtitle goes too, as does everything that begins alike | goes with its own only | They belong to another episode |
+| DIFF-7505 | Deleting several at once, one of which isn't there | 404, and the others are gone | 404, and nothing is deleted | What is refused mustn't have happened by half |
+| DIFF-7506 | A film's file was changed, or its folder exchanged for another, and the server hasn't seen it yet | deletes what is there now | 409, and nothing is deleted | It isn't what the user saw |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
@@ -210,7 +214,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 |---|---|
 | MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
-| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
@@ -377,6 +381,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-754 | A changed rating or tag counts for everyone's limits at once (LIMIT-6). A show's goes for its episodes. |
 | LIB-755 | `POST /Items/ID/Refresh` looks at an item's files again, and with `replaceAllMetadata=true` what was changed is forgotten. |
 | LIB-756 | `/Localization/ParentalRatings` has every rating that Jellyfin knows in the United States, with its age, and `/Items/ID/MetadataEditor` has all that an app needs to change an item. |
+| LIB-757 | `DELETE /Items/ID` deletes a film, an episode, a season or a show for good, and `DELETE /Items?ids=` several: 204, and they are gone from the lists at once. A film that has a folder of its own goes with the whole folder, also when only one of its versions is named, and so do a season and a show. A film that shares its folder, and an episode, go with what is named like them: subtitles, pictures, `.nfo`. A link is deleted, and not what it leads to. What isn't there is 404. A library, a season without a folder of its own, and music are 401. |
+| LIB-758 | Only those may delete who have the right to, everywhere (`EnableContentDeletion`) or in some libraries (`EnableContentDeletionFromFolders`). The first administrator has it, others only when it is given to them, administrators too. Everybody else gets 401. `CanDelete` says it of each item. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
