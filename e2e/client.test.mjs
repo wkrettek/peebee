@@ -395,6 +395,28 @@ scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
 })
+scenario('APP-34954 a jump before the stream is there', async () => {
+  // Deep Trench has to be converted for a browser.
+  await home(); await film('Deep Trench'); door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
+  if (CLIENT === 'web') await until('the list to be asked for', () => door.queue.length > 0, 5000)
+  await app.click('Forward 10 seconds', 'button'); door.open(); await shows('Deep Trench'); const at = await app.position(); assert.ok(at >= 10 && at < 20, `it is at ${at} s`)
+  await until('it to go on', async () => (await app.position()) >= at + 1, 10000); if (CLIENT === 'web') assert.ok(door.log.slice(n).some(l => /master\.m3u8/.test(l)))
+})
+scenario('APP-34952 another sound track', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tongues-')), d = join(dir, 'Two Tongues (2004)'); mkdirSync(d)
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-f', 'lavfi', '-i', 'sine=f=300:d=40', '-f', 'lavfi', '-i', 'sine=f=900:d=40', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=ger', join(d, 'Two Tongues (2004).mp4')])
+  try {
+    assert.equal((await addLibrary(api, 'Tongues', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Two Tongues')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Two Tongues')).Items[0]
+    const [english, german] = (await api.item(Id)).MediaSources[0].MediaStreams.filter(s => s.Type === 'Audio').map(s => s.DisplayTitle), first = async () => (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, {})).json.MediaSources[0].DefaultAudioStreamIndex
+    await home(); await play('Red Tide'); assert.equal(await app.find('Audio'), undefined, 'there is only one'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button')
+    await app.click('Tongues', 'button'); await app.see('Back', { role: 'button' }); await app.click('Two Tongues', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000)
+    await app.click('Audio', 'button'); await app.see(english, { role: 'button' }); await app.click(german, 'button'); await app.gone(german, 2000); await until('the server to know', async () => (await first()) === 2, 5000)
+    const at = await app.position(); assert.ok(at >= 11 && at < 25, `it is at ${at} s`); await until('it to go on', async () => (await app.position()) >= at + 1, 15000); assert.ok((await app.position()) < at + 12, 'it jumped')
+    await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Audio', 'button'); await app.click(german, 'button')
+    // What can only play a file's first sound gets a stream with the other.
+    if (process.env.PEEBEE_OWN_PLAYER !== '1') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
+  } finally { await api.del('/Library/VirtualFolders?name=Tongues'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-1190 a film from television has its shape and clean edges', async () => {
   // 16 by 9 in 720 by 576 dots, 50 moments a second in 25 pictures, and white bars that move across.
   const dir = mkdtempSync(join(tmpdir(), 'television-')); mkdirSync(join(dir, 'Televised (2004)'))

@@ -32,6 +32,8 @@ pub enum Do {
     Play { url: str, hls: bool, at: f64, going: bool, width: i64, height: i64, rate: f64, guessed: bool, sound: i64 }
     Pause
     Resume
+    /// Go on with another of the file's own streams as the sound. Only for hosts that said they can.
+    Sound { stream: i64 }
     /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
     /// A picture up to `loose` seconds away will do, because the person couldn't point any better. 0 means just there.
     Seek { at: f64, loose: f64 }
@@ -113,6 +115,9 @@ pub struct Host {
     pub peeks: bool = false
     /// Whether it can play faster and slower.
     pub quick: bool = false
+    /// Whether it plays any sound that a file has, and can change to another in between. If not, the server makes a
+    /// stream for that.
+    pub voices: bool = false
     /// What this device can play, as the JSON of Jellyfin's `DeviceProfile`.
     pub can: str = ""
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
@@ -241,6 +246,9 @@ pub enum Msg {
     Drag { to: f64, dot: f64 }
     Undrag
     Subtitles
+    /// The list of the film's sounds, there and gone again, and one of it by its number at the server.
+    Sounds
+    Sound(i64)
     Mute
     /// Louder by this much, or quieter.
     Louder(f64)
@@ -731,7 +739,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
@@ -807,6 +815,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
+        .Back if a.player.choosing => a.player.choosing = false
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.note = ""
@@ -852,10 +861,13 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
         .Subtitles => a.next_subtitle()
+        .Sounds => a.player.choosing = !a.player.choosing
+        .Sound(n) => a.choose_sound(n)
         .Mute => a.mute(!a.muted)
         .Faster { up, around } => a.faster(up, around)
         .Louder(by) => a.set_volume(a.volume() + by, true)
         .Volume { to, done } => a.set_volume(to, done)
+        .Tap if a.player.choosing => a.player.choosing = false
         .Tap => if a.player.open {
             // Pressed twice, it goes on as it was.
             a.toggle()
