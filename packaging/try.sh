@@ -19,7 +19,12 @@ ff="$(command -v ffmpeg)"; mv "$ff" "$ff.away"; if ./install.sh >/tmp/said 2>&1;
 grep -q 'ffmpeg is missing' /tmp/said || fail "without ffmpeg it says: $(cat /tmp/said)"
 [ ! -e /opt/peebee ] && [ ! -e /etc/peebee.conf ] || fail 'left something behind'
 
-./install.sh | tee /tmp/said; grep -q "^peebee: installed peebee .*" /tmp/said || fail 'did not say that it is installed'
+# With no “Started” from systemd, the address can be the very first line in the service's journal.
+level="$(systemctl log-level)"
+systemctl log-level warning
+./install.sh | tee /tmp/said
+systemctl log-level "$level"
+grep -q "^peebee: installed peebee .*" /tmp/said || fail 'did not say that it is installed'
 [ "$(stat -c '%U %a' /var/lib/peebee)" = 'peebee 700' ] || fail "the data folder: $(stat -c '%U %a' /var/lib/peebee)"
 [ "$(ps -o user= -p "$(systemctl show -p MainPID --value peebee)" 2>/dev/null || echo peebee)" = peebee ] || fail 'runs as somebody else'
 [ "$(code http://"$(hostname -i | cut -d' ' -f1)":8096/System/Ping || true)" = 000 ] || fail 'others can reach it without --public'
