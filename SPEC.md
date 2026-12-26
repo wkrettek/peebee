@@ -863,6 +863,12 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
+The Linux software film helper reads only through its inherited socket and
+shared memory. The film socket trial checks that both threads are confined
+before the first read. Once confined, the helper cannot open files, create
+sockets, control other processes or create executable memory. If the kernel
+cannot apply the restrictions, the helper stops without decoding.
+
 ---
 
 ## How the tests see the clients
