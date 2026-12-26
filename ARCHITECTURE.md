@@ -275,6 +275,9 @@ Draw them with `poster()` in `browse.blood`.
 **Clients don't have to wait for the server.** Real Jellyfin can serve the web client and answer the
 native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 
+A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with
+the picture. The folder is emptied when it holds more than 10,000. `perf/native.mjs` measures the native client.
+
 ## What we learned about Blood 0.0.22
 
 - A trap, such as an overflow or an index out of range, ends the whole server. Check every number that

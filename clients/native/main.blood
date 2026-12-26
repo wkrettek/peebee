@@ -125,7 +125,7 @@ priv fn run(asked: Options) -> u8
         for _ in 0..RELAYS { relays.push(fork { relay(listener, booth) }) }
         let pictures = fork { project(reels, shots, booth, ring) }
         let sound = fork { speak(voices, booth, ring) }
-        let requests = fork { answer_requests(line, desk, ring) }
+        let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
         show(mut window, mut app, o, keep, line, lists, desk, hear, reels, voices, shots, booth, signals, port, desktop)
         line.close()
