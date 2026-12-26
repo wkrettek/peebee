@@ -1,6 +1,6 @@
 # Peebee in a container. tools/image.sh builds it from the archive, and docs/container.md says how to run it.
 FROM debian:13-slim
-# ffmpeg, and what it needs for graphics chips by Intel and AMD (26 MB). curl sends reports from the apps. The lists of packages don't stay in the image.
+# ffmpeg, and what it needs for graphics chips by Intel and AMD (26 MB). curl sends reports from the apps, and ca-certificates says whom to trust when it or a plugin asks a website. The lists of packages don't stay in the image.
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists --mount=type=tmpfs,target=/var/cache/apt --mount=type=tmpfs,target=/var/log \
     apt-get update -qq \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg curl ca-certificates intel-media-va-driver mesa-va-drivers >/dev/null \

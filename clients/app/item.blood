@@ -15,6 +15,8 @@ pub struct Item {
     pub played: bool = false, pub favourite: bool = false
     /// How often it was played, and when last, as the server writes it.
     plays: i64 = 0, last: str = ""
+    /// The artist on an album or a song, and the album a song belongs to.
+    pub artist: str = "", pub album: str = ""
     /// The show and the season an episode is from.
     pub series: str = "", pub season: str = ""
     /// The show's ID.
@@ -105,6 +107,11 @@ pub fn title_of(name: str) -> str {
 
 fn item_in(v: std.json.Value) -> Item {
     let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: time_in(v, "RunTimeTicks"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
+    if i.kind == "MusicAlbum" { i.artist = text(v, "AlbumArtist") }
+    if i.kind == "Audio" {
+        i.album = text(v, "Album")
+        if v.get_view("Artists") is .Some(list) && list.at_view(0) is .Some(first) { i.artist = first.as_str() ?? "" }
+    }
     let year = number(v, "ProductionYear")
     if year > 0 { i.year = .Some(year) }
     // People gave it that name.
@@ -161,9 +168,12 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
     number_copies(mut items)
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), items })
-    // A show that was opened by its address is only now known to be one.
+    // An item opened by its address is only now known to be a show or album.
     if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.expects(.Shelf { key: "show/$id" }) {
-        if a.item(id) is .Some(i) && i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
+        if a.item(id) is .Some(i) {
+            if i.kind == "Series" { a.ask_for("show/$id", "/Shows/$id/Episodes?userId=${a.me.user}") }
+            if a.music && i.kind == "MusicAlbum" { a.ask_for("tracks/$id", "/Items?userId=${a.me.user}&parentId=$id&includeItemTypes=Audio&sortBy=IndexNumber") }
+        }
     }
     // Or it is behind a film, and asks for its episodes afterwards.
     if a.screen() is .Player && key.starts_with("page/") && a.shelves[a.shelves.len() - 1].items.any({ i => i.kind == "Series" }) { a.missed = true }
@@ -192,11 +202,27 @@ fn App.go(mut a: App, move s: Screen) {
     a.enter()
 }
 
+/// Only hosts which advertise direct audio can play a file with no picture.
+fn plays_songs(profile: str) -> bool {
+    let v = std.json.Value.parse(profile) ?? return false
+    let .Some(direct) = v.get_view("DirectPlayProfiles") else { return false }
+    for n in 0..direct.len() { if direct.at_view(n) is .Some(p) && text(p, "Type") == "Audio" { return true } }
+    false
+}
+
 /// Asks for what the current screen shows. What is known already stays up until the answer is in.
 fn App.enter(mut a: App) {
     let user = "userId=${a.me.user}"
     // A poster that couldn't be had gets another chance.
     a.pictures.retain { _, p => !(p is .Failed) }
+    if a.music && a.screen() is .Library { id, .. } {
+        // A bookmark can open before the library kinds arrive.
+        if a.views.is_empty() && a.expects(.Views) { return }
+        if a.views.any({ v => v.id == id && v.kind == "music" }) {
+            a.ask_for("library/$id", "/Items?$user&parentId=$id&recursive=true&includeItemTypes=MusicAlbum&sortBy=SortName")
+            return
+        }
+    }
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary => {}
         // The page below asks when the film is closed.
