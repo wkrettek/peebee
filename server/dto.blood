@@ -36,27 +36,6 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.close("}")
 }
 
-/// `id` names the device's session, and `now` is when it was last heard from.
-pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session, server: peebee.Id, now: str) {
-    j.open("{")
-    j.id("Id", id)
-    j.id("ServerId", server)
-    j.id("UserId", u.id)
-    j.s("UserName", u.name)
-    j.s("Client", s.client)
-    j.s("ApplicationVersion", s.version)
-    j.s("DeviceId", s.device_id)
-    j.s("DeviceName", s.device)
-    j.s("LastActivityDate", now)
-    j.s("LastPlaybackCheckIn", "0001-01-01T00:00:00.0000000Z")
-    j.b("IsActive", true)
-    j.all(["SupportsMediaControl", "SupportsRemoteControl", "HasCustomDeviceName"], false)
-    j.raw("PlayState", r#"{"CanSeek":false,"IsPaused":false,"IsMuted":false,"RepeatMode":"RepeatNone","PlaybackOrder":"Default"}"#)
-    j.raw("Capabilities", r#"{"PlayableMediaTypes":[],"SupportedCommands":[],"SupportsMediaControl":false,"SupportsPersistentIdentifier":true}"#)
-    j.lists(["AdditionalUsers", "PlayableMediaTypes", "NowPlayingQueue", "SupportedCommands"])
-    j.close("}")
-}
-
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
 /// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
 /// where apps name it by the item's own ID, as in Jellyfin.
@@ -202,7 +181,13 @@ priv fn named(mut j: peebee.J, name: str, kind: str, secret: peebee.Secret) {
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
     if !d.has("Genres") && !d.has("Studios") && !d.has("People") { return }
     let empty = peebee.nfo.Credits {}
-    let c = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
+    let found = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
+    let c = found.clone()
+    if i.told is .Some(e) {
+        if e.genres is .Some(x) { c.genres = x.clone() }
+        if e.studios is .Some(x) { c.studios = x.clone() }
+        if e.people is .Some(x) { c.people = x.clone() }
+    }
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
         j.raw("Genres", std.json.encode<Vec<str>>(c.genres))
         j.key("GenreItems")

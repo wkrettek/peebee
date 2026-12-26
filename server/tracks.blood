@@ -224,7 +224,7 @@ pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.s("ETag", peebee.dto.etag(i))
     if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
     if i.media.bitrate > 0 { j.n("Bitrate", i.media.bitrate) }
-    j.s("VideoType", "VideoFile")
+    if i.kind.plays() { j.s("VideoType", "VideoFile") }
     j.b("SupportsProbing", true)
     j.all(["IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream", "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping", "HasSegments"], false)
     j.lists(["MediaAttachments", "Formats"])
@@ -269,7 +269,8 @@ pub fn sources(mut j: peebee.J, i: peebee.Item, others: Vec<peebee.Item>, first:
     at
 }
 priv fn end_source(mut j: peebee.J, i: peebee.Item) {
-    j.all(["SupportsTranscoding", "SupportsDirectStream", "SupportsDirectPlay"], true)
+    j.all(["SupportsDirectStream", "SupportsDirectPlay"], true)
+    j.b("SupportsTranscoding", i.kind.plays())
     j.s("TranscodingSubProtocol", "http")
     j.key("MediaStreams")
     list(mut j, i)

@@ -9,6 +9,8 @@ pub struct Kept { pub key: str, pub json: str }
 pub struct Edit {
     pub name: str = "", pub sort: str = "", pub year: Option<i64> = .None, pub number: Option<i64> = .None
     pub plot: str = "", pub rating: str = "", pub tags: Vec<str> = [], pub more: Vec<Kept> = []
+    /// Without them, what the film's files say stays.
+    pub genres: Option<Vec<str>> = .None, pub studios: Option<Vec<str>> = .None, pub people: Option<Vec<peebee.nfo.Person>> = .None
 }
 
 priv enum Shape { Text, Number, Texts, Named }
@@ -121,7 +123,18 @@ priv fn write_ratings(mut j: peebee.J) {
 
 /// Reads an item as an app sends it back: Jellyfin's web client writes numbers as text, and nothing as empty text. What is missing is gone, but for lists, which then stay as they were.
 priv fn read(v: std.json.Value, old: Edit) -> Edit fails { peebee.Refuse } {
-    let e = Edit { name: text(v, "Name")?.trim(), sort: text(v, "ForcedSortName")?.trim(), plot: text(v, "Overview")?.trim(), rating: text(v, "OfficialRating")?.trim(), year: number(v, "ProductionYear")?, number: number(v, "IndexNumber")?, tags: old.tags.clone() }
+    let e = Edit { name: text(v, "Name")?.trim(), sort: text(v, "ForcedSortName")?.trim(), plot: text(v, "Overview")?.trim(), rating: text(v, "OfficialRating")?.trim(), year: number(v, "ProductionYear")?, number: number(v, "IndexNumber")?, tags: old.tags.clone(), genres: old.genres.clone(), studios: old.studios.clone(), people: old.people.clone() }
+    if there(v, "Genres") is .Some(x) { e.genres = .Some(std.json.decode<Vec<str>>(std.json.encode<std.json.Value>(x)) ?? fail peebee.Refuse { status: 400 }) }
+    if there(v, "Studios") is .Some(x) {
+        let all: Vec<str> = []
+        for n in 0..x.len() { if x.at_view(n) is .Some(one) { all.push(text(one, "Name")?) } }
+        e.studios = .Some(all)
+    }
+    if there(v, "People") is .Some(x) {
+        let all: Vec<peebee.nfo.Person> = []
+        for n in 0..x.len() { if x.at_view(n) is .Some(one) { all.push(peebee.nfo.Person { name: text(one, "Name")?, role: text(one, "Role")?, kind: text(one, "Type")? }) } }
+        e.people = .Some(all)
+    }
     if there(v, "Tags") is .Some(x) { e.tags = std.json.decode<Vec<str>>(std.json.encode<std.json.Value>(x)) ?? fail peebee.Refuse { status: 400 } }
     for (key, shape) in KEPT {
         let .Some(x) = there(v, key) else {
