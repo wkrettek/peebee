@@ -235,6 +235,7 @@ names, users and what anyone watches are never sent.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 | SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
+| SYS-1220 | A long answer in JSON is compressed for an app that says it takes gzip, and for no other. |
 | SYS-740 | An administrator can change the server's settings (`/System/Configuration`, and groups such as `/System/Configuration/encoding`), and they survive a restart. What is left out goes back to the usual, what nobody knows is dropped, and something of the wrong kind is 400. Everyone who is signed in can read them, as apps do. |
 | SYS-741 | `ServerName` is what the server calls itself. Apps that look for servers on the network hear the new name after the next start. |
 | SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |

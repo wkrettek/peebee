@@ -397,6 +397,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                     if preview { let _ = sheets.send(move asked) } else { let _ = sizes.send(move asked) }
                     .None
                 }
+                .Reply(r) => .Some(.Reply(peebee.files.packed(move r, req)))
                 now => .Some(move now)
             }
         } catch {
