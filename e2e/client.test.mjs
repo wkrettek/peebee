@@ -632,8 +632,18 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
   await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
-  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('the first words to be over', async () => (await app.position()) >= 3, 9000); assert.equal(await app.find('Still going down'), undefined)
-  for (let i = 0; i < 4; i++) { await sleep(400); assert.equal(await app.find('Hello from the trench'), undefined) }
+  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+  // Deep Trench has words at 1–3 s and 5–7 s. Check the same screen for the time and the words.
+  let first = false, subtitle
+  await until('both subtitle cues with the words turned off', async () => {
+    const all = await app.controls()
+    subtitle = all.find(c => c.name === 'Hello from the trench' || c.name === 'Still going down')
+    if (subtitle) return true
+    const at = all.find(c => c.name === 'Position')?.value
+    if (at === '0:02') first = true
+    return first && at === '0:06'
+  }, 9000)
+  assert.equal(subtitle, undefined)
 })
 scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
   await home(); assert.equal(await app.outside(), undefined); await play('Red Tide'); await moves()
