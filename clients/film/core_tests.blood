@@ -89,9 +89,13 @@ test "two that wait don't end each other's requests" {
     let _ = c.hear(.Need { run: c.run, cursor: .Picture, file: 0, byte: 0 })
     let _ = c.hear(.Need { run: c.run, cursor: .Sound, file: 0, byte: 6 * BLOCK })
     assert c.starves()
-    let (first, slot) = c.want() ?? (99, 0)
+    let (first, _) = c.want() ?? (99, 0)
     // One gets its block now. That mustn't be ended for the other, or neither ever gets one.
     assert (first == 0 || first == 6) && !c.starves()
-    c.fetched(slot, true)
+    // After a jump the new place doesn't wait for the old one.
+    c.jump(9_000_000, .Exact)
+    let _ = c.hear(.Need { run: c.run, cursor: if first == 0 { .Sound } else { .Picture }, file: 0, byte: 20 * BLOCK })
     assert c.starves()
+    let _ = c.want()
+    assert !c.starves()
 }

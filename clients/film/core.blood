@@ -245,16 +245,18 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     }
     .None
 }
-/// Whether readers wait only for blocks that aren't here and aren't on their way either. While one of them gets what it waits
-/// for, the other has to be patient. Else each would end the other's request, without end.
+/// Whether a reader waits for a block that isn't here and isn't on its way either, and has to get it first. While another
+/// one gets what it waits for, it has to be patient, or each would end the other's request, without end. Unless that one
+/// still waits for the place before a jump.
 pub fn Core.starves(c: Core) -> bool {
-    let starved = false
+    // The latest jumps for which a reader starves, and for which one is served.
+    let (starved, served): (u64, u64) = (0, 0)
     for r in c.readers {
         if r is .Some(it) && it.due && !c.beyond(it.next) {
-            if c.places.lookup(it.next) is .Some(i) { if !c.slots[i].here { return false } } else { starved = true }
+            if c.places.lookup(it.next) is .Some(i) { if !c.slots[i].here { served = std.num.max(served, it.run) } } else { starved = std.num.max(starved, it.run) }
         }
     }
-    starved
+    starved > served
 }
 /// Block `block` is on its way to `slot` already, from before the film's size was known.
 pub fn Core.expect(mut c: Core, block: u64, slot: u64) {
