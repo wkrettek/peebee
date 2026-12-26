@@ -88,6 +88,8 @@ const jobs = {
 // them out and paint them again for every frame.
 const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map(), sheets = new Map()
 let lastPicture = 0
+// `ICON` in app/look.blood.
+pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
 const ahead = new Set()
 function sheet(x, y, w, h) {
   const key = w || h ? `${x} ${y} ${w} ${h}` : ''

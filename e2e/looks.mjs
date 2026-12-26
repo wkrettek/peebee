@@ -39,7 +39,9 @@ im.save(path,quality=88)`
   writeFileSync(join(lib, 'done'), '')
 }
 const { server, admin: api } = await readyServer()
-await addLibrary(api, 'Films', 'movies', join(lib, 'films')); await addLibrary(api, 'Shows', 'tvshows', join(lib, 'shows'))
+// Only the made-up ones. The tests' own "Shows" would be in the way.
+for (const l of (await api.get('/Library/VirtualFolders')).json) await api.del(`/Library/VirtualFolders?name=${encodeURIComponent(l.Name)}&refreshLibrary=false`)
+for (const [n, kind] of [['Films', 'movies'], ['Shows', 'tvshows']]) { const r = await addLibrary(api, n, kind, join(lib, n.toLowerCase())); if (r.status !== 204) throw Error(`adding ${n}: ${r.status}`) }
 const all = async t => (await api.get(`/Items?recursive=true&includeItemTypes=${t}&fields=SeriesName&sortBy=SortName`)).json.Items
 await scan(api, 'everything', async () => { const l = [...await all('Movie'), ...await all('Episode')]; return l.length >= 40 && l.every(i => i.RunTimeTicks > 0) })
 const m = await all('Movie'), e = await all('Episode'), at = async (i, s) => { const b = { ItemId: i.Id, MediaSourceId: i.Id, PlaySessionId: 'x', PositionTicks: s * 1e7, PlayMethod: 'DirectPlay', CanSeek: true }; await api.post('/Sessions/Playing', b); await api.post('/Sessions/Playing/Stopped', b) }
@@ -50,7 +52,7 @@ try {
   if (process.env.CLIENT === 'native') await app.fill('Server', server.url)
   await app.fill('Name', USER); await app.fill('Password', 'wrong'); await app.click('Sign in', 'button'); await sleep(1500); await shot('2-wrong')
   await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Settings', { role: 'button' }); await sleep(2500); await shot('3-home')
-  await app.click('Films', 'button'); await sleep(1500); await shot('4-library'); await app.click(m[2].Name, 'button'); await sleep(1200); await shot('5-film'); await app.click('Back', 'button'); await app.click('Back', 'button')
+  await app.click('Films', 'button'); await sleep(1500); await shot('4-library'); await app.click(m[2].Name.replace(/ \(\d+\)$/, ''), 'button'); await sleep(1200); await shot('5-film'); await app.click('Back', 'button'); await app.click('Back', 'button')
   await app.click('Shows', 'button'); await sleep(1000); await app.click('Lighthouse', 'button'); await sleep(1200); await shot('6-show'); await app.click('Back', 'button'); await app.click('Back', 'button')
   await app.click('Settings', 'button'); await shot('7-settings')
 } catch (err) { console.log(String(err).slice(0, 400)); await shot('x-error') } finally { await person.leave().catch(() => {}); await server.close?.().catch(() => {}); process.exit(0) }
