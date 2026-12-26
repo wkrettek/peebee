@@ -1,0 +1,43 @@
+/// Playlists and collections. Each opens on the screen of a library, which has all that a long list needs, but keeps
+/// its own order.
+namespace peebee.app
+
+@derive(Copy, Eq)
+enum ListKind { Playlist, Collection }
+
+fn Item.list(i: Item) -> Option<ListKind> { match i.kind { "Playlist" => .Some(.Playlist), "BoxSet" => .Some(.Collection), _ => .None } }
+
+fn App.open_list(mut a: App, id: str, kind: ListKind, name: str) {
+    a.lists.insert(id.clone(), kind)
+    a.go(.Library { id: id.clone(), name: name.clone() })
+}
+
+/// Opens what is on a card.
+fn App.open_item(mut a: App, id: str) {
+    if a.item(id) is .Some(i) && i.list() is .Some(kind) { a.open_list(id, kind, i.title) } else { a.go(.Page { id: id.clone() }) }
+}
+
+fn App.ask_list(mut a: App, id: str, kind: ListKind) {
+    let user = "userId=${a.me.user}"
+    // Without a word about the order, the server gives the list's own. Only the first of these has a film twice.
+    a.ask_for("library/$id", if kind is .Playlist { "/Playlists/$id/Items?$user" } else { "/Items?$user&parentId=$id" })
+    // One that was opened by its address has no name yet.
+    a.ask_for("page/$id", "/Items/$id?$user")
+}
+
+/// Whether `id` is a library, which can be sorted. A list has its own order.
+fn App.sorts(a: App, id: str) -> bool {
+    !a.lists.contains(id) && !a.views.any({ v => v.id == id && (v.kind == "playlists" || v.kind == "boxsets") })
+}
+
+/// Tells the copies of a film in a playlist apart, which may have one several times.
+fn number_copies(mut items: Vec<Item>) {
+    let seen: Map<str, u64> = Map.new()
+    for i in mut items {
+        i.copy = seen.get_cloned(i.id) ?? 0
+        seen.insert(i.id.clone(), i.copy + 1)
+    }
+}
+
+/// What a card is called among the others.
+fn Item.key(i: Item) -> str { if i.copy == 0 { i.id.clone() } else { "${i.id}-${i.copy}" } }

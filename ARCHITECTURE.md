@@ -48,6 +48,7 @@ e2e/  perf/        tests and measurements
 | `backup.blood` | backups from the dashboard, and ending the server or beginning anew in the same process |
 | `steer.blood` | one app tells another what to do |
 | `report.blood` | `--report`, what helps to find a fault. Only words listed in it get out of the log, so a new sentence there belongs in its list |
+| `tell.blood` | reports that people send from their app, as tickets on GitHub, and the token for that |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `art.blood` | backdrops, logos and other pictures beside films, by their names |
 | `notice.blood` | noticing files that come, change and go |
@@ -76,6 +77,7 @@ e2e/  perf/        tests and measurements
 | `live.blood` | telling open apps what changed, over their WebSockets |
 | `together.blood` | watching together: groups, and when everyone starts, stops or jumps |
 | `watch.blood` | watched, favourites, resume points, next up |
+| `plugins.blood` | small programs in Lua that others wrote: what each may do, telling them what happened, and what they can ask for |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
 people can work in two areas without touching the same file. Each also has its own namespace, such as
@@ -201,6 +203,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 |---|---|
 | `app.blood` | the state, messages, requests and what each answer changes |
 | `draw.blood` | the page around every screen, the sign-in screen and home |
+| `choices.blood` | sorting a library, and showing only part of it |
 | `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
@@ -208,6 +211,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
 | `setup.blood` | the first account, and adding a library |
 | `browse.blood` | library, search, film and show screens, and posters |
+| `lists.blood` | playlists and collections |
 | `player.blood` | the player (issue 10) |
 
 | File in `clients/native/` | Owns |

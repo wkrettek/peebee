@@ -167,15 +167,19 @@ enum Want {
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
     Drives, Folder { path: str }, Added, Scanned
     /// The people, the libraries that they may see, and a change to a limit.
-    People, Folders, Limited
+    People, Folders, Limited, CreatedPerson
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// The same, for the item whose page is open.
     Readied { id: str }
     /// Which previews there are of the film that is playing.
     Previews
+    /// The episode after the one that is playing, and whether the person wants it to start by itself.
+    Next, Follows { id: str }
     /// A list of items, kept on the shelf `key`.
     Shelf { key: str }
+    /// Which genres a library has.
+    Genres { library: str }
     /// What was found for `term`.
     Found { term: str }
     /// A change to an item, which is on the screen already.
@@ -209,6 +213,8 @@ pub enum Msg {
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
     OpenPeople, OpenPerson(str)
+    NewPerson, CancelPerson, CreatePerson
+    PersonName(ui.FieldChange), PersonPass(ui.FieldChange), PersonAgain(ui.FieldChange)
     /// Turns a limit of someone over.
     Limit { id: str, what: Limit }
     Holds(str)
@@ -235,6 +241,12 @@ pub enum Msg {
     Arrive { trip: u64, tries: u64 }
     /// Opens the page of an item.
     Show(str)
+    /// The choices above a library, there and gone again, and what is chosen.
+    Choices(Choices)
+    SortBy { by: By, down: bool }
+    Only(Only)
+    /// Shows the genres from this line on.
+    MoreGenres(u64)
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -256,6 +268,9 @@ pub enum Msg {
     /// The list of the film's sounds, there and gone again, and one of it by its number at the server.
     Sounds
     Sound(i64)
+    /// The list of qualities, and one of it by its bits a second, or 0 for the film as it is.
+    Qualities
+    Quality(i64)
     Mute
     /// Louder by this much, or quieter.
     Louder(f64)
@@ -274,6 +289,7 @@ pub enum Msg {
 
 pub struct App {
     pub host: Host
+    music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
     pub server: ui.TextField = ui.TextField {}
@@ -282,9 +298,11 @@ pub struct App {
     /// The first account's password, a second time.
     pub again: ui.TextField = ui.TextField {}
     pub adding: Adding = Adding {}
+    invite: Invite = Invite {}
     pub people: Vec<Person> = [], folders: Vec<View> = []
     /// Whose limits were changed while others were being saved.
     unsaved: Vec<str> = []
+    people_again: bool = false
     /// Whether to go on with the first library after signing in.
     first: bool = false
     /// Whether a new library is being scanned, and an answer about that is due.
@@ -309,10 +327,14 @@ pub struct App {
     missed: bool = false
     pub me: Saved = Saved { server: "", token: "", user: "", name: "" }
     pub views: Vec<View> = []
+    /// The playlists and collections that were opened: see `lists.blood`.
+    lists: Map<str, ListKind> = Map.new()
     pub search: ui.TextField = ui.TextField {}
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
     pub shelves: Vec<Shelf> = []
+    /// What is open above a library, what each shows, and the genres of the one that was asked about last.
+    pub choices: Choices = .Closed, pub parts: Vec<Part> = [], pub genres_of: str = "", pub genres: Vec<str> = [], more_genres: u64 = 0
     changes: Vec<Change> = []
     /// What the last press lost, as long as it can be undone, and what is on its way back.
     lost: Option<Lost> = .None, returning: Option<Lost> = .None
@@ -360,6 +382,7 @@ pub struct App {
 
 pub fn App.start(move host: Host) -> App {
     let a = App { host }
+    a.music = plays_songs(a.host.can)
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
@@ -421,7 +444,7 @@ pub fn App.trail(a: App) -> Vec<str> {
             .AddLibrary => out.push("add-library")
             .People => out.push("people")
             .Person { id } => out.push("person/$id")
-            .Library { id, name: _ } => out.push("library/$id")
+            .Library { id, name: _ } => out.push(match a.lists.get_cloned(id) { .Some(.Playlist) => "playlist/$id", .Some(.Collection) => "collection/$id", .None => "library/$id" })
             .Page { id } => out.push("item/$id")
             .Player => out.push("play/${a.player.item}")
         }
@@ -452,6 +475,8 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
                 let name = if a.views.find_index({ v => v.id == id }) is .Some(n) { a.views[n].name.clone() } else { "" }
                 a.go(.Library { id, name })
             }
+            "playlist" => a.open_list(id, .Playlist, "")
+            "collection" => a.open_list(id, .Collection, "")
             "item" => a.go(.Page { id })
             "person" => if a.me.admin { a.go(.Person { id }) } else { return }
             "play" => {
@@ -471,7 +496,7 @@ fn is_id(s: str) -> bool {
 
 fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     // An answer that comes late must not replace a newer one.
-    if want is .Shelf { .. } | .Views {
+    if want is .Shelf { .. } | .Views | .People {
         a.waiting.retain { w => w.want != want }
         a.failed.retain { w => w.want != want }
         a.held.retain { w => w.want != want }
@@ -528,9 +553,15 @@ fn App.leave(mut a: App, note: str) {
     a.me.token = ""
     a.people = []
     a.unsaved = []
+    a.people_again = false
     a.me.user = ""
     a.views = []
+    a.lists = Map.new()
     a.shelves = []
+    a.parts = []
+    a.genres_of = ""
+    a.genres = []
+    a.choices = .Closed
     a.changes = []
     a.lost = .None
     a.returning = .None
@@ -545,6 +576,7 @@ fn App.leave(mut a: App, note: str) {
     a.pass.set("")
     a.again.set("")
     a.adding = Adding {}
+    a.invite = Invite {}
     a.first = false
     a.finding = false
     a.looking = false
@@ -604,6 +636,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
+    // Then the film's page returns at the end.
+    if w.want is .Next | .Follows { .. } && status != 200 && status != 401 { return }
     if status != 401 { a.give_back() }
     if w.want is .Stopped {
         // What was watched may have changed what belongs on this screen. With a place on its way back, that
@@ -613,6 +647,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if w.want is .Scanned { a.looking = false }
     if w.want is .Added { a.adding.sent = false }
+    if w.want is .CreatedPerson && status != 401 { return a.created_person(status, body) }
     if w.want is .Limited && status != 401 { return a.limited(status) }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
         a.note = "Looking for the server…"
@@ -656,7 +691,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else if w.want is .Stream {
             a.cannot_play()
         } else if w.want is .Folder { .. } && status == 404 {
-            a.note = "Can't open that folder"
+            a.note = "Can't open that folder. The server may not be allowed to read it."
         } else if w.want is .Added && status == 400 {
             a.note = "The server didn't take that. There may be a library with this name already."
         } else {
@@ -710,19 +745,22 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                     a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
                 }
                 for i in 0..items.len() {
-                    // There is no screen for playlists and collections yet.
-                    if items.at_view(i) is .Some(x) && text(x, "CollectionType") != "playlists" && text(x, "CollectionType") != "boxsets" { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
+                    if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
+                if a.music && a.screen() is .Library { name, .. } && name.is_empty() { a.enter() }
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
             .Shelf { key } => a.stock(key, items_in(v), id)
+            .Genres { library } => a.got_genres(library, v)
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .Returned => a.enter()
             .Stream => a.got_stream(v)
+            .Next => a.got_next(items_in(v), id)
+            .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -756,7 +794,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
@@ -786,6 +824,15 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
         .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
         .OpenPerson(id) => a.go(.Person { id })
+        .NewPerson => if a.me.admin && a.screen() is .People && !a.expects(.CreatedPerson) {
+            a.note = ""
+            a.invite = Invite { open: true }
+        }
+        .CancelPerson => { a.invite = Invite {}; a.note = "" }
+        .PersonName(c) => { let _ = a.invite.name.apply_change(c) }
+        .PersonPass(c) => { let _ = a.invite.pass.apply_change(unmask(a.invite.pass.value, c)) }
+        .PersonAgain(c) => { let _ = a.invite.again.apply_change(unmask(a.invite.again.value, c)) }
+        .CreatePerson => a.create_person()
         .Limit { id, what } => a.limit(id, what)
         .Holds(kind) => a.holds(kind)
         .Called(c) => {
@@ -829,12 +876,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
+                a.choices = .Closed
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
-        .Back if a.player.choosing => a.player.choosing = false
+        .Back if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
+                a.invite = Invite {}
                 a.note = ""
                 a.failed = []
                 a.lost = .None
@@ -862,7 +911,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.after(std.time.millis(16), .Arrive { trip, tries: tries - 1 })
             }
         }
-        .Show(id) => a.go(.Page { id })
+        .Show(id) => a.open_item(id)
+        .Choices(which) => a.open_choices(which)
+        .SortBy { by, down } => a.sort_by(by, down)
+        .Only(what) => a.show_part(what)
+        .MoreGenres(line) => a.more_genres = line
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
@@ -878,13 +931,15 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
         .Subtitles => a.next_subtitle()
-        .Sounds => a.player.choosing = !a.player.choosing
+        .Sounds => a.player.choose(.Sound)
+        .Qualities => a.player.choose(.Quality)
+        .Quality(rate) => a.choose_quality(rate)
         .Sound(n) => a.choose_sound(n)
         .Mute => a.mute(!a.muted)
         .Faster { up, around } => a.faster(up, around)
         .Louder(by) => a.set_volume(a.volume() + by, true)
         .Volume { to, done } => a.set_volume(to, done)
-        .Tap if a.player.choosing => a.player.choosing = false
+        .Tap if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Tap => if a.player.open {
             // Pressed twice, it goes on as it was.
             a.toggle()

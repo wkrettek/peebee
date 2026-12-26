@@ -29,6 +29,8 @@ pub struct Settings {
     pub quick: bool = true
     /// Whether apps can send their logs.
     pub sends: bool = true
+    /// Whether people can send reports of faults from their app.
+    pub reports: bool = true
     /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
     pub chip: str = ""
 }
@@ -41,6 +43,7 @@ pub fn Settings.usual() -> Settings { Settings {} }
 pub fn load() -> Settings needs { sql.Db } fails { sql.Error } {
     let s = Settings {}
     for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'saved/%'".query_as<Row>()? { s.saved.insert(r.name[KEPT.len()..r.name.len()].clone(), r.value) }
+    s.reports = sql"SELECT value FROM settings WHERE name = 'reports'".scalar_opt<str>()? != .Some("off")
     s.apply()
     s
 }
@@ -85,8 +88,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             out.push_str(peebee.field(v, "CustomCss"))
             return .Some(.Reply(http.Response.bytes(200, out.into_vec()).with_content_type("text/css; charset=utf-8")))
         }
-        // There are no plugins. The dashboard asks for them on every page.
-        "GET plugins" | "GET packages" | "GET repositories" | "GET web/configurationpages" => {
+        // There is no shop for plugins. The dashboard asks for them on every page.
+        "GET packages" | "GET repositories" | "GET web/configurationpages" => {
             let _ = a.admin()?
             return .Some(peebee.apps.json("[]"))
         }

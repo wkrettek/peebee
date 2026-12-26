@@ -117,6 +117,7 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
             w = moved(w, at ?? length, length, st.settings)
         }
     }
+    if w.played && !old.played && moment != .Start { peebee.plugins.tell(mut st, "film.finished", .Some(user), [id]) }
     if moment == .Progress && w.played == old.played {
         st.move_position(user, id, w)
         return peebee.status(204)
@@ -260,7 +261,7 @@ priv fn resume(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     let found: Vec<(peebee.Id, i64)> = []
     let media = a.q_all("mediaTypes")
     if media.is_empty() || media.any({ m => m.eq_ignore_ascii_case("Video") }) {
-        for (id, w) in st.watched_by(user) { if w.position > 0 { found.push((id, w.last)) } }
+        for (id, w) in st.watched_by(user) { if w.position > 0 && !(if st.item(id) is .Some(i) { i.kind is .Video } else { false }) { found.push((id, w.last)) } }
     }
     page(a, mut found, mut st)?
 }

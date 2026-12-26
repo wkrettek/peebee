@@ -46,14 +46,14 @@ export class Server {
       { JELLYFIN_kestrel__socket: 'false', ASPNETCORE_URLS: this.public ? `http://0.0.0.0:${this.port}` : this.url, ...this.public ? {} : { JELLYFIN_PublishedServerUrl: this.url } }]
   }
   async start() {
-    const [bin, args, env] = this.command()
+    const [bin, args, env] = this.command(), [first, ...rest] = [...this.under ?? [], bin, ...args]
     if (TARGET === 'jellyfin') {
       const { writeFileSync } = await import('node:fs')
       const f = join(this.dir, 'config/network.xml')
       if (!existsSync(f)) writeFileSync(f, `<?xml version="1.0"?><NetworkConfiguration><InternalHttpPort>${this.port}</InternalHttpPort><PublicHttpPort>${this.port}</PublicHttpPort><AutoDiscovery>${!!this.public}</AutoDiscovery></NetworkConfiguration>`)
     }
     this.log = ''
-    this.proc = spawn(bin, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
+    this.proc = spawn(first, rest, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] })
     for (const p of [this.proc.stdout, this.proc.stderr]) p.on('data', d => { this.log = (this.log + d).slice(-20000) })
     let gone = null
     this.proc.on('exit', (code, signal) => { gone = `${code ?? signal}` })
@@ -75,5 +75,8 @@ export class Server {
   async restart() { await this.stop(); await this.start() }
   async close() { await this.stop(); rmSync(this.dir, { recursive: true, force: true }) }
   get running() { return this.proc.exitCode === null && this.proc.signalCode === null }
-  segmentFiles() { return existsSync(this.transcodes) ? readdirSync(this.transcodes, { recursive: true }).filter(f => /\.(ts|mp4|m4s)$/.test(f)) : [] }
+  segmentFiles() {
+    // A stream that ends takes its folder away, perhaps between two looks. Then we look again.
+    for (let n = 0; ; n++) try { return existsSync(this.transcodes) ? readdirSync(this.transcodes, { recursive: true }).filter(f => /\.(ts|mp4|m4s)$/.test(f)) : [] } catch (e) { if (e.code !== 'ENOENT' || n > 20) throw e }
+  }
 }

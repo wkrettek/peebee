@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY AUTOINCREMENT, at INT
 CREATE TABLE IF NOT EXISTS lists(id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS edits(item TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS facts(path TEXT PRIMARY KEY, age INTEGER, finer INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS jellyfin_cards(id TEXT PRIMARY KEY, path TEXT NOT NULL, kind TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS awaited(
   user TEXT NOT NULL, path TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, path)) WITHOUT ROWID;
@@ -100,23 +101,29 @@ pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str, pub seen: i64 = 0 }
 
-/// `kind` is `movies`, `tvshows`, `mixed` or empty. `watched` says whether changes are noticed without a scan, and `stills`
+/// `watched` says whether changes are noticed without a scan, and `stills`
 /// whether a film without a picture gets one from its own file.
 pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str>, pub watched: bool = true, pub stills: bool = true }
+
+/// Moving a library over and adding one by hand support the same kinds.
+pub fn Library.supports(kind: str) -> bool {
+    kind.is_empty() || kind == "movies" || kind == "tvshows" || kind == "mixed" || kind == "music"
+}
 
 /// Jellyfin also accepts a mixed library without an explicit kind.
 pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio }
+/// A `Video` is a later part of a film, as in `cd2`. Its parent is the film, and no list has it.
+pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio, Video }
 
 /// The name Jellyfin's API gives a kind.
-pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio" } }
-priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, _ => .Episode } }
+pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio", .Video => "Video" } }
+priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, "Video" => .Video, _ => .Episode } }
 /// Whether this is a file, including songs.
 pub fn Kind.file(k: Kind) -> bool { k.plays() || k is .Audio }
 /// Whether the video player can play this item.
-pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode }
+pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode | .Video }
 
 /// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
 @derive(std.Json, Eq)
@@ -307,6 +314,10 @@ pub struct State {
     pub artists: Map<music.Artist, Id> = Map.new()
     pub albums: Map<Id, music.Album> = Map.new()
     priv places: Map<Id, u64> = Map.new()
+    /// Old cards by file, and their current destination. Kept apart from places: public pictures
+    /// and changes to the library must never accept an ID made by another server.
+    priv imported: Map<Id, Id> = Map.new()
+    priv cards: Map<Id, Id> = Map.new()
     /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
     priv children: Map<Id, i64> = Map.new()
     /// How many episodes a show or a season has.
@@ -364,6 +375,7 @@ pub struct State {
     priv extras: Map<Id, Vec<Extra>> = Map.new()
     /// What an administrator has set.
     pub settings: settings.Settings = settings.Settings.usual()
+    pub tries: tell.Tries = tell.Tries.none()
     /// Who has been here since the start, and the names that administrators gave to devices.
     pub lives: Vec<devices.Live> = [], pub names: Map<str, str> = Map.new()
     /// What scripts sign in with.
@@ -376,12 +388,16 @@ pub struct State {
     pub data: str = ""
     /// How many files the last scan of everything couldn't list for their names.
     pub nameless: u64 = 0
+    /// How many folders it wasn't allowed to read.
+    pub closed: u64 = 0
     /// What a scan is at, and what it leaves out.
     pub stumble: stumble.Stumble = stumble.Stumble.none()
     /// Items that came, changed and went since open sockets last heard.
     pub came: Vec<Id> = [], pub altered: Vec<Id> = [], pub went: Vec<Id> = []
     /// Set to have the scanner started. What it should do: look at these places, or at everything, and whether
     /// a person asked. The scanner clears those three when it starts.
+    /// What waits to be told to plugins, and how they are doing.
+    pub plugs: plugins.Plugs = plugins.Plugs.new()
     pub scan_wanted: bool = false, pub look: Vec<str> = [], pub everything: bool = false, pub asked: bool = false
     pub scanning: bool = false
     /// A scan of everything has left memory behind that nobody needs.
@@ -465,6 +481,9 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     st.names = devices.names()?
     st.scripts = scripts.load()?
     st.task = tasks.load()?
+    for r in move sql"SELECT id, path, kind FROM jellyfin_cards".query_as<move_in.Card>()? {
+        st.imported.insert(st.secret.id(r.kind, r.path), stored(r.id)?)
+    }
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version, seen FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
@@ -577,6 +596,7 @@ priv fn snug<T>(move v: Vec<T>) -> Vec<T> {
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
+    st.cards = Map.new()
     st.artists = Map.new()
     st.albums = Map.new()
     st.children = Map.new()
@@ -586,6 +606,12 @@ priv fn State.arrange(mut st: State) {
     for i in 0..st.items.len() {
         let it = st.items[i]
         st.places.insert(it.id, i)
+        if !st.imported.is_empty() && (it.kind.plays() || it.kind is .Series) {
+            if st.imported.get_cloned(st.secret.id(it.kind.name(), it.path)) is .Some(old) { st.cards.insert(old, it.id) }
+            for v in it.versions {
+                if st.imported.get_cloned(st.secret.id(it.kind.name(), v.path)) is .Some(old) { st.cards.insert(old, it.id) }
+            }
+        }
         for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
         add_one(mut st.children, it.parent)
         if it.kind is .MusicArtist { st.artists.insert(music.Artist.of(it.library, it.name), it.id) }
@@ -620,6 +646,7 @@ priv fn State.bar(mut st: State) {
         if !u.rights.narrow() { continue }
         let out: Set<Id> = Set.new()
         for i in st.items {
+            if i.kind is .Video { continue }
             let show = if i.series is .Some(s) && st.item(s) is .Some(x) { if x.told is .Some(e) { Option<rights.Fact>.Some(e.fact(st.facts.get_cloned(x.path))) } else { st.facts.get_cloned(x.path) } } else { Option<rights.Fact>.None }
             // A season has its show's folder.
             let own = if i.kind is .Season { Option<rights.Fact>.None } else { st.facts.get_cloned(i.path) }
@@ -628,7 +655,7 @@ priv fn State.bar(mut st: State) {
             if !u.rights.library(i.library) || !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
         }
         // Nothing is left of a show that is out of sight.
-        for i in st.items { if i.series is .Some(s) && out.contains(s) { let _ = out.insert(i.id) } }
+        for i in st.items { if i.series is .Some(s) && out.contains(s) || i.kind is .Video && out.contains(i.parent) { let _ = out.insert(i.id) } }
         st.barred.insert(u.id, out)
     }
 }
@@ -742,6 +769,14 @@ pub fn State.watch_order(st: State, series: Id) -> [u64] from { st } {
 
 /// Every show that has episodes.
 pub fn State.shows_with_episodes(st: State) -> [Id] from { st } { st.shows.keys_view() }
+
+/// Only for a signed-in viewer opening an old card. Check the limits on the item it names today.
+pub fn State.card(st: State, user: Id, id: Id) -> Id fails { Refuse } {
+    if st.cards.is_empty() || st.places.contains(id) { return id }
+    let .Some(now) = st.cards.get_cloned(id) else { return id }
+    if !st.sees(user, now) { fail Refuse { status: 404 } }
+    now
+}
 
 /// The item with this ID. A version's ID gives its film.
 pub fn State.item(st: State, id: Id) -> Option<view Item> from { st } {
@@ -998,6 +1033,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         }
         for s in old.sessions { let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version, seen) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version}, ${s.seen})")? }
         for l in old.libraries { let _ = tx.exec(sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})")? }
+        for c in old.cards { let _ = tx.exec(sql"INSERT INTO jellyfin_cards(id, path, kind) VALUES(${c.id}, ${c.path}, ${c.kind})")? }
         for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
         for l in old.lists { let _ = tx.exec(sql"INSERT OR REPLACE INTO lists(id, json) VALUES(${l.id}, ${std.json.encode<lists.List>(l)})")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
@@ -1005,6 +1041,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         // It may have had another one while Jellyfin was running, but now apps look for it where that was.
         let _ = tx.exec(sql"DELETE FROM settings WHERE name = 'port'")?
     }?
+    for c in old.cards { st.imported.insert(st.secret.id(c.kind, c.path), stored(c.id)?) }
     for (path, f) in old.facts { st.facts.insert(path.clone(), f.clone()) }
     for s in old.seen { st.await(s.path, s.user, s.watch) }
     st.lists = std.mem.take(mut old.lists)
@@ -1201,6 +1238,7 @@ pub fn State.add_user(mut st: State, move u: User) -> bool {
     st.users.push(u.clone())
     let (id, name) = (u.id, u.name.clone())
     st.late.push(.UserAdded(move u))
+    plugins.tell(mut st, "user.added", .Some(id), [])
     st.happened("UserCreated", "User $name has been created", .Some(id))
     st.happened("UserPasswordChanged", "Password has been changed for user $name", .Some(id))
     true
@@ -1335,19 +1373,30 @@ pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db, std.sys.
     st.redress(id)?
     old
 }
+priv const MANY: u64 = 500
 /// Has an item's folder looked at again, for the pictures that it has by itself.
 pub fn State.look_at(mut st: State, id: Id) {
     let .Some(i) = st.item(id) else { return }
     let (path, library) = (i.path.clone(), i.library)
+    st.look_in(path, .Some(library))
+}
+/// The same for a place, in one library or in any. Nothing has to be there any more.
+pub fn State.look_in(mut st: State, path: str, library: Option<Id>) {
     // A scan looks at whole entries of a library's folder.
-    for l in st.libraries { for f in l.folders { if l.id == library && notice.within(path, f) {
+    for l in st.libraries { for f in l.folders { if l.id == (library ?? l.id) && notice.within(path, f) {
         let rest = path[f.len()..].clone()
         let from: u64 = if rest.starts_with("/") { 1 } else { 0 }
         let name = rest[from..].clone()
         let entry = name.split("/")[0].clone()
-        st.look.push(std.path.join(f, entry))
+        let place = if entry.is_empty() { f.clone() } else { std.path.join(f, entry) }
+        if !st.look.contains(place) { st.look.push(place) }
+        st.scan_wanted = true
     } } }
-    st.scan_wanted = true
+    // So many that looking everywhere is less work.
+    if st.look.len() > MANY {
+        st.look = []
+        st.everything = true
+    }
 }
 /// Keeps an uploaded picture that isn't a poster. Gives back the file whose place it takes, or nothing.
 pub fn State.add_image(mut st: State, id: Id, image: Image) -> str needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
@@ -1540,12 +1589,14 @@ priv fn State.take_in(mut st: State, move s: Saving) {
         for i in changed { if st.item(i.id) is .Some(_) { st.altered.push(i.id) } else { st.came.push(i.id) } }
         for id in gone { st.went.push(id) }
     }
+    let new: Vec<Id> = if st.plugs.some { changed.filter({ i => st.item(i.id) is .None }).map({ i => i.id }) } else { [] }
     let old: Set<Id> = Set.new()
     for id in gone { let _ = old.insert(id) }
     for i in changed { let _ = old.insert(i.id) }
     st.items.retain { i => !old.contains(i.id) }
     st.items.append_move(move changed)
     st.arrange()
+    if !new.is_empty() { plugins.tell(mut st, "library.changed", .None, new) }
     if st.saving_counted { st.untidy = true }
 }
 

@@ -10,6 +10,9 @@ export function abilities() {
   const boxes = { 'mp4,m4v,mov': 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' }
   const can = (type, codecs) => Object.keys(codecs).filter(c => sure(`${type}; codecs="${codecs[c]}"`))
   const direct = Object.entries(boxes).map(([Container, type]) => ({ Container, Type: 'Video', VideoCodec: can(type, video).join(), AudioCodec: can(type, audio).join() })).filter(p => p.VideoCodec)
+  for (const [Container, type] of [['mp3', 'audio/mpeg'], ['flac', 'audio/flac']]) {
+    if (v.canPlayType(type)) direct.push({ Type: 'Audio', Container, AudioCodec: Container })
+  }
   // More than 8 bits a colour is a different decoder.
   const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
   const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
@@ -83,15 +86,15 @@ export function player(v, hear) {
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
         hls = new Hls({ startPosition: start })
-        // A server that can't convert the film says 500 each time. By itself this would go on asking for a
-        // minute, while the person waits. A connection that is gone may well come back, though.
+        // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
+        // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
           // The film ended before its header said so. `hls.js` would ask for every place up to there, and never finish.
           if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
         })
-        hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal || e.response?.code >= 500 && ++refused === 3) say('Failed') })
+        hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal || e.response?.code >= 400 && ++refused === 3) say('Failed') })
         hls.loadSource(url); hls.attachMedia(v)
       }
       if (going) go()

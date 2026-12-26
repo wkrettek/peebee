@@ -1,8 +1,15 @@
 // Which of Jellyfin's calls Peebee answers, by area: node e2e/apps/coverage.mjs [AREA|--missing]
 // Asks for each call in Jellyfin's own description, with real IDs, and counts those that aren't "no such
 // address". An answer isn't proof that it is right: SPEC.md and its tests say that.
+import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { description } from './description.mjs'
-import { readyServer } from '../lib.mjs'
+// One of the calls deletes a film for good, so it gets films of its own.
+const films = mkdtempSync(join(tmpdir(), 'coverage-'))
+process.on('exit', () => rmSync(films, { recursive: true, force: true }))
+cpSync(process.env.MEDIA ?? '/tmp/peebee-media', films, { recursive: true }); process.env.MEDIA = films
+const { readyServer } = await import('../lib.mjs')
 const spec = description(), only = process.argv[2], every = only === '--missing'
 const { server, admin: api } = await readyServer(), film = (await api.movie('Red Tide')).Id, show = (await api.items('recursive=true&includeItemTypes=Series')).Items[0].Id
 const areas = new Map(), 

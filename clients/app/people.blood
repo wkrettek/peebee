@@ -80,12 +80,10 @@ fn Person.turn(mut p: Person, what: Limit) {
 fn App.person(a: App, id: str) -> Option<u64> { a.people.find_index({ p => p.id == id }) }
 
 fn App.ask_people(mut a: App) {
-    a.ask(.People, "GET", "/Users", "")
+    if a.expects(.Limited) { a.people_again = true } else { a.ask(.People, "GET", "/Users", "") }
     a.ask(.Folders, "GET", "/Library/VirtualFolders", "")
 }
 fn App.got_people(mut a: App, v: std.json.Value) {
-    // What was changed since is newer than this.
-    if a.expects(.Limited) { return }
     a.people = []
     for i in 0..v.len() { if v.at_view(i) is .Some(x) && x.get_view("Policy") is .Some(p) { a.people.push(Person { id: text(x, "Id"), name: text(x, "Name"), policy: p.to_owned() }) } }
 }
@@ -99,6 +97,12 @@ fn App.limit(mut a: App, id: str, what: Limit) {
     let at = a.person(id) ?? return
     // Nobody locks themselves out.
     if a.people[at].id == a.me.user && what is .SignIn | .Admin { return }
+    // The next change sends the whole policy. An older list must not put back a switch we just changed.
+    if a.expects(.People) {
+        a.waiting.retain { w => !(w.want is .People) }
+        a.held.retain { w => !(w.want is .People) }
+        a.people_again = true
+    }
     a.people[at].turn(what)
     a.note = ""
     a.failed = []
@@ -113,12 +117,14 @@ fn App.save_limits(mut a: App, id: str) {
 fn App.limited(mut a: App, status: u64) {
     if status < 200 || status > 299 {
         a.unsaved = []
+        a.people_again = false
         // Shows what is true on the server.
         a.ask_people()
         a.note = if status == 0 { "Can't reach the server, so that wasn't saved" } else if status == 403 { "There has to be an administrator who can sign in" } else { "That wasn't saved. The server answered with an error ($status)" }
         return
     }
     if !a.unsaved.is_empty() { if (try a.unsaved.remove(0)) is .Ok(next) { a.save_limits(next) } }
+    else if std.mem.take(mut a.people_again) { a.ask(.People, "GET", "/Users", "") }
 }
 
 /// What someone's limits are, in a few words.
@@ -153,6 +159,8 @@ fn people(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = v.width() - 2.0 * EDGE
     v.col("people", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "People", mut v)
+        if a.invite.open { person_form(a, t, mut v); return }
+        kind_button(mut v, "add", "Add person", ui.kit.ButtonStyle { disabled: a.expects(.CreatedPerson) }, "", .NewPerson)
         note(a, t, mut v)
         v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             for p in a.people {

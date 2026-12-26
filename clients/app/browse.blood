@@ -11,11 +11,12 @@ const EDGE: f32 = 24.0
 
 fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
-        top(a, name, mut v)
+        top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v)
         note(a, t, mut v)
+        if a.sorts(id) { choices(a, id, t, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
-                if s.items.is_empty() { quiet(mut v, "none", "Nothing here yet", t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
+                if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
             }
         }
     }
@@ -172,8 +173,10 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             else { for key in ["resume", "next", "latest"] { a.lines_of(key, rows.child(key).child("cards"), mut out) } }
         }
         .Library { id, name: _ } => a.lines_of("library/$id", ui.key("library").child(id).child("films"), mut out)
-        .Page { id } => if a.shelf("show/$id") is .Some(s) {
-            for e in s.items { out.push([ui.key("page").child("episodes").child(e.id).child("name").child("open")]) }
+        .Page { id } => for key in ["show/$id", "tracks/$id"] {
+            if a.shelf(key) is .Some(s) {
+                for e in s.items { out.push([ui.key("page").child("episodes").child(e.id).child("name").child("open")]) }
+            }
         }
     }
     out
@@ -185,7 +188,7 @@ fn App.lines_of(a: App, shelf: str, at: ui.Id, mut out: Vec<Vec<ui.Id>>) {
     for n in 0..s.items.len() {
         if n % a.across == 0 { out.push([]) }
         let last = out.len() - 1
-        out[last].push(at.index(n / a.across).child(s.items[n].id).child("card").child("open"))
+        out[last].push(at.index(n / a.across).child(s.items[n].key()).child("card").child("open"))
     }
 }
 
@@ -403,7 +406,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
             v.row_ix(line, ui.Box { h: .Fixed(LINE_H), gap: GAP }) { mut v =>
                 for n in line * across..std.num.min((line + 1) * across, items.len()) {
                     let i = items[n]
-                    v.col(i.id, ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
+                    v.col(i.key(), ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
                             v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
                             enter_opens(a, v.scope_id().child("open"), i.id, mut v)
@@ -439,6 +442,7 @@ fn face_of(a: App, i: Item, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// The second line under a card.
 fn below(i: Item) -> str {
+    if i.kind == "MusicAlbum" { return i.artist.clone() }
     let at = if i.played { "Watched" } else if i.position > 0 { clock(i.position) } else { "" }
     // An episode's card shows its show's poster and name, so this has to say which episode it is. That is often too long for
     // the card, so it comes last.
@@ -471,11 +475,15 @@ fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) 
         top(a, i.title, mut v)
         note(a, t, mut v)
         let facts: Vec<str> = []
+        if !i.artist.is_empty() { facts.push(i.artist.clone()) }
         if !i.series.is_empty() { facts.push(i.series.clone()) }
         if !i.season.is_empty() { facts.push(i.season.clone()) }
         if i.year is .Some(y) { facts.push("$y") }
-        if i.ticks > 0 { facts.push(length(i.ticks)) }
-        if i.kind == "Series" {
+        if i.ticks > 0 { facts.push(if i.kind == "MusicAlbum" { clock(i.ticks) } else { length(i.ticks) }) }
+        if a.music && i.kind == "MusicAlbum" {
+            if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
+            album(a, id, t, mut v)
+        } else if i.kind == "Series" {
             if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
             show(a, id, t, mut v)
         } else if v.width() >= 720.0 {
@@ -556,6 +564,22 @@ fn next_of(all: Vec<Item>) -> Option<u64> {
     }
     let first = all.find_index({ e => e.season != "Specials" })
     if first is .Some(_) || all.is_empty() { first } else { .Some(0u64) }
+}
+
+fn album(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("tracks/$id") else { return }
+    if s.items.is_empty() { quiet(mut v, "empty", "No songs", t); return }
+    main_button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
+    v.scroll("episodes", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        for n in 0..s.items.len() {
+            let song = s.items[n]
+            v.row(song.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                quiet(mut v, "number", "${n + 1}", t)
+                named_button(mut v, "name", song.title, v.width() - 2.0 * EDGE - 110.0, t, .Play { id: song.id.clone(), from: 0 })
+                quiet(mut v, "duration", clock(song.ticks), t)
+            }
+        }
+    }
 }
 
 /// A show's episodes, under their seasons. The server sends them in order.

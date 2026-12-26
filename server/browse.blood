@@ -28,6 +28,12 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
             if st.item(a.ids[0]) is .None && st.list(user, a.ids[0]) is .None { fail peebee.Refuse { status: 404 } }
             .Some(page_of_lists(a, st.lists_of(user, true).filter({ l => l.items.contains(a.ids[0].hex()) }), user, st)?)
         }
+        "GET videos/*/additionalparts" => {
+            let i = st.item(a.ids[0]) ?? fail peebee.Refuse { status: 404 }
+            let all: Vec<u64> = []
+            for n in 0..st.items.len() { if st.items[n].kind is .Video && st.items[n].parent == i.id { all.push(n) } }
+            .Some(parts(all, a.user()?.id, mut st))
+        }
         "GET items/*/ancestors" => .Some(ancestors(a, mut st)?)
         "GET shows/*/seasons" => .Some(window(a, seasons(a, st)?, mut st)?)
         "GET shows/*/episodes" => .Some(window(a, episodes(a, st)?, mut st)?)
@@ -75,7 +81,8 @@ priv fn listed(user: peebee.Id, mine: Vec<peebee.Library>, st: peebee.State, fro
 
 priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let j = peebee.J.new()
-    if st.place(id) is .Some(n) {
+    let current = st.card(user, id)?
+    if st.place(current) is .Some(n) {
         items(mut j, [n], user, mut st, peebee.dto.Detail { full: true, stay: stays(user, st), clears: clears(user, st) })
         return j.reply()
     }
@@ -94,6 +101,20 @@ priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answ
     }
     if peebee.credits.item(id, user, st) is .Some(page) { return page }
     fail peebee.Refuse { status: 404 }
+}
+
+/// The parts of a film behind the first, with all there is to say of them.
+priv fn parts(all: Vec<u64>, user: peebee.Id, mut st: peebee.State) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("Items")
+    j.open("[")
+    items(mut j, all, user, mut st, peebee.dto.Detail { full: true, stay: stays(user, st), clears: clears(user, st) })
+    j.close("]")
+    j.n("TotalRecordCount", all.len().to_i64())
+    j.n("StartIndex", 0)
+    j.close("}")
+    j.reply()
 }
 
 /// Playlists or collections themselves, if that is what is asked for: by kind, or by what holds them all.
@@ -140,10 +161,11 @@ priv fn page_of_lists(a: peebee.Ask, found: Vec<peebee.lists.List>, user: peebee
 priv fn ancestors(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     let above: Vec<u64> = []
-    let library = a.ids[0]
+    let id = st.card(user, a.ids[0])?
+    let library = id
     let j = peebee.J.new()
     j.open("[")
-    if st.item(a.ids[0]) is .Some(i) {
+    if st.item(id) is .Some(i) {
         library = i.library
         for up in [i.season, i.series] { if up is .Some(id) && st.place(id) is .Some(n) { above.push(n) } }
     } else if st.list(user, library) is .Some(l) {
