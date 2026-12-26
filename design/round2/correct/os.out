@@ -1,0 +1,20 @@
+1 socket capacity and two blocking senders
+   messages of 128 bytes until full, one way: 278
+   both stuck for good, neither reads                                 YES
+2 app sends to a helper that just died
+   SEQPACKET: send gave -1 (Broken pipe)
+   SEQPACKET: ended by SIGPIPE                                        no
+   control, STREAM: ended by SIGPIPE                                  YES
+3 'the helper has the film's bytes read-only'
+   size-sealed memfd: helper wrote into the app's film                YES
+   only a read-only descriptor given: reopened and written            YES
+   with F_SEAL_FUTURE_WRITE: helper could write                       no
+      and the app still can                                           YES
+4 files closed by Landlock + NO_NEW_PRIVS, no seccomp list: what a taken-over helper does to the app
+   Landlock in force                                                  YES
+   open(/etc/passwd) still works                                      no
+   process_vm_writev into the app: -1 (Operation not permitted)
+   app ended by the helper's kill()                                   YES
+5 'end of socket is _exit', but another helper holds the app's end
+   plain descriptors: first helper still there after its film closed  YES
+   close-on-exec: first helper still there after its film closed      no

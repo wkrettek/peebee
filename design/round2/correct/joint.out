@@ -1,0 +1,67 @@
+as written                   same block         16651 states  WRONG BYTES
+       app: GOAL 1
+       app: GOAL 2
+       helper hears GOAL 1, readers give up
+       helper: NEED V 10
+       helper hears GOAL 2, readers give up
+       helper: NEED V 20
+       helper: NEED A 20
+       app hears NEED V 10
+       app hears NEED V 20
+       app hears NEED A 20
+       app: HAVE 20 in slot 0 for V
+       helper: V reads block 20 in slot 0
+       helper: BACK slot 0 (V done)
+       app: HAVE 20 in slot 0 for A
+       helper: A reads block 20 in slot 0
+       app hears BACK slot 0
+       app: writes block 10 into slot 0 while A still reads block 20 there
+as written                   tracks far apart   21094 states  STUCK
+       app: GOAL 1
+       app: GOAL 2
+       app: GOAL 3
+       helper hears GOAL 1, readers give up
+       helper hears GOAL 2, readers give up
+       helper: NEED V 20
+       helper: NEED A 25
+       helper hears GOAL 3, readers give up
+       helper: NEED V 30
+       helper: NEED A 35
+       app hears NEED V 20
+       app hears NEED A 25
+       app hears NEED V 30
+       app hears NEED A 35
+       app: HAVE 20 in slot 0 for V
+       helper: HAVE 20 is for an old jump, dropped
+       app: HAVE 25 in slot 1 for A
+       helper: HAVE 25 is for an old jump, dropped
+       nobody can go on. readers (('wait', 30, -1), ('wait', 35, -1)), slots (block, leases) ((20, 1), (25, 1)), unanswered ((0, 30), (1, 35))
+only late HAVE given back    same block         30124 states  WRONG BYTES
+       app: GOAL 1
+       app: GOAL 2
+       app: GOAL 3
+       helper hears GOAL 1, readers give up
+       helper: NEED V 10
+       helper: NEED A 10
+       helper hears GOAL 2, readers give up
+       helper: NEED V 20
+       helper hears GOAL 3, readers give up
+       helper: NEED A 30
+       app hears NEED V 10
+       app hears NEED A 10
+       app: HAVE 10 in slot 0 for V
+       helper: late HAVE 10, gives slot 0 back
+       app hears NEED V 20
+       app: HAVE 10 in slot 0 for A
+       helper: late HAVE 10, gives slot 0 back
+       app hears NEED A 30
+       app hears BACK slot 0
+       app: HAVE 30 in slot 0 for A
+       helper: A reads block 30 in slot 0
+       app hears BACK slot 0
+       app: writes block 20 into slot 0 while A still reads block 30 there
+only late HAVE given back    tracks far apart   16666 states  holds
+only BACKs counted           same block         23028 states  STUCK
+only BACKs counted           tracks far apart   21094 states  STUCK
+both fixes                   same block         23208 states  holds
+both fixes                   tracks far apart   16666 states  holds

@@ -1,0 +1,12 @@
+  10 ms a keyframe   drop:  91 pictures, longest gap    33 ms    finish:  91,   33 ms
+  30 ms a keyframe   drop:  91 pictures, longest gap    33 ms    finish:  91,   33 ms
+  40 ms a keyframe   drop:   1 pictures, longest gap  3010 ms    finish:  76,   40 ms
+  80 ms a keyframe   drop:   1 pictures, longest gap  3050 ms    finish:  39,   80 ms
+ 150 ms a keyframe   drop:   1 pictures, longest gap  3120 ms    finish:  21,  150 ms
+
+pool: pictures of a legal film the decoder may hold (H.264 MaxDpbFrames, capped at 16) + 1 being drawn
+  1080p level 4.1                5 + app 6 =  11 pictures,     34 MB   (768 MB holds 245)
+  1080p level 5.1               17 + app 6 =  23 pictures,     72 MB   (768 MB holds 245)
+  4K 10 bit level 5.1            6 + app 6 =  12 pictures,    299 MB   (768 MB holds 30)
+  4K 10 bit level 6.2           17 + app 6 =  23 pictures,    572 MB   (768 MB holds 30)
+  8192x4320 10 bit level 6.2     6 + app 6 =  12 pictures,   1274 MB   (768 MB holds 7)
