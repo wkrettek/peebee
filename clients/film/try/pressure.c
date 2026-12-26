@@ -342,6 +342,7 @@ int main(int argc, char **argv) {
     int room = !strcmp(argv[3], "room"), large_room = !strcmp(argv[3], "large-room");
     int dynamic = room || large_room;
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
+    int avi_start = !strcmp(argv[3], "avi-start");
     int playback = !strcmp(argv[3], "follow");
     int key = !strcmp(argv[3], "key"), tall = !strcmp(argv[3], "through");
     int glance = !strncmp(argv[3], "glance", 6);
@@ -391,7 +392,8 @@ int main(int argc, char **argv) {
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
         .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : slots,
         .picture_bytes = dynamic ? 0 : slot_bytes,
-        .sound_frames = sound_frames, .max_width = hevc ? 96 : 512, .max_height = hevc || tall ? 64 : 16 } });
+        .sound_frames = sound_frames, .max_width = hevc ? 96 : 512,
+        .max_height = hevc || avi_start || tall ? 64 : 16 } });
     if (dynamic) {
         FilmMessage track = until(FILM_KIND, &loan);
         assert(track.track_info.width == 512 && track.track_info.height == 16);
@@ -425,6 +427,40 @@ int main(int argc, char **argv) {
         send_message((FilmMessage){ .kind = FILM_GOAL, .run = 2, .goal = {
             .voice = 2, .byte_hint = -1, .show = 0, .track = -1 } });
         release(next);
+    } else if (avi_start) {
+        const int64_t goals[] = {0, 40000, 400000, 39999, 800000, 319071, 0};
+        const int64_t times[] = {40000, 40000, 400000, 40000, 800000, 280000, 40000};
+        until(FILM_READY, &loan);
+        for (unsigned i = 0; i < sizeof goals / sizeof *goals; ++i) {
+            jump(i + 1, goals[i]);
+            FilmMessage m = until(FILM_PICTURE, &loan);
+            assert(m.run == i + 1 && (m.picture.flags & FILM_FINAL));
+            assert(m.picture.at_us == times[i]);
+            assert(!!(m.picture.flags & FILM_NEAREST) == (times[i] > goals[i]));
+            release(m);
+            if (i == 0) {
+                send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+                for (int64_t time = 80000; time <= 800000; time += 40000) {
+                    m = until(FILM_PICTURE, &loan);
+                    assert(m.run == 1 && m.picture.at_us == time && (m.picture.flags & FILM_FOLLOWING));
+                    release(m);
+                }
+                m = until(FILM_END, &loan);
+                assert(m.run == 1 && m.end.cursor == FILM_VIDEO);
+            }
+        }
+    } else if (!strcmp(argv[3], "turn") || !strcmp(argv[3], "top") || !strcmp(argv[3], "bottom")) {
+        unsigned rotation = !strcmp(argv[3], "turn") ? 270 : 0;
+        unsigned field = !strcmp(argv[3], "top") ? FILM_TOP_FIRST :
+            !strcmp(argv[3], "bottom") ? FILM_BOTTOM_FIRST : FILM_PROGRESSIVE;
+        FilmMessage track = until(FILM_KIND, &loan);
+        assert(track.track_info.rotation == rotation);
+        until(FILM_READY, &loan);
+        jump(1, 0);
+        FilmMessage m = until(FILM_PICTURE, &loan);
+        assert(m.run == 1 && (m.picture.flags & FILM_FINAL));
+        assert(m.picture.rotation == rotation && m.picture.field == field);
+        release(m);
     } else if (tall) {
         through(&loan, pixels);
     } else if (!strcmp(argv[3], "threads")) {
