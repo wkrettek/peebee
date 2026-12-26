@@ -218,7 +218,8 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
     if !old.users.any({ u => u.admin && !u.hash.is_empty() && !u.rights.off }) { fail Cannot { why: "none of Jellyfin's administrators has a password that can come along. Set one in Jellyfin first" } }
 }
 
-/// Each library is a folder. `movies.collection` in it says its kind, and each `.mblink` holds the path of one of its folders.
+/// Each library is a folder. A mixed library has `mixed.collection` or no `.collection` file.
+/// Each `.mblink` holds the path of one of its folders.
 priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut notes: Vec<str>) -> Vec<peebee.Library> needs { std.sys.Fs } fails { Cannot, std.sys.IoError } {
     let out: Vec<peebee.Library> = []
     for l in std.sys.Fs.list(root)? {
@@ -231,7 +232,7 @@ priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut n
             if !path.is_empty() { folders.push(here(path, renamed)) }
         }
         if kind == "boxsets" || folders.is_empty() { continue }
-        if kind != "movies" && kind != "tvshows" {
+        if !kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" {
             notes.push("the library ${l.name} stays behind, because Peebee only has films and shows yet")
             continue
         }

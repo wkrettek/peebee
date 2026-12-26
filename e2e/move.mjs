@@ -4,11 +4,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { Api, PASS, TARGET, USER, readyServer, sleep, until } from './lib.mjs'
+import { Api, MEDIA, PASS, TARGET, USER, addLibrary, readyServer, scan, sleep, until } from './lib.mjs'
 assert.equal(TARGET, 'jellyfin', 'run it with e2e/run.sh move')
 
 const root = dirname(dirname(fileURLToPath(import.meta.url))), bin = process.env.PEEBEE ?? join(root, 'build/peebee'), ok = t => console.log(`✔ ${t}`)
@@ -22,6 +22,21 @@ const add = async (n, more) => { const u = (await admin.post('/Users/New', { Nam
 const dory = await add('dory', { EnableAllFolders: false, EnabledFolders: [(await admin.get('/UserViews')).json.Items.find(l => l.Name === 'Shows').Id], EnableContentDownloading: false, EnableRemoteAccess: false, MaxActiveSessions: 2, EnableAllDevices: false, EnabledDevices: ['dory-tv', 'new-dory'], AccessSchedules: [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }] }), hank = await add('hank', { IsDisabled: true })
 assert.equal((await admin.post(`/Items/${long.Id}`, { ...(await admin.item(long.Id)), OfficialRating: 'R' })).status, 204); await sleep(1500)
 const evening = (await tv.post('/Playlists', { Name: 'Evening', Ids: [long.Id, red.Id, long.Id], UserId: kid.Id, IsPublic: false, Users: [{ UserId: nemo.userId, CanEdit: false }] })).json.Id, numbers = (await admin.post(`/Collections?name=Numbers&ids=${red.Id},${(await tv.show()).Id}`)).json.Id; await sleep(1500)
+// Jellyfin writes mixed.collection for one library and no .collection file for the other.
+for (const [name, kind, files] of [['Together', 'mixed', ['Cove', 'Islands/Season 1/Islands S01E02']], ['Untyped', '', ['Dunes']]]) {
+  const dir = join(server.dir, name)
+  for (const f of files) {
+    const path = join(dir, f + '.mp4')
+    mkdirSync(dirname(path), { recursive: true })
+    copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), path)
+  }
+  assert.equal((await addLibrary(admin, name, kind, dir)).status, 204)
+}
+const videos = async () => (await tv.items('recursive=true&includeItemTypes=Movie,Episode')).Items
+await scan(admin, 'the mixed libraries', async () => (await videos()).filter(i => i.RunTimeTicks > 0).length === 11)
+const island = (await videos()).find(i => i.SeriesName === 'Islands')
+await tv.watched(island.Id)
+await until('the episode to be watched', async () => (await tv.state(island.Id)).Played)
 const nemoSaw = (await nemo.movies()).Items.map(i => i.Name).sort()
 const before = { id: (await tv.get('/System/Info/Public')).json.Id, long: await tv.state(long.Id), red: await tv.state(red.Id) }; await server.stop()
 
@@ -38,10 +53,16 @@ try {
   assert.equal(await start('--jellyfin', join(server.dir, 'data')), 'up', log)
   // The same address and the same sign-in, as an app that knows nothing of this has them.
   assert.equal((await tv.get('/System/Info/Public')).json.Id, before.id); assert.equal((await tv.get('/Users/Me')).json.Id, kid.Id); ok('apps stay signed in, on what they take for the same server')
-  await until('the scan', async () => (await tv.items('recursive=true&includeItemTypes=Movie,Episode')).Items.length === 8 && /someone watched in Jellyfin (is here|have)/.test(log), 30000)
+  const mixed = (await admin.get('/Library/VirtualFolders')).json.filter(l => ['Together', 'Untyped'].includes(l.Name))
+  assert.deepEqual(mixed.map(l => [l.Name, l.CollectionType]).sort(), [['Together', 'mixed'], ['Untyped', undefined]])
+  await until('the scan', async () => (await videos()).length === 11 && /someone watched in Jellyfin (is here|have)/.test(log), 30000)
+  const moved = (await videos()).find(i => i.SeriesName === 'Islands')
+  assert.deepEqual([moved.Type, moved.ParentIndexNumber, moved.IndexNumber, moved.UserData.Played], ['Episode', 1, 2, true])
+  assert.ok(await tv.movie('Cove')); assert.ok(await tv.movie('Dunes')); ok('both mixed libraries and a watched episode')
   const now = async n => (await tv.movie(n)).UserData, l = await now('Long Drift'), r = await now('Red Tide')
   assert.deepEqual([r.Played, r.PlayCount, r.LastPlayedDate?.slice(0, 19)], [true, before.red.PlayCount, before.red.LastPlayedDate.slice(0, 19)]); assert.deepEqual([l.Played, l.IsFavorite, l.PlaybackPositionTicks], [false, true, before.long.PlaybackPositionTicks]); ok('watched, when, resume point and favourite')
-  assert.deepEqual((await tv.episodes()).map(e => e.UserData.Played), [false, true, false]); assert.equal((await tv.show()).UserData.IsFavorite, true); ok('episodes, and a favourite show')
+  const fin = (await tv.items('recursive=true&includeItemTypes=Series')).Items.find(i => i.Name === 'Fin Tales')
+  assert.deepEqual((await tv.get(`/Shows/${fin.Id}/Episodes?userId=${tv.userId}`)).json.Items.map(e => e.UserData.Played), [false, true, false]); assert.equal(fin.UserData.IsFavorite, true); ok('episodes, and a favourite show')
   assert.equal((await admin.get('/Users/Me')).json.Policy.IsAdministrator, true); assert.equal((await admin.movie('Red Tide')).UserData.Played, false); ok('the administrator is one, with a history of their own')
   const as = (n, p) => new Api(server.url, `new-${n}`).signIn(n, p).then(r => r.status); assert.deepEqual([await as('guppy', 'guppy-Pass'), await as(USER, PASS), await as('guppy', 'wrong')], [200, 200, 401]); ok('everyone keeps their password')
   assert.deepEqual([(await nemo.get('/Users/Me')).json.Policy.MaxParentalRating, await as('nemo', 'nemo-Pass'), (await nemo.movie('Red Tide')).UserData.Played], [10, 200, true])
