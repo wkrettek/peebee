@@ -21,13 +21,15 @@ before(async () => {
   mkdirSync(join(dir, 'Lips')); speaking(join(dir, 'said'), 20); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'flac', join(dir, 'Lips/Lips.mkv')])
   // Its first sound says the seconds, and its second one is a tone, and marked as the usual one. A subtitle beside a film is counted before the film's own tracks.
   mkdirSync(join(dir, 'Tongues')); writeFileSync(join(dir, 'Tongues/Tongues.en.srt'), '1\n00:00:15,000 --> 00:00:16,000\nx\n'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-map', '0:a', '-c:v', 'copy', '-c:a', 'flac', '-metadata:s:a:0', 'language=ger', '-disposition:a:0', '0', '-metadata:s:a:1', 'language=eng', '-disposition:a:1', 'default', '-default_mode', 'passthrough', join(dir, 'Tongues/Tongues.mkv')]); rmSync(join(dir, 'said'))
+  // Sound, and no picture at all.
+  mkdirSync(join(dir, 'Song')); const song = join(tmpdir(), `song-${process.pid}`); speaking(song, 20); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', song, '-c:a', 'flac', join(dir, 'Song/Song.mkv')]); rmSync(song)
   room = await new Room().open(); process.env.PULSE_SERVER = room.env.PULSE_SERVER
   mkdirSync(join(dir, 'screen recording')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', '-c:a', 'copy', join(dir, 'screen recording/screen recording.mkv')])
   // One that our player can't decode, of 5 minutes, or no server remembers a place in it. Every 20 s it begins anew.
   mkdirSync(join(dir, 'Other')); const part = join(dir, 'part.mkv'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', join(dir, 'Lips/Lips.mkv'), '-c:v', 'wmv2', '-b:v', '3M', '-g', '120', '-c:a', 'libopus', '-b:a', '192k', part])
   writeFileSync(join(dir, 'list'), `file '${part}'\n`.repeat(16)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', join(dir, 'list'), '-c', 'copy', join(dir, 'Other/Other.mkv')]); for (const f of ['part.mkv', 'list']) rmSync(join(dir, f))
   server = await Server.fresh(); await finishSetup(server.url); api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
-  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 5)
+  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 6)
   // Where somebody left it.
   await api.watchTo((await api.movies()).Items.find(i => i.Name === 'Other').Id, 203.3)
   door = await openDoor(server.url); person = new Person(door.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
@@ -190,6 +192,19 @@ test('APP-34950 the sound of a film is heard with its picture, and only then', {
     const x = room.heard(), most = (from, to) => { let v = 0; for (let i = Math.round((from - room.zero) / 1e9 * 48000); i < (to - room.zero) / 1e9 * 48000; i++) v = Math.max(v, Math.abs(x[i])); return v }
     assert.ok(most(stops + 15e7, goes) < .001, 'it is heard while the film stands still'); assert.ok(most(hushed + 15e7, loud) < .001, 'it is heard while it is muted')
   } finally { await app.key('Escape'); if (!(await app.find('Play', 'button'))) await app.key('Escape'); await app.click('Back', 'button') }
+})
+
+test('APP-34956 a song plays, stands still, jumps and ends', { timeout: 40000 }, async () => {
+  await app.click('Song', 'button'); await app.see('Play', { role: 'button' }); await room.listen(); await room.further(100); began = door.log.length; await app.click('Play', 'button'); const at = Date.now()
+  const wait = ms => sleep(ms), press = async key => await eye.press(`key ${key}`) * 1e6 // sleep: it plays, and is listened to
+  await wait(2800); ours(); const stops = await press('space'); await wait(800); const goes = await press('space'); await wait(900); const jumps = await press('Right'); await wait(2300)
+  const { x, y, to } = await slider(17.5), moves = await eye.press(`move ${x} ${y}`, 'click') * 1e6
+  // It ends by itself, and with its last tone.
+  await app.see('Play', { role: 'button', ms: 6000 }); await room.further(300); assert.ok(Date.now() - at < 12500, 'it ends late'); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  // Its very first tone may come before the speakers are awake.
+  const marks = room.marks().filter(m => m.second), part = (a, b) => marks.filter(m => m.at > a && m.at < b).map(m => m.second); assert.deepEqual([part(0, stops), part(stops + 15e7, goes), part(goes, jumps), part(moves, Infinity)], [[1, 2], [], [3], [18, 19]], `to ${to}`)
+  const after = part(jumps, moves); assert.ok(after.length >= 2 && after[0] >= 13 && after[0] <= 14 && after.every((n, i) => n === after[0] + i), `${after}`)
+  assert.deepEqual(door.log.slice(began).map(l => l.path).filter(p => !/\/stream/.test(p)), [], 'nobody had to convert it')
 })
 
 test('APP-3518 a film that the server converts', { timeout: 90000 }, async () => {
