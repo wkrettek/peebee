@@ -596,7 +596,8 @@ scenario('APP-30 the keyboard is enough', async () => {
     await app.screenshot(b)
     return !selected.equals(crop(b))
   }, 3000)
-  await tabTo('Movies'); await app.key('enter'); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
+  // Home shows it too, so first be sure that this is the library.
+  await tabTo('Movies'); await app.key('enter'); await app.see('Movies', { role: 'heading' }); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
   await app.see('Play', { role: 'button' }); await tabTo('Play'); await app.key('enter'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
 })
 scenario('APP-31 every control has a name and a role', async () => {
