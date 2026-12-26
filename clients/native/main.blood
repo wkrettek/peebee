@@ -228,11 +228,11 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Pause => film.pause(booth)
                 .Resume if own.on => own.resume()
                 .Resume => film.resume(voices, booth)
-                .Seek { at } if own.on => {
-                    own.seek(at)
+                .Seek { at, loose } if own.on => {
+                    own.seek(at, loose)
                     hold.jumped(std.sys.Clock.now())
                 }
-                .Seek { at } => film.cut(.Some(at), reels, shots, booth)
+                .Seek { at, .. } => film.cut(.Some(at), reels, shots, booth)
                 .Alert { at } => {
                     own.alert = at
                     film.alert = at

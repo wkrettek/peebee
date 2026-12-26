@@ -81,14 +81,14 @@ fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { pee
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
 
-fn Own.seek(mut f: Own, at: f64) needs { std.sys.Clock, std.sys.Stdio } {
+fn Own.seek(mut f: Own, at: f64, loose: f64) needs { std.sys.Clock, std.sys.Stdio } {
     if !f.on { return }
     f.note("goal")
     for p in std.mem.take(mut f.next) { f.core.give(p) }
     f.settle()
     f.at = micros(at)
     f.wait()
-    if f.opened { f.core.jump(f.at, .Exact) }
+    if f.opened { f.core.jump(f.at, if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact }) }
 }
 
 /// Nothing of the place before counts any more.
