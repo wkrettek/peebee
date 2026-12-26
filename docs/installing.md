@@ -67,6 +67,14 @@ after the equals sign, it now reads `PEEBEE_OPTIONS=--public`. Keep any other op
 Run `sudo systemctl restart peebee`. On another device at home, use the server's name or IP address and the
 port the installer printed, for example `http://192.168.1.20:8096`. Sign in with the account you made.
 
+## Convert films on the graphics chip
+
+This is new, and **nobody has tried it on a real chip yet**. It is meant for AMD and Intel (VA-API). Run
+`/opt/peebee/peebee --check-video` first. If it says "right pictures" for "all on the chip", add
+`--vaapi /dev/dri/renderD128` to `PEEBEE_OPTIONS` in `/etc/peebee.conf`, and run `sudo systemctl restart peebee`. If the
+chip fails, the film goes on in software, and `journalctl -u peebee` says so. HDR and drawn-in subtitles are still done in
+software. To stop using it, take the option out again.
+
 ## Update
 
 Unpack the new archive and run its `sudo ./install.sh`. Your data and options stay, and people stay signed in. If the new

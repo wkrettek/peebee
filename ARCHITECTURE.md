@@ -119,6 +119,8 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   that writes the master list as well.
 - **A piece is always at the same place,** whichever ffmpeg made it. Each one starts counting at its own
   first piece, and `-output_ts_offset` moves it to where that belongs. So a seek just starts another.
+- **A graphics chip converts films if `--vaapi` names one** (`Stream.chip`). It is never asked beforehand whether it can:
+  when its ffmpeg fails or hangs, the stream goes on in software from the piece that was missing (`leave_chip`).
 - **Six ffmpegs run at most.** Whoever runs out of film soonest gets the next (`next_in_line`), and nobody is refused. That is
   reckoned from what a viewer got since they started or jumped, and how long ago that was (`Stream.left`). An ffmpeg
   only makes room if its viewer has film for 4 s longer than who waits, or if it has done enough (`Media.spare`).

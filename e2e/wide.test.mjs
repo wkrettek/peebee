@@ -9,9 +9,10 @@ import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { failingDisk } from './fuzz/disk.mjs'
-import { MEDIA, PASS, USER, addLibrary, readyServer, scan, sleep, until } from './lib.mjs'
+import { Api, MEDIA, PASS, USER, addLibrary, finishSetup, readyServer, scan, sleep, until } from './lib.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
@@ -262,6 +263,26 @@ describe('hard days', { concurrency: false }, () => {
     for (const kind of ['H.264, 1080p', 'HEVC, 1080p', 'HEVC 10 bit, 1080p', 'AV1, 1080p', 'AV1 10 bit, 1080p', 'VP9, 1080p', 'HEVC 10 bit in HDR, 4K']) assert.match(out, new RegExp(`\\n${kind} to \\d+p\\n  (in software: \\d+\\.\\d times as fast as it plays, \\d+\\.\\d processors busy|can't be tried)`))
     assert.match(out, /\nH\.264, 1080p to 720p\n  in software: \d/); assert.match(out, /subtitles drawn in, in software: \d/); assert.match(out, /\nChip: /); assert.match(out, /That is all/)
     assert.ok(!out.includes('/tmp') && !out.includes(homedir() + '/')); assert.deepEqual(left(), before)
+  })
+
+  test('HLS-1341 HLS-1342 films are converted on the graphics chip, and in software when it fails', async () => {
+    // Nobody here has such a chip: `chip.sh` stands in for it. Each second of the film is brighter than the last, in halves as from television.
+    const chip = mkdtempSync(join(tmpdir(), 'chip-')), films = join(chip, 'films'), says = mode => writeFileSync(join(chip, 'mode'), mode); mkdirSync(join(films, 'Stairs (2001)'), { recursive: true }); mkdirSync(join(chip, 'bin'))
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', "color=black:s=320x180:r=25:d=12,geq=lum='30+15*floor(N/25)':cb=128:cr=128", '-f', 'lavfi', '-i', 'sine=300:d=12', '-c:v', 'libx264', '-preset', 'ultrafast', '-flags', '+ildct+ilme', '-x264opts', 'tff=1', '-pix_fmt', 'yuv420p', join(films, 'Stairs (2001)/Stairs (2001).mkv')])
+    symlinkSync(fileURLToPath(new URL('chip.sh', import.meta.url)), join(chip, 'bin/ffmpeg')); says('works')
+    const s = await Server.fresh({ extra: ['--vaapi', join(chip, 'renderD128')], env: { CHIP: chip, PATH: `${join(chip, 'bin')}:${process.env.PATH}` } })
+    try {
+      await finishSetup(s.url); const api = await new Api(s.url).as('chip'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks > 0)); const { Id } = (await api.movies()).Items[0]
+      for (const [mode, used] of [['works', ['chip']], ['refuses', ['chip', 'software']], ['stops', ['chip', 'software']], ['hangs', ['chip', 'software']]]) {
+        says(mode); writeFileSync(join(chip, 'log'), ''); s.log = ''
+        const { json } = await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { MaxStreamingBitrate: 3000000, AllowVideoStreamCopy: false, DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }] } })
+        const list = new URL(json.MediaSources[0].TranscodingUrl.replace('master', 'main'), s.url), pieces = (await (await fetch(list)).text()).split('\n').filter(l => l && !l.startsWith('#')), film = join(chip, 'out.ts'); writeFileSync(film, '')
+        for (const p of pieces) { const r = await fetch(new URL(p, list)); assert.equal(r.status, 200, `${mode}: ${p.split('?')[0]}`); appendFileSync(film, Buffer.from(await r.arrayBuffer())) }
+        const light = [...execFileSync('ffmpeg', ['-v', 'quiet', '-i', film, '-vf', 'scale=1:1,format=yuv420p,extractplanes=y', '-f', 'rawvideo', '-'])], seconds = light.map(v => Math.round((v - 30) / 15))
+        assert.ok(light.length >= 298 && light.length <= 302, `${mode}: ${light.length} pictures`); assert.ok(seconds.every((v, i) => Math.abs(v - Math.floor(i / 25)) <= (i % 25 < 2 || i % 25 > 22 ? 1 : 0)), `${mode}: ${seconds}`)
+        assert.deepEqual(readFileSync(join(chip, 'log'), 'utf8').trim().split('\n'), used, mode); assert.equal(/graphics chip .* failed/.test(s.log), mode !== 'works', `${mode}: ${s.log}`)
+      }
+    } finally { await s.close(); rmSync(chip, { recursive: true, force: true }) }
   })
 
   test('HARD-1204 converting a film on a full disk', async () => {
