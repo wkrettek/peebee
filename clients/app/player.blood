@@ -186,9 +186,13 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if a.host.quick { a.todo.push(.Speed { rate: a.likes.speed }) }
     a.player.started = true
     let (width, height, rate): (i64, i64, f64) = (0, 0, 0.0)
+    // The server counts the files beside the film too. A stream has only the right sound.
+    let sound = if a.player.direct && s.get_view("DefaultAudioStreamIndex") is .Some(_) { number(s, "DefaultAudioStreamIndex") } else { -1 }
+    let beside: i64 = 0
     if s.get_view("MediaStreams") is .Some(streams) {
         for i in 0..streams.len() {
             let .Some(t) = streams.at_view(i) else { continue }
+            if truth(t, "IsExternal") && number(t, "Index") < sound { beside += 1 }
             if text(t, "Type") != "Video" || width > 0 { continue }
             width = number(t, "Width")
             height = number(t, "Height")
@@ -197,7 +201,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             rate = if t.get_view("RealFrameRate") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
         }
     }
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate, guessed: a.player.direct && indexless(text(s, "Container")) })
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate, guessed: a.player.direct && indexless(text(s, "Container")), sound: sound - beside })
     // After a film that had to be converted after all, they are here or on their way.
     if a.player.cues.is_empty() && !a.expects(.Cues) { a.fetch_cues() }
 }

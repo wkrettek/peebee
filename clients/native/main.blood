@@ -91,7 +91,8 @@ priv fn run(asked: Options) -> u8
         return 1
     }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true, quick: true, scout: true, under: true })
+    let ours = std.sys.Env.var("PEEBEE_OWN_PLAYER") == .Some("1")
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: if ours { CAN.replace(FIRST_SOUND, "") } else { CAN }, windowed: true, kept: keep.kept(), loud: true, quick: true, scout: true, under: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -121,7 +122,6 @@ priv fn run(asked: Options) -> u8
     let source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>> = std.sync.Shared.new_mutex(peebee.source.Line {})
     defer std.sync.Shared.release_mutex(move source)
     // Our own player, while it can't do everything yet. It takes the old one's place when it can (#349).
-    let ours = std.sys.Env.var("PEEBEE_OWN_PLAYER") == .Some("1")
     let listener = http.listen_on(http.LOOPBACK, 0)?
     defer std.sys.Net.close_quiet(move listener)
     let port = std.sys.Net.local_port(listener)?
@@ -180,6 +180,8 @@ priv const ORDER_NS: u64 = 500_000_000
 /// What the app says this device can play: everything, because ffmpeg can. If it can't after all, the
 /// app asks the server to convert.
 priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
+/// This part is not true of our own player: it plays any sound of a file, so the server needn't make a stream for it.
+priv const FIRST_SOUND: str = r#""CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"#
 
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
@@ -227,8 +229,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     std.sync.Shared.with_mutex(booth) { mut b => b.level = level }
                     std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
                 }
-                .Play { url, hls, at, going, .. } if ours => own.play(url, hls, at, going, orders, source)
-                .Play { url, hls, at, going, width, height, rate, guessed } => {
+                .Play { url, hls, at, going, sound, .. } if ours => own.play(url, hls, at, going, sound, orders, source)
+                .Play { url, hls, at, going, width, height, rate, guessed, .. } => {
                     own.stop(source)
                     let (w, h) = size_for(width, height)
                     film.url = admit(url, hls, port, booth) ?? ""

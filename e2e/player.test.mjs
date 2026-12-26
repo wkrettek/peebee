@@ -16,18 +16,20 @@ import { Server } from './server.mjs'
 // As long as it has to be asked for.
 process.env.PEEBEE_OWN_PLAYER ??= '1'
 const LONG = 'line.mp4', FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
-let server, door, person, app, eye, room
+let server, api, door, person, app, eye, room
 before(async () => {
   for (const f of [...FILMS, LONG]) { mkdirSync(join(dir, named(f))); symlinkSync(film(f), join(dir, named(f), named(f) + extname(f))) }
   // Its pictures say their number, and its sound says its second.
-  mkdirSync(join(dir, 'Lips')); speaking(join(dir, 'said'), 20); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'flac', join(dir, 'Lips/Lips.mkv')]); rmSync(join(dir, 'said'))
+  mkdirSync(join(dir, 'Lips')); speaking(join(dir, 'said'), 20); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'flac', join(dir, 'Lips/Lips.mkv')])
+  // Its first sound says the seconds, and its second one is a tone, and marked as the usual one. A subtitle beside a film is counted before the film's own tracks.
+  mkdirSync(join(dir, 'Tongues')); writeFileSync(join(dir, 'Tongues/Tongues.en.srt'), '1\n00:00:15,000 --> 00:00:16,000\nx\n'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-map', '0:a', '-c:v', 'copy', '-c:a', 'flac', '-metadata:s:a:0', 'language=ger', '-disposition:a:0', '0', '-metadata:s:a:1', 'language=eng', '-disposition:a:1', 'default', '-default_mode', 'passthrough', join(dir, 'Tongues/Tongues.mkv')]); rmSync(join(dir, 'said'))
   room = await new Room().open(); process.env.PULSE_SERVER = room.env.PULSE_SERVER
   mkdirSync(join(dir, 'screen recording')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', '-c:a', 'copy', join(dir, 'screen recording/screen recording.mkv')])
   // One that our player can't decode, of 5 minutes, or no server remembers a place in it. Every 20 s it begins anew.
   mkdirSync(join(dir, 'Other')); const part = join(dir, 'part.webm'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', join(dir, 'Lips/Lips.mkv'), '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-b:v', '2M', '-g', '120', '-c:a', 'libopus', '-b:a', '192k', part])
   writeFileSync(join(dir, 'list'), `file '${part}'\n`.repeat(16)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', join(dir, 'list'), '-c', 'copy', join(dir, 'Other/Other.webm')]); for (const f of ['part.webm', 'list']) rmSync(join(dir, f))
-  server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
-  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 4)
+  server = await Server.fresh(); await finishSetup(server.url); api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
+  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 5)
   // Where somebody left it.
   await api.watchTo((await api.movies()).Items.find(i => i.Name === 'Other').Id, 203.3)
   door = await openDoor(server.url); person = new Person(door.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
@@ -37,14 +39,16 @@ after(async () => { eye?.close(); await person?.leave(); await door?.close(); aw
 
 /// It is our own player that plays, and not the one before it, which runs ffmpeg.
 const ours = () => { const children = execFileSync('ps', ['-o', 'comm=', '--ppid', `${app.proc.pid}`], { encoding: 'utf8' }); assert.match(children, /peebee-film/); assert.doesNotMatch(children, /ffmpeg/) }
+/// Goes from a film back to the list.
+const leave = async () => {
+  // The first press may only leave the full screen. A second one too early would leave the film's page as well.
+  await app.key('Escape'); await app.see('Play', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+}
 /// Opens a film, does something in it, and goes back to the list.
 const watching = async (name, what) => {
   // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
   await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
-  try { await what(truth(name)) } finally {
-    // The first press may only leave the full screen. A second one too early would leave the film's page as well.
-    await app.key('Escape'); await app.see('Play', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
-  }
+  try { await what(truth(name)) } finally { await leave() }
 }
 /// Stops at the film's very start.
 const rest = async () => {
@@ -89,10 +93,11 @@ for (const name of ['opengop.mkv', 'vfr.mkv']) {
 }
 
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
-  await rest(); const places = []; for (const s of [17, 3, 12, 6, 18, 1, 9, 15, 4, 11, 2, 14.2]) places.push(await slider(s))
+  await rest(); const places = []; for (const s of [13, 3, 12, 6, 14, 1, 9, 15, 4, 11, 2, 17.2]) places.push(await slider(s))
   const n = eye.presses.length; for (const { x, y } of places) { eye.tell(`move ${x} ${y}`, 'click'); await sleep(15) } // sleep: a very quick hand
   await until('the presses', () => eye.presses.length === n + places.length, 2000); const at = eye.presses.at(-1), { to, dot } = places.at(-1); await eye.still(300)
-  // The one before may still be on its way when the last press comes. After the first right one there is no other.
+  // The ones before may still be on their way when the last press comes. After the first right one there is no other. The last
+  // place is the only one behind its keyframe, or an earlier jump's keyframe would count as right.
   const right = numbers => numbers.filter(s => s.t > at && s.top >= 0), after_ = right(eye.seen), end = t.numbers[due(t.times, to + dot)], start = t.numbers[key(t.keys, due(t.times, to - dot))]
   const first = after_.findIndex(s => s.top >= start && s.top <= end); assert.ok(first >= 0, 'the last place never came'); only(t, after_.slice(first), to, dot); assert.ok(after_.at(-1).t - at < 1000, 'it took over a second')
 }))
@@ -168,4 +173,17 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   all.push(...shown()); await room.further(200); const seen = all.map(s => ({ t: s.t * 1e6, at: s.top / 24 })), pic = t => { const s = seen.findLast(s => s.t <= t); return s ? s.at + Math.min((t - s.t) / 1e9, 1 / 24) : NaN }
   const off = room.marks().map(m => Math.round((m.second - pic(m.at)) * 1000)).filter(o => Math.abs(o) < 900); assert.ok(off.length >= 12, `heard ${off.length} seconds`); assert.deepEqual(off.filter(o => Math.abs(o) > 80), [], 'the sound is with its picture')
   await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+})
+
+test('APP-34951 a film is heard in the language of the person, and as the file that it is', { timeout: 30000 }, async () => {
+  const usual = (await api.get('/Users/Me')).json.Configuration, set = c => api.post(`/Users/Configuration?userId=${api.userId}`, { ...usual, ...c })
+  const heard = async () => {
+    await app.click('Tongues', 'button'); await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button')
+    try { await room.further(3200); return { says: room.marks().some(m => m.second === 1), loud: room.heard().some(x => Math.abs(x) > .05), file: door.log.slice(n).some(l => /\/stream$/.test(l.path)) } } finally { await leave() }
+  }
+  try {
+
+    await set({ AudioLanguagePreference: 'ger', PlayDefaultAudioTrack: false }); assert.deepEqual(await heard(), { says: true, loud: true, file: true }, 'German, the first')
+    await set({}); assert.deepEqual(await heard(), { says: false, loud: true, file: true }, 'the usual one, the second')
+  } finally { await set({}) }
 })

@@ -18,6 +18,8 @@ struct Own {
     back: u64 = 0
     /// When the last picture belongs that came.
     newest: i64 = 0
+    /// Which of the file's streams is heard, or -1 for the usual one.
+    sound: i64 = -1
     on: bool = false
     /// The film was at `at` when the clock said `ns`, and moves on from there if it is `rolling`.
     at: i64 = 0, ns: u64 = 0, rolling: bool = false
@@ -56,13 +58,14 @@ fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64(
 /// The helper lies beside this program.
 fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film" }
 
-fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.stop(line)
     if f.joint == 0 { f.joint = peebee.film.JointHost.new(BLOCKS) }
     f.on = true
     f.going = going
     f.url = url.clone()
     f.hls = hls
+    f.sound = sound
     f.at = micros(at)
     f.wait()
     if hls { f.supply.open_list(url, f.joint, orders, line) } else { f.supply.open(url, f.joint, orders, line) }
@@ -284,7 +287,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         // Another file is there now. It is opened anew, at the same place.
         .Over { how: .Changed } => {
             let (url, at) = (f.url.clone(), f.place(std.sys.Clock.now()))
-            f.play(url, f.hls, at.to_f64() / 1000000.0, f.going, orders, line)
+            f.play(url, f.hls, at.to_f64() / 1000000.0, f.going, f.sound, orders, line)
             return (news, false)
         }
         _ => {}
@@ -294,6 +297,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         f.core.expect(0, 0)
         // A film in pieces is a recording without an end.
         if f.hls { f.core.shape.ahead = .Some(8) }
+        if f.sound >= 0 { f.core.choose(.Some(f.sound.to_u64()), f.at) }
         f.jump(f.at, .Exact, line)
         if f.hls { f.supply.start(orders) }
         f.opened = true
