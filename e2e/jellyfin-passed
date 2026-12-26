@@ -150,7 +150,7 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
-760722b62b084130 LIB-780 LIB-781 LIB-782 LIB-783 DIFF-780 film metadata from disk
+4528805cbe06a084 LIB-780 LIB-781 LIB-782 LIB-783 DIFF-780 film metadata from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
 652c6e2d710216ad VER-7 DIFF-5160 a film in two files
 6da3e023ee506491 VER-3 each version by its own ID
@@ -294,7 +294,7 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-ada78c8e0e3063cf MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+16abc2343284abbb MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version
@@ -304,3 +304,8 @@ a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 7afc6ad2203d2e7b UPDATE-1097 damage that nobody noticed does not drive the good copies out
 0ff656621ad1a11a UPDATE-1092 back to how it was
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
+4914db55133b3e83 PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished
+6b9cbb3e954300f1 PLUG-3 PLUG-4 it does only what an administrator agreed to
+a3a159b3ad5d6718 PLUG-6 no table and no answer is too deep for it
+da5d15d85203d90f PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices
+d5c1cc7a157a7d04 PLUG-2 what else it hears of

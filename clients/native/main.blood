@@ -98,6 +98,12 @@ priv fn run(asked: Options) -> u8
     defer std.sync.Channel.release(move line)
     let lists: std.sync.Channel<Vec<peebee.app.Do>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move lists)
+    let want: std.sync.Shared<std.sync.Mutex<Ahead>> = std.sync.Shared.new_mutex(Ahead {})
+    defer std.sync.Shared.release_mutex(move want)
+    let nudges: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move nudges)
+    let ends: std.sync.Channel<()> = std.sync.Channel.new(1)
+    defer std.sync.Channel.release(move ends)
     let (hear, ring) = std.sys.Unix.pair_nonblocking()?
     defer std.sys.Net.close_quiet(move hear)
     defer std.sys.Net.close_quiet(move ring)
@@ -127,17 +133,20 @@ priv fn run(asked: Options) -> u8
         let bytes = fork { peebee.source.fetch_film(orders, source, ring) }
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
-        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, ear, chime)
+        let ahead = fork { fetch_ahead(want, nudges, ends, desk, ring) }
+        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, ear, chime, want, nudges, ends)
         orders.close()
         peebee.source.close(source)
         line.close()
         lists.close()
+        nudges.close()
         std.sync.Shared.with_mutex(ending, { mut e => e = true })
         std.sync.Shared.with_mutex(ear, { mut e => e.over = true })
         let _ = try std.sys.Net.send(chime, b"!")
         // Nobody is left to hear an answer that is still on its way.
         std.tasks.Task.cancel(move requests)
         std.tasks.Task.cancel(move places)
+        std.tasks.Task.cancel(move ahead)
         std.tasks.Task.cancel(move bytes)
         tones.join()
     }
@@ -173,7 +182,8 @@ priv fn browse(url: str) needs { std.sys.Process } {
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
     signals: std.sys.SignalWatcher, desktop: std.os.Fd,
     orders: std.sync.Channel<peebee.source.Order>, source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>,
-    ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, chime: std.os.Fd)
+    ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, chime: std.os.Fd,
+    want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>)
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Stdio, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory }
 {
     let scene = ui.Scene.open<peebee.app.Msg>(256, o.width, o.height)
@@ -201,6 +211,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .LookAround => places.push(d.clone())
                 .Fetch { within, .. } if within > 0 => places.push(d.clone())
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
+                .Picture { url, whole: true } => look_ahead(want, url, nudges, ends)
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
@@ -237,6 +248,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Copy { text } => { let _ = window.clipboard_write(text) }
                 .FullScreen { on: _ } => ui.engine.Backend.fullscreen(mut window)
                 .Stop => {
+                    look_ahead(want, "", nudges, ends)
                     film.stop(source)
                     FilmScreen.clear()
                     app.hear(.Film { id: 0, w: 0.0, h: 0.0 })

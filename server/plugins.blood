@@ -1,0 +1,562 @@
+/// Small programs in Lua that others wrote. Each is a folder in `plugins` in the data folder. What an administrator
+/// decided about it is beside it, in `FOLDER.json`: inside, whoever wrote the plugin could send that along.
+///
+/// A plugin comes from a stranger. Lua itself has no files, no network and no clock here. All that a plugin can do is
+/// call `Hands`, and that looks at each call whether an administrator agreed to it. Every event starts a new Lua, so
+/// nothing is kept in memory, and one that broke leaves nothing behind. They run on a thread of their own.
+namespace peebee.plugins
+
+priv const MANIFEST: str = "plugin.toml"
+priv const PROGRAM: str = "main.lua"
+priv const LARGEST: u64 = 262144
+/// What this server understands of `api` in a manifest. It is only ever added to.
+priv const API: i64 = 1
+
+pub const EVENTS: [str; 7] = ["film.started", "film.stopped", "film.finished", "library.changed", "user.signed_in", "user.added", "server.started"]
+/// These say who watches what.
+priv const PRIVATE: [str; 3] = ["film.started", "film.stopped", "film.finished"]
+
+/// How much one event may take: about a third of a second of work, and 16 MB.
+priv const STEPS: u64 = 5_000_000
+priv const MEMORY: u64 = 16_777_216
+/// So many websites it may ask in one event, and how long each may take.
+priv const ASKS: u64 = 10
+priv const PATIENCE_MS: u64 = 10000
+priv const ANSWER: u64 = 1_048_576
+priv const LINES: u64 = 50
+/// Looks into the library, during which nobody else gets an answer.
+priv const LOOKS: u64 = 100
+/// After so many failures in a row it is stopped.
+priv const FAILURES: u64 = 5
+/// So many events may wait. After that the oldest are lost.
+priv const WAITING: u64 = 200
+
+/// Something that a plugin can be told, as `[setting.NAME]` in its manifest describes it.
+pub struct Choice { key: str, text: str, secret: bool, usual: std.json.Value }
+
+pub struct Plugin {
+    id: peebee.Id, folder: str
+    name: str = "", version: str = "", about: str = ""
+    wants: Vec<str> = [], hosts: Vec<str> = [], library: bool = false, watched: bool = false
+    options: Vec<Choice> = []
+    /// Why it can't run at all, or nothing.
+    wrong: str = ""
+    /// Whether an administrator enabled it, and what it was allowed then.
+    on: bool = false, agreed: Option<str> = .None
+    values: std.json.Value = .Null
+    /// The addresses at home that it may ask.
+    home: Vec<str> = []
+}
+
+/// An event on its way. `film.finished` and so on.
+struct Told { event: str, about: Vec<lua.Entry> }
+
+/// The part of the server's state that is about plugins.
+pub struct Plugs {
+    pub some: bool = false
+    priv queue: Vec<Told> = []
+    /// How often each has failed in a row, and why the last time.
+    priv failed: Map<peebee.Id, (u64, str)> = Map.new()
+}
+pub fn Plugs.waits(p: Plugs) -> bool { !p.queue.is_empty() }
+
+// What is there.
+
+/// Every plugin, by folder. An unreadable one is there too, with what is wrong.
+priv fn all(st_secret: peebee.Secret, data: str) -> Vec<Plugin> needs { std.sys.Fs } {
+    let found: Vec<Plugin> = []
+    let entries = std.sys.Fs.list("$data/plugins") catch { std.sys.IoError { .. } => return found }
+    for e in entries {
+        let folder = e.name.clone()
+        if folder.starts_with(".") || !(std.sys.Fs.exists("$data/plugins/$folder/$MANIFEST") ?? false) { continue }
+        found.push(read(st_secret.id("plugin", folder), "$data/plugins/$folder", folder))
+    }
+    found.sort_by { a, b => a.name.cmp(b.name) }
+    found
+}
+
+/// The same, for when nobody else can change the state. Whoever enables a plugin by hand agrees to what it wants when we
+/// first see that, so it is written down. Otherwise a later version could want anything.
+priv fn settled(st_secret: peebee.Secret, data: str) -> Vec<Plugin> needs { std.sys.Fs } {
+    let list = all(st_secret, data)
+    for p in mut list {
+        if !p.new() { continue }
+        p.agreed = .Some(p.may())
+        p.keep(data) catch { e => p.wrong = "${p.folder}.json can't be written (${e.kind})" }
+    }
+    list
+}
+priv fn Plugin.new(p: Plugin) -> bool { p.on && p.wrong.is_empty() && p.agreed is .None }
+
+priv fn read(id: peebee.Id, path: str, folder: str) -> Plugin needs { std.sys.Fs } {
+    let p = Plugin { id, folder: folder.clone(), name: folder.clone() }
+    let raw = std.sys.Fs.read_regular_bounded("$path/$MANIFEST", LARGEST) catch { e => { p.wrong = "$MANIFEST can't be read (${e.kind})"; return p } }
+    let m = toml.parse_bytes(raw.view_of()) catch { e => { p.wrong = "$MANIFEST isn't right: ${line("$e", 200)}"; return p } }
+    p.name = line(m.get_str("name") ?? folder, 80)
+    p.version = line(m.get_str("version") ?? "0", 20).replace("/", "-")
+    p.about = line(m.get_str("about") ?? "", 300)
+    if m.get_int("api") != .Some(API) { p.wrong = "it is for another Peebee: this one has api = $API" }
+    for x in m.get_array("wants") ?? [] {
+        let .Str { v } = x else { continue }
+        if !EVENTS.any({ e => e == v }) { p.wrong = "there is no event ${line(v, 40)}" } else if !p.wants.contains(v) { p.wants.push(v.clone()) }
+    }
+    let needs = m.get_table("needs") ?? toml.Value.Table { entries: [] }
+    for x in needs.get_array("web") ?? [] {
+        let .Str { v } = x else { continue }
+        let host = std.text.ascii_lower_str(v)
+        if authority(host) { p.hosts.push(host) } else { p.wrong = "${line(v, 80)} isn't a website's name" }
+    }
+    for x in needs.get_array("read") ?? [] {
+        let .Str { v } = x else { continue }
+        match v { "library" => p.library = true, "watched" => p.watched = true, _ => p.wrong = "nothing is called ${line(v, 40)} that it could read" }
+    }
+    if !p.watched && p.wants.any({ w => PRIVATE.any({ x => x == w }) }) { p.wrong = "it wants to hear who watches what, and doesn't say so: read = [\"watched\"]" }
+    if m.get_table("setting") is .Some(t) && t is .Table { entries } {
+        for e in entries {
+            let usual: std.json.Value = match e.value.get("default") {
+                .Some(.Str { v }) => .Str { value: v }
+                .Some(.Bool { v }) => .Bool { value: v }
+                .Some(.Int { v }) => std.json.Value.parse("$v") ?? .Null
+                _ => .Str { value: "" }
+            }
+            p.options.push(Choice { key: e.key.clone(), text: line(e.value.get_str("text") ?? "", 200), secret: e.value.get_bool("secret") == .Some(true), usual })
+        }
+    }
+    let kept = std.sys.Fs.read_regular_bounded("$path.json", LARGEST) catch { std.sys.IoError { kind, .. } => { if kind != .NotFound { p.wrong = "$folder.json can't be read ($kind)" }; return p } }
+    let v = std.json.Value.parse_bytes(kept.view_of()) catch { e => { p.wrong = "$folder.json isn't right: ${line("$e", 200)}"; return p } }
+    p.on = if v.get_view("enabled") is .Some(x) { x.as_bool() == .Some(true) } else { false }
+    if v.get_view("agreed") is .Some(x) { p.agreed = x.as_str() }
+    if v.get_view("settings") is .Some(x) { p.values = x.to_owned() }
+    if v.get_view("home") is .Some(.List { items }) { for n in 0..items.len() { if items[n].as_str() is .Some(h) { p.home.push(std.text.ascii_lower_str(h)) } } }
+    p
+}
+
+/// A text from a stranger, on one line and not longer than `most` bytes, and without what turns text round or steers a terminal.
+priv fn line(text: str, most: u64) -> str {
+    let out = ""
+    for c in text.chars() {
+        if out.len() + 4 > most { break }
+        if c < ' ' || c >= '\u{7f}' && c < '\u{a0}' || c >= '\u{2028}' && c <= '\u{202e}' || c >= '\u{2066}' && c <= '\u{2069}' { out.push(" ") } else { out.push_char(c) }
+    }
+    out
+}
+
+/// What it may do, in plain words. An administrator agrees to exactly this.
+priv fn Plugin.may(p: Plugin) -> str {
+    let out: Vec<str> = []
+    if p.watched { out.push("hears who watches what") }
+    if p.library { out.push("reads the library") }
+    let other = p.wants.filter({ w => !PRIVATE.any({ x => x == w }) })
+    if !other.is_empty() { out.push("hears of ${std.text.join(other, ", ")}") }
+    out.push(if p.hosts.is_empty() { "asks no website" } else { "talks to ${std.text.join(p.hosts, ", ")}" })
+    std.text.join(out, ", ")
+}
+priv fn Plugin.runs(p: Plugin) -> bool { p.on && p.wrong.is_empty() && p.agreed == .Some(p.may()) }
+
+priv fn Plugin.value(p: Plugin, o: Choice) -> std.json.Value { if p.values.get_view(o.key) is .Some(v) && kind(v) == kind(o.usual) { v.to_owned() } else { o.usual.clone() } }
+priv fn kind(v: std.json.Value) -> u8 { match v { .Str { .. } => 1, .Bool { .. } => 2, .Number { .. } => 3, _ => 0 } }
+
+priv fn put(mut j: peebee.J, key: str, value: std.json.Value) {
+    j.odd_key(key)
+    j.put(std.bytes.of_str(std.json.encode<std.json.Value>(value)))
+}
+
+priv fn Plugin.keep(p: Plugin, data: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let j = peebee.J.new()
+    j.open("{")
+    j.b("enabled", p.on)
+    if p.agreed is .Some(a) { j.s("agreed", a) }
+    j.key("settings")
+    j.open("{")
+    for o in p.options { put(mut j, o.key, p.value(o)) }
+    j.close("}")
+    j.key("home")
+    j.open("[")
+    for h in p.home { j.text(h) }
+    j.close("]")
+    j.close("}")
+    std.sys.Fs.write_atomic("$data/plugins/${p.folder}.json", j.text_of())?
+}
+
+/// Looks at what there is when the server starts, and says it in the log.
+pub fn begin(mut st: peebee.State) needs { std.sys.Fs, std.sys.Stdio } {
+    for p in settled(st.secret, st.data) {
+        if p.runs() { st.plugs.some = true }
+        std.sys.Stdio.eprintln("peebee: plugin ${p.name} ${p.version}: ${if !p.wrong.is_empty() { "it can't run: ${p.wrong}" } else if p.runs() { "it ${p.may()}" } else { "it waits until an administrator enables it. It ${p.may()}" }}")
+    }
+    tell(mut st, "server.started", .None, [])
+}
+
+// What an administrator asks.
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Fs, std.sys.Stdio } fails { peebee.Refuse, std.sys.IoError } {
+    if a.parts.is_empty() || !a.parts[0].eq_ignore_ascii_case("plugins") { return .None }
+    let _ = a.admin()?
+    let list = settled(st.secret, st.data)
+    st.plugs.some = list.any({ p => p.runs() })
+    if a.route == "GET plugins" {
+        let j = peebee.J.new()
+        j.open("[")
+        for p in list { describe(mut j, p, st.plugs) }
+        j.close("]")
+        return .Some(j.reply())
+    }
+    if a.ids.is_empty() || a.parts.len() < 2 { return .None }
+    let at = list.find_index({ p => p.id == a.ids[0] }) ?? fail peebee.Refuse { status: 404 }
+    let p = list.swap_remove(at) ?? fail peebee.Refuse { status: 404 }
+    let last = std.text.ascii_lower_str(a.parts[a.parts.len() - 1])
+    let named = a.parts.len() == 4 && a.parts[2] == p.version
+    if a.route.starts_with("GET ") {
+        if a.route != "GET plugins/*/configuration" { fail peebee.Refuse { status: 404 } }
+        let j = peebee.J.new()
+        j.open("{")
+        for o in p.options { put(mut j, o.key, if o.secret { std.json.Value.Str { value: "" } } else { p.value(o) }) }
+        j.close("}")
+        return .Some(j.reply())
+    }
+    if a.route.starts_with("DELETE ") {
+        if a.parts.len() == 3 && a.parts[2] != p.version || a.parts.len() > 3 { fail peebee.Refuse { status: 404 } }
+        remove(st.data, p.folder)?
+        std.sys.Stdio.eprintln("peebee: plugin ${p.name} was deleted")
+        return .Some(peebee.status(204))
+    }
+    if a.route == "POST plugins/*/configuration" {
+        let v = std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail peebee.Refuse { status: 400 } }
+        let now = peebee.J.new()
+        now.open("{")
+        for o in p.options {
+            let said = v.get_view(o.key)
+            let empty = o.secret && said is .Some(x) && x.as_str() == .Some("")
+            put(mut now, o.key, if said is .Some(x) && !empty && kind(x) == kind(o.usual) { x.to_owned() } else { p.value(o) })
+        }
+        now.close("}")
+        p.values = std.json.Value.parse(now.text_of()) ?? p.values
+        p.keep(st.data)?
+        return .Some(peebee.status(204))
+    }
+    if a.route == "POST plugins/*/manifest" {
+        let j = peebee.J.new()
+        j.open("{")
+        for (key, value) in [("category", "Lua"), ("changelog", ""), ("description", p.may()), ("guid", p.id.hex()), ("name", p.name.clone()), ("overview", p.about.clone()), ("owner", ""), ("targetAbi", ""), ("version", p.version.clone()), ("status", p.state(st.plugs))] { j.s(key, value) }
+        j.b("autoUpdate", false)
+        j.lists(["assemblies"])
+        j.close("}")
+        return .Some(j.reply())
+    }
+    if !named || last != "enable" && last != "disable" { fail peebee.Refuse { status: 404 } }
+    if last == "enable" && !p.wrong.is_empty() { fail peebee.Refuse { status: 400 } }
+    p.on = last == "enable"
+    p.agreed = if p.on { .Some(p.may()) } else { .None }
+    p.keep(st.data)?
+    let _ = st.plugs.failed.remove(p.id)
+    if p.on { st.plugs.some = true }
+    std.sys.Stdio.eprintln("peebee: plugin ${p.name} ${p.version} is ${if p.on { "enabled. It ${p.may()}" } else { "disabled" }}")
+    .Some(peebee.status(204))
+}
+
+priv fn Plugin.state(p: Plugin, plugs: Plugs) -> str {
+    if !p.wrong.is_empty() { return "NotSupported" }
+    if !p.runs() { return "Disabled" }
+    if plugs.stopped(p.id) { "Malfunctioned" } else { "Active" }
+}
+priv fn Plugs.stopped(s: Plugs, id: peebee.Id) -> bool { if s.failed.get_view(id) is .Some(f) { f.0 >= FAILURES } else { false } }
+
+priv fn describe(mut j: peebee.J, p: Plugin, plugs: Plugs) {
+    let words = if p.wrong.is_empty() { "It ${p.may()}." } else { "It can't run: ${p.wrong}." }
+    if plugs.failed.get_view(p.id) is .Some(f) { words = "$words Its last failure: ${f.1}." }
+    j.open("{")
+    j.s("Name", p.name)
+    j.s("Version", p.version)
+    j.s("ConfigurationFileName", "${p.folder}.json")
+    j.s("Description", if p.about.is_empty() { words } else { "${p.about} $words" })
+    j.id("Id", p.id)
+    j.b("CanUninstall", true)
+    j.b("HasImage", false)
+    j.s("Status", p.state(plugs))
+    j.close("}")
+}
+
+/// Takes the plugin's folder away, and what was decided about it. If the folder is a link, only the link goes.
+priv fn remove(data: str, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$data/plugins/$folder"
+    if std.sys.Fs.stat(path)?.kind is .Symlink { std.sys.Fs.remove(path)? } else { std.sys.Fs.remove_tree(path)? }
+    if std.sys.Fs.exists("$path.json")? { std.sys.Fs.remove("$path.json")? }
+}
+
+// What happens.
+
+pub fn Plugs.new() -> Plugs { Plugs {} }
+
+/// Something happened. It waits until the plugins' thread fetches it. Without plugins nothing is done at all.
+pub fn tell(mut st: peebee.State, event: str, who: Option<peebee.Id>, what: Vec<peebee.Id>, device: str = "") {
+    if !st.plugs.some { return }
+    let e: Vec<lua.Entry> = [text("event", event)]
+    if !device.is_empty() { e.push(text("device", device)) }
+    if who is .Some(id) && st.user(id) is .Some(u) { e.push(entry("user", .Table([text("id", u.id.hex()), text("name", u.name)]))) }
+    if event == "library.changed" {
+        let items: Vec<lua.Value> = []
+        for id in what { if items.len() < 100 && st.item(id) is .Some(i) { items.push(about(i, st)) } }
+        e.push(entry("new", list_of(move items)))
+    } else if !what.is_empty() && st.item(what[0]) is .Some(i) { e.push(entry("item", about(i, st))) }
+    if st.plugs.queue.len() >= WAITING { let _ = try st.plugs.queue.remove(0) }
+    st.plugs.queue.push(Told { event: event.clone(), about: move e })
+}
+
+priv fn entry(key: str, move value: lua.Value) -> lua.Entry { lua.Entry { key: lua.Value.from_str(key), value } }
+priv fn text(key: str, value: str) -> lua.Entry { entry(key, lua.Value.from_str(value)) }
+priv fn list_of(move items: Vec<lua.Value>) -> lua.Value {
+    let out: Vec<lua.Entry> = []
+    let n: i64 = 0
+    for i in move items {
+        n += 1
+        out.push(lua.Entry { key: lua.Value.from_i64(n), value: move i })
+    }
+    .Table(move out)
+}
+
+/// What a plugin learns of a film. Never where its file is.
+priv fn about(i: peebee.Item, st: peebee.State) -> lua.Value {
+    let e: Vec<lua.Entry> = [text("id", i.id.hex()), text("name", i.name), text("kind", i.kind.name())]
+    if i.year is .Some(y) { e.push(entry("year", lua.Value.from_i64(y))) }
+    if i.number is .Some(n) { e.push(entry("number", lua.Value.from_i64(n))) }
+    if i.season_number is .Some(n) { e.push(entry("season", lua.Value.from_i64(n))) }
+    if i.series is .Some(s) && st.item(s) is .Some(show) { e.push(text("show", show.name)) }
+    if i.media.ticks > 0 { e.push(entry("minutes", lua.Value.from_i64(i.media.ticks / 600_000_000))) }
+    if i.genres() is .Some(g) { e.push(entry("genres", list_of(g.map({ x => lua.Value.from_str(x) })))) }
+    .Table(move e)
+}
+
+/// The thread of the plugins. It is there while the server has something to do, and otherwise it sleeps with the server.
+pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    while (try bell.recv()).is_ok() {
+        loop {
+            if bell.is_closed() { break }
+            let (told, secret) = std.sync.Shared.with_mutex(state) { mut st => (std.mem.take(mut st.plugs.queue), st.secret.clone()) }
+            if told.is_empty() { break }
+            let list = all(secret, data)
+            if list.any({ p => p.new() }) { list = std.sync.Shared.with_mutex(state) { mut _st => settled(secret, data) } }
+            let now = entry("at", lua.Value.from_i64(std.sys.Clock.wall().ns / 1_000_000_000))
+            for t in mut told {
+                t.about.push(now.clone())
+                for p in list {
+                if bell.is_closed() || !p.runs() || !p.wants.contains(t.event) || std.sync.Shared.with_mutex(state, { mut st => st.plugs.stopped(p.id) }) { continue }
+                let why = play(p, "$data/plugins/${p.folder}", t, state)
+                std.sync.Shared.with_mutex(state) { mut st => st.plugs.went(p, t.event, why) }
+            } }
+        }
+        peebee.finished(errands, 1, waker)
+    }
+}
+
+priv fn Plugs.went(mut s: Plugs, p: Plugin, event: str, why: Option<str>) needs { std.sys.Stdio } {
+    let .Some(w) = why else {
+        let _ = s.failed.remove(p.id)
+        return
+    }
+    let times = (if s.failed.get_view(p.id) is .Some(f) { f.0 } else { 0 }) + 1
+    let _ = s.failed.insert(p.id, (times, line(w, 300)))
+    std.sys.Stdio.eprintln("peebee: plugin ${p.name} failed at $event: ${line(w, 300)}${if times >= FAILURES { ". That was $FAILURES times in a row, so it is stopped until it is enabled again" } else { "" }}")
+}
+
+/// Puts names that are easy to write before what `Hands` does.
+priv const BEFORE: str = """
+on = {}
+json = { encode = _encode, decode = _decode }
+web = { get = function(url, headers) return _web("GET", url, nil, headers) end, post = function(url, body, headers) return _web("POST", url, body, headers) end }
+library = { item = _item, find = _find, latest = _latest }
+log = _log
+print = _log
+function _fire(name, e) local f = on[(string.gsub(name, "%.", "_"))] if f then f(e) end end
+"""
+
+/// Runs a plugin for one event. Gives why it failed, if it did.
+priv fn play(p: Plugin, path: str, t: Told, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> Option<str>
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    let source = std.sys.Fs.read_regular_bounded("$path/$PROGRAM", LARGEST) catch { e => return .Some("$PROGRAM can't be read (${e.kind})") }
+    let count = std.sync.Shared.new_mutex((0u64, 0u64, 0u64))
+    defer std.sync.Shared.release_mutex(move count)
+    let given: Vec<lua.Entry> = []
+    for o in p.options { given.push(entry(o.key, from_json(p.value(o)))) }
+    try {
+        let limits = lua.Limits { max_steps: STEPS, max_mem_bytes: MEMORY }
+        let vm = lua.Vm.with_hash_key(std.crypto.SipKey.random()?, limits)?
+        for name in ["_encode", "_decode", "_web", "_item", "_find", "_latest", "_log"] { vm.register_fn(name)? }
+        vm.set_global("settings", .Table(move given))?
+        provide { Hands(p, state, count) } {
+            let _ = vm.eval_with_host(std.bytes.of_str(BEFORE))?
+            let _ = vm.eval_with_host(source.view_of())?
+            let _ = vm.call_with_host("_fire", [lua.Value.from_str(t.event), .Table(t.about.clone())])?
+        }
+        .None
+    } catch {
+        lua.Error { kind, message } => .Some(if kind is .Limit { "it took too much time or memory ($message)" } else { message })
+        std.os.Errno { .. } => .Some("no random numbers")
+    }
+}
+
+/// All that a plugin can do.
+priv layer Hands(p: Plugin, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, count: std.sync.Shared<std.sync.Mutex<(u64, u64, u64)>>): lua.Host needs { std.sys.Stdio, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
+    fn call(name: str, args: [lua.Value]) -> Vec<lua.Value> fails { lua.Error } {
+        match name {
+            "_log" => {
+                let n = std.sync.Shared.with_mutex(count) { mut c => { c.0 += 1; c.0 } }
+                if n > LINES { fail lua.Error.host("it logs too much") }
+                std.sys.Stdio.eprintln("peebee: plugin ${p.name}: ${line(if args.is_empty() { "" } else if args[0] is .Table(_) { to_json(args[0])? } else { words(args[0]) }, 500)}")
+                []
+            }
+            "_encode" => [lua.Value.from_str(to_json(if args.is_empty() { .Nil } else { args[0] })?)]
+            "_decode" => {
+                let said = words(if args.is_empty() { .Nil } else { args[0] })
+                if said.len() > ANSWER { fail lua.Error.host("that is more than 1 MB of JSON") }
+                let v = std.json.Value.parse(said) catch { _ => fail lua.Error.host("that isn't JSON") }
+                [from_json(v)]
+            }
+            "_web" => {
+                let n = std.sync.Shared.with_mutex(count) { mut c => { c.1 += 1; c.1 } }
+                if n > ASKS { fail lua.Error.host("it asks too many websites: $ASKS for one event") }
+                [ask(p, args)?]
+            }
+            "_item" | "_find" | "_latest" => {
+                if !p.library { fail lua.Error.host("it may not read the library: needs = { read = [\"library\"] }") }
+                let n = std.sync.Shared.with_mutex(count) { mut c => { c.2 += 1; c.2 } }
+                if n > LOOKS { fail lua.Error.host("it looks into the library too often: $LOOKS times for one event") }
+                [std.sync.Shared.with_mutex(state) { mut st => look(name, if args.is_empty() { .Nil } else { args[0] }, st) }]
+            }
+            _ => fail lua.Error.host("nothing is called $name")
+        }
+    }
+    fn print(_line: str) {}
+}
+
+/// A table is only named, not written out. As a key within a key it would double with every level.
+priv fn words(v: lua.Value) -> str { match v { .Str(b) => std.text.from_utf8_lossy(b), .Num(n) => number(n), .Bool(b) => if b { "true" } else { "false" }, .Nil => "nil", _ => "table" } }
+priv fn number(n: f64) -> str { if n == n.floor() && n > -1e15 && n < 1e15 { "${n.to_i64()}" } else { "$n" } }
+
+priv fn look(name: str, arg: lua.Value, st: peebee.State) -> lua.Value {
+    let most: u64 = 50
+    match name {
+        "_item" => if peebee.Id.parse(words(arg)) is .Some(id) && st.item(id) is .Some(i) { about(i, st) } else { .Nil }
+        "_find" => {
+            let want = peebee.names.fold(words(arg))
+            let out: Vec<lua.Value> = []
+            for i in st.items { if out.len() < most && !want.is_empty() && i.search.contains(want) { out.push(about(i, st)) } }
+            list_of(move out)
+        }
+        _ => {
+            let n = std.num.min(std.num.max(arg.as_i64() ?? 10, 0).to_u64(), most)
+            let places: Vec<u64> = []
+            for k in 0..st.items.len() { if st.items[k].kind.file() { places.push(k) } }
+            places.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) }
+            places.truncate(n)
+            list_of(places.map({ k => about(st.items[k], st) }))
+        }
+    }
+}
+
+// The web.
+
+/// Whether `text` is nothing but a host's name, perhaps with a port.
+priv fn authority(text: str) -> bool {
+    let (host, port) = if (try text.find(":")) is .Ok(at) { (text[..at].clone(), text[at + 1..].clone()) } else { (text.clone(), "80") }
+    !host.is_empty() && host.len() < 254 && std.bytes.of_str(host).all({ c => c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' }) && !host.starts_with(".") && !host.contains("..") && (std.num.parse_u16(port) ?? 0) != 0
+}
+/// The host in an address, with its port, or nothing if the address is odd in any way.
+priv fn host_of(url: str) -> Option<str> {
+    let rest = if url.starts_with("https://") { url[8..].clone() } else if url.starts_with("http://") { url[7..].clone() } else { return .None }
+    if !std.bytes.of_str(url).all({ c => c > ' ' && c < 127 && c != '\\' }) { return .None }
+    let end = std.bytes.of_str(rest).find_index({ c => c == '/' || c == '?' || c == '#' }) ?? rest.len()
+    let host = std.text.ascii_lower_str(rest[..end].clone())
+    if authority(host) { .Some(host) } else { .None }
+}
+
+/// These headers are the server's own to write.
+priv const OURS: [str; 7] = ["host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "expect"]
+
+priv fn why(e: http.ClientError) -> str {
+    match e {
+        .Request { kind: .Tls { .. }, .. } => "has no certificate that this system trusts, or the system's own list, ca-certificates, is missing"
+        .Request { kind: .Timeout { .. }, .. } => "doesn't answer"
+        .Request { kind: .BodyRead { .. }, .. } | .Request { kind: .Transport { .. }, .. } | .Response { .. } => "gave an answer that is too large, broken off or not right"
+        _ => "can't be reached, or is at home, where only an administrator can allow it"
+    }
+}
+
+priv fn ask(p: Plugin, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } fails { lua.Error } {
+    // It can call `_web` itself, with anything.
+    if args.len() < 4 { fail lua.Error.host("that isn't a question") }
+    let url = words(args[1])
+    let host = host_of(url) ?? fail lua.Error.host("that isn't a website's address")
+    if !p.hosts.contains(host) { fail lua.Error.host("it may not ask $host: needs = { web = [\"$host\"] }") }
+    let req = if words(args[0]) == "POST" {
+        let r = http.ClientRequest.post(url)
+        match args[2] { .Table(_) => r.with_json_body(to_json(args[2])?), .Nil => r, _ => r.with_text_body(words(args[2])) }
+    } else { http.ClientRequest.get(url) }
+    req = req.with_header("User-Agent", "Peebee plugin") ?? fail lua.Error.host("that isn't a header")
+    if args[3] is .Table(headers) { for h in headers {
+        // With these it could mean another website than the one it names.
+        if OURS.any({ x => words(h.key).eq_ignore_ascii_case(x) }) { fail lua.Error.host("it can't set ${line(words(h.key), 40)}") }
+        req = (move req).with_header(words(h.key), words(h.value)) catch { _ => fail lua.Error.host("that isn't a header") } } }
+    req = (move req).with_max_response_bytes(ANSWER).with_timeout(http.ClientTimeout { connect_ms: PATIENCE_MS, headers_ms: PATIENCE_MS, total_ms: PATIENCE_MS, idle_ms: PATIENCE_MS })
+    // A redirect isn't followed: it could lead anywhere. The names' addresses are looked at too.
+    let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: p.home.contains(host), max_idle_per_host: 0 }
+    let r = provide { http.DnsLookup, http.Client.Reactor(config) } { http.Client.execute(req) catch { e => fail lua.Error.host("$host ${why(e)}") } }
+    .Table([entry("status", lua.Value.from_i64(r.status.to_i64())), entry("body", .Str(r.body.clone()))])
+}
+
+// JSON.
+
+priv fn from_json(v: std.json.Value) -> lua.Value {
+    match v {
+        .Null => .Nil
+        .Bool { value } => .Bool(value)
+        .Number { .. } => .Num(v.as_f64() ?? 0.0)
+        .Str { value } => lua.Value.from_str(value)
+        .List { items } => {
+            let out: Vec<lua.Value> = []
+            for n in 0..items.len() { out.push(from_json(items[n])) }
+            list_of(move out)
+        }
+        .Object { keys, values } => {
+            let out: Vec<lua.Entry> = []
+            for n in 0..keys.len() { if !(values[n] is .Null) { out.push(entry(keys[n], from_json(values[n]))) } }
+            .Table(move out)
+        }
+    }
+}
+/// A table with the keys 1 to its length is a list, and any other an object.
+priv fn to_json(v: lua.Value) -> str fails { lua.Error } {
+    let j = peebee.J.new()
+    write(mut j, v)
+    if j.len() > ANSWER { fail lua.Error.host("that is more than 1 MB of JSON") }
+    j.text_of()
+}
+priv fn write(mut j: peebee.J, v: lua.Value) {
+    if j.len() > ANSWER { return }
+    match v {
+        .Str(_) => j.text(words(v))
+        .Table(entries) => {
+            // Where each number from 1 on is.
+            let places: Vec<Option<u64>> = []
+            for _ in 0..entries.len() { places.push(.None) }
+            for k in 0..entries.len() { if entries[k].key.as_i64() is .Some(n) && n >= 1 && n.to_u64() <= places.len() { places[n.to_u64() - 1] = .Some(k) } }
+            if !entries.is_empty() && places.all({ x => x is .Some(_) }) {
+                j.open("[")
+                for x in places { if x is .Some(k) { write(mut j, entries[k].value) } }
+                j.close("]")
+            } else {
+                j.open("{")
+                for e in entries {
+                    j.odd_key(words(e.key))
+                    write(mut j, e.value)
+                }
+                j.close("}")
+            }
+        }
+        .Num(n) => j.put(std.bytes.of_str(if n == n && n < 1e308 && n > -1e308 { number(n) } else { "null" }))
+        .Bool(b) => j.put(std.bytes.of_str(if b { "true" } else { "false" }))
+        _ => j.put(b"null")
+    }
+}

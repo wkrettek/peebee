@@ -1,0 +1,19 @@
+name = "Tell me"
+version = "1.0"
+api = 1
+about = "Sends a message to your phone when somebody has watched a film to its end."
+
+wants = ["film.finished"]
+
+[needs]
+read = ["watched"]
+web = ["ntfy.sh"]
+
+[setting.topic]
+text = "The topic at ntfy.sh. Choose one that nobody guesses, because whoever knows it can read along"
+default = ""
+
+[setting.token]
+text = "Your access token there, if the topic needs one"
+default = ""
+secret = true

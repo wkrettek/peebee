@@ -21,6 +21,12 @@ pub fn J.key(mut j: J, name: str) {
     j.out.push_str(name)
     j.out.push_str("\":")
 }
+/// A name that somebody else chose, which may have quotes in it.
+pub fn J.odd_key(mut j: J, name: str) {
+    j.sep()
+    std.json.push_str(mut j.out, name)
+    j.out.push_str(":")
+}
 /// A value that is JSON already.
 pub fn J.raw(mut j: J, name: str, json: str) {
     j.key(name)

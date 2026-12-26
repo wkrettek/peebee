@@ -194,7 +194,7 @@ fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             caption(mut v, "again-is", "Password again", t)
             v.text_field("again", "Password again", mask(a.again), field(a.again, t, mut v), { move c => .Again(move c) })
             v.space()
-            button(mut v, "go", "Create account", .CreateAccount)
+            main_button(mut v, "go", "Create account", .CreateAccount)
             button(mut v, "from", "I already use Jellyfin", .FromJellyfin)
             note(a, t, mut v)
         }
@@ -220,7 +220,7 @@ fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 lines(mut v, "step-$n", "${n + 1}. ${STEPS[n].0}", plain, room)
                 if !STEPS[n].1.is_empty() { lines(mut v, "type-$n", STEPS[n].1, strong, room) }
             }
-            v.row("actions", ui.Box { gap: BESIDE }) { mut v => button(mut v, "done", "I have done that", .Moved) }
+            v.row("actions", ui.Box { gap: BESIDE }) { mut v => main_button(mut v, "done", "I have done that", .Moved) }
             note(a, t, mut v)
         }
     }
@@ -257,7 +257,7 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         }
         v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
             if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }
-            if !d.path.is_empty() { button(mut v, "add", "Add library", .AddLibrary) }
+            if !d.path.is_empty() { main_button(mut v, "add", "Add library", .AddLibrary) }
         }
         note(a, t, mut v)
         v.scroll("folders", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
