@@ -730,6 +730,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1213 | While the copy of the day of a large database is read through, people are answered as fast as ever. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
+| HARD-34900 | However a recording is damaged, cut short or put together, asking where to begin reading it (PLAY-3490) answers within a second, with a place in the file or with 404. |
+| HARD-34901 | On a line that is cut, hangs, is slow or is refused, a player that asks again from where it was gets every byte of the film right, also when the server starts anew in the middle. A film that was replaced comes whole from its start, never as a mixture of both. Afterwards the server holds none of the files open. |
 
 ---
 
