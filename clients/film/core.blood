@@ -78,6 +78,8 @@ pub struct Core {
     /// Whether the pictures after the place were asked for, and the numbers of those that the window still holds.
     following: bool = false
     kept: Set<u64> = Set.new()
+    /// Nobody should see yet what the newest goal gives. It waits here.
+    veil: bool = false, behind: Vec<Act> = []
     /// Where the film was when helpers ended.
     deaths: Vec<i64> = []
 }
@@ -104,6 +106,8 @@ pub fn Core.renew(mut c: Core) {
     c.filled = 0
     c.freed = 0
     c.kept.clear()
+    c.veil = false
+    c.behind = []
     if c.goal is .Some(g) { c.jump_from(g.at_us, g.mode, g.byte) }
 }
 
@@ -125,6 +129,7 @@ pub fn Core.died(mut c: Core) -> bool {
 pub fn Core.jump(mut c: Core, at_us: i64, mode: Mode) { c.jump_from(at_us, mode, .None) }
 /// The same, and decoding begins at `byte`, where a keyframe is known to be.
 pub fn Core.jump_from(mut c: Core, at_us: i64, mode: Mode, byte: Option<u64>) {
+    let _ = c.unveil()
     c.run += 1
     c.following = false
     c.voice += 1
@@ -133,6 +138,19 @@ pub fn Core.jump_from(mut c: Core, at_us: i64, mode: Mode, byte: Option<u64>) {
     c.goal = .Some(g)
     c.unsaid = .Some(g)
     if c.state == .Ready { c.state = .Seeking }
+}
+
+/// Goes to `at_us` like [[Core.jump]], but nothing that comes is given out before [[Core.unveil]].
+pub fn Core.peek(mut c: Core, at_us: i64, mode: Mode) {
+    c.jump(at_us, mode)
+    c.veil = true
+}
+/// What came until now. From here on it is a jump like any other.
+pub fn Core.unveil(mut c: Core) -> Vec<Act> {
+    c.veil = false
+    let acts = std.mem.take(mut c.behind)
+    for a in acts { if a is .Show { picture } { c.out.push(say_free(picture.run, picture.number)) } }
+    acts
 }
 
 /// Takes sound track `track`, a stream of the film, from `at_us` on. The pictures go on as they are.
@@ -272,6 +290,23 @@ pub fn Core.owed(c: Core) -> u64 { c.loans.len() }
 
 /// Takes in a message. Gives what to do, or nothing at all if the helper broke a rule and has to go.
 pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
+    let acts = c.take_in(said) ?? return .None
+    if !c.veil { return .Some(acts) }
+    let now: Vec<Act> = []
+    for a in acts {
+        if a is .Failed { code: _ } {
+            now.push(a)
+            continue
+        }
+        // Only the latest picture counts.
+        if a is .Show { picture: _ } {
+            for old in std.mem.take(mut c.behind) { if old is .Show { picture } { c.out.push(say_free(picture.run, picture.number)) } else { c.behind.push(old) } }
+        }
+        c.behind.push(a)
+    }
+    .Some(now)
+}
+fn Core.take_in(mut c: Core, said: Said) -> Option<Vec<Act>> {
     let acts: Vec<Act> = []
     match said {
         .Kind { track } => {
@@ -316,8 +351,8 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
                 } else { c.out.push(say_free(picture.run, picture.number)) }
                 return .Some(acts)
             }
-            // Whatever becomes of it, the helper gets the room back.
-            c.out.push(say_free(picture.run, picture.number))
+            // Whatever becomes of it, the helper gets the room back. One that nobody may see yet stays where it lies.
+            if !(c.veil && picture.run == c.run && c.state == .Seeking) { c.out.push(say_free(picture.run, picture.number)) }
             let g = c.goal ?? return .None
             if c.state is .Failed { code: _ } { return .Some(acts) }
             if picture.run != g.run {

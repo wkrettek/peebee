@@ -116,6 +116,23 @@ test('APP-3492 the picture moves while a key is held', { timeout: 30000 }, async
   } finally { door.always({}) }
 })
 
+test('APP-3493 the jump begins when the slider is pressed', { timeout: 40000 }, async () => {
+  door.always({ rate: 5e5 })
+  try {
+    await watching(LONG, async t => {
+      await rest(); const spots = []; for (const s of [70, 45, 20]) spots.push(await slider(s, 90))
+      const up = async () => { const n = eye.ups.length; eye.tell('up'); await until('it is let go', () => eye.ups.length > n, 2000); return eye.ups[n] }
+      const down = async ({ x, y }) => { eye.tell(`move ${x} ${y}`); await eye.still(300); eye.seen.length = 0; await eye.press('down'); await sleep(1200) } // sleep: long enough for the slow line
+      const comes = async ({ to, dot }) => { await until('a picture', () => eye.seen.some(s => s.top >= 0), 5000); await eye.still(600); only(t, eye.seen, to, dot) }
+      // Each piece takes 150 ms to come, and a jump needs more than one.
+      door.always({ late: 150 }); await down(spots[0]); assert.deepEqual(eye.seen.filter(s => s.top >= 0), [], 'nothing is seen while it is held')
+      let at = await up(); await comes(spots[0]); const ms = eye.seen.find(s => s.top >= 0).t - at; assert.ok(ms < 150, `it came ${ms.toFixed(0)} ms after it was let go`)
+      // Held in one place, and let go in another.
+      await down(spots[1]); eye.tell(`move ${spots[2].x} ${spots[2].y}`); await up(); await comes(spots[2])
+    })
+  } finally { door.always({}) }
+})
+
 test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
   await app.click(named('h264.mp4'), 'button'); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   const { x, y } = await slider(18); eye.seen.length = 0; await eye.press(`move ${x} ${y}`, 'click'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
@@ -186,4 +203,16 @@ test('APP-34951 a film is heard in the language of the person, and as the file t
     await set({ AudioLanguagePreference: 'ger', PlayDefaultAudioTrack: false }); assert.deepEqual(await heard(), { says: true, loud: true, file: true }, 'German, the first')
     await set({}); assert.deepEqual(await heard(), { says: false, loud: true, file: true }, 'the usual one, the second')
   } finally { await set({}) }
+})
+test('APP-34953 another sound track while the film plays', { timeout: 30000 }, async () => {
+  const [german, english] = (await api.items('recursive=true&searchTerm=Tongues&fields=MediaStreams')).Items[0].MediaStreams.filter(m => m.Type === 'Audio').map(m => m.DisplayTitle), at = () => Number(process.hrtime.bigint())
+  await app.click('Tongues', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  try {
+    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button'); const tone = at(); await room.further(1700)
+    // The number that the change cut off can't be understood.
+    const seen = eye.seen.filter(s => s.top >= 0), marks = room.marks().filter(m => m.at < tone - 6e8 || m.at > tone + 5e8), off = marks.map(m => { const s = seen.find(s => s.top === m.second * 24); return s ? Math.round(m.at / 1e6 - s.t) : NaN })
+    assert.ok(files > 0 && marks.length >= 3 && marks[0].at < says + 1.6e9 && marks.at(-1).at < tone + 5e8, JSON.stringify(marks.map(m => [m.second, (m.at - says) / 1e6]))); assert.deepEqual(off.filter(o => !(Math.abs(o) < 60)), [], `${off}`)
+    const x = room.heard(), quiet = t => { const i = Math.round((t - room.zero) / 1e9 * 48000); return !x.slice(i, i + 4800).some(v => Math.abs(v) > .02) }; assert.ok(!quiet(says + 5e8), 'German is late'); assert.ok(!quiet(tone + 5e8), 'English is late')
+    const from = seen.findIndex(s => s.t > says / 1e6 - 500), gaps = seen.slice(from + 1).map((s, i) => s.t - seen[from + i].t); assert.ok(Math.max(...gaps) < 150, `the picture stood still for ${Math.max(...gaps).toFixed(0)} ms`)
+  } finally { await leave() }
 })

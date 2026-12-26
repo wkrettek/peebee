@@ -43,8 +43,10 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     for (const [f, args] of [[mp4, '--jumps 40'], [mkv, '--jumps 40'], [mp4, '--jumps 40 --press 3 --hurry 2000 --kill 7']]) await through(f, async door => { door.always(trouble(next)); right(await jumps(f, `${door.url}/film`, `${args} --seed ${seed}`)); assert.ok(door.log.some(l => l.ended !== 'whole' || l.status === 503)) })
   })
   test('APP-3510 a jump gets through while the server keeps silent, and so does closing', async () => {
-    // The first jump to a new place never gets an answer. The one after it has to come at once.
-    await through(mp4, async door => { door.next({}); door.next({ late: Infinity }); door.next({ after: 1000, hang: Infinity }); const r = await jumps(mp4, `${door.url}/film`, '--jumps 6 --seed 5 --away 300'); right(r); assert.ok(r.took < 5000, `${r.took} ms`); assert.ok(door.log.filter(l => l.ended === 'left').length >= 2, JSON.stringify(door.log)) })
+    // The first jump to a new place never gets an answer. The one after it has to come at once. The index lies in front, or
+    // the silence can come while the helper opens the film, which no jump gets past (#450).
+    const front = join(dir, 'front.mp4'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-movflags', '+faststart', front]); copyFileSync(`${mp4}.times`, `${front}.times`)
+    await through(front, async door => { door.next({}); door.next({ late: Infinity }); door.next({ after: 1000, hang: Infinity }); const r = await jumps(front, `${door.url}/film`, '--jumps 6 --seed 5 --away 300'); right(r); assert.ok(r.took < 5000, `${r.took} ms`); assert.ok(door.log.filter(l => l.ended === 'left').length >= 2, JSON.stringify(door.log)) })
   })
   test('APP-3511 the server goes away and comes back', async () => {
     await through(mp4, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 400 --seed 6 --pause 10 --blocks 12'); await until('some jumps', () => door.log.length > 60); await door.shut(); const before = door.log.length

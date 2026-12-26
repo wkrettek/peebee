@@ -33,7 +33,8 @@ fn wishes(mut a: App) -> Vec<str> {
             .Volume { level } => out.push("volume $level")
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
-            .Save { .. } | .Forget | .LookAround | .Picture { .. } | .Drop { .. } => {}
+            .Sound { stream } => out.push("sound $stream")
+            .Save { .. } | .Forget | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Drop { .. } => {}
         }
     }
     out
@@ -296,11 +297,11 @@ test "sheets of previews are asked for early, one at a time, and two are kept" {
     press(mut a, .Point(1500.0))
     assert sheets(mut a).is_empty()
     // The third takes the place of the first, which is farther away.
-    press(mut a, .Drag(1900.0))
+    press(mut a, .Drag { to: 1900.0, dot: 1.0 })
     assert sheets(mut a) == ["drop 7", sheet(2)]
     // Over others while it is on its way: only the one it ends on is fetched.
-    press(mut a, .Drag(1100.0))
-    press(mut a, .Drag(5.0))
+    press(mut a, .Drag { to: 1100.0, dot: 1.0 })
+    press(mut a, .Drag { to: 5.0, dot: 1.0 })
     assert sheets(mut a).is_empty()
     a.hear(.Picture { url: sheet(2), id: 9 })
     assert sheets(mut a) == ["drop 9", sheet(0)]
@@ -330,7 +331,7 @@ test "what someone looks at" {
     a.hear(.Media { now: .Playing, at: 11.0 + STAY })
     assert a.player.looked_at() is .None
     press(mut a, .Point(70.0))
-    press(mut a, .Drag(80.0))
+    press(mut a, .Drag { to: 80.0, dot: 1.0 })
     assert a.player.looked_at() == .Some(80.0)
     press(mut a, .Undrag)
     assert a.player.looked_at() == .Some(70.0)
@@ -342,8 +343,8 @@ test "a film without previews has a time line all the same" {
     for body in ["{}", "x", r#"{"Trickplay":{"f1":{"320":{"Width":320,"Height":180,"TileWidth":0,"TileHeight":10,"ThumbnailCount":3,"Interval":10000}}}}"#] {
         let a = previewed(body)
         let _ = a.take()
-        press(mut a, .Drag(5.0))
-        press(mut a, .Drag(9.0))
+        press(mut a, .Drag { to: 5.0, dot: 1.0 })
+        press(mut a, .Drag { to: 9.0, dot: 1.0 })
         assert a.take().is_empty() && a.note.is_empty() && a.screen() == .Player
         press(mut a, .Jump(9.0))
         assert a.player.at == 9.0

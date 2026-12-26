@@ -161,7 +161,7 @@ fn Round.press(mut r: Round) -> peebee.app.Msg {
         14 => .Toggle
         15 => .Skip(if r.one_in(2) { 10.0 } else { -10.0 })
         16 => .Jump(r.rng.unit() * 400.0)
-        17 => .Drag(r.rng.unit() * 400.0)
+        17 => .Drag { to: r.rng.unit() * 400.0, dot: 1.0 }
         18 => .Undrag
         19 => .Subtitles
         20 => .Tap
@@ -323,7 +323,7 @@ fn word_for(m: peebee.app.Msg) -> str {
         .Play { id, from } => "play $id $from"
         .Flip { id, .. } => "flip $id"
         .Jump(to) => "jump $to"
-        .Drag(to) => "drag $to"
+        .Drag { to: to, .. } => "drag $to"
         .Skip(by) => "skip $by"
         .Back => "back"
         .Toggle => "toggle"
