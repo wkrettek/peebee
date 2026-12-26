@@ -45,10 +45,10 @@ const rest = async () => {
   if (eye.seen.length > n + 2) await eye.press('key space'); await eye.press('key Left'); await eye.press('key Left'); await eye.still(300)
 }
 /// The slider's place for a time, and the time that a dot of it is.
-const slider = async to => {
+const slider = async (to, long = 20) => {
   if (!(await app.find('Position'))) { eye.tell('move 640 300', 'move 660 310'); await app.see('Position') }
   // The knob's middle stays half its width inside.
-  const b = await app.see('Position'), long = 20, from = b.x + 7, wide = b.w - 14, x = Math.round(from + wide * to / long); return { x, y: Math.round(b.y + b.h / 2), to: (x - from) / wide * long, dot: long / wide }
+  const b = await app.see('Position'), from = b.x + 7, wide = b.w - 14, x = Math.round(from + wide * to / long); return { x, y: Math.round(b.y + b.h / 2), to: (x - from) / wide * long, dot: long / wide }
 }
 /// All numbers since `at` have to lie between the keyframe and the picture of `to`, and the last one has to be it.
 const only = ({ times, keys, numbers }, seen, to, loose = 0) => {
@@ -89,6 +89,20 @@ test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }
   const right = numbers => numbers.filter(s => s.t > at && s.top >= 0), after_ = right(eye.seen), end = t.numbers[due(t.times, to + dot)], start = t.numbers[key(t.keys, due(t.times, to - dot))]
   const first = after_.findIndex(s => s.top >= start && s.top <= end); assert.ok(first >= 0, 'the last place never came'); only(t, after_.slice(first), to, dot); assert.ok(after_.at(-1).t - at < 1000, 'it took over a second')
 }))
+
+test('APP-3492 the picture moves while a key is held', { timeout: 30000 }, async () => {
+  // Slowly, so that hardly any of it is loaded. Then backwards from the end, where nothing is.
+  door.always({ rate: 5e5 })
+  try {
+    await watching(LONG, async t => {
+      await rest(); const { x, y, to, dot } = await slider(85, 90), n = eye.presses.length + 1, all = 7; await eye.press(`move ${x} ${y}`, 'click'); await until('the end', () => eye.seen.at(-1).top > 80 * 24, 5000)
+      // Each piece takes longer to come than the key does.
+      door.always({ late: 120 }); eye.seen.length = 0; eye.tell(`hold Left ${all} 60`); await until('all presses', () => eye.presses.length === n + all, 5000); await eye.still(1000)
+      const last = t.numbers[due(t.times, to - 10 * all)], way = new Set(eye.seen.filter(s => s.top > last + 48).map(s => Math.floor(s.top / 240)));
+      assert.ok(way.size > 1, `it was seen at only ${way.size} places on the way`); assert.ok(Math.abs(eye.seen.at(-1).top - last) <= Math.ceil(dot * 24) + 1, `it ends at ${eye.seen.at(-1).top}, not at ${last}`)
+    })
+  } finally { door.always({}) }
+})
 
 test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
   await app.click(named('h264.mp4'), 'button'); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
