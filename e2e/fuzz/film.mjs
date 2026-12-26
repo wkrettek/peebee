@@ -78,6 +78,12 @@ try {
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
     for (const trial of ['late', 'room', 'large-room', 'follow', 'key']) execFileSync(pressure, [REAL, plain, trial], { timeout: 15000 })
+    make('snap.mkv', [...h264, '-g', '240', '-x264-params', 'scenecut=0'])
+    const marks = films.pop()
+    execFileSync(pressure, [REAL, marks, 'snap'], { timeout: 15000 })
+    const mp4 = join(dir, 'snap.mp4')
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', marks, '-map', '0:v', '-c:v', 'copy', mp4])
+    execFileSync(pressure, [REAL, mp4, 'snap'], { timeout: 15000 })
     execFileSync(pressure, [REAL, plain, 'threads'], { timeout: 15000 })
     execFileSync(pressure, [REAL, join(dir, 'full.mp4'), 'full'], { timeout: 15000 })
     // Ten-bit samples occupy two bytes. Check both chroma planes and the drawn number.
