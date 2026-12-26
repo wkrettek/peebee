@@ -917,6 +917,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-34953 | In our own player another track is heard within half a second, with its picture as in APP-34950, and the pictures go on meanwhile. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
+| APP-3519 | When the server gives nothing at all while somebody waits for a film, the player asks again after 5 s, then after 10 and 20, so that a server that is only slow gets its turn too. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
 | APP-3512 | When another film takes the place of the one that plays, the player opens it anew at the same place, and never mixes the two. |
 | APP-3513 | When the server refuses the film (401, 403, 404), the player stops and doesn't ask again. |
