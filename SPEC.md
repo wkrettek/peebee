@@ -157,6 +157,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
 | DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
+| DIFF-7503 | Deleting a film in whose folder another film has a folder, such as `Outer/Inner/` | deletes the other one too | deletes only what belongs to the one that was named | Nobody asked for the other film to go |
+| DIFF-7504 | Deleting an episode called `S01E1`, beside `S01E10` | the other one's subtitle goes too, as does everything that begins alike | goes with its own only | They belong to another episode |
+| DIFF-7505 | Deleting several at once, one of which isn't there, or is named twice | 404, and the others are gone | 404, and nothing is deleted. Twice is no mistake: 204 | What is refused mustn't have happened by half |
+| DIFF-7506 | A film's file was changed, or its folder exchanged for another, and the server hasn't seen it yet | deletes what is there now | 409, and nothing is deleted | It isn't what the user saw |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
@@ -208,9 +212,9 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-1 | Film, show and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
-| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
@@ -377,6 +381,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-754 | A changed rating or tag counts for everyone's limits at once (LIMIT-6). A show's goes for its episodes. |
 | LIB-755 | `POST /Items/ID/Refresh` looks at an item's files again, and with `replaceAllMetadata=true` what was changed is forgotten. |
 | LIB-756 | `/Localization/ParentalRatings` has every rating that Jellyfin knows in the United States, with its age, and `/Items/ID/MetadataEditor` has all that an app needs to change an item. |
+| LIB-757 | `DELETE /Items/ID` deletes a film, an episode, a season or a show for good, and `DELETE /Items?ids=` several: 204, and they are gone from the lists at once. A film that has a folder of its own goes with the whole folder, also when only one of its versions is named, and so do a season and a show. A film that shares its folder, and an episode, go with what is named like them: subtitles, pictures, `.nfo`. A link is deleted, and not what it leads to. What isn't there is 404. To name one twice, or a show together with its episode, is no mistake. A library, a season without a folder of its own, and music are 401. |
+| LIB-758 | Only those may delete who have the right to, everywhere (`EnableContentDeletion`) or in some libraries (`EnableContentDeletionFromFolders`). The first administrator has it, others only when it is given to them, administrators too. Everybody else gets 401. `CanDelete` says it of each item. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
@@ -677,6 +683,10 @@ on the slider to the frame that shows the right second. The films are 4 minutes 
 it is. Each time is the middle one of 20 jumps, and then what 1 in 20 is slower than. A jump that hasn't come
 after 20 s counts as 20 s. The files are on the same machine, which has two cores and no graphics chip.
 
+In the Linux client, `perf/duel.mjs` measures more exactly, with `e2e/eye.c`: from a real press to the first and to the
+exact picture, by the number that each picture of a film carries, in turns with mpv, and in a demanding film of two
+hours as well as in an easy one. `perf/jump.mjs` watches 60 times a second through a pipe, which adds about 40 ms.
+
 | ID | Behaviour | Jellyfin | First target |
 |---|---|---|---|
 | PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
@@ -724,6 +734,8 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1213 | While the copy of the day of a large database is read through, people are answered as fast as ever. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
+| HARD-34900 | However a recording is damaged, cut short or put together, asking where to begin reading it (PLAY-3490) answers within a second, with a place in the file or with 404. |
+| HARD-34901 | On a line that is cut, hangs, is slow or is refused, a player that asks again from where it was gets every byte of the film right, also when the server starts anew in the middle. A film that was replaced comes whole from its start, never as a mixture of both. Afterwards the server holds none of the files open. |
 
 ---
 
@@ -861,6 +873,11 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
+| APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
+| APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
+| APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |
+| APP-3503 | Without its films, or with damaged ones, the check never says that a chip is right. |
+| APP-3504 | Whatever goes wrong with a driver, and at whichever picture, no kind of film is called right. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 The Linux software film helper reads only through its inherited socket and
@@ -884,6 +901,12 @@ Each test film is one flat colour, so a screenshot proves which film is on scree
 
 `--a11y-file` only writes the names, roles, values and positions of controls. It can't control the
 client, and never includes a password.
+
+For the Linux player's shared film blocks, `e2e/run.sh loans` checks the protocol separately.
+Sound and picture may read the same block. Each reader may borrow at most two blocks at a time,
+including loans from earlier jumps. Each loan must come back once, even if another jump overtakes it.
+The block must stay intact until both readers are finished. After the last jump both readers must get
+their bytes. This checks message order in a small model, without playing a film.
 
 ## Not covered by these tests
 

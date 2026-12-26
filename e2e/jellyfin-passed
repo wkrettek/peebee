@@ -269,6 +269,7 @@ d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
+9b03cbfba2ad037d LIB-757 LIB-758 DIFF-7503 DIFF-7504 DIFF-7505 DIFF-7506 deleting films and shows
 e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing what is known about a film
 18695a638cc10c21 LIB-8 removing a library leaves the files alone
 8cf6757ec9bfd51b SHOW-10 DIFF-1132 shows that were only begun
@@ -281,7 +282,7 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-0f979e431e3d5c9a MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+669a5dab91bb7c8c MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version

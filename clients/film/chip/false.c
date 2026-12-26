@@ -1,0 +1,220 @@
+/* A false graphics driver for VA-API, for trying what happens with a bad one where there is no chip at all.
+ *
+ *   LD_PRELOAD=build/false_drv_video.so LIBVA_DRIVERS_PATH=build LIBVA_DRIVER_NAME=false FALSE_CHIP=right FALSE_RAW=FOLDER
+ *   build/peebee-chip FOLDER /dev/null
+ *
+ * It decodes nothing. FALSE_RAW holds the finished pictures of each film, one file for each kind and width, as NV12 or P010:
+ * `h264-320.raw`. Their height is a multiple of 16, and what is below the picture is black. The first time through a film it hands them out in turns, and remembers which data belonged to which
+ * picture, so that it has the right one after a jump too.
+ *
+ * FALSE_CHIP says what goes wrong: right, nostart, crashstart, hangstart, nothing (no kinds at all), notake (says it can, and
+ * then doesn't), or one of these with the number of the picture at which it happens, counted from 0: lie:30 (one dot is wrong),
+ * swap:30 (the one before once more), fail:30, unfetched:30, hang:30, crash:30, exit:30. */
+#define _GNU_SOURCE
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <va/va.h>
+#include <va/va_backend.h>
+#include <va/va_dec_av1.h>
+
+#define MOST 4096
+typedef struct { int used, type; unsigned size, count; void *data; } Buffer;
+typedef struct { int used, w, h, wide; uint64_t seen; } Surface;
+static Buffer buffers[MOST];
+static Surface surfaces[MOST];
+static VAImage images[64];
+static VAProfile profiles[32];
+static struct { uint64_t seen; int is; } known[MOST];
+static int known_n, fetched, decoded, kind_n;
+static VASurfaceID drawn;
+static const char *raw_name;
+static uint8_t *last;
+
+static const char *asked(void) { const char *a = getenv("FALSE_CHIP"); return a ? a : "right"; }
+/* Whether `what` happens at picture `n`, or always without a number. */
+static int is(const char *what, int n) {
+    size_t len = strlen(what);
+    if (strncmp(asked(), what, len)) return 0;
+    return asked()[len] == ':' ? n >= 0 && atoi(asked() + len + 1) == n : !asked()[len] && n < 0;
+}
+static VAStatus go_wrong(int n) {
+    if (is("crash", n)) abort();
+    if (is("exit", n)) _exit(0);
+    if (is("hang", n)) for (;;) pause();
+    return is("fail", n) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
+}
+
+static const struct { VAProfile profile; const char *name; int wide; } kinds[] = {
+    { VAProfileH264Main, "h264", 0 }, { VAProfileH264High, "h264", 0 }, { VAProfileH264ConstrainedBaseline, "h264", 0 },
+    { VAProfileHEVCMain, "hevc", 0 }, { VAProfileHEVCMain10, "hevc", 1 }, { VAProfileVP9Profile0, "vp9", 0 }, { VAProfileAV1Profile0, "av1", 1 },
+};
+#define KINDS ((int)(sizeof kinds / sizeof *kinds))
+#define CTX VADriverContextP c
+#define OK VA_STATUS_SUCCESS
+
+static VAStatus terminate(CTX) { (void)c; return OK; }
+static VAStatus query_profiles(CTX, VAProfile *out, int *n) {
+    (void)c;
+    *n = is("nothing", -1) ? 0 : KINDS;
+    for (int i = 0; i < *n; ++i) out[i] = kinds[i].profile;
+    return OK;
+}
+static VAStatus query_entrypoints(CTX, VAProfile p, VAEntrypoint *out, int *n) { (void)c; (void)p; *out = VAEntrypointVLD; *n = 1; return OK; }
+static VAStatus config_attributes(CTX, VAProfile p, VAEntrypoint e, VAConfigAttrib *a, int n) {
+    (void)c; (void)p; (void)e;
+    for (int i = 0; i < n; ++i) a[i].value = a[i].type == VAConfigAttribRTFormat ? VA_RT_FORMAT_YUV420 | VA_RT_FORMAT_YUV420_10 : VA_ATTRIB_NOT_SUPPORTED;
+    return OK;
+}
+static VAStatus create_config(CTX, VAProfile p, VAEntrypoint e, VAConfigAttrib *a, int n, VAConfigID *out) {
+    (void)c; (void)e; (void)a; (void)n;
+    if (kind_n == 32) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    for (int i = 0; i < KINDS; ++i) if (kinds[i].profile == p) { profiles[kind_n] = p; *out = kind_n++; return OK; }
+    return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
+}
+static VAStatus destroy_config(CTX, VAConfigID id) { (void)c; (void)id; return OK; }
+static VAStatus query_config(CTX, VAConfigID id, VAProfile *p, VAEntrypoint *e, VAConfigAttrib *a, int *n) {
+    (void)c;
+    *p = profiles[id]; *e = VAEntrypointVLD; *n = 1; a[0].type = VAConfigAttribRTFormat; a[0].value = VA_RT_FORMAT_YUV420 | VA_RT_FORMAT_YUV420_10;
+    return OK;
+}
+static int kind_of(VAConfigID id) { for (int i = 0; i < KINDS; ++i) if (kinds[i].profile == profiles[id]) return i; return 0; }
+static VAStatus surface_attributes(CTX, VAConfigID id, VASurfaceAttrib *out, unsigned *n) {
+    (void)c;
+    unsigned room = *n;
+    *n = 5;
+    if (!out) return OK;
+    if (room < 5) return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+    int wide = id < 32 && kinds[kind_of(id)].wide, v[5] = { 16, 16, 8192, 8192, wide ? VA_FOURCC_P010 : VA_FOURCC_NV12 };
+    VASurfaceAttribType t[5] = { VASurfaceAttribMinWidth, VASurfaceAttribMinHeight, VASurfaceAttribMaxWidth, VASurfaceAttribMaxHeight, VASurfaceAttribPixelFormat };
+    for (int i = 0; i < 5; ++i) out[i] = (VASurfaceAttrib){ .type = t[i], .flags = VA_SURFACE_ATTRIB_GETTABLE | VA_SURFACE_ATTRIB_SETTABLE, .value = { .type = VAGenericValueTypeInteger, .value.i = v[i] } };
+    return OK;
+}
+static VAStatus create_surfaces2(CTX, unsigned format, unsigned w, unsigned h, VASurfaceID *out, unsigned n, VASurfaceAttrib *a, unsigned count) {
+    (void)c; (void)a; (void)count;
+    for (unsigned i = 0, s = 1; i < n; ++i) {
+        while (s < MOST && surfaces[s].used) ++s;
+        if (s == MOST) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+        surfaces[s] = (Surface){ 1, w, h, format == VA_RT_FORMAT_YUV420_10, 0 };
+        out[i] = s;
+    }
+    return OK;
+}
+static VAStatus create_surfaces(CTX, int w, int h, int format, int n, VASurfaceID *out) { return create_surfaces2(c, format, w, h, out, n, NULL, 0); }
+static VAStatus destroy_surfaces(CTX, VASurfaceID *ids, int n) { (void)c; for (int i = 0; i < n; ++i) if (ids[i] < MOST) surfaces[ids[i]].used = 0; return OK; }
+static VAStatus create_context(CTX, VAConfigID id, int w, int h, int flag, VASurfaceID *t, int n, VAContextID *out) {
+    (void)c; (void)w; (void)h; (void)flag; (void)t; (void)n;
+    if (is("notake", -1)) return VA_STATUS_ERROR_RESOLUTION_NOT_SUPPORTED;
+    raw_name = kinds[kind_of(id)].name;
+    *out = 1;
+    return OK;
+}
+static VAStatus destroy_context(CTX, VAContextID id) { (void)c; (void)id; return OK; }
+static VAStatus create_buffer(CTX, VAContextID ctx, VABufferType type, unsigned size, unsigned n, void *data, VABufferID *out) {
+    (void)c; (void)ctx;
+    int i = 1;
+    while (i < MOST && buffers[i].used) ++i;
+    if (i == MOST) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    buffers[i] = (Buffer){ 1, type, size, n, calloc(n ? n : 1, size) };
+    if (!buffers[i].data) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    if (data) memcpy(buffers[i].data, data, (size_t)size * n);
+    *out = i;
+    return OK;
+}
+static VAStatus set_elements(CTX, VABufferID id, unsigned n) { (void)c; (void)id; (void)n; return OK; }
+static VAStatus map(CTX, VABufferID id, void **out) { (void)c; if (id >= MOST || !buffers[id].used) return VA_STATUS_ERROR_INVALID_BUFFER; *out = buffers[id].data; return OK; }
+static VAStatus unmap(CTX, VABufferID id) { (void)c; (void)id; return OK; }
+static VAStatus destroy_buffer(CTX, VABufferID id) {
+    (void)c;
+    if (id >= MOST || !buffers[id].used) return VA_STATUS_ERROR_INVALID_BUFFER;
+    free(buffers[id].data);
+    buffers[id].used = 0;
+    return OK;
+}
+static VAStatus begin(CTX, VAContextID ctx, VASurfaceID s) { (void)c; (void)ctx; if (s >= MOST) return VA_STATUS_ERROR_INVALID_SURFACE; drawn = s; surfaces[s].seen = 1469598103934665603u; return OK; }
+static VAStatus render(CTX, VAContextID ctx, VABufferID *ids, int n) {
+    (void)c; (void)ctx;
+    for (int i = 0; i < n; ++i) {
+        Buffer *b = &buffers[ids[i]];
+        if (b->type != VASliceDataBufferType) continue;
+        const uint8_t *d = b->data;
+        for (size_t k = 0; k < (size_t)b->size * b->count; ++k) surfaces[drawn].seen = (surfaces[drawn].seen ^ d[k]) * 1099511628211u;
+    }
+    return OK;
+}
+static VAStatus end(CTX, VAContextID ctx) { (void)c; (void)ctx; return go_wrong(decoded++); }
+static VAStatus sync_surface(CTX, VASurfaceID s) { (void)c; (void)s; return OK; }
+static VAStatus surface_status(CTX, VASurfaceID s, VASurfaceStatus *out) { (void)c; (void)s; *out = VASurfaceReady; return OK; }
+static VAStatus image_formats(CTX, VAImageFormat *out, int *n) {
+    (void)c;
+    out[0] = (VAImageFormat){ .fourcc = VA_FOURCC_NV12, .byte_order = VA_LSB_FIRST, .bits_per_pixel = 12 };
+    out[1] = (VAImageFormat){ .fourcc = VA_FOURCC_P010, .byte_order = VA_LSB_FIRST, .bits_per_pixel = 24 };
+    *n = 2;
+    return OK;
+}
+static VAStatus create_image(CTX, VAImageFormat *f, int w, int h, VAImage *out) {
+    int i = 0, wide = f->fourcc == VA_FOURCC_P010;
+    while (i < 64 && images[i].image_id) ++i;
+    if (i == 64) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    /* Lines are longer than the picture, as on real chips. */
+    unsigned pitch = ((unsigned)w << wide) + 255 & ~255u, high = h + 15 & ~15;
+    VAImage m = { .image_id = i + 1, .format = *f, .width = w, .height = h, .data_size = pitch * high * 3 / 2, .num_planes = 2, .pitches = { pitch, pitch }, .offsets = { 0, pitch * high } };
+    VAStatus s = create_buffer(c, 1, VAImageBufferType, m.data_size, 1, NULL, &m.buf);
+    if (s) return s;
+    *out = images[i] = m;
+    return OK;
+}
+static VAStatus derive(CTX, VASurfaceID s, VAImage *out) { (void)c; (void)s; (void)out; return VA_STATUS_ERROR_OPERATION_FAILED; }
+static VAStatus destroy_image(CTX, VAImageID id) { if (!id || id > 64) return VA_STATUS_ERROR_INVALID_IMAGE; destroy_buffer(c, images[id - 1].buf); images[id - 1].image_id = 0; return OK; }
+static VAStatus palette(CTX, VAImageID id, unsigned char *p) { (void)c; (void)id; (void)p; return OK; }
+
+static VAStatus get_image(CTX, VASurfaceID s, int x, int y, unsigned w, unsigned h, VAImageID id) {
+    (void)c; (void)x; (void)y;
+    if (is("unfetched", fetched)) return VA_STATUS_ERROR_OPERATION_FAILED;
+    int n = -1;
+    for (int i = 0; i < known_n; ++i) if (known[i].seen == surfaces[s].seen) n = known[i].is;
+    if (n < 0 && known_n < MOST) { n = fetched; known[known_n].seen = surfaces[s].seen; known[known_n++].is = n; }
+    VAImage *m = &images[id - 1];
+    uint8_t *to = buffers[m->buf].data;
+    int wide = m->format.fourcc == VA_FOURCC_P010;
+    char path[4096];
+    snprintf(path, sizeof path, "%s/%s-%d.raw", getenv("FALSE_RAW"), raw_name, surfaces[s].w);
+    static FILE *f;
+    if (!f) f = fopen(path, "re");
+    size_t line = (size_t)w << wide, high = (h + 15) & ~15u, size = line * high * 3 / 2;
+    if (!last) last = calloc(1, size);
+    if (is("swap", n) && n) --n;
+    if (!f || !last || fseeko(f, (off_t)size * n, SEEK_SET) || fread(last, 1, size, f) != size) return VA_STATUS_ERROR_OPERATION_FAILED;
+    if (is("lie", n)) last[size / 3] ^= wide ? 64 : 1;
+    for (unsigned r = 0; r < h; ++r) memcpy(to + r * m->pitches[0], last + r * line, line);
+    for (unsigned r = 0; r < h / 2; ++r) memcpy(to + m->offsets[1] + r * m->pitches[1], last + (high + r) * line, line);
+    ++fetched;
+    return OK;
+}
+static VAStatus no(void) { return VA_STATUS_ERROR_UNIMPLEMENTED; }
+
+/* libva asks libdrm whether the file is a graphics chip. Loaded first, this one says that it is, about /dev/null too. */
+int drmGetNodeTypeFromFd(int fd) { (void)fd; return 2; }
+
+VAStatus __vaDriverInit_1_0(CTX) {
+    if (is("crashstart", -1)) abort();
+    if (is("hangstart", -1)) for (;;) pause();
+    if (is("nostart", -1)) return VA_STATUS_ERROR_HW_BUSY;
+    c->version_major = 1; c->version_minor = 0;
+    c->max_profiles = KINDS; c->max_entrypoints = 1; c->max_attributes = 8; c->max_image_formats = 2; c->max_subpic_formats = 1; c->max_display_attributes = 1;
+    c->str_vendor = "Peebee's false driver, no chip";
+    /* libva wants all of them to be there. */
+    void **all = (void **)c->vtable;
+    for (size_t i = 0; i < offsetof(struct VADriverVTable, reserved) / sizeof *all; ++i) all[i] = (void *)no;
+    struct VADriverVTable *v = c->vtable;
+    v->vaTerminate = terminate; v->vaQueryConfigProfiles = query_profiles; v->vaQueryConfigEntrypoints = query_entrypoints;
+    v->vaGetConfigAttributes = config_attributes; v->vaCreateConfig = create_config; v->vaDestroyConfig = destroy_config; v->vaQueryConfigAttributes = query_config;
+    v->vaCreateSurfaces = create_surfaces; v->vaCreateSurfaces2 = create_surfaces2; v->vaDestroySurfaces = destroy_surfaces; v->vaQuerySurfaceAttributes = surface_attributes;
+    v->vaCreateContext = create_context; v->vaDestroyContext = destroy_context;
+    v->vaCreateBuffer = create_buffer; v->vaBufferSetNumElements = set_elements; v->vaMapBuffer = map; v->vaUnmapBuffer = unmap; v->vaDestroyBuffer = destroy_buffer;
+    v->vaBeginPicture = begin; v->vaRenderPicture = render; v->vaEndPicture = end; v->vaSyncSurface = sync_surface; v->vaQuerySurfaceStatus = surface_status;
+    v->vaQueryImageFormats = image_formats; v->vaCreateImage = create_image; v->vaDeriveImage = derive; v->vaDestroyImage = destroy_image; v->vaSetImagePalette = palette; v->vaGetImage = get_image;
+    return OK;
+}

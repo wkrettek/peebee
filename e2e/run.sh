@@ -6,6 +6,7 @@
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox)
+#   e2e/run.sh chip [ID ...]             the check of the graphics chip, with a false driver (clients/film/chip/build.sh --false)
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
 #   e2e/run.sh side                      both on one computer, and every app with either
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
@@ -22,6 +23,7 @@
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
+#   e2e/run.sh loans                     check shared film blocks across jumps in the Linux player model
 #   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
@@ -53,6 +55,7 @@ case "$what" in
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
   crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
+  loans) node fuzz/loans.mjs ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
@@ -60,6 +63,7 @@ case "$what" in
   side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;
+  chip) run chip.test.mjs ;;
   jellyfin)
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
