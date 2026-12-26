@@ -1,9 +1,12 @@
-/* Peebee film helper, version 1 (#349). One 128-byte little-endian message per
- * SOCK_SEQPACKET record. Zero unused bytes. Reject truncated records, the
- * wrong version, and unknown kinds. No pointers or strings cross the socket.
- * All times are microseconds from the start of the film, not the container.
- * OPEN and initial KIND use run 0. GOAL increases run even across restarts.
- * Echo the originating run in replies, including returns after cancellation. */
+/* Peebee film helper, #349 draft 3. One 128-byte little-endian record per
+ * SOCK_SEQPACKET message. Zero unused bytes. No pointers, strings or fds.
+ * Check the received length (including MSG_TRUNC), version, direction and
+ * each field's limits before arithmetic. Bad records end the connection.
+ * The app never blocks sending. The helper always keeps a reader running.
+ *
+ * All times are signed microseconds. Film time starts at zero. OPEN and
+ * discovery use run 0. GOAL increases run even across helper restarts.
+ * Echo the originating run even when returning work after cancellation. */
 #ifndef PEEBEE_FILM_H
 #define PEEBEE_FILM_H
 #include <stddef.h>
@@ -13,81 +16,104 @@
 #error "film messages require little endian"
 #endif
 
-enum { FILM_VERSION = 1, FILM_BYTES = 128, FILM_BLOCK_BYTES = 256 * 1024 };
+enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 256 * 1024,
+       FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,
+       FILM_MAX_STRIDE = 65536 };
 enum {
-    FILM_OPEN = 1, FILM_GOAL, FILM_HAVE, FILM_NONE, FILM_FREE, FILM_TRACK,
-    FILM_NEED = 7, FILM_BACK, FILM_KIND, FILM_PICTURE, FILM_SOUND, FILM_END, FILM_TROUBLE
+    FILM_OPEN = 1, FILM_GOAL = 2, FILM_SHOW = 3, FILM_TRACK = 4,
+    FILM_HAVE = 5, FILM_NONE = 6, FILM_GROWN = 7, FILM_FREE = 8, FILM_HEARD = 9,
+    FILM_KIND = 10, FILM_READY = 11, FILM_NEED = 12, FILM_BACK = 13,
+    FILM_PICTURE = 14, FILM_SOUND = 15, FILM_SEAM = 16, FILM_END = 17, FILM_TROUBLE = 18
 };
-enum { FILM_VIDEO = 0, FILM_AUDIO = 1, FILM_INPUT = 2 };  /* INPUT is only for HAVE and BACK */
-enum { FILM_EXACT = 0, FILM_SNAP, FILM_GLANCE };
-enum { FILM_KEYFRAME = 0, FILM_TARGET, FILM_FOLLOWING };
-enum { FILM_YUV420P = 1, FILM_YUV422P, FILM_YUV444P };
-enum { FILM_OK = 0, FILM_EOF, FILM_CANCELLED, FILM_IO, FILM_DAMAGED, FILM_UNSUPPORTED,
-       FILM_LIMIT, FILM_PROTOCOL };
-
-/* Each producer numbers its loans from 1, never reusing a serial on this
- * connection. Return even discarded data. BACK returns HAVE, FREE returns
- * PICTURE or SOUND. Match pool and loan before reuse, not just slot or run. */
-typedef struct { uint64_t serial; uint32_t slot, pool; } FilmLoan;
-
-static inline int film_same_loan(FilmLoan a, FilmLoan b) {
-    return a.serial && a.serial == b.serial && a.slot == b.slot && a.pool == b.pool;
-}
+enum { FILM_FILE = 0, FILM_HLS = 1 };
+enum { FILM_VIDEO = 0, FILM_AUDIO = 1 };  /* cursor and stream type */
+enum { FILM_EXACT = 0, FILM_SNAP = 1, FILM_GLANCE = 2 };
+enum { FILM_PAST_END = 1, FILM_CHANGED = 2 };  /* NONE, never a network fault */
+enum { FILM_YUV420P = 1, FILM_YUV422P = 2, FILM_YUV444P = 3 };
+enum { FILM_KEY = 1, FILM_FINAL = 2, FILM_FOLLOWING = 4, FILM_DAMAGED = 8 };
+enum { FILM_PROGRESSIVE = 0, FILM_TOP_FIRST = 1, FILM_BOTTOM_FIRST = 2 };
+enum { FILM_THIS_RUN = 0, FILM_WHOLE = 1 };
+enum { FILM_IO = 1, FILM_CORRUPT = 2, FILM_UNSUPPORTED = 3, FILM_LIMIT = 4, FILM_PROTOCOL = 5 };
 
 typedef struct {
     uint32_t kind, version;
     uint64_t run;
     union {
         uint8_t payload[112];
-        /* Sealed mappings. Input blocks, then separate picture and sound
-         * pools. Slot indices start at 0. Each side writes only its own pool.
-         * size is the known byte count, or -1 if unknown. */
+
+        /* App to helper. File 0 is the film or the app's numbered playlist.
+         * size = -1 if unknown. start_us is in the source clock. Known seams
+         * follow OPEN as run-0 SEAM records. The app creates sealed mappings for
+         * input blocks, picture slots and the sound ring. Indices start at 0. */
         struct {
-            int64_t size;
-            uint32_t growing, blocks, pictures, picture_bytes, sounds, sound_frames;
+            int64_t size, start_us;
+            uint32_t growing, source, start_known, seams;
+            uint32_t blocks, pictures, picture_bytes, sound_frames;
             uint32_t max_width, max_height;
         } open;
+        /* voice increases on every GOAL and TRACK. -1 for no byte hint or
+         * default sound track. show = 0 prepares until SHOW for this run.
+         * SHOW has no payload. Only SNAP uses slack_us. */
         struct {
-            int64_t at_us, byte_hint, slack_us; /* -1 for no hint, slack only for SNAP */
-            uint32_t mode;
+            uint64_t voice;
+            int64_t at_us, byte_hint, slack_us;
+            uint32_t mode, show;
+            int32_t track;
         } goal;
-        struct { int64_t at_us; uint32_t stream; } track;
-        /* One outstanding NEED per cursor and run. Echo block and cursor in HAVE
-         * or NONE. bytes is valid input length, at most FILM_BLOCK_BYTES. A
-         * stale HAVE still needs its BACK, even if no bytes were read. */
-        struct { uint64_t block; uint32_t cursor, reason; } need, none;
-        struct { uint64_t block; uint32_t cursor, bytes; FilmLoan loan; } have;
-        FilmLoan back, release;
-        /* Stable wire values, never FFmpeg structs. Codec is a little-endian
-         * FourCC and language is three lower-case ISO 639-2 letters packed
-         * low byte first. Zero means unknown. Rotation clockwise in degrees. */
+        struct { uint64_t voice; int64_t at_us; int32_t track; } track;
+        /* Each HAVE gets an increasing nonzero loan, even for the same slot.
+         * valid is a prefix in bytes, never over FILM_BLOCK_BYTES. Its
+         * contents cannot change until all loans on this slot are back. */
         struct {
-            int64_t duration_us;
+            uint64_t loan, block;
+            uint32_t cursor, file, slot, valid, eof;
+        } have;
+        struct { uint64_t block; uint32_t cursor, file, reason; } none;
+        struct { int64_t size; uint32_t file; } grown;
+        struct { uint64_t picture; } release;
+        struct { uint64_t place; } heard;  /* exclusive end of released frames */
+
+        /* Helper to app. Codec is a little-endian FourCC. Language is three
+         * ISO 639-2 letters packed low byte first. Zero means unknown.
+         * Rotation clockwise in degrees. Colour numbers use H.273, range
+         * 0 unspecified, 1 limited, 2 full. */
+        struct {
+            int64_t duration_us, start_us;
             uint32_t stream, type, codec, language, width, height, sar_num, sar_den;
             uint32_t rotation, matrix, range, primaries, transfer;
         } track_info;
-        /* Offset from slot start, positive byte stride, Y/U/V order. More
-         * than 8 bits uses little-endian 16-bit samples. Validate each plane
-         * against picture_bytes before reading. Colour numbers use H.273,
-         * range 0 unspecified, 1 limited, 2 full. */
+        struct { uint32_t tracks, seekable; } ready;
+        /* Stream starting here, replacing this cursor's earlier NEED. */
+        struct { uint64_t byte; uint32_t cursor, file; } need;
+        struct { uint64_t loan; } back;  /* exactly once, even for stale HAVE */
+        /* picture increases from 1. FREE once by number even for old runs.
+         * Reuse a slot only after both FREE and decoder release. Offsets
+         * are bytes from slot start, strides positive bytes in Y/U/V order.
+         * Above 8 bits use little-endian 16-bit samples. Crop is pixels
+         * removed from each edge. KEY and FINAL may appear together. */
         struct {
-            FilmLoan loan;
+            uint64_t picture;
             int64_t at_us, duration_us;
-            uint32_t offset[3], stride[3], width, height, layout, bits;
-            uint32_t matrix, range, primaries, transfer, stage;
+            uint32_t slot, offset[3], stride[3], width, height;
+            uint32_t left, top, right, bottom, sar_num, sar_den;
+            uint16_t rotation;
+            uint8_t layout, bits, matrix, range, primaries, transfer, field, flags;
         } picture;
-        /* Ring of fixed slots. Interleaved stereo f32 at 48 kHz. A piece
-         * starts at the slot boundary and never crosses into the next slot. */
-        struct { FilmLoan loan; int64_t at_us; uint32_t frames; } sound;
-        struct { uint32_t cursor, reason; } end, trouble;
+        /* Absolute stereo frame counts since helper start, across seeks and
+         * track switches. 48 kHz interleaved f32. HEARD releases [0, place). */
+        struct { uint64_t voice; int64_t at_us; uint64_t place; uint32_t frames; } sound;
+        struct { uint64_t byte; int64_t before_us, after_us; uint32_t file; } seam;
+        struct { uint32_t cursor; } end;
+        struct { uint32_t scope, code; } trouble;
     };
 } FilmMessage;
 
 _Static_assert(sizeof(FilmMessage) == FILM_BYTES, "film record size");
-_Static_assert(offsetof(FilmMessage, run) == 8, "film run");
-_Static_assert(offsetof(FilmMessage, payload) == 16, "film payload");
-_Static_assert(offsetof(FilmMessage, have.loan) == 32, "input loan");
-_Static_assert(offsetof(FilmMessage, picture.at_us) == 32, "picture time");
-_Static_assert(offsetof(FilmMessage, picture.stage) == 104, "picture stage");
+_Static_assert(offsetof(FilmMessage, run) == 8, "run");
+_Static_assert(offsetof(FilmMessage, payload) == 16, "payload");
+_Static_assert(offsetof(FilmMessage, goal.mode) == 48, "goal mode");
+_Static_assert(offsetof(FilmMessage, have.valid) == 44, "valid bytes");
+_Static_assert(offsetof(FilmMessage, picture.slot) == 40, "picture slot");
+_Static_assert(offsetof(FilmMessage, picture.flags) == 109, "picture flags");
 _Static_assert(offsetof(FilmMessage, sound.frames) == 40, "sound length");
 #endif
