@@ -20,12 +20,16 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
 }
 
 /// Looks like the button of `ui.kit`, but that one is as wide as so many letters are on average.
-fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) { any_button(mut v, key, label, false, move msg) }
+/// What most people want on this screen. There is one at most, and it is the brightest thing among the buttons.
+fn main_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) { any_button(mut v, key, label, true, move msg) }
+fn any_button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: Msg) {
     let t = ui.Theme.dark()
     let lit = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let (face, words, over) = if main { (t.text, t.bg, t.bg) } else { (t.surface, t.text, lit) }
     let look = v.style(ui.Style {
-        font: lettered(BUTTON_FONT, label), bg: .Some(t.surface), color: .Some(t.text), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 6.0)
-        hover_bg: .Some(ui.Color.over_srgb(t.surface, lit, 0.07)), pressed_bg: .Some(ui.Color.over_srgb(t.surface, lit, 0.14)), focus_for: v.scope_id().child(key)
+        font: lettered(BUTTON_FONT, label), bg: .Some(face), color: .Some(words), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 6.0)
+        hover_bg: .Some(ui.Color.over_srgb(face, over, if main { 0.12 } else { 0.07 })), pressed_bg: .Some(ui.Color.over_srgb(face, over, if main { 0.24 } else { 0.14 })), focus_for: v.scope_id().child(key)
     })
     let wide = button_width(mut v, label)
     v.button_box(key, label, .Fixed(wide), .Fixed(32.0), look, move msg)
@@ -197,7 +201,7 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         say(mut v, "words", a.note, ui.Style { color: .Some(t.text) })
         v.describe(0, ALERT)
-        if !a.failed.is_empty() { button(mut v, "again", "Try again", .Retry) }
+        if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
     }
 }
 
@@ -215,7 +219,7 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
             v.space()
-            button(mut v, "go", "Sign in", .SignIn)
+            main_button(mut v, "go", "Sign in", .SignIn)
             note(a, t, mut v)
             servers(a, t, mut v)
         }

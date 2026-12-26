@@ -75,5 +75,8 @@ export class Server {
   async restart() { await this.stop(); await this.start() }
   async close() { await this.stop(); rmSync(this.dir, { recursive: true, force: true }) }
   get running() { return this.proc.exitCode === null && this.proc.signalCode === null }
-  segmentFiles() { return existsSync(this.transcodes) ? readdirSync(this.transcodes, { recursive: true }).filter(f => /\.(ts|mp4|m4s)$/.test(f)) : [] }
+  segmentFiles() {
+    // A stream that ends takes its folder away, perhaps between two looks. Then we look again.
+    for (let n = 0; ; n++) try { return existsSync(this.transcodes) ? readdirSync(this.transcodes, { recursive: true }).filter(f => /\.(ts|mp4|m4s)$/.test(f)) : [] } catch (e) { if (e.code !== 'ENOENT' || n > 20) throw e }
+  }
 }

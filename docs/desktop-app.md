@@ -1,7 +1,7 @@
 # The desktop app on Linux
 
-For computers with an Intel or AMD processor (x86-64). Tried on Debian 13, Ubuntu 24.04, Fedora 43 and Arch. Debian 12
-is too old. It needs a Peebee or Jellyfin server at home: this is only the app that you watch with.
+For computers with an Intel or AMD processor that supports x86-64-v3. Tried on Debian 13, Ubuntu 24.04,
+Fedora 43 and Arch. Debian 12 is too old. You also need a Peebee or Jellyfin server at home.
 
 ## What you need
 
@@ -17,9 +17,13 @@ With an Nvidia card, its own driver brings Vulkan along.
 
 ## Install
 
+Download the archive and its `.sha256` file from the same release. Stop if the check fails.
+
 ```sh
+sha256sum -c peebee-app-0.1.0-linux-x86-64.tar.gz.sha256
 tar xzf peebee-app-0.1.0-linux-x86-64.tar.gz
 cd peebee-app-0.1.0-linux-x86-64
+mkdir -p ~/.local
 cp -r bin lib share ~/.local/
 ```
 

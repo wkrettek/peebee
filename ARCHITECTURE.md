@@ -77,6 +77,7 @@ e2e/  perf/        tests and measurements
 | `live.blood` | telling open apps what changed, over their WebSockets |
 | `together.blood` | watching together: groups, and when everyone starts, stops or jumps |
 | `watch.blood` | watched, favourites, resume points, next up |
+| `plugins.blood` | small programs in Lua that others wrote: what each may do, telling them what happened, and what they can ask for |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
 people can work in two areas without touching the same file. Each also has its own namespace, such as
