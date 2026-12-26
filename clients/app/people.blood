@@ -195,6 +195,7 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         note(a, t, mut v)
         let .Some(n) = at else { return }
         let p = a.people[n]
+        if id != a.me.user { button(mut v, "reset", "Reset password", .EditPassword) }
         v.scroll("limits", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
             for (key, label, what) in a.switches(p) { tick(mut v, key, label, p.may(what), t, .Limit { id: id.clone(), what: what.clone() }) }
             lines(mut v, "age-is", if p.age() is .Some(most) { "Sees films and shows rated up to $most. Those whose rating isn't known are hidden." } else { "Sees films and shows of every rating" }, font, room)

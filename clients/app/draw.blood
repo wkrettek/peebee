@@ -3,6 +3,7 @@ namespace peebee.app
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    if a.password.open { return password_form(a, t, page, mut v) }
     list_keys(a, mut v)
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
@@ -280,6 +281,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let first = a.screens.len() == 1
     let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Sign out"] } else { ["Sign out"] }
     let need = width(mut v, title, font) + BESIDE
+    if first { need += button_width(mut v, "Change password") + BESIDE }
     for d in doors { need += button_width(mut v, d) + BESIDE }
     // On a phone they go below the title.
     let below = first && need > v.width() - 2.0 * EDGE
@@ -300,6 +302,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             }
         }
         v.space()
+        if first { button(mut v, "password", "Change password", .EditPassword) }
         if fills { short_button(mut v, "full", full, full_short, .FullScreen) }
         if first && !below { ways_out(a, mut v) }
     }
