@@ -1489,6 +1489,28 @@ describe('watch state', { concurrency: false }, () => {
       assert.deepEqual(await set(plan), [204, plan]); for (const bad of [[{ Type: 'Moon' }], [{ Type: 'IntervalTrigger' }], [{ Type: 'DailyTrigger' }], {}]) assert.deepEqual(await set(bad), [400, plan]); assert.deepEqual(await set([]), [204, []])
     } finally { await api.post(`${T}/${id}/Triggers`, [{ Type: 'IntervalTrigger', IntervalTicks: 432000000000 }]); socket.close() }
   })
+  test('SYS-7400 SYS-7401 SYS-7402 what happened, and the log', async () => {
+    const E = '/System/ActivityLog/Entries', all = async (q = '') => (await api.get(E + q)).json, last = (await all('?limit=1')).Items[0]?.Id ?? 0, film = await api.movie('Long Drift'), [episode] = await api.episodes()
+    const secret = 'turtle-Pass', made = (await api.post('/Users/New', { Name: 'turtle', Password: secret })).json, stranger = api.anon('beach'); await stranger.signIn('turtle', 'wrong-turtle-Pass'); await stranger.signIn('my-secret-in-the-wrong-box', 'x')
+    const t = await api.anon('beach').as('beach', 'turtle', secret); for (const i of [film, episode]) { await t.report('', i.Id, 0); await t.report('/Progress', i.Id, 2); await t.report('/Stopped', i.Id, 3) }
+    await t.post('/Sessions/Logout'); await api.del(`/Users/${made.Id}`)
+    const news = await until('all of it', async () => { const l = (await all()).Items.filter(i => i.Id > last && /turtle/.test(i.Name)); return l.length >= 11 && l }), of = i => [i.Type, i.Name.replace(/ \(\d{4}\)/, ''), i.Severity, i.UserId === made.Id, i.ItemId ?? ''], happened = news.map(of)
+    const show = `Fin Tales - ${episode.Name}`, expected = [
+      ['UserCreated', 'User turtle has been created', 'Information', true, ''], ['UserPasswordChanged', 'Password has been changed for user turtle', 'Information', true, ''], ['AuthenticationFailed', 'Failed login attempt from turtle', 'Error', false, ''],
+      ['SessionStarted', 'turtle is online from node', 'Information', true, ''], ['AuthenticationSucceeded', 'turtle successfully authenticated', 'Information', true, ''],
+      ['VideoPlayback', 'turtle is playing Long Drift on node', 'Information', true, film.Id], ['VideoPlaybackStopped', 'turtle has finished playing Long Drift on node', 'Information', true, film.Id], ['VideoPlayback', `turtle is playing ${show} on node`, 'Information', true, episode.Id], ['VideoPlaybackStopped', `turtle has finished playing ${show} on node`, 'Information', true, episode.Id],
+      ['SessionEnded', 'turtle has disconnected from node', 'Information', true, ''], ['UserDeleted', 'User turtle has been deleted', 'Information', false, '']]
+    assert.deepEqual(happened.map(String).sort(), expected.map(String).sort()); assert.equal(happened[0][0], 'UserDeleted'); assert.equal(news.find(i => i.Type === 'AuthenticationFailed').ShortOverview, 'IP address: 127.0.0.1'); assert.ok(Math.abs(Date.now() - Date.parse(news[0].Date)) < 60000)
+    // Searching, sorting and reading in parts.
+    const total = (await all()).TotalRecordCount, count = async q => (await all(q)).TotalRecordCount
+    assert.deepEqual([await count('?type=UserDeleted&name=TURTLE'), await count('?severity=Error&name=turtle'), await count('?maxDate=2020-01-01'), await count(`?minDate=${new Date(Date.now() + 60000).toISOString()}`), await count('?hasUserId=true') + await count('?hasUserId=false')], [1, 1, 0, 0, total])
+    const part = await all('?startIndex=2&limit=3'); assert.deepEqual([part.Items.length, part.StartIndex, part.TotalRecordCount], [3, 2, total]); assert.deepEqual(part.Items, (await all()).Items.slice(2, 5)); assert.ok(await count(`?username=${USER}`) > 0)
+    const names = (await all('?sortBy=Type&sortOrder=Ascending')).Items.map(i => i.Type); assert.deepEqual(names, [...names].sort()); assert.equal((await api.get(`${E}?sortBy=Moon`)).status, 400)
+    const logs = (await api.get('/System/Logs')).json, log = await api.get(`/System/Logs/Log?name=${logs[0].Name}`); assert.match(logs[0].Name, /^log_\d{8}\.log$/); assert.ok(logs[0].Size > 0 && log.text.length > 0); assert.match(log.headers.get('content-type'), /^text\/plain/)
+    for (const [name, code] of [['', 400], ['none.log', 404], ['../peebee.db', 404], ['%2Fetc%2Fpasswd', 404]]) assert.equal((await api.get(`/System/Logs/Log?name=${name}`)).status, code)
+    if (TARGET === 'peebee') { assert.match(log.text, /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] peebee: http:/m); assert.equal(statSync(join(server.dir, 'log')).mode & 0o077, 0) }
+    for (const text of [JSON.stringify(await all()), ...(TARGET === 'peebee' ? [log.text] : [])]) for (const no of [secret, 'wrong-turtle-Pass', 'wrong-box', t.token, api.token]) assert.ok(!text.includes(no), no)
+  })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
       await api.watched(red, false)

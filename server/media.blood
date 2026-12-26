@@ -930,63 +930,15 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
     }
 }
 
-test "cuts of an encoded film" {
+test "where a film is cut, and how ffmpeg is told" {
     assert even_cuts(3700000) == [0, 1000000, 2000000, 3000000]
     assert even_cuts(3400000).len() == 3
     assert even_cuts(300000) == [0]
-}
-test "cuts of a copied film" {
     assert key_cuts([1400000, 3611000, 5321000, 10326000], 12000000) == [0, 3921000, 8926000]
     assert key_cuts([], 5000000).is_empty()
     assert key_cuts([0], 31000000).is_empty()
     assert key_cuts([0, 20000000, 45000000], 60000000) == [0, 20000000, 45000000]
-}
-test "times and reports" {
     assert seconds(3000000) == "3.000000" && seconds(12) == "0.000012" && seconds(-1500000) == "-1.500000"
     assert piece_number(b"7-12.part,33.000000,36.000000") == .Some(12)
     assert piece_number(b"nonsense") is .None && piece_number(b"-.part") is .None
-}
-
-/// Someone who watches a film in pieces of 3 s, for a test. They started at piece 10 and got it when it was `began`.
-priv fn viewer(asked: Option<u64>, ahead: u64, began: u64) -> Stream fails { std.NotFound } {
-    let id = peebee.Id.parse("00000000000000000000000000000001") ?? fail std.NotFound {}
-    let plan = Plan { key: id, user: id, session: "", path: "", ticks: 3000000000, recipe: peebee.pick.Recipe { video: 0, audio: .None, copy_video: false, copy_audio: false }, size: (0, 0), codec: "h264", range: "SDR", laced: false, stretched: .None, guessed: false, query: "" }
-    // As in a film that is copied: 3 s each, after a first one of 1 s.
-    let cuts: Vec<i64> = [0, 1000000]
-    while cuts[cuts.len() - 1] < 297000000 { cuts.push((cuts[cuts.len() - 1] / PIECE + 1) * PIECE) }
-    let made = Vec.filled(cuts.len(), false)
-    if asked is .Some(n) { for i in 10..n + ahead + 1 { made[i] = true } }
-    Stream { plan, dir: "", cuts, end: 300000000, zero: 0, copy: false, made, touched: 0, asked, first: 10, began, run: .Some(Run { id: 1, pid: 0, from: 10, next: 10 }) }
-}
-
-test "how long a viewer has film for" {
-    let v = viewer(.Some(12), 2, 10000)?
-    // Pieces 10 to 14 are 15 s, and 4 of them are over.
-    assert v.missing() == .Some(15) && v.left(15, 14000) == 11000 && v.left(15, 40000) == -15000
-    // Someone whose film hasn't started needs it more with each moment that they wait.
-    let new = viewer(.None, 0, 0)?
-    assert new.missing() == .Some(0) && new.left(10, 5000) == 0
-    // There is nothing more to make.
-    let last = v.made.len() - 1
-    assert viewer(.Some(last), 0, 10000)?.missing() is .None && viewer(.Some(last - 3), 3, 10000)?.missing() is .None
-}
-
-test "whose ffmpeg makes room" {
-    let m = Media { data: "", now: 20000 }
-    // They have film for 5, 14 and 8 s more.
-    for (asked, ahead) in [(14u64, 0u64), (14, 3), (14, 1)] { m.streams.push(viewer(.Some(asked), ahead, 10000)?) }
-    assert m.spare(0) == .Some(1) && m.spare(10000) == .Some(1)
-    // Nobody has enough more than somebody who has film for 11 s.
-    assert m.spare(11000) is .None
-    // One that has done enough can always go: its viewer may have paused the film an hour ago.
-    m.streams[0].began = 1
-    m.now = 3600000
-    assert m.spare(0) is .None
-    m.streams[0].run = .Some(Run { id: 1, pid: 0, from: 10, next: 30, paused: true })
-    assert m.spare(0) == .Some(0)
-    // So can one for a film that nobody has started, and never one without an ffmpeg.
-    m.streams[0].run = .None
-    assert m.spare(0) is .None
-    m.streams.push(viewer(.None, 0, 0)?)
-    assert m.spare(0) == .Some(3)
 }

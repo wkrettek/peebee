@@ -1,0 +1,70 @@
+/// The log. It goes to whoever started the server, and to a file for each day, which the dashboard shows.
+namespace peebee.log
+
+/// Today and the two days before.
+priv const DAYS: u64 = 3
+
+/// Keeps each line in `data` as well. If that can't be done, only the file goes without it.
+pub layer Kept(data: str): std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } { std.sys.Stdio.read_in(mut into)? }
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_out(bytes)? }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes(bytes)? }
+    fn is_tty(fd: i32) -> bool { std.sys.Stdio.is_tty(fd) }
+    fn eprintln(s: str) {
+        std.sys.Stdio.eprintln(s)
+        keep(data, s) ?? ()
+    }
+}
+
+priv fn keep(data: str, line: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let wall = std.sys.Clock.wall()
+    let home = std.time.format_rfc3339(std.time.Timestamp { ns: (wall.ns / 1000000000 + (std.sys.Clock.zone_offset(wall) ?? 0)) * 1000000000 })
+    let (day, time) = (home[0..10].clone(), home[11..19].clone())
+    let dir = "$data/log"
+    let path = "$dir/log_${day.replace("-", "")}.log"
+    if !std.sys.Fs.exists(path)? {
+        // It says who watches what, so it is for the server's user only.
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+        let old = names_in(dir)?
+        for n in DAYS - 1..std.num.max(old.len(), DAYS - 1) { std.sys.Fs.remove("$dir/${old[n]}") ?? () }
+    }
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "[$day $time] $line\n")?
+}
+
+/// The logs there are, the newest first.
+priv fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for f in std.sys.Fs.list(dir)? { if f.name.starts_with("log_") && f.name.ends_with(".log") { names.push(f.name.clone()) } }
+    names.sort_by { x, y => y.cmp(x) }
+    names
+}
+
+pub fn route(a: peebee.Ask, data: str) -> Option<peebee.Answer> needs { std.sys.Fs } fails { peebee.Refuse } {
+    if a.route != "GET system/logs" && a.route != "GET system/logs/log" { return .None }
+    let _ = a.admin()?
+    let dir = "$data/log"
+    let names = names_in(dir) ?? []
+    if a.route == "GET system/logs/log" {
+        let name = a.q("name") ?? ""
+        if name.is_empty() { fail peebee.Refuse { status: 400 } }
+        // Only one from the list, so that nothing else on the disk can be asked for.
+        if !names.contains(name) { fail peebee.Refuse { status: 404 } }
+        return .Some(.File(peebee.files.Sending { path: "$dir/$name", mime: "text/plain; charset=utf-8", more: "Cache-Control: no-store\r\n" }))
+    }
+    let j = peebee.J.new()
+    j.open("[")
+    for name in names {
+        let s = std.sys.Fs.stat("$dir/$name") ?? continue
+        let at = std.time.format_rfc3339(s.modified)
+        j.open("{")
+        j.s("DateCreated", at)
+        j.s("DateModified", at)
+        j.n("Size", s.len.to_i64())
+        j.s("Name", name)
+        j.close("}")
+    }
+    j.close("]")
+    .Some(j.reply())
+}

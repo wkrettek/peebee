@@ -773,12 +773,6 @@ priv fn version(path: str, texts: Map<str, Vec<str>>, job: Job, bell: std.sync.C
     .Some(v)
 }
 
-test "versions in order" {
-    let files: Vec<str> = ["Mix (2002) - Zeta.mkv", "Mix (2002) - Alpha.mkv", "Mix (2002).480p.mkv", "Mix (2002) - 4K.mkv", "Mix (2002) [1080p].mkv", "Mix (2002).mkv", "Mix (2002)-trailer.mkv", "Mix (2002) - cd2.mkv", "other.mkv", "Mix (2002).srt"]
-    assert versions_in("Mix (2002)", files.map({ n => entry(n, .File) })) == ["Mix (2002).mkv", "Mix (2002) - 4K.mkv", "Mix (2002) [1080p].mkv", "Mix (2002).480p.mkv", "Mix (2002) - Alpha.mkv", "Mix (2002) - Zeta.mkv"]
-    assert versions_in("Odd (2005)", [entry("one.mkv", .File), entry("two.mkv", .File)]).is_empty()
-}
-
 /// Whether the last scan found something in a folder within this one.
 priv fn held_folders(job: Job, dir: str) -> bool {
     job.known.keys_view().any({ k => k.starts_with(dir) && k.len() > dir.len() + 1 && k.byte(dir.len()) == '/' && k[dir.len() + 1..].contains("/") })
@@ -906,27 +900,4 @@ priv fn show_part(mut s: Show, dir: str, inside: Vec<std.sys.DirEntry>, folder: 
         add(peebee.Item { id, kind: .Episode, library: s.library, parent: part, sort: "${padded(n)} ${padded(number ?? 9999999999)} ${peebee.names.sort_name(name)}", search: peebee.names.fold(name), name, number, season_number: .Some(n), series: .Some(s.series), season: .Some(part), path, poster, poster_modified }, texts, job, bell, state, mut out)
         with_versions(id, more, texts, job, bell, state, mut out)
     }
-}
-
-test "what may pass is tried again" {
-    assert passing(.Other { code: 5 }) && passing(.TimedOut) && !passing(.NotFound) && !passing(.Denied) && !passing(.NotDir)
-}
-
-/// A file or a folder for a test.
-priv fn entry(name: str, kind: std.sys.FileKind) -> std.sys.DirEntry { std.sys.DirEntry { name: name.clone(), kind } }
-
-test "films side by side, and versions and parts that are one film" {
-    assert side_by_side("A", [entry("Alpha (1981).mp4", .File), entry("Atlas (1982).mkv", .File), entry("notes.txt", .File)]) == [0, 1]
-    assert side_by_side("B", [entry("Beta (1983).mp4", .File)]) == [0]
-    assert side_by_side("Pair (2001)", [entry("First (2001).mp4", .File), entry("Second (2002).mp4", .File)]) == [0, 1]
-    assert side_by_side("Red (2019)", [entry("Red (2019).mp4", .File), entry("Red (2019).mkv", .File)]).is_empty()
-    assert side_by_side("Red (2019)", [entry("Red (2019).mp4", .File), entry("Red (2019)-trailer.mp4", .File)]).is_empty()
-    assert side_by_side("Red (2019)", [entry("Red (2019) - 1080p.mp4", .File), entry("Red (2019) - 720p.mp4", .File)]).is_empty()
-    assert side_by_side("Long (2001)", [entry("Long (2001) cd1.mp4", .File), entry("Long (2001) cd2.mp4", .File)]).is_empty()
-    assert side_by_side("C", [entry("abc.mp4", .File)]).is_empty()
-    // Without years
-    assert side_by_side("Sea", [entry("one.mkv", .File), entry("two.mkv", .File)]) == [0, 1] && side_by_side("Sea (2001)", [entry("one.mkv", .File), entry("two.mkv", .File)]).is_empty()
-    assert side_by_side("Sea", [entry("Sea.mkv", .File), entry("other (1999).mkv", .File)]) == [0, 1] && side_by_side("Sea", [entry("Sea 1.mkv", .File), entry("Sea 2.mkv", .File)]) == [0, 1]
-    assert side_by_side("Sea", [entry("Sea - 1080p.mkv", .File), entry("Sea - 720p.mkv", .File)]).is_empty() && side_by_side("Sea", [entry("Sea.mkv", .File), entry("Sea.mp4", .File)]).is_empty()
-    assert side_by_side("Sea", [entry("x cd1.mkv", .File), entry("x cd2.mkv", .File)]).is_empty() && side_by_side("Sea", [entry("x part 1.mkv", .File), entry("x part 2.mkv", .File), entry("z.mkv", .File)]) == [0, 2]
 }

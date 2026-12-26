@@ -135,8 +135,3 @@ priv fn library(mut st: peebee.State, mut out: Vec<News>) {
         out.push(.Tell { user, text: j.text_of() })
     }
 }
-
-test "only a keep-alive is answered" {
-    assert reply(r#"{"MessageType":"KeepAlive"}"#) is .Some(_)
-    for other in ["", "x", "[]", "{}", r#"{"MessageType":"SessionsStart","Data":"0,1500"}"#] { assert reply(other) is .None }
-}

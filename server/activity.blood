@@ -1,0 +1,99 @@
+/// What happened on the server, for whoever looks after it: who signed in or failed to, who watched what, and which
+/// users came and went. Other threads leave it in `State.late`, like all that is to be saved.
+namespace peebee.activity
+
+/// Something that happened. `user` and `item` are IDs, or nothing.
+pub struct Event { pub kind: str, pub name: str, pub user: str = "", pub item: str = "", pub from: str = "" }
+
+@derive(sql.Row)
+priv struct Row { id: i64, at: i64, kind: str, name: str, user: str, item: str, origin: str }
+
+priv const DAY_NS: i64 = 86_400_000_000_000
+
+/// Writes it down, and forgets what is older than `days`, if that is a number of days at all.
+pub fn save(e: Event, days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let now = std.sys.Clock.wall().ns
+    let _ = sql"INSERT INTO activity(at, kind, name, user, item, origin) VALUES($now, ${e.kind}, ${e.name}, ${e.user}, ${e.item}, ${e.from})".exec()?
+    if days <= 0 || days > 36500 { return }
+    // Only looks at the oldest, which are the first.
+    let _ = sql"DELETE FROM activity WHERE at < ${now - days * DAY_NS} AND id IN (SELECT id FROM activity ORDER BY id LIMIT 100)".exec()?
+}
+
+/// Someone signed in at `address`, or tried to.
+pub fn signed(mut st: peebee.State, name: str, right: bool, device: str, address: str) {
+    // A name that nobody has isn't written down. People type their password there by mistake.
+    let .Some(u) = st.user_named(name) else { return }
+    let (user, called) = (u.id.hex(), u.name.clone())
+    let from = "IP address: $address"
+    if !right {
+        st.late.push(.Happened(Event { kind: "AuthenticationFailed", name: "Failed login attempt from $called", from }))
+        return
+    }
+    st.late.push(.Happened(Event { kind: "SessionStarted", name: "$called is online from $device", user: user.clone(), from: from.clone() }))
+    st.late.push(.Happened(Event { kind: "AuthenticationSucceeded", name: "$called successfully authenticated", user, from }))
+}
+
+/// Someone began to watch something, or stopped.
+pub fn played(mut st: peebee.State, user: peebee.Id, i: peebee.Item, token: peebee.Id, begins: bool) {
+    let .Some(u) = st.user(user) else { return }
+    let device = if st.sessions.get_view(token) is .Some(s) { s.device.clone() } else { "" }
+    let what = if i.series is .Some(show) && st.item(show) is .Some(s) { "${s.name} - ${i.name}" } else { i.name.clone() }
+    let name = if begins { "${u.name} is playing $what on $device" } else { "${u.name} has finished playing $what on $device" }
+    st.late.push(.Happened(Event { kind: if begins { "VideoPlayback" } else { "VideoPlaybackStopped" }, name, user: user.hex(), item: i.id.hex() }))
+}
+
+pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    if a.route != "GET system/activitylog/entries" { return .None }
+    let _ = a.admin()?
+    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0)
+    let limit = std.num.max(a.q_int("limit")? ?? std.i64.MAX, 0)
+    let from = if a.q("minDate") is .Some(d) && !d.is_empty() { peebee.moment(d)? } else { std.i64.MIN }
+    let to = if a.q("maxDate") is .Some(d) && !d.is_empty() { peebee.moment(d)? } else { std.i64.MAX }
+    // -1 is either.
+    let someone: i64 = if a.q_is("hasUserId", "true") { 1 } else if a.q_is("hasUserId", "false") { 0 } else { -1 }
+    let (name, kind, origin) = (a.q("name") ?? "", a.q("type") ?? "", a.q("shortOverview") ?? "")
+    // Longer descriptions don't exist.
+    let nothing = !(a.q("overview") ?? "").is_empty()
+    let who = a.q("username") ?? ""
+    let failed: i64 = if a.q("severity") is .Some(s) && !s.is_empty() { if s.eq_ignore_ascii_case("Error") { 1 } else if s.eq_ignore_ascii_case("Information") { 0 } else { 2 } } else { -1 }
+    let rows = sql"SELECT id, at, kind, name, user, item, origin FROM activity WHERE at >= $from AND at <= $to AND ($someone < 0 OR (user <> '') = $someone) AND ($failed < 0 OR (kind = 'AuthenticationFailed') = $failed) AND instr(lower(name), lower($name)) > 0 AND instr(lower(kind), lower($kind)) > 0 AND instr(lower(origin), lower($origin)) > 0 ORDER BY id DESC".query_as<Row>()?
+    if nothing { rows = [] }
+    if !who.is_empty() { rows.retain { r => std.text.lower(called(r, st)).contains(std.text.lower(who)) } }
+    let sort = a.q_all("sortBy")
+    if !sort.is_empty() {
+        let by = sort[0]
+        if !["Name", "Overiew", "ShortOverview", "Type", "DateCreated", "Username", "LogSeverity"].any({ x => by.eq_ignore_ascii_case(x) }) { fail peebee.Refuse { status: 400 } }
+        rows.reverse()
+        rows.sort_by { x, y => sorted_by(by, x, st).cmp(sorted_by(by, y, st)) }
+        let order = a.q_all("sortOrder")
+        if order.is_empty() || !order[0].eq_ignore_ascii_case("Ascending") { rows.reverse() }
+    }
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("Items")
+    j.open("[")
+    for n in start.to_u64()..std.num.max(rows.len(), start.to_u64()) {
+        if n.to_i64() - start >= limit { break }
+        let r = rows[n]
+        j.open("{")
+        j.n("Id", r.id)
+        j.s("Name", r.name)
+        if !r.origin.is_empty() { j.s("ShortOverview", r.origin) }
+        j.s("Type", r.kind)
+        if !r.item.is_empty() { j.s("ItemId", r.item) }
+        j.s("Date", std.time.format_rfc3339(std.time.Timestamp { ns: r.at }))
+        j.s("UserId", if r.user.is_empty() { "00000000000000000000000000000000" } else { r.user })
+        j.s("Severity", severity(r))
+        j.close("}")
+    }
+    j.close("]")
+    j.n("TotalRecordCount", rows.len().to_i64())
+    j.n("StartIndex", start)
+    j.close("}")
+    .Some(j.reply())
+}
+priv fn severity(r: Row) -> str { if r.kind == "AuthenticationFailed" { "Error" } else { "Information" } }
+priv fn called(r: Row, st: peebee.State) -> str { if peebee.Id.parse(r.user) is .Some(id) && st.user(id) is .Some(u) { u.name.clone() } else { "" } }
+priv fn sorted_by(what: str, r: Row, st: peebee.State) -> str {
+    match std.text.ascii_lower_str(what) { "name" => r.name.clone(), "shortoverview" => r.origin.clone(), "type" => r.kind.clone(), "username" => called(r, st), "logseverity" => severity(r), _ => "" }
+}
