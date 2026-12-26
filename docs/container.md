@@ -1,6 +1,7 @@
 # Running it in a container
 
-For Docker or Podman on Linux with an Intel or AMD processor (x86-64). ffmpeg is inside. Tried with Docker.
+For Docker or Podman on Linux with an Intel or AMD processor that supports [x86-64-v3](installing.md#what-you-need).
+The image includes ffmpeg. Tried with Docker.
 
 If there is no image to download yet, `tools/image.sh` builds the image `peebee:0.1.0` from this repository.
 

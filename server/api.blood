@@ -368,6 +368,7 @@ pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: st
                     copies.Lost { why } => no_copy(why)
                     std.sys.IoError { path, kind } => no_copy("$path: $kind")
                 }
+                pictures.sweep(data, state) catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("peebee: could not take away pictures of films that are gone: $path: $kind") }
                 // That took memory which isn't needed again for a day.
                 std.sync.Shared.with_mutex(state) { mut st => st.untidy = true }
                 finished(errands, 1, waker)

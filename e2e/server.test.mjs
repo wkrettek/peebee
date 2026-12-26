@@ -3030,7 +3030,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     // DIFF-762
     assert.equal(await send(bare, b64(Buffer.from('<html>hello</html>'))), differs({ jellyfin: 204, peebee: 400 })); assert.equal(await shown(bare) !== 404, differs({ jellyfin: true, peebee: false }))
   })
-  test('IMG-763 IMG-764 DIFF-7602 DIFF-7603 uploading and deleting other pictures, and the list of them', async () => {
+  test('IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them', async () => {
     // Which backdrop is which is down to chance in Jellyfin.
     const chance = TARGET === 'jellyfin', root = mkdtempSync(join(tmp, 'kinds-')), name = 'Kinds (2001)', pic = (w, f, to = tmp) => { const p = join(to, f); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=blue:size=${w}x60`, '-frames:v', '1', p]); return readFileSync(p) }
     mkdirSync(join(root, name)); copyFileSync(file('A Green Sea (2005)'), join(root, name, `${name}.mp4`)); pic(100, 'backdrop.jpg', join(root, name)); pic(102, 'poster.jpg', join(root, name)); const [a, b, c] = [pic(200, 'k1.png'), pic(202, 'k2.jpg'), pic(204, 'k3.jpg')]
@@ -3048,6 +3048,14 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     // A scan leaves what was uploaded.
     const backs = async (...want) => { const have = (await widths()).filter(w => /^B/.test(w)).map(w => +w.split(' ')[1]); assert.deepEqual(chance ? have.length : have, chance ? want.length : want) }, again = async () => { await sleep(20); const f = join(root, `Kinds ${Date.now()} (2002).mp4`); copyFileSync(file('A Green Sea (2005)'), f); const n = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=kinds&limit=100')).TotalRecordCount, was = await n(); await scan(api, 'another film', async () => await n() > was) }, find = async () => (await api.get(`/Items/${Id}`)).json
     await again(); assert.equal((await find()).BackdropImageTags.length, 3); assert.equal((await find()).ImageTags.Logo, i.ImageTags.Logo)
+    // Moving them. Whatever the order is, two of them change places.
+    const order = async () => (await widths()).filter(w => /^B/.test(w)).map(w => +w.split(' ')[1]), move = async (p, who = api) => (await who.post(`${at}/${p}`)).status, was = await order(), turned = [was[2], was[1], was[0]], own = readFileSync(join(root, name, 'backdrop.jpg'))
+    assert.equal(await move('Backdrop/0/Index?newIndex=2'), 204); assert.deepEqual(await order(), turned)
+    for (const p of ['Backdrop/9/Index?newIndex=0', 'Backdrop/0/Index?newIndex=9', 'Backdrop/0/Index?newIndex=-1']) assert.equal(await move(p), 204, p)
+    for (const p of ['Backdrop/0/Index', 'Backdrop/0/Index?newIndex=x', 'Logo/0/Index?newIndex=0']) assert.equal(await move(p), 400, p)
+    assert.equal(await move('Backdrop/0/Index?newIndex=1', plainUser), 403); assert.deepEqual(await order(), turned)
+    if (!chance) { assert.equal(await move('Backdrop/1/Index?newIndex=1'), 204); assert.ok(own.equals(readFileSync(join(root, name, 'backdrop.jpg')))); await again(); assert.deepEqual(await order(), turned) }
+    assert.equal(await move('Backdrop/2/Index?newIndex=0'), 204); if (!chance) assert.deepEqual(await order(), was)
     assert.equal(await del('Backdrop/1'), 204); await backs(100, 202); assert.equal(await del('Logo'), 204); assert.equal(await del('Logo'), 204); assert.equal(await del('Backdrop/9'), 204); assert.equal((await find()).ImageTags.Logo, undefined)
     // DIFF-7602: the film's own file.
     assert.equal(await del('Backdrop'), 204); await backs(202); if (!chance) assert.ok(existsSync(join(root, name, 'backdrop.jpg'))); await again(); await backs(202)
@@ -3275,17 +3283,20 @@ describe('updating', 60000, ({ test, before, after }) => {
     // Setting it up is enough.
     await finishSetup(m.url); await m.stop(); for (const e of ['', '-wal', '-shm']) rmSync(join(fresh, `peebee.db${e}`), { force: true }); assert.match((await run(fresh))[1], /is gone, but this server was set up/)
   })
-  test('UPDATE-1096 UPDATE-1097 a copy a day while it runs', async () => {
+  test('UPDATE-1096 UPDATE-1097 IMG-767 a copy a day while it runs', async () => {
     if (!ours) return
     const [dir] = lay(layouts().at(-1)), at = join(dir, 'peebee.db'), c = join(dir, 'copies'), [first] = await open(dir); await first.stop()
     // The one from before the update is from today too.
     for (const f of copies(dir)) rmSync(join(c, f)); const day = n => { const d = new Date(Date.now() - n * 86400e3), f = join(c, `peebee-${d.toISOString().slice(0, 19).replace(/:/g, '-')}.db`); writeFileSync(f, 'x'); utimesSync(f, d, d); return f }
     for (let n = 2; n < 10; n++) day(n)
     const today = () => copies(dir).filter(f => f.endsWith('.db') && !f.includes('update') && statSync(join(c, f)).size > 1), go = async f => { const [m, b] = await open(dir); try { await f(b, m) } finally { await m.stop() } }
+    // What was made of a film that is gone, and of the one that is there.
+    const made_of = [NOWHERE, film.replace(/-/g, '')].map(id => ['pictures', 'previews'].map(d => join(dir, d, id))); for (const p of made_of.flat()) { mkdirSync(p, { recursive: true }); writeFileSync(join(p, 'x.jpg'), 'x') }
     await go(async b => {
       // People are served all the while.
       let slow = 0, over = false; const calls = (async () => { while (!over) { const s = performance.now(); assert.equal((await b.get('/Users/Me')).status, 200); slow = Math.max(slow, performance.now() - s) } })()
       await until('the copy', () => today().length === 1, 8000); over = true; await calls; assert.ok(slow < 1000, `${slow} ms`)
+      await until('the pictures to go', () => !made_of[0].some(existsSync), 3000); assert.ok(made_of[1].every(existsSync))
     })
     assert.equal(copies(dir).filter(f => !f.includes('update')).length, 7); assert.equal(copies(dir).some(f => f.includes('unfinished')), false); const [made] = today(), d = new db(join(c, made)); assert.equal(d.prepare('SELECT count(*) AS n FROM users').get().n, 2); d.close()
     // It is from today, so the next start makes none.
