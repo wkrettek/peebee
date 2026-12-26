@@ -37,7 +37,7 @@ struct Reel {
     voice: u64 = 0, fast: f64 = 1.0
 }
 
-/// What the thread for pictures gives. `pixels` are RGBA, row by row.
+/// What the thread for pictures gives. `pixels` are I420 with the colours of BT.709.
 enum Shot {
     Frame { run: u64, pixels: std.bytes.Bytes }
     Over { run: u64 }
@@ -100,15 +100,15 @@ fn project(reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: 
         // Pixels that aren't square are made so, and a turned film is turned back and fitted in.
         // What comes before the place is dropped first, because the rest is work.
         let skip = if r.early > 0.0 { "trim=start=${r.early},setpts=PTS-${r.early}/TB," } else { "" }
-        let shape = "${skip}bwdif=mode=send_frame:deint=interlaced,fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
-        for a in ["-nostdin", "-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { cmd.args.push(a.clone()) }
+        let shape = "${skip}bwdif=mode=send_frame:deint=interlaced,fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease:out_color_matrix=bt709:out_range=tv,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
+        for a in ["-nostdin", "-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "yuv420p", "pipe:1"] { cmd.args.push(a.clone()) }
         if (try std.sys.spawn_io(cmd, listened())) is .Ok(kid) {
             let pid = kid.pid().to_u64()
             let wanted = std.sync.Shared.with_mutex(booth) { mut b =>
                 if b.run == run { b.pictures = pid }
                 b.run == run
             }
-            let size = r.w * r.h * 4
+            let size = r.w * r.h * 3 / 2
             // What was read past the end of a picture is the start of the next.
             let rest = std.bytes.Bytes.new()
             while wanted {
@@ -240,7 +240,8 @@ struct Film {
     /// How many seconds of film go by in one.
     fast: f64 = 1.0
     since: u64 = 0, told: u64 = 0, alert: f64 = -1.0
-    image: ui.ImageId = ui.ImageId.none()
+    /// Whether the app knows that there is a picture.
+    shown: bool = false
 }
 
 fn seconds(ns: u64) -> f64 { ns.to_f64() / 1000000000.0 }
@@ -367,18 +368,18 @@ fn Film.fetch(mut f: Film, shots: std.sync.Channel<Shot>, booth: std.sync.Shared
 }
 
 /// Puts `next` on the screen.
-fn Film.show(mut f: Film, mut window: ui.Window, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> bool needs { ui.WindowHost } {
+fn Film.show(mut f: Film, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> bool needs { FilmScreen } {
     let .Some(pixels) = std.mem.take(mut f.next) else { return false }
-    let id = window.replace_image(f.image, pixels.view_of(), f.w, f.h)
+    let taken = FilmScreen.put(pixels.view_of(), [i420(f.w, f.h)]) == 1
     std.sync.Shared.with_mutex(booth) { mut b => if b.spare.len() < AHEAD { b.spare.push(std.mem.take(mut pixels)) } }
-    let new = id != f.image
-    f.image = id
+    let new = taken && !f.shown
+    f.shown = f.shown || taken
     new
 }
 
 /// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
-fn Film.step(mut f: Film, mut window: ui.Window, shots: std.sync.Channel<Shot>, voices: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> (Vec<peebee.app.Event>, bool)
-    needs { std.sys.Process, std.sys.Clock, ui.WindowHost }
+fn Film.step(mut f: Film, shots: std.sync.Channel<Shot>, voices: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> (Vec<peebee.app.Event>, bool)
+    needs { std.sys.Process, std.sys.Clock, FilmScreen }
 {
     let news: Vec<peebee.app.Event> = []
     let drawn = false
@@ -387,7 +388,7 @@ fn Film.step(mut f: Film, mut window: ui.Window, shots: std.sync.Channel<Shot>, 
     let now = std.sys.Clock.now()
     if f.stage == .Opening {
         if f.next is .Some(_) {
-            if f.show(mut window, booth) { news.push(.Film { id: f.image.raw, w: f.w.to_f32(), h: f.h.to_f32() }) }
+            if f.show(booth) { news.push(.Film { id: 1, w: f.w.to_f32(), h: f.h.to_f32() }) }
             drawn = true
             f.since = 0
             if f.going { f.cue(voices, booth) } else {
@@ -436,7 +437,7 @@ fn Film.step(mut f: Film, mut window: ui.Window, shots: std.sync.Channel<Shot>, 
             continue
         }
         let later = std.mem.replace(mut f.next, this)
-        let _ = f.show(mut window, booth)
+        let _ = f.show(booth)
         f.next = later
         drawn = true
         f.since = now

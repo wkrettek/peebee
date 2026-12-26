@@ -727,7 +727,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         if a.host.windowed { v.key(.Char { ch: 'f' - up }, ui.Mods {}, .FullScreen) }
     }
     v.stack("player", ui.Box.fill()) { mut v =>
-        if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else { screen(p, mut v) }
+        if a.host.overlays { v.surface("picture", FILM, .Fill, .Fill) } else if !a.host.under || p.film == 0 { screen(p, mut v) }
         // Behind the words, which a screen reader has to find. For this, it has the buttons.
         v.rect("film", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
         v.on_click(.Tap)

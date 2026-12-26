@@ -33,7 +33,7 @@ pub fn host_in(said: str) -> Option<Host> {
     .Some(Host {
         server: text(v, "server"), client: text(v, "client"), device: text(v, "device"), device_id: text(v, "device_id"), version: text(v, "version")
         saved: text(v, "saved"), kept: text(v, "kept"), can: text(v, "can"), trail: listed(v, "trail")
-        loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), windowed: truth(v, "windowed"), scout: truth(v, "scout")
+        loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout")
         sharpness: if v.get_view("sharpness") is .Some(x) { x.as_f64() ?? 2.0 } else { 2.0 }
     })
 }

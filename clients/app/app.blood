@@ -110,6 +110,8 @@ pub struct Host {
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
     /// a picture's number is one `ui` can draw.
     pub overlays: bool = false
+    /// Whether the host draws the film itself, under the page. Then the page leaves its place empty.
+    pub under: bool = false
     /// Whether it can fill the screen and doesn't always.
     pub windowed: bool = false
     /// Whether it can ask the network for servers.
