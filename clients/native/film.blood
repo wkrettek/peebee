@@ -126,7 +126,13 @@ fn Own.hurry(mut f: Own, rate: f64) needs { std.sys.Clock } {
 /// Shows what is due of the pictures that follow, and says where the film is. Gives whether a picture went up.
 fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, FilmScreen, ScreenMemory } {
     let now = std.sys.Clock.now()
-    if f.starved && f.going && !f.next.is_empty() { f.roll(f.next[0].at_us) }
+    if f.starved && !f.next.is_empty() {
+        if f.going { f.roll(f.next[0].at_us) } else {
+            // Somebody pressed pause meanwhile. There is nothing to wait for any more.
+            f.starved = false
+            news.push(.Media { now: .Paused, at: f.at.to_f64() / 1000000.0 })
+        }
+    }
     if !f.rolling { return false }
     let grid: [u64; 2] = [0, 0]
     if FilmScreen.grid(mut grid) != 0 { f.pace.grid(grid[0], grid[1]) }
@@ -344,7 +350,8 @@ fn Own.rest(f: Own) -> Option<u64> needs { std.sys.Clock } {
     if f.since != 0 && !f.said { until = f.since + GAP_NS }
     if f.rolling {
         until = std.num.min(until, f.told + TELL_NS)
-        if f.due != 0 { until = std.num.min(until, f.due) }
+        // One was shown just now, and nobody has looked yet when the one after it is due.
+        if f.due != 0 { until = std.num.min(until, f.due) } else if !f.next.is_empty() { until = now }
         if f.next.is_empty() { until = std.num.min(until, f.when(f.until) + (if f.over { 0 } else { GAP_NS })) }
         if f.alert >= 0.0 { until = std.num.min(until, f.when(micros(f.alert))) }
     }
