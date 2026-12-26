@@ -48,7 +48,11 @@ try {
   for (const k of KEPT) go(k, 2000)
   if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); go('--seed 1 --blocks 16', 300, films.at(-1)) }
   else console.log('without the real helper: clients/film/build.sh makes it')
-  if (films.length) go('--to 0 --blocks 4', 1, films.at(-1))
+  if (films.length) {
+    // Keep the precise open-GOP seek that used to land on a picture shown too late.
+    go('--to 35252535 --blocks 16', 1, join(dir, 'open.mp4'))
+    go('--to 0 --blocks 4', 1, join(dir, 'late.mp4'))
+  }
   // The seed gives the mix as well, so one number repeats all of it.
   for (; Date.now() < end; seed++) {
     let r = seed * 2654435761 >>> 0; const one = (...of) => { r = Math.imul(r ^ r >>> 15, 0x2c1b3c6d) >>> 0; return of[r % of.length] }

@@ -134,6 +134,7 @@ typedef struct {
     AVPacket *packet;
     AVFrame *frame, *best;
     int64_t origin, time;
+    int nearest;
 } Film;
 
 static int discover(Film *f) {
@@ -172,57 +173,99 @@ static int discover(Film *f) {
     return 1;
 }
 
+enum { NOT_FOUND, FOUND, OVERSHOT };
+
 /* Presentation order matters: the preceding packet can be a later picture.
  * Keep the last decoded frame at or before the goal and drain delayed frames. */
-static int jump(Film *f, int64_t target, int64_t hint) {
+static int decode_to(Film *f, int64_t target, int before_first) {
     AVStream *v = f->video;
-    int64_t when;
-    if (f->format->duration > 0 && target >= f->format->duration)
-        target = f->format->duration - 1;
-    if (target < 0 || __builtin_add_overflow(target, f->origin, &when)) return 0;
-    int64_t ts = av_rescale_q_rnd(when, AV_TIME_BASE_Q, v->time_base, AV_ROUND_DOWN);
     AVFormatContext *s = f->format;
-    s->pb->error = 0;
-    s->pb->eof_reached = 0;
-    /* Without an index a timestamp can land between keyframes, after the
-     * parameter sets. For the local trial start at the known safe byte or
-     * the beginning. The server can supply the nearer point for recordings. */
-    if (!strcmp(s->iformat->name, "mpegts")) {
-        if (hint >= limits.open.size || av_seek_frame(s, -1, hint < 0 ? 0 : hint, AVSEEK_FLAG_BYTE) < 0)
-            return 0;
-    } else if (av_seek_frame(s, v->index, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     avcodec_flush_buffers(f->codec);
     av_frame_unref(f->best);
     for (;;) {
         pthread_mutex_lock(&lock);
         int cancelled = goal.run != f->reader.run;
         pthread_mutex_unlock(&lock);
-        if (cancelled) return 0;
+        if (cancelled) return NOT_FOUND;
         int rc = avcodec_receive_frame(f->codec, f->frame);
-        if (rc == AVERROR_EOF) return f->best->data[0] != NULL;
+        if (rc == AVERROR_EOF) return f->best->data[0] ? FOUND : NOT_FOUND;
         if (rc == AVERROR(EAGAIN)) {
             rc = av_read_frame(s, f->packet);
             if (rc == AVERROR_EOF) {
-                if (avcodec_send_packet(f->codec, NULL) < 0) return 0;
-            } else if (rc < 0) return 0;
+                if (avcodec_send_packet(f->codec, NULL) < 0) return NOT_FOUND;
+            } else if (rc < 0) return NOT_FOUND;
             else {
                 if (f->packet->stream_index == v->index) rc = avcodec_send_packet(f->codec, f->packet);
                 av_packet_unref(f->packet);
-                if (rc < 0) return 0;
+                if (rc < 0) return NOT_FOUND;
             }
             continue;
         }
-        if (rc < 0) return 0;
+        if (rc < 0) return NOT_FOUND;
         int64_t pts = f->frame->best_effort_timestamp;
         if (pts == AV_NOPTS_VALUE) continue;
         int64_t us = av_rescale_q(pts, v->time_base, AV_TIME_BASE_Q);
-        if (__builtin_sub_overflow(us, f->origin, &us)) return 0;
-        if (us > target) return f->best->data[0] != NULL;
+        if (__builtin_sub_overflow(us, f->origin, &us)) return NOT_FOUND;
+        if (us > target && !before_first)
+            return f->best->data[0] ? FOUND : OVERSHOT;
         av_frame_unref(f->best);
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
-        if (us == target) return 1;
+        if (us >= target) {
+            if (us > target) f->nearest = 1;
+            return FOUND;
+        }
     }
+}
+
+static int seek_timestamp(Film *f, int64_t ts) {
+    f->format->pb->error = 0;
+    f->format->pb->eof_reached = 0;
+    return av_seek_frame(f->format, f->video->index, ts, AVSEEK_FLAG_BACKWARD);
+}
+
+static int jump(Film *f, int64_t target, int64_t hint) {
+    AVFormatContext *s = f->format;
+    AVStream *v = f->video;
+    int64_t when;
+    if (target < 0 || __builtin_add_overflow(target, f->origin, &when)) return 0;
+    int past_end = s->duration > 0 && target >= s->duration;
+    if (past_end) {
+        target = s->duration - 1;
+        if (__builtin_add_overflow(target, f->origin, &when)) return 0;
+    }
+    int64_t ts = av_rescale_q_rnd(when, AV_TIME_BASE_Q, v->time_base, AV_ROUND_DOWN);
+    int before_first = v->start_time != AV_NOPTS_VALUE &&
+        when < av_rescale_q(v->start_time, v->time_base, AV_TIME_BASE_Q);
+    f->nearest = past_end;
+    if (before_first) ts = v->start_time;
+
+    /* A transport-stream byte hint names a safe point from the server.
+     * With no hint, begin at the start to keep the setup packets. */
+    if (!strcmp(s->iformat->name, "mpegts")) {
+        s->pb->error = 0;
+        s->pb->eof_reached = 0;
+        if (hint >= limits.open.size || av_seek_frame(s, -1, hint < 0 ? 0 : hint, AVSEEK_FLAG_BYTE) < 0)
+            return 0;
+        return decode_to(f, target, before_first) == FOUND;
+    }
+
+    /* MP4 indexes keyframes by decode time. With an open GOP a keyframe
+     * chosen there can show after the goal. Retry from one keyframe back. */
+    int64_t earlier = AV_NOPTS_VALUE;
+    if (!before_first && strstr(s->iformat->name, "mp4")) {
+        const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
+        if (at && at->timestamp > INT64_MIN + 1) {
+            const AVIndexEntry *prev = avformat_index_get_entry_from_timestamp(v, at->timestamp - 1,
+                                                                              AVSEEK_FLAG_BACKWARD);
+            if (prev) earlier = prev->timestamp;
+        }
+    }
+    if (seek_timestamp(f, ts) < 0) return 0;
+    int result = decode_to(f, target, before_first);
+    if (result == OVERSHOT && earlier != AV_NOPTS_VALUE && seek_timestamp(f, earlier) >= 0)
+        result = decode_to(f, target, 0);
+    return result == FOUND;
 }
 
 static int picture(Film *f, unsigned slot, uint64_t number) {
@@ -245,7 +288,7 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         .offset = {0, w*h, w*h + cw*((h+1)/2)}, .stride = {w, cw, cw},
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
         .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
-        .flags = FILM_FINAL | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
+        .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
     } }, 0);
     return 1;
 }
