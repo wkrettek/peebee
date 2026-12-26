@@ -267,6 +267,16 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
         let a = take_apart(req)?
         a.outside = outside
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
+        if a.route == LYRICS {
+            let id = a.ids.get(0) ?? fail Refuse { status: 404 }
+            let path = std.sync.Shared.with_mutex(state) { mut st =>
+                admit(mut a, st)?
+                let .Some(i) = st.item(id) else { fail Refuse { status: 404 } }
+                if !(i.kind is .Audio) || i.path.is_empty() { fail Refuse { status: 404 } }
+                i.path.clone()
+            }
+            return lyrics.answer(path)
+        }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
         if a.route.contains(" environment/") { return environment.route(a, req)? }
         if a.route == "GET system/info/storage" {
@@ -348,6 +358,7 @@ priv const NEW_FOLDERS: [str; 4] = ["POST library/virtualfolders", "POST library
 
 /// What reads the whole database.
 priv const COPIES: [str; 2] = ["POST backup/create", "POST backup/restore"]
+priv const LYRICS: str = "GET audio/*/lyrics"
 
 /// What waits for GitHub, or looks at the server as `--report` does.
 priv const REPORTS: [str; 2] = ["POST peebee/report", "POST peebee/report/preview"]
@@ -433,7 +444,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) }
                 std.sync.Shared.with_mutex(state) { mut st => devices.heard(mut st, token, address) }
             }
-            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || listed(REPORTS, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || listed(REPORTS, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" || a.route == LYRICS {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }

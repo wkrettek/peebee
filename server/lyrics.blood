@@ -1,0 +1,86 @@
+/// Local lyrics alongside a song. All reads happen on the folder worker.
+namespace peebee.lyrics
+
+priv const MAX_BYTES: u64 = 262144
+
+pub fn answer(path: str) -> peebee.Answer needs { std.sys.Fs } {
+    let (stem, _) = peebee.names.split_ext(path)
+    let lines = timed(read("$stem.lrc"))
+    let j = peebee.J.new()
+    j.open("{")
+    j.raw("Metadata", "{}")
+    j.key("Lyrics")
+    j.open("[")
+    if lines.is_empty() {
+        let text = read("$stem.txt")
+        if text.trim().is_empty() { return peebee.status(404) }
+        for line in text.split("\n") {
+            j.open("{")
+            j.s("Text", line.trim())
+            j.close("}")
+        }
+    } else {
+        for (at, _, line) in lines {
+            j.open("{")
+            j.s("Text", line)
+            j.n("Start", at)
+            j.raw("Cues", "[]")
+            j.close("}")
+        }
+    }
+    j.close("]")
+    j.close("}")
+    j.reply()
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_BYTES) ?? return ""
+    let text = bytes.to_str() ?? return ""
+    (text.strip_prefix("\u{feff}") ?? text).clone()
+}
+
+/// One line can have several start times. At equal times preserve the order in the file.
+priv fn timed(text: str) -> Vec<(i64, u64, str)> {
+    let out: Vec<(i64, u64, str)> = []
+    let left = MAX_BYTES
+    for raw in text.split("\n") {
+        let line = raw.trim()
+        let at = 0u64
+        let times: Vec<i64> = []
+        while at < line.len() && line.byte(at) == '[' {
+            let end = line.find_from("]", at + 1) ?? break
+            let .Some(t) = stamp(line[at + 1..end]) else { break }
+            times.push(t)
+            at = end + 1
+        }
+        let words = line[at..].trim()
+        // Repeating a line at many times must not make a small file expand without bound.
+        for t in times {
+            let size = words.len() + 1
+            if size > left { return [] }
+            left -= size
+            out.push((t, out.len(), words.clone()))
+        }
+    }
+    out.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    out
+}
+
+priv fn stamp(text: str) -> Option<i64> {
+    let parts = text.split(":")
+    if parts.len() != 2 { return .None }
+    let decimal = parts[1].split(".")
+    if decimal.len() > 2 { return .None }
+    let minutes = std.num.parse_u64(parts[0]) ?? return .None
+    let seconds = std.num.parse_u64(decimal[0]) ?? return .None
+    if minutes > 1000000000 || seconds >= 60 { return .None }
+    let ticks = (minutes * 60 + seconds) * 10000000
+    if decimal.len() == 2 {
+        let fraction = decimal[1]
+        if fraction.is_empty() || fraction.len() > 3 { return .None }
+        let n = std.num.parse_u64(fraction) ?? return .None
+        let unit = if fraction.len() == 3 { 10000 } else if fraction.len() == 2 { 100000 } else { 1000000 }
+        ticks += n * unit
+    }
+    .Some(ticks.to_i64())
+}
