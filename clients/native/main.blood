@@ -92,7 +92,7 @@ priv fn run(asked: Options) -> u8
     }
     let _ = window.set_min_size(480.0, 480.0)
     let ours = std.sys.Env.var("PEEBEE_OWN_PLAYER") == .Some("1")
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: if ours { CAN.replace(FIRST_SOUND, "") } else { CAN }, windowed: true, kept: keep.kept(), loud: true, quick: true, scout: true, under: true })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: if ours { CAN.replace(FIRST_SOUND, FULL_COLOURS) } else { CAN }, windowed: true, kept: keep.kept(), loud: true, quick: true, scout: true, under: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -182,6 +182,8 @@ priv const ORDER_NS: u64 = 500_000_000
 priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
 /// This part is not true of our own player: it plays any sound of a file, so the server needn't make a stream for it.
 priv const FIRST_SOUND: str = r#""CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"#
+/// And this one is true only of it: H.264 with colours for every dot, as in a screen recording, has to be converted.
+priv const FULL_COLOURS: str = r#""CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main|baseline|constrained baseline|high 10|high 10 intra","IsRequired":false}]}],"#
 
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
