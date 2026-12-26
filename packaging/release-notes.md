@@ -1,5 +1,11 @@
 Peebee VERSION runs a media server on Linux. Watch in a browser, in the Linux app, or with a Jellyfin client.
 
+In Peebee’s apps you can add people and set their limits, sort and filter a library, browse playlists and
+collections, and change picture quality during a film. The next episode can start by itself. In the browser
+you can also play an album or start with a song.
+
+The downloads below require [x86-64-v3](https://github.com/wkrettek/peebee/blob/vVERSION/docs/installing.md#what-you-need).
+
 | What you need | What to download |
 |---|---|
 | Server and web client | `peebee-VERSION-linux-x86-64.tar.gz` and your system's FFmpeg. See [Installing](https://github.com/wkrettek/peebee/blob/vVERSION/docs/installing.md). |
@@ -15,20 +21,22 @@ cd peebee-VERSION-linux-x86-64
 ./peebee --data ./peebee-try --web ./web --port 8099
 ```
 
-Open http://127.0.0.1:8099 on that computer and make the first account. Ctrl+C stops the server.
+Open http://127.0.0.1:8099 on that computer. For a fresh start, make the first account. Ctrl+C stops the server.
 
 **Already using Jellyfin?** [Try a copy first](https://github.com/wkrettek/peebee/blob/vVERSION/docs/moving-from-jellyfin.md#try-it-on-a-copy-first).
 You can go back, but Jellyfin won't know what you watched in Peebee.
 
-Before an update, read `docs/updating.md`. Peebee copies its database before it changes it.
+Before an update, read [Updating](https://github.com/wkrettek/peebee/blob/vVERSION/docs/updating.md).
+Peebee copies its database before it changes it.
 
 ## What to know
 
-- **Known faults:** a limit set for a person can be undone when several are changed quickly, so reload the page and look
-  again afterwards. Firefox has a few small ones.
-- **Not there yet:** adding a second person from Peebee's own apps, sorting and filtering in them, music and photos from
-  Jellyfin, and pictures and descriptions that Jellyfin looked up. No live TV, no plugins.
-- **Never tried on a real one:** converting on a graphics chip, and screens with HDR.
+- Moving over brings film, show, mixed and music libraries. See [what comes along](https://github.com/wkrettek/peebee/blob/vVERSION/docs/moving-from-jellyfin.md#what-comes-along-and-what-doesnt)
+  before switching. Photos and live TV stay behind.
+- Peebee runs [Lua plugins](https://github.com/wkrettek/peebee/blob/vVERSION/docs/plugins.md). None are enabled
+  by default. Jellyfin’s own plugins won’t run here.
+- Hardware conversion and HDR screens still need testing on real devices.
 
-Something is wrong? [Open an issue](https://github.com/wkrettek/peebee/issues/new) with what `peebee --report` prints. It
-names no films, folders or people.
+If something goes wrong, [report it](https://github.com/wkrettek/peebee/blob/vVERSION/docs/reporting-faults.md)
+or [open an issue](https://github.com/wkrettek/peebee/issues/new) with what `peebee --report` prints.
+It names no films, folders or people.
