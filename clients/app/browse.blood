@@ -5,7 +5,7 @@ const CARD_W: f32 = 150.0
 const CARD_H: f32 = 225.0
 const GAP: f32 = 16.0
 /// A card with the line under it.
-const LINE_H: f32 = 247.0
+const LINE_H: f32 = 267.0
 /// What the page keeps free on each side.
 const EDGE: f32 = 24.0
 
@@ -394,7 +394,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
     // A button's own words don't wrap, so they are left clear and the title is drawn over it.
     let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
-    let small_font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
@@ -409,6 +409,11 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
                             enter_opens(a, v.scope_id().child("open"), i.id, mut v)
                             face_of(a, i, font, t, mut v)
                         }
+                        // A film's poster may be a picture out of it, which says nothing of its name.
+                        let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
+                        say(mut v, "title", wrap(mut v, name, name_font, CARD_W, 1)[0], ui.Style { color: .Some(t.text), font: lettered(name_font, name) })
+                        // The button says a film's name to a screen reader already.
+                        if i.series.is_empty() { v.decorative() }
                         let under = below(i)
                         if !under.is_empty() { say(mut v, "below", wrap(mut v, under, small_font, CARD_W, 1)[0], ui.Style { color: .Some(t.muted), font: small_font }) }
                     }
@@ -432,11 +437,11 @@ fn face_of(a: App, i: Item, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-/// The small line under a card.
+/// The second line under a card.
 fn below(i: Item) -> str {
     let parts: Vec<str> = []
-    // An episode's card shows its show's poster, so this has to say which episode it is.
-    if !i.series.is_empty() { parts.push(if i.poster.is_empty() { i.series.clone() } else { i.title.clone() }) } else if i.year is .Some(y) { parts.push("$y") }
+    // An episode's card shows its show's poster and name, so this has to say which episode it is.
+    if !i.series.is_empty() { parts.push(i.title.clone()) } else if i.year is .Some(y) { parts.push("$y") }
     if i.played { parts.push("Watched") } else if i.position > 0 { parts.push(clock(i.position)) }
     std.text.join(parts, " · ")
 }

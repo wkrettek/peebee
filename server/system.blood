@@ -2,7 +2,7 @@
 namespace peebee.system
 
 /// The Jellyfin version whose API this is.
-priv const VERSION: str = "12.4.0"
+pub const VERSION: str = "12.4.0"
 /// Apps refuse a server that gives any other name.
 pub const NAME: str = "Peebee"
 priv const PRODUCT: str = "Jellyfin Server"
@@ -35,7 +35,8 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { s
             let _ = a.user()?
             let j = peebee.J.new()
             about(mut j, st)
-            j.all(["HasPendingRestart", "IsShuttingDown", "SupportsLibraryMonitor", "CanSelfRestart", "CanLaunchWebBrowser", "HasUpdateAvailable"], false)
+            j.all(["HasPendingRestart", "IsShuttingDown", "SupportsLibraryMonitor", "CanLaunchWebBrowser", "HasUpdateAvailable"], false)
+            j.b("CanSelfRestart", true)
             j.n("WebSocketPortNumber", st.port.to_i64())
             j.lists(["CompletedInstallations", "CastReceiverApplications"])
             j.close("}")

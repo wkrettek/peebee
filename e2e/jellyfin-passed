@@ -212,7 +212,7 @@ dbcdb7f6d1117577 SYNC-6 who may watch together, and what
 a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
 efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
-1a249121eeebcbaa LIVE-2 keeping it open
+9db6fd1d08bf647d LIVE-2 keeping it open
 d85b11216fb7557c LIVE-3 what is watched on one device is heard on the others
 810652f9ee67b853 DIFF-25 a show hears that its episode was watched
 27336fd7fbf4113f LIVE-4 signing out closes the socket
@@ -253,7 +253,10 @@ f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
 c24abe9e90b201c8 LIB-19 names that look like commands, SQL or HTML
 55e703f352da8f34 DIFF-1183 a film that is really a list of other files
 dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
-608a9dc606c8e341 AUTH-11 every call, by everybody
+a8efa0a807cdafdb SYS-7403 SYS-7404 DIFF-749 a backup, and back to it
+2840d81da200543e SYS-7405 DIFF-748 restart and shutdown
+02d200eec101a297 SYS-7406 DIFF-7400 an app sends its log
+717b2cccaa999e53 AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 9b4dffd38da815d3 BROWSE-11 BROWSE-12 DIFF-9 names in every script
@@ -265,7 +268,7 @@ e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
-182841d8cb373d66 SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways
+5074d7ffdfc4a5d6 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 shows kept in other ways
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 21e695d92d2e5e74 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
