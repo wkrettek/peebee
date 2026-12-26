@@ -832,9 +832,8 @@ static void deliver(Film *f, uint64_t *number, int past_end) {
             pthread_mutex_lock(&lock);
             outstanding[slot] = 0;
             pthread_mutex_unlock(&lock);
-            if (following) stop_film(FILM_UNSUPPORTED);
-            trouble(run, FILM_UNSUPPORTED);
-            return;
+            // No other place would do better. The app has the film converted.
+            stop_film(FILM_UNSUPPORTED);
         }
         if (past_end) break;
         f->flags = FILM_FOLLOWING;

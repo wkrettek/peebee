@@ -22,8 +22,9 @@ before(async () => {
   // Its pictures say their number, and its sound says its second.
   mkdirSync(join(dir, 'Lips')); speaking(join(dir, 'said'), 20); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'flac', join(dir, 'Lips/Lips.mkv')]); rmSync(join(dir, 'said'))
   room = await new Room().open(); process.env.PULSE_SERVER = room.env.PULSE_SERVER
+  mkdirSync(join(dir, 'screen recording')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', '-c:a', 'copy', join(dir, 'screen recording/screen recording.mkv')])
   server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
-  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 2)
+  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 3)
   door = await openDoor(server.url); person = new Person(door.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
   eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720')
 }, { timeout: 120000 })
@@ -61,6 +62,12 @@ for (const name of FILMS) {
   }))
 }
 
+test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
+  await app.click('screen recording', 'button'); eye.seen.length = 0; await app.click('Play', 'button')
+  await until('pictures, one after another', () => new Set(eye.seen.filter(s => s.top >= 0).map(s => s.top)).size > 10, 10000)
+  await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+})
+
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
   await rest(); const places = []; for (const s of [17, 3, 12, 6, 18, 1, 9, 15, 4, 11, 2, 14.2]) places.push(await slider(s))
   const n = eye.presses.length; for (const { x, y } of places) { eye.tell(`move ${x} ${y}`, 'click'); await sleep(15) } // sleep: a very quick hand
@@ -93,6 +100,8 @@ test('APP-3497 the server goes away while a film plays, and comes back', { timeo
       await stands(); await eye.press('key space'); eye.seen.length = 0; await door.open(); await until('it is loaded', async () => !(await app.find('Loading')), 10000); assert.deepEqual(shown(), [], 'it stays paused')
     })
   } finally { await door.open(); door.always({}) }
+})
+
 test('APP-34950 the sound of a film is heard with its picture, and only then', { timeout: 40000 }, async () => {
   await app.click('Lips', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
