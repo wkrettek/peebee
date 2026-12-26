@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS app_settings(user TEXT NOT NULL, client TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL, watched INTEGER NOT NULL DEFAULT 1, stills INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS uploads(item TEXT PRIMARY KEY, kind TEXT NOT NULL, modified INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS extras(item TEXT NOT NULL, path TEXT NOT NULL, kind TEXT NOT NULL, modified INTEGER NOT NULL, hidden INTEGER NOT NULL, PRIMARY KEY(item, path)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS backdrops(item TEXT PRIMARY KEY, paths TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
@@ -280,6 +281,8 @@ priv struct UploadRow { item: str, kind: str, modified: i64 }
 priv struct Extra { image: Image, hidden: bool }
 @derive(sql.Row)
 priv struct ExtraRow { item: str, path: str, kind: str, modified: i64, hidden: i64 }
+@derive(sql.Row)
+priv struct BackdropsRow { item: str, paths: str }
 
 /// Something a scan found. `same` means the file is as it was, so its header wasn't read again.
 pub struct Found { pub item: Item, pub same: bool = false }
@@ -375,6 +378,8 @@ pub struct State {
     priv uploads: Map<Id, Upload> = Map.new()
     /// What people changed about the other pictures, by item, the oldest first.
     priv extras: Map<Id, Vec<Extra>> = Map.new()
+    /// The files of an item's backdrops, in the order that an administrator gave them.
+    priv backdrops: Map<Id, Vec<str>> = Map.new()
     /// What an administrator has set.
     pub settings: settings.Settings = settings.Settings.usual()
     pub tries: tell.Tries = tell.Tries.none()
@@ -529,6 +534,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         let .Some(kind) = Shows.named(r.kind) else { continue }
         st.extras.push_entry(stored(r.item)?, Extra { image: Image { kind, path: r.path, modified: r.modified }, hidden: r.hidden != 0 })
     }
+    for r in move sql"SELECT item, paths FROM backdrops".query_as<BackdropsRow>()? { st.backdrops.insert(stored(r.item)?, std.json.decode<Vec<str>>(r.paths) ?? fail sql.Error.Decode) }
     for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
     for r in move sql"SELECT json FROM lists".query_as<ListRow>()? { st.lists.push(std.json.decode<lists.List>(r.json) ?? fail sql.Error.Decode) }
     st.sort_lists()
@@ -1352,6 +1358,13 @@ priv fn State.dress(st: State, mut i: Item) {
             i.images.push(e.image.clone())
         }
     }
+    if st.backdrops.get_cloned(i.id) is .Some(paths) {
+        // Those that came later stay behind the others.
+        let left = i.images.filter({ p => p.kind is .Backdrop })
+        i.images.retain { p => !(p.kind is .Backdrop) }
+        for path in paths { if left.find_index({ p => p.path == path }) is .Some(at) { i.images.push(left[at].clone()) } }
+        for p in left { if !paths.any({ path => path == p.path }) { i.images.push(p.clone()) } }
+    }
     let .Some(u) = st.uploads.get_view(i.id) else { return }
     i.poster = if u.kind.is_empty() { "" } else { st.upload_path(i.id, u.kind, u.modified) }
     i.poster_modified = u.modified
@@ -1451,6 +1464,20 @@ priv fn State.drop_extra(mut st: State, id: Id, path: str) {
     if !all.is_empty() { st.extras.insert(id, all) }
 }
 /// Where an uploaded picture of this kind goes.
+/// Lets two backdrops change places. The files stay as they are.
+pub fn State.swap_backdrops(mut st: State, id: Id, a: u64, b: u64) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let .Some(i) = st.item(id) else { return }
+    let paths: Vec<str> = []
+    for p in i.images { if p.kind is .Backdrop { paths.push(p.path.clone()) } }
+    if a == b || a >= paths.len() || b >= paths.len() { return }
+    let first = paths[a].clone()
+    paths[a] = paths[b].clone()
+    paths[b] = move first
+    let _ = sql"INSERT OR REPLACE INTO backdrops(item, paths) VALUES(${id.hex()}, ${std.json.encode<Vec<str>>(paths)})".exec()?
+    st.backdrops.insert(id, paths)
+    st.redress(id)?
+}
 pub fn State.image_path(st: State, id: Id, kind: Shows, ext: str, modified: i64) -> str { "${st.data}/uploads/${id.hex()}-${std.text.ascii_lower_str(kind.name())}-$modified.$ext" }
 /// The file that was uploaded for an item, or nothing.
 pub fn State.uploaded(st: State, id: Id) -> str {
