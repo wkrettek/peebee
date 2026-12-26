@@ -139,6 +139,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 | DIFF-1163 | `S01E07-S01E08`, and `S01E09-x264` | one episode, and the episodes 9 to 264 | the episodes 7 and 8, and one episode | That is what they mean |
 | DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
+| DIFF-1166 | A short series of which the files are called nothing but `Name.Part.1` and `Name.Part.2` | one episode in two parts | two episodes | They have an evening each |
 | DIFF-1165 | A folder inside a film's folder that has a year, when the inner one names no year or the same film, such as `Red Tide (2019)/Bonus Disc` or `Red Tide (2019)/Red.Tide.2019.1080p` | is a film called "Bonus Disc", or the same film once more | isn't listed | It goes with the film. A sequel in there says its own year |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
@@ -474,8 +475,11 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
 | SHOW-1130 | A show is started once one of its episodes is, however short a while. "Next up" then gives that episode. |
+| SHOW-14 | A show of every day may name its files by the day, such as `Name.2024.03.05`, `Name - 2024-03-05` or `Name.05.03.2024`. They have that year and no number. A folder called by a year, right in a show's own, is that season. |
+| SHOW-15 | A show whose files name neither a season, a number nor a day has all of them as episodes. |
+| SHOW-16 | A show's name leaves out the season and what follows it, and has spaces for dots, as in `Fin.Tales.S01.1080p.WEB`. |
 | SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
-| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
+| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, `Name - 02`, `1of3`, `Part 2`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
 | SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name`, `Series 4`, `5`, `6th Season`, `Show.S07.1080p.WEB`, or the word for it in another language, such as `Staffel 8` or `Säsong 9`. |
