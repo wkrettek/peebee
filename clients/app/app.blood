@@ -35,6 +35,10 @@ pub enum Do {
     /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
     /// A picture up to `loose` seconds away will do, because the person couldn't point any better. 0 means just there.
     Seek { at: f64, loose: f64 }
+    /// The slider is held here, so a [[Do.Seek]] to the same place comes soon. Nothing may be seen of it yet. After
+    /// [[Do.Unpeek]] it won't. Only for hosts that said they want to know.
+    Peek { at: f64, loose: f64 }
+    Unpeek
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
     /// Stop playing and let go of it.
@@ -105,6 +109,8 @@ pub struct Host {
     pub kept: str = ""
     /// Whether it can set how loud a film is. On a phone, only its own buttons do.
     pub loud: bool = false
+    /// Whether it gets ready for a jump while the slider is still held.
+    pub peeks: bool = false
     /// Whether it can play faster and slower.
     pub quick: bool = false
     /// What this device can play, as the JSON of Jellyfin's `DeviceProfile`.
@@ -232,7 +238,7 @@ pub enum Msg {
     Point(f64)
     Unpoint
     /// The slider is held at this place.
-    Drag(f64)
+    Drag { to: f64, dot: f64 }
     Undrag
     Subtitles
     Mute
@@ -725,8 +731,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag(_) | .Undrag | .Subtitles | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
-        a.player.waking = msg is .Drag(_) || msg is .Volume { done: false, .. }
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
+        a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
     match move msg {
@@ -840,8 +846,11 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Slide { to, dot } => a.jump_near(to, dot / 2.0)
         .Point(to) => a.point(to)
         .Unpoint => a.player.over = .None
-        .Drag(to) => a.drag(to)
-        .Undrag => a.player.drag = .None
+        .Drag { to, dot } => a.drag(to, dot / 2.0)
+        .Undrag => {
+            a.player.drag = .None
+            if a.host.peeks { a.todo.push(.Unpeek) }
+        }
         .Subtitles => a.next_subtitle()
         .Mute => a.mute(!a.muted)
         .Faster { up, around } => a.faster(up, around)
