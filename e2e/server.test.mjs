@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
-import { networkInterfaces, tmpdir } from 'node:os'
+import { hostname, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
@@ -1676,6 +1676,20 @@ describe('watch state', 60000, ({ test, before }) => {
     for (const [name, code] of [['', 400], ['none.log', 404], ['../peebee.db', 404], ['%2Fetc%2Fpasswd', 404]]) assert.equal((await api.get(`/System/Logs/Log?name=${name}`)).status, code)
     if (TARGET === 'peebee') { assert.match(log.text, /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] peebee: http:/m); assert.equal(statSync(join(server.dir, 'log')).mode & 0o077, 0) }
     for (const text of [JSON.stringify(await all()), ...(TARGET === 'peebee' ? [log.text] : [])]) for (const no of [secret, 'wrong-turtle-Pass', 'wrong-box', t.token, api.token]) assert.ok(!text.includes(no), no)
+  })
+  test('SYS-2900 SYS-2901 a report to send along with a fault', { skip: TARGET !== 'peebee' }, async () => {
+    // The log is full of names, also of ones that look like our own words.
+    const today = join(server.dir, 'log', (await api.get('/System/Logs')).json[0].Name), say = (...lines) => appendFileSync(today, lines.map(l => `[2026-12-26 10:20:30] ${l}\n`).join(''))
+    say('peebee: could not read /srv/Zebra Papers/a: Permission denied.mkv: Invalid data found when processing input', 'peebee: could not read /srv/Zebra Papers/b.mkv: Invalid data found when processing input', 'peebee: /srv/Zebra Papers: Permission denied', 'peebee: Zebra Papers went wrong',
+      'peebee: everybody waited 1234 ms for GET items/*/images', 'peebee: everybody waited 250 ms for GET zebra/papers', 'peebee: everybody waited 7 Zebra Papers', '  /srv/Zebra Papers')
+    const run = (...args) => spawnSync(server.command()[0], args, { encoding: 'utf8', timeout: 20000 }), { status, stdout, stderr } = run('--data', server.dir, '--report'); assert.equal(status, 0, stderr)
+    for (const what of [/^Peebee \d+\.\d+\.\d+, build [0-9a-f]{12}$/m, /^ffmpeg version /m, /^Running: for .*, \d+ MB of memory/m, /^Data: \S+, \d+ GB free$/m, /^Library of movies: .*\S+$/m, /^In them: .*\d+ Movie/m, /^2 x could not read \(Invalid data found when processing input\)$/m, /^1 x a file or folder \(Permission denied\)$/m, /^2 x something else$/m, /^[1-9]\d* x started$/m,
+      /^2026-12-26 10:20:30 +1234 ms, GET items$/m, /^2026-12-26 10:20:30 +250 ms, another call$/m]) assert.match(stdout, what)
+    const { Items } = await api.items('recursive=true&fields=Path'), folders = (await api.get('/Library/VirtualFolders')).json, users = (await api.get('/Users')).json, devices = (await api.get('/Devices')).json.Items
+    const secret = ['Zebra', 'zebra', server.dir, api.token, '127.0.0.1', hostname(), `:${server.port}`, ...Items.flatMap(i => [i.Name, i.Path]), ...folders.flatMap(f => [...f.Locations]), ...users.map(u => u.Name), ...devices.flatMap(d => [d.Name, d.Id])].filter(Boolean)
+    assert.ok(secret.length > 20, `${secret.length}`); for (const s of secret) assert.ok(!stdout.includes(s), `${s} is in the report:\n${stdout}`)
+    // A folder without a server is no reason to make one.
+    const none = join(tmp, 'no-server'); assert.equal(run('--data', none, '--report').status, 1); assert.ok(!existsSync(none))
   })
   test('AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play', async () => {
     const made = (await api.post('/Users/New', { Name: 'ray', Password: 'ray-Pass' })).json, on = d => api.anon(d).as(d, 'ray', 'ray-Pass'), status = async p => (await p).status, film = await api.movie('Long Drift')

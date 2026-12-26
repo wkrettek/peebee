@@ -297,6 +297,19 @@ describe('hard days', { concurrency: false }, () => {
     } finally { rmSync(s.dir, { recursive: true, force: true }) }
   })
 
+  test('SYS-2901 a disk that keeps everybody waiting is in the log and in the report', async () => {
+    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
+    try {
+      await withServer(async (api, server) => {
+        const save = v => api.post(`/DisplayPreferences/zebra?userId=${api.userId}&client=w`, { CustomPrefs: { v } }), said = () => server.log.match(/everybody waited .*/g) ?? []
+        assert.equal((await save('fast')).status, 204); assert.deepEqual(said(), [])
+        disk('slow'); for (const v of ['a', 'b', 'c']) assert.equal((await save(v)).status, 204); disk()
+        // Three times within ten seconds, and said once.
+        assert.equal(said().length, 1, said().join('; ')); const [, ms] = said()[0].match(/^everybody waited (\d+) ms for POST displaypreferences\/zebra$/); assert.ok(ms >= 200 && ms < 5000, ms)
+        const report = execFileSync(server.command()[0], ['--data', server.dir, '--report'], { encoding: 'utf8' }); assert.match(report, new RegExp(`^\\S+ \\S+ ${ms} ms, POST displaypreferences$`, 'm')); assert.doesNotMatch(report, /zebra/)
+      })
+    } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+  })
   test('HARD-1200 HARD-1201 a full disk loses nothing, and needs no restart', async () => {
     const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk()
     try {

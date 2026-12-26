@@ -49,7 +49,7 @@ static void hang_fd(int fd) {
 static int file(int fd) { static dev_t memory; struct stat s; if (!memory && stat("/dev/shm", &s) == 0) memory = s.st_dev; return fstat(fd, &s) == 0 && S_ISREG(s.st_mode) && s.st_dev != memory; }
 #define REAL(name) static __typeof__(name) *real; if (!real) real = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
 #define FAIL(e) do { errno = (e); return -1; } while (0)
-static int writing(int fd) { if (now('f') && file(fd)) return ENOSPC; if (now('b') && file(fd)) return EIO; return 0; }
+static int writing(int fd) { if (now('s') && file(fd)) usleep(200000); if (now('f') && file(fd)) return ENOSPC; if (now('b') && file(fd)) return EIO; return 0; }
 ssize_t pwrite(int fd, const void *b, size_t n, off_t at) { REAL(pwrite); int e = writing(fd); if (e) FAIL(e); return real(fd, b, n, at); }
 ssize_t pwrite64(int fd, const void *b, size_t n, off64_t at) { REAL(pwrite64); int e = writing(fd); if (e) FAIL(e); return real(fd, b, n, at); }
 ssize_t write(int fd, const void *b, size_t n) { REAL(write); int e = fd > 2 ? writing(fd) : 0; if (e) FAIL(e); return real(fd, b, n); }

@@ -282,6 +282,8 @@ names, users and what anyone watches are never sent.
 | SYS-7404 | An administrator can go back to one of them (`/Backup/Restore`). It is read through first, and a damaged one is refused while everything goes on. Then the server begins anew with it, within seconds, and what was there is only moved aside. |
 | SYS-7405 | An administrator can restart the server and shut it down (`/System/Restart`, `/System/Shutdown`). Open apps are told first, and everything is saved. |
 | SYS-7406 | Whoever is signed in can send the log of their app (`/ClientLog/Document`), up to 1 MB, unless an administrator has switched that off. Administrators find it beside the server's own. |
+| SYS-2900 | `peebee --report` prints what helps to find a fault, to send along with it: version and build, system, ffmpeg, the kind of each drive and the room left, how many films, users and devices there are, how long the server has run and how much memory it took, and what the log complained about in the last three days. It works while the server runs and when it doesn't start. No name of a film, file, folder, person or device is in it, no address and no token, and it isn't sent anywhere. |
+| SYS-2901 | When something keeps everybody waiting for longer than 100 ms, the log says for how long and which call it was, at most once in ten seconds, and the report lists the last of those. |
 
 One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 
