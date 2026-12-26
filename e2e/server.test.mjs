@@ -677,6 +677,12 @@ describe('playing the original file', { concurrency: false }, () => {
     assert.equal(r.status, 200); assert.match(r.type, /^video\/mp4/); assert.ok(r.buf.equals(readFileSync(file('Red Tide (2019)'))))
     assert.equal(r.headers.get('content-length'), `${r.buf.length}`)
   })
+  test('PLAY-750 a file to save', async () => {
+    const all = readFileSync(file('Red Tide (2019)')), show = (await api.show()).Id, get = (id, what, o) => api.get(`/Items/${id}/${what}`, o), as = r => r.headers.get('content-disposition')
+    const [d, f] = [await get(red.Id, 'Download'), await get(red.Id, 'File')]; assert.deepEqual([d.status, d.buf.equals(all), as(d), f.status, f.buf.equals(all), as(f)], [200, true, "attachment; filename=\"Red Tide (2019).mp4\"; filename*=UTF-8''Red%20Tide%20%282019%29.mp4", 200, true, null])
+    const part = await get(red.Id, 'Download', { headers: { Range: 'bytes=10-19' } }); assert.deepEqual([part.status, part.buf.equals(all.subarray(10, 20))], [206, true])
+    assert.deepEqual([(await get(show, 'Download')).status, (await get(show, 'File')).status, (await get(NOWHERE, 'Download')).status, (await get(red.Id, 'Download', { anonymous: true })).status], [400, 404, 404, 401])
+  })
   test('PLAY-2 byte ranges are exact', async () => {
     const all = readFileSync(file('Red Tide (2019)')), n = all.length
     for (const [range, from, to] of [['bytes=0-99', 0, 100], ['bytes=1000-1999', 1000, 2000], [`bytes=${n - 10}-`, n - 10, n], ['bytes=-50', n - 50, n], ['bytes=0-', 0, n]]) {
@@ -1244,6 +1250,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
     for (const m of [big, small]) { const l = await sources(d.Id, { MediaSourceId: m.Id }); assert.deepEqual(l.map(x => x.Id), [m.Id]) }
     const it = await api.item(small.Id); assert.deepEqual([plain(it.Name), it.Type, it.MediaSources.length], ['Dash', 'Movie', 3])
     for (const [m, f] of [[big, short], [small, long]]) for (const at of [`/Videos/${d.Id}/stream?static=true&mediaSourceId=${m.Id}`, `/Videos/${m.Id}/stream?static=true`]) assert.equal(+(await api.call('HEAD', at)).headers.get('content-length'), readFileSync(f).length, at)
+    for (const [m, f] of [[big, short], [small, long]]) assert.equal((await api.get(`/Items/${m.Id}/Download`)).buf.length, readFileSync(f).length)
     const [s] = await sources(d.Id, { MediaSourceId: small.Id, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] } }), t = s.MediaStreams.find(x => x.Type === 'Subtitle'); assert.match((await api.get(t.DeliveryUrl, { anonymous: true })).text, /small/)
     const p = await open(api, s.TranscodingUrl); assert.ok(Math.abs(p.lengths.reduce((a, b) => a + b) - 400) < 1); await segment(api, p.segments[0])
     const none = await api.post(`/Items/${d.Id}/PlaybackInfo?userId=${api.userId}`, { MediaSourceId: '00000000000000000000000000000001' }); assert.deepEqual([none.status, none.json.MediaSources, none.json.ErrorCode], [200, [], 'NoCompatibleStream'])
@@ -2074,6 +2081,7 @@ describe('files from strangers', { concurrency: false, timeout: 120000 }, () => 
     for (const n of odd) {
       const i = all.find(i => i.Path === join(root, `${n} (2002)`, `${n} (2002).mp4`)); assert.ok(i, n)
       const r = await api.get(`/Videos/${i.Id}/stream?static=true`); assert.equal(r.status, 200, n); assert.equal(r.buf.length, statSync(film).size, n)
+      const d = await api.get(`/Items/${i.Id}/Download`), exact = /filename\*=UTF-8''(.*)$/.exec(d.headers.get('content-disposition'))[1]; assert.equal(d.buf.length, r.buf.length, n); assert.equal(decodeURIComponent(exact).replaceAll('"', ''), `${n} (2002).mp4`.replaceAll('"', ''))
     }
     for (const d of ['.', root, server.dir]) assert.ok(!existsSync(join(d, 'pwned')))
   })

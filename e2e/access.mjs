@@ -130,6 +130,8 @@ export const CALLS = {
   'POST userfavoriteitems/*': row('user', c => `/UserFavoriteItems/${c.film}`),
   'DELETE userfavoriteitems/*': row('user', c => `/UserFavoriteItems/${c.film}`),
 
+  'GET items/*/download': row('user', film('/Download')),
+  'GET items/*/file': row('user', film('/File')),
   'GET items/*/playbackinfo': row('user', film('/PlaybackInfo')),
   'POST items/*/playbackinfo': row('user', film('/PlaybackInfo')),
   'GET audio/*/': row('user', c => `/Audio/${c.none}/stream?static=true`, FOR_ALL),
