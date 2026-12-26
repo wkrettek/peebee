@@ -1,0 +1,228 @@
+/// A film that the server converts comes in pieces (HLS), and each is made only when somebody asks for it. Here they become
+/// one endless recording, which the helper plays like any other.
+///
+/// Each jump to a place that isn't loaded begins a new stretch of that recording, far behind the last one. In a stretch the
+/// pieces follow each other without a gap. What a place lies at in the film is said by the clock in the pieces. The list only
+/// says which piece to ask for: Jellyfin's pieces may begin later than their list says, if it doesn't encode the picture.
+namespace peebee.source
+
+/// So many blocks lie between the beginnings of two stretches. No film is as long.
+const APART: u64 = 1048576
+/// The whole recording, in blocks. Room for a million jumps.
+const ENDLESS: u64 = 1099511627776
+/// The sound is looked for a little before the picture, and so there is nothing for some blocks before each stretch.
+const NOTHING: u64 = 8
+/// A list of more than this is of no film.
+const LIST_MAX: u64 = 16777216
+/// A packet of MPEG-TS, and what one begins with that says nothing.
+const PACKET: u64 = 188
+
+@derive(Eq, Show)
+pub struct Piece { pub at_us: i64, pub lasts_us: i64, pub url: str }
+/// Where a piece begins in the recording.
+@derive(Copy, Eq, Show)
+struct Mark { piece: u64, byte: u64 }
+
+/// The first block of stretch `n`.
+fn begins(n: u64) -> u64 { if n == 0 { 0 } else { n * APART + NOTHING } }
+
+/// The address that a list means by `name`. It may only lead further into where the list is itself.
+fn beside(url: str, name: str) -> Option<str> {
+    let path = name.split("?")[0]
+    if name.is_empty() || name.starts_with("/") || path.contains("..") || path.contains(":") || path.contains("//") || path.contains("\\") || path.contains("%") { return .None }
+    let plain = url.split("?")[0].clone()
+    let slash = plain.rfind("/") ?? return .None
+    .Some("${plain[0..slash]}/$name")
+}
+
+enum List { Leads { url: str }, Pieces { all: Vec<Piece> }, Odd }
+/// What a list says that lies at `url`: where the real one is, or the pieces.
+fn read_list(url: str, text: str) -> List {
+    let all: Vec<Piece> = []
+    let (at, lasts): (i64, i64) = (0, -1)
+    let leads = false
+    for l in text.lines() {
+        let line = l.trim()
+        if line.starts_with("#EXT-X-STREAM-INF") { leads = true; continue }
+        // Pieces of MP4 need a beginning of their own. Our app doesn't ask for them.
+        if line.starts_with("#EXT-X-MAP") || line.starts_with("#EXT-X-KEY") { return .Odd }
+        if line.starts_with("#EXTINF:") {
+            let seconds = std.num.parse_f64(line[8..line.find(",") ?? line.len()].trim()) ?? return .Odd
+            if !(seconds >= 0.0 && seconds < 100000.0) { return .Odd }
+            lasts = (seconds * 1000000.0).to_i64()
+            continue
+        }
+        if line.is_empty() || line.starts_with("#") { continue }
+        let address = beside(url, line) ?? return .Odd
+        if leads { return .Leads { url: address } }
+        if lasts < 0 { return .Odd }
+        all.push(Piece { at_us: at, lasts_us: lasts, url: address })
+        at += lasts
+        lasts = -1
+    }
+    if all.is_empty() { .Odd } else { .Pieces { all } }
+}
+
+/// Fetches the list that `o` asks for, and the one that it leads to.
+fn read_lists(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) needs { http.Client, std.sys.Net, std.sys.Clock } {
+    let url = o.url.clone()
+    let (wait, steps) = (AGAIN_MS, 0u64)
+    while wants(line, o) {
+        is_busy(line, .Some((o.film, o.turn)))
+        let refused: Option<u64> = .None
+        let text: Option<str> = .None
+        let asked = http.ClientRequest.get(url)
+        if (try http.Client.open(patient(move asked))) is .Ok(answer) {
+            let (status, _, body) = answer.into_parts()
+            defer http.Client.close_body_quiet(move body)
+            if status == 200 {
+                let bytes = std.bytes.Bytes.new()
+                let whole = loop {
+                    let piece = http.Client.read_body(mut body, PIECE) catch { _ => break false }
+                    if piece.data.is_empty() { break true }
+                    bytes.push_bytes(piece.data)
+                    if bytes.len() > LIST_MAX { break true }
+                }
+                if whole { text = .Some(std.text.from_utf8_lossy(bytes.view_of())) }
+            } else if !later(status) { refused = .Some(status.to_u64()) }
+        }
+        if text is .Some(t) {
+            match read_list(url, t) {
+                .Leads { url: next } if steps < 3 => {
+                    steps += 1
+                    url = next
+                    continue
+                }
+                .Pieces { all } => {
+                    std.sync.Shared.with_mutex(line) { mut l =>
+                        if l.film == o.film {
+                            l.pieces = all.clone()
+                            l.size = .Some((o.film, ENDLESS * peebee.film.BLOCK))
+                        }
+                    }
+                    wake(ring)
+                    return
+                }
+                _ => refused = .Some(200)
+            }
+        }
+        if refused is .Some(status) {
+            std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, .Refused { status })) } })
+            wake(ring)
+            return
+        }
+        rest(line, o, nudges, wait)
+        wait = std.num.min(wait * 2, LONGEST_MS)
+    }
+}
+
+/// Fills block `o` from `got` on with packets that say nothing. One would begin at byte `from` of the recording.
+fn fill(o: Order, got: u64, from: u64) needs { peebee.film.JointMemory } {
+    let here = o.block * peebee.film.BLOCK + got
+    // How far into a packet this is.
+    let off = if here >= from { (here - from) % PACKET } else { (PACKET - (from - here) % PACKET) % PACKET }
+    let bytes = std.bytes.Bytes.with_capacity(peebee.film.BLOCK - got)
+    while bytes.len() < peebee.film.BLOCK - got {
+        bytes.push_byte(match off { 0 => 71, 1 => 31, 2 => 255, 3 => 16, _ => 255 })
+        off = (off + 1) % PACKET
+    }
+    let _ = peebee.film.JointMemory.put(o.joint, o.slot, got, bytes.view_of())
+}
+
+/// Fetches the block `first` and what follows it in its stretch. Gives the order that isn't the next one, if there is one.
+fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) -> Option<Order>
+    needs { http.Client, std.sys.Net, std.sys.Clock, peebee.film.JointMemory }
+{
+    let o = move first
+    let from = begins(stretch) * peebee.film.BLOCK
+    if o.block < begins(stretch) {
+        fill(o, 0, from)
+        say_done(line, ring, o, true)
+        return .None
+    }
+    let wait = AGAIN_MS
+    let at = o.block * peebee.film.BLOCK
+    // How much of the block is here, which piece comes next, and how much of that was read before.
+    let got: u64 = 0
+    let (n, skip) = (start, at - from)
+    let count: u64 = 0
+    std.sync.Shared.with_mutex(line) { mut l =>
+        count = l.pieces.len()
+        for m in l.marks { if m.byte >= from && m.byte <= at && at - m.byte <= skip { n = m.piece; skip = at - m.byte } }
+        if l.over is .Some((a, b)) && o.block >= a && o.block < b { count = 0 }
+    }
+    loop {
+        if !wants(line, o) || n >= count && got == 0 {
+            if n >= count { ends(line, o, stretch) }
+            say_done(line, ring, o, false)
+            return .None
+        }
+        if n >= count {
+            fill(o, got, from)
+            ends(line, Order { block: o.block + 1, ..o.clone() }, stretch)
+            say_done(line, ring, o, true)
+            return .None
+        }
+        is_busy(line, .Some((o.film, o.turn)))
+        let url = ""
+        std.sync.Shared.with_mutex(line) { mut l =>
+            url = l.pieces[n].url.clone()
+            let byte = o.block * peebee.film.BLOCK + got
+            if skip == 0 && l.film == o.film && !l.marks.any({ m => m.byte == byte }) { l.marks.push(Mark { piece: n, byte }) }
+        }
+        let whole = false
+        let asked = http.ClientRequest.get(url)
+        if (try http.Client.open(patient(move asked))) is .Ok(answer) {
+            let (status, headers, body) = answer.into_parts()
+            defer http.Client.close_body_quiet(move body)
+            if status != 200 && !later(status) {
+                std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, .Refused { status: status.to_u64() })) } })
+                say_done(line, ring, o, false)
+                return .None
+            }
+            if status == 200 {
+                let long = (try std.num.parse_u64((headers.get("Content-Length") ?? "").trim())).ok()
+                let read: u64 = 0
+                loop {
+                    if !wants(line, o) { break }
+                    let most = std.num.min(PIECE, if read < skip { skip - read } else { peebee.film.BLOCK - got })
+                    let piece = http.Client.read_body(mut body, most) catch { _ => break }
+                    if piece.data.is_empty() { whole = long is .None || long == .Some(read); break }
+                    read += piece.data.len()
+                    if read <= skip { continue }
+                    let _ = peebee.film.JointMemory.put(o.joint, o.slot, got, piece.data)
+                    got += piece.data.len()
+                    skip = read
+                    wait = AGAIN_MS
+                    if got < peebee.film.BLOCK { continue }
+                    say_done(line, ring, o, true)
+                    got = 0
+                    is_busy(line, .None)
+                    let next = (try orders.recv()).ok() ?? return .None
+                    if next.film != o.film || next.block != o.block + 1 { return .Some(next) }
+                    o = next
+                    is_busy(line, .Some((o.film, o.turn)))
+                }
+            }
+        }
+        if whole {
+            n += 1
+            skip = 0
+            continue
+        }
+        rest(line, o, nudges, wait)
+        wait = std.num.min(wait * 2, LONGEST_MS)
+    }
+}
+/// The film ends before block `o` of its stretch.
+fn ends(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, stretch: u64) { std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.over = .Some((o.block, (stretch + 1) * APART)) } }) }
+
+test "a list of pieces" {
+    let url = "http://s/videos/f1/main.m3u8?a=/b&ApiKey=tok"
+    assert read_list("http://s/videos/f1/master.m3u8?x=1", "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmain.m3u8?a=/b&ApiKey=tok\n") is .Leads { url: to } && to == url
+    let .Pieces { all } = read_list(url, "#EXTM3U\r\n#EXTINF:6.000000, nodesc\r\nhls1/main/0.ts?x=1\r\n#EXTINF:2.5,\nhls1/main/1.ts\n#EXT-X-ENDLIST\n") else { assert false; return }
+    assert all == [Piece { at_us: 0, lasts_us: 6000000, url: "http://s/videos/f1/hls1/main/0.ts?x=1" }, Piece { at_us: 6000000, lasts_us: 2500000, url: "http://s/videos/f1/hls1/main/1.ts" }]
+    // It can't lead anywhere else, where the sign-in would go along.
+    for name in ["http://other/0.ts", "//other/0.ts", "/System/Info", "../../System/Info", "a/%2e%2e/0.ts", "a\\0.ts"] { assert read_list(url, "#EXTINF:1,\n$name\n") is .Odd }
+    for other in ["", "<html>", "#EXTM3U\n0.ts\n", "#EXTINF:nan,\n0.ts\n", "#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:1,\n0.mp4\n"] { assert read_list(url, other) is .Odd }
+}

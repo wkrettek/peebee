@@ -1,8 +1,17 @@
 #!/bin/sh
 # Run clients/film/build.sh with a C compiler, make, nasm, curl, xz,
 # pkg-config, meson and ninja. No system FFmpeg or dav1d needed.
+# Pass --ubsan to build an instrumented helper beside the regular one.
 set -eu
 cd "$(dirname "$0")/../.."
+case "$#:${1:-}" in
+    0:) output=build/peebee-film; set -- -O2 ;;
+    1:--ubsan)
+        output=build/peebee-film-ubsan
+        set -- -O1 -g -fno-omit-frame-pointer -fsanitize=undefined -fno-sanitize-recover=all
+        ;;
+    *) echo 'usage: clients/film/build.sh [--ubsan]' >&2; exit 2 ;;
+esac
 tools=${PEEBEE_TOOLS:-"$HOME/.peebee"}
 v=8.1.4
 sha=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
@@ -29,6 +38,10 @@ source_tar() {
 source_tar "https://ffmpeg.org/releases/ffmpeg-$v.tar.xz" "$sha"
 source_tar "https://download.videolan.org/pub/videolan/dav1d/$dav/dav1d-$dav.tar.xz" "$dav_sha"
 
+# Every sound that FFmpeg knows by itself, or an old camera's film would play in silence. They are small. FFmpeg lists
+# these two among the pictures.
+sounds() { sed -n '/^\/\* audio codecs/,/^\/\* subtitles/s/^extern const FFCodec ff_\(.*\)_decoder;.*/\1/p' libavcodec/allcodecs.c | paste -sd, -; }
+
 # A new configuration must not pick up an older library.
 recipe=$(sha256sum clients/film/build.sh | cut -c1-16)
 prefix="$tools/film-$v-$(uname -m)-$recipe"
@@ -49,9 +62,7 @@ if [ ! -d "$prefix" ]; then
             --disable-everything --enable-demuxer=mov,matroska,mpegts,avi,aac,loas,ac3,eac3,dts,mp3 \
             --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d --enable-bsf=extract_extradata \
             --enable-parser=aac_latm,ac3,dca,flac,mlp,mpegaudio,opus,vorbis \
-            --enable-decoder=aac_latm,ac3,eac3,dca,truehd,mlp,opus,vorbis,flac,alac,mp2,mp3,wmav2,wmapro \
-            --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_u8,pcm_bluray,pcm_dvd \
-            --enable-decoder=h264,hevc,libdav1d,aac,mpeg4,mpeg2video
+            --enable-decoder="$(sounds),speex,s302m" --enable-decoder=h264,hevc,libdav1d,mpeg4,mpeg2video
         make -j"$jobs" DESTDIR="$dest" install
     )
     mkdir -p "$dest/notices"
@@ -60,8 +71,8 @@ if [ ! -d "$prefix" ]; then
     cp "$work/sources" clients/film/build.sh "$dest/notices/"
     mv -T "$dest" "$prefix"
 fi
-cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O2 -pthread -I"$prefix/include" \
+cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra "$@" -pthread -I"$prefix/include" \
     clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
-    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o build/peebee-film
+    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o "$output"
 mkdir -p build/film-notices
 cp "$prefix/notices/"* build/film-notices/

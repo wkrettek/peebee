@@ -5,6 +5,9 @@
 enum { SOUND_RATE = 48000, SOUND_PART = 1024,
        /* Opus needs 80 ms before it sounds right, the others less. */
        SOUND_RUN_UP = 100000,
+       /* If the sound begins this long after the wanted place, a packet from
+        * further back may reach over it. Those of TTA are a second long. */
+       SOUND_LATE = 30000, SOUND_LONGEST = 2500000,
        /* In a transport stream the sound lies near its picture. */
        SOUND_BEFORE = 1 << 20 };
 static float *ring;
@@ -172,9 +175,9 @@ static int choose(Voice *v, int32_t track) {
     return 0;
 }
 
-static int seek_sound(Voice *v, int64_t at, int64_t hint, int64_t near) {
+static int seek_sound(Voice *v, int64_t at, int64_t run_up, int64_t hint, int64_t near) {
     AVFormatContext *s = v->format;
-    int64_t us = FFMAX(at - SOUND_RUN_UP, 0) + origin;
+    int64_t us = FFMAX(at - run_up, 0) + origin;
     s->pb->error = 0;
     s->pb->eof_reached = 0;
     v->reader.deadline = seek_deadline();
@@ -196,8 +199,9 @@ static int seek_sound(Voice *v, int64_t at, int64_t hint, int64_t near) {
 }
 
 /* From the wanted place to the end of the sound, or until something else is
- * wanted. 1 at the end. */
-static int play_voice(Voice *v) {
+ * wanted. 1 at the end, and -1 if the first sound comes `late` after that
+ * place, or later. */
+static int play_voice(Voice *v, int64_t late) {
     avcodec_flush_buffers(v->codec);
     swr_free(&v->convert);
     v->filled = 0;
@@ -223,6 +227,10 @@ static int play_voice(Voice *v) {
         if (pts != AV_NOPTS_VALUE &&
             __builtin_sub_overflow(av_rescale_q(pts, v->stream->time_base, AV_TIME_BASE_Q), origin, &at))
             at = AV_NOPTS_VALUE;
+        if (next == AV_NOPTS_VALUE && at != AV_NOPTS_VALUE && at - v->from > late) {
+            av_frame_unref(v->frame);
+            return -1;
+        }
         if (at != AV_NOPTS_VALUE && converter(v)) {
             next = at + av_rescale(v->frame->nb_samples, 1000000, v->frame->sample_rate);
             rc = convert(v, at, 0);
@@ -253,10 +261,14 @@ static void *sing(void *unused) {
         v.from = wish.at;
         int over = 1;
         if (choose(&v, wish.track)) {
-            int rc = seek_sound(&v, wish.at, wish.hint, near);
+            int rc = seek_sound(&v, wish.at, SOUND_RUN_UP, wish.hint, near);
+            if (rc >= 0) over = play_voice(&v, SOUND_LATE);
+            if (rc >= 0 && over < 0) {
+                rc = seek_sound(&v, wish.at, SOUND_LONGEST, wish.hint, near);
+                over = rc < 0 || play_voice(&v, INT64_MAX);
+            }
             // An interrupted seek can leave half an index behind.
             if (v.reader.expired) close_voice(&v);
-            else over = rc < 0 || play_voice(&v);
         } else close_voice(&v);
         if (over && !sound_stale(&v))
             put((FilmMessage){ .kind = FILM_END, .run = wish.run, .end.cursor = FILM_AUDIO });
