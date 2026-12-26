@@ -212,7 +212,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| MOVE-1 | Its libraries of films and shows, its users with their settings, and the server's ID are taken over. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-1 | Film, show and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
