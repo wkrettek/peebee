@@ -67,6 +67,17 @@ after the equals sign, it now reads `PEEBEE_OPTIONS=--public`. Keep any other op
 Run `sudo systemctl restart peebee`. On another device at home, use the server's name or IP address and the
 port the installer printed, for example `http://192.168.1.20:8096`. Sign in with the account you made.
 
+## Something is wrong?
+
+Please [tell us](https://github.com/wkrettek/peebee/issues/new) what you did and what came. This prints what helps to find it:
+
+```sh
+sudo /opt/peebee/peebee --report
+```
+
+It says which system and which version this is, how the server is doing and what went wrong lately. It names no films, folders
+or people, and it sends nothing: you read it, and paste it if you like. If the server doesn't start, it works all the same.
+
 ## Delete films from the apps
 
 Installed like this, Peebee can only read your films, so deleting one from an app fails. To allow it, run

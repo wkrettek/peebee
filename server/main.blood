@@ -1,7 +1,7 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, version: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", restore: str = "", renamed: Vec<move_in.Renamed> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, version: bool = false, check_video: bool = false, report: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", restore: str = "", renamed: Vec<move_in.Renamed> = [] }
 priv struct BadOption { text: str }
 
 /// The same as in the file `VERSION`: `tools/version.sh` writes it everywhere.
@@ -26,6 +26,9 @@ peebee --data DIR --restore FILE
                put a copy of the database, such as one from DIR/copies, in its place. The one that was there is
                moved aside. Starts no server
 peebee --version
+peebee --report
+               print what helps to find a fault: the system, how the server is doing and what went wrong
+               lately. It names no films, folders or people, and nothing is sent. Starts no server
 peebee --check-video
                try what the graphics chip here can do, and print a report. Starts no server
 
@@ -45,6 +48,10 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
             }
             "--check-video" => {
                 o.check_video = true
+                continue
+            }
+            "--report" => {
+                o.report = true
                 continue
             }
             "--version" => {
@@ -105,6 +112,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out("peebee $VERSION\n") ?? ()
             return 0
         }
+        if o.report { return if report.run(o.data, VERSION) { 0 } else { 1 } }
         if o.check_video { return if check.run() { 0 } else { 1 } }
         if std.sys.which("ffmpeg", .BinaryOnly) is .None || std.sys.which("ffprobe", .BinaryOnly) is .None { std.sys.Stdio.eprintln(NO_FFMPEG) }
         provide { log.Kept(o.data) } { start(o) }
