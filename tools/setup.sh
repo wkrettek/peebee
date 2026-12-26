@@ -66,7 +66,7 @@ ui_library() {
   echo "$commit" > "$to/.commit"
 }
 clients() {
-  packages xvfb xdotool openbox dbus playerctl unzip patchelf clang-19 lld-19 mesa-vulkan-drivers libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+  packages pulseaudio pulseaudio-utils pipewire pipewire-pulse wireplumber xvfb xdotool openbox dbus playerctl unzip patchelf clang-19 lld-19 mesa-vulkan-drivers libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
     libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev \
     libxcb-xinput-dev libxcb-xkb-dev libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev mpv libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev fonts-dejavu-core
   fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip

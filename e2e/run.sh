@@ -6,6 +6,8 @@
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox)
+#   e2e/run.sh sound [ID ...]            the sound of our own Linux player, recorded
+#   e2e/run.sh chip [ID ...]             the check of the graphics chip, with a false driver (clients/film/chip/build.sh --false)
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
 #   e2e/run.sh side                      both on one computer, and every app with either
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
@@ -17,6 +19,7 @@
 #   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N] [--honest]   our apps, and a server that answers oddly, or only slowly
+#   e2e/run.sh film [--for SECONDS] [--seed N]   the Linux player's core: random jumps, late blocks, helpers that die
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
@@ -38,6 +41,7 @@ case "$what" in
   compare) node fuzz/compare.mjs "$@" ;;
   line) node fuzz/line.mjs "$@" ;;
   answers) node fuzz/answers.mjs "$@" ;;
+  film) node fuzz/film.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
@@ -55,11 +59,13 @@ case "$what" in
   loans) node fuzz/loans.mjs ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
+  sound) run sound.test.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
   leave) TARGET=jellyfin node leave.mjs "$@" ;;
   side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee run wide.test.mjs ;;
+  chip) run chip.test.mjs ;;
   jellyfin)
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;

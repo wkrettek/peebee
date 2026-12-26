@@ -1,0 +1,73 @@
+/// What `e2e/run.sh film` can't tell by a picture: how much is asked for, and what is shown while a key is held. From the
+/// review in #349.
+namespace peebee.film
+
+fn at_rest() -> Core {
+    let c = Core.new(Shape { size: 100_000_000, blocks: 64 })
+    let _ = c.hear(.Ready { tracks: 0, jumps: true })
+    c.jump(5_000_000, .Exact)
+    c
+}
+fn shot(run: u64, number: u64, slot: u64, at_us: i64, last: bool) -> Said { .Shot { picture: Picture { run, number, at_us, lasts_us: 1, slot, y: 0, u: 0, v: 0, y_step: 1, u_step: 1, v_step: 1, w: 1, h: 1, left: 0, top: 0, right: 0, bottom: 0, dot_w: 1, dot_h: 1, turn: 0, across: 2, down: 2, joined: false, bits: 8, matrix: 0, range: 0, primaries: 0, transfer: 0, field: 0, key: true, last, following: false, damaged: false, nearest: false } } }
+/// After trouble with one jump the next one works.
+test "trouble" {
+    let c = at_rest()
+    let _ = c.hear(.Trouble { run: 1, whole: false, code: 2 })
+    c.jump(9_000_000, .Exact)
+    let a = c.hear(shot(2, 1, 0, 9_000_000, true))
+    assert a is .Some(_)
+}
+/// The first picture of a film that begins 21 ms late.
+test "first" {
+    let c = at_rest()
+    c.jump(0, .Exact)
+    let .Shot { picture } = shot(2, 1, 0, 21_000, true) else { return }
+    assert c.hear(.Shot { picture: Picture { nearest: true, ..picture } }) is .Some(_)
+    // Without that word it is wrong.
+    c.jump(0, .Exact)
+    assert c.hear(shot(3, 2, 0, 21_000, true)) is .None
+}
+/// A held key: each glance is ready just after the next press.
+test "held" {
+    let c = at_rest()
+    let shown: u64 = 0
+    for i in 1..60u64 {
+        c.jump((i * 1_000_000).to_i64(), .Glance)
+        for x in c.hear(shot(i, i, i % 4, (i * 1_000_000).to_i64(), true)) ?? [] { if x is .Show { picture: _ } { shown += 1 } }
+    }
+    assert shown == 59
+}
+/// Fetches what the core wants and gives back what it lends, again and again. Gives how many blocks that took.
+fn feed(mut c: Core) -> u64 {
+    let n: u64 = 0
+    for _ in 0..2000 {
+        while c.want() is .Some((_, s)) { c.fetched(s, true); n += 1 }
+        for k in c.loans.keys() { let _ = c.hear(.Back { loan: k }) }
+    }
+    n
+}
+/// On the way to a place only two blocks come, so that the decoder has the processor. Once the picture is there, some
+/// more are read ahead, and then a paused film asks for nothing.
+test "paused" {
+    let c = at_rest()
+    let _ = c.hear(.Need { run: 1, cursor: .Picture, file: 0, byte: 0 })
+    assert feed(mut c) == 2
+    assert c.hear(shot(1, 1, 0, 5_000_000, true)) is .Some(_)
+    assert feed(mut c) == 2
+    assert feed(mut c) == 0
+}
+
+/// Three helpers that end at the same place are enough, and elsewhere another one may try.
+test "deaths" {
+    let c = at_rest()
+    assert c.died()
+    c.renew()
+    c.jump(600_000_000, .Exact)
+    assert c.died()
+    c.renew()
+    c.jump(6_000_000, .Exact)
+    assert c.died()
+    c.renew()
+    c.jump(4_000_000, .Exact)
+    assert !c.died() && c.state == .Failed { code: 2 }
+}

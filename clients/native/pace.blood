@@ -1,0 +1,230 @@
+/// When each picture of a film goes to the screen.
+///
+/// A screen shows something new only when it refreshes, 60 times a second for example. A picture goes to the refresh
+/// that is nearest to its moment. With 24 pictures a second that gives 2 and 3 refreshes in turn, and any other
+/// order is seen as a stutter. So the border between "this refresh" and "the next one" has to stay clear of the
+/// places where the pictures fall: otherwise the smallest unevenness of the clock sends one here and one there.
+///
+/// All times are what the clock says, in nanoseconds.
+namespace peebee.native
+
+@derive(Copy, Eq, Show)
+enum Turn {
+    /// Give it to the screen now.
+    Now
+    /// Not before this moment.
+    At(u64)
+    /// Leave it out: the one after it belongs to the same refresh.
+    Skip
+}
+
+struct Pace {
+    /// A refresh, and how long it is to the next. 0 if nobody knows, and then a picture goes when it is due.
+    base: u64 = 0, every: u64 = 0
+    /// The refresh that the last picture went to, or 0.
+    last: u64 = 0
+    /// From which part of the way to the next refresh on a picture goes to that one.
+    edge: f64 = 0.5
+    /// Where the latest pictures fell between two refreshes, from 0 to 1.
+    falls: Vec<f64> = [], at: u64 = 0
+}
+
+/// As many pictures as it takes for each usual rate to come round.
+priv const FALLS: u64 = 12
+/// As near as this to the border is too near. About a millisecond at 60 refreshes a second.
+priv const NEAR: f64 = 0.06
+/// The screen needs a picture this long before the refresh.
+priv const READY_NS: u64 = 2_000_000
+
+/// The screen refreshes at `base`, and then after each `every`. Slow or senseless answers count as none.
+fn Pace.grid(mut p: Pace, base: u64, every: u64) {
+    let good = every >= 2_000_000 && every <= 100_000_000
+    p.every = if good { every } else { 0 }
+    p.base = if good { base } else { 0 }
+}
+
+/// A jump or a pause: nothing of before counts any more.
+fn Pace.start(mut p: Pace) {
+    p.last = 0
+    p.falls.clear()
+    p.at = 0
+}
+
+/// How far `t` is into its refresh, and that refresh.
+priv fn Pace.split(p: Pace, t: u64) -> (u64, f64) {
+    let off = if t >= p.base { (t - p.base) % p.every } else { (p.every - (p.base - t) % p.every) % p.every }
+    (t - std.num.min(off, t), off.to_f64() / p.every.to_f64())
+}
+
+/// The refresh for a picture that is due at `t`.
+priv fn Pace.nearest(p: Pace, t: u64) -> u64 {
+    let (refresh, part) = p.split(t)
+    if part > p.edge { refresh + p.every } else { refresh }
+}
+
+/// Moves the border into the widest gap between the pictures if one fell too near.
+priv fn Pace.learn(mut p: Pace, due: u64) {
+    let (_, part) = p.split(due)
+    if p.falls.len() < FALLS { p.falls.push(part) } else { p.falls[p.at] = part }
+    p.at = (p.at + 1) % FALLS
+    let near = false
+    for f in p.falls { if f - p.edge < NEAR && p.edge - f < NEAR { near = true } }
+    if !near { return }
+    // Near the middle, so that no picture is much more than half a refresh early or late.
+    let (best, room) = (p.edge, 0.0f64)
+    for n in 0..41 {
+        let e = 0.3 + n.to_f64() * 0.01
+        let clear = 1.0
+        for f in p.falls {
+            let d = if f > e { f - e } else { e - f }
+            clear = std.num.min(clear, d)
+        }
+        if clear > room + 0.0001 {
+            best = e
+            room = clear
+        }
+    }
+    p.edge = best
+}
+
+/// What to do with a picture that is due at `due`, when the next one, if it is here already, is due at `after`.
+/// After `Now` it counts as shown.
+fn Pace.turn(mut p: Pace, now: u64, due: u64, after: Option<u64>) -> Turn {
+    if p.every == 0 {
+        if after is .Some(a) && a <= now { return .Skip }
+        return if now >= due { .Now } else { .At(due) }
+    }
+    let goes = p.nearest(due)
+    // The first refresh that can still be reached, and that shows nothing yet.
+    let (gone, _) = p.split(now + READY_NS)
+    let first = if gone >= now + READY_NS { gone } else { gone + p.every }
+    if p.last != 0 {
+        // One and a half refreshes on, and back to where that one began.
+        let (free, _) = p.split(p.last + p.every + p.every / 2)
+        first = std.num.max(first, free)
+    }
+    let slot = std.num.max(goes, first)
+    if after is .Some(a) && p.nearest(a) <= slot { return .Skip }
+    // Half a refresh ahead: early enough, and never so early that it is shown one too soon.
+    let from = slot - std.num.min(p.every / 2, slot)
+    if now < from { return .At(from) }
+    p.last = slot
+    p.learn(due)
+    .Now
+}
+
+// --- a screen that isn't there --------------------------------------------------------------------
+priv fn moment(n: u64, rate: f64) -> u64 { (n.to_f64() * 1000000000.0 / rate).to_u64() }
+
+/// Plays `count` pictures with `rate` a second on a screen with `hz`, and gives how many refreshes each was shown,
+/// how many were left out, and how far one was from its moment at most.
+/// The clock is uneven by up to `shake` ns, and the window wakes up to `late` ns after it wanted to.
+priv fn played(rate: f64, hz: f64, count: u64, shift: u64, shake: u64, late: u64) -> (Vec<u64>, u64, u64) {
+    let p = Pace {}
+    let every = (1000000000.0 / hz).to_u64()
+    let grid = 10_000_000_000u64
+    p.grid(grid, every)
+    // The film begins three refreshes later, so that its first picture can be in time.
+    let start = grid + every * 3
+    let noise = 12345u64
+    let shown: Vec<u64> = []
+    let left_out = 0u64
+    let off = 0u64
+    let now = grid
+    for n in 0..count {
+        noise = (noise * 1103515245 + 12345) % 2147483648
+        let wrong = if shake == 0 { 0 } else { noise / 16 % (2 * shake) }
+        loop {
+            match p.turn(now, start + shift + wrong + moment(n, rate), .Some(start + shift + wrong + moment(n + 1, rate))) {
+                .Now => {
+                    // It is seen at the next refresh.
+                    let slot = (now - grid) / every + 1
+                    let (seen, due) = (grid + slot * every, start + shift + moment(n, rate))
+                    off = std.num.max(off, if seen > due { seen - due } else { due - seen })
+                    shown.push(slot)
+                    break
+                }
+                .Skip => {
+                    left_out += 1
+                    break
+                }
+                .At(t) => {
+                    noise = (noise * 1103515245 + 12345) % 2147483648
+                    now = std.num.max(now, t) + (if late == 0 { 0 } else { noise / 16 % late })
+                }
+            }
+        }
+    }
+    let each: Vec<u64> = []
+    for n in 1..shown.len() { each.push(shown[n] - shown[n - 1]) }
+    (each, left_out, off)
+}
+
+/// How often a picture stays as long as the one before it where the two lengths should take turns.
+priv fn repeats(each: Vec<u64>) -> u64 {
+    let n = 0u64
+    for i in 1..each.len() { if each[i] == each[i - 1] { n += 1 } }
+    n
+}
+
+/// What is wrong with a film at `rate`, whose pictures should stay for one of these numbers of refreshes. Up to
+/// `odd` pictures may stay as long as the one before where two lengths should take turns.
+priv fn faults(rate: f64, stays: (u64, u64), turns: bool, odd: u64) -> str {
+    for s in 0..40 {
+        let (film, lost, off) = played(rate, 60.0, 600, s * 420_000, 400_000, 3_000_000)
+        let strange = 0u64
+        for e in film { if e != stays.0 && e != stays.1 { strange += 1 } }
+        let same = if turns { repeats(film) } else { 0 }
+        // Two thirds of a refresh, because the border may lie off the middle, and what the clock is wrong by.
+        if lost > odd || strange > odd || same > odd || off > 13_500_000 { return "$rate from ${s * 420} us: $lost left out, $strange strange, $same repeated, ${off / 1000} us off" }
+    }
+    ""
+}
+
+test "each picture once, in its turn, on a screen with 60 refreshes" {
+    // Wherever the film's start falls between two refreshes, with a clock that is off by up to 0.8 ms and a
+    // window that wakes up to 3 ms late.
+    assert faults(24.0, (2, 3), true, 2) == ""
+    assert faults(30.0, (2, 2), false, 2) == ""
+    assert faults(60.0, (1, 1), false, 2) == ""
+    assert faults(25.0, (2, 3), false, 2) == ""
+    assert faults(50.0, (1, 2), false, 2) == ""
+    assert faults(15.0, (4, 4), false, 2) == ""
+    // These drift slowly across the refreshes, so a turn has to be lost now and then, but never often.
+    assert faults(24000.0 / 1001.0, (2, 3), true, 4) == ""
+    assert faults(60000.0 / 1001.0, (1, 1), false, 4) == ""
+}
+
+test "more pictures than refreshes, and a window that was held up" {
+    // At most one for each refresh, and every other one is left out.
+    let (film, lost, _) = played(120.0, 60.0, 600, 3_000_000, 0, 0)
+    assert film.all({ e => e == 1 }) && lost >= 295 && lost <= 305
+    for every in [16_666_667u64, 0] {
+        let p = Pace {}
+        p.grid(1_000_000_000, every)
+        // Three tenths of a second behind: the newest that is due comes next, and then one after the other.
+        let now = 2_300_000_000u64
+        let first = 0u64
+        for n: u64 in 0..100 {
+            let due = 2_000_000_000 + n * 40_000_000
+            if p.turn(now, due, .Some(due + 40_000_000)) == .Skip { continue }
+            first = n
+            break
+        }
+        // The next refresh is nearest to the picture that is due 20 ms from now.
+        assert first == (if every == 0 { 7 } else { 8 })
+        // Without a next one that is here already, a late one is shown all the same.
+        assert p.turn(now + 60_000_000, 2_290_000_000, .None) == .Now
+    }
+    // After a jump, nothing of before is in the way: the same refresh is free again.
+    let p = Pace {}
+    p.grid(1_000_000_000, 20_000_000)
+    assert p.turn(1_989_000_000, 2_000_000_000, .None) == .At(1_990_000_000)
+    assert p.turn(1_991_000_000, 2_000_000_000, .None) == .Now
+    assert p.turn(1_991_000_000, 2_000_000_000, .None) == .At(2_010_000_000)
+    p.start()
+    assert p.turn(1_991_000_000, 2_000_000_000, .None) == .Now
+    // A screen that says nonsense is no screen.
+    p.grid(5, 12)
+    assert p.every == 0
+}

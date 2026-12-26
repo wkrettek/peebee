@@ -215,6 +215,16 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
 | `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
+| `film.blood` | our own player in the window, only with `PEEBEE_OWN_PLAYER=1` so far: what the core decides, the helper decodes and the screen shows |
+| `source.blood` | fetching a film's bytes for it, in blocks, as they arrive |
+
+`clients/film/` is **our own player's core** (issue 349). The app fetches the film into shared memory, and a helper, `peebee-film`
+(`helper.c`, built with FFmpeg and dav1d by `build.sh`), only decodes: it has no network, no files and no sign-in token. They talk
+in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (which block goes where, which picture counts,
+when a helper has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
+before anyone counts with it, because a damaged film can take the helper over. `joint.c` has the shared memory and starts and ends
+the helper. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
+`e2e/run.sh film`. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
 
 `clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
 because the full one blurs at 16 pixels. The PNGs, and the one in `clients/ios/host/Assets.xcassets`, are

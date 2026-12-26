@@ -1,0 +1,214 @@
+/// The messages between the app and the film helper, as `film.h` lays them out.
+///
+/// What the helper sends may be anything, because a damaged film can take it over. So each field is held against its own
+/// limits here, before anyone counts with it. A message that breaks one ends the helper.
+namespace peebee.film
+
+pub const MESSAGE: u64 = 128
+pub const BLOCK: u64 = 262144
+priv const VERSION: u32 = 3
+/// 1,000 hours. Nothing in a film is later, so sums of times can't run over.
+pub const LONGEST_US: i64 = 3_600_000_000_000
+priv const TRACKS: u64 = 64
+
+@derive(Copy, Eq, Show)
+pub enum Cursor { Picture, Sound }
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Exact, Snap { slack_us: i64 }, Glance }
+
+@derive(Copy, Eq, Show)
+pub struct Goal { run: u64, voice: u64, at_us: i64, mode: Mode = .Exact, byte: Option<u64> = .None, show: bool = true, track: Option<u64> = .None }
+
+/// How memory for pictures is set aside. It costs nothing until it is written.
+pub const ROOM: u64 = 536870912
+
+/// How the memory is cut, and what is known of the film. The pictures' part comes with the first `Kind`.
+@derive(Copy, Eq, Show)
+pub struct Shape { size: u64, blocks: u64, pictures: u64 = 0, picture_bytes: u64 = 0, sound_frames: u64 = 96000, most_w: u64 = 8192, most_h: u64 = 4320 }
+
+@derive(Copy, Eq, Show)
+pub struct Picture {
+    run: u64, number: u64, at_us: i64, lasts_us: i64, slot: u64
+    y: u64, u: u64, v: u64, y_step: u64, u_step: u64, v_step: u64
+    w: u64, h: u64, left: u64, top: u64, right: u64, bottom: u64
+    /// The shape of one dot.
+    dot_w: u64, dot_h: u64
+    turn: u64
+    /// How much wider and higher the light is than the colour: 2 and 2, 2 and 1, or 1 and 1.
+    across: u64, down: u64
+    /// Both colours lie in the plane `u`, dot by dot, as a graphics chip gives them. With more than 8 bits they are the upper ones.
+    joined: bool
+    bits: u64, matrix: u64, range: u64, primaries: u64, transfer: u64, field: u64
+    key: bool, last: bool, following: bool, damaged: bool, nearest: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct Track { stream: u64, sound: bool, codec: u64, language: u64, w: u64, h: u64, lasts_us: i64, starts_us: i64, turn: u64 }
+
+@derive(Copy, Eq, Show)
+pub enum Said {
+    Kind { track: Track }
+    Ready { tracks: u64, jumps: bool }
+    Need { run: u64, cursor: Cursor, file: u64, byte: u64 }
+    Back { loan: u64 }
+    Shot { picture: Picture }
+    Sound { run: u64, voice: u64, at_us: i64, place: u64, frames: u64 }
+    Seam { file: u64, byte: u64, before_us: i64, after_us: i64 }
+    End { run: u64, cursor: Cursor }
+    Trouble { run: u64, whole: bool, code: u64 }
+}
+
+fn begin(kind: u32, run: u64) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(MESSAGE)
+    b.push_u32_le(kind)
+    b.push_u32_le(VERSION)
+    b.push_u64_le(run)
+    b
+}
+fn finish(move b: std.bytes.Bytes) -> std.bytes.Bytes {
+    while b.len() < MESSAGE { b.push_byte(0) }
+    b
+}
+/// The same 64 bits, also of a number below 0.
+fn bits(n: i64) -> u64 { if n < 0 { (-(n + 1)).to_u64() ^ 18446744073709551615 } else { n.to_u64() } }
+fn small(n: u64) -> u32 { std.num.min(n, 4294967295).to_u32() }
+fn number(c: Cursor) -> u32 { if c == .Picture { 0 } else { 1 } }
+
+pub fn say_open(s: Shape) -> std.bytes.Bytes {
+    let b = begin(1, 0)
+    b.push_u64_le(s.size)
+    b.push_u64_le(0)
+    for n in [0u64, 0, 0, 0, s.blocks, s.pictures, s.picture_bytes, s.sound_frames, s.most_w, s.most_h] { b.push_u32_le(small(n)) }
+    finish(move b)
+}
+/// How the memory for pictures is cut, once the film's size is known.
+pub fn say_room(s: Shape) -> std.bytes.Bytes {
+    let b = begin(19, 0)
+    b.push_u32_le(small(s.pictures))
+    b.push_u32_le(small(s.picture_bytes))
+    finish(move b)
+}
+pub fn say_goal(g: Goal) -> std.bytes.Bytes {
+    let b = begin(2, g.run)
+    let (mode, slack): (u32, i64) = match g.mode { .Exact => (0, 0), .Snap { slack_us } => (1, slack_us), .Glance => (2, 0) }
+    b.push_u64_le(g.voice)
+    b.push_u64_le(bits(g.at_us))
+    b.push_u64_le(match g.byte { .Some(n) => n, .None => bits(-1) })
+    b.push_u64_le(bits(slack))
+    b.push_u32_le(mode)
+    b.push_u32_le(if g.show { 1 } else { 0 })
+    b.push_u32_le(match g.track { .Some(n) => small(n), .None => 4294967295 })
+    finish(move b)
+}
+pub fn say_have(run: u64, loan: u64, cursor: Cursor, file: u64, block: u64, slot: u64, valid: u64, ends: bool) -> std.bytes.Bytes {
+    let b = begin(5, run)
+    b.push_u64_le(loan)
+    b.push_u64_le(block)
+    for n in [number(cursor), small(file), small(slot), small(valid), if ends { 1 } else { 0 }] { b.push_u32_le(n) }
+    finish(move b)
+}
+/// There is nothing at this block, because the file ends before it.
+pub fn say_past_end(run: u64, cursor: Cursor, file: u64, block: u64) -> std.bytes.Bytes {
+    let b = begin(6, run)
+    b.push_u64_le(block)
+    for n in [number(cursor), small(file), 1] { b.push_u32_le(n) }
+    finish(move b)
+}
+pub fn say_free(run: u64, picture: u64) -> std.bytes.Bytes {
+    let b = begin(8, run)
+    b.push_u64_le(picture)
+    finish(move b)
+}
+
+fn le(b: [u8], at: u64, n: u64) -> u64 {
+    let x: u64 = 0
+    for i in 0..n { x = x | b[at + i].to_u64() << (8 * i) }
+    x
+}
+/// A time from 0 to the longest there is.
+fn time(b: [u8], at: u64) -> Option<i64> {
+    let n = le(b, at, 8)
+    if n > LONGEST_US.to_u64() { .None } else { .Some(n.to_i64()) }
+}
+/// A time that may be before 0, such as where a file's own clock starts.
+fn moment(b: [u8], at: u64) -> Option<i64> {
+    let n = le(b, at, 8)
+    let most = LONGEST_US.to_u64()
+    if n <= most { return .Some(n.to_i64()) }
+    let below = (n ^ 18446744073709551615)
+    if below < most { .Some(-(below.to_i64()) - 1) } else { .None }
+}
+fn cursor(n: u64) -> Option<Cursor> { match n { 0 => .Some(.Picture), 1 => .Some(.Sound), _ => .None } }
+
+/// Reads a message from the helper, or gives nothing if any of it can't be.
+pub fn read(b: [u8], s: Shape) -> Option<Said> {
+    if b.len() != MESSAGE || le(b, 4, 4) != VERSION.to_u64() { return .None }
+    let run = le(b, 8, 8)
+    match le(b, 0, 4) {
+        10 => {
+            let sound = le(b, 36, 4)
+            let (w, h, turn) = (le(b, 48, 4), le(b, 52, 4), le(b, 64, 4))
+            if run != 0 || sound > 1 || le(b, 32, 4) > 65535 || w > 65535 || h > 65535 || turn >= 360 { return .None }
+            .Some(.Kind { track: Track { stream: le(b, 32, 4), sound: sound == 1, codec: le(b, 40, 4), language: le(b, 44, 4), w, h, lasts_us: moment(b, 16) ?? return .None, starts_us: moment(b, 24) ?? return .None, turn } })
+        }
+        11 => {
+            let (tracks, jumps) = (le(b, 16, 4), le(b, 20, 4))
+            if run != 0 || tracks > TRACKS || jumps > 1 { return .None }
+            .Some(.Ready { tracks, jumps: jumps == 1 })
+        }
+        12 => {
+            let byte = le(b, 16, 8)
+            if byte > s.size || le(b, 28, 4) != 0 { return .None }
+            .Some(.Need { run, cursor: cursor(le(b, 24, 4)) ?? return .None, file: 0, byte })
+        }
+        13 => .Some(.Back { loan: le(b, 16, 8) })
+        14 => read_picture(b, s, run)
+        15 => {
+            let (place, frames) = (le(b, 32, 8), le(b, 40, 4))
+            if place > 1 << 50 || frames == 0 || frames > s.sound_frames { return .None }
+            .Some(.Sound { run, voice: le(b, 16, 8), at_us: time(b, 24) ?? return .None, place, frames })
+        }
+        16 => {
+            if le(b, 16, 8) > s.size || le(b, 40, 4) != 0 { return .None }
+            .Some(.Seam { file: 0, byte: le(b, 16, 8), before_us: moment(b, 24) ?? return .None, after_us: moment(b, 32) ?? return .None })
+        }
+        17 => .Some(.End { run, cursor: cursor(le(b, 16, 4)) ?? return .None })
+        18 => {
+            let (scope, code) = (le(b, 16, 4), le(b, 20, 4))
+            if scope > 1 || code < 1 || code > 5 { return .None }
+            .Some(.Trouble { run, whole: scope == 1, code })
+        }
+        _ => .None
+    }
+}
+
+fn read_picture(b: [u8], s: Shape, run: u64) -> Option<Said> {
+    let (w, h) = (le(b, 68, 4), le(b, 72, 4))
+    let (left, top, right, bottom) = (le(b, 76, 4), le(b, 80, 4), le(b, 84, 4), le(b, 88, 4))
+    let (dot_w, dot_h, turn) = (le(b, 92, 4), le(b, 96, 4), le(b, 100, 2))
+    let (across, down): (u64, u64) = match b[102] { 1 => (2, 2), 2 => (2, 1), 3 => (1, 1), 4 | 5 => (2, 2), _ => return .None }
+    let joined = b[102] >= 4
+    let (deep, flags, slot) = (b[103].to_u64(), b[109].to_u64(), le(b, 40, 4))
+    if w < 1 || h < 1 || w > s.most_w || h > s.most_h || left > w || right > w || top > h || bottom > h || left + right >= w || top + bottom >= h { return .None }
+    if dot_w < 1 || dot_h < 1 || dot_w > 65535 || dot_h > 65535 || !(turn == 0 || turn == 90 || turn == 180 || turn == 270) { return .None }
+    if b[102] == 4 && deep != 8 || b[102] == 5 && deep != 10 { return .None }
+    if !(deep == 8 || deep == 10 || deep == 12) || b[108] > 2 || flags > 31 || slot >= s.pictures { return .None }
+    let wide = if deep > 8 { 2 } else { 1 }
+    let (cw, ch) = ((w + across - 1) / across, (h + down - 1) / down)
+    let planes: Vec<(u64, u64)> = []
+    for (i, lw, lh) in [(0u64, w, h), (1, if joined { cw * 2 } else { cw }, ch), (2, cw, ch)] {
+        if joined && i == 2 { planes.push((0, 0)); continue }
+        let (at, step) = (le(b, 44 + 4 * i, 4), le(b, 56 + 4 * i, 4))
+        // Every row lies inside this picture's own slot.
+        if step > 65536 || step < lw * wide || at > s.picture_bytes || step * (lh - 1) + lw * wide > s.picture_bytes - at { return .None }
+        planes.push((at, step))
+    }
+    .Some(.Shot { picture: Picture {
+        run, number: le(b, 16, 8), at_us: time(b, 24) ?? return .None, lasts_us: time(b, 32) ?? return .None, slot
+        y: planes[0].0, u: planes[1].0, v: planes[2].0, y_step: planes[0].1, u_step: planes[1].1, v_step: planes[2].1
+        w, h, left, top, right, bottom, dot_w, dot_h, turn, across, down, joined
+        bits: deep, matrix: b[104].to_u64(), range: b[105].to_u64(), primaries: b[106].to_u64(), transfer: b[107].to_u64(), field: b[108].to_u64()
+        key: flags & 1 != 0, last: flags & 2 != 0, following: flags & 4 != 0, damaged: flags & 8 != 0, nearest: flags & 16 != 0
+    } })
+}
