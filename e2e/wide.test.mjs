@@ -76,13 +76,26 @@ describe('hard days', { concurrency: false }, () => {
     try {
       await addLibrary(api, 'Big', 'movies', dir); await api.post('/Library/Refresh'); await until('the film', async () => (await api.items('recursive=true&searchTerm=Big')).TotalRecordCount === 1)
       const { Id } = (await api.items('recursive=true&searchTerm=Big')).Items[0], path = `/Videos/${Id}/stream.mp4?static=true&ApiKey=${api.token}`
-      const stuck = await Promise.all(Array.from({ length: 300 }, (_, i) => new Promise((ok, no) => { const s = net.connect(server.port, '127.0.0.1', () => { s.write(i % 2 ? 'GET /System/Pi' : `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`); s.pause(); ok(s) }); s.on('error', no) })))
-      await sleep(1000); const before = ticks(server.proc.pid); await sleep(3000)
-      assert.ok(ticks(server.proc.pid) - before <= 5, 'it is busy while everyone is stuck')
-      assert.ok(await ms(() => api.get('/System/Ping')) < 200, 'others wait')
-      const got = await api.get(path); assert.equal(got.buf.length, 300 << 20)
-      assert.ok(memory(server.proc.pid) < 60, `${memory(server.proc.pid)} MB`)
-      for (const s of stuck) s.destroy()
+      const request = `GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n`
+      const stuck = Array.from({ length: 300 }, () => net.connect(server.port, '127.0.0.1'))
+      try {
+        const signal = AbortSignal.timeout(10000)
+        await Promise.all(stuck.map(async (s, i) => {
+          await once(s, 'connect', { signal })
+          if (i % 2) { s.write('GET /System/Pi'); return }
+          s.write(request)
+          // Wait for the film to start, leaving the bytes unread.
+          await once(s, 'readable', { signal })
+          assert.ok(s.readableLength > 0)
+        }))
+        const before = ticks(server.proc.pid)
+        // sleep: measure CPU use for three seconds while nobody reads or finishes a request.
+        await sleep(3000)
+        assert.ok(ticks(server.proc.pid) - before <= 5, 'it is busy while everyone is stuck')
+        assert.ok(await ms(() => api.get('/System/Ping')) < 200, 'others wait')
+        const got = await api.get(path); assert.equal(got.buf.length, 300 << 20)
+        assert.ok(memory(server.proc.pid) < 60, `${memory(server.proc.pid)} MB`)
+      } finally { for (const s of stuck) s.destroy() }
       await until('it to let go of them', () => readdirSync(`/proc/${server.proc.pid}/fd`).length < 60, 10000)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
@@ -408,9 +421,16 @@ describe('hard days', { concurrency: false }, () => {
       for (const possible of [true, false]) await withServer(async (api, server) => {
         const save = v => api.post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: { v } })
         const at = join(server.dir, 'copies'), copies = () => { try { return readdirSync(at).filter(f => f.endsWith('.db')).length } catch { return 0 } }
-        if (!possible) { rmSync(at, { recursive: true, force: true }); writeFileSync(at, '') }
-        // A server without a copy makes one a second after it starts.
-        await server.restart(); disk('full'); assert.equal((await save('lost')).status, 500); assert.equal(copies(), 0); await sleep(2000); disk()
+        await server.stop()
+        rmSync(at, { recursive: true, force: true })
+        if (!possible) writeFileSync(at, '')
+        await server.start(); disk('full')
+        assert.equal((await save('lost')).status, 500)
+        assert.equal(copies(), 0)
+        // sleep: without a previous copy, the first one falls due one second after startup.
+        await sleep(1000)
+        assert.equal(copies(), 0)
+        disk()
         // sleep: it has to answer all through two seconds
         for (let i = 0; i < 20; i++) { assert.equal((await within(3000, api.get('/Users/Me'))).status, 200); await sleep(100) }
         await until('saving again', async () => (await within(3000, save('kept'))).status === 204, 5000)
