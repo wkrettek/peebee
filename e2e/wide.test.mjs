@@ -231,10 +231,24 @@ describe('hard days', { concurrency: false }, () => {
     const s = new Server(); s.dir = mkdtempSync(join(tmpdir(), 'wide-')); s.port = await freePort(); s.url = `http://127.0.0.1:${s.port}`; s.public = true
     const run = async f => { try { await s.start(); await f() } finally { s.proc.kill('SIGTERM'); await s.exited } }
     try {
-      // Nobody else comes, so after a minute it answers.
-      await run(async () => { await sleep(50000); assert.deepEqual(await lookFor(), []); await sleep(12000); const [a] = await lookFor(); assert.equal(a?.Address, s.url) })
-      // Jellyfin comes later than we do, and keeps the port.
-      await run(async () => { await sleep(30000); other = await jellyfin(); assert.ok(other, 'the port was taken'); await sleep(33000); assert.deepEqual(await lookFor(), [{ Name: 'den' }]); assert.match(s.log, new RegExp(`won't find this one.*port ${s.port}`)); other.close() })
+      await run(async () => {
+        // sleep: it must still be silent near the end of Jellyfin's minute.
+        await sleep(57000)
+        assert.deepEqual(await lookFor(), [])
+        const answer = await until('Peebee to answer discovery', async () => (await lookFor())[0], 5000)
+        assert.equal(answer.Address, s.url)
+      })
+      // Start Jellyfin after Peebee is answering HTTP. Test who answers
+      // discovery only once Peebee has actually tried to take the port.
+      await run(async () => {
+        other = await jellyfin(); assert.ok(other, 'the port was taken')
+        try {
+          const warning = new RegExp(`won't find this one.*port ${s.port}`)
+          const signal = AbortSignal.timeout(63000)
+          while (!warning.test(s.log)) await once(s.proc.stderr, 'data', { signal })
+          assert.deepEqual(await lookFor(), [{ Name: 'den' }])
+        } finally { other.close() }
+      })
     } finally { rmSync(s.dir, { recursive: true, force: true }) }
   })
 
