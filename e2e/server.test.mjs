@@ -1291,7 +1291,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
 describe('scanning music', { concurrency: false }, () => {
   before(signedIn)
   after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
-  test('MUSIC-1 artists, albums and tagged songs', async () => {
+  test('MUSIC-1 MUSIC-2 DIFF-790 scanning and playing original songs', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
     const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
       LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -1322,6 +1322,38 @@ describe('scanning music', { concurrency: false }, () => {
     assert.equal(guest.IndexNumber, 2)
     assert.equal(guest.ProductionYear, 2017)
     assert.deepEqual(guest.Genres, ['Folk'])
+    for (const [song, format, type, path] of [
+      [guest, 'flac', 'audio/flac', ['Copper Finch', 'Low Water', '02.flac']],
+      [songs.find(i => i.Name === 'East Wind'), 'mp3', 'audio/mpeg', ['Copper Finch', 'Wind Map', '01.mp3']]
+    ]) {
+      const info = '/Items/' + song.Id + '/PlaybackInfo?userId=' + api.userId
+      const ask = (codecs, extra = {}) => api.post(info, {
+        DeviceProfile: { DirectPlayProfiles: [{ Type: 'Audio', Container: codecs, AudioCodec: codecs }] }, ...extra
+      })
+      const r = await ask('mp3,flac')
+      assert.equal(r.status, 200)
+      const [src] = r.json.MediaSources
+      assert.deepEqual([src.Id, src.Container, src.SupportsDirectPlay, src.SupportsDirectStream, src.SupportsTranscoding],
+        [song.Id, format, true, true, false])
+      assert.deepEqual(src.MediaStreams.map(t => [t.Type, t.Codec]), [['Audio', format]])
+      assert.equal((await ask('aac')).json.MediaSources[0].SupportsDirectPlay, false)
+      assert.equal((await ask('mp3,flac', { EnableDirectPlay: false })).json.MediaSources[0].SupportsDirectPlay, false)
+
+      const root = '/Audio/' + song.Id
+      const bytes = readFileSync(join(MEDIA, 'music', ...path))
+      const full = await api.get(root + '/stream.' + format + '?static=true')
+      assert.equal(full.status, 200)
+      assert.equal(full.type, type)
+      assert.deepEqual(full.buf, bytes)
+      const options = { headers: { Range: 'bytes=5-36' } }
+      const part = await api.get(root + '/universal?container=mp3%7Cmp3,flac%7Cflac', options)
+      assert.equal(part.status, 206)
+      assert.equal(part.type, type)
+      assert.equal(part.headers.get('content-range'), `bytes 5-36/${bytes.length}`)
+      assert.deepEqual(part.buf, bytes.subarray(5, 37))
+      const anon = await api.anon().get(root + '/stream?static=true', { ...options, anonymous: true })
+      assert.equal(anon.status, differs({ jellyfin: 206, peebee: 401 }))
+    }
   })
 })
 
@@ -2336,8 +2368,9 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     const said = { Name: 'The Long One', OriginalTitle: 'Marea', ProductionYear: 1999, Overview: 'Of water.', OfficialRating: 'TV-14-LV', CommunityRating: 7.5, Tags: ['wet'], Taglines: ['Splash'], ProviderIds: { Imdb: 'tt123' } }, look = async () => { const i = await api.item(id); return Object.fromEntries([...Object.keys(said), 'SortName'].map(n => [n, i[n]])) }
     // As Jellyfin's web client sends it.
     assert.equal(await change({ ...said, ForcedSortName: 'zzz', ProductionYear: '1999', CommunityRating: '7.5', CriticRating: '', PremiereDate: null, ProviderIds: { Imdb: 'tt123', Tmdb: '' } }), 204); const now = { ...said, SortName: 'zzz' }; assert.deepEqual(await look(), now); assert.equal(await sees(), false)
+    assert.equal(await change({ Genres: ['Sea', 'Drama'], Studios: [{ Name: 'Kelp' }], People: [{ Name: 'Ann Chovy', Role: 'Cook', Type: 'Actor' }] }), 204); const made = async () => { const i = await api.item(id); return [i.Genres, i.GenreItems.map(g => g.Name), i.Studios.map(x => x.Name), i.People.map(x => [x.Name, x.Role, x.Type])] }, cast = [['Sea', 'Drama'], ['Sea', 'Drama'], ['Kelp'], [['Ann Chovy', 'Cook', 'Actor']]]; assert.deepEqual(await made(), cast)
     assert.deepEqual([names(await api.items('recursive=true&searchTerm=long one')), names(await api.movies()).at(-1), (await api.items('recursive=true&includeItemTypes=Movie&years=1999')).Items.length], [['The Long One'], 'The Long One', 1])
-    await api.post('/Library/Refresh'); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active')); await server.restart(); assert.deepEqual(await look(), now)
+    await api.post('/Library/Refresh'); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active')); await server.restart(); assert.deepEqual([await look(), await made()], [now, cast])
     assert.equal((await api.post(`/Items/${id}`, { Name: 'Bare' })).status, 204); const bare = await look(); assert.deepEqual([bare.Name, bare.ProductionYear, bare.Overview, bare.OfficialRating, bare.Tags, bare.ProviderIds], ['Bare', undefined, undefined, undefined, ['wet'], { Imdb: 'tt123' }]); assert.equal(await sees(), true)
     assert.equal(await change({ Tags: ['Scary'] }), 204); assert.equal(await sees(), false)
     const [e] = await api.episodes(), show = e.SeriesId, [ep, sh] = [await api.item(e.Id), await api.item(show)]; assert.deepEqual([await change({ Name: 'Finny', OfficialRating: 'TV-MA' }, show), await change({ Name: 'Pilot', IndexNumber: 9 }, e.Id)], [204, 204])

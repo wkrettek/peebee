@@ -167,7 +167,7 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } }
     if !u.rights.now() { fail Refuse { status: 403 } }
     if u.rights.home && a.outside { fail Refuse { status: 403 } }
-    if u.rights.mute && a.route.contains(" videos/*") || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
+    if u.rights.mute && (a.route.contains(" videos/*") || a.route.contains(" audio/*")) || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
     if listed(ACCOUNTS, a.route) { return }
     for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
