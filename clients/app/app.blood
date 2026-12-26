@@ -55,6 +55,12 @@ pub enum Do {
     Picture { url: str, whole: bool }
     /// The picture that was given this number isn't needed any more.
     Drop { id: u32 }
+    /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
+    /// that said they can.
+    Gather { details: bool }
+    /// Open this page in the person's browser, and put this text on the clipboard.
+    Browse { url: str }
+    Copy { text: str }
 }
 
 /// Something the host tells the app. As JSON, [[event_in]] reads it.
@@ -82,6 +88,8 @@ pub enum Event {
     Remote { press: Remote }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
+    /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
+    Gathered { id: str, name: str, system: str, screen: str, driver: str }
 }
 
 /// What can be asked of the player from outside the window. Times are in seconds.
@@ -116,6 +124,8 @@ pub struct Host {
     pub loud: bool = false
     /// Whether it gets ready for a jump while the slider is still held.
     pub peeks: bool = false
+    /// Whether it can gather what a report needs, and whether the app ended by itself the last time.
+    pub reports: bool = false, pub crashed: bool = false
     /// Whether it gets a film ready while its page is open.
     pub readies: bool = false
     /// Whether it can play faster and slower.
@@ -182,6 +192,8 @@ enum Want {
     Found { term: str }
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
+    /// Whether reports can be sent, what one would look like, and one that was sent now, or had waited.
+    Reports, Preview, Reported { body: str }, Resent { body: str }
     /// A place that was given back.
     Returned
 }
@@ -268,6 +280,9 @@ pub enum Msg {
     Volume { to: f64, done: bool }
     /// A step faster, or slower. `around` goes on from the fastest to the slowest.
     Faster { up: bool, around: bool }
+    /// "Something is wrong", there and gone again, and what is on it.
+    OpenReport
+    WriteReport, CloseReport, ReportWords(ui.FieldChange), ReportDetails, ShowReport, SendReport
     /// The film itself was pressed. A second time soon after makes it a double click.
     Tap
     /// It is too late for that, if nothing was pressed since the `nth` time.
@@ -357,6 +372,7 @@ pub struct App {
     waiting: Vec<Waiting> = []
     last_id: u64 = 0
     todo: Vec<Do> = []
+    report: Complaint = Complaint {}
     /// The film's page that has been open since the last press or longer, or empty, and its number.
     page: str = "", pages: u64 = 0
     /// The film that the host is getting ready, or empty.
@@ -411,6 +427,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         }
         .FullScreen { on } => a.full = on
         .Closing => a.closing()
+        .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
     }
@@ -550,6 +567,7 @@ fn App.leave(mut a: App, note: str) {
     a.pass.set("")
     a.again.set("")
     a.adding = Adding {}
+    a.report = Complaint {}
     a.first = false
     a.finding = false
     a.looking = false
@@ -602,6 +620,13 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
     if w.want is .Ignored { return }
+    if status != 401 { match w.want {
+        .Reports => return a.got_reports(status, body)
+        .Preview => return a.got_preview(status, body)
+        .Reported { body: sent } => return a.reported(sent, status, body)
+        .Resent { body: sent } => return a.resent(sent, status, body)
+        _ => {}
+    } }
     // Then the film only starts a little later.
     if w.want is .Readied { .. } && status != 200 && status != 401 { return }
     // This only helps to choose the first screen, and signing in says what is wrong.
@@ -731,7 +756,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
+            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -887,6 +912,17 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
         .Subtitles => a.next_subtitle()
+        .WriteReport => a.open_report()
+        .CloseReport => a.close_report()
+        .ReportWords(c) => { let _ = a.report.words.apply_change(c) }
+        .ReportDetails => {
+            a.likes.details = !a.likes.details
+            a.report.preview = ""
+            a.keep_likes()
+        }
+        .ShowReport => a.gather(.Show)
+        .SendReport => a.gather(.Send)
+        .OpenReport => a.open_page()
         .Sounds => a.player.choose(.Sound)
         .Qualities => a.player.choose(.Quality)
         .Quality(rate) => a.choose_quality(rate)

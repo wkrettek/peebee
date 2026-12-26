@@ -6,7 +6,7 @@ import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
@@ -22,6 +22,7 @@ class Door {
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
+      if (d.desk && /^\/Peebee\/Report/.test(req.url)) return d.report(req, res)
       // As a proxy does whose server is gone.
       if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
       const pass = () => {
@@ -40,11 +41,19 @@ class Door {
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
   }
+  /// Stands in for the part of the server that sends reports. `desk` is `{ on, says, got }`: what it answers, and what it was sent.
+  async report(req, res) {
+    const say = o => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
+    if (req.method === 'GET') return say({ On: this.desk.on ?? true, To: 'someone/peebee', Token: true })
+    const body = Buffer.concat(await req.toArray()).toString()
+    if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: `This goes out\n${body}` })
+    this.desk.got.push(body); say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
+  }
   /// Keeps requests whose address looks like this waiting, until `open`.
   hold(what) { this.held = what }
   open() { this.held = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.loses = this.grows = null }
+  mend() { this.shut = this.lost = false; this.loses = this.grows = this.desk = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -455,6 +464,43 @@ scenario('APP-34952 another sound track', async () => {
     if (CLIENT === 'web') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
   } finally { await api.del('/Library/VirtualFolders?name=Tongues'); rmSync(dir, { recursive: true, force: true }) }
 })
+const WRONG = 'Something is wrong', wrong = async words => { await app.see('What went wrong?', { role: 'textbox' }); await until('the focus', async () => (await app.find('What went wrong?', 'textbox')).focused, 3000); if (words) await app.fill('What went wrong?', words) }
+scenario('APP-5300 a report in two presses and a sentence', async () => {
+  door.desk = { on: false, got: [] }; await home(); await app.see('Recently added'); assert.equal(await app.find(WRONG), undefined, 'they are switched off')
+  door.desk.on = true; app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await play('Long Drift'); await moves()
+  await app.click(WRONG, 'button'); await wrong('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
+  const [sent] = door.desk.got.map(b => JSON.parse(b)); assert.match(sent.Id, /^[0-9a-f]{32}$/); assert.deepEqual({ ...sent, Id: '' }, { Id: '', Text: 'The picture jumped', Details: false, App: { Build: '0.1.0' } }); assert.equal(door.desk.got.length, 1)
+  await app.click('Close', 'button'); await app.see('Pause', { role: 'button' }); await moves(); assert.ok(door.log.slice(0, n).every(l => !/POST .*Report/.test(l)), 'nothing before the press')
+  // Without the mouse, and with nothing to say.
+  await app.key('F8'); await wrong(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); await app.key('Escape'); await app.see('Pause', { role: 'button' }); assert.equal(JSON.parse(door.desk.got[1]).Text, '')
+})
+scenario('APP-5301 what a report has in it', async () => {
+  door.desk = { got: [] }; await home(); await play('Red Tide'); await app.click(WRONG, 'button'); await wrong('Look')
+  await app.click('Show what is sent', 'button'); await app.see('This goes out'); assert.deepEqual(door.desk.got, []); const text = async () => (await app.text()).join(''); assert.ok(!/System/.test(await text()))
+  await app.click('Add anonymous technical details'); await app.click('Show what is sent', 'button'); await until('the details', async () => /System/.test(await text()), 5000); await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
+  const [sent] = door.desk.got, { App, ...rest } = JSON.parse(sent); assert.equal(rest.Details, true); assert.equal(rest.ItemId, (await movie('Red Tide')).Id); assert.deepEqual(Object.keys(App), ['Name', 'Build', 'System', 'Screen', 'Driver', 'Page', 'Player', 'Method', 'Crash'])
+  assert.equal(App.Page, 'player'); assert.match(App.Player, /^playing at \d+ s of \d+$/); assert.match(App.Screen, /\d+x\d+/); assert.ok(App.System); if (CLIENT === 'native') assert.ok(App.Driver); assert.equal(App.Crash, '')
+  // A short name of a computer can be a part of a chip's.
+  for (const secret of ['Red Tide', 'red tide', USER, ...hostname().length > 3 ? [hostname()] : [], door.url, new URL(door.url).host, api.token, person.home]) assert.ok(!sent.includes(secret), `${secret} is in ${sent}`)
+  // It stays ticked.
+  await app.click('Close', 'button'); await app.click(WRONG, 'button'); await wrong(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); assert.equal(JSON.parse(door.desk.got[1]).Details, true)
+})
+scenario('APP-5302 a report that can\'t go out now', async () => {
+  const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(WRONG, 'button'); await wrong('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
+  app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen(); await until('the third', () => door.desk.got.length === 3, 10000)
+  assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
+  // Only GitHub's page is opened.
+  const opened = join(person.home, 'opened'); if (CLIENT === 'web') await app.page.evaluate(() => { window.open = u => { window.opened = u } }); const what = async () => CLIENT === 'web' ? await app.page.evaluate(() => window.opened) : existsSync(opened) ? readFileSync(opened, 'utf8').trim() : undefined
+  if (CLIENT === 'native') { const tools = join(person.home, 'tools'), path = process.env.PATH; mkdirSync(tools); writeFileSync(join(tools, 'xdg-open'), `#!/bin/sh\nprintf %s "$1" >'${opened}'\n`, { mode: 0o755 }); process.env.PATH = `${tools}:${path}`; try { app = await person.reopen() } finally { process.env.PATH = path } }
+  door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(WRONG, 'button'); await wrong('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
+  door.desk.says = { ...later, State: 'Open' }; await app.click(WRONG, 'button'); await wrong('Two'); await app.click('Send', 'button'); await app.see('Open GitHub', { role: 'button' }); await until('the page', async () => await what() === later.Url, 5000)
+})
+if (CLIENT === 'native') {
+  scenario('APP-5303 after a crash', async () => {
+    door.desk = { got: [] }; await home(); await app.see(WRONG, { role: 'button' }); const gone = new Promise(r => app.proc.on('exit', r)); app.proc.kill('SIGKILL'); await gone; app = await person.reopen()
+    await app.see('Peebee ended by itself the last time. Do you want to tell us?'); await app.click('Cancel', 'button'); await app.see('Movies', { role: 'button' }); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); assert.equal(await app.find('What went wrong?'), undefined, 'only once'); assert.deepEqual(door.desk.got, [])
+  })
+}
 scenario('APP-1112 a smaller quality', async () => {
   // Noise can't be made small, so it has the 3 Mbit/s that it is given.
   const dir = mkdtempSync(join(tmpdir(), 'quality-')), d = join(dir, 'Much To See (2004)'); mkdirSync(d)

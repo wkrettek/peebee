@@ -29,6 +29,7 @@ function take(fn) {
   } finally { ui.exports.blood_free(at, size) }
 }
 
+const screenSize = () => `${innerWidth}x${innerHeight} of ${window.screen.width}x${window.screen.height}`
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
 let mine = read('peebee.saved') // The sign-in that this tab has.
 let leaving = false // A request made while the page closes has to outlive it.
@@ -68,6 +69,13 @@ const jobs = {
     img.src = url
   },
   Drop({ id }) { pictures.delete(id) },
+  Gather({ details }) {
+    const id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')
+    hear({ Gathered: { id, ...details ? { name: 'Web', system: navigator.userAgent, screen: `${screenSize()}, ${devicePixelRatio} dots each`, driver: '' } : {} } })
+  },
+  // A browser that blocks it leaves the button "Open GitHub", and that press is allowed.
+  Browse({ url }) { window.open(url, '_blank', 'noopener') },
+  Copy({ text }) { navigator.clipboard?.writeText(text).catch(() => {}) },
 }
 
 // Pictures lie over the canvas, in the places the app keeps free for them. A film can be in two rows
@@ -249,12 +257,12 @@ try {
   // Where this tab was before a reload, or where the address leads.
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, reports: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
   // focus. They are `HOST_KEY_LEFT` and so on in Blood's `ui`.
-  const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B }
+  const moves = { ArrowUp: 0xF700, ArrowDown: 0xF701, ArrowLeft: 0xF702, ArrowRight: 0xF703, Home: 0xF729, End: 0xF72B, F8: 0xF70B }
   addEventListener('keydown', e => {
     // With no button to have them, these are for the control that is out of the window.
     if (away && (e.key === 'Tab' || e.key === 'Enter') && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -263,7 +271,7 @@ try {
     }
     const key = moves[e.key], playing = film.shown()
     if (!key || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-    if (playing ? /Home|End/.test(e.key) : e.target.tagName === 'INPUT') return
+    if (e.key !== 'F8' && (playing ? /Home|End/.test(e.key) : e.target.tagName === 'INPUT')) return
     e.preventDefault()
     // Held down, it goes on through a list, and louder, but a film moves once.
     if (!playing || !e.repeat || /Up|Down/.test(e.key)) send(EV.key, 0, key)

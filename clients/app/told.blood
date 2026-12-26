@@ -20,6 +20,7 @@ pub fn event_in(said: str) -> Option<Event> {
         "Touched" => .Some(.Touched)
         "FullScreen" => .Some(.FullScreen { on: truth(x, "on") })
         "Closing" => .Some(.Closing)
+        "Gathered" => .Some(.Gathered { id: text(x, "id"), name: text(x, "name"), system: text(x, "system"), screen: text(x, "screen"), driver: text(x, "driver") })
         "Follow" => .Some(.Follow { trail: listed(x, "trail") })
         "Remote" => .Some(.Remote { press: remote(x.get_view("press")?)? })
         "Picture" => .Some(.Picture { url: text(x, "url"), id: whole(x, "id").to_u32() })
@@ -33,7 +34,7 @@ pub fn host_in(said: str) -> Option<Host> {
     .Some(Host {
         server: text(v, "server"), client: text(v, "client"), device: text(v, "device"), device_id: text(v, "device_id"), version: text(v, "version")
         saved: text(v, "saved"), kept: text(v, "kept"), can: text(v, "can"), trail: listed(v, "trail")
-        loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout")
+        loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout"), reports: truth(v, "reports")
         sharpness: if v.get_view("sharpness") is .Some(x) { x.as_f64() ?? 2.0 } else { 2.0 }
     })
 }
@@ -45,7 +46,7 @@ fn saved_in(kept: str) -> Option<Saved> {
 
 fn likes_in(kept: str) -> Likes {
     let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return Likes {} }
-    Likes { volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, speed: sound_speed(real(v, "speed")), subtitles: text(v, "subtitles"), quality: std.num.max(number(v, "quality"), 0) }
+    Likes { volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, speed: sound_speed(real(v, "speed")), subtitles: text(v, "subtitles"), quality: std.num.max(number(v, "quality"), 0), details: truth(v, "details"), unsent: listed(v, "unsent") }
 }
 
 /// The name of an enum's variant, which is `{"Name":{..}}`, or just `"Name"` when it carries nothing.
