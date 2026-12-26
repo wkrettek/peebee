@@ -3,26 +3,26 @@
 // Stages: start browse scroll play idle. Naming some runs only those, and keeps the other saved results.
 // DRY=1 node perf/client.mjs peebee start,browse prints counts without reading or writing saved results.
 // PEEBEE_FILE_COUNTS=1 adds the server's file and database reads and prints results without saving them.
+// PEEBEE_DRAW_COUNTS=1 profiles Peebee paint calls during browse and idle.
 // The floor is the same Chrome with a page that does nothing but the thing measured.
 // Nothing else may run meanwhile. Jellyfin's scan alone takes a few minutes.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { idleDraws } from './draw-counts.mjs'
 import { cpus, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { fileCounts } from './file-counts.mjs'
+import { drawCounts } from './draw-counts.mjs'
 const target = process.argv[2], STAGES = ['start', 'browse', 'scroll', 'play', 'idle'], only = process.argv[3]?.split(',') ?? STAGES
 if (!['jellyfin', 'peebee', 'floor'].includes(target) || only.some(s => !STAGES.includes(s))) { console.error(`usage: node perf/client.mjs jellyfin|peebee|floor [${STAGES.join(',')}]`); process.exit(2) }
 const countDraws = process.env.PEEBEE_DRAW_COUNTS === '1'
-if (countDraws && (target !== 'peebee' || only.length !== 1 || only[0] !== 'idle')) {
-  console.error('PEEBEE_DRAW_COUNTS=1 needs Peebee idle'); process.exit(2)
+if (countDraws && (target !== 'peebee' || only.some(s => s !== 'browse' && s !== 'idle'))) {
+  console.error('PEEBEE_DRAW_COUNTS=1 needs Peebee browse and/or idle'); process.exit(2)
 }
-if (countDraws) process.env.DRY = '1'
 const want = s => only.includes(s), here = dirname(fileURLToPath(import.meta.url)), FILMS = Number(process.env.FILMS ?? 2000)
-const countFiles = process.env.PEEBEE_FILE_COUNTS === '1', dry = process.env.DRY || countFiles
+const countFiles = process.env.PEEBEE_FILE_COUNTS === '1', dry = process.env.DRY || countFiles || countDraws
 if (countFiles && (target !== 'peebee' || !(want('start') || want('browse')))) {
   console.error('PEEBEE_FILE_COUNTS=1 needs the Peebee start or browse stage'); process.exit(2)
 }
@@ -187,7 +187,7 @@ async function open(reads) {
   } catch (e) { await server.close(); throw e }
 }
 
-let it
+let it, browsing
 try {
   const reads = countFiles ? fileCounts(dir, process.env.PEEBEE ?? join(here, '../build/peebee')) : null
   it = await open(reads)
@@ -204,25 +204,36 @@ try {
     note('start_kb', round(bytes / 1024)); note('start_requests', requests); note('start_ms', round(middle(cold), 0)); note('start_again_ms', round(middle(warm), 0))
   }
   if (only.some(s => s !== 'start')) {
-    const b = await Browser.open(), p = b.page
-    const draws = countDraws ? await idleDraws(b.net, url).catch(async e => { await b.close(); throw e }) : null
+    const b = browsing = await Browser.open(), p = b.page
+    const draws = countDraws ? await drawCounts(b.net, url) : null
     await p.goto(url); await b.shown(ui.signIn)
     const counts = want('browse') ? browseCounts(b.net) : null
     const begin = name => { counts?.begin(name); if (counts) reads?.begin(name) }
+    if (counts && draws) await draws.begin('home')
     begin('home')
     await ui.enter(p); await b.shown(ui.home); await sleep(3000)
+    if (counts && draws) await draws.begin('library')
     begin('library')
     const first = await b.after(() => ui.openLibrary(p), ui.library); await sleep(2000)
     if (want('browse')) {
       note('library_ms', round(first, 0)); const film = [], back = []
       for (let i = 0; i < times; i++) {
-        if (!i) begin('film')
+        if (!i) {
+          if (draws) await draws.begin('film')
+          begin('film')
+        }
         film.push(await b.after(() => ui.openFilm(p), ui.film)); await sleep(700)
-        if (!i) begin('back')
+        if (!i) {
+          if (draws) await draws.begin('back')
+          begin('back')
+        }
         const from = performance.now(); await ui.back(p); await b.shown(ui.library); back.push(performance.now() - from); await sleep(700)
-        if (!i) { counts.stop(); reads?.stop() }
+        if (!i) {
+          counts.stop(); reads?.stop()
+          if (draws) await draws.stop()
+        }
       }
-      try { counts.save(note) } catch (e) { await b.close(); throw e }
+      counts.save(note)
       note('film_ms', round(middle(film), 0)); note('back_ms', round(middle(back), 0))
     }
     if (want('scroll')) {
@@ -238,11 +249,9 @@ try {
     if (want('idle')) {
       await sleep(5000)
       if (draws) {
-        try {
-          await draws.begin()
-          await sleep(20000)
-          note('idle_20s_draws', await draws.end())
-        } catch (e) { await b.close(); throw e }
+        await draws.begin('idle_20s')
+        await sleep(20000)
+        await draws.stop()
       } else {
         const pids = b.pids(), used = cpu(pids)
         await sleep(20000)
@@ -255,8 +264,14 @@ try {
       await b.after(() => ui.openFilm(p), ui.film); await sleep(1500); note('play_ms', round(await b.after(() => ui.play(p), drawn), 0))
       await sleep(6000); const pids = b.pids(), used = cpu(pids); await sleep(15000); note('play_cpu_percent', round((cpu(pids) - used) / 15 * 100)); note('play_memory_mb', memory(b.pids()))
     }
+    if (draws) await draws.save(note)
     await b.close()
+    browsing = null
   }
   reads?.save(note)
-} finally { if (it) await it.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
+} finally {
+  if (browsing) await browsing.close().catch(() => {})
+  if (it) await it.close().catch(() => {})
+  rmSync(dir, { recursive: true, force: true })
+}
 process.exit(0)
