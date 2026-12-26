@@ -1792,7 +1792,7 @@ describe('who may call what', { concurrency: false }, () => {
   })
 })
 
-describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
+describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyfin' ? 240000 : 120000 }, () => {
   before(filled)
   const dir = join(tmp, 'extra'), put = (name, from = 'A Green Sea (2005)') => { mkdirSync(join(dir, name), { recursive: true }); copyFileSync(file(from), join(dir, name, `${name}.mp4`)) }
   const has = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0)
@@ -1977,6 +1977,18 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
       await scan(api, 'the nested films', async () => { const l = await here(); return l.length >= all.length && l.every(i => i.RunTimeTicks > 0) })
       assert.deepEqual((await here()).map(i => `${i.Path.slice(films.length + 1, -4)}: ${i.Name} ${i.ProductionYear}`).sort(), all)
     } finally { await api.del('/Library/VirtualFolders?name=Nested%20films&refreshLibrary=true') }
+  })
+  test('LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library', async () => {
+    const at = '/Library/VirtualFolders', root = mkdtempSync(join(tmp, 'change-')), one = join(root, 'one'), two = join(root, 'two'), put = (d, n) => { mkdirSync(join(d, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(d, n, `${n}.mp4`)) }; put(one, 'First Wave (2001)'); put(two, 'Second Wave (2002)')
+    assert.equal((await addLibrary(api, 'Waves', 'movies', one)).status, 204); const has = async n => names(await api.movies()).includes(n), lib = async n => (await api.get(at)).json.find(l => l.Name === n)
+    await scan(api, 'the first', () => has('First Wave')); const first = await api.movie('First Wave'); await api.watched(first.Id)
+    const name = async (from, to) => (await api.post(`${at}/Name?name=${from}&newName=${to}`)).status; assert.deepEqual([await name('Waves', 'Movies'), await name('Nope', 'x'), await name('Waves', ''), await name('Waves', 'Swell'), await name('Waves', 'x')], [409, 404, 400, 204, 404])
+    const path = async (Name, Path, more = '') => (await api.post(`${at}/Paths${more}`, { Name, PathInfo: { Path } })).status; assert.deepEqual([await path('Swell', join(root, 'no')), await path('Nope', two), await path('Swell', undefined), await path('Swell', two, '?refreshLibrary=true')], [404, 404, 400, 204])
+    await until('the second', () => has('Second Wave')); await until('what was watched', async () => (await api.state(first.Id)).Played); assert.deepEqual([(await lib('Swell')).Locations.sort(), (await api.movie('First Wave')).Id, (await api.get('/UserViews')).json.Items.some(i => i.Name === 'Waves')], [[one, two], first.Id, differs({ jellyfin: true, peebee: false })])
+    const { ItemId: Id, LibraryOptions: o } = await until('its ID', async () => { const l = await lib('Swell'); return l.ItemId && l }); assert.equal((await api.post(`${at}/LibraryOptions`, { Id, LibraryOptions: { ...o, EnableRealtimeMonitor: true } })).status, 204); assert.equal((await lib('Swell')).LibraryOptions.EnableRealtimeMonitor, true); assert.equal((await api.post(`${at}/LibraryOptions`, { Id: NOWHERE, LibraryOptions: o })).status, 404)
+    assert.ok((await api.get('/Library/MediaFolders')).json.Items.some(i => i.Name === 'Swell')); assert.ok((await api.get('/Library/PhysicalPaths')).json.includes(two)); assert.ok((await api.get('/Libraries/AvailableOptions?libraryContentType=movies')).json.TypeOptions[0].ImageFetchers.some(f => f.Name === 'Screen Grabber'))
+    const off = async (n, d) => (await api.del(`${at}/Paths?name=${n}&path=${encodeURIComponent(d)}&refreshLibrary=true`)).status; assert.deepEqual([await off('Nope', one), await off('Swell', ''), await off('Swell', one)], [404, 400, 204]); await until('the first to go', async () => !(await has('First Wave')))
+    assert.ok(existsSync(join(one, 'First Wave (2001)'))); assert.ok(await has('Second Wave')); assert.equal((await api.del(`${at}?name=Swell&refreshLibrary=true`)).status, 204); await until('the second to go', async () => !(await has('Second Wave')))
   })
   test('LIB-8 removing a library leaves the files alone', async () => {
     await extraOne(); assert.equal((await api.del('/Library/VirtualFolders?name=Extra&refreshLibrary=true')).status, 204)
