@@ -127,6 +127,9 @@ export const CALLS = {
   'GET genres': row('user', '/Genres'),
   'GET persons': row('user', '/Persons'),
   'GET studios': row('user', '/Studios'),
+  'GET persons/name': row('user', '/Persons/No%20Such%20Person'),
+  'GET genres/name': row('user', '/Genres/No%20Such%20Genre'),
+  'GET studios/name': row('user', '/Studios/No%20Such%20Studio'),
   'GET livetv/programs': row('user', '/LiveTv/Programs'),
 
   // For a playlist or a collection. Nothing else can be deleted.

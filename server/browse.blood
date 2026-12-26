@@ -52,10 +52,10 @@ priv fn views(user: peebee.Id, st: peebee.State) -> peebee.Answer {
 priv fn page_of_views(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
     let limit = a.q_int("limit")? ?? -1
-    let narrow = Narrow.of(a)?
+    let narrow = Narrow.of(a, st.secret)?
     let user = a.user()?.id
     let mine = st.views_of(user)
-    let total = if narrow.none { 0 } else { mine.len() }
+    let total = if narrow.none || narrow.credits() { 0 } else { mine.len() }
     let from = std.num.min(start, total)
     listed(user, mine, st, from, if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }, start, .Some(total))
 }
@@ -91,6 +91,7 @@ priv fn one(id: peebee.Id, user: peebee.Id, mut st: peebee.State) -> peebee.Answ
         peebee.dto.view(mut j, l, user, st)
         return j.reply()
     }
+    if peebee.credits.item(id, user, st) is .Some(page) { return page }
     fail peebee.Refuse { status: 404 }
 }
 
@@ -111,7 +112,8 @@ priv fn shelf(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { 
     if !ours { return .None }
     let term = term(a)
     // Nobody can watch or like a list as such.
-    if Narrow.of(a)?.none || peebee.watch.Wanted.of(a).any() { found = [] }
+    let narrow = Narrow.of(a, st.secret)?
+    if narrow.none || narrow.credits() || peebee.watch.Wanted.of(a).any() { found = [] }
     found.retain { l => peebee.names.fold(l.name).contains(term) }
     found.sort_by { x, y => peebee.names.sort_name(x.name).cmp(peebee.names.sort_name(y.name)) }
     if a.q_all("sortOrder").any({ o => std.text.ascii_lower_str(o).starts_with("desc") }) { found.reverse() }
@@ -208,6 +210,8 @@ priv const MANY: i64 = 1000000000
 /// What else a list can be narrowed by. Names are compared as they sort, so "A Green Sea" is under G.
 priv struct Narrow {
     any: bool = false, none: bool = false
+    people: Vec<peebee.Id> = [], genres: Vec<peebee.Id> = [], studios: Vec<peebee.Id> = []
+    person: str = "", person_types: Vec<str> = []
     years: Vec<i64> = [], but: Vec<peebee.Id> = []
     starts: str = "", from: str = "", below: str = ""
     /// Whether files are wanted, and whether what holds them is.
@@ -225,7 +229,7 @@ priv struct Narrow {
 /// Lists can be narrowed by these, and nothing here has any of them yet. Asked for one, a list is empty.
 /// Jellyfin follows some others only in name, so those are left out: `albums`, `personTypes`,
 /// `minCriticRating`, `minOfficialRating`, `maxOfficialRating` and `hasParentalRating`.
-priv const UNKNOWN: [str; 17] = ["genres", "genreids", "tags", "studios", "studioids", "person", "personids", "artists", "artistids", "albumartistids", "contributingartistids", "albumids", "officialratings", "mincommunityrating", "minpremieredate", "maxpremieredate", "seriesstatus"]
+priv const UNKNOWN: [str; 11] = ["tags", "artists", "artistids", "albumartistids", "contributingartistids", "albumids", "officialratings", "mincommunityrating", "minpremieredate", "maxpremieredate", "seriesstatus"]
 /// The same for questions with yes or no: nothing is, so "no" is everything.
 priv const NEVER: [str; 17] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasofficialrating", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
 priv fn listed_in(names: [str], name: str) -> bool {
@@ -235,12 +239,18 @@ priv fn listed_in(names: [str], name: str) -> bool {
 priv fn number(v: str) -> i64 fails { peebee.Refuse } { std.num.parse_i64(v) catch { _ => fail peebee.Refuse { status: 400 } } }
 
 /// Reads them all in one pass, because most lists have none.
-priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
-    let w = Narrow {}
+priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee.Refuse } {
+    let w = Narrow { person_types: a.q_all("personTypes") }
     for (k, v) in a.query {
         if v.is_empty() { continue }
         let known = true
         match std.text.ascii_lower_str(k) {
+            "person" => w.person = v.clone()
+            "genres" => for name in v.split("|") { w.genres.push(peebee.credits.Kind.Genre.id(name.trim(), secret)) }
+            "studios" => for name in v.split("|") { w.studios.push(peebee.credits.Kind.Studio.id(name.trim(), secret)) }
+            "personids" => w.people.append_copy(ids_for(a, k)?)
+            "genreids" => w.genres.append_copy(ids_for(a, k)?)
+            "studioids" => w.studios.append_copy(ids_for(a, k)?)
             "years" => for y in a.q_all(k) { w.years.push(std.num.parse_i64(y) catch { _ => fail peebee.Refuse { status: 400 } }) }
             // One that isn't an ID is nothing to leave out.
             "excludeitemids" => for i in a.q_all(k) { if peebee.Id.parse(i) is .Some(id) { w.but.push(id) } }
@@ -295,7 +305,42 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
     w
 }
 
-priv fn Narrow.has(w: Narrow, i: peebee.Item) -> bool {
+priv fn Narrow.credits(w: Narrow) -> bool {
+    !w.person.is_empty() || !w.people.is_empty() || !w.genres.is_empty() || !w.studios.is_empty()
+}
+
+priv fn ids_for(a: peebee.Ask, key: str) -> Vec<peebee.Id> fails { peebee.Refuse } {
+    let out: Vec<peebee.Id> = []
+    for value in a.q_all(key) {
+        for part in value.split("|") {
+            let text = part.trim_view()
+            if !text.is_empty() { out.push(peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }) }
+        }
+    }
+    out
+}
+
+priv fn person_fits(w: Narrow, i: peebee.Item, secret: peebee.Secret) -> bool {
+    let .Some(people) = i.people() else { return false }
+    let name_fits = w.person.is_empty()
+    let id_fits = w.people.is_empty()
+    for p in people.view_of() {
+        if !w.person_types.is_empty() && !w.person_types.any({ k => k.eq_ignore_ascii_case(p.kind) }) { continue }
+        if p.name == w.person { name_fits = true }
+        if !id_fits && w.people.contains(peebee.credits.Kind.Person.id(p.name, secret)) { id_fits = true }
+        if name_fits && id_fits { return true }
+    }
+    false
+}
+
+priv fn Narrow.has(w: Narrow, n: u64, st: peebee.State) -> bool {
+    let i = st.items[n]
+    let x = st.made.credits
+    if !w.genres.is_empty() && !w.genres.any({ id => x.holds(.Genre, id, n) }) { return false }
+    if !w.studios.is_empty() && !w.studios.any({ id => x.holds(.Studio, id, n) }) { return false }
+    if !w.people.is_empty() && !w.people.any({ id => x.holds(.Person, id, n) }) { return false }
+    if (!w.person.is_empty() || (!w.people.is_empty() && !w.person_types.is_empty())) &&
+        !person_fits(w, i, st.secret) { return false }
     if w.none || !(if i.kind is .Audio { w.audio } else if i.kind.plays() { w.files } else { w.folders }) { return false }
     if !w.years.is_empty() && !(i.year is .Some(y) && w.years.contains(y)) { return false }
     if w.wide > 0 || w.high > 0 || w.wide_most < MANY || w.high_most < MANY {
@@ -351,13 +396,13 @@ priv fn neighbours(mut found: Vec<u64>, middle: peebee.Id, st: peebee.State) {
 priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Clock } fails { peebee.Refuse } {
     let ids = a.q_all("ids")
     let kinds = kinds(a)
-    let narrow = Narrow.of(a)?
+    let narrow = Narrow.of(a, st.secret)?
     let out: Vec<u64> = []
     if !ids.is_empty() {
         // In the order they were asked for.
         for text in ids {
             let id = peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }
-            if st.place(id) is .Some(n) && kinds.contains(st.items[n].kind) && narrow.has(st.items[n]) { out.push(n) }
+            if st.place(id) is .Some(n) && kinds.contains(st.items[n].kind) && narrow.has(n, st) { out.push(n) }
         }
         return out
     }
@@ -371,7 +416,7 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     out = st.made.find(kinds, term)
     if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
     st.leave_seen(user, mut out)
-    if narrow.any { out.retain { n => narrow.has(st.items[n]) } }
+    if narrow.any { out.retain { n => narrow.has(n, st) } }
     if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
     // Only the part that is shown has to be in order, unless it is about what comes before and after an item.
     let limit = a.q_int("limit")? ?? -1
@@ -385,7 +430,7 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
 /// episodes of its shows too.
 priv fn inside(a: peebee.Ask, l: peebee.lists.List, user: peebee.Id, st: peebee.State) -> Vec<u64> needs { std.sys.Clock } fails { peebee.Refuse } {
     let kinds = kinds(a)
-    let narrow = Narrow.of(a)?
+    let narrow = Narrow.of(a, st.secret)?
     let state = peebee.watch.Wanted.of(a)
     let term = term(a)
     let out = st.inside(l, user)
@@ -398,7 +443,7 @@ priv fn inside(a: peebee.Ask, l: peebee.lists.List, user: peebee.Id, st: peebee.
         out.retain { n => has.contains(st.items[n].id) || deep && (has.contains(st.items[n].parent) || has.contains(st.items[n].series ?? st.items[n].id)) }
         st.leave_seen(user, mut out)
     } else { out.retain { n => kinds.contains(st.items[n].kind) && st.items[n].search.contains(term) } }
-    out.retain { n => narrow.has(st.items[n]) && (!state.any() || state.has(st.items[n], user, st)) }
+    out.retain { n => narrow.has(n, st) && (!state.any() || state.has(st.items[n], user, st)) }
     if !a.q_all("sortBy").is_empty() { sort(a, mut out, out.len(), term, user, st) } else if l.set { rank(mut out, out.len(), [(.Year, false)], 0, user, st) }
     out
 }

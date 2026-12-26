@@ -189,6 +189,27 @@ pub struct Item {
     pub source: Option<Id> = .None
 }
 
+/// What an administrator supplied takes precedence over the file.
+pub fn Item.genres(i: Item) -> Option<view Vec<str>> from { i } {
+    if i.told is .Some(e) && e.genres is .Some(w) { return .Some(w) }
+    if i.note is .Some(f) && f.credits is .Some(c) { return .Some(c.genres) }
+    .None
+}
+
+/// What an administrator supplied takes precedence over the file.
+pub fn Item.studios(i: Item) -> Option<view Vec<str>> from { i } {
+    if i.told is .Some(e) && e.studios is .Some(w) { return .Some(w) }
+    if i.note is .Some(f) && f.credits is .Some(c) { return .Some(c.studios) }
+    .None
+}
+
+/// What an administrator supplied takes precedence over the file.
+pub fn Item.people(i: Item) -> Option<view Vec<nfo.Person>> from { i } {
+    if i.told is .Some(e) && e.people is .Some(w) { return .Some(w) }
+    if i.note is .Some(f) && f.credits is .Some(c) { return .Some(c.people) }
+    .None
+}
+
 /// A plot beside a film comes before the description inside it.
 pub fn Item.overview(i: Item) -> view str from { i } {
     if i.told is .Some(e) { return e.plot[..] }
@@ -579,7 +600,7 @@ priv fn State.arrange(mut st: State) {
         st.order.append_copy(its)
         st.shows.insert(show, (from, st.order.len()))
     }
-    st.made = ready.Ready.of(st.items)
+    st.made = ready.Ready.of(st.items, st.secret)
     st.bar()
 }
 
