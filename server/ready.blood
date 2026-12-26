@@ -21,6 +21,7 @@ pub struct Piece { pub id: peebee.Id, pub plays: bool, pub json: std.bytes.Bytes
 pub struct Pieces { priv key: str, priv list: Vec<Piece> = [], priv spots: Vec<u32>, priv size: u64, priv before: u64, priv longest: u64 }
 
 pub struct Ready {
+    pub credits: peebee.credits.Index = peebee.credits.Index {}
     priv shelves: Vec<Shelf> = [], priv newest: Vec<u64> = []
     priv made: Map<str, Pieces> = Map.new(), priv size: u64 = 0
 }
@@ -30,7 +31,7 @@ priv fn shelf_of(k: peebee.Kind) -> u64 { match k { .Movie => 0, .Series => 1, .
 pub fn Ready.new() -> Ready { Ready {} }
 
 /// Gets ready for `items`, which are in name order.
-pub fn Ready.of(items: Vec<peebee.Item>) -> Ready {
+pub fn Ready.of(items: Vec<peebee.Item>, secret: peebee.Secret) -> Ready {
     let r = Ready { shelves: [Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}] }
     for n in 0..items.len() {
         let at = shelf_of(items[n].kind)
@@ -40,6 +41,7 @@ pub fn Ready.of(items: Vec<peebee.Item>) -> Ready {
         r.shelves[at].names.push_byte(0)
         if items[n].kind is .Movie | .Series { r.newest.push(n) }
     }
+    r.credits = peebee.credits.index(items, secret)
     r.newest.sort_by { x, y => items[y].added.cmp(items[x].added).then(x.cmp(y)) }
     r
 }

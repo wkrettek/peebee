@@ -30,6 +30,9 @@ export const CALLS = {
   'POST system/ping': row('anyone', '/System/Ping'),
   'GET getutctime': row('anyone', '/GetUtcTime'),
   'GET quickconnect/enabled': row('anyone', '/QuickConnect/Enabled'),
+  'POST quickconnect/initiate': row('anyone', '/QuickConnect/Initiate'),
+  'GET quickconnect/connect': row('anyone', '/QuickConnect/Connect?secret=x'),
+  'POST users/authenticatewithquickconnect': row('anyone', '/Users/AuthenticateWithQuickConnect', EMPTY),
   'GET branding/configuration': row('anyone', '/Branding/Configuration'),
   'GET branding/css': row('anyone', '/Branding/Css'),
   'GET branding/css.css': row('anyone', '/Branding/Css.css'),
@@ -54,6 +57,7 @@ export const CALLS = {
   'POST startup/user': row('setup', '/Startup/User'),
   'POST startup/complete': row('setup', '/Startup/Complete'),
 
+  'POST quickconnect/authorize': row('user', '/QuickConnect/Authorize?code=0'),
   'GET system/info': row('user', '/System/Info'),
   'GET system/configuration': row('user', '/System/Configuration'),
   'GET system/configuration/metadata': row('user', '/System/Configuration/metadata'),
@@ -127,6 +131,9 @@ export const CALLS = {
   'GET genres': row('user', '/Genres'),
   'GET persons': row('user', '/Persons'),
   'GET studios': row('user', '/Studios'),
+  'GET persons/name': row('user', '/Persons/No%20Such%20Person'),
+  'GET genres/name': row('user', '/Genres/No%20Such%20Genre'),
+  'GET studios/name': row('user', '/Studios/No%20Such%20Studio'),
   'GET livetv/programs': row('user', '/LiveTv/Programs'),
 
   // For a playlist or a collection. Nothing else can be deleted.
@@ -166,6 +173,8 @@ export const CALLS = {
   'GET videos/*/hls1/main/': row('user', video(`/hls1/main/0.ts${NO_TRACK}`)),
   'GET videos/*/*/subtitles/#/stream.': row('user', c => `/Videos/${c.film}/${c.film}/Subtitles/99/Stream.vtt`, FOR_ALL),
   'GET videos/*/*/subtitles/#/#/stream.': row('user', c => `/Videos/${c.film}/${c.film}/Subtitles/99/0/Stream.vtt`, FOR_ALL),
+  // 404 on Jellyfin, which has no such call.
+  'GET peebee/videos/*/key': row('user', c => `/Peebee/Videos/${c.film}/Key?at=0`, { jellyfin: 'anyone' }),
   'GET videos/*/trickplay/#/': row('user', video('/Trickplay/320/tiles.m3u8')),
   'DELETE videos/activeencodings': row('user', '/Videos/ActiveEncodings?playSessionId=access&deviceId=access'),
 

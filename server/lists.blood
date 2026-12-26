@@ -6,7 +6,8 @@ namespace peebee.lists
 @derive(std.Json)
 pub struct Share { pub user: str, pub edit: bool = false }
 
-/// A collection (`set`), which administrators make for everyone, or someone's playlist. IDs are in hex.
+/// A collection (`set`), which administrators make for everyone, or someone's playlist. IDs are in hex. Among `items` is a
+/// path instead for what came along from Jellyfin and no scan has found yet.
 @derive(std.Json)
 pub struct List { pub id: str, pub set: bool, pub name: str, pub owner: str = "", pub open: bool = true, pub shares: Vec<Share> = [], pub items: Vec<str> = [], pub added: i64 = 0 }
 

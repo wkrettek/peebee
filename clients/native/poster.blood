@@ -7,13 +7,34 @@ const WIDEST: u64 = 450
 /// A picture that is ready to draw. No pixels means that there is none to be had.
 struct Poster { url: str, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
 
+/// With more posters than this on the disk, about 100 MB, they are fetched anew.
+priv const MOST_KEPT: u64 = 10000
+
+/// Empties the folder of posters when it has grown too large.
+fn tidy(folder: str) needs { std.sys.Fs } {
+    if (std.sys.Fs.list(folder) ?? []).len() > MOST_KEPT { std.sys.Fs.remove_tree(folder) ?? () }
+}
+
+priv const CAPS: image.Caps = image.Caps { max_pixels: 40_000_000 }
+
 /// Fetches a picture. Posters need no sign-in, and a sheet has it in its address. A sheet stays `whole`.
-fn picture(url: str, whole: bool) -> Poster needs { http.Client } fails { http.ClientError, image.Error } {
+/// A poster is kept in `folder`: its address has a tag that changes when the picture does.
+fn picture(url: str, whole: bool, folder: str) -> Poster needs { http.Client, std.sys.Fs } fails { http.ClientError, image.Error } {
+    let at = if !whole && url.contains("tag=") { "$folder/${std.enc.hex_str(std.crypto.sha256(url))}" } else { "" }
+    if !at.is_empty() && (try std.sys.Fs.read(at)) is .Ok(old) && (try image.decode(old, CAPS)) is .Ok(p) {
+        let (pixels, w, h) = fit(p.pixels, p.w.to_u64(), p.h.to_u64())
+        return Poster { url: url.clone(), pixels, w, h }
+    }
     let answer = http.Client.execute(http.ClientRequest.get(url))?
     if answer.status != 200 { return Poster { url: url.clone() } }
-    let p = image.decode(answer.body.view_of(), image.Caps { max_pixels: 40_000_000 })?
+    let p = image.decode(answer.body.view_of(), CAPS)?
     let (w, h) = (p.w.to_u64(), p.h.to_u64())
     if whole { return Poster { url: url.clone(), pixels: p.pixels, w, h } }
+    if !at.is_empty() {
+        // Without room on the disk it is only fetched again next time.
+        std.sys.Fs.make_dir_all(folder) ?? ()
+        std.sys.Fs.write_atomic(at, answer.body.view_of()) ?? ()
+    }
     let (pixels, w, h) = fit(p.pixels, w, h)
     Poster { url: url.clone(), pixels, w, h }
 }
