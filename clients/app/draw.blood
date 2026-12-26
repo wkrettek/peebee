@@ -5,6 +5,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     if a.report.open { return report(a, t, page, mut v) }
     if a.reports() { v.key(.F { n: 8 }, ui.Mods {}, .WriteReport) }
+    if a.password.open { return password_form(a, t, page, mut v) }
     list_keys(a, mut v)
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
@@ -287,7 +288,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     // Over a film, a long title may not hide the picture.
     let lines = wrap(mut v, title, font, std.num.max(v.width() - 2.0 * EDGE - back - taken - 4.0, 60.0), if a.player.open && v.width() < NARROW { 2 } else { 5 })
     let first = a.screens.len() == 1
-    let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Sign out"] } else { ["Sign out"] }
+    let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Change password", "Sign out"] } else { ["Change password", "Sign out"] }
     if first && a.reports() { doors.insert(doors.len() - 1, BUTTON.clone()) ?? () }
     let need = width(mut v, title, font) + BESIDE
     for d in doors { need += button_width(mut v, d) + BESIDE }
@@ -328,6 +329,7 @@ fn ways_out(a: App, doors: Vec<str>, from: u64, upto: u64, mut v: ui.View<Msg>) 
         match doors[n] {
             "People" => button(mut v, "people", doors[n], .OpenPeople)
             "Add library" => button(mut v, "add", doors[n], .NewLibrary)
+            "Change password" => button(mut v, "password", doors[n], .EditPassword)
             "Sign out" => button(mut v, "out", doors[n], .SignOut)
             _ => button(mut v, "tell", doors[n], .WriteReport)
         }

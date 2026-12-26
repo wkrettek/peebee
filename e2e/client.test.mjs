@@ -272,6 +272,35 @@ unset('APP-1230 someone else made the account', async s => {
   assert.equal(await account(s), 204)
   await create('ann', 'Other-Pass'); await app.see('Wrong name or password'); await app.see('Sign in', { role: 'button' })
 })
+scenario('APP-711 changing my password keeps only this device signed in', async () => {
+  const made = (await api.post('/Users/New', { Name: 'lily', Password: 'Lily-Pass' })).json
+  try {
+    const other = await api.as('tablet', 'lily', 'Lily-Pass')
+    await signIn('lily', 'Lily-Pass'); await app.click('Change password', 'button')
+    await app.fill('Current password', 'Lily-Pass'); await app.fill('New password', 'River-Pass'); await app.fill('New password again', 'different')
+    for (const box of ['Current password', 'New password', 'New password again']) assert.equal((await app.find(box)).secret, true)
+    assert.doesNotMatch(JSON.stringify(await app.controls()), /Lily-Pass|River-Pass|different/)
+    await app.click('Save password', 'button'); await app.see("The passwords don't match")
+    await app.fill('New password again', 'River-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
+    assert.equal((await other.get('/Users/Me')).status, 401)
+    await app.click('Done', 'button'); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
+    await api.as('tablet', 'lily', 'River-Pass')
+  } finally { await api.del(`/Users/${made.Id}`) }
+})
+scenario('APP-712 resetting someone else’s password signs them out', async () => {
+  const made = (await api.post('/Users/New', { Name: 'pond', Password: 'Pond-Pass' })).json
+  try {
+    const viewer = await api.as('tv', 'pond', 'Pond-Pass')
+    await home(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    assert.equal(await app.find('Reset password', 'button'), undefined)
+    await app.click('Back', 'button'); await app.click('pond', 'button'); await app.click('Reset password', 'button')
+    await app.fill('New password', 'Lake-Pass'); assert.equal(await app.find('Current password'), undefined)
+    await app.fill('New password again', 'Lake-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
+    assert.equal((await viewer.get('/Users/Me')).status, 401)
+    await app.click('Done', 'button'); await app.see('pond', { role: 'heading' })
+    await api.as('tv', 'pond', 'Lake-Pass')
+  } finally { await api.del(`/Users/${made.Id}`) }
+})
 unset('APP-42 APP-43 the first library', async s => {
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await walk(`${MEDIA}/movies`); await app.see(`Folder: ${MEDIA}/movies`)
   await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`); await app.click('shows', 'button'); await app.see(`Folder: ${MEDIA}/shows`); await app.click('Up', 'button'); await app.click('movies', 'button')

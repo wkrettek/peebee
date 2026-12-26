@@ -167,7 +167,7 @@ pub enum Screen {
 /// What an answer is for.
 @derive(Eq)
 enum Want {
-    SignIn, Views, Ignored
+    SignIn, Views, Ignored, ChangedPassword
     /// Whether there is a server at `address`, for the search number `round`, or 0 for one near this computer.
     Probe { round: u64, address: str }
     /// Whether the saved server is still where it was.
@@ -211,6 +211,8 @@ pub enum Msg {
     Pass(ui.FieldChange)
     SignIn
     SignOut
+    EditPassword, SavePassword
+    CurrentPassword(ui.FieldChange), NewPassword(ui.FieldChange), RepeatPassword(ui.FieldChange)
     /// Goes on with the server at this address.
     Choose(str)
     /// Shows the servers from this one on.
@@ -309,6 +311,7 @@ pub struct App {
     music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
+    password: PasswordForm = PasswordForm {}
     pub server: ui.TextField = ui.TextField {}
     pub name: ui.TextField = ui.TextField {}
     pub pass: ui.TextField = ui.TextField {}
@@ -571,6 +574,7 @@ fn App.leave(mut a: App, note: str) {
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
+    a.password = PasswordForm {}
     a.me.token = ""
     a.people = []
     a.unsaved = []
@@ -669,6 +673,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     // Then the film's page returns at the end.
     if w.want is .Next | .Follows { .. } && status != 200 && status != 401 { return }
     if status != 401 { a.give_back() }
+    if w.want is .ChangedPassword && status != 401 { return a.changed_password(status) }
     if w.want is .Stopped {
         // What was watched may have changed what belongs on this screen. With a place on its way back, that
         // comes first.
@@ -791,6 +796,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Genres { library } => a.got_genres(library, v)
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
+            .ChangedPassword => {}
             .Returned => a.enter()
             .Stream => a.got_stream(v)
             .Next => a.got_next(items_in(v), id)
@@ -902,6 +908,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
             if !a.held.is_empty() { a.check() }
         }
+        .EditPassword => a.edit_password()
+        .CurrentPassword(c) => { let _ = a.password.current.apply_change(unmask(a.password.current.value, c)) }
+        .NewPassword(c) => { let _ = a.password.next.apply_change(unmask(a.password.next.value, c)) }
+        .RepeatPassword(c) => { let _ = a.password.again.apply_change(unmask(a.password.again.value, c)) }
+        .SavePassword => a.save_password()
+        .Back if a.password.open => a.password = PasswordForm {}
         .SignOut => {
             // The token goes from here at once, whether or not the server can be told.
             a.ask(.Ignored, "POST", "/Sessions/Logout", "")
