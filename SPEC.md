@@ -683,6 +683,10 @@ on the slider to the frame that shows the right second. The films are 4 minutes 
 it is. Each time is the middle one of 20 jumps, and then what 1 in 20 is slower than. A jump that hasn't come
 after 20 s counts as 20 s. The files are on the same machine, which has two cores and no graphics chip.
 
+In the Linux client, `perf/duel.mjs` measures more exactly, with `e2e/eye.c`: from a real press to the first and to the
+exact picture, by the number that each picture of a film carries, in turns with mpv, and in a demanding film of two
+hours as well as in an easy one. `perf/jump.mjs` watches 60 times a second through a pipe, which adds about 40 ms.
+
 | ID | Behaviour | Jellyfin | First target |
 |---|---|---|---|
 | PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
