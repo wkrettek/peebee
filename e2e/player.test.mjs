@@ -32,8 +32,12 @@ after(async () => { eye?.close(); await person?.leave(); await door?.close(); aw
 
 /// Opens a film, does something in it, and goes back to the list.
 const watching = async (name, what) => {
-  await app.click(named(name), 'button'); eye.seen.length = 0; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
-  try { await what(truth(name)) } finally { await app.key('Escape'); if (!(await app.find('Play', 'button'))) await app.key('Escape'); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' }) }
+  // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
+  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  try { await what(truth(name)) } finally {
+    // The first press may only leave the full screen. A second one too early would leave the film's page as well.
+    await app.key('Escape'); await app.see('Play', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  }
 }
 /// Stops at the film's very start.
 const rest = async () => {
@@ -67,6 +71,15 @@ test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, 
   await until('pictures, one after another', () => new Set(eye.seen.filter(s => s.top >= 0).map(s => s.top)).size > 10, 10000)
   await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 })
+
+for (const name of ['opengop.mkv', 'vfr.mkv']) {
+  test(`APP-3494 a film shows each picture once, whole, and when it is due: ${name}`, { timeout: 30000 }, () => watching(name, async t => {
+    const seen = () => eye.seen.filter((s, i, a) => s.top >= 0 && (s.top !== a[i - 1]?.top || s.bottom !== a[i - 1]?.bottom)); await until('three seconds of film', () => seen().length > 72, 6000)
+    // The first ones may wait for the start.
+    const all = seen().slice(2), from = all[0].top; assert.deepEqual(all.map(s => [s.top, s.bottom]), t.numbers.slice(t.numbers.indexOf(from)).slice(0, all.length).map(n => [n, n]))
+    const late = all.map(s => s.t - t.times[t.numbers.indexOf(s.top)] * 1000), usual = [...late].sort((a, b) => a - b)[late.length >> 1], off = late.map(l => Math.round(l - usual)); assert.ok(off.filter(o => Math.abs(o) > 25).length <= 1, `off by ${off} ms`)
+  }))
+}
 
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
   await rest(); const places = []; for (const s of [17, 3, 12, 6, 18, 1, 9, 15, 4, 11, 2, 14.2]) places.push(await slider(s))
