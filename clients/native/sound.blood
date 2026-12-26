@@ -56,8 +56,8 @@ fn Own.sing(mut f: Own, ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, 
 }
 
 /// Plays the sound of one film after the other. In between it sleeps, and no sound server hears of it.
-fn voice(ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, bell: std.os.Fd, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { peebee.sound.Pulse } {
-    while !std.sync.Shared.with_mutex(booth, { mut b => b.closing }) {
+fn voice(ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, bell: std.os.Fd, ending: std.sync.Shared<std.sync.Mutex<bool>>) needs { peebee.sound.Pulse } {
+    while !std.sync.Shared.with_mutex(ending, { mut e => e }) {
         if std.sync.Shared.with_mutex(ear, { mut e => e.over }) { peebee.sound.Pulse.nap(bell.borrow().raw_fd(), -1) } else { peebee.sound.play(ear, bell.borrow()) }
     }
 }

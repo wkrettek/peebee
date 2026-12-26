@@ -413,8 +413,8 @@ scenario('APP-34952 another sound track', async () => {
     await app.click('Audio', 'button'); await app.see(english, { role: 'button' }); await app.click(german, 'button'); await app.gone(german, 2000); await until('the server to know', async () => (await first()) === 2, 5000)
     const at = await app.position(); assert.ok(at >= 11 && at < 25, `it is at ${at} s`); await until('it to go on', async () => (await app.position()) >= at + 1, 15000); assert.ok((await app.position()) < at + 12, 'it jumped')
     await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Audio', 'button'); await app.click(german, 'button')
-    // What can only play a file's first sound gets a stream with the other.
-    if (process.env.PEEBEE_OWN_PLAYER !== '1') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
+    // A browser, which can only play a file's first sound, gets a stream with the other.
+    if (CLIENT === 'web') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
   } finally { await api.del('/Library/VirtualFolders?name=Tongues'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-1190 a film from television has its shape and clean edges', async () => {

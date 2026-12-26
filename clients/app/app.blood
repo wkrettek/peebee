@@ -25,11 +25,9 @@ pub enum Do {
     /// Play at this speed from now on, where 1 is the usual one. Only for hosts that said they can.
     Speed { rate: f64 }
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
-    /// tells a playlist from a file. The film's size and pictures a second are 0 when they aren't
-    /// known. `guessed` says that the file has no index, so that a jump in it lands anywhere near. `sound`
-    /// is which of the file's own streams should be heard, or -1 if the server didn't say. Answer with [[Event.Media]] from
+    /// tells a playlist from a file. `sound` is which of the file's own streams should be heard, or -1 if the server didn't say. Answer with [[Event.Media]] from
     /// now on.
-    Play { url: str, hls: bool, at: f64, going: bool, width: i64, height: i64, rate: f64, guessed: bool, sound: i64 }
+    Play { url: str, hls: bool, at: f64, going: bool, sound: i64 }
     Pause
     Resume
     /// Go on with another of the file's own streams as the sound. Only for hosts that said they can.
