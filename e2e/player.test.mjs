@@ -82,8 +82,9 @@ test('APP-3497 the server goes away while a film plays, and comes back', { timeo
       const loaded = await stands(), last = loaded.at(-1), steps = loaded.slice(1).map((n, i) => n - loaded[i])
       assert.ok(loaded.length > 24, `only ${loaded.length} pictures were loaded`); assert.ok(steps.every(n => n > 0 && n < 3), `never back, and never far: ${steps}`); assert.deepEqual(steps.slice(-8), Array(8).fill(1), 'the last ones too')
       eye.seen.length = 0; await door.open(); await until('it goes on', () => shown().length > 24, 10000); assert.ok(shown()[0] > last && shown()[0] < last + 3, `after ${last} came ${shown()[0]}`); assert.ok(!(await app.find('Loading')))
-      await door.shut(); const there = (await stands()).at(-1); eye.seen.length = 0; const at = await eye.press('key Left'); await until('the part that is loaded', () => shown().length > 12, 3000)
-      assert.ok(Math.abs(shown()[0] - Math.max(0, there - 240)) < 3, `ten seconds before ${there} came ${shown()[0]}`); assert.ok(eye.seen[0].t - at < 1000, 'at once')
+      await door.shut(); const there = (await stands()).at(-1); eye.seen.length = 0; const at = await eye.press('key Left'); const back = Math.max(0, there - 240); await until('the part that is loaded', () => shown().some(n => n >= back + 12), 3000)
+      // The nearest keyframe may show first. There is one every 48 pictures.
+      assert.ok(shown().every(n => n > back - 51 && n <= there), `ten seconds before ${there} came ${shown()}`); assert.ok(shown().some(n => Math.abs(n - back) < 3), `${back} is among ${shown()}`); assert.ok(eye.seen[0].t - at < 1000, 'at once')
       await stands(); await eye.press('key space'); eye.seen.length = 0; await door.open(); await until('it is loaded', async () => !(await app.find('Loading')), 10000); assert.deepEqual(shown(), [], 'it stays paused')
     })
   } finally { await door.open(); door.always({}) }
