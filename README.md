@@ -22,6 +22,7 @@ for devices that need it, and takes over from Jellyfin. There are a web client a
 
 [The desktop app on Linux](docs/desktop-app.md) says how to install it. For one that you built yourself, with its icon and in
 the menu, put `build/peebee-native` on your `PATH` and run `cp -r build/share ~/.local/`.
+[Report a playback problem](docs/desktop-app.md#report-a-playback-problem) has steps for collecting useful details.
 
 | Command | Checks |
 |---|---|
