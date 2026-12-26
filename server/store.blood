@@ -368,6 +368,8 @@ pub struct State {
     pub port: u16 = 0
     /// The sign-ins that have opened a socket, and what those users' sockets should hear of: see `live.blood`.
     pub ears: Vec<Id> = [], pub changed: Vec<(Id, Id)> = [], pub told: u64 = 0
+    /// Who watches together, and what their sockets should hear of it: see `together.blood`.
+    pub groups: Vec<together.Group> = [], pub to_say: Vec<live.News> = []
 }
 
 @derive(sql.Row)

@@ -92,6 +92,10 @@ await part('change a film', async () => {
   await until('the old name', async () => (await page.locator('#txtName:visible').inputValue()).startsWith('Blue Reef')); await page.locator('#txtName:visible').fill('Green Reef'); await page.locator('#txtOverview:visible').fill('It changed.'); await page.locator('.dialog:visible .btnSave:visible, .formDialogFooter:visible button[type=submit]').first().click()
   await until('the new name', async () => { const i = await admin.item(id); return i.Name === 'Green Reef' && i.Overview === 'It changed.' })
 })
+await part('download a film', async () => {
+  await open((await admin.movie('Red Tide')).Id); const saved = page.waitForEvent('download'); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: /^\s*Download/ }).first().click()
+  const d = await saved; if (d.suggestedFilename() !== 'Red Tide (2019).mp4') throw Error(d.suggestedFilename()); const e = await d.failure(); if (e) throw Error(e)
+})
 await part('dashboard', async () => { await page.goto(`${url}/web/#/dashboard`); await sleep(3000); return (await page.locator('h1:visible, h2:visible, h3:visible').allInnerTexts()).slice(0, 8).join(', ') })
 await part('dashboard libraries', async () => { await page.goto(`${url}/web/#/dashboard/libraries`); await sleep(2500); return (await page.locator('.card:visible, .cardText:visible').allInnerTexts()).slice(0, 6).join(', ').replace(/\s+/g, ' ') })
 await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashboard/users`); await sleep(2500); await page.getByText(USER).first().waitFor() })

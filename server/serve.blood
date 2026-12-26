@@ -705,6 +705,10 @@ priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std
                 if user != ear.user { continue }
                 if s.lines[i].out.len() > MOST_UNREAD { s.hang_up(i, 1008) } else { s.whisper(i, text) }
             }
+            .Say { token, text } => {
+                if token != ear.token { continue }
+                if s.lines[i].out.len() > MOST_UNREAD { s.hang_up(i, 1008) } else { s.whisper(i, text) }
+            }
             .HangUp { token } => {
                 if token != ear.token { continue }
                 s.hang_up(i, 1000)
