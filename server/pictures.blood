@@ -359,6 +359,29 @@ priv fn make_room(dir: str, tag: str) -> bool needs { std.sys.Fs } fails { std.s
     afresh
 }
 
+/// Takes away what was made of films and users that are gone. Everything in these folders can be made again.
+pub fn sweep(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for dir in ["$data/pictures", "$data/previews"] {
+        if !std.sys.Fs.exists(dir)? { continue }
+        // The folders first: whatever comes to the library after this isn't among them.
+        let gone: Set<peebee.Id> = Set.new()
+        for e in std.sys.Fs.list(dir)? { if peebee.Id.parse(e.name) is .Some(id) { let _ = gone.insert(id) } }
+        let sure = std.sync.Shared.with_mutex(state) { mut st =>
+            // Until everything has been looked at once, the library may not be whole, as after an update.
+            if st.scanning || st.saving is .Some(_) || !st.task.whole() { return false }
+            for i in st.items {
+                let _ = gone.remove(i.id)
+                for v in i.versions { if peebee.Id.parse(v.key) is .Some(id) { let _ = gone.remove(id) } }
+            }
+            for u in st.users { let _ = gone.remove(u.id) }
+            for id in gone.items_view() { let _ = st.pictures.remove(id) }
+            true
+        }
+        if !sure { return }
+        for id in gone.items_view() { std.sys.Fs.remove_tree("$dir/${id.hex()}")? }
+    }
+}
+
 /// Writes a file in one step, so that a server that is killed leaves no half of one.
 pub fn keep(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.write("$path.part", bytes)?

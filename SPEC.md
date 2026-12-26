@@ -544,6 +544,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
 | IMG-766 | An administrator can give the sign-in page a picture: `POST` and `DELETE /Branding/Splashscreen`, as for other pictures (IMG-9). `GET` has it for anyone while `SplashscreenEnabled` is on in the settings, and is 404 otherwise. |
 | IMG-765 | `POST /Items/ID/Images/Backdrop/N/Index?newIndex=M` lets backdrops N and M change places, for an administrator. The order stays after a scan. A number that no backdrop has changes nothing, and a picture of another kind is 400. |
+| IMG-767 | Sizes and previews of films that are gone from the library go from the server's data folder too, after the copy of the day (UPDATE-1096). While a film's drive is away, its own stay. |
 
 ### Playing the original file
 
