@@ -48,6 +48,8 @@ export const FILMS = {
   'vfr.mkv': out => encode(out, { leave: ",select='not(eq(mod(n,5),3))'", video: ['-fps_mode', 'vfr', ...x264('ultrafast', 48)] }),
   // Longer than a player loads ahead.
   'line.mp4': out => encode(out, { seconds: 90, video: x264('veryfast', 48, '-b:v', '2M', '-minrate', '2M', '-maxrate', '2M', '-bufsize', '2M', '-x264-params', 'nal-hrd=cbr') }),
+  // Small and long, to jump about in.
+  'long.mkv': out => encode(out, { seconds: 240, video: x264('ultrafast', 96, '-bf', 2) }),
   // Large, for measuring. `plain` is easy to decode: no B-pictures, no loop filter. `real` is what films are like.
   'plain.mp4': out => encode(out, { size: '1920x1080', seconds: 240, video: x264('ultrafast', 96, '-b:v', '8M', '-maxrate', '10M', '-bufsize', '20M'), more: ['-movflags', 'faststart'] }),
   'plain.mkv': (out, need) => ff('-i', need('plain.mp4'), '-c:v', 'copy', '-c:a', 'ac3', out),

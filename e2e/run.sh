@@ -67,7 +67,7 @@ case "$what" in
   leave) TARGET=jellyfin node leave.mjs "$@" ;;
   side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;
-  wide) TARGET=peebee run wide.test.mjs ;;
+  wide) TARGET=peebee CLIENT=native run wide.test.mjs ;;
   source) run source.test.mjs ;;
   chip) run chip.test.mjs ;;
   jellyfin)
