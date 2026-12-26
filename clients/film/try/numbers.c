@@ -61,7 +61,7 @@ int main(void) {
   film = mmap(0, (size_t)open_.open.blocks * FILM_BLOCK_BYTES, PROT_READ, MAP_SHARED, 4, 0);
   pics = mmap(0, (size_t)open_.open.pictures * open_.open.picture_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, 5, 0);
   if (film == MAP_FAILED || pics == MAP_FAILED || open_.open.picture_bytes < W * H * 3 / 2) return 1;
-  say((FilmMessage){.track_info = {.duration_us = 1, .width = W, .height = H, .sar_num = 1, .sar_den = 1}}, FILM_KIND, 0);
+  say((FilmMessage){.track_info = {.duration_us = (int64_t)(open_.open.size / RECORD) * 1000000 / 24, .width = W, .height = H, .sar_num = 1, .sar_den = 1}}, FILM_KIND, 0);
   say((FilmMessage){.ready = {.tracks = 1, .seekable = 1}}, FILM_READY, 0);
   const uint64_t all = (uint64_t)open_.open.size / RECORD;
   uint64_t done = 0;

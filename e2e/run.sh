@@ -17,6 +17,7 @@
 #   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N] [--honest]   our apps, and a server that answers oddly, or only slowly
+#   e2e/run.sh film [--for SECONDS] [--seed N]   the Linux player's core: random jumps, late blocks, helpers that die
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
@@ -37,6 +38,7 @@ case "$what" in
   compare) node fuzz/compare.mjs "$@" ;;
   line) node fuzz/line.mjs "$@" ;;
   answers) node fuzz/answers.mjs "$@" ;;
+  film) node fuzz/film.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;

@@ -6,7 +6,12 @@
  *
  * All times are signed microseconds. Film time starts at zero. OPEN and
  * discovery use run 0. GOAL increases run even across helper restarts.
- * Echo the originating run even when returning work after cancellation. */
+ * Echo the originating run even when returning work after cancellation.
+ *
+ * The helper starts without arguments or environment. Descriptor 3 is the
+ * socket, 4 the film's blocks (read-only), 5 the pictures, 6 the sound ring.
+ * 0 to 2 are /dev/null and nothing else is open. After a NEED blocks come
+ * ahead without being asked for. A NEED counts whatever its run is. */
 #ifndef PEEBEE_FILM_H
 #define PEEBEE_FILM_H
 #include <stddef.h>
