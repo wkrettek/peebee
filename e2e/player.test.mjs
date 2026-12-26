@@ -13,8 +13,6 @@ import { Eye } from './eye.mjs'
 import { due, film, key, truth } from './films.mjs'
 import { Server } from './server.mjs'
 
-// As long as it has to be asked for.
-process.env.PEEBEE_OWN_PLAYER ??= '1'
 const LONG = 'line.mp4', FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
 let server, api, door, person, app, eye, room
 before(async () => {

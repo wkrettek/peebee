@@ -144,8 +144,6 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.ask_stream()
 }
 
-/// Whether files of this kind have no index, such as recordings from television.
-fn indexless(container: str) -> bool { match std.text.ascii_lower_str(container) { "ts" | "m2ts" | "mpegts" | "mpg" | "mpeg" => true, _ => false } }
 
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
@@ -197,7 +195,6 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if a.host.loud { a.todo.push(.Volume { level: a.volume() }) }
     if a.host.quick { a.todo.push(.Speed { rate: a.likes.speed }) }
     a.player.started = true
-    let (width, height, rate): (i64, i64, f64) = (0, 0, 0.0)
     a.player.tongue = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { number(s, "DefaultAudioStreamIndex") } else { -1 }
     a.player.tongues = []
     let beside: i64 = 0
@@ -208,15 +205,9 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             if truth(t, "IsExternal") { beside += 1 }
             let index = number(t, "Index")
             if text(t, "Type") == "Audio" { a.player.tongues.push(Tongue { index, stream: index - beside, name: text(t, "DisplayTitle") }) }
-            if text(t, "Type") != "Video" || width > 0 { continue }
-            width = number(t, "Width")
-            height = number(t, "Height")
-            // A DVD's dots are stretched when they are shown.
-            if t.get_view("IsAnamorphic") is .Some(x) && x.as_bool() == .Some(true) { width = stretched(text(t, "AspectRatio"), width, height) }
-            rate = if t.get_view("RealFrameRate") is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 }
         }
     }
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, width, height, rate, guessed: a.player.direct && indexless(text(s, "Container")), sound: if a.player.direct { a.player.stream_of(a.player.tongue) } else { -1 } })
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { a.player.stream_of(a.player.tongue) } else { -1 } })
     // After a film that had to be converted after all, they are here or on their way.
     if a.player.cues.is_empty() && !a.expects(.Cues) { a.fetch_cues() }
 }
@@ -243,15 +234,6 @@ fn App.mute(mut a: App, on: bool) {
     if !on && a.likes.volume < QUIET { return a.set_volume(0.5, true) }
     a.muted = on
     a.todo.push(.Volume { level: a.volume() })
-}
-
-/// How wide a picture of `height` looks in the shape `ratio`, such as `16:9`. `width` if that makes no sense.
-fn stretched(ratio: str, width: i64, height: i64) -> i64 {
-    let sides = ratio.split(":")
-    if sides.len() != 2 || height < 1 || height > 100000 { return width }
-    let (a, b) = (std.num.parse_f64(sides[0]) ?? 0.0, std.num.parse_f64(sides[1]) ?? 0.0)
-    if !(a > 0.0 && b > 0.0 && a / b < 10.0 && b / a < 10.0) { return width }
-    (height.to_f64() * a / b + 0.5).to_i64()
 }
 
 fn App.cannot_play(mut a: App) {

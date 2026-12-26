@@ -3,12 +3,12 @@
 // has to be the one of the time that the app shows, a hand on the slider has to have got where it pointed, and whoever
 // comes back finds the film where it was left.
 //   e2e/run.sh hasty [--for SECONDS] [--seed N]
-// Needs build/peebee-film (clients/film/build.sh). Without it the app would quietly play with the old player.
+// Needs build/peebee-film (clients/film/build.sh). Without it the app would have every film converted, and play none.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-Object.assign(process.env, { CLIENT: 'native', TARGET: 'peebee', PEEBEE_OWN_PLAYER: '1' })
+Object.assign(process.env, { CLIENT: 'native', TARGET: 'peebee' })
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../lib.mjs')
 const { Person } = await import('../clients.mjs'), { Server } = await import('../server.mjs'), { film } = await import('../films.mjs')
 

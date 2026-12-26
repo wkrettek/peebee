@@ -6,6 +6,10 @@ namespace peebee.native
 const BLOCKS: u64 = 512
 /// A film in pieces ends when it has come so near to the length in its list.
 const NEARLY_OVER: i64 = 150_000
+/// A gap shorter than this isn't worth a word on the screen.
+const GAP_NS: u64 = 500_000_000
+/// How often the app hears where the film is.
+const TELL_NS: u64 = 250_000_000
 /// How long a jump may take to show something before a newer one ends it.
 const GLIMPSE_NS: u64 = 300_000_000
 
@@ -504,7 +508,8 @@ fn Own.rest(f: Own) -> Option<u64> needs { std.sys.Clock } {
     .Some((until - std.num.min(until, now) + 999999) / 1000000)
 }
 
-/// `FilmScreen.put` with memory that isn't Blood's: where it starts, and how much of it there is.
+/// The next frame shows this picture, under everything that the app draws. It lies in memory that isn't Blood's, `bytes` from
+/// `at` on, and isn't needed there afterwards. `id` is its number, from 1 on. 1 if it was taken.
 extern service ScreenMemory {
     fn put(at: u64, bytes: u64, about: [ScreenPicture], id: u64) -> u64 = "peebee_screen_put"
 }
