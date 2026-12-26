@@ -27,6 +27,7 @@ const films = {
   'mpeg2.ts': 'mpeg2video', 'mpeg2.mkv': 'mpeg2video', 'mpeg2.m2ts': 'mpeg2video',
   'xvid.avi': 'mpeg4 -vtag XVID', 'divx.avi': 'mpeg4 -vtag DIVX', 'mpeg4.mp4': 'mpeg4',
   'xvid-b.avi': 'mpeg4 -vtag XVID -bf 2',
+  'h264-b.avi': h + ' -bf 2 -x264-params scenecut=0:b-adapt=0',
   'old.wmv': 'wmv2', 'camera.avi': 'mjpeg', 'camera.mov': 'mjpeg', 'theora.ogv': 'libtheora',
   'uneven.mkv': h + ' -vf setpts=PTS+floor(N/5)*3 -fps_mode passthrough',
   'wide.mp4': h + ' -vf setsar=4/3', 'turned.mov': h, 'late.ts': h + ' -output_ts_offset 7',
@@ -47,6 +48,7 @@ const sound = {
 }
 const source = join(root, 'clients/film/try/hear.c')
 const all = Object.keys(films)
+required.add('h264-b.avi')
 // A checkout before #418 has neither sound output nor its test driver.
 if (existsSync(source) || JSON.parse(execFileSync(helper, ['--kinds'])).audio?.length) {
   smoke.push('stereo.mov')
@@ -173,6 +175,13 @@ function trial(name) {
   if (name === 'xvid-b.avi' && (!video[0].has_b_frames || +video[0].start_time !== 0 || frames[0].us !== 40000))
     throw Error('expected a delayed first AVI picture')
   const goals = frames.map(f => f.us)
+  if (name === 'h264-b.avi') {
+    const end = Math.round(+container.duration * 1e6)
+    const last = frames.at(-1).us
+    if (frames[0].us <= 0 || end !== frames.at(-2).us || last <= end)
+      throw Error('expected an AVI with a delayed start and a short container duration')
+    goals.push(0, frames[0].us - 1, end + Math.floor((last - end) / 2), last)
+  }
   if (name === 'late-video.mp4') {
     const first = frames[0].us
     if (first !== 240000) throw Error('unexpected first picture time')

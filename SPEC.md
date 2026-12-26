@@ -953,6 +953,8 @@ When an AVI's first picture is later than its reported start, a jump
 before that picture shows it at its actual time and marks it NEAREST.
 The last delayed picture of an AVI can lack a time. If it decodes cleanly,
 its duration gives it the next place after the preceding picture.
+If an AVI reports a shorter duration than its decoded pictures cover,
+a jump in that remaining time stays exact, and playback can continue.
 The helper sends a film's quarter-turn to the screen and preserves each
 decoded picture's field order, including top-first and bottom-first.
 

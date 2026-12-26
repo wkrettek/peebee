@@ -1124,6 +1124,8 @@ broken:
         if (found) {
             int past_end = f.format->duration > 0 && next.goal.at_us >= f.format->duration &&
                 f.time < next.goal.at_us;
+            // Reordered AVI pictures can outlast the duration in the header.
+            if (past_end && f.avi && (f.frame->buf[0] || covers(&f, next.goal.at_us))) past_end = 0;
             int done = deliver(&f, &picture_number, past_end);
 #ifdef FILM_CHIP
             if (!done) goto broken;
