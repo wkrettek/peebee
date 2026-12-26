@@ -1005,7 +1005,8 @@ describe('newer pictures', 120000, ({ test, before, after }) => {
     const make = (name, ...how) => { const d = join(root, `${name} (2024)`); mkdirSync(d, { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=20', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20', '-g', '48', ...how, join(d, `${name} (2024).mkv`)], { stdio: 'ignore' }) }
     make('Aurora', '-c:v', 'libsvtav1', '-preset', '12', '-pix_fmt', 'yuv420p10le', '-c:a', 'libopus')
     make('Heron', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=48:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-c:a', 'eac3')
-    make('Egret', '-c:v', 'libsvtav1', '-preset', '12', '-s', '3840x2160', '-t', '2', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc', '-c:a', 'libopus')
+    // Some versions of SVT-AV1 drop the colour tags. Write BT.2020 and HLG into the AV1 header too.
+    make('Egret', '-c:v', 'libsvtav1', '-preset', '12', '-s', '3840x2160', '-t', '2', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67', '-colorspace', 'bt2020nc', '-bsf:v', 'av1_metadata=color_primaries=9:transfer_characteristics=18:matrix_coefficients=9', '-c:a', 'libopus')
     make('Vireo', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-c:a', 'libopus')
     assert.equal((await addLibrary(api, 'Newer', 'movies', root)).status, 204)
     const find = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root) && i.RunTimeTicks > 0)
