@@ -311,6 +311,8 @@ pub struct State {
     priv uploads: Map<Id, Upload> = Map.new()
     /// What people changed about the other pictures, by item, the oldest first.
     priv extras: Map<Id, Vec<Extra>> = Map.new()
+    /// What an administrator has set.
+    pub settings: settings.Settings = settings.Settings.usual()
     /// The data folder.
     pub data: str = ""
     /// How many files the last scan of everything couldn't list for their names.
@@ -392,6 +394,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT id, name, hash, admin, prefers, rights FROM users".query_as<UserRow>()? {
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
+    st.settings = settings.load()?
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
