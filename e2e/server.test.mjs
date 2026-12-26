@@ -1159,7 +1159,7 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
 describe('what a film says about itself', { concurrency: false }, () => {
   before(filled)
   after(async () => { await api.del('/Library/VirtualFolders?name=Local') })
-  test('LIB-780 LIB-781 film titles, years and plots from disk', async () => {
+  test('LIB-780 LIB-781 LIB-782 film metadata from disk', async () => {
     const root = join(tmp, 'local'), source = file('Red Tide (2019)'), tagged = join(tmp, 'tagged.mp4')
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', '-metadata', 'description=Inside the film', tagged])
     const put = (name, from) => {
@@ -1168,8 +1168,11 @@ describe('what a film says about itself', { concurrency: false }, () => {
       return join(dir, name + '.nfo')
     }
     writeFileSync(put('Bay (2004)', tagged), '<movie><title>Other</title></movie>')
-    writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year></movie>')
-    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><actor><name>Someone</name></actor></movie>')
+    writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year>' +
+      '<genre>Drama</genre><genre>Action / Adventure</genre><genre>DRAMA</genre><studio>First &amp; Co.</studio><studio>FIRST &amp; CO.</studio>' +
+      '<actor><name>Bea Actor</name><role>Captain</role><order>3</order></actor><actor><name>Ann Actor</name><role>Pilot</role><order>1</order></actor>' +
+      '<director>Dee Dir</director><writer>Wes Writer</writer></movie>')
+    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><genre>drama</genre><studio>First &amp; Co.</studio><actor><name>Bea Actor</name><role>Guest</role></actor></movie>')
     put('Sea (2006)', source)
     const embed = (name, ext, ...tags) => {
       const dir = join(root, name); mkdirSync(dir)
@@ -1190,8 +1193,27 @@ describe('what a film says about itself', { concurrency: false }, () => {
       ['Shore (2007)', 2007, 'The full story'], ['Squall (2008)', 2008, 'Wind and rain'], ['Tide (2009)', 2009, 'High water'],
       ['Wave (2010)', 2010, 'Rising seas']
     ])
-    assert.equal((await api.item(films[1].Id)).Overview, 'Waves & wind')
-    assert.ok((await list('')).every(i => i.Overview === undefined))
+    const namesOf = items => items.map(i => i.Name)
+    const people = items => items.map(i => [i.Name, i.Role, i.Type])
+    const bay = await api.item(films[1].Id)
+    assert.equal(bay.Overview, 'Waves & wind')
+    assert.deepEqual(bay.Genres, ['Drama', 'Action', 'Adventure'])
+    assert.deepEqual(namesOf(bay.GenreItems), bay.Genres)
+    assert.deepEqual(namesOf(bay.Studios), ['First & Co.'])
+    assert.deepEqual(people(bay.People), [
+      ['Ann Actor', 'Pilot', 'Actor'], ['Bea Actor', 'Captain', 'Actor'], ['Dee Dir', '', 'Director'], ['Wes Writer', '', 'Writer']
+    ])
+    const [coral, listedBay, sea] = await list('Genres,Studios,People')
+    for (const field of ['Genres', 'GenreItems', 'Studios', 'People']) {
+      assert.deepEqual(listedBay[field], bay[field])
+      assert.deepEqual(sea[field], [])
+    }
+    assert.deepEqual(people(coral.People), [['Bea Actor', 'Guest', 'Actor']])
+    for (const [first, second] of [[coral.GenreItems[0], bay.GenreItems[0]], [coral.Studios[0], bay.Studios[0]], [coral.People[0], bay.People[1]]]) {
+      assert.match(first.Id, /^[a-f0-9]{32}$/)
+      assert.equal(first.Id, second.Id)
+    }
+    assert.ok((await list('')).every(i => ['Overview', 'Genres', 'GenreItems', 'Studios', 'People'].every(field => i[field] === undefined)))
     for (const [has, expected] of [[true, ['Coral', 'Rock & Roll', 'Shore', 'Squall', 'Tide', 'Wave']], [false, ['Sea']]]) {
       assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)
     }
@@ -1488,6 +1510,28 @@ describe('watch state', { concurrency: false }, () => {
       const set = async t => [await status(api.post(`${T}/${id}/Triggers`, t)), (await one()).Triggers], plan = [{ Type: 'DailyTrigger', TimeOfDayTicks: 72000000000 }, { Type: 'WeeklyTrigger', TimeOfDayTicks: 0, DayOfWeek: 'Sunday', MaxRuntimeTicks: 36000000000 }, { Type: 'IntervalTrigger', IntervalTicks: 9000000000 }, { Type: 'StartupTrigger' }]
       assert.deepEqual(await set(plan), [204, plan]); for (const bad of [[{ Type: 'Moon' }], [{ Type: 'IntervalTrigger' }], [{ Type: 'DailyTrigger' }], {}]) assert.deepEqual(await set(bad), [400, plan]); assert.deepEqual(await set([]), [204, []])
     } finally { await api.post(`${T}/${id}/Triggers`, [{ Type: 'IntervalTrigger', IntervalTicks: 432000000000 }]); socket.close() }
+  })
+  test('SYS-7400 SYS-7401 SYS-7402 what happened, and the log', async () => {
+    const E = '/System/ActivityLog/Entries', all = async (q = '') => (await api.get(E + q)).json, last = (await all('?limit=1')).Items[0]?.Id ?? 0, film = await api.movie('Long Drift'), [episode] = await api.episodes()
+    const secret = 'turtle-Pass', made = (await api.post('/Users/New', { Name: 'turtle', Password: secret })).json, stranger = api.anon('beach'); await stranger.signIn('turtle', 'wrong-turtle-Pass'); await stranger.signIn('my-secret-in-the-wrong-box', 'x')
+    const t = await api.anon('beach').as('beach', 'turtle', secret); for (const i of [film, episode]) { await t.report('', i.Id, 0); await t.report('/Progress', i.Id, 2); await t.report('/Stopped', i.Id, 3) }
+    await t.post('/Sessions/Logout'); await api.del(`/Users/${made.Id}`)
+    const news = await until('all of it', async () => { const l = (await all()).Items.filter(i => i.Id > last && /turtle/.test(i.Name)); return l.length >= 11 && l }), of = i => [i.Type, i.Name.replace(/ \(\d{4}\)/, ''), i.Severity, i.UserId === made.Id, i.ItemId ?? ''], happened = news.map(of)
+    const show = `Fin Tales - ${episode.Name}`, expected = [
+      ['UserCreated', 'User turtle has been created', 'Information', true, ''], ['UserPasswordChanged', 'Password has been changed for user turtle', 'Information', true, ''], ['AuthenticationFailed', 'Failed login attempt from turtle', 'Error', false, ''],
+      ['SessionStarted', 'turtle is online from node', 'Information', true, ''], ['AuthenticationSucceeded', 'turtle successfully authenticated', 'Information', true, ''],
+      ['VideoPlayback', 'turtle is playing Long Drift on node', 'Information', true, film.Id], ['VideoPlaybackStopped', 'turtle has finished playing Long Drift on node', 'Information', true, film.Id], ['VideoPlayback', `turtle is playing ${show} on node`, 'Information', true, episode.Id], ['VideoPlaybackStopped', `turtle has finished playing ${show} on node`, 'Information', true, episode.Id],
+      ['SessionEnded', 'turtle has disconnected from node', 'Information', true, ''], ['UserDeleted', 'User turtle has been deleted', 'Information', false, '']]
+    assert.deepEqual(happened.map(String).sort(), expected.map(String).sort()); assert.equal(happened[0][0], 'UserDeleted'); assert.equal(news.find(i => i.Type === 'AuthenticationFailed').ShortOverview, 'IP address: 127.0.0.1'); assert.ok(Math.abs(Date.now() - Date.parse(news[0].Date)) < 60000)
+    // Searching, sorting and reading in parts.
+    const total = (await all()).TotalRecordCount, count = async q => (await all(q)).TotalRecordCount
+    assert.deepEqual([await count('?type=UserDeleted&name=TURTLE'), await count('?severity=Error&name=turtle'), await count('?maxDate=2020-01-01'), await count(`?minDate=${new Date(Date.now() + 60000).toISOString()}`), await count('?hasUserId=true') + await count('?hasUserId=false')], [1, 1, 0, 0, total])
+    const part = await all('?startIndex=2&limit=3'); assert.deepEqual([part.Items.length, part.StartIndex, part.TotalRecordCount], [3, 2, total]); assert.deepEqual(part.Items, (await all()).Items.slice(2, 5)); assert.ok(await count(`?username=${USER}`) > 0)
+    const names = (await all('?sortBy=Type&sortOrder=Ascending')).Items.map(i => i.Type); assert.deepEqual(names, [...names].sort()); assert.equal((await api.get(`${E}?sortBy=Moon`)).status, 400)
+    const logs = (await api.get('/System/Logs')).json, log = await api.get(`/System/Logs/Log?name=${logs[0].Name}`); assert.match(logs[0].Name, /^log_\d{8}\.log$/); assert.ok(logs[0].Size > 0 && log.text.length > 0); assert.match(log.headers.get('content-type'), /^text\/plain/)
+    for (const [name, code] of [['', 400], ['none.log', 404], ['../peebee.db', 404], ['%2Fetc%2Fpasswd', 404]]) assert.equal((await api.get(`/System/Logs/Log?name=${name}`)).status, code)
+    if (TARGET === 'peebee') { assert.match(log.text, /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] peebee: http:/m); assert.equal(statSync(join(server.dir, 'log')).mode & 0o077, 0) }
+    for (const text of [JSON.stringify(await all()), ...(TARGET === 'peebee' ? [log.text] : [])]) for (const no of [secret, 'wrong-turtle-Pass', 'wrong-box', t.token, api.token]) assert.ok(!text.includes(no), no)
   })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
@@ -2246,8 +2290,9 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     const said = { Name: 'The Long One', OriginalTitle: 'Marea', ProductionYear: 1999, Overview: 'Of water.', OfficialRating: 'TV-14-LV', CommunityRating: 7.5, Tags: ['wet'], Taglines: ['Splash'], ProviderIds: { Imdb: 'tt123' } }, look = async () => { const i = await api.item(id); return Object.fromEntries([...Object.keys(said), 'SortName'].map(n => [n, i[n]])) }
     // As Jellyfin's web client sends it.
     assert.equal(await change({ ...said, ForcedSortName: 'zzz', ProductionYear: '1999', CommunityRating: '7.5', CriticRating: '', PremiereDate: null, ProviderIds: { Imdb: 'tt123', Tmdb: '' } }), 204); const now = { ...said, SortName: 'zzz' }; assert.deepEqual(await look(), now); assert.equal(await sees(), false)
+    assert.equal(await change({ Genres: ['Sea', 'Drama'], Studios: [{ Name: 'Kelp' }], People: [{ Name: 'Ann Chovy', Role: 'Cook', Type: 'Actor' }] }), 204); const made = async () => { const i = await api.item(id); return [i.Genres, i.GenreItems.map(g => g.Name), i.Studios.map(x => x.Name), i.People.map(x => [x.Name, x.Role, x.Type])] }, cast = [['Sea', 'Drama'], ['Sea', 'Drama'], ['Kelp'], [['Ann Chovy', 'Cook', 'Actor']]]; assert.deepEqual(await made(), cast)
     assert.deepEqual([names(await api.items('recursive=true&searchTerm=long one')), names(await api.movies()).at(-1), (await api.items('recursive=true&includeItemTypes=Movie&years=1999')).Items.length], [['The Long One'], 'The Long One', 1])
-    await api.post('/Library/Refresh'); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active')); await server.restart(); assert.deepEqual(await look(), now)
+    await api.post('/Library/Refresh'); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active')); await server.restart(); assert.deepEqual([await look(), await made()], [now, cast])
     assert.equal((await api.post(`/Items/${id}`, { Name: 'Bare' })).status, 204); const bare = await look(); assert.deepEqual([bare.Name, bare.ProductionYear, bare.Overview, bare.OfficialRating, bare.Tags, bare.ProviderIds], ['Bare', undefined, undefined, undefined, ['wet'], { Imdb: 'tt123' }]); assert.equal(await sees(), true)
     assert.equal(await change({ Tags: ['Scary'] }), 204); assert.equal(await sees(), false)
     const [e] = await api.episodes(), show = e.SeriesId, [ep, sh] = [await api.item(e.Id), await api.item(show)]; assert.deepEqual([await change({ Name: 'Finny', OfficialRating: 'TV-MA' }, show), await change({ Name: 'Pilot', IndexNumber: 9 }, e.Id)], [204, 204])

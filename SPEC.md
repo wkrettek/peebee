@@ -250,6 +250,9 @@ names, users and what anyone watches are never sent.
 | SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
 | SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
 | SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
+| SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
+| SYS-7401 | A failed sign-in is only written down if there is such a user, because people type their password in the wrong box. No password and no token is ever in there, nor in the log. |
+| SYS-7402 | The log goes to whoever started the server, as before, and to a file for each day in `log`, in the data folder. Only the server's user may read them. An administrator can list and read those of the last three days (`/System/Logs`). |
 
 One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 
@@ -346,7 +349,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-750 | An administrator can rename a library. Everything in it stays, with what was watched and who may see it. A name that is taken is 409, none is 400, and a library that isn't there is 404. |
 | LIB-751 | An administrator can give a library another folder, or take one away. With the next scan its films come, or go. The files are never touched. A folder that isn't there is 404. |
 | LIB-752 | An administrator can change what LIB-14 says of a library later, too. Others get 403 for all of these. |
-| LIB-753 | An administrator can change what is known about a film, a show, a season or an episode, and the name of a playlist or a collection (`POST /Items/ID`): its name, year, number, plot, rating, tags, and what it sorts by. Apps send the whole item back. What is missing is then empty, but lists that are missing stay. It outlasts scans and restarts, search finds the new name, and the films' folders are never touched. Others get 403. |
+| LIB-753 | An administrator can change what is known about a film, a show, a season or an episode, and the name of a playlist or a collection (`POST /Items/ID`): its name, year, number, plot, rating, tags, genres, studios and people, and what it sorts by. Apps send the whole item back. What is missing is then empty, but lists that are missing stay. It outlasts scans and restarts, search finds the new name, and the films' folders are never touched. Others get 403. |
 | LIB-754 | A changed rating or tag counts for everyone's limits at once (LIMIT-6). A show's goes for its episodes. |
 | LIB-755 | `POST /Items/ID/Refresh` looks at an item's files again, and with `replaceAllMetadata=true` what was changed is forgotten. |
 | LIB-756 | `/Localization/ParentalRatings` has every rating that Jellyfin knows in the United States, with its age, and `/Items/ID/MetadataEditor` has all that an app needs to change an item. |
@@ -365,6 +368,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
 | LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
 | LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
+| LIB-782 | A movie's NFO supplies its genres, studios, actors and their roles, directors and writers. Genres separated by slashes are listed separately. Repeated genres and studios keep the first spelling. Actors with an order number come first in numerical order. Other actors keep their file order. The movie page includes them. Movie lists include `Genres` and `GenreItems` when asked for `Genres`, `Studios` when asked for it, and `People` when asked for it. The same genre, studio or person has the same ID on different movies. |
 
 ### Browsing
 

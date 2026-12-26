@@ -96,8 +96,10 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     let source = peebee.Id.parse(peebee.field(body, "MediaSourceId"))
     // A longer cut ends later.
     let length = if !i.versions.is_empty() && st.file(id, source) is .Some(v) { v.media.ticks } else { i.media.ticks }
+    let story: Option<peebee.Item> = if moment == .Progress { .None } else { .Some(i.to_owned()) }
     // Before it is known whether the report has a position: changing tracks is news enough.
     if moment == .Progress { st.choose(user, id, source, track(body, "AudioStreamIndex"), track(body, "SubtitleStreamIndex"))? }
+    if story is .Some(film) { peebee.activity.played(mut st, user, film, a.user()?.token, moment == .Start) }
     let old = st.watch(user, id)
     let w = peebee.Watch { last: std.sys.Clock.wall().ns, ..old }
     match moment {
