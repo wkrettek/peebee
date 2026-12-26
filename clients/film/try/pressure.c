@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sched.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -103,11 +104,16 @@ static FilmMessage until(unsigned kind, uint64_t *loan) {
                 check_sandbox = 0;
             }
             if (stall && m.run == 1) {
-                // Withhold the index. The helper has to reopen from byte 0.
+                // Withhold the index. As long as this place is wanted the
+                // helper waits, because the line may only be slow. A new
+                // goal gets through at once: it reopens from byte 0.
                 stall = 0;
+                struct pollfd quiet = { .fd = conn, .events = POLLIN };
+                assert(poll(&quiet, 1, 700) == 0);
+                jump(2, 61000000);
+                assert(poll(&quiet, 1, 200) == 1);
                 m = read_message();
                 assert(m.kind == FILM_NEED && m.need.byte == 0);
-                jump(2, 61000000);
             }
             // Replace the very first seek while FFmpeg is reading the index.
             if (m.run == 1 && kind == FILM_PICTURE && m.need.byte > 0 && interrupt) {
