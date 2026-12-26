@@ -23,13 +23,13 @@ cd peebee-app-0.1.0-linux-x86-64
 cp -r bin lib share ~/.local/
 ```
 
-It is in the menu as Peebee, perhaps only after you have signed in to the desktop again. From a terminal, it is
+It is in the menu as Peebee. From a terminal, it is
 `~/.local/bin/peebee-native`.
 
 **Update:** the same again with the new archive. **Remove:** delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
 `~/.local/share/applications/peebee.desktop` and `~/.local/share/icons/hicolor/scalable/apps/peebee.svg`.
 
-If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
+If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
 
 ## Report a playback problem
 

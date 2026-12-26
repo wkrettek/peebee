@@ -137,10 +137,10 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         whose.push(r.user)
         limits.push(peebee.rights.Rights { age: r.age, finer: r.finer, most: std.num.max(r.most ?? 0, 0), together: match r.together ?? 0 { 0 => peebee.together.EVERYTHING, 1 => "JoinGroups", _ => "None" } })
     }
-    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 10 is deleting films, 11 is downloading, 14 is using any device and 16 is seeing every library.
+    // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 10 is deleting films, 11 is downloading, 14 is using any device, 16 is seeing every library and 18 is telling other people's devices what to do.
     for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {
         let .Some(at) = whose.find_index({ w => w == r.user }) else { continue }
-        if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } else if r.kind == 10 { limits[at].deletes = .Some(true) } } else {
+        if r.value != 0 { if r.kind == 0 { admins.push(r.user) } else if r.kind == 2 { limits[at].off = true } else if r.kind == 10 { limits[at].deletes = .Some(true) } else if r.kind == 18 { limits[at].steers = true } } else {
             match r.kind {
                 10 => limits[at].deletes = .Some(false)
                 4 => limits[at].home = true

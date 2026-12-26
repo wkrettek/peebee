@@ -1,0 +1,148 @@
+/// One app tells another what to do: what to play, to pause, to show a message. It goes over the other's WebSocket.
+namespace peebee.steer
+
+priv const HOW: [str; 5] = ["PlayNow", "PlayNext", "PlayLast", "PlayInstantMix", "PlayShuffle"]
+priv const STEPS: [str; 9] = ["Stop", "Pause", "Unpause", "NextTrack", "PreviousTrack", "Seek", "Rewind", "FastForward", "PlayPause"]
+priv const COMMANDS: [str; 42] = ["MoveUp", "MoveDown", "MoveLeft", "MoveRight", "PageUp", "PageDown", "PreviousLetter", "NextLetter", "ToggleOsd", "ToggleContextMenu", "Select", "Back", "TakeScreenshot", "SendKey", "SendString", "GoHome"
+    "GoToSettings", "VolumeUp", "VolumeDown", "Mute", "Unmute", "ToggleMute", "SetVolume", "SetAudioStreamIndex", "SetSubtitleStreamIndex", "ToggleFullscreen", "DisplayContent", "GoToSearch", "DisplayMessage", "SetRepeatMode", "ChannelUp"
+    "ChannelDown", "Guide", "ToggleStats", "PlayMediaSource", "PlayTrailers", "SetShuffleQueue", "PlayState", "PlayNext", "ToggleOsdMenu", "Play", "SetMaxStreamingBitrate"]
+
+/// Whether `me` may tell the devices of `user` what to do.
+pub fn may(me: peebee.Me, user: peebee.Id, st: peebee.State) -> bool { me.admin || me.id == user || (if st.user(me.id) is .Some(u) { u.rights.steers } else { false }) }
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+    // The last word says what to do, and there are many.
+    let command = ""
+    for start in ["POST sessions/*/playing/", "POST sessions/*/command/", "POST sessions/*/system/"] { if a.route.starts_with(start) { command = a.route[start.len()..].clone() } }
+    match a.route {
+        "POST sessions/*/playing" => play(a, mut st)?
+        "POST sessions/*/command" => {
+            let v = peebee.body_of(req)?
+            let to = target(a, st)?
+            general(a.user()?.id.hex(), to, named(COMMANDS, peebee.field(v, "Name"))?, arguments(v), mut st)
+        }
+        "POST sessions/*/message" => {
+            let v = peebee.body_of(req)?
+            let to = target(a, st)?
+            let text = plain(v, "Text") ?? fail peebee.Refuse { status: 400 }
+            let said: Vec<(str, str)> = [("Header", plain(v, "Header") ?? "Message from Server"), ("Text", text)]
+            if plain(v, "TimeoutMs") is .Some(ms) { said.push(("TimeoutMs", ms)) }
+            general(NOBODY, to, "DisplayMessage", said, mut st)
+        }
+        "POST sessions/*/viewing" => {
+            let to = target(a, st)?
+            let said: Vec<(str, str)> = []
+            for name in ["ItemId", "ItemName", "ItemType"] {
+                let value = a.q(name) ?? ""
+                if value.is_empty() { fail peebee.Refuse { status: 400 } }
+                said.push((name.clone(), value))
+            }
+            general(NOBODY, to, "DisplayContent", said, mut st)
+        }
+        _ => {
+            if command.is_empty() { return .None }
+            let to = target(a, st)?
+            if a.route.starts_with("POST sessions/*/playing/") {
+                let j = begin("Playstate", mut st)
+                j.s("Command", named(STEPS, command)?)
+                j.n_opt("SeekPositionTicks", a.q_int("seekPositionTicks")?)
+                j.id("ControllingUserId", a.user()?.id)
+                send(to, move j, mut st)
+            } else { general(a.user()?.id.hex(), to, named(COMMANDS, command)?, [], mut st) }
+        }
+    }
+    .Some(peebee.status(204))
+}
+
+/// Who is told by a message, and by a page: Jellyfin doesn't say.
+priv const NOBODY: str = "00000000000000000000000000000000"
+
+/// The sign-in that is meant, if whoever asks may tell it something and it can hear that.
+priv fn target(a: peebee.Ask, st: peebee.State) -> peebee.Session fails { peebee.Refuse } {
+    let me = a.user()?
+    let there = st.sessions.values().filter({ s => peebee.devices.session_id(s, st) == a.ids[0] })
+    if there.is_empty() { fail peebee.Refuse { status: 404 } }
+    if !may(me, there[0].user, st) { fail peebee.Refuse { status: 403 } }
+    for s in there { if st.ears.contains(s.token) { return s.clone() } }
+    fail peebee.Refuse { status: 404 }
+}
+
+/// How the API writes `word`, which may come in small letters.
+priv fn named(list: [str], word: str) -> str fails { peebee.Refuse } {
+    for one in list { if one.eq_ignore_ascii_case(word) { return one.clone() } }
+    fail peebee.Refuse { status: 400 }
+}
+
+priv fn begin(kind: str, mut st: peebee.State) -> peebee.J {
+    let j = peebee.J.new()
+    peebee.live.begin(mut j, kind, mut st)
+    j.open("{")
+    j
+}
+priv fn send(to: peebee.Session, move j: peebee.J, mut st: peebee.State) {
+    j.close("}")
+    j.close("}")
+    st.to_say.push(.One { token: to.token, text: j.text_of() })
+}
+
+priv fn general(from: str, to: peebee.Session, name: str, said: Vec<(str, str)>, mut st: peebee.State) {
+    let j = begin("GeneralCommand", mut st)
+    j.s("Name", name)
+    j.s("ControllingUserId", from)
+    j.key("Arguments")
+    j.open("{")
+    for (key, value) in said { j.s(key, value) }
+    j.close("}")
+    send(to, move j, mut st)
+}
+/// Apps are told everything as text, also numbers.
+priv fn plain(v: std.json.Value, name: str) -> Option<str> {
+    let x = v.get_view(name) ?? return .None
+    if x.as_str() is .Some(text) { return .Some(text.clone()) }
+    if x.as_i64() is .Some(n) { return .Some("$n") }
+    if x.as_bool() is .Some(on) { return .Some(if on { "True" } else { "False" }) }
+    .None
+}
+priv fn arguments(v: std.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let all = v.get_view("Arguments") ?? return out
+    let .Object { keys, .. } = all else { return out }
+    for n in 0..keys.len() { if plain(all, keys[n]) is .Some(value) && !out.any({ x => x.0 == keys[n] }) { out.push((keys[n].clone(), value)) } }
+    out
+}
+
+priv fn play(a: peebee.Ask, mut st: peebee.State) fails { peebee.Refuse } {
+    let how = named(HOW, a.q("playCommand") ?? "")?
+    let to = target(a, st)?
+    let .Some(viewer) = st.user(to.user) else { fail peebee.Refuse { status: 404 } }
+    if viewer.rights.mute { fail peebee.Refuse { status: 400 } }
+    let asked: Vec<str> = []
+    for text in a.q_all("itemIds") { if peebee.Id.parse(text) is .Some(id) { asked.push(id.hex()) } }
+    let films = peebee.lists.films(asked, a.user()?.id, st, false)?
+    // The next episodes follow by themselves.
+    if films.len() == 1 && viewer.prefers.next_episode && peebee.Id.parse(films[0]) is .Some(id) && st.item(id) is .Some(i) && i.kind is .Episode && i.series is .Some(show) {
+        let on = false
+        for n in st.watch_order(show) {
+            if on { films.push(st.items[n].id.hex()) }
+            on = on || st.items[n].id == id
+        }
+    }
+    films.retain { text => if peebee.Id.parse(text) is .Some(id) { st.sees(viewer.id, id) } else { false } }
+    if films.is_empty() || how == "PlayInstantMix" { fail peebee.Refuse { status: 404 } }
+    if how == "PlayShuffle" {
+        st.told += 1
+        films.sort_by_key({ text => st.secret.id("Shuffle", "${st.told}/$text").hex() })
+        how = "PlayNow"
+    }
+    let (from, source, sound, subtitle, first) = (a.q_int("startPositionTicks")?, a.q("mediaSourceId"), a.q_int("audioStreamIndex")?, a.q_int("subtitleStreamIndex")?, a.q_int("startIndex")?)
+    let j = begin("Play", mut st)
+    j.raw("ItemIds", std.json.encode<Vec<str>>(films))
+    j.n_opt("StartPositionTicks", from)
+    j.s("PlayCommand", how)
+    j.id("ControllingUserId", a.user()?.id)
+    j.n_opt("SubtitleStreamIndex", subtitle)
+    j.n_opt("AudioStreamIndex", sound)
+    if source is .Some(s) { j.s("MediaSourceId", s) }
+    j.n_opt("StartIndex", first)
+    send(to, move j, mut st)
+}

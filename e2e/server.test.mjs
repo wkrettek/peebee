@@ -4,10 +4,10 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
-import { networkInterfaces, tmpdir } from 'node:os'
+import { hostname, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
@@ -610,6 +610,8 @@ describe('libraries and browsing', 60000, ({ test, before }) => {
     assert.deepEqual(await find('hasSubtitles=true'), wide.filter(x => x[2]).map(x => x[0])); assert.deepEqual(await find('hasSubtitles=false'), wide.filter(x => !x[2]).map(x => x[0]))
     assert.deepEqual(await find('imageTypes=Primary'), ['Red Tide']); assert.deepEqual(await find('imageTypes=Backdrop'), []); assert.deepEqual(await find('is4K=true'), []); assert.deepEqual(await find('is4K=false'), differs({ jellyfin: [], peebee: all }))
     assert.deepEqual(await find(`adjacentTo=${(await api.movie('A Green Sea')).Id}`), ['Deep Trench', 'A Green Sea', 'Long Drift'])
+    // A show has what any of its episodes has.
+    for (const type of ['Series', 'Season']) for (const [q, n] of [['audioLanguages=und', 1], ['audioLanguages=jpn', 0], ['hasSubtitles=true', 0], ['hasSubtitles=false', 1], ['isHd=true', 0], ['isHd=false', 1]]) assert.equal((await api.items(`recursive=true&includeItemTypes=${type}&${q}`)).Items.length, n && (type === 'Season' ? 2 : 1), `${type} ${q}`)
     const episodes = async q => names(await api.items(`recursive=true&includeItemTypes=Episode&sortBy=SortName&${q}`)); assert.deepEqual(await episodes('indexNumber=1'), ['Fin Tales S01E01', 'Fin Tales S02E01']); assert.deepEqual(await episodes('parentIndexNumber=2'), ['Fin Tales S02E01'])
   })
   test('BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts', async () => {
@@ -1659,14 +1661,14 @@ describe('watch state', 60000, ({ test, before }) => {
     const E = '/System/ActivityLog/Entries', all = async (q = '') => (await api.get(E + q)).json, last = (await all('?limit=1')).Items[0]?.Id ?? 0, film = await api.movie('Long Drift'), [episode] = await api.episodes()
     const secret = 'turtle-Pass', made = (await api.post('/Users/New', { Name: 'turtle', Password: secret })).json, stranger = api.anon('beach'); await stranger.signIn('turtle', 'wrong-turtle-Pass'); await stranger.signIn('my-secret-in-the-wrong-box', 'x')
     const t = await api.anon('beach').as('beach', 'turtle', secret); for (const i of [film, episode]) { await t.report('', i.Id, 0); await t.report('/Progress', i.Id, 2); await t.report('/Stopped', i.Id, 3) }
-    await t.post('/Sessions/Logout'); await api.del(`/Users/${made.Id}`)
-    const news = await until('all of it', async () => { const l = (await all()).Items.filter(i => i.Id > last && /turtle/.test(i.Name)); return l.length >= 11 && l }), of = i => [i.Type, i.Name.replace(/ \(\d{4}\)/, ''), i.Severity, i.UserId === made.Id, i.ItemId ?? ''], happened = news.map(of)
+    await t.get(`/Items/${film.Id}/Download`, { headers: { Range: 'bytes=0-9' } }); await t.post('/Sessions/Logout'); await api.del(`/Users/${made.Id}`)
+    const news = await until('all of it', async () => { const l = (await all()).Items.filter(i => i.Id > last && /turtle/.test(i.Name)); return l.length >= 12 && l }), of = i => [i.Type, i.Name.replace(/ \(\d{4}\)/, ''), i.Severity, i.UserId === made.Id, i.ItemId ?? ''], happened = news.map(of)
     const show = `Fin Tales - ${episode.Name}`, expected = [
       ['UserCreated', 'User turtle has been created', 'Information', true, ''], ['UserPasswordChanged', 'Password has been changed for user turtle', 'Information', true, ''], ['AuthenticationFailed', 'Failed login attempt from turtle', 'Error', false, ''],
       ['SessionStarted', 'turtle is online from node', 'Information', true, ''], ['AuthenticationSucceeded', 'turtle successfully authenticated', 'Information', true, ''],
       ['VideoPlayback', 'turtle is playing Long Drift on node', 'Information', true, film.Id], ['VideoPlaybackStopped', 'turtle has finished playing Long Drift on node', 'Information', true, film.Id], ['VideoPlayback', `turtle is playing ${show} on node`, 'Information', true, episode.Id], ['VideoPlaybackStopped', `turtle has finished playing ${show} on node`, 'Information', true, episode.Id],
-      ['SessionEnded', 'turtle has disconnected from node', 'Information', true, ''], ['UserDeleted', 'User turtle has been deleted', 'Information', false, '']]
-    assert.deepEqual(happened.map(String).sort(), expected.map(String).sort()); assert.equal(happened[0][0], 'UserDeleted'); assert.equal(news.find(i => i.Type === 'AuthenticationFailed').ShortOverview, 'IP address: 127.0.0.1'); assert.ok(Math.abs(Date.now() - Date.parse(news[0].Date)) < 60000)
+      ['UserDownloadingContent', 'turtle is downloading Long Drift', 'Information', true, film.Id], ['SessionEnded', 'turtle has disconnected from node', 'Information', true, ''], ['UserDeleted', 'User turtle has been deleted', 'Information', false, '']]
+    assert.deepEqual(happened.map(String).sort(), expected.map(String).sort()); assert.equal(happened[0][0], 'UserDeleted'); assert.deepEqual(['AuthenticationFailed', 'UserDownloadingContent'].map(k => news.find(i => i.Type === k).ShortOverview), ['IP address: 127.0.0.1', 'App: e2e, Device: node']); assert.ok(Math.abs(Date.now() - Date.parse(news[0].Date)) < 60000)
     // Searching, sorting and reading in parts.
     const total = (await all()).TotalRecordCount, count = async q => (await all(q)).TotalRecordCount
     assert.deepEqual([await count('?type=UserDeleted&name=TURTLE'), await count('?severity=Error&name=turtle'), await count('?maxDate=2020-01-01'), await count(`?minDate=${new Date(Date.now() + 60000).toISOString()}`), await count('?hasUserId=true') + await count('?hasUserId=false')], [1, 1, 0, 0, total])
@@ -1676,6 +1678,20 @@ describe('watch state', 60000, ({ test, before }) => {
     for (const [name, code] of [['', 400], ['none.log', 404], ['../peebee.db', 404], ['%2Fetc%2Fpasswd', 404]]) assert.equal((await api.get(`/System/Logs/Log?name=${name}`)).status, code)
     if (TARGET === 'peebee') { assert.match(log.text, /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] peebee: http:/m); assert.equal(statSync(join(server.dir, 'log')).mode & 0o077, 0) }
     for (const text of [JSON.stringify(await all()), ...(TARGET === 'peebee' ? [log.text] : [])]) for (const no of [secret, 'wrong-turtle-Pass', 'wrong-box', t.token, api.token]) assert.ok(!text.includes(no), no)
+  })
+  test('SYS-2900 SYS-2901 a report to send along with a fault', { skip: TARGET !== 'peebee' }, async () => {
+    // The log is full of names, also of ones that look like our own words.
+    const today = join(server.dir, 'log', (await api.get('/System/Logs')).json[0].Name), say = (...lines) => appendFileSync(today, lines.map(l => `[2026-12-26 10:20:30] ${l}\n`).join(''))
+    say('peebee: could not read /srv/Zebra Papers/a: Permission denied.mkv: Invalid data found when processing input', 'peebee: could not read /srv/Zebra Papers/b.mkv: Invalid data found when processing input', 'peebee: /srv/Zebra Papers: Permission denied', 'peebee: Zebra Papers went wrong',
+      'peebee: everybody waited 1234 ms for GET items/*/images', 'peebee: everybody waited 250 ms for GET zebra/papers', 'peebee: everybody waited 7 Zebra Papers', '  /srv/Zebra Papers')
+    const run = (...args) => spawnSync(server.command()[0], args, { encoding: 'utf8', timeout: 20000 }), { status, stdout, stderr } = run('--data', server.dir, '--report'); assert.equal(status, 0, stderr)
+    for (const what of [/^Peebee \d+\.\d+\.\d+, build [0-9a-f]{12}$/m, /^ffmpeg version /m, /^Running: for .*, \d+ MB of memory/m, /^Data: \S+, \d+ GB free$/m, /^Library of movies: .*\S+$/m, /^In them: .*\d+ Movie/m, /^2 x could not read \(Invalid data found when processing input\)$/m, /^1 x a file or folder \(Permission denied\)$/m, /^2 x something else$/m, /^[1-9]\d* x started$/m,
+      /^2026-12-26 10:20:30 +1234 ms, GET items$/m, /^2026-12-26 10:20:30 +250 ms, another call$/m]) assert.match(stdout, what)
+    const { Items } = await api.items('recursive=true&fields=Path'), folders = (await api.get('/Library/VirtualFolders')).json, users = (await api.get('/Users')).json, devices = (await api.get('/Devices')).json.Items
+    const secret = ['Zebra', 'zebra', server.dir, api.token, '127.0.0.1', hostname(), `:${server.port}`, ...Items.flatMap(i => [i.Name, i.Path]), ...folders.flatMap(f => [...f.Locations]), ...users.map(u => u.Name), ...devices.flatMap(d => [d.Name, d.Id])].filter(Boolean)
+    assert.ok(secret.length > 20, `${secret.length}`); for (const s of secret) assert.ok(!stdout.includes(s), `${s} is in the report:\n${stdout}`)
+    // A folder without a server is no reason to make one.
+    const none = join(tmp, 'no-server'); assert.equal(run('--data', none, '--report').status, 1); assert.ok(!existsSync(none))
   })
   test('AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play', async () => {
     const made = (await api.post('/Users/New', { Name: 'ray', Password: 'ray-Pass' })).json, on = d => api.anon(d).as(d, 'ray', 'ray-Pass'), status = async p => (await p).status, film = await api.movie('Long Drift')
@@ -1693,6 +1709,7 @@ describe('watch state', 60000, ({ test, before }) => {
       assert.deepEqual((await phone.get('/Sessions')).json.map(x => x.DeviceId).sort(), ['ray phone', 'ray tv']); assert.ok((await api.get('/Sessions?activeWithinSeconds=960')).json.some(x => x.UserName === 'ray')); assert.deepEqual((await phone.get('/Sessions')).json.filter(x => x.UserName !== 'ray'), [])
       await phone.report('', film.Id, 0); await phone.report('/Progress', film.Id, 20); let [p] = await here('ray phone')
       assert.deepEqual([p.NowPlayingItem.Id, p.NowPlayingItem.RunTimeTicks, p.NowPlayingItem.UserData, p.PlayState.PositionTicks, p.PlayState.PlayMethod, p.PlayState.MediaSourceId, p.PlayState.CanSeek], [film.Id, film.RunTimeTicks, undefined, 2e8, 'DirectPlay', film.Id, true]); assert.ok(p.NowPlayingItem.MediaStreams.length > 1)
+      await until('the film to go on', async () => (await here('ray phone'))[0].PlayState.PositionTicks > 2e8, 5000)
       await phone.post('/Sessions/Playing/Progress', { ItemId: film.Id, MediaSourceId: film.Id, PositionTicks: 3e8, IsPaused: true, IsMuted: true, VolumeLevel: 40, AudioStreamIndex: 1, CanSeek: true, PlayMethod: 'DirectPlay' }); [p] = await here('ray phone')
       assert.deepEqual([p.PlayState.PositionTicks, p.PlayState.IsPaused, p.PlayState.IsMuted, p.PlayState.VolumeLevel, p.PlayState.AudioStreamIndex, !!p.LastPausedDate], [3e8, true, true, 40, 1, true])
       await phone.report('/Stopped', film.Id, 30); [p] = await here('ray phone'); assert.deepEqual([p.NowPlayingItem, p.PlayState.PositionTicks], [undefined, undefined])
@@ -1864,6 +1881,62 @@ describe('watch state', 60000, ({ test, before }) => {
     await api.report('', all[1].Id, 0); await until('the show', async () => (await next()).length === 1); assert.deepEqual(await next(), differs({ jellyfin: [all[0].Name], peebee: [all[1].Name] })); await api.watched(all[1].Id, false); assert.deepEqual(await next(), [])
     await api.watched(all[0].SeasonId); await api.favourite(all[0].Id); assert.equal((await api.state(all[0].Id)).Played, differs({ jellyfin: false, peebee: true }))
     await api.favourite(all[0].Id, false); for (const e of all) await api.watched(e.Id, false)
+  })
+})
+
+describe('one app tells another what to do', 60000, ({ test, before, after }) => {
+  before(filled)
+  const ids = {}, status = async p => (await p).status, on = (d, n) => api.anon(d).as(d, n, `${n}-Pass1`), heard = []; let tv, phone, eve, bob, S, window
+  // What the television hears, without what the server tells everybody.
+  const open = async (w = tv, d = 'ann tv') => { const s = new WebSocket(`${server.url.replace('http', 'ws')}/socket?ApiKey=${w.token}&deviceId=${encodeURIComponent(d)}`); s.onmessage = m => { const v = JSON.parse(m.data); if (['Play', 'Playstate', 'GeneralCommand'].includes(v.MessageType)) heard.push(v) }; await new Promise((ok, no) => { s.onopen = ok; s.onerror = no }); return s }
+  const session = async d => (await api.get(`/Sessions?deviceId=${encodeURIComponent(d)}`)).json[0], may = async (who, id) => (await who.get(`/Sessions?controllableByUserId=${id}`)).json.map(s => s.DeviceId)
+  const tell = async (who, path, body) => { heard.length = 0; const r = await who.post(`${S}${path}`, body); assert.equal(r.status, 204, `${path}: ${r.status}`); await until(`${path} is heard`, () => heard.length); const [{ MessageType, MessageId, Data }] = heard; assert.match(MessageId, /^[0-9a-f]{32}$/); return [MessageType, Data] }
+  before(async () => {
+    for (const n of ['ann', 'bob', 'eve']) ids[n] = (await api.post('/Users/New', { Name: n, Password: `${n}-Pass1` })).json.Id
+    const { Policy } = (await api.get(`/Users/${ids.eve}`)).json; assert.equal(Policy.EnableRemoteControlOfOtherUsers, false); assert.equal(await status(api.post(`/Users/${ids.eve}/Policy`, { ...Policy, EnableRemoteControlOfOtherUsers: true })), 204); assert.equal((await api.get(`/Users/${ids.eve}`)).json.Policy.EnableRemoteControlOfOtherUsers, true)
+    tv = await on('ann tv', 'ann'); phone = await on('ann phone', 'ann'); bob = await on('bob phone', 'bob'); eve = await on('eve phone', 'eve'); S = `/Sessions/${(await session('ann tv')).Id}`
+  })
+  after(async () => { window?.close(); for (const id of Object.values(ids)) await api.del(`/Users/${id}`) })
+  test('AUTH-729 AUTH-7202 which can be told, and by whom', async () => {
+    const can = async () => { const s = await session('ann tv'); return [s.SupportsMediaControl, s.SupportsRemoteControl] }
+    window = await open(); assert.deepEqual(await can(), [false, false]); assert.deepEqual(await may(phone, ids.ann), [])
+    await tv.post('/Sessions/Capabilities/Full', { PlayableMediaTypes: ['Video'], SupportedCommands: ['DisplayMessage'], SupportsMediaControl: true })
+    assert.deepEqual(await can(), [true, true]); assert.deepEqual([await may(phone, ids.ann), await may(bob, ids.bob), await may(eve, ids.eve), await may(api, api.userId)], [['ann tv'], [], ['ann tv'], ['ann tv']]); assert.equal(await status(bob.get(`/Sessions?controllableByUserId=${ids.ann}`)), 403)
+    const film = await api.movie('Long Drift'), all = [['/Playing/Pause'], [`/Playing?playCommand=PlayNow&itemIds=${film.Id}`], ['/Command/Mute'], ['/Command', { Name: 'Mute' }], ['/System/GoHome'], ['/Message', { Text: 'x' }], [`/Viewing?itemType=Movie&itemId=${film.Id}&itemName=x`]]
+    for (const [path, body] of all) { for (const who of [eve, api, phone, tv]) await tell(who, path, body); heard.length = 0; assert.equal(await status(bob.post(S + path, body)), 403, path); assert.equal(await status(phone.post(`/Sessions/${NOWHERE}${path}`, body)), 404, path); assert.equal(await status(api.anon().post(S + path, body)), 401, path) }
+    await tell(phone, '/Playing/Stop'); assert.equal(heard.length, 1, 'something of what bob said was heard')
+  })
+  test('AUTH-7200 what to play', async () => {
+    const films = (await api.items('recursive=true&includeItemTypes=Movie&sortBy=SortName')).Items.map(i => i.Id), eps = (await api.episodes()).map(e => e.Id), [first, second, third] = eps, { SeriesId, SeasonId } = (await api.episodes())[0], libraries = (await api.get(`/UserViews?userId=${api.userId}`)).json.Items, [film] = films
+    const play = async (q, how = 'PlayNow', who = phone) => { const [kind, data] = await tell(who, `/Playing?playCommand=${how}&${q}`); assert.equal(kind, 'Play'); return data }, what = async (...a) => (await play(...a)).ItemIds
+    assert.deepEqual(await play(`itemIds=${film}`), { ItemIds: [film], PlayCommand: 'PlayNow', ControllingUserId: ids.ann })
+    assert.deepEqual(await play(`itemIds=${film},${first}&startPositionTicks=50000000&mediaSourceId=${film}&audioStreamIndex=1&subtitleStreamIndex=-1&startIndex=1`, 'playnext', eve), { ItemIds: [film, first], StartPositionTicks: 5e7, PlayCommand: 'PlayNext', ControllingUserId: ids.eve, SubtitleStreamIndex: -1, AudioStreamIndex: 1, MediaSourceId: film, StartIndex: 1 })
+    assert.equal((await play(`itemIds=${film}`, 'PlayLast')).PlayCommand, 'PlayLast')
+    for (const [of, want] of [[SeriesId, eps], [SeasonId, [first, second]], [libraries.find(l => l.CollectionType === 'movies').Id, films], [libraries.find(l => l.CollectionType === 'tvshows').Id, eps], [first, eps], [second, [second, third]], [`${second},${first}`, [second, first]], [`${film},${NOWHERE}`, [film]]]) assert.deepEqual(await what(`itemIds=${of}`), want, of)
+    const { Configuration } = (await tv.get('/Users/Me')).json, set = on => tv.post(`/Users/Configuration?userId=${ids.ann}`, { ...Configuration, EnableNextEpisodeAutoPlay: on }); await set(false); assert.deepEqual(await what(`itemIds=${first}`), [first]); await set(true)
+    // Two of six orders are none, so one of twenty that differs is certain enough.
+    const mixed = []; for (let i = 0; i < 20; i++) { const d = await play(`itemIds=${SeriesId}`, 'PlayShuffle'); assert.equal(d.PlayCommand, 'PlayNow'); assert.deepEqual([...d.ItemIds].sort(), [...eps].sort()); mixed.push(d.ItemIds.join()) } assert.ok(new Set(mixed).size > 1, 'never mixed')
+    for (const q of [`itemIds=${film}`, `playCommand=Dance&itemIds=${film}`, `playCommand=PlayNow&itemIds=${film}&startIndex=x`]) assert.equal(await status(phone.post(`${S}/Playing?${q}`)), 400, q)
+    const { Policy } = (await api.get(`/Users/${ids.ann}`)).json, limit = more => api.post(`/Users/${ids.ann}/Policy`, { ...Policy, ...more }); await limit({ EnableMediaPlayback: false }); assert.equal(await status(phone.post(`${S}/Playing?playCommand=PlayNow&itemIds=${film}`)), 400); await limit({})
+  })
+  test('AUTH-7201 everything else', async () => {
+    const film = await api.movie('Long Drift'), nobody = '0'.repeat(32), by = ids.ann
+    for (const c of ['Stop', 'Pause', 'Unpause', 'NextTrack', 'PreviousTrack', 'Seek', 'Rewind', 'FastForward', 'PlayPause']) assert.deepEqual(await tell(phone, `/Playing/${c}`), ['Playstate', { Command: c, ControllingUserId: by }])
+    assert.deepEqual(await tell(phone, `/Playing/seek?seekPositionTicks=1234567890&controllingUserId=${ids.ann}`), ['Playstate', { Command: 'Seek', SeekPositionTicks: 1234567890, ControllingUserId: by }])
+    const general = (Name, Arguments = {}, ControllingUserId = by) => ['GeneralCommand', { Name, ControllingUserId, Arguments }]
+    for (const [path, body, want] of [['/Command/Mute', undefined, general('Mute')], ['/Command/togglemute', undefined, general('ToggleMute')], ['/System/GoHome', undefined, general('GoHome')], ['/Command', { Name: 'VolumeUp' }, general('VolumeUp')], ['/Command', { Name: 'SetVolume', Arguments: { Volume: '40' }, ControllingUserId: ids.bob }, general('SetVolume', { Volume: '40' })],
+      ['/Message', { Text: 'x' }, general('DisplayMessage', { Header: 'Message from Server', Text: 'x' }, nobody)], ['/Message', { Header: 'Hello', Text: 'é "q" \n 😀', TimeoutMs: 5000 }, general('DisplayMessage', { Header: 'Hello', Text: 'é "q" \n 😀', TimeoutMs: '5000' }, nobody)],
+      [`/Viewing?itemType=Movie&itemId=${film.Id}&itemName=Long%20Drift`, undefined, general('DisplayContent', { ItemId: film.Id, ItemName: 'Long Drift', ItemType: 'Movie' }, nobody)]]) assert.deepEqual(await tell(phone, path, body), want)
+    for (const [path, body] of [['/Playing/Dance'], ['/Playing/Seek?seekPositionTicks=x'], ['/Command/Dance'], ['/System/Dance'], ['/Command', { Name: 'Dance' }], ['/Message', { Header: 'x' }], ['/Message', {}], [`/Viewing?itemType=Movie&itemId=${film.Id}`]]) assert.equal(await status(phone.post(S + path, body)), 400, path)
+    const other = await open(); await tell(phone, '/Message', { Text: 'two windows' }); await tell(phone, '/Playing/Stop'); assert.equal(heard.length, 1); other.close()
+    const script = await api.post('/Auth/Keys?app=Tell') && (await api.get('/Auth/Keys')).json.Items.find(k => k.AppName === 'Tell').AccessToken; heard.length = 0
+    assert.equal((await fetch(`${server.url}${S}/Message`, { method: 'POST', headers: { Authorization: `MediaBrowser Token="${script}"`, 'Content-Type': 'application/json' }, body: '{"Text":"by a key"}' })).status, 204); await until('the key is heard', () => heard.length); assert.equal(heard[0].Data.Arguments.Text, 'by a key'); await api.del(`/Auth/Keys/${script}`)
+  })
+  test('DIFF-727 DIFF-728 DIFF-729 nothing for nobody', async () => {
+    const film = await api.movie('Long Drift'), [ep] = await api.episodes(), { Policy } = (await api.get(`/Users/${ids.ann}`)).json, shows = (await api.get('/Library/VirtualFolders')).json.find(l => l.CollectionType === 'tvshows').ItemId, P = `${S}/Playing?playCommand=PlayNow&itemIds=`
+    await api.post(`/Users/${ids.ann}/Policy`, { ...Policy, EnableAllFolders: false, EnabledFolders: [shows] }); const [, data] = await tell(api, `/Playing?playCommand=PlayNow&itemIds=${film.Id},${ep.Id}`); assert.deepEqual(data.ItemIds, differs({ jellyfin: [film.Id, ep.Id], peebee: [ep.Id] }))
+    await api.post(`/Users/${ids.ann}/Policy`, Policy); for (const q of [NOWHERE, '']) assert.equal(await status(phone.post(P + q)), differs({ jellyfin: 204, peebee: 404 }), q)
+    assert.equal(await status(eve.post(`/Sessions/${(await session('ann phone')).Id}/Message`, { Text: 'x' })), differs({ jellyfin: 204, peebee: 404 }))
   })
 })
 
@@ -2876,7 +2949,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
     for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
     add('Permissions', null, 10, dashed(ids.nemo), 1); add('Permissions', null, 10, dashed(ids.dory), 0); add('Preferences', null, 6, dashed(ids.dory), dashed('9'.repeat(32)));
-    add('Permissions', null, 2, dashed(ids.hank), 1); add('Permissions', null, 11, dashed(ids.dory), 0); add('Preferences', null, 5, dashed(ids.dory), dashed('9'.repeat(32))); add('Preferences', null, 0, dashed(ids.dory), 'scary, sad'); add('Permissions', null, 14, dashed(ids.dory), 0); add('Preferences', null, 3, dashed(ids.dory), 'dory,tablet'); add('AccessSchedules', 1, dashed(ids.dory), 7, 0, 24)
+    add('Permissions', null, 18, dashed(ids.guppy), 1); add('Permissions', null, 18, dashed(ids.dory), 0); add('Permissions', null, 2, dashed(ids.hank), 1); add('Permissions', null, 11, dashed(ids.dory), 0); add('Preferences', null, 5, dashed(ids.dory), dashed('9'.repeat(32))); add('Preferences', null, 0, dashed(ids.dory), 'scary, sad'); add('Permissions', null, 14, dashed(ids.dory), 0); add('Preferences', null, 3, dashed(ids.dory), 'dory,tablet'); add('AccessSchedules', 1, dashed(ids.dory), 7, 0, 24)
     add('BaseItems', dashed('9'.repeat(32)), '/config/root/default/Films', 'x.CollectionFolder', 'Films', null, null, null, null, null)
     add('Devices', 1, dashed(ids.guppy), token, 'tv', '1', 'TV', 'tv', '2026-12-01 10:00:00'); add('Peoples', 'x', 'Somebody'); for (const [id, type, name, data, ...films] of [['7', 'x.Playlist', 'Evening', { OwnerUserId: ids.guppy.toLowerCase(), OpenAccess: false, Shares: [{ UserId: ids.nemo.toLowerCase(), CanEdit: true }] }, 2, 0, 1, 0], ['8', 'x.BoxSet', 'Numbers', {}, 0, 1]]) { add('BaseItems', dashed(id.repeat(32)), `%AppDataPath%/${name}`, type, name, null, null, null, JSON.stringify(data), '2026-10-05 20:15:00.1'); films.forEach((f, i) => add('LinkedChildren', dashed(id.repeat(32)), i, `I${f}`, 0)) }
     for (const [i, u] of ['nemo', 'hank'].entries()) add('Devices', i + 2, dashed(ids[u]), `${i + 1}`.repeat(32), 'tv', '1', 'TV', u, '2026-12-01 10:00:00')
@@ -2908,7 +2981,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.MaxActiveSessions, p.EnabledDevices, p.EnableAllDevices, (await new Api(tv.url, 'phone').signIn('dory', 'dory-Pass')).status, p.SyncPlayAccess, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, 3, ['dory', 'tablet'], false, 403, 'JoinGroups', [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
     const lists = async who => (await who.items('recursive=true&includeItemTypes=Playlist,BoxSet')).Items.map(i => i.Name), inside = async (who, id = '7') => names((await who.get(`/Playlists/${id.repeat(32)}/Items`)).json)
     assert.doesNotMatch(log, /stay behind/); assert.deepEqual([await lists(tv), await inside(tv), await inside(nemo), await lists(nemo), (await lists(dory)).includes('Evening')], [['Evening', 'Numbers'], ['One', 'Two', 'One'], ['One', 'One'], ['Evening', 'Numbers'], false]); assert.deepEqual([(await tv.get(`/Playlists/${'7'.repeat(32)}/Users`)).json, names((await tv.get(`/Items?parentId=${'8'.repeat(32)}&sortBy=SortName`)).json)], [[{ UserId: ids.nemo.toLowerCase(), CanEdit: true }], ['One', 'Two']])
-    assert.deepEqual([(await tv.get('/Users/Me')).json.Policy.EnableRemoteAccess, (await dory.get('/Users/Me')).json.Policy.EnableRemoteAccess], [true, false]); assert.match(log, /Late \(2003\)/)
+    for (const [right, want] of [['EnableRemoteAccess', [true, false]], ['EnableRemoteControlOfOtherUsers', [true, false]]]) assert.deepEqual([(await tv.get('/Users/Me')).json.Policy[right], (await dory.get('/Users/Me')).json.Policy[right]], want, right); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true); assert.deepEqual(await inside(tv), ['Late', 'One', 'Two', 'One'])
     // A film that Jellyfin never saw has no rating, so it is shown.

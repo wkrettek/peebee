@@ -13,8 +13,6 @@ const SKIP: f64 = 10.0
 const STAY: f64 = 3.0
 /// How soon a second press on the film makes it a double click.
 const DOUBLE_MS: i64 = 400
-/// How long a film's page has to be open before the film is got ready. Whoever only looks through the pages is gone by then.
-const STAYS_MS: i64 = 300
 /// How much an arrow key changes the volume, and what can hardly be heard.
 const LOUDER: f64 = 0.05
 const QUIET: f64 = 0.05
@@ -158,64 +156,10 @@ fn App.ask_stream(mut a: App) {
     a.ask(.Stream, "POST", path, body)
 }
 
-/// The film's file as it is.
-fn App.file_of(a: App, item: str, source: str) -> str { "${a.me.server}/Videos/$item/stream?static=true&mediaSourceId=$source&ApiKey=${a.me.token}" }
-
-fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
-    let all: Vec<Tongue> = []
-    let beside: i64 = 0
-    if source.get_view("MediaStreams") is .Some(streams) {
-        for i in 0..streams.len() {
-            let .Some(t) = streams.at_view(i) else { continue }
-            // Files beside the film come before what is in it.
-            if truth(t, "IsExternal") { beside += 1 }
-            let index = number(t, "Index")
-            if text(t, "Type") == "Audio" { all.push(Tongue { index, stream: index - beside, name: text(t, "DisplayTitle") }) }
-        }
-    }
-    all
-}
-
-/// Notes which film's page is open. Whether it is another one than before.
-fn App.turned_page(mut a: App) -> bool {
-    a.tidy_ready()
-    let now = if a.screen() is .Page { id } { id } else { "" }
-    if !a.host.readies || now == a.page { return false }
-    a.page = now
-    a.pages += 1
-    !a.page.is_empty()
-}
-/// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
-fn App.tidy_ready(mut a: App) {
-    if a.ready.is_empty() { return }
-    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready, _ => false }
-    if stays { return }
-    a.ready = ""
-    a.todo.push(.Unready)
-}
-/// Asks how the film would be played. The server mustn't convert anything for somebody who only looks.
-fn App.ask_ready(mut a: App) {
-    let .Page { id } = a.screen() else { return }
-    let .Some(i) = a.item(id) else { return }
-    if i.kind == "Series" || i.kind == "Season" || i.ticks == 0 { return }
-    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
-    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false,\"DeviceProfile\":$can}")
-}
-fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
-    if !(a.screen() is .Page { id } && id == item) { return }
-    let .Some(all) = v.get_view("MediaSources") else { return }
-    let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") { return }
-    // The first button goes on from there, if there is such a place.
-    let from = if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
-    let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
-    a.ready = item.clone()
-    a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound })
-}
-
 /// The server's answer about how to play it.
 fn App.got_stream(mut a: App, v: std.json.Value) {
     let server = a.me.server.clone()
+    let token = a.me.token.clone()
     if !a.player.open { return }
     let list = v.get_view("MediaSources")
     let .Some(all) = list else { a.cannot_play(); return }
@@ -227,7 +171,7 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     let stream = text(s, "TranscodingUrl")
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
     if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
-    let url = if a.player.direct { a.file_of(a.player.item, a.player.source) } else { "$server$stream" }
+    let url = if a.player.direct { "$server/Videos/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=$token" } else { "$server$stream" }
     if a.player.tracks.is_empty() {
         let usual = if s.get_view("DefaultSubtitleStreamIndex") is .Some(_) { number(s, "DefaultSubtitleStreamIndex") } else { -1 }
         let first: Vec<Track> = []
@@ -252,9 +196,18 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     if a.host.quick { a.todo.push(.Speed { rate: a.likes.speed }) }
     a.player.started = true
     a.player.tongue = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { number(s, "DefaultAudioStreamIndex") } else { -1 }
-    a.player.tongues = tongues_in(s)
-    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { stream_of(a.player.tongues, a.player.tongue) } else { -1 } })
-    a.ready = ""
+    a.player.tongues = []
+    let beside: i64 = 0
+    if s.get_view("MediaStreams") is .Some(streams) {
+        for i in 0..streams.len() {
+            let .Some(t) = streams.at_view(i) else { continue }
+            // Files beside the film come before what is in it.
+            if truth(t, "IsExternal") { beside += 1 }
+            let index = number(t, "Index")
+            if text(t, "Type") == "Audio" { a.player.tongues.push(Tongue { index, stream: index - beside, name: text(t, "DisplayTitle") }) }
+        }
+    }
+    a.todo.push(.Play { url, hls: !a.player.direct, at: a.player.at, going: a.player.going, sound: if a.player.direct { a.player.stream_of(a.player.tongue) } else { -1 } })
     // After a film that had to be converted after all, they are here or on their way.
     if a.player.cues.is_empty() && !a.expects(.Cues) { a.fetch_cues() }
 }
@@ -649,8 +602,8 @@ fn App.got_sheet(mut a: App, url: str, id: u32) -> bool {
 }
 
 /// The number in the file of the sound that the server calls `index`, or -1.
-fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
-    for t in tongues { if t.index == index { return t.stream } }
+fn Player.stream_of(p: Player, index: i64) -> i64 {
+    for t in p.tongues { if t.index == index { return t.stream } }
     -1
 }
 
@@ -662,7 +615,7 @@ fn App.choose_sound(mut a: App, index: i64) {
     a.player.wish = index
     a.player.awake = a.player.at + STAY
     a.tell_now()
-    if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
+    if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: a.player.stream_of(index) }) }
     a.player.started = false
     a.player.waiting = true
     a.ask_stream()

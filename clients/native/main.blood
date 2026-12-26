@@ -91,7 +91,7 @@ priv fn run(asked: Options) -> u8
         return 1
     }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true, peeks: true, readies: true, quick: true, voices: true, scout: true, under: true })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true, peeks: true, quick: true, voices: true, scout: true, under: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -201,8 +201,6 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)
                 .Unpeek => film.unpeek()
-                .Ready { url, at, sound } => film.ready(url, at, sound, orders, source)
-                .Unready => if film.hidden { film.stop(source) }
                 .Sound { stream } => film.voice(stream)
                 .Seek { at, loose } => {
                     film.seek(at, loose, source)
@@ -266,7 +264,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             if e.a == ui.engine.HOST_KEY_LEFT && e.mods == ALT { scene.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on) }
         }
         if quit { break }
-        if film.on && !film.hidden {
+        if film.on {
             // Moving the pointer brings the controls back, but not a hundred times a second.
             let t = std.sys.Clock.now()
             for i in 0..16 {

@@ -60,6 +60,9 @@ priv const MAX_LARGE: u64 = 4
 priv const MAX_LINES: u64 = 4096
 /// Open files kept back for the database, scanning and ffmpeg.
 priv const SPARE_FILES: u64 = 200
+/// When a turn takes this long, everybody has waited for it. That is said, but not more often than every so often.
+priv const LONG_NS: u64 = 100_000_000
+priv const QUIET_NS: u64 = 10_000_000_000
 /// How much is read at once.
 priv const READ: u64 = 16384
 /// A part this small is read into memory, and goes out in one piece with its head.
@@ -157,6 +160,8 @@ pub struct Loop {
     priv drives: peebee.far.Drives = peebee.far.Drives.new(), priv unused: Vec<(u64, i32)> = []
     /// How many connections have something from one.
     priv far: u64 = 0
+    /// Which call took longest in this turn, for how long, and when it was last said that everybody waited.
+    priv slowest: str = "", priv slow: u64 = 0, priv said: u64 = 0
     /// Sign-ins that lost a socket since [[Answers.silent]] was last told.
     priv lost: Vec<peebee.Id> = []
 }
@@ -230,6 +235,7 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
             wait = .Some(std.num.min(wait ?? left, left))
         }
         let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
+        let began = std.sys.Clock.now()
         s.tell_time()
         for e in events {
             match e.token.raw {
@@ -264,7 +270,30 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
         // When we stop, the system closes them.
         for (slot, fd) in std.mem.take(mut s.unused) { if !s.stopping { let _ = Answers.read(peebee.far.Order { line: 0, slot, work: .Close(fd) }, false) } }
         for t in std.mem.take(mut s.lost) { if !s.lines.any({ l => l.ear is .Some(e) && e.token == t }) { Answers.silent(t) } }
+        s.look_back(began)
     }
+}
+
+/// Says so if the turn that `began` then kept everybody waiting.
+priv fn Loop.look_back(mut s: Loop, began: u64) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    if now - began > LONG_NS && (s.said == 0 || now - s.said > QUIET_NS) {
+        s.said = now
+        std.sys.Stdio.eprintln("peebee: everybody waited ${(now - began) / 1000000} ms${if s.slow > LONG_NS / 2 { " for ${s.slowest}" } else { "" }}")
+    }
+    s.slow = 0
+}
+
+/// Has a request answered, and remembers the one that took longest.
+priv fn Loop.ask(mut s: Loop, line: u64, req: http.Request, peer: u32, checked: Option<bool>) -> Option<peebee.Answer> needs { Answers, std.sys.Clock } {
+    let began = std.sys.Clock.now()
+    let answer = Answers.answer(line, req, peer, checked)
+    let took = std.sys.Clock.now() - began
+    if took > s.slow {
+        s.slow = took
+        if took > LONG_NS / 2 { s.slowest = peebee.route_of(req) }
+    }
+    answer
 }
 
 /// How many connections fit in the number of files the system lets us open: a viewer takes two.
@@ -389,7 +418,7 @@ priv fn Loop.drop_file(mut s: Loop, i: u64) needs { std.sys.Fs } {
 }
 
 /// Ends what is overdue, and finds the next deadline.
-priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Stdio } {
+priv fn Loop.sweep(mut s: Loop) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Stdio, std.sys.Clock } {
     s.next_due = std.u64.MAX
     if s.look <= s.now && !s.stopping { s.look_out(false, false) } else { s.next_due = s.look }
     if s.sign_at != 0 { if s.sign_at <= s.now { s.put_up_sign() } else { s.next_due = std.num.min(s.next_due, s.sign_at) } }
@@ -445,13 +474,13 @@ priv fn Loop.stop(mut s: Loop) needs { std.sys.Net, std.sys.Fs, std.sys.Poll } {
 }
 
 /// Sends what the connections with these tokens have, unless they have gone since.
-priv fn Loop.send_all(mut s: Loop, mut tokens: Vec<u64>) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.send_all(mut s: Loop, mut tokens: Vec<u64>) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
     for t in tokens { if s.find(t) is .Some(i) { s.push(i) } }
     tokens.clear()
 }
 
 /// Takes what has arrived and works out the answers. Says whether the connection needs [[Loop.push]].
-priv fn Loop.read(mut s: Loop, i: u64) -> bool needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.read(mut s: Loop, i: u64) -> bool needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
     let room = READ
     if s.lines[i].input.len() >= READ { room = s.lines[i].input.len() }
     let got = lend(s.lines[i].fd) { fd => try std.sys.Net.recv_upto(fd, mut s.lines[i].input, room) }
@@ -470,19 +499,19 @@ priv fn Loop.read(mut s: Loop, i: u64) -> bool needs { Answers, Kernel, std.sys.
 }
 
 /// Another thread's answer, unless that connection is gone.
-priv fn Loop.answered(mut s: Loop, move d: Done) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.answered(mut s: Loop, move d: Done) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
     let Done { line, answer, req, checked } = move d
     let .Some(i) = s.find(line) else { return }
     if !s.lines[i].busy { return }
     s.lines[i].busy = false
     if checked is .Some(_) && req is .Some(r) {
-        if Answers.answer(line, r, s.lines[i].peer, checked) is .Some(a) { s.say(i, move a, req) } else { s.lines[i].busy = true }
+        if s.ask(line, r, s.lines[i].peer, checked) is .Some(a) { s.say(i, move a, req) } else { s.lines[i].busy = true }
     } else { s.say(i, move answer, req) }
     s.push(i)
 }
 
 /// The next piece of a file that is somewhere else, unless that connection is gone.
-priv fn Loop.fetched(mut s: Loop, move p: peebee.far.Piece) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.fetched(mut s: Loop, move p: peebee.far.Piece) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
     let peebee.far.Piece { line, slot, bytes, fd, at, left, cut } = move p
     let found = s.find(line)
     let .Some(i) = found else {
@@ -505,7 +534,7 @@ priv fn Loop.fetched(mut s: Loop, move p: peebee.far.Piece) needs { Answers, Ker
 }
 
 /// Sends what there is and answers what has come, until the connection has to wait.
-priv fn Loop.push(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.push(mut s: Loop, i: u64) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
     loop {
         if s.lines[i].file < 0 && !s.lines[i].far && s.lines[i].keep && !s.lines[i].busy && s.lines[i].out.len() - s.lines[i].sent < BACKLOG { s.take(i) }
         let nothing = s.lines[i].out.is_empty() && s.lines[i].file < 0 && !s.lines[i].far
@@ -622,7 +651,7 @@ priv fn Loop.send_some(mut s: Loop, i: u64) -> Sent needs { Answers, Kernel, std
 }
 
 /// Answers the requests that have arrived whole.
-priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
+priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs, std.sys.Clock } {
     if s.lines[i].ear is .Some(_) { return s.hear(i) }
     while !s.lines[i].busy && s.lines[i].keep && s.lines[i].ear is .None && s.lines[i].file < 0 && !s.lines[i].far && !s.lines[i].input.is_empty() && s.lines[i].out.len() < BACKLOG {
         let scan = s.lines[i].scan
@@ -654,7 +683,7 @@ priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs } {
         s.lines[i].keep = wire.head.keep_alive && wire.head.minor > 0 && !s.stopping
         s.lines[i].head_only = wire.head.method is .Head
         let req = http.Request.from_wire(wire, move bytes)
-        if Answers.answer(s.token(i), req, s.lines[i].peer, .None) is .Some(a) {
+        if s.ask(s.token(i), req, s.lines[i].peer, .None) is .Some(a) {
             s.say(i, move a, .Some(req))
         } else {
             s.lines[i].busy = true
@@ -696,7 +725,7 @@ priv fn Loop.hang_up(mut s: Loop, i: u64, why: u32) {
 }
 
 /// Passes news on to the sockets it is for.
-priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll } {
+priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std.sys.Net, std.sys.Fs, std.sys.Poll, std.sys.Clock } {
     for i in 0..s.lines.len() {
         let .Some(ear) = s.lines[i].ear else { continue }
         if !s.lines[i].keep { continue }
@@ -708,6 +737,13 @@ priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std
             .Say { token, text } => {
                 if token != ear.token { continue }
                 if s.lines[i].out.len() > MOST_UNREAD { s.hang_up(i, 1008) } else { s.whisper(i, text) }
+            }
+            // The one that was heard from last.
+            .One { token, text } => {
+                if token != ear.token || s.lines.any({ l => l.keep && l.ear is .Some(e) && e.token == token && l.heard > s.lines[i].heard }) { continue }
+                if s.lines[i].out.len() > MOST_UNREAD { s.hang_up(i, 1008) } else { s.whisper(i, text) }
+                s.push(i)
+                return
             }
             .HangUp { token } => {
                 if token != ear.token { continue }

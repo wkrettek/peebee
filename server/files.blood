@@ -12,13 +12,14 @@ pub struct Sending {
     pub open: bool = false
 }
 
-pub fn route(a: peebee.Ask, _req: http.Request, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
     if a.route == "GET items/*/download" || a.route == "GET items/*/file" {
         let saved = a.route == "GET items/*/download"
         if st.item(a.ids[0]) is .None && !st.libraries.any({ l => l.id == a.ids[0] }) { fail peebee.Refuse { status: 404 } }
         // A show has no file of its own.
         let .Some(i) = st.file(a.ids[0], .None) else { fail peebee.Refuse { status: if saved { 400 } else { 404 } } }
         if i.path.is_empty() || !(i.kind.plays() || i.kind is .Audio) { fail peebee.Refuse { status: if saved { 400 } else { 404 } } }
+        if saved { peebee.activity.saved(mut st, a.user()?, i) }
         return .Some(.File(Sending { path: i.path.clone(), mime: kind_of(i.path), more: if saved { to_save_as(i.path) } else { "" } }))
     }
     if a.route == "GET audio/*/universal" {

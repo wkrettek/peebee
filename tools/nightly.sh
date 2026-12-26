@@ -8,7 +8,11 @@ version=$(tools/version.sh)
 case "${1:-}" in
 build)
   rm -f build/peebee-*.tar.gz build/peebee-*.tar.gz.sha256
-  tools/archive.sh && tools/archive-app.sh && tools/try-install.sh debian12 && tools/try-app.sh debian13
+  # One to a line: in a chain with &&, sh goes on after a failure that isn't the last.
+  tools/archive.sh
+  tools/archive-app.sh
+  tools/try-install.sh debian12
+  tools/try-app.sh debian13
   last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
   sed "s/VERSION/$version/g" packaging/nightly-notes.md >build/notes.md
   echo "Built from $(git rev-parse --short=12 HEAD)." >>build/notes.md

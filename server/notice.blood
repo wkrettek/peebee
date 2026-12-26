@@ -136,6 +136,16 @@ pub fn drive(mounts: str, path: str) -> (str, bool) {
     }
     (longest, far)
 }
+/// What kind of drive holds `path`, such as `ext4` or `nfs4`.
+pub fn kind(mounts: str, path: str) -> str {
+    let (at, _) = drive(mounts, path)
+    let kind = "unknown"
+    for line in mounts.split("\n") {
+        let parts = line.split(" ")
+        if parts.len() > 2 && parts[1].replace("\\040", " ") == at { kind = parts[2].clone() }
+    }
+    kind
+}
 pub fn is_far(mounts: str, path: str) -> bool { drive(mounts, path).1 }
 
 /// How many bytes are free where `path` is, and how many are not. `None` if it isn't there.
