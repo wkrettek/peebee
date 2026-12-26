@@ -38,6 +38,8 @@ priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
         }
         _ => ""
     }
+    // A show in several folders isn't all in this one.
+    if i.kind is .Series && files.any({ f => !peebee.notice.within(f.path, folder) }) { return .None }
     // Neither a library's own folder, nor one that holds something else that we know.
     let shared = folder.is_empty() || kept(st).any({ k => peebee.notice.within(k, folder) }) || st.items.any({ it =>
         !belongs(it, i.id) && (peebee.notice.within(it.path, folder) || it.versions.any({ v => peebee.notice.within(v.path, folder) }))
