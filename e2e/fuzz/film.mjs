@@ -67,7 +67,7 @@ try {
   }
   const end = Date.now() + seconds * 1000
   for (const k of KEPT) go(k, 2000)
-  if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
+  if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (!/damaged/.test(name)) { const said = last; go('--seed 2 --blocks 16 --follow 60', 40, films.at(-1)); last = said } if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
   else console.log('without the real helper: clients/film/build.sh makes it')
   if (films.length) {
     // Keep the precise open-GOP seek that used to land on a picture shown too late.
