@@ -1,9 +1,8 @@
 /// Posters: fetched and made the right size away from the window's thread.
 namespace peebee.native
 
-/// Twice the size of a card, for screens with small pixels.
-const POSTER_W: u64 = 300
-const POSTER_H: u64 = 450
+/// No poster gets more dots than this, which is three for each point of a card.
+const WIDEST: u64 = 450
 
 /// A picture that is ready to draw. No pixels means that there is none to be had.
 struct Poster { url: str, pixels: Vec<u8> = [], w: u64 = 0, h: u64 = 0 }
@@ -15,26 +14,30 @@ fn picture(url: str, whole: bool) -> Poster needs { http.Client } fails { http.C
     let p = image.decode(answer.body.view_of(), image.Caps { max_pixels: 40_000_000 })?
     let (w, h) = (p.w.to_u64(), p.h.to_u64())
     if whole { return Poster { url: url.clone(), pixels: p.pixels, w, h } }
-    Poster { url: url.clone(), pixels: fit(p.pixels, w, h), w: POSTER_W, h: POSTER_H }
+    let (pixels, w, h) = fit(p.pixels, w, h)
+    Poster { url: url.clone(), pixels, w, h }
 }
 
-/// Fills a poster's shape with the middle of a `w` by `h` picture. Each point is the average of the
+/// The middle of a `w` by `h` picture in a poster's shape, two wide and three high, and how large it is. The
+/// server sent it in the size that is shown. If it is larger all the same, each point is the average of the
 /// part it stands for, so that small letters stay readable.
-fn fit(rgba: [u8], w: u64, h: u64) -> Vec<u8> {
-    if w == 0 || h == 0 || rgba.len() < w * h * 4 { return [] }
-    // The largest part with a poster's shape.
-    let wide = w * POSTER_H > h * POSTER_W
-    let cw = if wide { std.num.max(h * POSTER_W / POSTER_H, 1) } else { w }
-    let ch = if wide { h } else { std.num.max(w * POSTER_H / POSTER_W, 1) }
+fn fit(rgba: [u8], w: u64, h: u64) -> (Vec<u8>, u64, u64) {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 { return ([], 0, 0) }
+    // The largest part with that shape.
+    let wide = w * 3 > h * 2
+    let cw = if wide { std.num.max(h * 2 / 3, 1) } else { w }
+    let ch = if wide { h } else { std.num.max(w * 3 / 2, 1) }
     let left = (w - cw) / 2
     let top = (h - ch) / 2
-    let out: Vec<u8> = Vec.with_capacity(POSTER_W * POSTER_H * 4)
-    for y in 0..POSTER_H {
-        let y0 = top + y * ch / POSTER_H
-        let y1 = std.num.max(top + (y + 1) * ch / POSTER_H, y0 + 1)
-        for x in 0..POSTER_W {
-            let x0 = left + x * cw / POSTER_W
-            let x1 = std.num.max(left + (x + 1) * cw / POSTER_W, x0 + 1)
+    let to_w = std.num.min(cw, WIDEST)
+    let to_h = std.num.min(ch, WIDEST * 3 / 2)
+    let out: Vec<u8> = Vec.with_capacity(to_w * to_h * 4)
+    for y in 0..to_h {
+        let y0 = top + y * ch / to_h
+        let y1 = std.num.max(top + (y + 1) * ch / to_h, y0 + 1)
+        for x in 0..to_w {
+            let x0 = left + x * cw / to_w
+            let x1 = std.num.max(left + (x + 1) * cw / to_w, x0 + 1)
             let sum: [u64; 4] = [0; 4]
             for sy in y0..y1 {
                 for sx in x0..x1 {
@@ -46,19 +49,21 @@ fn fit(rgba: [u8], w: u64, h: u64) -> Vec<u8> {
             for c in 0..4 { out.push((sum[c] / n).to_u8()) }
         }
     }
-    out
+    (out, to_w, to_h)
 }
 
 test "a picture is cropped to its middle and keeps its colours" {
-    // Four points wide and one high: red, green, green, blue.
-    let row: Vec<u8> = [255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255]
-    let out = fit(row, 4, 1)
-    assert out.len() == POSTER_W * POSTER_H * 4
-    assert out[0] == 0 && out[1] == 255 && out[2] == 0 && out[3] == 255
-    // Two points become one shape's worth of averages when made smaller.
+    // Four points wide and three high: a red, two green and a blue one in each line.
+    let row: Vec<u8> = []
+    for _ in 0..3 { for c in [255u8, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255] { row.push(c) } }
+    let (out, w, h) = fit(row, 4, 3)
+    assert w == 2 && h == 3 && out.len() == 24
+    for n in 0..6 { assert out[n * 4] == 0 && out[n * 4 + 1] == 255 && out[n * 4 + 2] == 0 && out[n * 4 + 3] == 255 }
+    // Two points become one if it is larger than any screen needs.
     let big: Vec<u8> = []
-    for n: u64 in 0..600 * 900 { for c: u64 in 0..4 { big.push(if c == 3 || n % 2 == 0 { 200 } else { 100 }) } }
-    let small = fit(big, 600, 900)
-    assert small[0] == 150 && small[3] == 200
-    assert fit(row, 0, 1).is_empty() && fit(row, 40, 40).is_empty()
+    for n: u64 in 0..900 * 1350 { for c: u64 in 0..4 { big.push(if c == 3 || n % 2 == 0 { 200 } else { 100 }) } }
+    let (small, sw, sh) = fit(big, 900, 1350)
+    assert sw == 450 && sh == 675 && small[0] == 150 && small[3] == 200
+    let (none, _, _) = fit(row, 0, 1)
+    assert none.is_empty()
 }
