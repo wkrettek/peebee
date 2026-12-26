@@ -711,6 +711,12 @@ headless decoder and client core.
 | PERF-18 | A jump in a film that needs no encoding: the file as it is, repacked, and a recording without an index | 201 and 405 ms; 187 and 509 ms; 196 and 368 ms | 200 and 400 ms |
 | PERF-19 | A jump in a film whose picture has to be encoded | 1,812 ms, and 1 in 20 never comes | 500 ms and 1 s |
 
+The web client benchmark can count paint calls while the library is idle.
+With `PEEBEE_DRAW_COUNTS=1 node perf/client.mjs peebee idle` it counts the web
+host's paint calls, including any repaints, during 20 seconds after the
+library has settled. Chromium's precise JavaScript coverage affects execution
+time. This diagnostic prints its measurements and leaves saved results unchanged.
+
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
 
@@ -720,6 +726,12 @@ machine, and `e2e/run.sh perf` refuses to mix them.
 `perf/bench.mjs ab` and `noise` accept a Git reference or an absolute path to an already-built
 Peebee executable for each input. The executable runs from its installed directory. Each
 measurement in these commands writes its results to a fresh temporary file.
+
+`PEEBEE_FILE_COUNTS=1 node perf/client.mjs peebee start,browse` reports successful
+regular-file `read` and `pread` calls and their bytes during the first visit to
+each screen. Peebee's database and its side files have separate counts. The intervals
+include reads served from cache and any background reads by the server. This
+diagnostic writes its report to standard output only.
 
 ---
 
@@ -838,7 +850,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. |
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
-| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume. |
+| APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume, at once, also when the server is slow to answer. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |

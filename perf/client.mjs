@@ -2,18 +2,30 @@
 //   node perf/client.mjs jellyfin|peebee|floor [STAGE,...]
 // Stages: start browse scroll play idle. Naming some runs only those, and keeps the other saved results.
 // DRY=1 node perf/client.mjs peebee start,browse prints counts without reading or writing saved results.
+// PEEBEE_FILE_COUNTS=1 adds the server's file and database reads and prints results without saving them.
 // The floor is the same Chrome with a page that does nothing but the thing measured.
 // Nothing else may run meanwhile. Jellyfin's scan alone takes a few minutes.
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { idleDraws } from './draw-counts.mjs'
 import { cpus, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { fileCounts } from './file-counts.mjs'
 const target = process.argv[2], STAGES = ['start', 'browse', 'scroll', 'play', 'idle'], only = process.argv[3]?.split(',') ?? STAGES
 if (!['jellyfin', 'peebee', 'floor'].includes(target) || only.some(s => !STAGES.includes(s))) { console.error(`usage: node perf/client.mjs jellyfin|peebee|floor [${STAGES.join(',')}]`); process.exit(2) }
+const countDraws = process.env.PEEBEE_DRAW_COUNTS === '1'
+if (countDraws && (target !== 'peebee' || only.length !== 1 || only[0] !== 'idle')) {
+  console.error('PEEBEE_DRAW_COUNTS=1 needs Peebee idle'); process.exit(2)
+}
+if (countDraws) process.env.DRY = '1'
 const want = s => only.includes(s), here = dirname(fileURLToPath(import.meta.url)), FILMS = Number(process.env.FILMS ?? 2000)
+const countFiles = process.env.PEEBEE_FILE_COUNTS === '1', dry = process.env.DRY || countFiles
+if (countFiles && (target !== 'peebee' || !(want('start') || want('browse')))) {
+  console.error('PEEBEE_FILE_COUNTS=1 needs the Peebee start or browse stage'); process.exit(2)
+}
 process.env.TARGET = target === 'floor' ? 'peebee' : target
 // Jellyfin's server shows our client in the tests. Here it has to show its own.
 if (target === 'jellyfin') { process.env.PEEBEE_WEB = join(dirname(process.env.JELLYFIN), 'jellyfin-web'); if (!existsSync(process.env.PEEBEE_WEB)) throw Error(`no web client in ${process.env.PEEBEE_WEB}: run tools/setup.sh reference`) }
@@ -22,10 +34,10 @@ const { Server } = await import('../e2e/server.mjs')
 const { chromium } = createRequire(join(here, '../e2e/clients.mjs'))(process.env.PLAYWRIGHT ?? 'playwright')
 
 const saved = join(here, `results/client-${target}.json`), dir = mkdtempSync(join(tmpdir(), 'client-'))
-const out = !process.env.DRY && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { target, films: FILMS, cpu: '', results: {} }
+const out = !dry && existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { target, films: FILMS, cpu: '', results: {} }
 if (out.cpu && out.cpu !== cpus()[0].model) throw Error(`the saved results are from another machine (${out.cpu}): measure everything again`)
 out.cpu = cpus()[0].model
-const note = (k, v) => { out.results[k] = v; if (!process.env.DRY) writeFileSync(saved, JSON.stringify(out, null, 2) + '\n'); console.log(`${k.padEnd(28)} ${String(v).padStart(10)}`) }
+const note = (k, v) => { out.results[k] = v; if (!dry) writeFileSync(saved, JSON.stringify(out, null, 2) + '\n'); console.log(`${k.padEnd(28)} ${String(v).padStart(10)}`) }
 const round = (n, d = 1) => +n.toFixed(d), middle = a => [...a].sort((x, y) => x - y)[a.length >> 1]
 
 // --- the browser --------------------------------------------------------------------------------
@@ -150,7 +162,7 @@ execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'mandelbrot=size=600
 const word = i => ['Amber', 'Basalt', 'Cobalt', 'Delta', 'Ember', 'Fjord', 'Garnet', 'Harbor', 'Indigo', 'Jasper'][i % 10]
 for (let i = 0; i < FILMS; i++) { const n = `${word(i)} ${word(Math.floor(i / 10))} ${i} (${1950 + i % 75})`, d = join(lib, n); mkdirSync(d); linkSync(i ? clip : long, join(d, `${n}.mp4`)); linkSync(poster, join(d, 'poster.jpg')) }
 
-async function open() {
+async function open(reads) {
   if (target === 'floor') {
     // As small as the posters that Peebee asks for.
     const small = join(dir, 'small.jpg'); execFileSync('ffmpeg', ['-v', 'error', '-i', poster, '-vf', 'scale=300:450', '-q:v', '4', small])
@@ -164,7 +176,7 @@ async function open() {
     await new Promise(r => http.listen(0, '127.0.0.1', r))
     return { url: `http://127.0.0.1:${http.address().port}/`, ui: FLOOR, close: async () => { http.closeAllConnections(); http.close() } }
   }
-  const server = await Server.fresh()
+  const server = await Server.fresh({ env: reads?.env })
   try {
     await finishSetup(server.url); const api = await new Api(server.url).as('bench')
     await addLibrary(api, 'Films', 'movies', lib); await api.post('/Library/Refresh')
@@ -175,34 +187,40 @@ async function open() {
   } catch (e) { await server.close(); throw e }
 }
 
-const it = await open()
+let it
 try {
+  const reads = countFiles ? fileCounts(dir, process.env.PEEBEE ?? join(here, '../build/peebee')) : null
+  it = await open(reads)
   const { url, ui } = it, times = 5
   if (want('start')) {
     const cold = [], warm = []; let bytes, requests
     for (let i = 0; i < times; i++) {
       const b = await Browser.open()
+      if (!i) reads?.begin('start')
       await b.page.goto(url, { waitUntil: 'commit' }); cold.push(await b.shown(ui.signIn)); await sleep(1500); ({ bytes, requests } = b)
+      if (!i) reads?.stop()
       await b.page.goto('about:blank'); await b.page.goto(url, { waitUntil: 'commit' }); warm.push(await b.shown(ui.signIn)); await b.close()
     }
     note('start_kb', round(bytes / 1024)); note('start_requests', requests); note('start_ms', round(middle(cold), 0)); note('start_again_ms', round(middle(warm), 0))
   }
   if (only.some(s => s !== 'start')) {
     const b = await Browser.open(), p = b.page
+    const draws = countDraws ? await idleDraws(b.net, url).catch(async e => { await b.close(); throw e }) : null
     await p.goto(url); await b.shown(ui.signIn)
     const counts = want('browse') ? browseCounts(b.net) : null
-    counts?.begin('home')
+    const begin = name => { counts?.begin(name); if (counts) reads?.begin(name) }
+    begin('home')
     await ui.enter(p); await b.shown(ui.home); await sleep(3000)
-    counts?.begin('library')
+    begin('library')
     const first = await b.after(() => ui.openLibrary(p), ui.library); await sleep(2000)
     if (want('browse')) {
       note('library_ms', round(first, 0)); const film = [], back = []
       for (let i = 0; i < times; i++) {
-        if (!i) counts.begin('film')
+        if (!i) begin('film')
         film.push(await b.after(() => ui.openFilm(p), ui.film)); await sleep(700)
-        if (!i) counts.begin('back')
+        if (!i) begin('back')
         const from = performance.now(); await ui.back(p); await b.shown(ui.library); back.push(performance.now() - from); await sleep(700)
-        if (!i) counts.stop()
+        if (!i) { counts.stop(); reads?.stop() }
       }
       try { counts.save(note) } catch (e) { await b.close(); throw e }
       note('film_ms', round(middle(film), 0)); note('back_ms', round(middle(back), 0))
@@ -217,7 +235,20 @@ try {
       note('scroll_late_percent', round(gaps.filter(g => g > 25).length / gaps.length * 100)); note('scroll_worst_ms', round(gaps.at(-1), 0)); note('scroll_cpu_ms', round((cpu(pids) - used) * 1000, 0))
       note('memory_mb', memory(b.pids()))
     }
-    if (want('idle')) { await sleep(5000); const pids = b.pids(), used = cpu(pids); await sleep(20000); note('idle_cpu_ms_per_min', round((cpu(pids) - used) * 3000, 0)) }
+    if (want('idle')) {
+      await sleep(5000)
+      if (draws) {
+        try {
+          await draws.begin()
+          await sleep(20000)
+          note('idle_20s_draws', await draws.end())
+        } catch (e) { await b.close(); throw e }
+      } else {
+        const pids = b.pids(), used = cpu(pids)
+        await sleep(20000)
+        note('idle_cpu_ms_per_min', round((cpu(pids) - used) * 3000, 0))
+      }
+    }
     if (want('play')) {
       if (want('scroll')) { await p.mouse.wheel(0, -20000); await sleep(1500) }
       const drawn = `() => { const v = document.querySelector('video'); return !!v && v.readyState >= 2 && v.getVideoPlaybackQuality().totalVideoFrames > 0 }`
@@ -226,5 +257,6 @@ try {
     }
     await b.close()
   }
-} finally { await it.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
+  reads?.save(note)
+} finally { if (it) await it.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
 process.exit(0)
