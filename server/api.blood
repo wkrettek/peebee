@@ -85,6 +85,8 @@ pub enum Answer {
     Later(media.Order)
     /// `pictures.blood` will.
     Picture(pictures.Order)
+    /// `far.blood` will: where to begin reading this film to show the moment `at`, in microseconds.
+    Key { path: str, at: i64 }
     /// The connection becomes a WebSocket. `accept` proves to the other side that we understood.
     Live { user: Id, token: Id, accept: str }
 }
@@ -167,7 +169,7 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } }
     if !u.rights.now() { fail Refuse { status: 403 } }
     if u.rights.home && a.outside { fail Refuse { status: 403 } }
-    if u.rights.mute && (a.route.contains(" videos/*") || a.route.contains(" audio/*")) || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
+    if u.rights.mute && (a.route.contains("videos/*") || a.route.contains(" audio/*")) || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
     if listed(ACCOUNTS, a.route) { return }
     for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
@@ -191,7 +193,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     admit(mut a, st)?
     apps.update(mut a)
     // What is said of a version is said of its film. Only what plays it cares which one it is.
-    if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") && !a.route.ends_with("/download") && !a.route.ends_with("/file") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
+    if !a.ids.is_empty() && !a.route.contains("videos/") && !a.route.ends_with("/playbackinfo") && !a.route.ends_with("/download") && !a.route.ends_with("/file") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if together.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
