@@ -141,6 +141,8 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         return .None
     }
     let wait = AGAIN_MS
+    // Since when the server says that it can't make this piece.
+    let sick: Option<u64> = .None
     let at = o.block * peebee.film.BLOCK
     // How much of the block is here, which piece comes next, and how much of that was read before.
     let got: u64 = 0
@@ -172,15 +174,15 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         }
         let whole = false
         let asked = http.ClientRequest.get(url)
-        if (try http.Client.open(patient(move asked, SILENCE_MS))) is .Ok(answer) {
+        let refused: Option<u64> = .None
+        // Jellyfin says 500 once when a film is gone, and doesn't answer when it is asked again.
+        if (try http.Client.open(patient(move asked, if sick is .Some(_) { HUSH_MS } else { SILENCE_MS }))) is .Ok(answer) {
             let (status, headers, body) = answer.into_parts()
             defer http.Client.close_body_quiet(move body)
-            if status != 200 && !later(status) {
-                std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, .Refused { status: status.to_u64() })) } })
-                say_done(line, ring, o, false)
-                return .None
-            }
+            if status != 200 && !later(status) { refused = .Some(status.to_u64()) }
+            if status == 500 && sick is .None { sick = .Some(std.sys.Clock.now()) }
             if status == 200 {
+                sick = .None
                 let long = (try std.num.parse_u64((headers.get("Content-Length") ?? "").trim())).ok()
                 let read: u64 = 0
                 loop {

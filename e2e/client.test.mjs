@@ -222,6 +222,8 @@ const unset = (title, fn) => test(`${title} [${CLIENT}]`, { timeout: 60000 }, as
     const f = join(process.env.E2E_SHOTS ?? '/tmp', `${CLIENT}-${title.split(' ')[0]}.png`); await app?.screenshot(f).then(() => { e.message += `\n(screen: ${f})` }).catch(() => {}); throw e
   } finally { await person.leave(); person = app = null; await s.close() }
 })
+/// Makes the first account without the app. Jellyfin has nobody to name until it is asked who that is.
+const account = async s => { await fetch(`${s.url}/Startup/User`); return (await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status }
 const create = async (name, pass, again = pass) => { await app.fill('Name', name); await app.fill('Password', pass); await app.fill('Password again', again); await app.click('Create account', 'button') }
 /// Goes down to a folder from the top, as a person would.
 const walk = async path => {
@@ -242,15 +244,15 @@ unset('APP-1070 someone who already uses Jellyfin is told how to move', async s 
   await app.click('I already use Jellyfin', 'button'); await app.see('Move in from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin');
   await app.click('I have done that', 'button'); await app.see('Nothing has moved in yet'); await app.click('Back', 'button'); await app.see('Welcome to Peebee', { role: 'heading' }); await app.click('I already use Jellyfin', 'button')
   // It is set up now, as after a move.
-  await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' }); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
+  await account(s); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
   await app.click('I have done that', 'button'); await app.see('Sign in as you did in Jellyfin'); await app.fill('Name', 'fin'); await app.fill('Password', 'Reef-Pass'); await app.click('Sign in', 'button'); await app.see('Home', { role: 'heading' })
 })
 unset('APP-1230 setting up goes on from where it stopped', async s => {
-  assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
+  assert.equal(await account(s), 204)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
 })
 unset('APP-1230 someone else made the account', async s => {
-  assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
+  assert.equal(await account(s), 204)
   await create('ann', 'Other-Pass'); await app.see('Wrong name or password'); await app.see('Sign in', { role: 'button' })
 })
 unset('APP-42 APP-43 the first library', async s => {
@@ -259,7 +261,7 @@ unset('APP-42 APP-43 the first library', async s => {
   assert.equal((await app.find('Library name', 'textbox')).value, 'Films'); await app.click('Add library', 'button')
   await app.see('Home', { role: 'heading' }); await app.see('Red Tide', { role: 'button', ms: 20000 }); await app.see('Films', { role: 'button' })
   await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
-  await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
+  await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
 scenario('APP-44 only administrators add libraries', async () => {
   await home(); await app.see('Add library', { role: 'button' }); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
@@ -518,9 +520,13 @@ const striped = async (fn, most = 120, before = () => {}) => {
   const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)', f = join(person.home, 'line.png'); mkdirSync(join(dir, name), { recursive: true })
   const part = c => ['-f', 'lavfi', '-t', `${Math.min(most, 40)}`, '-i', `color=${c}:size=320x180:rate=5`], all = most < 120 ? ['red'] : ['red', 'lime', 'blue']
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...all.flatMap(part), '-filter_complex', `concat=n=${all.length}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
-  assert.equal((await addLibrary(api, 'Stripes', 'movies', dir)).status, 204)
+  const jellyfin = process.env.TARGET === 'jellyfin'
+  // Jellyfin only makes previews when it is told to, and all of them beforehand.
+  assert.equal((await (jellyfin ? api.post('/Library/VirtualFolders?name=Stripes&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: dir }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } }) : addLibrary(api, 'Stripes', 'movies', dir))).status, 204)
   try {
-    await scan(api, 'Striped', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0)); before()
+    const one = async () => (await api.movies()).Items.find(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0); await scan(api, 'Striped', one)
+    if (jellyfin && most === 120) { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await api.item((await one()).Id)).Trickplay ?? {}).length > 0) }
+    before()
     const from = door.log.length; await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
     const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await moves(); await app.click('Pause', 'button'); await app.see('Play', { role: 'button' })
     const bar = await app.see('Position'), at = s => ({ x: bar.x + 7 + (bar.w - 14) * s / most, y: bar.y + bar.h / 2 })
@@ -657,7 +663,7 @@ scenario('APP-1220 the keys and the click that people know from other players', 
 scenario('APP-1223 the volume stays as it was', async () => {
   const level = async () => (await app.see('Volume', { role: 'slider' })).value, is = want => until(`the volume at ${want}`, async () => await level() === want, 3000)
   // What the browser really plays. The native client's ffmpeg can't be asked.
-  const heard = async want => { if (CLIENT === 'web') assert.ok(Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001) }
+  const heard = async want => { if (CLIENT === 'web') await until(`${want} to be heard`, async () => Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001, 1000) }
   await home(); await play('Long Drift'); await is('100%'); for (let i = 0; i < 6; i++) await app.key('down')
   await is('70%'); await heard(0.7); await app.key('up'); await is('75%'); await app.key('m'); await is('0%'); await heard(0); await app.click('Unmute', 'button'); await is('75%'); await heard(0.75)
   const c = await app.find('Volume'); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2); await is('50%'); await app.click('Mute', 'button'); await is('0%')

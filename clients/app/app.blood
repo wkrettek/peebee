@@ -163,7 +163,7 @@ enum Want {
     /// Whether the saved server is still where it was.
     Check
     /// Whether the server is set up, making the first account, and the end of setup.
-    About, Account, Finish
+    About, FirstPerson, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
     Drives, Folder { path: str }, Added, Scanned
     /// The people, the libraries that they may see, and a change to a limit.
@@ -287,6 +287,8 @@ pub struct App {
     unsaved: Vec<str> = []
     /// Whether to go on with the first library after signing in.
     first: bool = false
+    /// Whether a new server was asked who its first person is.
+    asked_first: bool = false
     /// Whether a new library is being scanned, and an answer about that is due.
     finding: bool = false, looking: bool = false
     /// Servers near this computer, and those that the last search found.
@@ -636,6 +638,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         a.leave("Please sign in again")
         return
     }
+    // Jellyfin has no first person until somebody asks who it is.
+    if status == 404 && w.want is .Account && !a.asked_first {
+        a.asked_first = true
+        return a.ask(.FirstPerson, "GET", "/Startup/User", "")
+    }
     // The account was made before, and what came after it didn't arrive. Signing in shows whether it is theirs.
     if status == 403 && w.want is .Account { return a.ask(.Finish, "POST", "/Startup/Complete", "") }
     if status < 200 || status > 299 {
@@ -671,6 +678,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         return
     }
     // These answer with nothing.
+    if w.want is .FirstPerson { return a.create_account() }
     if w.want is .Account { return a.ask(.Finish, "POST", "/Startup/Complete", "") }
     if w.want is .Finish {
         a.first = true
@@ -722,7 +730,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Returned => a.enter()
             .Stream => a.got_stream(v)
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
+            .FirstPerson | .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }

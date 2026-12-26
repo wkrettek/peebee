@@ -175,10 +175,21 @@ fn App.look_again(mut a: App) {
     a.ask(.Scanned, "GET", "/Library/VirtualFolders", "")
 }
 fn App.got_scanned(mut a: App, v: std.json.Value) {
-    let busy = false
-    for i in 0..v.len() { if v.at_view(i) is .Some(l) && text(l, "RefreshStatus") != "Idle" { busy = true } }
+    let (busy, tasks) = (false, false)
+    for i in 0..v.len() {
+        let .Some(l) = v.at_view(i) else { continue }
+        if text(l, "Key").is_empty() { busy = busy || text(l, "RefreshStatus") != "Idle" } else {
+            tasks = true
+            if text(l, "Key") == "RefreshLibrary" && text(l, "State") != "Idle" { busy = true }
+        }
+    }
+    // Jellyfin calls its libraries idle all the while, and only the task says that it is at work.
+    if !busy && !tasks {
+        a.looking = true
+        return a.ask(.Scanned, "GET", "/ScheduledTasks", "")
+    }
     if !busy { a.finding = false }
-    if a.screen() is .Home { a.enter() }
+    if a.screen() is .Home | .Library { .. } { a.enter() }
 }
 
 fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {

@@ -36,7 +36,7 @@ export function abilities() {
 
 // `hear` gets the app's events. The jobs are the app's `Do`s of the same names.
 export function player(v, hear) {
-  let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, alert = -1, start = 0
+  let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, patience = 0, times = 0, alert = -1, start = 0
   // Until the film is open the element says 0, whatever was asked of it.
   const at = () => v.readyState ? v.currentTime : start
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
@@ -51,7 +51,7 @@ export function player(v, hear) {
     if (left <= 0) { alert = -1; say(state()) } else alarm = setTimeout(ring, left / v.playbackRate * 1000 + 1)
   }
   function clear() {
-    on = false; turn++; alert = -1; ready(); clearTimeout(alarm)
+    on = false; turn++; alert = -1; ready(); clearTimeout(alarm); clearTimeout(patience); times = 0
     hls?.destroy(); hls = null; over = false
     v.pause(); v.removeAttribute('src'); v.load()
   }
@@ -85,13 +85,21 @@ export function player(v, hear) {
         hls = new Hls({ startPosition: start })
         // A server that can't convert the film says 500 each time. By itself this would go on asking for a
         // minute, while the person waits. A connection that is gone may well come back, though.
-        let refused = 0
+        let refused = 0, last = -1
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
+          clearTimeout(patience)
+          // Jellyfin gives a piece with nothing in it instead, as often as it is asked.
+          times = e.frag.sn === last ? times + 1 : 0; last = e.frag.sn
+          if (times === 3) { over = true; hls.stopLoad(); if (mine === turn) finish() }
           // The film ended before its header said so. `hls.js` would ask for every place up to there, and never finish.
           if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
         })
-        hls.on(Hls.Events.ERROR, (_, e) => { if (e.fatal || e.response?.code >= 500 && ++refused === 3) say('Failed') })
+        hls.on(Hls.Events.ERROR, (_, e) => {
+          if (e.fatal || e.response?.code >= 500 && ++refused === 3) return say('Failed')
+          // Jellyfin says so once, and doesn't answer when it is asked again.
+          if (refused === 1) { clearTimeout(patience); patience = setTimeout(() => { if (mine === turn) say('Failed') }, 6000) }
+        })
         hls.loadSource(url); hls.attachMedia(v)
       }
       if (going) go()
@@ -99,7 +107,7 @@ export function player(v, hear) {
     Pause() { v.pause() },
     Resume() { go() },
     Seek({ at }) {
-      start = at; alert = -1; clearTimeout(alarm)
+      start = at; alert = -1; clearTimeout(alarm); clearTimeout(patience); times = 0
       // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
       const held = Array.from({ length: v.buffered.length }, (_, i) => i).some(i => at >= v.buffered.start(i) && at < v.buffered.end(i) - 0.1)
       const again = hls?.levels.length && (!held || over); over = false
