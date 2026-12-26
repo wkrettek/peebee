@@ -1,5 +1,6 @@
 /* First paused jump (#349). See film.h for the inherited descriptors.
  * One reader keeps taking goals and returns while the decoder is busy. */
+#define _GNU_SOURCE
 #include "film.h"
 #include <pthread.h>
 #include <errno.h>
@@ -8,26 +9,34 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
 
-enum { MAX_SLOTS = 64 };
+enum { MAX_SLOTS = 64, MAX_BLOCKS = 512, RETURN_LIMIT = 2 * MAX_BLOCKS };
 static FilmMessage limits;
 static uint8_t *blocks, *pixels;
 
 /* Never hold the lock across socket I/O. A zero picture number means free. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-static FilmMessage goal, answer;
+static FilmMessage goal, answer, allocation;
+static int expecting_room;
 static uint64_t outstanding[MAX_SLOTS], wanted_run;
 static int64_t wanted = -1;
 
-static void put(FilmMessage m, int flags) {
+/* At most one pending return per loan. A separate reader keeps draining
+ * requests while the decoder waits for space to send a return. */
+typedef struct { uint64_t run, loan; } Return;
+static Return returns[RETURN_LIMIT];
+static unsigned returning, queued;
+
+static void put(FilmMessage m) {
     m.version = FILM_VERSION;
     ssize_t n;
-    do n = send(FILM_SOCKET_FD, &m, sizeof m, flags | MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
+    do n = send(FILM_SOCKET_FD, &m, sizeof m, MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
     if (n != sizeof m) _exit(1);
 }
 
@@ -40,20 +49,42 @@ static FilmMessage take(void) {
     return m;
 }
 
-static void back(FilmMessage m, int flags) {
-    put((FilmMessage){ .kind = FILM_BACK, .run = m.run, .back = {m.have.loan} }, flags);
+static void back(uint64_t run, uint64_t loan) {
+    put((FilmMessage){ .kind = FILM_BACK, .run = run, .back = {loan} });
+}
+
+/* The decoder calls this with lock held and gets it back held. The reader
+ * must be able to receive even if the app has not read our last message. */
+static void send_returns(void) {
+    while (queued) {
+        Return next = returns[returning];
+        returning = (returning + 1) % RETURN_LIMIT;
+        --queued;
+        pthread_mutex_unlock(&lock);
+        back(next.run, next.loan);
+        pthread_mutex_lock(&lock);
+    }
+}
+
+static void wait_for_input(void) {
+    if (queued) send_returns();
+    else pthread_cond_wait(&changed, &lock);
 }
 
 static void trouble(uint64_t run, unsigned code) {
     put((FilmMessage){ .kind = FILM_TROUBLE, .run = run,
-        .trouble = {run ? FILM_THIS_RUN : FILM_WHOLE, code} }, 0);
+        .trouble = {run ? FILM_THIS_RUN : FILM_WHOLE, code} });
 }
 
 /* A late HAVE still owes a BACK. Never give an old run's bytes to a new one. */
 static void receive(FilmMessage m) {
-    int give_back = 0;
     pthread_mutex_lock(&lock);
     switch (m.kind) {
+    case FILM_ROOM:
+        if (m.run || !expecting_room) _exit(1);
+        expecting_room = 0;
+        allocation = m;
+        break;
     case FILM_GOAL:
         if (m.run > goal.run) goal = m;
         break;
@@ -70,7 +101,11 @@ static void receive(FilmMessage m) {
         if (wanted >= 0 && m.run == wanted_run && !answer.kind && !m.have.file &&
             m.have.cursor == FILM_VIDEO && m.have.block == (uint64_t)wanted / FILM_BLOCK_BYTES &&
             m.have.valid > wanted % FILM_BLOCK_BYTES) answer = m;
-        else give_back = 1;
+        else {
+            if (queued == RETURN_LIMIT) _exit(1);
+            returns[(returning + queued) % RETURN_LIMIT] = (Return){ m.run, m.have.loan };
+            ++queued;
+        }
         break;
     case FILM_NONE:
         if (wanted >= 0 && m.run == wanted_run && !answer.kind && !m.none.file &&
@@ -81,27 +116,58 @@ static void receive(FilmMessage m) {
     }
     pthread_cond_signal(&changed);
     pthread_mutex_unlock(&lock);
-    if (give_back) back(m, MSG_DONTWAIT);
 }
 
-typedef struct { int64_t pos; uint64_t run; } Reader;
+typedef struct {
+    int64_t pos;
+    uint64_t run;
+    struct timespec deadline;
+    int seeking, expired;
+} Reader;
+
+static struct timespec seek_deadline(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    t.tv_nsec += 300000000;
+    if (t.tv_nsec >= 1000000000) { ++t.tv_sec; t.tv_nsec -= 1000000000; }
+    return t;
+}
+
+static int timed_out(Reader *r) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (t.tv_sec > r->deadline.tv_sec ||
+        (t.tv_sec == r->deadline.tv_sec && t.tv_nsec >= r->deadline.tv_nsec))
+        r->expired = 1;
+    return r->expired;
+}
 
 static int read_block(void *ctx, uint8_t *dst, int size) {
     Reader *r = ctx;
     int64_t left = limits.open.size - r->pos;
     if (!left) return AVERROR_EOF;
     pthread_mutex_lock(&lock);
-    /* The demuxer may try another read after an interrupted seek. */
-    if (r->run && r->run != goal.run) {
+    send_returns();
+    /* Matroska reads its cues in the first seek. MOV can drop its entire
+     * index if an interrupted backward read leaves it at byte zero.
+     * Keep those reads intact even if another goal arrives. */
+    int protect = r->run && (r->seeking || !r->pos);
+    if (protect && !r->seeking) r->deadline = seek_deadline();
+    if (r->expired || (protect ? timed_out(r) : r->run && r->run != goal.run)) {
         pthread_mutex_unlock(&lock);
         return AVERROR_EXIT;
     }
     wanted = r->pos;
     wanted_run = r->run;
     pthread_mutex_unlock(&lock);
-    put((FilmMessage){ .kind = FILM_NEED, .run = r->run, .need.byte = r->pos }, 0);
+    put((FilmMessage){ .kind = FILM_NEED, .run = r->run, .need.byte = r->pos });
     pthread_mutex_lock(&lock);
-    while (!answer.kind && (!r->run || goal.run == r->run)) pthread_cond_wait(&changed, &lock);
+    while (!answer.kind && (protect || !r->run || goal.run == r->run)) {
+        if (protect && timed_out(r)) break;
+        if (protect && !queued)
+            pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &r->deadline);
+        else wait_for_input();
+    }
     FilmMessage m = answer;
     answer.kind = 0;
     wanted = -1;
@@ -111,7 +177,7 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
     unsigned from = r->pos % FILM_BLOCK_BYTES;
     int n = FFMIN(left, FFMIN(size, (int)(m.have.valid - from)));
     memcpy(dst, blocks + (size_t)m.have.slot * FILM_BLOCK_BYTES + from, n);
-    back(m, 0);
+    back(m.run, m.have.loan);
     r->pos += n;
     return n;
 }
@@ -137,7 +203,7 @@ typedef struct {
     int nearest;
 } Film;
 
-static int discover(Film *f) {
+static int discover(Film *f, int announce) {
     f->format = avformat_alloc_context();
     uint8_t *buffer = av_malloc(FILM_BLOCK_BYTES);
     if (!f->format || !buffer) return 0;
@@ -165,11 +231,17 @@ static int discover(Film *f) {
     if (!f->packet || !f->frame || !f->best) return 0;
     f->origin = limits.open.start_known ? limits.open.start_us :
         f->format->start_time == AV_NOPTS_VALUE ? 0 : f->format->start_time;
+    for (unsigned i = 0; i < f->format->nb_streams; ++i)
+        if (f->format->streams[i] != f->video) f->format->streams[i]->discard = AVDISCARD_ALL;
+    if (!announce) return 1;
+    pthread_mutex_lock(&lock);
+    expecting_room = !limits.open.pictures;
+    pthread_mutex_unlock(&lock);
     put((FilmMessage){ .kind = FILM_KIND, .track_info = {
         .stream = index, .type = FILM_VIDEO, .width = p->width, .height = p->height,
         .codec = p->codec_tag, .start_us = f->origin,
-        .duration_us = f->format->duration == AV_NOPTS_VALUE ? 0 : f->format->duration } }, 0);
-    put((FilmMessage){ .kind = FILM_READY, .ready = {1, 1} }, 0);
+        .duration_us = f->format->duration == AV_NOPTS_VALUE ? 0 : f->format->duration } });
+    put((FilmMessage){ .kind = FILM_READY, .ready = {1, 1} });
     return 1;
 }
 
@@ -195,6 +267,7 @@ static int decode_to(Film *f, int64_t target, int before_first) {
     av_frame_unref(f->best);
     for (;;) {
         pthread_mutex_lock(&lock);
+        send_returns();
         int cancelled = goal.run != f->reader.run;
         pthread_mutex_unlock(&lock);
         if (cancelled) return NOT_FOUND;
@@ -262,10 +335,14 @@ static int decode_to(Film *f, int64_t target, int before_first) {
     }
 }
 
-static int seek_timestamp(Film *f, int64_t ts) {
+static int seek_to(Film *f, int64_t ts, int flags) {
     f->format->pb->error = 0;
     f->format->pb->eof_reached = 0;
-    return av_seek_frame(f->format, f->video->index, ts, AVSEEK_FLAG_BACKWARD);
+    f->reader.deadline = seek_deadline();
+    f->reader.seeking = 1;
+    int rc = av_seek_frame(f->format, flags == AVSEEK_FLAG_BYTE ? -1 : f->video->index, ts, flags);
+    f->reader.seeking = 0;
+    return timed_out(&f->reader) ? AVERROR_EXIT : rc;
 }
 
 static int jump(Film *f, int64_t target, int64_t hint) {
@@ -287,9 +364,7 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     /* A transport-stream byte hint names a safe point from the server.
      * With no hint, begin at the start to keep the setup packets. */
     if (!strcmp(s->iformat->name, "mpegts")) {
-        s->pb->error = 0;
-        s->pb->eof_reached = 0;
-        if (hint >= limits.open.size || av_seek_frame(s, -1, hint < 0 ? 0 : hint, AVSEEK_FLAG_BYTE) < 0)
+        if (hint >= limits.open.size || seek_to(f, hint < 0 ? 0 : hint, AVSEEK_FLAG_BYTE) < 0)
             return 0;
         return decode_to(f, target, before_first) == FOUND;
     }
@@ -305,9 +380,9 @@ static int jump(Film *f, int64_t target, int64_t hint) {
             if (prev) earlier = prev->timestamp;
         }
     }
-    if (seek_timestamp(f, ts) < 0) return 0;
+    if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     int result = decode_to(f, target, before_first);
-    if (result == OVERSHOT && earlier != AV_NOPTS_VALUE && seek_timestamp(f, earlier) >= 0)
+    if (result == OVERSHOT && earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0)
         result = decode_to(f, target, 0);
     return result == FOUND;
 }
@@ -333,7 +408,7 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
         .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
         .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
-    } }, 0);
+    } });
     return 1;
 }
 
@@ -343,22 +418,76 @@ static unsigned available(void) {
     return MAX_SLOTS;
 }
 
+/* Closing with unread input can hide TROUBLE behind a socket reset.
+ * Keep taking messages and returning loans until the app ends the film. */
+static _Noreturn void unsupported(void) {
+    trouble(0, FILM_UNSUPPORTED);
+    pthread_mutex_lock(&lock);
+    for (;;) wait_for_input();
+}
+
+static void reopen(Film *f) {
+    AVIOContext *io = f->format->pb;
+    av_packet_free(&f->packet);
+    av_frame_free(&f->frame);
+    av_frame_free(&f->best);
+    avcodec_free_context(&f->codec);
+    avformat_close_input(&f->format);
+    av_freep(&io->buffer);
+    avio_context_free(&io);
+    *f = (Film){0};
+    if (!discover(f, 0)) unsupported();
+}
+
+static int fits(unsigned count, unsigned bytes) {
+    return count && count <= MAX_SLOTS && bytes && bytes <= FILM_POOL_BYTES / count;
+}
+
 static void *decode(void *unused) {
     (void)unused;
     Film f = {0};
-    if (!discover(&f)) { trouble(0, FILM_UNSUPPORTED); _exit(1); }
+    if (!discover(&f, 1)) unsupported();
+    // KIND tells the app how much space each picture needs. A goal can
+    // arrive first, but no slot is touched until the cut is known.
+    pthread_mutex_lock(&lock);
+    if (!limits.open.pictures) {
+        while (!allocation.kind) wait_for_input();
+        if (!fits(allocation.room.pictures, allocation.room.picture_bytes)) {
+            pthread_mutex_unlock(&lock);
+            unsupported();
+        }
+        limits.open.pictures = allocation.room.pictures;
+        limits.open.picture_bytes = allocation.room.picture_bytes;
+    }
+    pthread_mutex_unlock(&lock);
     uint64_t number = 0;
     for (;;) {
         pthread_mutex_lock(&lock);
-        while (goal.run == f.reader.run) pthread_cond_wait(&changed, &lock);
+        while (goal.run == f.reader.run) wait_for_input();
         FilmMessage next = goal;
         pthread_mutex_unlock(&lock);
         f.reader.run = next.run;
         int found = jump(&f, next.goal.at_us, next.goal.byte_hint);
+        if (f.reader.expired) {
+            // The partial index is unusable. Reopen without a second READY
+            // and retry at most once, only if this goal is still wanted.
+            reopen(&f);
+            pthread_mutex_lock(&lock);
+            int retry = goal.run == next.run;
+            pthread_mutex_unlock(&lock);
+            if (!retry) continue;
+            f.reader.run = next.run;
+            found = jump(&f, next.goal.at_us, next.goal.byte_hint);
+            if (f.reader.expired) {
+                reopen(&f);
+                f.reader.run = next.run;
+                found = 0;
+            }
+        }
         pthread_mutex_lock(&lock);
         unsigned slot = MAX_SLOTS;
         while (found && goal.run == next.run && (!goal.goal.show || (slot = available()) == MAX_SLOTS))
-            pthread_cond_wait(&changed, &lock);
+            wait_for_input();
         int current = goal.run == next.run;
         if (found && current) outstanding[slot] = ++number;
         pthread_mutex_unlock(&lock);
@@ -371,9 +500,10 @@ static void *decode(void *unused) {
             pthread_mutex_unlock(&lock);
             trouble(next.run, FILM_UNSUPPORTED);
         } else if (f.format->duration > 0 && next.goal.at_us >= f.format->duration) {
-            put((FilmMessage){ .kind = FILM_END, .run = next.run, .end.cursor = FILM_VIDEO }, 0);
+            put((FilmMessage){ .kind = FILM_END, .run = next.run, .end.cursor = FILM_VIDEO });
         }
     }
+    return NULL;
 }
 
 static uint8_t *pool(int fd, size_t bytes, int access) {
@@ -385,19 +515,27 @@ static uint8_t *pool(int fd, size_t bytes, int access) {
 }
 
 int main(void) {
+    struct timeval timeout = { .tv_sec = 2 };
+    if (setsockopt(FILM_SOCKET_FD, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) return 1;
     av_log_set_level(AV_LOG_QUIET);
     limits = take();
     if (limits.kind != FILM_OPEN || limits.run || limits.open.source != FILM_FILE ||
         limits.open.growing || limits.open.seams || limits.open.size <= 0 ||
-        !limits.open.blocks || limits.open.blocks > 512 || !limits.open.pictures || limits.open.pictures > MAX_SLOTS ||
-        !limits.open.picture_bytes || limits.open.picture_bytes > (1u << 30) ||
+        !limits.open.blocks || limits.open.blocks > MAX_BLOCKS ||
+        ((limits.open.pictures || limits.open.picture_bytes) &&
+         !fits(limits.open.pictures, limits.open.picture_bytes)) ||
         !limits.open.max_width || limits.open.max_width > FILM_MAX_WIDTH ||
         !limits.open.max_height || limits.open.max_height > FILM_MAX_HEIGHT) {
         trouble(0, FILM_UNSUPPORTED);
-        return 1;
+        for (;;) {
+            FilmMessage m = take();
+            if (m.kind == FILM_HAVE) back(m.run, m.have.loan);
+        }
     }
     blocks = pool(FILM_BLOCKS_FD, (size_t)limits.open.blocks * FILM_BLOCK_BYTES, PROT_READ);
-    pixels = pool(FILM_PICTURES_FD, (size_t)limits.open.picture_bytes * limits.open.pictures, PROT_WRITE);
+    size_t capacity = limits.open.pictures ?
+        (size_t)limits.open.picture_bytes * limits.open.pictures : FILM_POOL_BYTES;
+    pixels = pool(FILM_PICTURES_FD, capacity, PROT_WRITE);
     pthread_t worker;
     if (pthread_create(&worker, NULL, decode, NULL)) return 1;
     for (;;) receive(take());
