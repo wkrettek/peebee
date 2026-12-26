@@ -99,6 +99,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-756 | Sharing a private playlist | 500 | shares it | That is what sharing is for |
 | DIFF-757 | Someone who was taken off a playlist that they could edit | can still edit it | can't any more (403) | The owner took them off |
 | DIFF-758 | A collection, by its ID, for someone who may not see collections | sends it, though no list has it | 404 | As for films (DIFF-800) |
+| DIFF-759 | Putting a playlist into another | sorts its films by name | keeps their order | Somebody chose it |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
@@ -473,7 +474,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 
 | ID | Behaviour |
 |---|---|
-| LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. An ID that isn't there is 400 for a new one, and left out when it is added later. |
+| LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. Another playlist that is put in, or itself, gives each of its films once. At most 100,000 fit, and more is 400. An ID that isn't there is 400 for a new one, and left out when it is added later. |
 | LIST-2 | More can be put into a playlist at the end or at a position, moved, and taken out. Taking out a film takes it out everywhere. |
 | LIST-3 | Everyone sees a playlist, unless it is private: then it is 404 for all but its owner and those it is shared with, administrators too. Only the owner, and those who may edit it, can change it (403). Only the owner can share it. |
 | LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |

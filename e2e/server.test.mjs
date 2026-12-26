@@ -2382,6 +2382,10 @@ describe('playlists and collections', 60000, ({ test, before, after }) => {
     assert.deepEqual([(await kid.del(`/Items/${set}`)).status, (await pal.del(`/Items/${list}`)).status, (await api.del(`/Items/${set}`)).status, (await kid.del(`/Items/${list}`)).status, (await kid.get(`/Playlists/${list}`)).status, (await api.movies()).TotalRecordCount], [401, 401, 204, 204, 404, 5])
     const left = await make(kid, { Name: 'Left' }); if (TARGET === 'peebee') { await server.stop(); await server.start(); api = await new Api(server.url).as('e2e-admin'); assert.deepEqual(await inside(kid, left), ['Red Tide', 'Long Drift']) }; assert.equal((await api.del(`/Items/${left}`)).status, 204)
   })
+  test('LIST-1 DIFF-759 a playlist in a playlist', async () => {
+    const twice = await make(kid, { Name: 'Twice', Ids: [red, long, red] }); for (const n of [5, 7]) assert.deepEqual([await add(kid, twice, '', twice), (await inside(kid, twice)).length], [204, n]); assert.deepEqual((await inside(kid, twice)).slice(3, 5), differs({ jellyfin: ['Long Drift', 'Red Tide'], peebee: ['Red Tide', 'Long Drift'] }))
+    if (TARGET === 'peebee') { const all = (await kid.get('/UserViews')).json.Items.find(i => i.Name === 'Movies').Id, fill = async n => (await kid.post(`/Playlists/${twice}`, { Ids: Array(n).fill(all) })).status; assert.deepEqual([await fill(20001), await fill(20000), await add(kid, red, '', twice)], [400, 204, 400]) }; assert.equal((await kid.del(`/Items/${twice}`)).status, 204)
+  })
 })
 
 describe('only from home', 120000, ({ test, before, after }) => {
