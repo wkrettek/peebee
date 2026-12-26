@@ -23,6 +23,8 @@ pub struct Settings {
     pub name: str = peebee.system.NAME
     /// Up to how much of a film nothing is kept, from where on it is watched, in percent, and how many seconds a film must have to be resumed.
     pub from: i64 = 5, pub to: i64 = 90, pub short: i64 = 300
+    /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
+    pub chip: str = ""
 }
 
 @derive(sql.Row)
@@ -39,6 +41,12 @@ pub fn load() -> Settings needs { sql.Db } fails { sql.Error } {
 
 /// Reads what the server itself goes by.
 priv fn Settings.apply(mut s: Settings) {
+    s.chip = ""
+    if (try std.json.Value.parse(s.text("encoding") ?? "")) is .Ok(e) && peebee.field(e, "HardwareAccelerationType") == "vaapi" {
+        let device = peebee.field(e, "VaapiDevice")
+        // It becomes part of what ffmpeg is told, where a comma would start something else.
+        if device.starts_with("/") && !device.contains(",") { s.chip = device.clone() }
+    }
     let v = std.json.Value.parse(s.text("") ?? "") ?? return
     let name = peebee.field(v, "ServerName").trim()
     s.name = if name.is_empty() { peebee.system.NAME.clone() } else { name }

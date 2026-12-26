@@ -19,8 +19,9 @@ export const lookFor = (what = 'who is JellyfinServer?', { to = '127.0.0.1', fro
 })
 
 export class Server {
-  static async fresh() {
-    const s = new Server()
+  /// `env` is more of its environment.
+  static async fresh({ env = {} } = {}) {
+    const s = Object.assign(new Server(), { env })
     s.dir = mkdtempSync(join(tmpdir(), `${TARGET}-`))
     s.port = await freePort()
     s.url = `http://127.0.0.1:${s.port}`
@@ -32,7 +33,7 @@ export class Server {
       const bin = process.env.PEEBEE ?? join(root, 'build/peebee')
       if (!existsSync(bin)) throw Error(`no server at ${bin}: build it first, or set PEEBEE`)
       this.transcodes = join(this.dir, 'transcodes')
-      return [bin, ['--data', this.dir, '--port', `${this.port}`, '--web', process.env.PEEBEE_WEB ?? join(root, 'build/web'), ...this.public ? ['--public'] : []], {}]
+      return [bin, ['--data', this.dir, '--port', `${this.port}`, '--web', process.env.PEEBEE_WEB ?? join(root, 'build/web'), ...this.public ? ['--public'] : []], this.env ?? {}]
     }
     const bin = process.env.JELLYFIN
     if (!bin) throw Error('set JELLYFIN to the path of the jellyfin program')
