@@ -186,11 +186,14 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
                         if picture.damaged { return fault("jump $done to $to µs (seed ${o.seed}): a whole film, and a damaged picture") }
                         if !fine { return fault("jump $done to $to µs (seed ${o.seed}): picture $n is shown, and $right was asked for") }
                     }
+                    // A new helper goes to the last place again, also while the film rests. That was counted already.
+                    .Arrived { at_us: _ } if rest != 0 => {}
                     .Arrived { at_us: _ } => {
                         took.push(std.sys.Clock.now() - since)
                         done += 1
                         jumping = true
                     }
+                    .Missed { code: _ } if rest != 0 => {}
                     .Missed { code } => {
                         if o.damaged == 0 { return fault("jump $done to $to µs (seed ${o.seed}) was missed: $code") }
                         missed += 1

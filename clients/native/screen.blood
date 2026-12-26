@@ -35,3 +35,26 @@ fn i420(w: u64, h: u64) -> ScreenPicture {
     let (a, b) = (w.to_u32(), h.to_u32())
     ScreenPicture { offset: [0, a * b, a * b / 4 * 5], stride: [a, a / 2, a / 2], w: a, h: b, shown_w: a, shown_h: b }
 }
+
+/// After a jump the window waits a moment for its picture, and draws it together with the controls. Drawing the
+/// controls first would hold the picture up. It waits only once until it draws again, so that somebody who presses
+/// quickly sees the controls follow.
+@derive(Copy)
+struct Hold { until: u64 = 0, drawn: bool = true }
+
+/// The longest that the controls wait for a picture.
+const HOLD_NS: u64 = 50_000_000
+
+fn Hold.jumped(mut h: Hold, now: u64) {
+    if h.drawn { h.until = now + HOLD_NS }
+    h.drawn = false
+}
+/// Whether to draw now, given that a picture just came or not.
+fn Hold.draws(mut h: Hold, now: u64, came: bool) -> bool {
+    if !came && now < h.until { return false }
+    h.until = 0
+    h.drawn = true
+    true
+}
+/// How many milliseconds are left, if it waits.
+fn Hold.rest(h: Hold, now: u64) -> Option<u64> { if now < h.until { .Some((h.until - now + 999999) / 1000000) } else { .None } }
