@@ -6,12 +6,19 @@ There is no release to download yet. Until then, `tools/image.sh` builds the ima
 
 ## Start it
 
+The image below is built from the server archive when a [release](https://github.com/wkrettek/peebee/releases)
+is published. For a private image, your GitHub account needs access to the package.
+[Sign in to the registry](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+on the computer that runs Docker. Pulling only needs `read:packages`.
+
+For a local build, use `image: peebee:0.1.0` in place of the registry image below.
+
 Put this into `compose.yaml`, with your own folders, and run `docker compose up -d`:
 
 ```yaml
 services:
   peebee:
-    image: peebee:0.1.0
+    image: ghcr.io/wkrettek/peebee:0.1.0
     network_mode: host
     user: "1000:1000"
     volumes:
