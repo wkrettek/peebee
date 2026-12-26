@@ -902,6 +902,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
+| APP-34951 | Our own player plays the sound track that the server names (TRACK-2, TRACK-5), whichever it is in the file, and the server needn't convert the film for that. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
