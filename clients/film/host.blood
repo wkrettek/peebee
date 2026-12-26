@@ -10,6 +10,8 @@ pub extern service JointHost {
     fn pid(joint: u64) -> i64 = "peebee_joint_pid"
     fn send(joint: u64, what: [u8]) -> i64 = "peebee_joint_send"
     fn receive(joint: u64, mut into: [u8]) -> i64 = "peebee_joint_receive"
+    /// Copies sound out of the ring: `into` is two channels, and `place` counts frames since the helper began.
+    fn sound(joint: u64, place: u64, mut into: [f32]) -> i64 = "peebee_joint_sound"
     /// Where the pictures lie.
     fn pictures(joint: u64) -> u64 = "peebee_joint_pictures"
     fn look(joint: u64, at: u64, mut into: [u8]) -> i64 = "peebee_joint_look"

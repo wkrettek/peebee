@@ -1,0 +1,12 @@
+/// The sound of a film from the helper to the speakers. The thread that plays it runs `peebee.sound.play`.
+namespace peebee.native
+
+/// Hands over the sound that waits, as far as there is room. Anything that is too much is taken the next time.
+fn pour(joint: u64, mut core: peebee.film.Core, ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>) needs { peebee.film.JointHost } {
+    while core.sound() is .Some(h) {
+        if std.sync.Shared.with_mutex(ear, { mut e => e.room() }) < h.frames.to_i64() { return }
+        let some: Vec<f32> = Vec.filled(h.frames * 2, 0.0f32)
+        if peebee.film.JointHost.sound(joint, h.place, mut some.view_of_mut()) == 0 { std.sync.Shared.with_mutex(ear, { mut e => e.give(h.at_us, some.view_of()) }) }
+        core.took_sound()
+    }
+}
