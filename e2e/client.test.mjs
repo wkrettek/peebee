@@ -27,6 +27,13 @@ class Door {
       const pass = () => {
         const u = new URL(target), grow = d.grows?.test(req.url)
         const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: grow ? { ...req.headers, 'accept-encoding': 'identity' } : req.headers }, async r => {
+          // Hold the answer, so it still says what was true before a later request.
+          if (d.holdReply?.test(req.url)) {
+            d.holdReply = null
+            const body = Buffer.concat(await r.toArray())
+            d.queue.push(() => { res.writeHead(r.statusCode, r.headers); res.end(body) })
+            return
+          }
           if (!grow) { res.writeHead(r.statusCode, r.headers); return r.pipe(res) }
           // As long as the list of a very large library, for those who take it compressed.
           d.packed = /gzip/.test(req.headers['accept-encoding']); const text = JSON.stringify({ More: 'x'.repeat(12e6), ...JSON.parse(Buffer.concat(await r.toArray())) })
@@ -42,7 +49,7 @@ class Door {
   }
   /// Keeps requests whose address looks like this waiting, until `open`.
   hold(what) { this.held = what }
-  open() { this.held = null; for (const go of this.queue.splice(0)) go() }
+  open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
   mend() { this.shut = this.lost = false; this.loses = this.grows = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
@@ -269,8 +276,15 @@ scenario('APP-44 only administrators add libraries', async () => {
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
   const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
   try {
-    await home(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits'); await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' })
-    await turns('Can download', p => !p.EnableContentDownloading); await turns('Can use it away from home', p => !p.EnableRemoteAccess); await turns('Sees every library', p => !p.EnableAllFolders); await turns('Sees Shows', p => p.EnabledFolders.length === 1)
+    await home(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits')
+    // Opening a person asks again. Return the old list after the first change has been saved.
+    door.holdReply = /^\/Users$/i
+    await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' })
+    await until('the old list of people', () => door.queue.length === 1, 5000)
+    await turns('Can download', p => !p.EnableContentDownloading); door.open()
+    await turns('Can use it away from home', p => !p.EnableRemoteAccess)
+    assert.equal((await policy()).EnableContentDownloading, false, 'the second change kept the first')
+    await turns('Sees every library', p => !p.EnableAllFolders); await turns('Sees Shows', p => p.EnabledFolders.length === 1)
     await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
     await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // They see it at once, and have no such button.
