@@ -541,22 +541,34 @@ scenario('APP-1692 a film without pictures shows the time', () => striped(async 
 /// Tabs until `name` has the focus. Without a window, Firefox has nothing of its own after the last
 /// control, so the Tab key stays there. Then this goes back the other way.
 const tabTo = async name => {
+  const current = async () => (await app.controls()).find(c => c.focused)
   let key = 'tab', was
   for (let i = 0; i < 60; i++) {
-    const c = (await app.controls()).find(c => c.focused), at = JSON.stringify(c)
+    const c = await current(), at = JSON.stringify(c)
     if (c?.name === name) return c
     if (at && at === was) key = 'shift+tab'
-    was = at; await app.key(key); await sleep(60)
+    was = at; await app.key(key)
+    // The browser moves focus with the key. The native app publishes its tree later.
+    if (CLIENT === 'native') await until('Tab to move the focus', async () => {
+      const next = await current()
+      return next && (next.name !== c?.name || next.role !== c?.role)
+    }, 3000)
   }
   assert.fail(`60 presses of Tab never reached "${name}"`)
 }
 scenario('APP-30 the keyboard is enough', async () => {
   await tabTo('Name'); await app.type(USER); await tabTo('Password'); await app.type(PASS); await app.key('enter')
   await app.see('Movies', { role: 'button' }); const c = await tabTo('Movies'), a = join(person.home, 'focus.png'), b = join(person.home, 'moved.png')
-  await app.screenshot(a); await app.key('tab'); await sleep(300); await app.screenshot(b)
+  await app.screenshot(a); await app.key('tab')
   const { execFileSync } = await import('node:child_process'), pad = 6
   const crop = f => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(c.w + 2 * pad)}:${Math.floor(c.h + 2 * pad)}:${Math.max(0, Math.floor(c.x - pad))}:${Math.max(0, Math.floor(c.y - pad))},format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
-  assert.ok(!crop(a).equals(crop(b)), 'a focused button looks the same as any other')
+  const selected = crop(a)
+  await until('Movies to look different after losing focus', async () => {
+    const button = await app.find('Movies', 'button')
+    if (!button || button.focused) return false
+    await app.screenshot(b)
+    return !selected.equals(crop(b))
+  }, 3000)
   await tabTo('Movies'); await app.key('enter'); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
   await app.see('Play', { role: 'button' }); await tabTo('Play'); await app.key('enter'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
 })
