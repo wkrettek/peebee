@@ -108,15 +108,16 @@ pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<
 pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio }
+/// A `Video` is a later part of a film, as in `cd2`. Its parent is the film, and no list has it.
+pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio, Video }
 
 /// The name Jellyfin's API gives a kind.
-pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio" } }
-priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, _ => .Episode } }
+pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio", .Video => "Video" } }
+priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, "Video" => .Video, _ => .Episode } }
 /// Whether this is a file, including songs.
 pub fn Kind.file(k: Kind) -> bool { k.plays() || k is .Audio }
 /// Whether the video player can play this item.
-pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode }
+pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode | .Video }
 
 /// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
 @derive(std.Json, Eq)
@@ -620,6 +621,7 @@ priv fn State.bar(mut st: State) {
         if !u.rights.narrow() { continue }
         let out: Set<Id> = Set.new()
         for i in st.items {
+            if i.kind is .Video { continue }
             let show = if i.series is .Some(s) && st.item(s) is .Some(x) { if x.told is .Some(e) { Option<rights.Fact>.Some(e.fact(st.facts.get_cloned(x.path))) } else { st.facts.get_cloned(x.path) } } else { Option<rights.Fact>.None }
             // A season has its show's folder.
             let own = if i.kind is .Season { Option<rights.Fact>.None } else { st.facts.get_cloned(i.path) }
@@ -628,7 +630,7 @@ priv fn State.bar(mut st: State) {
             if !u.rights.library(i.library) || !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
         }
         // Nothing is left of a show that is out of sight.
-        for i in st.items { if i.series is .Some(s) && out.contains(s) { let _ = out.insert(i.id) } }
+        for i in st.items { if i.series is .Some(s) && out.contains(s) || i.kind is .Video && out.contains(i.parent) { let _ = out.insert(i.id) } }
         st.barred.insert(u.id, out)
     }
 }

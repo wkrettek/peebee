@@ -1335,10 +1335,10 @@ describe('versions of a film', 60000, ({ test, before, after }) => {
   const told = async (path, source, seconds) => { assert.equal((await api.post(`/Sessions/Playing${path}`, { ItemId: film('Dash').Id, MediaSourceId: source, PositionTicks: seconds * 1e7, PlaySessionId: 'e2e', CanSeek: true, PlayMethod: 'DirectPlay' })).status, 204); if (TARGET === 'jellyfin') await sleep(300) }
   before(async () => {
     await filled(); put('Dash (2001)', ['Dash (2001) - 720p', long], ['Dash (2001) - 1080p', long], ['Dash (2001) - 2160p', short], ['Dash (2001)-trailer', short]); writeFileSync(join(dir, 'Dash (2001)/Dash (2001) - 720p.en.srt'), '1\n00:00:01,000 --> 00:00:03,000\nsmall\n')
-    put('Mix (2002)', ['Mix (2002) - Édition longue', short], ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', short])
+    put('Mix (2002)', ['Mix (2002) - Édition longue', short], ['Mix (2002) - Zeta', short], ['Mix (2002) - Alpha', short], ['Mix (2002).480p', short], ['Mix (2002) [1080p]', short], ['Mix (2002)', short]); put('Parts (2003)', ['Parts (2003) - cd1', short], ['Parts (2003) - cd2', long]); for (const n of [1, 2]) copyFileSync(n === 1 ? short : long, join(dir, `Halved (2006) part${n}.mp4`))
     put('Space (2004)', ['Space (2004) Extended', short], ['Space (2004)', short]); put('Large (2005)', ['Large (2005) - 1080p', short], ['Large (2005) - 4K', short])
     assert.equal((await addLibrary(api, 'Versions', 'movies', dir)).status, 204); const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Versions').ItemId
-    await scan(api, 'the versions', async () => { all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items; return all.length >= 5 && all.every(i => i.RunTimeTicks > 0) && film('Dash')?.MediaSources.length === 3 })
+    await scan(api, 'the versions', async () => { all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items; return all.length >= 6 && all.every(i => i.RunTimeTicks > 0) && film('Dash')?.MediaSources.length === 3 })
     if (TARGET === 'jellyfin') { await sleep(2000); all = (await api.movies(`parentId=${lib}&fields=MediaSources,MediaSourceCount,Path`)).Items }
   })
   after(async () => { await api.del('/Library/VirtualFolders?name=Versions') })
@@ -1346,6 +1346,22 @@ describe('versions of a film', 60000, ({ test, before, after }) => {
     const d = film('Dash'); assert.deepEqual([called(d.MediaSources), d.MediaSourceCount, d.MediaSources[0].Id, d.Path], [['2160p', '1080p', '720p'], 3, d.Id, join(dir, 'Dash (2001)/Dash (2001) - 2160p.mp4')]); assert.equal(new Set(d.MediaSources.map(m => m.Id)).size, 3)
     assert.deepEqual(d.MediaSources.map(m => [m.Path, m.Size, Math.round(m.RunTimeTicks / 1e7)]), [['2160p', short, 8], ['1080p', long, 400], ['720p', long, 400]].map(([n, f, s]) => [join(dir, `Dash (2001)/Dash (2001) - ${n}.mp4`), readFileSync(f).length, s]))
     assert.deepEqual(called(film('Mix').MediaSources), ['Mix (2002)', '[1080p]', '480p', 'Alpha', 'Édition longue', 'Zeta']); assert.equal(film('Parts').MediaSources.length, 1); assert.equal(all.filter(i => i.Name.startsWith('Dash')).length, 1)
+  })
+  test('VER-7 DIFF-5160 a film in two files', async () => {
+    const more = async (id, a = api) => a.get(`/Videos/${id}/AdditionalParts?userId=${a.userId}`), ids = l => l.map(i => i.Id)
+    assert.deepEqual(all.filter(i => i.PartCount).map(i => [plain(i.Name), i.PartCount, Math.round(i.RunTimeTicks / 1e7)]).sort(), [['Halved', 2, 8], ['Parts', 2, 8]]); assert.deepEqual((await more(film('Dash').Id)).json, { Items: [], TotalRecordCount: 0, StartIndex: 0 }); assert.equal((await more(NOWHERE)).status, 404)
+    const kid = (await api.post('/Users/New', { Name: 'half', Password: 'half-Pass' })).json; await api.post(`/Users/${kid.Id}/Policy`, { ...kid.Policy, EnableAllFolders: false, EnabledFolders: [] }); const barred = await api.as('half', 'half', 'half-Pass')
+    for (const name of ['Parts', 'Halved']) {
+      const f = film(name), l = (await more(f.Id)).json.Items, [p] = l; assert.deepEqual(l.map(i => [i.Name, i.Type, i.ProductionYear, i.ParentId, Math.round(i.RunTimeTicks / 1e7)]), [[name, 'Video', f.ProductionYear, null, 400]]); assert.match(p.Path, /(cd|part)2\.mp4$/)
+      assert.equal((await sources(p.Id)).length, 1); assert.equal(+(await api.call('HEAD', `/Videos/${p.Id}/stream?static=true`)).headers.get('content-length'), readFileSync(long).length)
+      // It is watched by itself, and nothing lists it.
+      await api.watched(f.Id); assert.equal((await api.state(p.Id)).Played, false); await api.watched(f.Id, false); await api.watched(p.Id); assert.equal((await api.state(f.Id)).Played, false); await api.watched(p.Id, false)
+      await api.favourite(p.Id); await api.watchTo(p.Id, 120); assert.equal((await api.state(p.Id)).PlaybackPositionTicks, 120e7)
+      for (const q of ['', '&includeItemTypes=Video', `&searchTerm=${name}`, '&isFavorite=true', '&filters=IsResumable']) assert.ok(!ids((await api.items(`recursive=true${q}`)).Items).includes(p.Id), q); assert.ok(!ids((await api.get(`/UserItems/Resume?userId=${api.userId}`)).json.Items).includes(p.Id)); assert.ok(!ids((await api.get(`/Items/Latest?userId=${api.userId}&limit=100`)).json).includes(p.Id))
+      for (const at of [`/Items/${p.Id}?userId=${barred.userId}`, `/Videos/${f.Id}/AdditionalParts?userId=${barred.userId}`, ...(TARGET === 'peebee' ? [`/Videos/${p.Id}/stream?static=true`] : [])]) assert.equal((await barred.get(at)).status, 404, at)
+    }
+    await api.del(`/Users/${kid.Id}`)
+    if (TARGET === 'peebee') { const [p] = (await more(film('Halved').Id)).json.Items; assert.equal(p.CanDelete, false); assert.equal((await api.del(`/Items/${p.Id}`)).status, 401); assert.ok(existsSync(p.Path)) }
   })
   test('VER-3 each version by its own ID', async () => {
     const d = film('Dash'), [big, , small] = d.MediaSources; assert.deepEqual(called(await sources(d.Id)), ['2160p', '1080p', '720p'])

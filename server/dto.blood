@@ -329,6 +329,8 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         j.s("Container", peebee.tracks.container(i))
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
         if !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }) { j.b("HasSubtitles", true) }
+        // Itself and those behind it.
+        if st.children_of(i.id) > 0 { j.n("PartCount", st.children_of(i.id) + 1) }
         if d.has("MediaSources") {
             j.key("MediaSources")
             let others: Vec<peebee.Item> = []
@@ -365,7 +367,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     }
     pictures(mut j, i, st)
     if i.kind is .Series { j.lists(["AirDays"]) }
-    if d.has("ParentId") { j.id("ParentId", i.parent) }
+    if d.has("ParentId") { if i.kind is .Video { j.raw("ParentId", "null") } else { j.id("ParentId", i.parent) } }
     if d.has("Path") { j.s("Path", i.path) }
     if d.has("SortName") { j.s("SortName", i.sort) }
     if d.has("DateCreated") { j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
