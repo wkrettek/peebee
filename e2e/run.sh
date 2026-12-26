@@ -50,7 +50,7 @@ case "$what" in
     status=0
     node fuzz/film.mjs "$@" || status=1
     # The stand-in alone also runs on machines without the decoder.
-    if [ -x ../build/peebee-film ]; then
+    if [ "${PEEBEE_FILM+x}" = x ] || [ -x ../build/peebee-film ]; then
       node fuzz/zoo.mjs --quick || status=1
     fi
     exit "$status" ;;

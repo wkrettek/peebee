@@ -6,10 +6,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-const root = join(import.meta.dirname, '../..'), helper = join(root, 'build/peebee-film')
-if (!existsSync(helper)) throw Error('build the helper with clients/film/build.sh first')
+const root = join(import.meta.dirname, '../..'), helper = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
+if (!existsSync(helper)) throw Error(`missing helper ${helper}; run clients/film/build.sh first`)
 const h = 'libx264', hevc = 'libx265 -preset ultrafast -x265-params pools=none:frame-threads=1:log-level=error'
 const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'
 const films = {

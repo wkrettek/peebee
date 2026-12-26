@@ -112,7 +112,8 @@ describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSy
   before(() => { film(at('chirps'), 45); execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', at('hear'), join(import.meta.dirname, '../clients/film/try/hear.c')]) })
   after(() => rmSync(films, { recursive: true, force: true }))
   const KINDS = { 'aac.mp4': ['aac'], 'eac3.mp4': ['eac3', '-ac', '6'], 'alac.mp4': ['alac'], 'low.mp4': ['aac', '-ar', '44100', '-ac', '1'], 'aac.mkv': ['aac'], 'ac3.mkv': ['ac3', '-ac', '6'], 'dts.mkv': ['dca', '-strict', '-2', '-ac', '6'],
-    'truehd.mkv': ['truehd', '-strict', '-2'], 'opus.mkv': ['libopus'], 'vorbis.mkv': ['libvorbis'], 'flac.mkv': ['flac'], 'mp3.avi': ['libmp3lame'], 'aac.ts': ['aac'], 'mp2.ts': ['mp2'] }
+    'truehd.mkv': ['truehd', '-strict', '-2'], 'opus.mkv': ['libopus'], 'vorbis.mkv': ['libvorbis'], 'flac.mkv': ['flac'], 'mp3.avi': ['libmp3lame'], 'aac.ts': ['aac'], 'mp2.ts': ['mp2'],
+    'camera.avi': ['adpcm_ima_wav'], 'camera.mov': ['adpcm_ima_qt'], 'tta.mkv': ['tta'] }
   for (const [name, how] of Object.entries(KINDS))
   test(`APP-34944 ${name}`, () => {
     ffmpeg(...PICTURE, ...SOUND(), ...CODE, '-c:a', ...how, at(name))
