@@ -251,7 +251,7 @@ describe('hard days', { concurrency: false }, () => {
           const at = (150 + n) * 1e7; assert.equal((await api.report('/Stopped', film.Id, 150 + n)).status, 204)
           // Films go on playing.
           assert.equal((await api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-99' } })).status, 206)
-          disk(); await until('saving again', async () => (await Promise.race([save(`kept${n}`), sleep(2000).then(() => ({}))])).status === 204, 5000)
+          disk(); await until('saving again', async () => (await within(2000, save(`kept${n}`))).status === 204, 5000)
           await server.restart()
           assert.equal((await bobs.get('/Users/Me')).status, 200, `${how}: signed out`)
           assert.equal((await api.state(film.Id)).PlaybackPositionTicks, at, `${how}: where the film was stopped`)
@@ -263,20 +263,34 @@ describe('hard days', { concurrency: false }, () => {
   })
 
   test('HARD-1202 HARD-1203 films that come while the disk fails, and a start that is impossible', async () => {
-    const before = [process.env.LD_PRELOAD, process.env.FAULTS], disk = failingDisk(), films = mkdtempSync(join(tmpdir(), 'wide-'))
+    const names = ['LD_PRELOAD', 'FAULTS', 'FAULTS_FOLDER'], before = names.map(n => process.env[n])
+    const disk = failingDisk(), films = mkdtempSync(join(tmpdir(), 'wide-'))
+    process.env.FAULTS_FOLDER = films
     try {
       await withServer(async (api, server) => {
         const put = n => { mkdirSync(join(films, n)); copyFileSync(clip, join(films, n, `${n}.mp4`)) }, count = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Late&limit=0')).TotalRecordCount
         put('Late 0 (2000)'); await addLibrary(api, 'Late', 'movies', films, true); await api.post('/Library/Refresh'); await until('the first', async () => await count() === 1)
         for (const [n, how] of ['full', 'broken', 'no handles'].entries()) {
-          disk(how); put(`Late ${n + 1} (2000)`); await sleep(2500); disk()
+          // Keep the fault until this scan actually fails. The previous
+          // scan's error may already be in the log.
+          const failed = how === 'no handles' ? 'faults: no handle for the library' : 'could not save the scan:'
+          const signal = AbortSignal.timeout(10000)
+          disk(how)
+          try {
+            put(`Late ${n + 1} (2000)`)
+            let log = ''
+            while (!log.includes(failed)) {
+              const [chunk] = await once(server.proc.stderr, 'data', { signal })
+              log = log.slice(-failed.length) + chunk
+            }
+          } finally { disk() }
           await until(`the film that came with ${how}`, async () => await count() === n + 2, 10000)
         }
         await server.stop(); disk('unreadable')
         await assert.rejects(server.start(), /could not start: the database in .* can't be opened .*Is the disk full/)
         disk(); await server.start(); assert.equal(await count(), 4)
       })
-    } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
+    } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of names.entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
 
   test('HLS-1340 the check of what the graphics chip can do', async () => {
