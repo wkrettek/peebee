@@ -119,8 +119,7 @@ static void timed(void *stream, int ok, void *us) {
     e->heard = end - (before ? -ahead : ahead);
     e->taken = end - (i->written - i->read) / FRAME;
     e->heard_at = now();
-    look(e);
-    if (e->moves) return;
+    if (e->moves) { look(e); return; }
     int64_t since = e->heard_at - e->seen_at;
     if (e->seen_at && since < 20000000) return;
     e->moves = e->seen_at && e->heard - e->seen >= frames(since) / 2;
@@ -128,6 +127,8 @@ static void timed(void *stream, int ok, void *us) {
     if (e->seen_at && !e->moves && since < 45000000) return;
     e->seen = e->heard;
     e->seen_at = e->heard_at;
+    // While it stands still our clock runs away from it, and that would count as an enormous block.
+    if (e->moves) look(e);
 }
 
 static const Way PULSE;
@@ -196,7 +197,7 @@ static int32_t step(void *ear, int64_t wait_us, int64_t least, int64_t *out, siz
     out[0] = (room == (size_t)-1 ? 0 : (int64_t)(room / FRAME)) + e->back;
     // There should always be something that can still be faded out, also where the server asks for less. It may be 40 ms
     // until we are here again.
-    int64_t more = e->heard_at ? still_ours(e) + RATE / 20 - e->written : 0;
+    int64_t more = e->moves && e->heard_at ? still_ours(e) + RATE / 20 - e->written : 0;
     if (more > out[0]) out[0] = more;
     out[1] = e->written;
     out[2] = e->heard;
