@@ -1,6 +1,9 @@
 /// The log. It goes to whoever started the server, and to a file for each day, which the dashboard shows.
 namespace peebee.log
 
+/// How many logs that apps sent are kept, and how long one may be.
+priv const SENT: u64 = 20
+priv const MOST_SENT: u64 = 1000000
 /// Today and the two days before.
 priv const DAYS: u64 = 3
 
@@ -25,7 +28,7 @@ priv fn keep(data: str, line: str) needs { std.sys.Fs, std.sys.Clock } fails { s
     if !std.sys.Fs.exists(path)? {
         // It says who watches what, so it is for the server's user only.
         if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
-        let old = names_in(dir)?
+        let old = names_in(dir, "log_")?
         for n in DAYS - 1..std.num.max(old.len(), DAYS - 1) { std.sys.Fs.remove("$dir/${old[n]}") ?? () }
     }
     let fd = std.sys.Fs.open(path, .Append)?
@@ -36,24 +39,56 @@ priv fn keep(data: str, line: str) needs { std.sys.Fs, std.sys.Clock } fails { s
 /// Every line that is kept, the oldest first.
 pub fn lines(data: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
-    let names = names_in("$data/log") ?? []
+    let names = names_in("$data/log", "log_") ?? []
     for i in 0..names.len() { for l in (std.sys.Fs.read_text("$data/log/${names[names.len() - 1 - i]}") ?? "").split("\n") { out.push(l.clone()) } }
     out
 }
 
 /// The logs there are, the newest first.
-priv fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn names_in(dir: str, start: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let names: Vec<str> = []
-    for f in std.sys.Fs.list(dir)? { if f.name.starts_with("log_") && f.name.ends_with(".log") { names.push(f.name.clone()) } }
+    for f in std.sys.Fs.list(dir)? { if f.name.starts_with(start) && f.name.ends_with(".log") { names.push(f.name.clone()) } }
     names.sort_by { x, y => y.cmp(x) }
     names
+}
+
+/// The log of somebody's app, for an administrator to read.
+pub fn upload(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, std.sys.IoError, std.os.Errno } {
+    if a.route != "POST clientlog/document" { return .None }
+    let _ = a.user()?
+    if !st.settings.sends { fail peebee.Refuse { status: 403 } }
+    if req.body_bytes().len() > MOST_SENT { fail peebee.Refuse { status: 413 } }
+    let dir = "${st.data}/log"
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+    let now = std.time.format_rfc3339(std.time.Timestamp { ns: std.sys.Clock.wall().ns / 1000000000 * 1000000000 })
+    let when = now.replace("-", "").replace(":", "").replace("T", "").replace("Z", "")
+    let name = "upload_${tame(a.caller.client)}_${tame(a.caller.version)}_${when}_${peebee.Id.random()?.hex()}.log"
+    std.sys.Fs.write("$dir/$name", req.body_bytes().to_vec())?
+    // The oldest go, by when they came.
+    let old: Vec<(i64, str)> = []
+    for f in names_in(dir, "upload_")? { old.push(((std.sys.Fs.stat("$dir/$f") ?? continue).modified.ns, f.clone())) }
+    old.sort_by { x, y => y.0.cmp(x.0) }
+    for n in SENT..std.num.max(old.len(), SENT) { std.sys.Fs.remove("$dir/${old[n].1}") ?? () }
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("FileName", name)
+    j.close("}")
+    .Some(j.reply())
+}
+/// Part of a file's name: what an app calls itself, without anything that means something in one.
+priv fn tame(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for b in bytes { if out.len() < 40 && (b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '.' || b == '-') { out.push_byte(b) } }
+    std.text.from_utf8_lossy(out.view_of())
 }
 
 pub fn route(a: peebee.Ask, data: str) -> Option<peebee.Answer> needs { std.sys.Fs } fails { peebee.Refuse } {
     if a.route != "GET system/logs" && a.route != "GET system/logs/log" { return .None }
     let _ = a.admin()?
     let dir = "$data/log"
-    let names = names_in(dir) ?? []
+    let names = names_in(dir, "log_") ?? []
+    for name in names_in(dir, "upload_") ?? [] { names.push(name.clone()) }
     if a.route == "GET system/logs/log" {
         let name = a.q("name") ?? ""
         if name.is_empty() { fail peebee.Refuse { status: 400 } }
