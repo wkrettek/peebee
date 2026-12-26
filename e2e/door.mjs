@@ -56,7 +56,7 @@ export async function openDoor(target, { port = 0 } = {}) {
   const lines = new Set(), log = [], planned = []; let usual = () => ({}), shut = false
   const door = { log, next: how => { planned.push(how) }, always: how => { usual = typeof how === 'function' ? how : () => how } }
   const ask = (q, done) => (to.protocol === 'https:' ? secure : request)({ hostname: to.hostname, port: to.port, method: q.method, path: q.url, headers: { ...q.headers, host: to.host }, agent: false }, done)
-  const wait = (r, ms) => new Promise(ok => { const t = ms === Infinity ? null : setTimeout(ok, ms); r.once('close', () => { clearTimeout(t); ok() }) })
+  const wait = (r, ms) => new Promise(ok => { const done = () => { clearTimeout(t); r.off('close', done); ok() }, t = ms === Infinity ? null : setTimeout(done, ms); r.on('close', done) })
 
   async function pass(q, r) {
     const path = q.url.split('?')[0], isFilm = own || FILM.test(path), how = isFilm ? planned.shift() ?? usual() : {}

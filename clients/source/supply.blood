@@ -1,0 +1,61 @@
+/// Has the blocks fetched that the player's core wants, in the order in which it wants them.
+namespace peebee.source
+
+/// So many blocks are asked for at once. More would keep a new place waiting.
+const ORDERED: u64 = 2
+
+pub struct Supply {
+    /// Which film this is, and which place it is fetched from. Both only grow.
+    film: u64 = 0, turn: u64 = 0
+    url: str = "", joint: u64 = 0
+    /// How many blocks are asked for and aren't here yet.
+    pub ordered: u64 = 0
+}
+/// `first` is the film's size, which is told once, before anything else.
+@derive(Eq, Show)
+pub enum News { Nothing, First { size: u64 }, Over { how: End } }
+
+/// Opens the film at `url`. Its first block says how large it is, and the helper needs that one anyway.
+pub fn Supply.open(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
+    s.stop(line)
+    s.url = url.clone()
+    s.joint = joint
+    s.ordered = 1
+    let _ = orders.send(Order { film: s.film, turn: s.turn, url: url.clone(), joint, block: 0, slot: 0 })
+}
+pub fn Supply.stop(mut s: Supply, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
+    s.film += 1
+    s.turn = 0
+    s.ordered = 0
+    begin(line, s.film)
+}
+
+/// Says when the film's size is known. Then `core` has to be a new one for that size, with block 0 expected in slot 0.
+pub fn Supply.first(s: Supply, line: std.sync.Shared<std.sync.Mutex<Line>>) -> News {
+    std.sync.Shared.with_mutex(line) { mut l =>
+        if l.ended is .Some((f, how)) && f == s.film { return .Over { how } }
+        if l.size is .Some((f, size)) && f == s.film { .First { size } } else { .Nothing }
+    }
+}
+/// Gives `core` the blocks that came. Says how it ended, if it did.
+pub fn Supply.take(mut s: Supply, mut core: peebee.film.Core, line: std.sync.Shared<std.sync.Mutex<Line>>) -> Option<End> {
+    let (done, ended) = news(line, s.film)
+    for (slot, here) in done {
+        core.fetched(slot, here)
+        s.ordered -= 1
+    }
+    ended
+}
+/// Orders what `core` wants next.
+pub fn Supply.order(mut s: Supply, mut core: peebee.film.Core, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
+    // The helper waits for something else than what is on its way: another place. What was ordered for the last one may never
+    // come, and must not keep it waiting. Anything else that is ordered is only for later, and nothing is dropped for that.
+    if s.ordered > 0 && core.starves() {
+        s.turn += 1
+        turn_to(line, s.turn)
+    }
+    while s.ordered < ORDERED && core.want() is .Some((block, slot)) {
+        s.ordered += 1
+        let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot })
+    }
+}
