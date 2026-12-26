@@ -115,7 +115,12 @@ priv fn carry_out(j: Job) needs { std.sys.Fs } fails { std.sys.IoError } {
     for f in j.files {
         let dir = std.path.parent(f.path) ?? continue
         let name = std.path.file_name(f.path) ?? continue
-        let listed = std.sys.Fs.list(dir)?
+        let listed = match try std.sys.Fs.list(dir) {
+            .Ok(l) => l
+            // It went with an earlier one, such as its show.
+            .Err(e) if e.kind is .NotFound | .NotDir => continue
+            .Err(e) => fail e
+        }
         for e in listed { if e.name != name && goes_with(e.name, name, listed) { std.sys.Fs.remove_tree(std.path.join(dir, e.name))? } }
         std.sys.Fs.remove_tree(f.path)?
     }
