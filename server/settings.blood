@@ -27,6 +27,8 @@ pub struct Settings {
     pub days: i64 = 30
     /// Whether a device can be signed in with a code.
     pub quick: bool = true
+    /// Whether apps can send their logs.
+    pub sends: bool = true
     /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
     pub chip: str = ""
 }
@@ -59,6 +61,7 @@ priv fn Settings.apply(mut s: Settings) {
     s.short = number(v, "MinResumeDurationSeconds")
     s.days = number(v, "ActivityLogRetentionDays")
     s.quick = peebee.pick.flag(v, "QuickConnectAvailable", true)
+    s.sends = peebee.pick.flag(v, "AllowClientLogUpload", true)
 }
 priv fn number(v: std.json.Value, name: str) -> i64 { if v.get_view(name) is .Some(n) { n.as_i64() ?? 0 } else { 0 } }
 

@@ -43,6 +43,8 @@ pub service Answers {
     fn busy() -> bool
     /// How many nanoseconds until the database should be opened again, if something is wrong with it.
     fn trouble() -> Option<u64>
+    /// Whether an administrator wants the server to end, and everybody was told.
+    fn ends() -> bool
 }
 
 /// A C function that we call ourselves: `std.sys.Net` can't say that more is coming. Without that, the
@@ -142,7 +144,7 @@ priv struct Line {
 
 /// Every connection, and what is waited for.
 pub struct Loop {
-    priv poll: std.sys.Poller, priv listener: i32
+    priv poll: std.sys.Poller, priv listener: i32, priv mounts: i32 = -1
     /// How many connections there may be.
     priv most: u64
     priv lines: Vec<Line> = [], priv free: Vec<u64> = [], priv open: u64 = 0
@@ -185,8 +187,8 @@ pub fn Loop.open(listener: std.os.Fd, move poll: std.sys.Poller, signals: std.sy
     if std.sys.Signals.poll_fd(signals) is .Some(f) { std.sys.Poll.register(mut s.poll, f.raw_fd(), std.sys.Token { raw: SIGNAL }, std.sys.Interest.of(.Readable))? }
     if changes >= 0 { std.sys.Poll.register(mut s.poll, changes, std.sys.Token { raw: CHANGES }, std.sys.Interest.of(.Readable))? }
     // Always readable, so only an edge says that something changed. It is open until the end.
-    let mounts = std.os.into_raw(std.sys.Fs.open("/proc/self/mounts", .Read)?)
-    std.sys.Poll.register(mut s.poll, mounts, std.sys.Token { raw: MOUNTS }, std.sys.Interest.of(.Readable).with(.Edge))?
+    s.mounts = std.os.into_raw(std.sys.Fs.open("/proc/self/mounts", .Read)?)
+    std.sys.Poll.register(mut s.poll, s.mounts, std.sys.Token { raw: MOUNTS }, std.sys.Interest.of(.Readable).with(.Edge))?
     s.learn_drives()
     s.tell_time()
     s.sign = sign.clone()
@@ -216,7 +218,10 @@ priv fn Loop.put_up_sign(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys
 pub fn Loop.over(s: Loop) -> bool { s.stopping && s.open == 0 }
 
 /// Stops waiting for anything.
-pub fn Loop.end(mut s: Loop) needs { std.sys.Poll } { std.sys.Poll.close(mut s.poll) ?? () }
+pub fn Loop.end(mut s: Loop) needs { std.sys.Poll, std.sys.Fs } {
+    std.sys.Poll.close(mut s.poll) ?? ()
+    std.sys.Fs.close_quiet(std.os.from_raw(s.mounts))
+}
 
 /// Serves until it is over, until [[Answers.busy]] is no longer `busy`, or until the database should be opened again.
 pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
@@ -270,6 +275,7 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
         // When we stop, the system closes them.
         for (slot, fd) in std.mem.take(mut s.unused) { if !s.stopping { let _ = Answers.read(peebee.far.Order { line: 0, slot, work: .Close(fd) }, false) } }
         for t in std.mem.take(mut s.lost) { if !s.lines.any({ l => l.ear is .Some(e) && e.token == t }) { Answers.silent(t) } }
+        if !s.stopping && Answers.ends() { s.stop() }
         s.look_back(began)
     }
 }

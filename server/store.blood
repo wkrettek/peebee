@@ -342,6 +342,8 @@ pub struct State {
     priv broken: bool = false, priv next_try: u64 = 0
     /// When the next copy of the database is due.
     pub copy_at: Option<u64> = .None
+    /// Set once an administrator wants the server to end.
+    pub end: Option<backup.End> = .None
     /// Whether the owner knows.
     priv said: bool = false
     /// When to look again at `again_in`, or at everything if that is empty, and how often that was done in a row.

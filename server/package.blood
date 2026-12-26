@@ -4,7 +4,7 @@ Package {
     version: "0.1.0"
     entry: "peebee.main"
     // For `serve.blood`, `notice.blood` and `memory.blood`, which say why.
-    ffi: .Some { value: Ffi { symbols: ["send", "inotify_init1", "inotify_add_watch", "inotify_rm_watch", "statvfs", "mallopt"] } }
+    ffi: .Some { value: Ffi { symbols: ["send", "inotify_init1", "inotify_add_watch", "inotify_rm_watch", "statvfs", "alarm", "mallopt"] } }
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

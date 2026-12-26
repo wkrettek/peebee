@@ -87,6 +87,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
 | DIFF-746 | Stopping a task that isn't running | 500 | 204, nothing happens | It may just have finished |
 | DIFF-747 | The tasks there are | twenty, most of them for what Peebee does by itself or doesn't have | the scan of the libraries | A button that does nothing helps nobody |
+| DIFF-748 | Somebody who isn't an administrator restarts the server from the same computer | does it | 403 | Everybody's film would stop |
+| DIFF-749 | A backup is made with posters and previews too | puts them in | holds only the database, and says so | Previews are made again, and posters are files beside it |
+| DIFF-7400 | Apps send their logs, again and again | keeps all of them | keeps the last twenty | Anybody who is signed in could fill the disk |
 | DIFF-750 | A playlist with films that someone may not see | shows them | leaves them out | A limit that a playlist gets around is none |
 | DIFF-751 | Someone else's private playlist, in `/Items?ids=` | gives its name | leaves it out | It is private |
 | DIFF-752 | A new collection with the name of one there is | empties that one and puts the new films in | is a second one | Nobody asked for the first to go |
@@ -275,6 +278,10 @@ names, users and what anyone watches are never sent.
 | SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched or downloaded what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
 | SYS-7401 | A failed sign-in is only written down if there is such a user, because people type their password in the wrong box. No password and no token is ever in there, nor in the log. |
 | SYS-7402 | The log goes to whoever started the server, as before, and to a file for each day in `log`, in the data folder. Only the server's user may read them. An administrator can list and read those of the last three days (`/System/Logs`). |
+| SYS-7403 | An administrator can make a backup of the database (`/Backup/Create`), and see which there are (`/Backup`), also those that the server makes by itself. One that was made by hand stays until somebody deletes it. |
+| SYS-7404 | An administrator can go back to one of them (`/Backup/Restore`). It is read through first, and a damaged one is refused while everything goes on. Then the server begins anew with it, within seconds, and what was there is only moved aside. |
+| SYS-7405 | An administrator can restart the server and shut it down (`/System/Restart`, `/System/Shutdown`). Open apps are told first, and everything is saved. |
+| SYS-7406 | Whoever is signed in can send the log of their app (`/ClientLog/Document`), up to 1 MB, unless an administrator has switched that off. Administrators find it beside the server's own. |
 | SYS-2900 | `peebee --report` prints what helps to find a fault, to send along with it: version and build, system, ffmpeg, the kind of each drive and the room left, how many films, users and devices there are, how long the server has run and how much memory it took, and what the log complained about in the last three days. It works while the server runs and when it doesn't start. No name of a film, file, folder, person or device is in it, no address and no token, and it isn't sent anywhere. |
 | SYS-2901 | When something keeps everybody waiting for longer than 100 ms, the log says for how long and which call it was, at most once in ten seconds, and the report lists the last of those. |
 
