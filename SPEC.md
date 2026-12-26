@@ -154,6 +154,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-3490 | Where to begin reading a recording in MPEG-TS, which has no index, to show a moment of it | says nothing: a player reads here and there until it finds it | `GET /Peebee/Videos/ID/Key?at=` says it at once (PLAY-3490) | A jump needs one request in place of several |
+| DIFF-3491 | Jumping away while a film is converted, and back to where that conversion broke off | the piece that was being written comes only when the new conversion has got that far, which can take minutes, and until then no other piece does either | every piece comes | The app shows "Loading" all that time |
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
 | DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
@@ -872,6 +873,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, and whatever else FFmpeg knows, such as the ADPCM of old cameras, in its place to within 6 ms of what ffmpeg makes of it. Low-rate PCM keeps the same waveform when resampled to 48 kHz. |
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 | APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. ALSA converts the sound if the default device only accepts integer PCM. |
+| APP-34955 | In recordings, and in films that the server converts, the sound follows the picture at once after a jump: at 4 Mbit/s it reads 1.5 MiB at most to find its place. |
 
 ### Habits
 

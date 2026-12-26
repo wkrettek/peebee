@@ -8,8 +8,9 @@ enum { SOUND_RATE = 48000, SOUND_PART = 1024,
        /* If the sound begins this long after the wanted place, a packet from
         * further back may reach over it. Those of TTA are a second long. */
        SOUND_LATE = 30000, SOUND_LONGEST = 2500000,
-       /* In a transport stream the sound lies near its picture. */
-       SOUND_BEFORE = 1 << 20 };
+       /* In a transport stream the sound lies near its picture, and only
+        * seldom as far off as the second. */
+       SOUND_NEAR = 1 << 18, SOUND_BEFORE = 1 << 20 };
 static float *ring;
 
 typedef struct {
@@ -184,7 +185,8 @@ static int seek_sound(Voice *v, int64_t at, int64_t run_up, int64_t hint, int64_
     v->reader.seeking = 1;
     int rc;
     if (!strcmp(s->iformat->name, "mpegts")) {
-        rc = av_seek_frame(s, -1, FFMAX(FFMAX(hint, near) - SOUND_BEFORE, 0), AVSEEK_FLAG_BYTE);
+        int64_t before = run_up > SOUND_RUN_UP ? SOUND_BEFORE : SOUND_NEAR;
+        rc = av_seek_frame(s, -1, FFMAX(FFMAX(hint, near) - before, 0), AVSEEK_FLAG_BYTE);
     } else {
         // Matroska often has an index for its pictures only. MP4 has one
         // for each track.
