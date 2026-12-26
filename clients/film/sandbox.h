@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/sched.h>
 #include <linux/seccomp.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -27,15 +28,28 @@
 #define SYSCALL(name) IS(SYS_##name, 0, 1), PERMIT
 #define SOCKET_IO(name) IS(SYS_##name, 0, 4), \
     LOAD(args[0]), IS(FILM_SOCKET_FD, 0, 1), PERMIT, DENY
+/* pthread_create in glibc. These flags share the process and its sandbox.
+ * Check the entire flags word, including any signal or namespace bits. */
+#define THREAD_FLAGS (CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | \
+                      CLONE_SYSVSEM | CLONE_SETTLS | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID)
 
-/* Called after the shared mappings and worker exist. Both threads can
- * exchange film messages and manage non-executable decoder memory. */
+/* Called after the shared mappings and worker exist. Decoder threads
+ * started later inherit the same filter. */
 static int confine_film(void) {
     static const struct sock_filter rules[] = {
         LOAD(arch), IS(FILM_AUDIT_ARCH, 1, 0), RETURN(SECCOMP_RET_KILL_PROCESS),
         LOAD(nr),
         SOCKET_IO(sendto),
         SOCKET_IO(recvfrom),
+        IS(SYS_clone, 0, 6),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4), IS(0, 0, 3),
+        LOAD(args[0]), IS(THREAD_FLAGS, 0, 1), PERMIT, DENY,
+        // Make glibc use the register-based clone with inspectable flags.
+#ifdef SYS_clone3
+        IS(SYS_clone3, 0, 1), RETURN(SECCOMP_RET_ERRNO | ENOSYS),
+#endif
+        // libc registers the new thread's restartable sequences on startup.
+        SYSCALL(rseq),
         IS(SYS_mmap, 0, 6),
         LOAD(args[3]), HAS(MAP_ANONYMOUS, 0, 3),
         LOAD(args[2]), HAS(PROT_EXEC, 1, 0), PERMIT, DENY,
@@ -71,5 +85,6 @@ static int confine_film(void) {
 #undef DENY
 #undef SYSCALL
 #undef SOCKET_IO
+#undef THREAD_FLAGS
 #undef FILM_AUDIT_ARCH
 #endif

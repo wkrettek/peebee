@@ -5,6 +5,7 @@
 #include "sandbox.h"
 #include <pthread.h>
 #include <errno.h>
+#include <sched.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -26,6 +27,7 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static int worker_ready, confined;
 static FilmMessage goal, answer, allocation;
 static int expecting_room, playing;
+static int video_threads = 1;
 static uint64_t outstanding[MAX_SLOTS], wanted_run;
 static int64_t wanted = -1;
 
@@ -210,6 +212,8 @@ typedef struct {
     AVPacket *packet;
     AVFrame *frame, *best;
     int64_t origin, time, ahead;
+    int draining;
+    int retry_serial;
     unsigned flags;
 } Film;
 
@@ -218,7 +222,22 @@ static unsigned range(int format, enum AVColorRange color_range) {
     return format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : color_range;
 }
 
-static int discover(Film *f, int announce) {
+static int open_decoder(Film *f, const AVCodec *decoder, int threads) {
+    AVCodecParameters *p = f->video->codecpar;
+    f->codec = avcodec_alloc_context3(decoder);
+    if (!f->codec || avcodec_parameters_to_context(f->codec, p) < 0) return 0;
+    /* MPEG-4 also checks its padded work buffers. The visible dimensions
+     * and exact slot capacity are checked separately before copying out. */
+    f->codec->max_pixels = (int64_t)(limits.open.max_width + 128) * (limits.open.max_height + 128);
+    f->codec->thread_count = threads;
+    // H.264 can otherwise conceal broken references and return an
+    // unmarked duplicate. Let decode_to recover at a clean keyframe.
+    if (p->codec_id == AV_CODEC_ID_H264) f->codec->err_recognition |= AV_EF_EXPLODE;
+    f->codec->pkt_timebase = f->video->time_base;
+    return avcodec_open2(f->codec, decoder, NULL) >= 0;
+}
+
+static int discover(Film *f, int announce, int threads) {
     f->format = avformat_alloc_context();
     uint8_t *buffer = av_malloc(FILM_BLOCK_BYTES);
     if (!f->format || !buffer) return 0;
@@ -232,17 +251,7 @@ static int discover(Film *f, int announce) {
     if (index < 0) return 0;
     f->video = f->format->streams[index];
     AVCodecParameters *p = f->video->codecpar;
-    f->codec = avcodec_alloc_context3(decoder);
-    if (!f->codec || avcodec_parameters_to_context(f->codec, p) < 0) return 0;
-    /* MPEG-4 also checks its padded work buffers. The visible dimensions
-     * and exact slot capacity are checked separately before copying out. */
-    f->codec->max_pixels = (int64_t)(limits.open.max_width + 128) * (limits.open.max_height + 128);
-    f->codec->thread_count = 1;
-    // H.264 can otherwise conceal broken references and return an
-    // unmarked duplicate. Let decode_to recover at a clean keyframe.
-    if (p->codec_id == AV_CODEC_ID_H264) f->codec->err_recognition |= AV_EF_EXPLODE;
-    f->codec->pkt_timebase = f->video->time_base;
-    if (avcodec_open2(f->codec, decoder, NULL) < 0) return 0;
+    if (!open_decoder(f, decoder, threads)) return 0;
     f->packet = av_packet_alloc();
     f->frame = av_frame_alloc();
     f->best = av_frame_alloc();
@@ -276,11 +285,13 @@ static int covers(Film *f, int64_t target) {
 
 /* Return one whole picture in display order, including delayed pictures
  * after the last packet. Keep it in frame until the caller takes it. */
-static int next_frame(Film *f) {
+static int next_frame(Film *f, int seeking) {
     AVStream *v = f->video;
     AVFormatContext *s = f->format;
     unsigned missing = 0;
     int last_packet_key = 0;
+    int can_retry = seeking && f->codec->codec_id == AV_CODEC_ID_H264 &&
+                    (f->codec->active_thread_type & FF_THREAD_FRAME);
     for (;;) {
         pthread_mutex_lock(&lock);
         send_returns();
@@ -290,13 +301,19 @@ static int next_frame(Film *f) {
         int rc = avcodec_receive_frame(f->codec, f->frame);
         if (rc == AVERROR_EOF) return missing ? BROKEN_TAIL : DRAINED;
         if (rc == AVERROR_INVALIDDATA) {
+            if (can_retry) { f->retry_serial = 1; return NOT_FOUND; }
             if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
             if (!missing) missing = 1;
+            // A frame worker can report a bad frame while draining, with
+            // other pictures still queued. Read those without sending EOF again.
+            continue;
         }
-        if (rc == AVERROR(EAGAIN) || rc == AVERROR_INVALIDDATA) {
+        if (rc == AVERROR(EAGAIN)) {
+            if (f->draining) return NOT_FOUND;
             rc = av_read_frame(s, f->packet);
             if (rc == AVERROR_EOF) {
                 if (avcodec_send_packet(f->codec, NULL) < 0) return NOT_FOUND;
+                f->draining = 1;
             } else if (rc < 0) {
                 return NOT_FOUND;
             } else {
@@ -309,6 +326,7 @@ static int next_frame(Film *f) {
                 rc = avcodec_send_packet(f->codec, f->packet);
                 av_packet_unref(f->packet);
                 if (rc == AVERROR_INVALIDDATA) {
+                    if (can_retry) { f->retry_serial = 1; return NOT_FOUND; }
                     if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
                     if (!missing) missing = 1;
                 } else if (rc < 0) return NOT_FOUND;
@@ -318,6 +336,7 @@ static int next_frame(Film *f) {
         if (rc < 0) return NOT_FOUND;
         int key = !!(f->frame->flags & AV_FRAME_FLAG_KEY);
         if (f->frame->decode_error_flags || (f->frame->flags & AV_FRAME_FLAG_CORRUPT)) {
+            if (can_retry) { f->retry_serial = 1; return NOT_FOUND; }
             if (missing >= RECOVERY_PACKETS && key) return NOT_FOUND;
             if (!missing) missing = 1;
             continue;
@@ -337,6 +356,7 @@ static int next_frame(Film *f) {
 /* Keep the last whole frame at or before the goal. If deciding which
  * one required reading another, that is the first picture of playback. */
 static int decode_to(Film *f, int64_t target, int before_first) {
+    f->draining = 0;
     avcodec_flush_buffers(f->codec);
     if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
         // FFmpeg 8.1.4 can leave pictures in HEVC's output queue after
@@ -347,9 +367,12 @@ static int decode_to(Film *f, int64_t target, int before_first) {
     }
     av_frame_unref(f->best);
     for (;;) {
-        int result = next_frame(f);
+        int result = next_frame(f, 1);
         if (result == NOT_FOUND) return NOT_FOUND;
-        if (result == BROKEN_TAIL && !covers(f, target)) f->flags |= FILM_NEAREST;
+        if (result == BROKEN_TAIL) {
+            if (!f->best->buf[0]) return OVERSHOT;
+            if (!covers(f, target)) f->flags |= FILM_NEAREST;
+        }
         if (result == DRAINED || result == BROKEN_TAIL)
             return f->best->buf[0] ? FOUND : NOT_FOUND;
         int missing = result == RECOVERED;
@@ -420,7 +443,7 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     int result = decode_to(f, target, before_first);
     // Missing references on the leading B frames of an open GOP can
     // look like damage. Try the earlier key before settling for NEAREST.
-    if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST) && f->time > target)) &&
+    if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST))) &&
         earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
         f->flags = FILM_FINAL;
         result = decode_to(f, target, 0);
@@ -480,6 +503,7 @@ static _Noreturn void stop_film(unsigned code) {
 
 static void reopen(Film *f) {
     AVIOContext *io = f->format->pb;
+    int threads = f->codec->thread_count;
     av_packet_free(&f->packet);
     av_frame_free(&f->frame);
     av_frame_free(&f->best);
@@ -488,7 +512,25 @@ static void reopen(Film *f) {
     av_freep(&io->buffer);
     avio_context_free(&io);
     *f = (Film){0};
-    if (!discover(f, 0)) stop_film(FILM_UNSUPPORTED);
+    if (!discover(f, 0, threads)) stop_film(FILM_UNSUPPORTED);
+}
+
+static int seek_picture(Film *f, FilmMessage next) {
+    if (jump(f, next.goal.at_us, next.goal.byte_hint)) return 1;
+    if (!f->retry_serial) return 0;
+    // Strict H.264 frame workers can keep rejecting references after
+    // entering an open GOP. Use one worker for this film, with the same
+    // strict checks. Retain the demuxer and its index.
+    f->retry_serial = 0;
+    const AVCodec *decoder = f->codec->codec;
+    av_frame_unref(f->frame);
+    av_frame_unref(f->best);
+    avcodec_free_context(&f->codec);
+    if (!open_decoder(f, decoder, 1)) stop_film(FILM_UNSUPPORTED);
+    pthread_mutex_lock(&lock);
+    int current = goal.run == next.run;
+    pthread_mutex_unlock(&lock);
+    return current && jump(f, next.goal.at_us, next.goal.byte_hint);
 }
 
 static int fits(unsigned count, unsigned bytes) {
@@ -511,7 +553,7 @@ static void deliver(Film *f, uint64_t *number, int past_end) {
         if (slot == MAX_SLOTS) return;
 
         int following = f->flags == FILM_FOLLOWING;
-        int result = following && !f->frame->buf[0] ? next_frame(f) : FOUND;
+        int result = following && !f->frame->buf[0] ? next_frame(f, 0) : FOUND;
         pthread_mutex_lock(&lock);
         int current = goal.run == run;
         if (current && (result == FOUND || result == RECOVERED))
@@ -548,7 +590,7 @@ static void *decode(void *unused) {
     while (!confined) pthread_cond_wait(&changed, &lock);
     pthread_mutex_unlock(&lock);
     Film f = {0};
-    if (!discover(&f, 1)) stop_film(FILM_UNSUPPORTED);
+    if (!discover(&f, 1, video_threads)) stop_film(FILM_UNSUPPORTED);
     // KIND tells the app how much space each picture needs. A goal can
     // arrive first, but no slot is touched until the cut is known.
     pthread_mutex_lock(&lock);
@@ -569,7 +611,7 @@ static void *decode(void *unused) {
         FilmMessage next = goal;
         pthread_mutex_unlock(&lock);
         f.reader.run = next.run;
-        int found = jump(&f, next.goal.at_us, next.goal.byte_hint);
+        int found = seek_picture(&f, next);
         if (f.reader.expired) {
             // The partial index is unusable. Reopen without a second READY
             // and retry at most once, only if this goal is still wanted.
@@ -579,7 +621,7 @@ static void *decode(void *unused) {
             pthread_mutex_unlock(&lock);
             if (!retry) continue;
             f.reader.run = next.run;
-            found = jump(&f, next.goal.at_us, next.goal.byte_hint);
+            found = seek_picture(&f, next);
             if (f.reader.expired) {
                 reopen(&f);
                 f.reader.run = next.run;
@@ -633,6 +675,11 @@ static int kinds(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--kinds")) return kinds();
     if (argc != 1) return 1;
+#ifndef FILM_CHIP
+    cpu_set_t cpus;
+    if (sched_getaffinity(0, sizeof cpus, &cpus) == 0)
+        video_threads = FFMAX(1, FFMIN(4, CPU_COUNT(&cpus)));
+#endif
     struct timeval timeout = { .tv_sec = 2 };
     if (setsockopt(FILM_SOCKET_FD, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) return 1;
     av_log_set_level(AV_LOG_QUIET);
