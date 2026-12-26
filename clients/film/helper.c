@@ -145,11 +145,14 @@ static struct timespec seek_deadline(void) {
     return t;
 }
 
+/* Only a goal that was replaced may lose its reader. On a slow line a seek
+ * takes longer than this, and opening again would only take longer still.
+ * Called with the lock held. */
 static int timed_out(Reader *r) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
-    if (t.tv_sec > r->deadline.tv_sec ||
-        (t.tv_sec == r->deadline.tv_sec && t.tv_nsec >= r->deadline.tv_nsec))
+    if (r->run != goal.run && (t.tv_sec > r->deadline.tv_sec ||
+        (t.tv_sec == r->deadline.tv_sec && t.tv_nsec >= r->deadline.tv_nsec)))
         r->expired = 1;
     return r->expired;
 }
@@ -176,7 +179,7 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
     pthread_mutex_lock(&lock);
     while (!answer.kind && (protect || !r->run || goal.run == r->run)) {
         if (protect && timed_out(r)) break;
-        if (protect && !queued)
+        if (protect && !queued && r->run != goal.run)
             pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &r->deadline);
         else wait_for_input();
     }
@@ -402,7 +405,10 @@ static int seek_to(Film *f, int64_t ts, int flags) {
     f->reader.seeking = 1;
     int rc = av_seek_frame(f->format, flags == AVSEEK_FLAG_BYTE ? -1 : f->video->index, ts, flags);
     f->reader.seeking = 0;
-    return timed_out(&f->reader) ? AVERROR_EXIT : rc;
+    pthread_mutex_lock(&lock);
+    int late = timed_out(&f->reader);
+    pthread_mutex_unlock(&lock);
+    return late ? AVERROR_EXIT : rc;
 }
 
 static int jump(Film *f, int64_t target, int64_t hint) {
