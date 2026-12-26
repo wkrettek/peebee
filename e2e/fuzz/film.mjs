@@ -21,23 +21,33 @@ const KEPT = [
 const REAL = join(root, 'build/peebee-film'), h264 = ['-c:v', 'libx264', '-preset', 'fast', '-qp', '18', '-bf', '3']
 // Picture N shows N as 32 black and white cells. What is behind the name is what may go wrong.
 const FILMS = {
-  'plain.mkv': [...h264, '-g', '240'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
+  // As large as a real one, 3 Mbit/s, so that it counts how much is read.
+  'plain.mkv': [...h264.filter(a => !/qp|^18$/.test(a)), '-g', '240', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-x264-params', 'nal-hrd=cbr'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
   // The keyframe is shown later than the pictures that follow it in the file.
   'open.mp4': [...h264, '-g', '48', '-x264-params', 'open-gop=1'],
   // The sound begins before the picture, so at the start there is no picture yet.
-  'late.mp4': [...h264, '-g', '96', '-vf', 'setpts=PTS+0.7/TB', '-fps_mode', 'passthrough', '-f', 'mp4'],
+  'late.mp4': [...h264, '-g', '96', '-vf', 'setpts=PTS+0.7/TB', '-fps_mode', 'passthrough'], 'sound.mkv': [...h264, '-g', '96'],
+  // The index lies in pieces all over the file.
+  'pieces.mp4': [...h264, '-g', '48', '-movflags', 'frag_keyframe+empty_moov'], 'record.ts': [...h264, '-g', '48'], 'damaged.mp4': [...h264, '-g', '48'],
 }
 const films = []
 const make = (name, args) => {
   const f = join(dir, name), n = 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
   for (let i = 0; i < n; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(name.startsWith('late') ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(/late|sound|pieces/.test(name) ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 }))
+  if (name.startsWith('damaged')) {
+    // Holes in the pictures, not in the index: three places of 40 pictures each.
+    const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pos,size', '-of', 'json', f], { maxBuffer: 1 << 28 })), b = readFileSync(f)
+    for (const from of [300, 900, 1500]) for (const p of packets.slice(from, from + 40)) if (+p.size > 20) b.fill(0, +p.pos + 12, +p.pos + +p.size - 4)
+    writeFileSync(f, b)
+  }
   writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n')); films.push(f)
 }
-let bad = 0, jumps = 0
+let bad = 0, jumps = 0, last = ''
 const go = (args, n, f) => {
-  const r = spawnSync(program, [f ?? film, '--helper', f ? REAL : helper, ...(f ? ['--times', `${f}.times`] : []), '--jumps', `${n}`, ...args.split(' ')], { encoding: 'utf8', timeout: 120000 }), said = r.error ? 'never ends' : r.stderr.trim()
+  const r = spawnSync(program, [f ?? film, '--helper', f ? REAL : helper, ...(f ? ['--times', `${f}.times`, ...(f.includes('damaged') ? ['--damaged', '1'] : [])] : []), '--jumps', `${n}`, ...args.split(' ')], { encoding: 'utf8', timeout: 120000 }), said = r.error ? 'never ends' : r.stderr.trim()
+  last = said
   if (r.status === 0) jumps += n; else { bad++; console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`) }
 }
 try {
@@ -46,7 +56,7 @@ try {
   const FRAMES = 345600, b = Buffer.alloc(FRAMES * 64); for (let i = 0; i < FRAMES; i++) { b.fill(i % 251, i * 64, i * 64 + 64); b.writeUInt32LE(i, i * 64) } writeFileSync(film, b)
   const end = Date.now() + seconds * 1000
   for (const k of KEPT) go(k, 2000)
-  if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); go('--seed 1 --blocks 16', 300, films.at(-1)) }
+  if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
   else console.log('without the real helper: clients/film/build.sh makes it')
   if (films.length) {
     // Keep the precise open-GOP seek that used to land on a picture shown too late.
@@ -66,7 +76,7 @@ try {
   // The seed gives the mix as well, so one number repeats all of it.
   for (; Date.now() < end; seed++) {
     let r = seed * 2654435761 >>> 0; const one = (...of) => { r = Math.imul(r ^ r >>> 15, 0x2c1b3c6d) >>> 0; return of[r % of.length] }
-    go(`--seed ${seed} --blocks ${one(1, 2, 3, 4, 5, 8, 16, 64)} --press ${one(1, 1, 2, 15)} --hurry ${one(0, 3, 10, 50, 300)} --slow ${one(0, 0, 200, 2000)} --late ${one(0, 0, 5, 30)} --kill ${one(0, 0, 0, 2, 7)}`, 500)
+    go(`--seed ${seed} --blocks ${one(1, 2, 3, 4, 5, 8, 16, 64)} --press ${one(1, 1, 2, 15)} --hurry ${one(0, 3, 10, 50, 300)} --slow ${one(0, 0, 200, 2000)} --kill ${one(0, 0, 0, 2, 7)}`, 500)
     if (films.length) go(`--seed ${seed} --blocks ${one(2, 5, 16)} --hurry ${one(0, 4, 20)} --slow ${one(0, 1000, 3000)} --kill ${one(0, 0, 3)}`, 100, one(...films))
   }
 } finally { rmSync(dir, { recursive: true, force: true }) }

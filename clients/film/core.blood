@@ -2,10 +2,15 @@
 /// no socket, so every order of events can be tried without a window.
 namespace peebee.film
 
-/// How much of the film a reader of the helper may have at once, in seconds, and at least and at most in blocks.
+/// How much of the film is fetched ahead of a reader, in seconds, and at least and at most in blocks.
 const AHEAD_S: u64 = 10
 const LEAST: u64 = 4
 const MOST: u64 = 160
+/// A reader needs one block at a time. A helper that keeps more than this many has lost count.
+const HOLDS: u64 = 8
+/// So many helpers may end within so much of the film before it counts as one that can't be played.
+const DEATHS: u64 = 3
+const NEAR_US: i64 = 5_000_000
 /// A picture may be this much later than the place that was asked for, because containers round.
 const NEARLY_US: i64 = 1000
 
@@ -20,21 +25,25 @@ struct Slot {
 }
 @derive(Copy)
 struct Loan { slot: u64, cursor: Cursor }
-/// What a reader of the helper wants: everything from `next` on.
+/// Where a reader of the helper is. `due`: it waits for this block.
 @derive(Copy)
-struct Reader { run: u64, next: u64, lent: u64 = 0, ended: bool = false }
+struct Reader { run: u64, next: u64, lent: u64 = 0, due: bool = true }
 
 @derive(Copy, Eq, Show)
-pub enum State { Opening, Seeking, Ready, Ended, Failed { code: u64 } }
+pub enum State { Opening, Seeking, Ready, Failed { code: u64 } }
 
 /// What the window should do.
 @derive(Copy, Eq, Show)
 pub enum Act {
-    /// Shows this picture. The one before is needed until `Core.up` says that this one is there.
+    /// Copies this picture to the screen, before the next `Core.speech`: that gives its memory back.
     Show { picture: Picture }
     /// The place is reached, and the film is here now.
     Arrived { at_us: i64 }
+    /// There is nothing to show at this place. The film stays where it was, and other places may be fine.
+    Missed { code: u64 }
+    /// The film ends before this place.
     Over
+    /// The whole film can't be played.
     Failed { code: u64 }
 }
 
@@ -48,15 +57,14 @@ pub struct Core {
     unsaid: Option<Goal> = .None
     out: Vec<std.bytes.Bytes> = []
     slots: Vec<Slot> = []
+    /// In which slot a block lies, or will.
+    places: Map<u64, u64> = Map.new()
     loans: Map<u64, Loan> = Map.new()
     loan: u64 = 0, clock: u64 = 0
     readers: Vec<Option<Reader>> = [.None, .None]
-    /// Which picture lies in which of the helper's slots.
-    held: Vec<Option<u64>> = []
-    /// The picture on the screen, or on its way there, and those that the window hasn't let go of yet.
-    shown: Option<Picture> = .None
-    leaving: Vec<Picture> = []
     newest: u64 = 0
+    /// Where the film was when helpers ended.
+    deaths: Vec<i64> = []
 }
 
 pub fn Core.new(shape: Shape) -> Core {
@@ -74,12 +82,22 @@ pub fn Core.renew(mut c: Core) {
     for s in mut c.slots { s.lent = 0 }
     c.readers = [.None, .None]
     c.tracks = []
-    c.held = []
-    for _ in 0..c.shape.pictures { c.held.push(.None) }
-    c.shown = .None
-    c.leaving = []
     c.newest = 0
     if c.goal is .Some(g) { c.jump(g.at_us, g.mode) }
+}
+
+/// A helper ended by itself, or had to go. Whether another one may try.
+pub fn Core.died(mut c: Core) -> bool {
+    let at = if c.goal is .Some(g) { g.at_us } else { 0 }
+    c.deaths.push(at)
+    let near: u64 = 0
+    for d in c.deaths { if d - at <= NEAR_US && at - d <= NEAR_US { near += 1 } }
+    if c.state is .Failed { code: _ } { return false }
+    if near >= DEATHS {
+        c.state = .Failed { code: 2 }
+        return false
+    }
+    true
 }
 
 /// Goes to `at_us`. Whatever was on its way to another place is forgotten.
@@ -89,7 +107,7 @@ pub fn Core.jump(mut c: Core, at_us: i64, mode: Mode) {
     let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode }
     c.goal = .Some(g)
     c.unsaid = .Some(g)
-    if c.state == .Ready || c.state == .Ended { c.state = .Seeking }
+    if c.state == .Ready { c.state = .Seeking }
 }
 
 /// What the helper should hear next. `heard` takes it away.
@@ -102,15 +120,8 @@ pub fn Core.heard(mut c: Core) {
     if c.state != .Opening && c.unsaid is .Some(_) { c.unsaid = .None } else if !c.out.is_empty() { let _ = try c.out.remove(0) }
 }
 
-/// Picture `number` is on the screen now, and nobody reads those before it any more.
-pub fn Core.up(mut c: Core, number: u64) {
-    let still: Vec<Picture> = []
-    for p in std.mem.take(mut c.leaving) { if p.number < number { c.free(p) } else { still.push(p) } }
-    c.leaving = still
-}
-
-/// How many blocks each reader may have. Both together always leave one for a new place and one besides, so that no reader
-/// can take all the room and keep the film from going on.
+/// How many blocks are fetched ahead of each reader. Both together always leave one for a new place and one besides, so
+/// that no reader can take all the room and keep the film from going on.
 fn Core.ahead(c: Core) -> u64 {
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
@@ -120,10 +131,6 @@ fn Core.ahead(c: Core) -> u64 {
 }
 
 fn Core.blocks(c: Core) -> u64 { (c.shape.size + BLOCK - 1) / BLOCK }
-fn Core.place(c: Core, block: u64) -> Option<u64> {
-    for i in 0..c.slots.len() { if c.slots[i].block == .Some(block) { return .Some(i) } }
-    .None
-}
 fn index(cursor: Cursor) -> u64 { if cursor == .Picture { 0 } else { 1 } }
 
 /// Which block has to be fetched next, and into which slot. It counts as on its way from now on.
@@ -133,7 +140,7 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     // Soonest first. What is needed later has to make room for what is needed now, or a small store would stand still.
     for n in 0..wanted.len() {
         let block = wanted[n]
-        if c.place(block) is .Some(_) { continue }
+        if c.places.contains(block) { continue }
         let best: Option<u64> = .None
         for i in 0..c.slots.len() {
             let s = c.slots[i]
@@ -145,52 +152,48 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
             best = .Some(i)
         }
         let i = best ?? return .None
+        if c.slots[i].block is .Some(old) { c.places.remove(old) }
         c.slots[i] = Slot { block: .Some(block) }
+        c.places.insert(block, i)
         return .Some((block, i))
     }
     .None
 }
 /// The block lies in its slot now. Or it couldn't be had, and may be asked for again.
 pub fn Core.fetched(mut c: Core, slot: u64, here: bool) {
-    if here { c.slots[slot].here = true } else { c.slots[slot] = Slot {} }
+    if here { c.slots[slot].here = true } else {
+        if c.slots[slot].block is .Some(b) { c.places.remove(b) }
+        c.slots[slot] = Slot {}
+    }
     c.lend()
 }
 
+/// Each NEED gets its block, once. Only the next NEED moves a reader on, so a film that stands still asks for nothing.
 fn Core.lend(mut c: Core) {
     for i in 0..2 {
-        while c.readers[i] is .Some(r) {
-            let cursor: Cursor = if i == 0 { .Picture } else { .Sound }
-            if r.ended || r.lent >= c.ahead() { break }
-            if r.next >= c.blocks() {
-                c.out.push(say_past_end(r.run, cursor, 0, r.next))
-                c.readers[i] = .Some(Reader { ended: true, ..r })
-                break
-            }
-            let slot = c.place(r.next) ?? break
-            if !c.slots[slot].here { break }
-            c.loan += 1
-            c.clock += 1
-            c.slots[slot].lent += 1
-            c.slots[slot].used = c.clock
-            c.loans.insert(c.loan, Loan { slot, cursor })
-            let last = r.next + 1 == c.blocks()
-            c.out.push(say_have(r.run, c.loan, cursor, 0, r.next, slot, if last { c.shape.size - r.next * BLOCK } else { BLOCK }, last))
-            c.readers[i] = .Some(Reader { next: r.next + 1, lent: r.lent + 1, ..r })
+        let r = c.readers[i] ?? continue
+        if !r.due || r.lent >= HOLDS { continue }
+        let cursor: Cursor = if i == 0 { .Picture } else { .Sound }
+        if r.next >= c.blocks() {
+            c.out.push(say_past_end(r.run, cursor, 0, r.next))
+            c.readers[i] = .Some(Reader { due: false, ..r })
+            continue
         }
+        let slot = c.places.lookup(r.next) ?? continue
+        if !c.slots[slot].here { continue }
+        c.loan += 1
+        c.clock += 1
+        c.slots[slot].lent += 1
+        c.slots[slot].used = c.clock
+        c.loans.insert(c.loan, Loan { slot, cursor })
+        let last = r.next + 1 == c.blocks()
+        c.out.push(say_have(r.run, c.loan, cursor, 0, r.next, slot, if last { c.shape.size - r.next * BLOCK } else { BLOCK }, last))
+        c.readers[i] = .Some(Reader { due: false, lent: r.lent + 1, ..r })
     }
 }
 
-/// How many blocks and pictures are out. Both are 0 when nothing goes on, or something got lost.
-pub fn Core.owed(c: Core) -> (u64, u64) {
-    let n: u64 = 0
-    for h in c.held { if h is .Some(_) { n += 1 } }
-    (c.loans.len(), n)
-}
-
-fn Core.free(mut c: Core, p: Picture) {
-    c.held[p.slot] = .None
-    c.out.push(say_free(p.run, p.number))
-}
+/// How many blocks are out. 0 when nothing goes on, or something got lost.
+pub fn Core.owed(c: Core) -> u64 { c.loans.len() }
 
 /// Takes in a message. Gives what to do, or nothing at all if the helper broke a rule and has to go.
 pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
@@ -219,17 +222,20 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
             c.lend()
         }
         .Shot { picture } => {
-            // Numbers only grow, and a slot that is still held can't have a new picture in it.
-            if picture.run == 0 || picture.run > c.run || picture.number <= c.newest || c.held[picture.slot] is .Some(_) { return .None }
+            // Numbers only grow.
+            if picture.run == 0 || picture.run > c.run || picture.number <= c.newest { return .None }
             c.newest = picture.number
-            c.held[picture.slot] = .Some(picture.number)
+            // Whatever becomes of it, the helper gets the room back.
+            c.out.push(say_free(picture.run, picture.number))
             let g = c.goal ?? return .None
-            if picture.run != g.run || c.state != .Seeking {
-                // Only one picture may answer a place.
-                if picture.run == g.run && picture.last { return .None }
-                c.free(picture)
+            if c.state is .Failed { code: _ } { return .Some(acts) }
+            if picture.run != g.run {
+                // While a key is held, the next press often comes before the last one's picture. Without those nothing would move.
+                if c.state == .Seeking && g.mode == .Glance { acts.push(.Show { picture }) }
                 return .Some(acts)
             }
+            // A place is answered only once.
+            if c.state != .Seeking { return if picture.last { .None } else { .Some(acts) } }
             // Where there is no picture that fits, the helper says so, and the film goes on from the nearest.
             if picture.last && !picture.nearest {
                 let fits = match g.mode {
@@ -239,8 +245,6 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
                 }
                 if !fits { return .None }
             }
-            if c.shown is .Some(old) { c.leaving.push(old) }
-            c.shown = .Some(picture)
             acts.push(.Show { picture })
             if picture.last {
                 c.state = .Ready
@@ -251,16 +255,17 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
         .Seam { file: _, byte: _, before_us: _, after_us: _ } => {}
         .End { run, cursor } => {
             if run > c.run { return .None }
-            if run == c.run && cursor == .Picture && c.state != .Opening {
-                c.state = .Ended
-                acts.push(.Over)
-            }
+            if run == c.run && cursor == .Picture { acts.push(.Over) }
         }
         .Trouble { run, whole, code } => {
             if run > c.run { return .None }
-            if whole || run == c.run {
+            if whole {
                 c.state = .Failed { code }
                 acts.push(.Failed { code })
+            } else if run == c.run {
+                if c.state != .Seeking { return .None }
+                c.state = .Ready
+                acts.push(.Missed { code })
             }
         }
     }

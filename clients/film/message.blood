@@ -22,7 +22,7 @@ pub struct Goal { run: u64, voice: u64, at_us: i64, mode: Mode = .Exact, byte: O
 
 /// How the memory is cut, and what is known of the film.
 @derive(Copy, Eq, Show)
-pub struct Shape { size: u64, blocks: u64, pictures: u64, picture_bytes: u64, sound_frames: u64 = 96000, most_w: u64 = 4096, most_h: u64 = 2304 }
+pub struct Shape { size: u64, blocks: u64, pictures: u64, picture_bytes: u64, sound_frames: u64 = 96000, most_w: u64 = 8192, most_h: u64 = 4320 }
 
 @derive(Copy, Eq, Show)
 pub struct Picture {

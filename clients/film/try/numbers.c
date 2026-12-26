@@ -13,7 +13,7 @@ enum { RECORD = 64, EACH = 96, W = 640, H = 16 };
 static FilmMessage in, open_, goal;
 static uint8_t *film, *pics;
 static uint64_t picture, need, held[64], lent;
-static int have_slot = -1;
+static int have_slot = -1, waits;
 static uint64_t have_block;
 static void say(FilmMessage m, uint32_t kind, uint64_t run) { m.kind = kind; m.version = FILM_VERSION; m.run = run; if (send(3, &m, sizeof m, 0) != sizeof m) _exit(0); }
 static void back(void) { if (have_slot < 0) return; say((FilmMessage){.back.loan = lent}, FILM_BACK, goal.run); have_slot = -1; }
@@ -24,7 +24,7 @@ static int hear(void) {
   if (in.kind == FILM_FREE) for (int i = 0; i < 64; i++) if (held[i] == in.release.picture) held[i] = 0;
   if (in.kind == FILM_HAVE) {
     // Only the block that is waited for is kept. The others go back at once.
-    if (have_slot < 0 && in.have.block == need) { have_slot = (int)in.have.slot; have_block = in.have.block; lent = in.have.loan; }
+    if (waits && have_slot < 0 && in.have.block == need) { have_slot = (int)in.have.slot; have_block = in.have.block; lent = in.have.loan; }
     else say((FilmMessage){.back.loan = in.have.loan}, FILM_BACK, in.run);
   }
   return 0;
@@ -36,7 +36,9 @@ static int64_t number(uint64_t n) {
     back();
     need = byte / FILM_BLOCK_BYTES;
     say((FilmMessage){.need = {.byte = byte}}, FILM_NEED, goal.run);
-    while (have_slot < 0) if (hear()) return -1;
+    waits = 1;
+    while (have_slot < 0) if (hear()) { waits = 0; return -1; }
+    waits = 0;
   }
   uint32_t got;
   memcpy(&got, film + (size_t)have_slot * FILM_BLOCK_BYTES + byte % FILM_BLOCK_BYTES, 4);
@@ -80,5 +82,6 @@ int main(void) {
     uint64_t n = key;
     while (n < want && number(n) >= 0) n++;
     if (n == want && goal.run == done) show(want, FILM_FINAL | (key == want ? FILM_KEY : 0));
+    back();
   }
 }

@@ -121,10 +121,13 @@ int64_t peebee_joint_send(uint64_t h, const uint8_t *what, size_t n) {
 // The real length of the message, which may be more than there is room for, 0 if there is none now, -1 if the helper is
 // gone. A plain `recv` has no room for descriptors, so none can be slipped in.
 int64_t peebee_joint_receive(uint64_t h, uint8_t *into, size_t n) {
+  int reset = 0;
   for (;;) {
     ssize_t k = recv(J->sock, into, n, MSG_DONTWAIT | MSG_TRUNC);
     if (k > 0) return k;
     if (k < 0 && errno == EINTR) continue;
+    // Said once if it ended with something of ours unread. What it said before that still lies here.
+    if (k < 0 && errno == ECONNRESET && !reset++) continue;
     return k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? 0 : -1;
   }
 }
