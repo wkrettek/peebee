@@ -620,8 +620,8 @@ describe('the sound of our own player', { concurrency: false }, () => {
     // eye.mjs builds the eye when it is loaded, and needs more of the system than the other tests here.
     const { Eye } = await import('./eye.mjs')
     let seed = Math.floor(Date.now() / 86400000); t.diagnostic(`seed ${seed}`); const any = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 2147483648 * n))
-    const films = join(dir, 'films'), { times, numbers } = truth('long.mkv'), room = await new Room().open(); let server, person, eye
-    mkdirSync(join(films, 'Lips'), { recursive: true }); chirps(f, 240); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', numbered('long.mkv'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'ac3', '-b:a', '256k', join(films, 'Lips/Lips.mkv')])
+    const films = join(dir, 'films'), { times, numbers } = truth('long.mp4'), room = await new Room().open(); let server, person, eye
+    mkdirSync(join(films, 'Lips'), { recursive: true }); chirps(f, 240); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', numbered('long.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', join(films, 'Lips/Lips.mp4')])
     process.env.PEEBEE_OWN_PLAYER = '1'; process.env.PULSE_SERVER = room.env.PULSE_SERVER
     try {
       server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('keys'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
