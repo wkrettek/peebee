@@ -1,0 +1,7 @@
+/// Plays films with `peebee.film` but without a window: random jumps from a seed, and every picture is looked at. For tests only.
+Package {
+    name: "peebee.tryout"
+    entry: "peebee.tryout.main"
+    ffi: .Some { value: Ffi {} }
+    deps: [Dep { name: "peebee.film", allow_ffi: true }]
+}

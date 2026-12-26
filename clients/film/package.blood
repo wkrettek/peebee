@@ -1,0 +1,9 @@
+/// Plays a film with a helper program, `peebee-film`, that only decodes. This side fetches the bytes, says where to go,
+/// and checks everything the helper says. It has no window and no network of its own.
+Package {
+    name: "peebee.film"
+    ffi: .Some { value: Ffi {
+        symbols: ["peebee_joint_*"]
+        linux: Link { c_sources: ["joint.c"], c_flags: ["-std=c17", "-Wall", "-Wextra"] }
+    } }
+}

@@ -1,0 +1,154 @@
+/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N]`
+///
+/// The film is the numbers of `film/try/numbers.c`. Each jump goes to a random place. --press N makes that many jumps right after
+/// each other, of which only the last counts. --hurry N jumps again on the way there, at one of N chances. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
+namespace peebee.tryout
+
+struct Asked { film: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0 }
+
+fn asked() -> Option<Asked> needs { std.sys.Env } {
+    let a = std.os.args()
+    let o = Asked {}
+    let i: u64 = 0
+    while i < a.len() {
+        if !a[i].starts_with("--") { o.film = a[i].clone(); i += 1; continue }
+        let v = a.get_cloned(i + 1) ?? return .None
+        if a[i] == "--helper" { o.helper = v.clone() } else {
+            let n = std.num.parse_u64(v) ?? return .None
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, _ => return .None }
+        }
+        i += 2
+    }
+    if o.film.is_empty() || o.helper.is_empty() { .None } else { .Some(o) }
+}
+
+const PICTURE_BYTES: u64 = 16384
+const FPS: i64 = 24
+
+/// The number that is drawn in the picture.
+fn drawn(joint: u64, p: peebee.film.Picture) -> u64 needs { peebee.film.JointHost } {
+    let row = std.bytes.Bytes.new()
+    for _ in 0..512 { row.push_byte(0) }
+    if peebee.film.JointHost.look(joint, p.slot * PICTURE_BYTES + p.y + p.y_step * 8, mut row.slice_mut(0, 512)) != 0 { return 18446744073709551615 }
+    let n: u64 = 0
+    for i in 0..32 { n = n * 2 + (if row.byte(i * 16 + 8) > 125 { 1 } else { 0 }) }
+    n
+}
+
+pub fn main() -> u8 { provide { std.sys.Host, peebee.film.JointHost } { run() } }
+
+fn fault(what: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("✖ $what")
+    1
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, peebee.film.JointHost } {
+    let o = asked() ?? return fault("usage: peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N]")
+    let film = try std.sys.Fs.open(o.film, .Read)
+    let .Ok(file) = move film else { return fault("no such film") }
+    defer std.sys.Fs.close_quiet(move file)
+    let size = std.sys.Fs.size(file) ?? 0
+    let shape = peebee.film.Shape { size, blocks: o.blocks, pictures: 4, picture_bytes: PICTURE_BYTES }
+    let joint = peebee.film.JointHost.new(o.blocks)
+    if joint == 0 { return fault("no memory") }
+    defer peebee.film.JointHost.free(joint)
+    if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), shape.pictures, shape.picture_bytes, shape.sound_frames) != 0 { return fault("the helper doesn't start") }
+    let core = peebee.film.Core.new(shape)
+    let rng = std.rand.seeded(o.seed)
+    let last = (size / 64).to_i64() - 1
+    let (done, shown, starts): (u64, u64, u64) = (0, 0, 1)
+    let began = std.sys.Clock.now()
+    let since = began
+    let to: i64 = 0
+    let took: Vec<u64> = []
+    let jumping = true
+    let rest: u64 = 0
+    let again: u64 = 0
+    let buffer = std.bytes.Bytes.new()
+    for _ in 0..128 { buffer.push_byte(0) }
+    while done < o.jumps {
+        // Now and then it comes to rest. Then no block may be out, and only the picture that is on the screen.
+        if jumping && done % 100 == 99 && rest == 0 { rest = std.sys.Clock.now(); jumping = false }
+        if rest != 0 && std.sys.Clock.now() - rest > 20_000_000 {
+            let (blocks, pictures) = core.owed()
+            if blocks > o.blocks || pictures != 1 { return fault("after jump $done (seed ${o.seed}) $blocks blocks and $pictures pictures are out") }
+            rest = 0
+            done += 1
+            jumping = true
+        }
+        if jumping {
+            for _ in 0..o.press { to = rng.below((last * 1000000 / FPS).to_u64()).to_i64(); core.jump(to, .Exact) }
+            since = std.sys.Clock.now()
+            jumping = false
+            if o.kill > 0 && done % o.kill == o.kill - 1 { peebee.film.JointHost.stop(joint) }
+        }
+        if o.hurry > 0 && rest == 0 && rng.below(o.hurry) == 0 {
+            to = rng.below((last * 1000000 / FPS).to_u64()).to_i64()
+            core.jump(to, .Exact)
+            again += 1
+        }
+        let busy = false
+        let gone = peebee.film.JointHost.pid(joint) == 0
+        while !gone && core.speech() is .Some(words) {
+            let sent = peebee.film.JointHost.send(joint, words.view_of())
+            if sent < 0 { gone = true }
+            if sent <= 0 { break }
+            core.heard()
+            busy = true
+        }
+        while !gone && core.want() is .Some((block, slot)) {
+            let bytes = std.bytes.Bytes.with_capacity(peebee.film.BLOCK)
+            while bytes.len() < peebee.film.BLOCK && (std.sys.Fs.read_at(file, block * peebee.film.BLOCK + bytes.len(), peebee.film.BLOCK - bytes.len(), mut bytes) ?? 0) > 0 {}
+            // In two halves, and noise first: a reader that still looks here sees it.
+            let noise: Vec<u8> = []
+            for _ in 0..4096 { noise.push(165) }
+            for i in 0..64 { let _ = peebee.film.JointHost.put(joint, slot, i * 4096, noise) }
+            let _ = peebee.film.JointHost.put(joint, slot, 0, bytes.view_of())
+            core.fetched(slot, !bytes.is_empty())
+            busy = true
+        }
+        for _ in 0..64 {
+            if gone { break }
+            let n = peebee.film.JointHost.receive(joint, mut buffer.slice_mut(0, 128))
+            if n == 0 { break }
+            if n < 0 { gone = true; break }
+            busy = true
+            if n != 128 { return fault("a message of $n bytes") }
+            let said = peebee.film.read(buffer.view_of(), shape) ?? return fault("a message that can't be: ${buffer.view_of()[0]}")
+            let acts = core.hear(said) ?? return fault("a message at the wrong time: ${std.text.show(said)}")
+            for act in acts {
+                match act {
+                    .Show { picture } => {
+                        shown += 1
+                        let n = drawn(joint, picture).to_i64()
+                        // The last picture at or before the place, by its number and not by what the helper says of it.
+                        let right = std.num.min(to * FPS / 1000000, last)
+                        let fine = if picture.last { n == right } else { n == right - right % 96 }
+                        if !fine { return fault("jump $done to $to µs (seed ${o.seed}): picture $n is shown, and $right was asked for") }
+                    }
+                    .Arrived { at_us: _ } => {
+                        took.push(std.sys.Clock.now() - since)
+                        done += 1
+                        jumping = true
+                    }
+                    .Over => return fault("the film ended")
+                    .Failed { code } => return fault("the helper gave up: $code")
+                }
+            }
+            if jumping { break }
+        }
+        if gone {
+            if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), shape.pictures, shape.picture_bytes, shape.sound_frames) != 0 { return fault("the helper doesn't start again") }
+            starts += 1
+            core.renew()
+            continue
+        }
+        if !busy {
+            if rest == 0 && std.sys.Clock.now() - since > 5_000_000_000 { return fault("jump $done to $to µs (seed ${o.seed}) never comes. Out: ${std.text.show(core.owed())}") }
+            std.sys.Clock.sleep(std.time.Duration { ns: 20000 })
+        }
+    }
+    took.sort()
+    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong. $again jumps were overtaken, $starts helpers. Middle ${took[took.len() / 2] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
+    0
+}
