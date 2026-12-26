@@ -8,6 +8,7 @@ import { createServer as createTcp } from 'node:net'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { gzipSync } from 'node:zlib'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
 import { Server } from './server.mjs'
@@ -17,20 +18,25 @@ let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
 class Door {
   static async open(target, port = 0) {
-    const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set()
+    const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = 0
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
       // As a proxy does whose server is gone.
       if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
       const pass = () => {
-        const u = new URL(target)
-        const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: req.headers }, r => { res.writeHead(r.statusCode, r.headers); r.pipe(res) })
+        const u = new URL(target), grow = d.grows?.test(req.url)
+        const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: grow ? { ...req.headers, 'accept-encoding': 'identity' } : req.headers }, async r => {
+          if (!grow) { res.writeHead(r.statusCode, r.headers); return r.pipe(res) }
+          // As long as the list of a very large library, for those who take it compressed.
+          d.packed = /gzip/.test(req.headers['accept-encoding']); const text = JSON.stringify({ More: 'x'.repeat(12e6), ...JSON.parse(Buffer.concat(await r.toArray())) })
+          res.writeHead(200, { 'content-type': 'application/json', ...(d.packed ? { 'content-encoding': 'gzip' } : {}) }); res.end(d.packed ? gzipSync(text) : text)
+        })
         up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
       }
       if (d.held?.test(req.url)) d.queue.push(pass); else pass()
     })
-    d.http.on('connection', s => { d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
+    d.http.on('connection', s => { d.met++; d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
   }
@@ -38,7 +44,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.loses = null }
+  mend() { this.shut = this.lost = false; this.loses = this.grows = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -695,6 +701,10 @@ scenario('APP-12202 a window like any other', async () => {
   await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
   app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
   await film('Long Drift'); await app.key('alt+Left'); await app.gone('Mark watched'); await app.see('Long Drift', { role: 'button' }); await app.key('ctrl+q'); await gone(); app = await person.reopen()
+})
+scenario('APP-12203 a very large library', async () => {
+  const met = door.met; await home(); door.grows = /[?&]parentId=/; await library('Movies'); await app.see('Red Tide', { role: 'button', ms: 20000 })
+  await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); assert.ok(door.packed); assert.ok(door.met - met <= 8, `${door.met - met} connections`)
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

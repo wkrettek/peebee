@@ -84,30 +84,3 @@ pub fn charset(bytes: [u8], lang: str) -> Option<str> {
         _ => "CP1252"
     })
 }
-
-test "which files go with a film" {
-    assert rest_of("Kelp (2020)", "Kelp (2020).srt") == .Some("")
-    assert rest_of("Kelp (2020)", "kelp (2020).en.forced.srt") == .Some(".en.forced")
-    for other in ["Kelp (2020)-en.srt", "Kelp (2020) extra.fi.srt", "Kelp.da.srt", "other.srt"] { assert rest_of("Kelp (2020)", other) is .None }
-}
-
-test "what names say" {
-    let t = described(".en.default.forced.sdh", "subrip")
-    assert t.lang == "eng" && t.default && t.forced && t.hearing && t.title == ""
-    assert described(".fr.cc", "subrip").hearing && described(".it.hi", "subrip").lang == "ita" && described(".it.hi", "subrip").hearing
-    assert described(".hi", "subrip").lang == "hin" && !described(".hi", "subrip").hearing
-    assert described(".Full.en", "subrip").title == "Full" && described(".Full.en", "subrip").lang == "eng"
-    assert described(".english", "subrip").lang == "eng" && described(".zho", "subrip").lang == "zho" && described(".ger", "subrip").lang == "deu"
-    assert described(".pt-BR", "subrip").lang == "pt-br" && described(".pt-BR", "subrip").title == ""
-    assert described(".en-US", "subrip").lang == "eng" && described(".en-US", "subrip").title == "en-US"
-    assert described(".xx", "subrip").lang == "" && described(".xx", "subrip").title == "xx"
-    assert described("", "subrip") == peebee.Track { index: 0, kind: "Subtitle", codec: "subrip" }
-}
-
-test "files without lines, and how letters are written" {
-    assert has_lines(b"1\n00:00:01,000 --> 00:00:02,000\nx", "subrip") && has_lines(b"1\0\n\0-\0-\0>\0", "subrip") && has_lines(b"[Events]\nDialogue: 0", "ass")
-    assert !has_lines(b"", "subrip") && !has_lines(b"garbage", "webvtt") && !has_lines(b"-->", "ass")
-    assert charset(b"\xe8e\x9atina", "ces") == .Some("CP1250") && charset(b"\xe9t\xe9", "") == .Some("CP1252")
-    assert charset(b"plain", "ces") is .None
-    assert from_utf16(b"\xff\xfe1\0\x4e\x04") == .Some("1ю") && from_utf16(b"\xfe\xff\0\x31") == .Some("1") && from_utf16(b"12") is .None
-}

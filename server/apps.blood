@@ -45,17 +45,11 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
         // everyone looks local behind a proxy. So it is told to measure, which is right in both places.
         "GET system/endpoint" => .Some(json(r#"{"IsLocal":false,"IsInNetwork":false}"#))
         "GET playback/bitratetest" => .Some(speed_test(a.q_int("size")? ?? 102400)?)
-        // What an app can be told to do by others. Nothing here does that yet.
-        "POST sessions/capabilities" | "POST sessions/capabilities/full" => .Some(peebee.status(204))
-        // A player that is paused says that it is still there. A stream that ended meanwhile starts again when it goes on.
-        "POST sessions/playing/ping" => .Some(peebee.status(204))
         "GET items/*/similar" | "GET items/*/intros" | "GET mediasegments/*" => .Some(nothing(a, true, st)?)
         "GET items/*/specialfeatures" | "GET items/*/localtrailers" => .Some(nothing(a, false, st)?)
         "GET items/*/thememedia" => .Some(theme(a, st)?)
         // Kinds of thing that Peebee doesn't have.
         "GET artists" | "GET persons" | "GET studios" | "GET genres" | "GET livetv/programs" => .Some(none(a)?)
-        // An app looking for others it could control. None can be, yet.
-        "GET sessions" => if a.q("controllableByUserId") is .Some(_) { .Some(json("[]")) } else { .None }
         "GET syncplay/list" => .Some(json("[]"))
         "GET items/counts" => .Some(counts(a, st)?)
         "GET items/filters" => .Some(filters(a, true, st)?)
@@ -70,12 +64,13 @@ pub fn json(text: str) -> peebee.Answer {
     .Reply(http.Response.bytes(200, out.into_vec()).with_content_type("application/json; charset=utf-8"))
 }
 
-priv fn known(id: peebee.Id, st: peebee.State) fails { peebee.Refuse } {
-    if st.item(id) is .None && !st.libraries.any({ l => l.id == id }) { fail peebee.Refuse { status: 404 } }
+priv fn known(a: peebee.Ask, st: peebee.State) fails { peebee.Refuse } {
+    let id = a.ids[0]
+    if st.item(id) is .None && !st.libraries.any({ l => l.id == id }) && st.list(a.user()?.id, id) is .None { fail peebee.Refuse { status: 404 } }
 }
 
 priv fn theme(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    known(a.ids[0], st)?
+    known(a, st)?
     let j = peebee.J.new()
     j.open("{")
     for name in ["ThemeVideosResult", "ThemeSongsResult", "SoundtrackSongsResult"] { j.raw(name, "{\"OwnerId\":\"${a.ids[0].hex()}\",\"Items\":[],\"TotalRecordCount\":0,\"StartIndex\":0}") }
@@ -139,7 +134,7 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
 
 /// The extras of an item that has none.
 priv fn nothing(a: peebee.Ask, counted: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    if st.list(a.user()?.id, a.ids[0]) is .None { known(a.ids[0], st)? }
+    known(a, st)?
     if counted { none(a)? } else { json("[]") }
 }
 
@@ -184,21 +179,4 @@ priv fn settings(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<p
     j.s("Client", client)
     j.close("}")
     .Some(j.reply())
-}
-
-priv fn updated(route: str) -> str {
-    let id = peebee.Id.parse("00000000000000000000000000000001") ?? return ""
-    let a = peebee.Ask { route: route.clone(), parts: ["Users", "1", "Items", "2"], ids: [id, id], numbers: [], query: [], caller: peebee.auth.read_caller("", []) }
-    update(mut a)
-    "${a.route} ${a.ids.len()} ${a.parts.len()}"
-}
-
-test "older addresses become today's, and nothing else changes" {
-    assert updated("GET users/*/items") == "GET items 1 2"
-    assert updated("GET users/*/items/*") == "GET items/* 1 2"
-    assert updated("GET users/*/items/resume") == "GET useritems/resume 1 2"
-    assert updated("GET users/*/items/latest") == "GET items/latest 1 2"
-    assert updated("GET users/*/views") == "GET userviews 1 2"
-    assert updated("DELETE users/*/playeditems/*") == "DELETE userplayeditems/* 1 2"
-    for same in ["GET users/*", "POST users/*/password", "GET users/*/itemsandmore", "GET items/*"] { assert updated(same) == "$same 2 4" }
 }

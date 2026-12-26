@@ -23,6 +23,8 @@ pub struct Settings {
     pub name: str = peebee.system.NAME
     /// Up to how much of a film nothing is kept, from where on it is watched, in percent, and how many seconds a film must have to be resumed.
     pub from: i64 = 5, pub to: i64 = 90, pub short: i64 = 300
+    /// For how many days is kept what happened.
+    pub days: i64 = 30
     /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
     pub chip: str = ""
 }
@@ -53,6 +55,7 @@ priv fn Settings.apply(mut s: Settings) {
     s.from = number(v, "MinResumePct")
     s.to = number(v, "MaxResumePct")
     s.short = number(v, "MinResumeDurationSeconds")
+    s.days = number(v, "ActivityLogRetentionDays")
 }
 priv fn number(v: std.json.Value, name: str) -> i64 { if v.get_view(name) is .Some(n) { n.as_i64() ?? 0 } else { 0 } }
 

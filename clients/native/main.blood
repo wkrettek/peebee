@@ -122,10 +122,7 @@ priv fn run(asked: Options) -> u8
         let relays: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
         for _ in 0..RELAYS { relays.push(fork { relay(listener, booth) }) }
         let pictures = fork { project(reels, shots, booth, ring) }
-        let a = fork { answer_requests(line, desk, ring) }
-        let b = fork { answer_requests(line, desk, ring) }
-        let c = fork { answer_requests(line, desk, ring) }
-        let d = fork { answer_requests(line, desk, ring) }
+        let requests = fork { answer_requests(line, desk, ring) }
         let places = fork { try_places(lists, desk, ring) }
         show(mut window, mut app, o, keep, line, lists, desk, hear, reels, shots, booth, signals, port, desktop)
         line.close()
@@ -137,10 +134,7 @@ priv fn run(asked: Options) -> u8
         for _ in 0..RELAYS { if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) } }
         for r in move relays { std.tasks.Task.cancel(move r) }
         // Nobody is left to hear an answer that is still on its way.
-        std.tasks.Task.cancel(move a)
-        std.tasks.Task.cancel(move b)
-        std.tasks.Task.cancel(move c)
-        std.tasks.Task.cancel(move d)
+        std.tasks.Task.cancel(move requests)
         std.tasks.Task.cancel(move places)
         pictures.join()
     }

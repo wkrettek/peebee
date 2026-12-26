@@ -65,6 +65,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-720 | A device that nobody knows is given a name | keeps it | 404 | It would stay for ever |
 | DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
 | DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
 | DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
@@ -102,6 +103,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
 | DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
+| DIFF-790 | A static song stream is requested without a token | sends it | 401 | Song files require a sign-in just like films |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
@@ -141,6 +143,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
+| DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
+| DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
@@ -248,6 +252,9 @@ names, users and what anyone watches are never sent.
 | SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
 | SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
 | SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
+| SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
+| SYS-7401 | A failed sign-in is only written down if there is such a user, because people type their password in the wrong box. No password and no token is ever in there, nor in the log. |
+| SYS-7402 | The log goes to whoever started the server, as before, and to a file for each day in `log`, in the data folder. Only the server's user may read them. An administrator can list and read those of the last three days (`/System/Logs`). |
 
 One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 
@@ -284,6 +291,10 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`, in the last such line if there are several. From anyone else that header means nothing. |
 | AUTH-11 | `e2e/access.mjs` says of every call who may make it: anyone, a user, or only an administrator. Everyone else gets 401 without a sign-in, or with one that has ended or never was, and 403 with one. A call that isn't in that table fails the checks. |
 | AUTH-12 | No password or sign-in is ever in the server's log, or in the arguments of the programs it starts, which everyone on the computer can read. |
+| AUTH-720 | An administrator sees every device that is signed in (`/Devices`): its app, who uses it, and when it was last here, also after a restart. The last one comes first. They can give it a name of their own. |
+| AUTH-721 | An administrator can end a device's sign-in. The next request from there is 401, and its open socket closes. If several people are signed in on it, all are signed out. |
+| AUTH-722 | `/Sessions` says who has been here since the server started, from which address, and what plays there: how far it is, whether it is paused, and on which tracks. Someone who isn't an administrator only sees their own devices. A player that says nothing for five minutes is taken for gone. |
+| AUTH-723 | What an app says that it can do (`/Sessions/Capabilities`) is in `/Sessions` too. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
@@ -344,6 +355,10 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-750 | An administrator can rename a library. Everything in it stays, with what was watched and who may see it. A name that is taken is 409, none is 400, and a library that isn't there is 404. |
 | LIB-751 | An administrator can give a library another folder, or take one away. With the next scan its films come, or go. The files are never touched. A folder that isn't there is 404. |
 | LIB-752 | An administrator can change what LIB-14 says of a library later, too. Others get 403 for all of these. |
+| LIB-753 | An administrator can change what is known about a film, a show, a season or an episode, and the name of a playlist or a collection (`POST /Items/ID`): its name, year, number, plot, rating, tags, genres, studios and people, and what it sorts by. Apps send the whole item back. What is missing is then empty, but lists that are missing stay. It outlasts scans and restarts, search finds the new name, and the films' folders are never touched. Others get 403. |
+| LIB-754 | A changed rating or tag counts for everyone's limits at once (LIMIT-6). A show's goes for its episodes. |
+| LIB-755 | `POST /Items/ID/Refresh` looks at an item's files again, and with `replaceAllMetadata=true` what was changed is forgotten. |
+| LIB-756 | `/Localization/ParentalRatings` has every rating that Jellyfin knows in the United States, with its age, and `/Items/ID/MetadataEditor` has all that an app needs to change an item. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
@@ -359,6 +374,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
 | LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
 | LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
+| LIB-782 | A movie's NFO supplies its genres, studios, actors and their roles, directors and writers. Genres separated by slashes are listed separately. Repeated genres and studios keep the first spelling. Actors with an order number come first in numerical order. Other actors keep their file order. The movie page includes them. Movie lists include `Genres` and `GenreItems` when asked for `Genres`, `Studios` when asked for it, and `People` when asked for it. The same genre, studio or person has the same ID on different movies. |
 
 ### Browsing
 
@@ -433,6 +449,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | ID | Behaviour |
 |---|---|
 | MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
+| MUSIC-2 | PlaybackInfo describes the original MP3 or FLAC and reports direct play for a matching audio profile. A player can read the file or a byte range at the static audio address or at the universal audio address when it asks for the original format. |
 
 ### Images
 
@@ -609,7 +626,7 @@ CPU and memory are for all of Chrome's processes, so most of the floor is Chrome
 
 | ID | Behaviour | Jellyfin | Floor | First target |
 |---|---|---|---|---|
-| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 2,115 KB, 1,340 and 1,144 ms | 1 KB, 43 and 37 ms | 400 KB, 100 and 70 ms |
+| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 120 requests, 2,115 KB, 1,340 and 1,144 ms | 2 requests, 1 KB, 43 and 37 ms | 13 requests, 400 KB, 100 and 70 ms |
 | PERF-12 | From a press to the library, to a film, and back | 1,168, 164 and 360 ms | 136, 29 and 50 ms | one frame more than the floor |
 | PERF-13 | Scrolling 6,000 pixels of posters: late frames, and CPU | 23%, 4.2 s | 0%, 1.7 s | 1%, 1.5 times the floor |
 | PERF-14 | Memory after scrolling, and while playing | 784 and 610 MB | 597 and 593 MB | 100 MB more than the floor |
@@ -801,6 +818,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
 | APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
 | APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
+| APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |

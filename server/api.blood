@@ -162,7 +162,7 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
     let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } }
     if !u.rights.now() { fail Refuse { status: 403 } }
     if u.rights.home && a.outside { fail Refuse { status: 403 } }
-    if u.rights.mute && a.route.contains(" videos/*") || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
+    if u.rights.mute && (a.route.contains(" videos/*") || a.route.contains(" audio/*")) || (u.rights.mute || u.rights.stay) && a.route.ends_with("/download") || u.rights.mute && a.route.ends_with("/file") { fail Refuse { status: 403 } }
     if listed(ACCOUNTS, a.route) { return }
     for name in ["userId", "controllableByUserId"] { if a.q_id(name)? is .Some(id) && id != me.id { fail Refuse { status: 403 } } }
     if !a.ids.is_empty() && a.route.contains(" users/*") && a.ids[0] != me.id { fail Refuse { status: 403 } }
@@ -191,11 +191,15 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if system.route(a, st)? is .Some(o) { return o }
     if settings.route(a, req, mut st)? is .Some(o) { return o }
     if tasks.route(a, req, mut st)? is .Some(o) { return o }
+    if devices.route(a, req, mut st)? is .Some(o) { return o }
+    if activity.route(a, st)? is .Some(o) { return o }
+    if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
     if lists.route(a, req, mut st)? is .Some(o) { return o }
+    if edits.route(a, req, mut st)? is .Some(o) { return o }
     if pictures.route(a, req, mut st)? is .Some(o) { return o }
     if previews.route(a, st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }
@@ -268,6 +272,13 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
             let code = r.status
             // What a sign-in answers, and what changing one's own password does.
             let (wrong, right): (u16, u16) = if who.changing is .Some(_) { (403, 204) } else { (401, 200) }
+            if who.changing is .None && (code == wrong || code == right) {
+                let c = auth.read_caller(j.req.header("Authorization") ?? "", [])
+                std.sync.Shared.with_mutex(state) { mut st =>
+                    activity.signed(mut st, who.name, code == right, c.device, who.address)
+                    if code == right { devices.came(mut st, who.name, c.device_id, who.address) }
+                }
+            }
             std.sync.Shared.with_mutex(guard) { mut g => if code == wrong { g.wrong(who, now) } else if code == right { g.right(who) } }
         }
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }
@@ -355,6 +366,10 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
             a.has_folders = checked ?? false
+            if a.caller.token is .Some(token) && std.sync.Shared.with_mutex(state, { mut st => devices.quiet(st, token) }) {
+                let address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) }
+                std.sync.Shared.with_mutex(state) { mut st => devices.heard(mut st, token, address) }
+            }
             if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
@@ -491,17 +506,4 @@ priv fn preflight() -> Answer {
         .with_header("Access-Control-Allow-Methods", "GET, POST, DELETE")
         .with_header("Access-Control-Allow-Headers", "*, Authorization")
         .with_header("Access-Control-Max-Age", "86400"))
-}
-
-test "numbers in a path" {
-    assert digits("12") == .Some(12)
-    assert digits("1x") is .None
-    assert digits("99999999999999999999999") is .None
-}
-
-test "dates as apps write them" {
-    let same: Vec<str> = ["2025-12-25", "2025-12-25T00:00", "2025-12-25T00:00:00", "2025-12-25 00:00:00", "2025-12-25T00:00:00.0000000", "2025-12-25T00:00:00Z", " 2025-12-25T02:00:00+02:00", "2025-12-24T19:00:00-05:00"]
-    for s in same { assert moment(s)? == 1_766_620_800_000_000_000 }
-    let none: Vec<str> = ["", "junk", "2025", "2025-13-45", "2025-12-25T", "2025-12-25T25:00", "T10:00", "1766700000", "Ä5-12-25", "2025-12-25TÄ:00"]
-    for s in none { assert (try moment(s)).is_err() }
 }

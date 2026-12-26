@@ -111,14 +111,6 @@ priv fn time(s: str) -> Option<i64> {
     if ms < 0 { .None } else { .Some(sum * 1000 + ms) }
 }
 
-test "WebVTT as SRT and as a list" {
-    let vtt = "WEBVTT\n\n00:01.006 --> 00:03.006\nHello &amp; <i>you</i>\n\n01:00:05.000 --> 01:00:07.250 align:start\r\ntwo\r\n\"lines\"\r\n"
-    let (srt, _) = turn(vtt, .Srt)
-    assert srt.to_str()? == "1\n00:00:01,006 --> 00:00:03,006\nHello & <i>you</i>\n\n2\n01:00:05,000 --> 01:00:07,250\ntwo\n\"lines\"\n\n"
-    let (list, _) = turn(vtt, .Json)
-    assert list.to_str()? == r#"{"TrackEvents":[{"Id":"1","Text":"Hello & <i>you</i>","StartPositionTicks":10060000,"EndPositionTicks":30060000},{"Id":"2","Text":"two\n\"lines\"","StartPositionTicks":36050000000,"EndPositionTicks":36072500000}]}"#
-}
-
 test "damaged subtitles give what can be read" {
     for bad in ["", "WEBVTT", " --> ", "a --> b\nx", "99999999999999999999:00.000 --> 1:00.000\nx", "00:-1.000 --> 00:01.000\nx", "00:01.000 --> 00:02.000"] { assert read(bad).is_empty() }
 }

@@ -26,6 +26,9 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `devices.blood` | who is signed in on what, when they were last here, and what they play |
+| `activity.blood` | what happened: who signed in, who watched what |
+| `log.blood` | the log, which also goes to a file for each day |
 | `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |
 | `settings.blood` | the settings that Jellyfin's dashboard shows and saves |
 | `languages.blood` | the languages and countries to choose from |
@@ -48,6 +51,7 @@ e2e/  perf/        tests and measurements
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
 | `lists.blood` | playlists and collections |
+| `edits.blood` | what an administrator changed about a film or a show, and ratings by age |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |

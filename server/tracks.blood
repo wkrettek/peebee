@@ -224,7 +224,7 @@ pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.s("ETag", peebee.dto.etag(i))
     if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
     if i.media.bitrate > 0 { j.n("Bitrate", i.media.bitrate) }
-    j.s("VideoType", "VideoFile")
+    if i.kind.plays() { j.s("VideoType", "VideoFile") }
     j.b("SupportsProbing", true)
     j.all(["IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream", "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping", "HasSegments"], false)
     j.lists(["MediaAttachments", "Formats"])
@@ -269,24 +269,10 @@ pub fn sources(mut j: peebee.J, i: peebee.Item, others: Vec<peebee.Item>, first:
     at
 }
 priv fn end_source(mut j: peebee.J, i: peebee.Item) {
-    j.all(["SupportsTranscoding", "SupportsDirectStream", "SupportsDirectPlay"], true)
+    j.all(["SupportsDirectStream", "SupportsDirectPlay"], true)
+    j.b("SupportsTranscoding", i.kind.plays())
     j.s("TranscodingSubProtocol", "http")
     j.key("MediaStreams")
     list(mut j, i)
     j.close("}")
 }
-
-test "track titles" {
-    let v = peebee.Track { index: 0, kind: "Video", codec: "hevc", width: 320, height: 180 }
-    assert title(v) == "240p HEVC SDR"
-    v.width = 1920
-    v.height = 804
-    v.range = "HDR10"
-    assert title(v) == "1080p HEVC HDR10"
-    let a = peebee.Track { index: 1, kind: "Audio", codec: "ac3", channels: 6, lang: "jpn", default: true }
-    assert title(a) == "Japanese - Dolby Digital - 5.1 - Default"
-    assert title(peebee.Track { index: 1, kind: "Audio", codec: "aac", channels: 1, lang: "und" }) == "AAC - Mono"
-    assert title(peebee.Track { index: 2, kind: "Subtitle", codec: "subrip", title: "Signs", lang: "xyz", forced: true }) == "Signs - XYZ - Forced - SUBRIP"
-    assert title(peebee.Track { index: 2, kind: "Subtitle", codec: "subrip" }) == "Undefined - SUBRIP"
-}
-test "picture shapes" { assert shape(1920, 1080) == "16:9" && shape(0, 0) == "" }

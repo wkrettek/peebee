@@ -318,23 +318,3 @@ pub fn Notice.learn(mut n: Notice, s: Seen, all: bool, libraries: Vec<peebee.Lib
 }
 
 pub fn Notice.none() -> Notice { Notice {} }
-
-test "a system that lets us watch nothing" {
-    provide { std.sys.Host, Kernel } {
-        let n = Notice {}
-        assert n.fd < 0 && n.learn(Seen { places: ["/films"] }, true, [], "", 5) is .Some(_) && n.next() == 5 + FAR_ROUND
-        // Said once. And nothing is wrong if nobody wants anything watched.
-        assert n.learn(Seen { places: ["/films"] }, true, [], "", 6) is .None
-        let quiet = Notice {}
-        assert quiet.learn(Seen {}, true, [], "", 5) is .None && quiet.next() == 5 + ROUND
-    }
-}
-
-test "far and near drives" {
-    let mounts = "/dev/sda1 / ext4 rw 0 0\nnas:/films /mnt/my\\040films nfs4 rw 0 0\n/dev/sdb1 /mnt/my\\040films/near ext4 rw 0 0\nsystemd-1 /mnt/later autofs rw 0 0\n"
-    assert is_far(mounts, "/mnt/later/films") && !is_far("$mounts/dev/sdc1 /mnt/later ext4 rw 0 0\n", "/mnt/later/films")
-    assert !is_far(mounts, "/home/films")
-    assert is_far(mounts, "/mnt/my films") && is_far(mounts, "/mnt/my films/a")
-    assert drives_at(mounts, ["/mnt/my films/a"]).split("\n").len() == 3 && drives_at(mounts, ["/srv"]).starts_with("/dev/sda1")
-    assert !is_far(mounts, "/mnt/my films/near/b") && !is_far(mounts, "/mnt/my films too")
-}

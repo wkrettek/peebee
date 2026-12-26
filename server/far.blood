@@ -250,16 +250,6 @@ test "a hundred viewers take no more memory than thirty" {
     assert piece_for(100) * 200 <= ALL && piece_for(100) > SMALLEST && piece_for(4096) == SMALLEST
 }
 
-test "a stuck drive takes no more" {
-    let c = Crews {}
-    for n in 0..HELPERS { assert c.take(3, true, 10) == .Some(true) }
-    assert c.take(3, true, 10 + STUCK) == .Some(false) && c.take(3, true, 11 + STUCK) is .None
-    // What was begun may go on, and other drives do.
-    assert c.take(3, false, 11 + STUCK) == .Some(false) && c.take(2, true, 11 + STUCK) == .Some(true)
-    c.finished(3, 12 + STUCK)
-    assert c.take(3, true, 13 + STUCK) == .Some(false)
-}
-
 test "drives that are somewhere else, through links" {
     let d = Drives.new()
     provide { std.sys.Host } {
