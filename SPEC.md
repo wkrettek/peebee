@@ -894,6 +894,8 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
+| APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
+| APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
@@ -919,6 +921,11 @@ shared memory. The film socket trial checks that both threads are confined
 before the first read. Once confined, the helper cannot open files, create
 sockets, control other processes or create executable memory. If the kernel
 cannot apply the restrictions, the helper stops without decoding.
+The software video decoder uses the CPUs available to the helper, up to four
+threads, which inherit the same restrictions. It goes back to one decoder
+thread for a film when H.264 frame workers report damaged references on a seek.
+Exact jumps still give the same whole picture and presentation time, including
+around open groups and at the end of the film.
 
 ---
 

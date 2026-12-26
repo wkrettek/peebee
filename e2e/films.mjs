@@ -72,6 +72,10 @@ export function truth(name) {
   const numbers = all.map(([t], n) => name.startsWith('vfr') ? Math.round((t - all[0][0]) * 24) : n % (240 * 24))
   const out = { numbers, times: all.map(([t]) => +(t - all[0][0]).toFixed(6)), keys: all.flatMap(([, k], n) => k ? [n] : []) }; writeFileSync(kept, JSON.stringify(out)); return out
 }
+/// The place of the picture that is due at `t`: the last one that has begun.
+export const due = (times, t) => { let a = 0, b = times.length; while (b - a > 1) { const m = a + b >> 1; if (times[m] <= t + 0.001) a = m; else b = m } return a }
+/// The place of the keyframe that the picture at place `n` is decoded from.
+export const key = (keys, n) => keys.findLast(k => k <= n) ?? 0
 /// The numbers that ffmpeg reads in the film's two bands, picture by picture: `[[top, bottom], ...]`.
 export function numbers(name, ...more) {
   const band = y => ff(...more, '-i', film(name), '-map', '0:v:0', '-fps_mode', 'passthrough', '-copyts', '-vf', `setpts=N/TB,format=gray,crop=iw:ih*0.04:0:ih*${y - 0.02},scale=${CELLS}:1:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-')
