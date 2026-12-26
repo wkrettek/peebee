@@ -253,7 +253,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if hls.route(a, req, mut st)? is .Some(o) { return o }
     if watch.route(a, req, mut st)? is .Some(o) { return o }
     if scan.route(a, req, mut st)? is .Some(o) { return o }
-    if files.route(a, req, st)? is .Some(o) { return o }
+    if files.route(a, req, mut st)? is .Some(o) { return o }
     if apps.route(a, req, st)? is .Some(o) { return o }
     let broken_id = a.parts.len() == 2 && a.ids.is_empty() && listed(COLLECTIONS, std.text.ascii_lower_str(a.parts[0]))
     status(if broken_id { 400 } else { 404 })

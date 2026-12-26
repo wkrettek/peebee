@@ -23,10 +23,29 @@ cd peebee-app-0.1.0-linux-x86-64
 cp -r bin lib share ~/.local/
 ```
 
-It is in the menu as Peebee, perhaps only after you have signed in to the desktop again. From a terminal, it is
+It is in the menu as Peebee. From a terminal, it is
 `~/.local/bin/peebee-native`.
 
 **Update:** the same again with the new archive. **Remove:** delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
 `~/.local/share/applications/peebee.desktop` and `~/.local/share/icons/hicolor/scalable/apps/peebee.svg`.
 
-If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
+If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
+
+## Report a playback problem
+
+Check the [open issues](https://github.com/wkrettek/peebee/issues) for the same problem or
+[open an issue](https://github.com/wkrettek/peebee/issues/new) with the details below.
+
+- The app's release tag or source commit, your Linux distribution and version, and the server type and version if you know them.
+- What you did, what you expected, and what happened. For a jump, give the position you asked for and the position or picture you got.
+- The kind of film if you know it, such as MKV with H.264 video and AAC sound. Say if the problem also happens in a browser.
+
+For a slow start, a stalled jump or a wrong picture, close the app and use this command to open it with playback tracing.
+
+```sh
+PEEBEE_TRACE=1 ~/.local/bin/peebee-native
+```
+
+Repeat the steps and include a short excerpt of the terminal output around the problem. Remove any sign-in keys,
+playback URLs, or addresses and file paths you want to keep private. For possible security problems, follow the
+[private reporting instructions](https://github.com/wkrettek/peebee/blob/main/SECURITY.md).
