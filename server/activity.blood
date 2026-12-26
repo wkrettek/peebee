@@ -1,5 +1,5 @@
-/// What happened on the server, for whoever looks after it: who signed in or failed to, who watched what, and which
-/// users came and went. Other threads leave it in `State.late`, like all that is to be saved.
+/// What happened on the server, for whoever looks after it: who signed in or failed to, who watched or downloaded
+/// what, and which users came and went. Other threads leave it in `State.late`, like all that is to be saved.
 namespace peebee.activity
 
 /// Something that happened. `user` and `item` are IDs, or nothing.
@@ -40,6 +40,14 @@ pub fn played(mut st: peebee.State, user: peebee.Id, i: peebee.Item, token: peeb
     let what = if i.series is .Some(show) && st.item(show) is .Some(s) { "${s.name} - ${i.name}" } else { i.name.clone() }
     let name = if begins { "${u.name} is playing $what on $device" } else { "${u.name} has finished playing $what on $device" }
     st.late.push(.Happened(Event { kind: if begins { "VideoPlayback" } else { "VideoPlaybackStopped" }, name, user: user.hex(), item: i.id.hex() }))
+}
+
+/// Someone downloads something. Each part that is asked for counts, as in Jellyfin.
+pub fn saved(mut st: peebee.State, me: peebee.Me, i: peebee.Item) {
+    let .Some(u) = st.user(me.id) else { return }
+    let .Some(s) = st.sessions.get_view(me.token) else { return }
+    let (name, from) = ("${u.name} is downloading ${i.name}", "App: ${s.client}, Device: ${s.device}")
+    st.late.push(.Happened(Event { kind: "UserDownloadingContent", name, user: me.id.hex(), item: i.id.hex(), from }))
 }
 
 pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {

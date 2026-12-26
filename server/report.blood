@@ -1,0 +1,176 @@
+/// `peebee --report`: what helps to find a fault, for whoever wants to tell us about one.
+///
+/// The log names films, folders and people. So of a line in it only what is listed here gets into the report: the
+/// beginning of one of our own sentences, and a reason. The rest is counted.
+namespace peebee.report
+
+/// Where the installer and the container keep the data.
+priv const USUAL: [str; 2] = ["/var/lib/peebee", "/data"]
+
+/// How sentences in the log begin.
+priv const SAID: [str; 28] = ["another server on this computer", "can't delete", "could not bring", "could not convert", "could not make a picture", "could not read", "could not save", "could not start", "could not start ffmpeg", "database"
+    "everything is saved again", "ffmpeg gave subtitles that aren't text", "ffmpeg isn't installed", "left out, because looking at it ended the server twice", "moved in from Jellyfin", "not listed, because the names aren't UTF-8"
+    "nothing can be saved at the moment", "piece", "port", "saving works again", "system error", "the database is open again, but", "the graphics chip", "the system gave no random bytes", "there is no copy of the database for today"
+    "this server is set up already", "this server's usual port", "this version lays out its data in another way"]
+/// Why something didn't work, as the system, SQLite and ffmpeg say it.
+priv const WHY: [str; 25] = ["No such file or directory", "Permission denied", "File exists", "Not a directory", "Is a directory", "Operation timed out", "Broken pipe", "Input/output error", "No space left on device", "Cannot allocate memory"
+    "Read-only file system", "Too many open files", "Stale file handle", "Host is down", "No route to host", "Text file busy", "Invalid argument", "Invalid data found when processing input", "moov atom not found", "it ran out of memory"
+    "database is locked", "file is not a database", "disk image is malformed", "disk I/O error", "exit status"]
+/// How calls begin. Another word may be a name.
+priv const CALLS: [str; 38] = ["artists", "audio", "auth", "branding", "collections", "devices", "displaypreferences", "environment", "genres", "items", "libraries", "library", "livetv", "localization", "mediasegments", "packages", "persons"
+    "playback", "playlists", "plugins", "quickconnect", "scheduledtasks", "search", "sessions", "shows", "socket", "startup", "studios", "syncplay", "system", "useritems", "userplayeditems", "users", "userviews", "videos", "web", "userimage"
+    "userfavoriteitems"]
+/// How many of the last times that everybody waited are listed.
+priv const WAITS: u64 = 20
+
+@derive(sql.Row)
+priv struct Counted { kind: str, many: i64 }
+@derive(sql.Row)
+priv struct Shelf { kind: str, folders: str }
+
+/// Prints the report about the server whose data is in `data`, or where it usually is. False if there is none.
+pub fn run(data: str, version: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, peebee.notice.Kernel } {
+    let at = ""
+    for place in [data.clone(), USUAL[0].clone(), USUAL[1].clone()] {
+        let there = std.sys.Fs.exists("$place/peebee.db") catch { std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("peebee: $place can't be looked into. Try it with sudo")
+            return false
+        } }
+        if there {
+            at = place.clone()
+            break
+        }
+    }
+    if at.is_empty() {
+        std.sys.Stdio.eprintln("peebee: there is no server's data in $data. Say where it is, with --data")
+        return false
+    }
+    say("A report about Peebee. It names no films, folders, people or devices, and nothing has been sent anywhere.")
+    say("Read it, and if you like, send all of it along with what went wrong.\n")
+    let me = std.sys.Fs.read("/proc/self/exe") ?? []
+    say("Peebee $version, build ${hex(std.crypto.sha256(me)[..6])}")
+    let release = read("/etc/os-release")
+    say("System: ${value(release, "PRETTY_NAME=").replace("\"", "")}, Linux ${read("/proc/sys/kernel/osrelease").trim()}${if std.sys.Fs.exists("/.dockerenv") ?? false { ", in a container" } else { "" }}")
+    let info = read("/proc/cpuinfo")
+    say("Processor: ${value(info, "model name\t: ")}, ${info.split("\nprocessor").len()} threads, ${kilobytes(read("/proc/meminfo"), "MemTotal:") / 1024} MB of memory")
+    say(ffmpeg())
+    running(at)
+    let mounts = read("/proc/self/mounts")
+    // Nothing is asked of the libraries' drives, because one that hangs may be why somebody wants this.
+    say("Data: ${peebee.notice.kind(mounts, std.sys.Fs.resolve(at) ?? at)}, ${(peebee.notice.space(at) ?? (0, 0)).0 / 1000000000} GB free")
+    try { provide { sql.sqlite.Open("$at/peebee.db", .{}) } { library(mounts)? } } catch { e => say("The database can't be read: ${known("database: $e")}") }
+    log(at)
+    true
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+priv fn read(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "" }
+/// What stands after `name` in the first line that begins with it.
+priv fn value(text: str, name: str) -> str {
+    for l in text.split("\n") { if l.starts_with(name) { return l[name.len()..].trim().clone() } }
+    "unknown"
+}
+priv fn hex(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in bytes { out.push_hex(b.to_u64(), 2, .Lower) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+priv fn kilobytes(text: str, name: str) -> u64 { std.num.parse_u64(value(text, name).split(" ")[0]) ?? 0 }
+
+priv fn ffmpeg() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = ["-version"]
+    cmd.timeout_ns = 10000000000
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { kind, .. } => return "ffmpeg doesn't start: $kind"
+        std.sys.Nonzero { .. } => return "ffmpeg doesn't start: it ends with an error"
+    }
+    out.stdout.split("\n")[0].clone()
+}
+
+/// Finds the server among the programs that run, by its data folder.
+priv fn running(data: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let me = std.sys.Fs.read_text("/proc/self/stat") ?? ""
+    for e in std.sys.Fs.list("/proc") ?? [] {
+        if (std.num.parse_u64(e.name) ?? 0) == 0 || me.starts_with("${e.name} ") { continue }
+        let args: Vec<str> = []
+        for a in read("/proc/${e.name}/cmdline").split("\0") { args.push(a.clone()) }
+        if !args[0].ends_with("peebee") || args.contains("--report") || !args.contains(data) { continue }
+        let status = read("/proc/${e.name}/status")
+        // The name of the program comes second, in brackets, and may have spaces in it.
+        let stat = read("/proc/${e.name}/stat")
+        let after = stat[(stat.rfind(")") ?? 0)..].clone()
+        let rest = after.split(" ")
+        let began = if rest.len() > 20 { std.num.parse_u64(rest[20]) ?? 0 } else { 0 }
+        let up = std.num.parse_u64(read("/proc/uptime").split(".")[0]) ?? 0
+        let minutes = (up - std.num.min(up, began / 100)) / 60
+        say("Running: for ${minutes / 1440} days ${minutes / 60 % 24} h ${minutes % 60} min, ${kilobytes(status, "VmRSS:") / 1024} MB of memory, ${kilobytes(status, "VmHWM:") / 1024} at most${if args.contains("--public") { ", --public" } else { "" }}${if args.contains("--proxy") { ", --proxy" } else { "" }}")
+        return
+    }
+    say("Running: not as far as this can see")
+}
+
+priv fn library(mounts: str) needs { sql.Db, std.sys.Stdio } fails { sql.Error } {
+    for l in sql"SELECT kind, folders FROM libraries".query_as<Shelf>()? {
+        let on: Vec<str> = []
+        for f in std.json.decode<Vec<str>>(l.folders) ?? [] { on.push(peebee.notice.kind(mounts, f)) }
+        say("Library of ${l.kind}: on ${std.text.join(on, ", ")}")
+    }
+    let parts: Vec<str> = []
+    for c in sql"SELECT kind, count(*) AS many FROM items GROUP BY kind ORDER BY kind".query_as<Counted>()? { parts.push("${c.many} ${c.kind}") }
+    say("In them: ${if parts.is_empty() { "nothing" } else { std.text.join(parts, ", ") }}")
+    say("People: ${sql"SELECT count(*) FROM users".scalar<i64>()?}, devices: ${sql"SELECT count(*) FROM sessions".scalar<i64>()?}")
+    say("Converting: ${if peebee.settings.load()?.chip.is_empty() { "in software" } else { "on the graphics chip" }}")
+}
+
+/// Goes through the log. Only what the lists above know gets out of it.
+priv fn log(data: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let said: Map<str, (i64, str)> = Map.new()
+    let waits: Vec<str> = []
+    for l in peebee.log.lines(data) {
+        if l.len() < 22 || !l.starts_with("[") { continue }
+        let when = l[1..20]
+        let what = l[22..].strip_prefix("peebee: ") ?? continue
+        if waited(what) is .Some(it) {
+            waits.push("$when ${it.0} ms, ${it.1}")
+            continue
+        }
+        let short = known(what)
+        let before = said.get(short) ?? (0, "")
+        said.insert(short, (before.0 + 1, when.clone()))
+    }
+    say("\nWhat the log says of the last three days:")
+    let all = said.keys()
+    all.sort_by { x, y => x.cmp(y) }
+    for k in all { say("${(said.get(k) ?? (0, "")).0} x $k") }
+    say("\nWhen everybody had to wait:")
+    for i in waits.len() - std.num.min(waits.len(), WAITS)..waits.len() { say(waits[i]) }
+    if waits.is_empty() { say("never") }
+}
+
+/// What may be told of a line: which of our sentences it is, and why.
+priv fn known(line: str) -> str {
+    if line.starts_with("http://localhost:") { return "started" }
+    let best = if line.starts_with("/") { "a file or folder" } else { "" }
+    for s in SAID { if line.starts_with(s) && s.len() > best.len() { best = s.clone() } }
+    if best.is_empty() { return "something else" }
+    // The reason comes last, and the name of a film before it may look like one.
+    let (why, at) = ("", 0u64)
+    for w in WHY { if (try line.rfind(w)) is .Ok(n) && n >= at {
+        why = w.clone()
+        at = n
+    } }
+    if why.is_empty() { best } else { "$best ($why)" }
+}
+
+/// For how long everybody waited, if that is what the line says, and for which kind of call.
+priv fn waited(line: str) -> Option<(u64, str)> {
+    let rest = line.strip_prefix("everybody waited ") ?? return .None
+    let words = rest.split(" ")
+    if words.len() < 2 || words[1] != "ms" { return .None }
+    let ms = std.num.parse_u64(words[0]) ?? return .None
+    if words.len() < 5 { return .Some((ms, "not for a call")) }
+    let first = words[4].split("/")[0]
+    if !peebee.listed(CALLS, first) || !peebee.listed(["GET", "POST", "DELETE", "OTHER"], words[3]) { return .Some((ms, "another call")) }
+    .Some((ms, "${words[3]} $first"))
+}

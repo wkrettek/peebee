@@ -13,6 +13,8 @@ pub enum News {
     Tell { user: peebee.Id, text: str }
     /// For the sockets of one sign-in.
     Say { token: peebee.Id, text: str }
+    /// For one socket of a sign-in, even if it has several, such as two windows of a browser.
+    One { token: peebee.Id, text: str }
     /// This sign-in is over.
     HangUp { token: peebee.Id }
 }

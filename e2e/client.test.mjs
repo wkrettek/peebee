@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -136,6 +136,17 @@ if (CLIENT === 'native') {
   scenario('APP-4790 no Vulkan driver', async () => {
     const none = { VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }, r = spawnSync(process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-native', import.meta.url).pathname, [], { env: { ...app.env, ...none }, encoding: 'utf8', timeout: 10000 })
     assert.deepEqual([r.status, r.signal], [1, null], r.stderr); assert.match(r.stderr, /^ui wgpu: there is no Vulkan driver$/m); assert.match(r.stderr, /It needs a display and a Vulkan driver/)
+  })
+  scenario('APP-4970 the menu starts it', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'menu-')), bin = join(home, '.local/bin'), said = join(home, 'said'), build = new URL('../build/', import.meta.url).pathname; mkdirSync(bin, { recursive: true }); mkdirSync(join(home, 'tools'))
+    symlinkSync(process.env.PEEBEE_NATIVE ?? join(build, 'peebee-native'), join(bin, 'peebee-native')); writeFileSync(join(home, 'tools/notify-send'), `#!/bin/sh\nprintf '%s\\n' "$@" >'${said}'\n`, { mode: 0o755 })
+    const start = more => execFileSync('gio', ['launch', join(build, 'share/applications/peebee.desktop')], { env: { ...app.env, HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), PATH: `/usr/bin:/bin:${join(home, 'tools')}`, ...more }, stdio: 'ignore', timeout: 5000 })
+    const windows = () => { try { return execFileSync('xdotool', ['search', '--onlyvisible', '--class', '^Peebee-native$'], { env: app.env, encoding: 'utf8' }).trim().split('\n') } catch { return [] } }, before = windows()
+    let pid; try {
+      start({}); let win; await until('its window', () => win = windows().find(w => !before.includes(w)), 5000); pid = +execFileSync('xdotool', ['getwindowpid', win], { env: app.env, encoding: 'utf8' })
+      process.kill(pid, 'SIGTERM'); await until('it is closed', () => !windows().includes(win), 5000); pid = 0; assert.ok(!existsSync(said), 'closing is no fault')
+      start({ VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }); await until('it says so', () => existsSync(said) && readFileSync(said, 'utf8').endsWith('why.\n'), 5000); assert.match(readFileSync(said, 'utf8'), /^Peebee\n.*Start ~\/.local\/bin\/peebee-native in a terminal/)
+    } finally { if (pid) process.kill(pid); app.x11('windowfocus', app.win); rmSync(home, { recursive: true, force: true }) }
   })
   scenario('APP-1540 a server is found without its port', alone(async () => {
     // One that takes connections and never says a word keeps nobody waiting.
@@ -545,22 +556,34 @@ scenario('APP-1692 a film without pictures shows the time', () => striped(async 
 /// Tabs until `name` has the focus. Without a window, Firefox has nothing of its own after the last
 /// control, so the Tab key stays there. Then this goes back the other way.
 const tabTo = async name => {
+  const current = async () => (await app.controls()).find(c => c.focused)
   let key = 'tab', was
   for (let i = 0; i < 60; i++) {
-    const c = (await app.controls()).find(c => c.focused), at = JSON.stringify(c)
+    const c = await current(), at = JSON.stringify(c)
     if (c?.name === name) return c
     if (at && at === was) key = 'shift+tab'
-    was = at; await app.key(key); await sleep(60)
+    was = at; await app.key(key)
+    // The browser moves focus with the key. The native app publishes its tree later.
+    if (CLIENT === 'native') await until('Tab to move the focus', async () => {
+      const next = await current()
+      return next && (next.name !== c?.name || next.role !== c?.role)
+    }, 3000)
   }
   assert.fail(`60 presses of Tab never reached "${name}"`)
 }
 scenario('APP-30 the keyboard is enough', async () => {
   await tabTo('Name'); await app.type(USER); await tabTo('Password'); await app.type(PASS); await app.key('enter')
   await app.see('Movies', { role: 'button' }); const c = await tabTo('Movies'), a = join(person.home, 'focus.png'), b = join(person.home, 'moved.png')
-  await app.screenshot(a); await app.key('tab'); await sleep(300); await app.screenshot(b)
+  await app.screenshot(a); await app.key('tab')
   const { execFileSync } = await import('node:child_process'), pad = 6
   const crop = f => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(c.w + 2 * pad)}:${Math.floor(c.h + 2 * pad)}:${Math.max(0, Math.floor(c.x - pad))}:${Math.max(0, Math.floor(c.y - pad))},format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
-  assert.ok(!crop(a).equals(crop(b)), 'a focused button looks the same as any other')
+  const selected = crop(a)
+  await until('Movies to look different after losing focus', async () => {
+    const button = await app.find('Movies', 'button')
+    if (!button || button.focused) return false
+    await app.screenshot(b)
+    return !selected.equals(crop(b))
+  }, 3000)
   await tabTo('Movies'); await app.key('enter'); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
   await app.see('Play', { role: 'button' }); await tabTo('Play'); await app.key('enter'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
 })
@@ -632,8 +655,18 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
   await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
-  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await until('the first words to be over', async () => (await app.position()) >= 3, 9000); assert.equal(await app.find('Still going down'), undefined)
-  for (let i = 0; i < 4; i++) { await sleep(400); assert.equal(await app.find('Hello from the trench'), undefined) }
+  await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+  // Deep Trench has words at 1–3 s and 5–7 s. Check the same screen for the time and the words.
+  let first = false, subtitle
+  await until('both subtitle cues with the words turned off', async () => {
+    const all = await app.controls()
+    subtitle = all.find(c => c.name === 'Hello from the trench' || c.name === 'Still going down')
+    if (subtitle) return true
+    const at = all.find(c => c.name === 'Position')?.value
+    if (at === '0:02') first = true
+    return first && at === '0:06'
+  }, 9000)
+  assert.equal(subtitle, undefined)
 })
 scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
   await home(); assert.equal(await app.outside(), undefined); await play('Red Tide'); await moves()
@@ -685,15 +718,20 @@ scenario('APP-1228 words in any writing', async () => {
 })
 scenario('APP-1229 faster and slower', async () => {
   const is = want => until(`the speed at ${want}`, async () => (await app.see('Speed', { role: 'button' })).value === want, 3000)
-  // How many seconds of film go by in one.
-  const pace = async () => { const from = await app.position(), t = Date.now(); await sleep(3000); return (await app.position() - from) / ((Date.now() - t) / 1000) }
+  const pace = async () => {
+    await moves()
+    const from = await app.position(), t = performance.now()
+    // sleep: the position shows whole seconds. Measure three seconds even at half speed.
+    await sleep(3000)
+    return (await app.position() - from) / ((performance.now() - t) / 1000)
+  }
   await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
-  await is('2×'); await app.key(']'); await is('2×'); await moves(); await sleep(500); near(await pace(), 2, 0.4, 'twice as fast is')
+  await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
   // Round to the slowest, also while it is paused.
-  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); await moves(); await sleep(500); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
-  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); await moves(); near(await pace(), 0.75, 0.3, 'the next film is')
+  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
   if (CLIENT === 'native') {
