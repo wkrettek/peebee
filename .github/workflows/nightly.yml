@@ -1,4 +1,5 @@
 # The wide tests: every night if main has changed, and when asked for with `gh workflow run nightly`.
+# If they pass, the server and the Linux app come out as a pre-release.
 name: nightly
 on:
   schedule: [{ cron: '23 9 * * *' }] # 1:23 in Los Angeles
@@ -9,6 +10,7 @@ jobs:
   wide:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs: { run: '${{ steps.new.outputs.run }}' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 50 }
@@ -58,3 +60,20 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: shots, path: "shots\n/tmp/peebee-bad-files", if-no-files-found: ignore, retention-days: 5 }
+
+  publish:
+    needs: wide
+    if: needs.wide.outputs.run && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions: { contents: write } # the pre-release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 } # with the tags, for what is new since the last one
+      - run: tools/setup.sh clients
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
+      - run: . ~/.peebee/env && tools/nightly.sh build
+      # Only this step can write to the repository.
+      - run: tools/nightly.sh publish
+        env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
