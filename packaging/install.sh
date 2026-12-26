@@ -40,7 +40,10 @@ fi
 
 # Everything that can go wrong comes before anything changes.
 [ -x peebee ] && [ -d web ] || stop 'peebee or web is missing beside this script. Unpack the whole archive'
-new="$(./peebee --version 2>&1)" || stop "this build doesn't run here: $new"
+new="$(./peebee --version 2>&1)" || case "$new" in
+  *GLIBC*) stop 'this system is too old for Peebee. It needs Debian 12, Ubuntu 24.04, or another one from 2023 or later' ;;
+  *) stop "this build doesn't run here: $new" ;;
+esac
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || stop 'ffmpeg is missing. Install it first, for example: apt install ffmpeg, or pacman -S ffmpeg'
 if ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -q ' libx264 '; then
   say "the ffmpeg here can't make H.264. Films that a device can't play as they are won't play on it."
@@ -71,11 +74,13 @@ folders() {
     [ ! -d "$folder" ] || echo "$folder"
   done
 }
+# The shell's own `test`, because the program of that name in Ubuntu 26.04 forgets the groups that somebody is in.
+may() { runuser -u peebee -- sh -c 'test "$1" "$2"' sh "$1" "$2"; }
 # What keeps the user peebee out of a folder: that one, or one above it. Nothing if it may read it.
 shut() {
   on='' rest="${1#/}/"
-  while [ -n "$rest" ]; do on="$on/${rest%%/*}" rest="${rest#*/}"; runuser -u peebee -- test -x "$on" || { echo "$on"; return; }; done
-  runuser -u peebee -- test -r "$1" || echo "$1"
+  while [ -n "$rest" ]; do on="$on/${rest%%/*}" rest="${rest#*/}"; may -x "$on" || { echo "$on"; return; }; done
+  may -r "$1" || echo "$1"
 }
 if [ -n "$jellyfin" ]; then
   # Everybody's passwords are in the copy, so it goes away however this ends.
