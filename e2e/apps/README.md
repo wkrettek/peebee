@@ -7,6 +7,7 @@ Our tests cover what we thought of. These find the rest. The first two need `too
 - `node e2e/apps/together.mjs` has two people watch together in it, and says how far apart their films are.
 - `node e2e/apps/kotlin.mjs` goes through everyday tasks with the library that Jellyfin's Android apps and Findroid use
   to talk to the server.
+- `node e2e/apps/shim.mjs` steers `jellyfin-mpv-shim`, a player for the computer, as a phone would.
 - `node e2e/apps/types.mjs` checks answers against Jellyfin's description of its API, as an app with
   strict types would. Jellyfin breaks its own description in 39 ways,
   so what counts is what only Peebee gets wrong.
