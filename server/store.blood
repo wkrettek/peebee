@@ -1145,6 +1145,15 @@ pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails 
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
 }
 
+/// Changes a library. What was found in a folder that isn't one of its own any more goes with the next scan.
+pub fn State.set_library(mut st: State, l: Library) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let _ = sql"UPDATE libraries SET name = ${l.name}, folders = ${std.json.encode<Vec<str>>(l.folders)}, watched = ${bit(l.watched)}, stills = ${bit(l.stills)} WHERE id = ${l.id.hex()}".exec()?
+    st.libraries.retain { x => x.id != l.id }
+    st.libraries.push(l.clone())
+    st.libraries.sort_by { a, b => a.name.cmp(b.name) }
+}
+
 /// Where an uploaded picture is. The name changes with the picture, so that nobody gets half of each.
 pub fn State.upload_path(st: State, id: Id, kind: str, modified: i64) -> str { "${st.data}/uploads/${id.hex()}-$modified.$kind" }
 
