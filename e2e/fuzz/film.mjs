@@ -55,7 +55,7 @@ try {
     const pressure = join(dir, 'pressure')
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
-    execFileSync(pressure, [REAL, plain, 'late'], { timeout: 15000 })
+    for (const trial of ['late', 'room', 'large-room']) execFileSync(pressure, [REAL, plain, trial], { timeout: 15000 })
     writeFileSync(unsupported, Buffer.alloc(4096))
     execFileSync(pressure, [REAL, unsupported, 'unsupported'], { timeout: 15000 })
     // PCM puts the cues and the goal many blocks past the opening read.

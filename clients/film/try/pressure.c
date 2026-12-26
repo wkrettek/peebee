@@ -1,5 +1,5 @@
-// Keep sending late HAVE messages while the app cannot read its socket.
-// All the loans must come back, and the next seek must still work.
+// Exercise the real helper when the app replaces or stalls a seek, stops
+// reading, supplies bad input or sizes picture slots after discovery.
 #define _GNU_SOURCE
 #include "../film.h"
 #include <assert.h>
@@ -77,14 +77,17 @@ int main(int argc, char **argv) {
     assert(argc == 4);
     interrupt = !strcmp(argv[3], "index");
     stall = !strcmp(argv[3], "stall");
+    int room = !strcmp(argv[3], "room"), large_room = !strcmp(argv[3], "large-room");
+    int dynamic = room || large_room;
+    size_t capacity = dynamic ? FILM_POOL_BYTES : SLOT_BYTES;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
     assert(film >= 0 && fstat(film, &file) == 0 && file.st_size > 0);
     int blocks = memory("blocks", FILM_BLOCK_BYTES);
-    int pictures = memory("pictures", SLOT_BYTES);
+    int pictures = memory("pictures", capacity);
     int sound = memory("sound", 8);
     input = mmap(NULL, FILM_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, blocks, 0);
-    void *pixels = mmap(NULL, SLOT_BYTES, PROT_READ, MAP_SHARED, pictures, 0);
+    void *pixels = mmap(NULL, capacity, PROT_READ, MAP_SHARED, pictures, 0);
     assert(input != MAP_FAILED && pixels != MAP_FAILED);
     const int fixed = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
     assert(fcntl(blocks, F_ADD_SEALS, fixed | F_SEAL_FUTURE_WRITE) == 0);
@@ -117,9 +120,19 @@ int main(int argc, char **argv) {
     close(both[1]);
     uint64_t loan = 0;
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
-        .size = file.st_size, .blocks = 1, .pictures = 1, .picture_bytes = SLOT_BYTES,
+        .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : 1,
+        .picture_bytes = dynamic ? 0 : SLOT_BYTES,
         .sound_frames = 1, .max_width = 512, .max_height = 16 } });
-    if (!strcmp(argv[3], "unsupported")) {
+    if (dynamic) {
+        FilmMessage track = until(FILM_KIND, &loan);
+        assert(track.track_info.width == 512 && track.track_info.height == 16);
+        // A goal may already be waiting when the app learns the dimensions.
+        jump(1, 0);
+        assert(read_message().kind == FILM_READY);
+        send_message((FilmMessage){ .kind = FILM_ROOM, .room = {
+            .pictures = 2, .picture_bytes = large_room ? FILM_POOL_BYTES / 2 + 1 : SLOT_BYTES } });
+    }
+    if (large_room || !strcmp(argv[3], "unsupported")) {
         FilmMessage m = until(FILM_TROUBLE, &loan);
         assert(m.trouble.scope == FILM_WHOLE && m.trouble.code == FILM_UNSUPPORTED);
         // The reason must survive pending traffic until the app closes.
@@ -137,15 +150,17 @@ int main(int argc, char **argv) {
         assert(loan - before <= 12);
         send_message((FilmMessage){ .kind = FILM_FREE, .run = 2, .release.picture = m.picture.picture });
     } else {
-        until(FILM_READY, &loan);
-        for (uint64_t i = 1; i <= LATE; ++i)
-            send_message((FilmMessage){ .kind = FILM_HAVE, .have = { .loan = loan + i } });
-        for (uint64_t i = 1; i <= LATE; ++i) {
-            FilmMessage m = read_message();
-            assert(m.kind == FILM_BACK && m.back.loan == loan + i);
+        if (!room) {
+            until(FILM_READY, &loan);
+            for (uint64_t i = 1; i <= LATE; ++i)
+                send_message((FilmMessage){ .kind = FILM_HAVE, .have = { .loan = loan + i } });
+            for (uint64_t i = 1; i <= LATE; ++i) {
+                FilmMessage m = read_message();
+                assert(m.kind == FILM_BACK && m.back.loan == loan + i);
+            }
+            loan += LATE;
+            jump(1, 0);
         }
-        loan += LATE;
-        jump(1, 0);
         FilmMessage m = until(FILM_PICTURE, &loan);
         assert(m.run == 1 && m.picture.at_us == 0 && (m.picture.flags & FILM_FINAL));
         assert(m.picture.slot == 0 && m.picture.width == 512 && m.picture.height == 16);

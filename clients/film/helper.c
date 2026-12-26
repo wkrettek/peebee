@@ -22,7 +22,8 @@ static uint8_t *blocks, *pixels;
 /* Never hold the lock across socket I/O. A zero picture number means free. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-static FilmMessage goal, answer;
+static FilmMessage goal, answer, allocation;
+static int expecting_room;
 static uint64_t outstanding[MAX_SLOTS], wanted_run;
 static int64_t wanted = -1;
 
@@ -79,6 +80,11 @@ static void trouble(uint64_t run, unsigned code) {
 static void receive(FilmMessage m) {
     pthread_mutex_lock(&lock);
     switch (m.kind) {
+    case FILM_ROOM:
+        if (m.run || !expecting_room) _exit(1);
+        expecting_room = 0;
+        allocation = m;
+        break;
     case FILM_GOAL:
         if (m.run > goal.run) goal = m;
         break;
@@ -228,6 +234,9 @@ static int discover(Film *f, int announce) {
     for (unsigned i = 0; i < f->format->nb_streams; ++i)
         if (f->format->streams[i] != f->video) f->format->streams[i]->discard = AVDISCARD_ALL;
     if (!announce) return 1;
+    pthread_mutex_lock(&lock);
+    expecting_room = !limits.open.pictures;
+    pthread_mutex_unlock(&lock);
     put((FilmMessage){ .kind = FILM_KIND, .track_info = {
         .stream = index, .type = FILM_VIDEO, .width = p->width, .height = p->height,
         .codec = p->codec_tag, .start_us = f->origin,
@@ -430,10 +439,27 @@ static void reopen(Film *f) {
     if (!discover(f, 0)) unsupported();
 }
 
+static int fits(unsigned count, unsigned bytes) {
+    return count && count <= MAX_SLOTS && bytes && bytes <= FILM_POOL_BYTES / count;
+}
+
 static void *decode(void *unused) {
     (void)unused;
     Film f = {0};
     if (!discover(&f, 1)) unsupported();
+    // KIND tells the app how much space each picture needs. A goal can
+    // arrive first, but no slot is touched until the cut is known.
+    pthread_mutex_lock(&lock);
+    if (!limits.open.pictures) {
+        while (!allocation.kind) wait_for_input();
+        if (!fits(allocation.room.pictures, allocation.room.picture_bytes)) {
+            pthread_mutex_unlock(&lock);
+            unsupported();
+        }
+        limits.open.pictures = allocation.room.pictures;
+        limits.open.picture_bytes = allocation.room.picture_bytes;
+    }
+    pthread_mutex_unlock(&lock);
     uint64_t number = 0;
     for (;;) {
         pthread_mutex_lock(&lock);
@@ -495,8 +521,9 @@ int main(void) {
     limits = take();
     if (limits.kind != FILM_OPEN || limits.run || limits.open.source != FILM_FILE ||
         limits.open.growing || limits.open.seams || limits.open.size <= 0 ||
-        !limits.open.blocks || limits.open.blocks > MAX_BLOCKS || !limits.open.pictures || limits.open.pictures > MAX_SLOTS ||
-        !limits.open.picture_bytes || limits.open.picture_bytes > (1u << 30) ||
+        !limits.open.blocks || limits.open.blocks > MAX_BLOCKS ||
+        ((limits.open.pictures || limits.open.picture_bytes) &&
+         !fits(limits.open.pictures, limits.open.picture_bytes)) ||
         !limits.open.max_width || limits.open.max_width > FILM_MAX_WIDTH ||
         !limits.open.max_height || limits.open.max_height > FILM_MAX_HEIGHT) {
         trouble(0, FILM_UNSUPPORTED);
@@ -506,7 +533,9 @@ int main(void) {
         }
     }
     blocks = pool(FILM_BLOCKS_FD, (size_t)limits.open.blocks * FILM_BLOCK_BYTES, PROT_READ);
-    pixels = pool(FILM_PICTURES_FD, (size_t)limits.open.picture_bytes * limits.open.pictures, PROT_WRITE);
+    size_t capacity = limits.open.pictures ?
+        (size_t)limits.open.picture_bytes * limits.open.pictures : FILM_POOL_BYTES;
+    pixels = pool(FILM_PICTURES_FD, capacity, PROT_WRITE);
     pthread_t worker;
     if (pthread_create(&worker, NULL, decode, NULL)) return 1;
     for (;;) receive(take());
