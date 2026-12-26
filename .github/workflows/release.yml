@@ -48,7 +48,8 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "Peebee $VERSION" --notes-file build/notes.md build/peebee-*.tar.gz build/peebee-*.tar.gz.sha256
 
   image:
-    if: github.event_name == 'release'
+    # Not for the nightly builds, which are pre-releases: this one is named after the version alone.
+    if: github.event_name == 'release' && !github.event.release.prerelease
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: { contents: read, packages: write }

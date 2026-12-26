@@ -1,0 +1,11 @@
+The newest Peebee, straight from `main`. It works, and it has bugs that we don't know yet. **Tell us what is wrong:**
+[open an issue](https://github.com/wkrettek/peebee/issues/new) and say what you did, what came, and which film it was
+(its kind, not its name).
+
+| | |
+|---|---|
+| The server, for Linux | `peebee-VERSION-linux-x86-64.tar.gz`. Its `docs/installing.md` says how, and `docs/moving-from-jellyfin.md` how to take over from Jellyfin, which stays as it is |
+| The Linux app | `peebee-app-VERSION-linux-x86-64.tar.gz`. Its `README.md` says how |
+
+Watch in a browser at the server's address, or with Jellyfin's own apps.
+
