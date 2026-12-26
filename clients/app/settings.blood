@@ -5,17 +5,17 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "Settings", mut v)
         note(a, t, mut v)
-        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+        v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
             // So that somebody at a shared computer sees whose password it is.
-            quiet(mut v, "me", "Signed in as ${a.me.name}", t)
-            button(mut v, "password", "Change password", .EditPassword)
-            button(mut v, "out", "Sign out", .SignOut)
+            section(mut v, "me", "Signed in as ${a.me.name}", t)
+            door(mut v, "password", "Change password", "Your other devices are signed out then", "", t, .EditPassword)
+            door(mut v, "out", "Sign out", "On this device", "", t, .SignOut)
             if a.me.admin {
-                quiet(mut v, "server", "This server, for everybody", t)
-                button(mut v, "people", "People", .OpenPeople)
-                button(mut v, "add", "Add library", .NewLibrary)
-                button(mut v, "plugins", "Plugins", .OpenPlugins)
+                section(mut v, "server", "This server, for everybody", t)
+                door(mut v, "people", "People", "Who can sign in, and what each may see", "", t, .OpenPeople)
+                door(mut v, "add", "Add library", "Another folder with films or shows", "", t, .NewLibrary)
+                door(mut v, "plugins", "Plugins", "What is installed, on or off", "", t, .OpenPlugins)
             }
-        }
+        } }
     }
 }

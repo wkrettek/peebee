@@ -56,6 +56,7 @@ e2e/  perf/        tests and measurements
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `rows.blood` | the rows that settings, people and lists are made of, switches, and what an empty screen says |
 | `lists.blood` | playlists and collections |
 | `edits.blood` | what an administrator changed about a film or a show, and ratings by age |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
