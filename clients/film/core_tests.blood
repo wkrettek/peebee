@@ -3,12 +3,12 @@
 namespace peebee.film
 
 fn at_rest() -> Core {
-    let c = Core.new(Shape { size: 100_000_000, blocks: 64, pictures: 4, picture_bytes: 1000 })
+    let c = Core.new(Shape { size: 100_000_000, blocks: 64 })
     let _ = c.hear(.Ready { tracks: 0, jumps: true })
     c.jump(5_000_000, .Exact)
     c
 }
-fn shot(run: u64, number: u64, slot: u64, at_us: i64, last: bool) -> Said { .Shot { picture: Picture { run, number, at_us, lasts_us: 1, slot, y: 0, u: 0, v: 0, y_step: 1, u_step: 1, v_step: 1, w: 1, h: 1, left: 0, top: 0, right: 0, bottom: 0, dot_w: 1, dot_h: 1, turn: 0, across: 2, down: 2, bits: 8, matrix: 0, range: 0, primaries: 0, transfer: 0, field: 0, key: true, last, following: false, damaged: false, nearest: false } } }
+fn shot(run: u64, number: u64, slot: u64, at_us: i64, last: bool) -> Said { .Shot { picture: Picture { run, number, at_us, lasts_us: 1, slot, y: 0, u: 0, v: 0, y_step: 1, u_step: 1, v_step: 1, w: 1, h: 1, left: 0, top: 0, right: 0, bottom: 0, dot_w: 1, dot_h: 1, turn: 0, across: 2, down: 2, joined: false, bits: 8, matrix: 0, range: 0, primaries: 0, transfer: 0, field: 0, key: true, last, following: false, damaged: false, nearest: false } } }
 /// After trouble with one jump the next one works.
 test "trouble" {
     let c = at_rest()

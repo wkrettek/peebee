@@ -21,8 +21,9 @@ const KEPT = [
 const REAL = join(root, 'build/peebee-film'), h264 = ['-c:v', 'libx264', '-preset', 'fast', '-qp', '18', '-bf', '3']
 // Picture N shows N as 32 black and white cells. What is behind the name is what may go wrong.
 const FILMS = {
+  'plain.mkv': [...h264, '-g', '240'],
   // As large as a real one, 3 Mbit/s, so that it counts how much is read.
-  'plain.mkv': [...h264.filter(a => !/qp|^18$/.test(a)), '-g', '240', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-x264-params', 'nal-hrd=cbr'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
+  'heavy.mkv': [...h264.filter(a => !/qp|^18$/.test(a)), '-g', '240', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-x264-params', 'nal-hrd=cbr'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
   // The keyframe is shown later than the pictures that follow it in the file.
   'open.mp4': [...h264, '-g', '48', '-x264-params', 'open-gop=1'],
   // The sound begins before the picture, so at the start there is no picture yet.
@@ -74,7 +75,7 @@ try {
     for (const trial of ['index', 'stall']) execFileSync(pressure, [REAL, indexed, trial], { timeout: 15000 })
     go('--seed 350 --blocks 5 --hurry 4 --kill 3', 100, join(dir, 'late.mp4'))
     // One invalid H.264 packet used to stop even a seek to the last good frame.
-    make('damaged.mp4', [...h264, '-bf', '0', '-g', '48', '-x264-params', 'scenecut=0'])
+    make('broken.mp4', [...h264, '-bf', '0', '-g', '48', '-x264-params', 'scenecut=0'])
     const broken = films.pop(), bytes = readFileSync(broken)
     const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
       '-show_entries', 'packet=pos', '-of', 'json', broken]))

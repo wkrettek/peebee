@@ -28,7 +28,6 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
 @derive(Copy)
 struct Coming { block: u64, slot: u64, at: u64 }
 
-const PICTURE_BYTES: u64 = 16384
 const FPS: i64 = 24
 
 /// The number of the last picture at or before `to`. Before the first one it is the first.
@@ -39,10 +38,10 @@ fn at_or_before(times: Vec<i64>, to: i64) -> i64 {
 }
 
 /// The number that is drawn in the picture.
-fn drawn(joint: u64, p: peebee.film.Picture) -> u64 needs { peebee.film.JointHost } {
+fn drawn(joint: u64, each: u64, p: peebee.film.Picture) -> u64 needs { peebee.film.JointHost } {
     let row = std.bytes.Bytes.new()
     for _ in 0..512 { row.push_byte(0) }
-    if peebee.film.JointHost.look(joint, p.slot * PICTURE_BYTES + p.y + p.y_step * 8, mut row.slice_mut(0, 512)) != 0 { return 18446744073709551615 }
+    if peebee.film.JointHost.look(joint, p.slot * each + p.y + p.y_step * 8, mut row.slice_mut(0, 512)) != 0 { return 18446744073709551615 }
     let n: u64 = 0
     for i in 0..32 { n = n * 2 + (if row.byte(i * 16 + 8) > 125 { 1 } else { 0 }) }
     n
@@ -61,11 +60,11 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     let .Ok(file) = move film else { return fault("no such film") }
     defer std.sys.Fs.close_quiet(move file)
     let size = std.sys.Fs.size(file) ?? 0
-    let shape = peebee.film.Shape { size, blocks: o.blocks, pictures: 4, picture_bytes: PICTURE_BYTES }
+    let shape = peebee.film.Shape { size, blocks: o.blocks }
     let joint = peebee.film.JointHost.new(o.blocks)
     if joint == 0 { return fault("no memory") }
     defer peebee.film.JointHost.free(joint)
-    if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), shape.pictures, shape.picture_bytes, shape.sound_frames) != 0 { return fault("the helper doesn't start") }
+    if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), peebee.film.ROOM, shape.sound_frames) != 0 { return fault("the helper doesn't start") }
     let core = peebee.film.Core.new(shape)
     let rng = std.rand.seeded(o.seed)
     let times: Vec<i64> = []
@@ -86,6 +85,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     let rested: u64 = 0
     let begins: i64 = 0
     let again: u64 = 0
+    let hurried: u64 = 0
     let coming: Vec<Coming> = []
     let (reads, heard, missed, strike): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let (planned, broken) = (false, false)
@@ -109,6 +109,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             }
             since = std.sys.Clock.now()
             jumping = false
+            hurried = 0
             // At any moment of the way there, and not only at its start.
             if o.kill > 0 && done % o.kill == o.kill - 1 { strike = since + rng.below(4_000_000) }
         }
@@ -117,7 +118,10 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             strike = 0
             planned = true
         }
-        if o.hurry > 0 && rest == 0 && rng.below(o.hurry) == 0 {
+        // Not without end, or a jump that has much to read would never be done.
+        if o.hurry > 0 && rest == 0 && hurried < 50 && rng.below(o.hurry) == 0 {
+            hurried += 1
+            since = std.sys.Clock.now()
             to = rng.below(most).to_i64()
             core.jump(to, .Exact)
             again += 1
@@ -160,7 +164,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             busy = true
             heard += 1
             if n != 128 { return fault("a message of $n bytes") }
-            let said = peebee.film.read(buffer.view_of(), shape) ?? return fault("a message that can't be: ${buffer.view_of()[0]}")
+            let said = peebee.film.read(buffer.view_of(), core.shape) ?? return fault("a message that can't be: ${buffer.view_of()[0]}")
             if said is .Kind { track } {
                 // FFmpeg's versions differ by some ms in where a film starts, but by no more.
                 if !times.is_empty() && o.damaged == 0 && (track.starts_us - start > 50000 || start - track.starts_us > 50000) { return fault("the film starts at ${track.starts_us}, and ffprobe says $start") }
@@ -171,7 +175,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
                 match act {
                     .Show { picture } => {
                         shown += 1
-                        let n = drawn(joint, picture).to_i64()
+                        let n = drawn(joint, core.shape.picture_bytes, picture).to_i64()
                         // The last picture at or before the place, by its number and not by what the helper says of it.
                         let right = if times.is_empty() { std.num.min(to * FPS / 1000000, last) } else { at_or_before(times, to + begins) }
                         // One that is due within the next millisecond is right too, because containers round.
@@ -201,7 +205,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
         }
         if gone {
             if !planned && !core.died() { return fault("jump $done to $to µs (seed ${o.seed}): three helpers ended here") }
-            if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), shape.pictures, shape.picture_bytes, shape.sound_frames) != 0 { return fault("the helper doesn't start again") }
+            if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), peebee.film.ROOM, shape.sound_frames) != 0 { return fault("the helper doesn't start again") }
             starts += 1
             planned = false
             broken = false

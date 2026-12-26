@@ -67,14 +67,14 @@ void peebee_joint_free(uint64_t h) {
 
 // Starts a helper with new memory for pictures and sound. The film's stays. Has to be called by a thread that lives as
 // long as the helper should, because the helper ends with it. 0, or -1.
-int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t pictures, uint64_t picture_bytes, uint64_t frames) {
+int64_t peebee_joint_start(uint64_t h, const uint8_t *path, size_t n, uint64_t room, uint64_t frames) {
   char name[4096], *args[] = {name, 0}, *none[] = {0};
   int both[2], give[4] = {-1, -1, -1, -1}, bad = 0;
-  if (n < 1 || n >= sizeof name || pictures < 1 || pictures > 64 || picture_bytes < 1 || picture_bytes > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
+  if (n < 1 || n >= sizeof name || room < 1 || room > 1u << 30 || frames < 1 || frames > 48000 * 60) return -1;
   memcpy(name, path, n);
   name[n] = 0;
   peebee_joint_stop(h);
-  if (make(&J->pictures, "peebee-pictures", pictures * picture_bytes, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
+  if (make(&J->pictures, "peebee-pictures", room, 0) < 0 || make(&J->sound, "peebee-sound", frames * 8, 0) < 0) return peebee_joint_stop(h), -1;
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, both) < 0) return peebee_joint_stop(h), -1;
   J->sock = both[0];
   // First out of the way of the numbers that they get.

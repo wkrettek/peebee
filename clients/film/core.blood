@@ -48,7 +48,7 @@ pub enum Act {
 }
 
 pub struct Core {
-    shape: Shape
+    pub shape: Shape
     pub state: State = .Opening
     pub goal: Option<Goal> = .None
     pub tracks: Vec<Track> = []
@@ -77,6 +77,8 @@ pub fn Core.new(shape: Shape) -> Core {
 /// After a helper ended: a new one gets the film's blocks as they are, and has to go where the film should be.
 pub fn Core.renew(mut c: Core) {
     c.state = .Opening
+    c.shape.pictures = 0
+    c.shape.picture_bytes = 0
     c.out = [say_open(c.shape)]
     c.loans.clear()
     for s in mut c.slots { s.lent = 0 }
@@ -202,6 +204,14 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
         .Kind { track } => {
             if c.state != .Opening || c.tracks.len() >= TRACKS { return .None }
             c.tracks.push(track)
+            if !track.sound && c.shape.pictures == 0 {
+                // Enough for two bytes a dot, or for colour in every dot. More than 8 at once are never needed.
+                let bytes = (std.num.max(track.w * track.h * 3, 65536) + 4095) / 4096 * 4096
+                if track.w > c.shape.most_w || track.h > c.shape.most_h || bytes * 2 > ROOM { return .None }
+                c.shape.pictures = std.num.min(ROOM / bytes, 8)
+                c.shape.picture_bytes = bytes
+                c.out.push(say_room(c.shape))
+            }
         }
         .Ready { tracks, jumps: _ } => {
             if c.state != .Opening || tracks != c.tracks.len() { return .None }

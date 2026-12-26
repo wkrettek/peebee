@@ -21,6 +21,7 @@ static void back(void) { if (have_slot < 0) return; say((FilmMessage){.back.loan
 static int hear(void) {
   if (recv(3, &in, sizeof in, 0) != sizeof in) _exit(0);
   if (in.kind == FILM_GOAL) { goal = in; return 1; }
+  if (in.kind == FILM_ROOM) { open_.open.pictures = in.room.pictures; open_.open.picture_bytes = in.room.picture_bytes; }
   if (in.kind == FILM_FREE) for (int i = 0; i < 64; i++) if (held[i] == in.release.picture) held[i] = 0;
   if (in.kind == FILM_HAVE) {
     // Only the block that is waited for is kept. The others go back at once.
@@ -61,10 +62,11 @@ int main(void) {
   prctl(PR_SET_PDEATHSIG, SIGKILL);
   while (open_.kind != FILM_OPEN) { hear(); open_ = in; }
   film = mmap(0, (size_t)open_.open.blocks * FILM_BLOCK_BYTES, PROT_READ, MAP_SHARED, 4, 0);
-  pics = mmap(0, (size_t)open_.open.pictures * open_.open.picture_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, 5, 0);
-  if (film == MAP_FAILED || pics == MAP_FAILED || open_.open.picture_bytes < W * H * 3 / 2) return 1;
+  pics = mmap(0, 536870912, PROT_READ | PROT_WRITE, MAP_SHARED, 5, 0);
+  if (film == MAP_FAILED || pics == MAP_FAILED) return 1;
   say((FilmMessage){.track_info = {.duration_us = (int64_t)(open_.open.size / RECORD) * 1000000 / 24, .width = W, .height = H, .sar_num = 1, .sar_den = 1}}, FILM_KIND, 0);
   say((FilmMessage){.ready = {.tracks = 1, .seekable = 1}}, FILM_READY, 0);
+  while (!open_.open.pictures) hear();
   const uint64_t all = (uint64_t)open_.open.size / RECORD;
   uint64_t done = 0;
   for (;;) {
