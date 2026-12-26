@@ -536,6 +536,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-763 | An administrator can upload and delete every kind of picture. A backdrop is added to those there are, and one of another kind takes the place of the old one. Deleting a backdrop takes away the one of that number, or the first. Deleting one that isn't there is fine too. For anyone else it is 403. |
 | IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
 | IMG-765 | `POST /Items/ID/Images/Backdrop/N/Index?newIndex=M` lets backdrops N and M change places, for an administrator. The order stays after a scan. A number that no backdrop has changes nothing, and a picture of another kind is 400. |
+| IMG-767 | Sizes and previews of films that are gone from the library go from the server's data folder too, after the copy of the day (UPDATE-1096). While a film's drive is away, its own stay. |
 
 ### Playing the original file
 

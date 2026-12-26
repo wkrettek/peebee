@@ -49,6 +49,9 @@ pub fn Task.start(mut t: Task) {
     t.on = true
 }
 
+/// Whether everything has been looked at since the server began. At the start it always wants to run.
+pub fn Task.whole(t: Task) -> bool { !t.on && t.last.contains("\"Status\":\"Completed\"") }
+
 /// It has ended. Writes down how, and works out when the next one is. With `more`, somebody has asked for another already.
 pub fn Task.end(mut t: Task, data: str, more: bool) needs { std.sys.Fs, std.sys.Clock } {
     let now = std.sys.Clock.wall().ns
