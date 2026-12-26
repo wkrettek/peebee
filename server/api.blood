@@ -229,9 +229,11 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if system.route(a, st)? is .Some(o) { return o }
     if settings.route(a, req, mut st)? is .Some(o) { return o }
     if tasks.route(a, req, mut st)? is .Some(o) { return o }
+    if backup.route(a, mut st)? is .Some(o) { return o }
     if devices.route(a, req, mut st)? is .Some(o) { return o }
     if activity.route(a, st)? is .Some(o) { return o }
     if log.route(a, st.data)? is .Some(o) { return o }
+    if log.upload(a, req, st)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if scripts.route(a, mut st)? is .Some(o) { return o }
     if quick.route(a, req, mut st)? is .Some(o) { return o }
@@ -271,9 +273,14 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
             return status(500)
         }
         if a.route == "GET items/*/images" { return pictures.list(a, state)? }
+        if listed(COPIES, a.route) { return backup.slow(a, req, state)? }
         if a.route == "POST users/authenticatebyname" { auth.sign_in(a, req, state)? } else { users.slow(a, req, state)? }
     } catch {
         Refuse { status: code } => status(code)
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("peebee: $path: $kind")
+            status(500)
+        }
         _ => {
             std.sys.Stdio.eprintln("peebee: the system gave no random bytes")
             status(500)
@@ -331,6 +338,9 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
 /// Whether its folders are there is for the thread that looks through folders to say, and it deletes films. Then it is
 /// answered like any other.
 priv const NEW_FOLDERS: [str; 4] = ["POST library/virtualfolders", "POST library/virtualfolders/paths", "DELETE items", "DELETE items/*"]
+
+/// What reads the whole database.
+priv const COPIES: [str; 2] = ["POST backup/create", "POST backup/restore"]
 
 /// How many may wait to look through the server's folders.
 pub const FOLDERS: u64 = 16
@@ -413,7 +423,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) }
                 std.sync.Shared.with_mutex(state) { mut st => devices.heard(mut st, token, address) }
             }
-            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }
@@ -531,6 +541,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
     }
 
     fn busy() -> bool { std.sync.Shared.with(errands) { n => n.load(.Acquire) > 0 } }
+    fn ends() -> bool { std.sync.Shared.with_mutex(state) { mut st => st.end is .Some(_) && !live.due(st) } }
     fn trouble() -> Option<u64> { std.sync.Shared.with_mutex(state) { mut st => st.trouble() } }
 }
 

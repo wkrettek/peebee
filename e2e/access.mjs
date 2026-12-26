@@ -17,6 +17,7 @@ const film = rest => c => `/Items/${c.film}${rest}`, video = rest => c => `/Vide
 const row = (who, at, more = {}) => ({ who, at: typeof at === 'string' ? () => at : at, ...more })
 // A track that isn't there, so that no ffmpeg is started.
 const NO_TRACK = '?VideoStreamIndex=99'
+// `dry` is for what would end the server: it is only tried by those who may not, and not on Jellyfin (DIFF-748).
 // 400 once it is clear who is asking, and before any password's hash is worked out, which is slow.
 const EMPTY = { body: () => undefined }
 const FOR_ALL = { jellyfin: 'anyone' } // DIFF-1
@@ -199,7 +200,8 @@ export const CALLS = {
   'POST users/password': row('account', c => `/Users/Password?userId=${c.me}`, EMPTY),
   'POST users/*/password': row('account', mine('/Password'), EMPTY),
 
-  'POST system/configuration': row('admin', '/System/Configuration'),
+  // Without this, real Jellyfin opens its setup again, to everybody (DIFF-741).
+  'POST system/configuration': row('admin', '/System/Configuration', { body: () => ({ IsStartupWizardCompleted: true }) }),
   'POST system/configuration/metadata': row('admin', '/System/Configuration/metadata'),
   'POST system/configuration/xbmcmetadata': row('admin', '/System/Configuration/xbmcmetadata'),
   'POST system/configuration/encoding': row('admin', '/System/Configuration/encoding'),
@@ -294,6 +296,13 @@ export const CALLS = {
   'POST environment/validatepath': row('admin', '/Environment/ValidatePath'),
 
   // Last, because it ends the sign-ins that the others need.
+  'GET backup': row('admin', '/Backup'),
+  'GET backup/manifest': row('admin', '/Backup/Manifest?path=none'),
+  'POST backup/create': row('admin', '/Backup/Create', { body: () => 'no' }),
+  'POST backup/restore': row('admin', '/Backup/Restore', { body: () => ({ ArchiveFileName: 'none' }) }),
+  'POST system/restart': row('admin', '/System/Restart', { dry: true }),
+  'POST system/shutdown': row('admin', '/System/Shutdown', { dry: true }),
+  'POST clientlog/document': row('user', '/ClientLog/Document'),
   'POST sessions/logout': row('user', '/Sessions/Logout'),
 }
 

@@ -7,7 +7,7 @@ namespace peebee.stumble
 
 pub struct Stumble {
     /// The file with the note, or -1. It isn't synced: only a server that ends has to leave it behind.
-    priv fd: i32 = -1
+    pub fd: i32 = -1
     /// Where the server ended once.
     priv once: str = ""
     /// What is left out.

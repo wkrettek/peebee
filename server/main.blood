@@ -111,11 +111,22 @@ pub fn main() -> u8 {
     }
 }
 
+/// How long a helper may be stuck with a drive that is gone before a restart goes on without it.
+priv const STUCK_S: u32 = 20
+
 /// Runs the server until it is asked to stop, and says why if it can't.
 priv fn start(o: Options) -> u8 needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } {
         let why = try {
-            run(o)?
-            return 0
+            loop {
+                let how = run(o)? ?? return 0
+                let .Again(copy) = how else { return 0 }
+                let _ = notice.Kernel.alarm(0)
+                if copy is .Some(from) {
+                    let done: Option<Option<str>> = try { copies.restore(o.data, from)? }
+                    std.sys.Stdio.eprintln(if done is .Some(aside) { "peebee: went back to $from${if aside is .Some(there) { ". What was there before is now $there" } else { "" }}" } else { "peebee: could not go back to $from, so everything is as it was" })
+                }
+                std.sys.Stdio.eprintln("peebee: begins anew")
+            }
         } catch {
             std.sys.IoError { path, kind } => "$path: $kind"
             std.os.Errno { code } => "system error $code"
@@ -141,8 +152,8 @@ pub fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
     }
 }
 
-/// Serves until the process is asked to stop.
-priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+/// Serves until the process is asked to stop. `.Some` if an administrator asked for it, and how.
+priv fn run(o: Options) -> Option<backup.End> needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot, port.Taken, copies.Lost }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
@@ -164,7 +175,7 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
         let aside = copies.restore(o.data, o.restore)?
         keep_private("${o.data}/peebee.db")
         std.sys.Stdio.eprintln("peebee: put ${o.restore} in the place of the database in ${o.data}${if aside is .Some(there) { ", which is now $there" } else { "" }}. Now start the server as usual")
-        return
+        return .None
     }
     copies.look(o.data)?
     keep_private("${o.data}/peebee.db")
@@ -172,9 +183,8 @@ priv fn run(o: Options) needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sy
     let why = try {
         provide { sql.sqlite.Open(database, .{}) } {
             let (loaded, own) = begin(o)?
-            serve_state(o, move loaded, own, signals)?
+            return serve_state(o, move loaded, own, signals)?
         }
-        return
     } catch {
         std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
         std.os.Errno { code } => fail std.os.Errno { code }
@@ -257,7 +267,7 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
 }
 
 /// Serves with what was loaded until the process is asked to stop.
-priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) -> Option<backup.End> needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno, port.Taken }
 {
     loaded.web = o.web.clone()
@@ -288,10 +298,14 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     std.sys.Stdio.eprintln("peebee: http://localhost:$at")
     let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
     lines.end()
+    // It may begin anew in this process, and must not leave anything open each time.
+    let kept = std.sync.Shared.with_mutex(state, { mut st => [std.mem.replace(mut st.notice.fd, -1), std.mem.replace(mut st.stumble.fd, -1)] })
+    for fd in kept { if fd >= 0 { std.sys.Fs.close_quiet(std.os.from_raw(fd)) } }
     // Something may have finished after the last request.
     save_all(state)
     reopen("${o.data}/peebee.db", state) catch { e => std.sys.Stdio.eprintln("peebee: could not save what happened last: $e") }
     served?
+    std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.end) })
 }
 
 /// Makes the copy of the day if it is time for it, and leaves reading it through to a helper. Says whether it was.
@@ -406,6 +420,8 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 if lines.over() {
                     save_all(state)
                     stumble.end(data)
+                    // Nobody else would end us when we are to begin anew. Whoever started us does that then.
+                    if std.sync.Shared.with_mutex(state, { mut st => st.end is .Some(.Again(_)) }) { let _ = notice.Kernel.alarm(STUCK_S) }
                 }
                 bell.close()
                 folders.close()
