@@ -74,6 +74,15 @@ const movie = name => api.movie(name)
 const COLOURS = { 'Red Tide': c => c.r > 150 && c.g < 90 && c.b < 90, 'Blue Reef': c => c.b > 150 && c.r < 90 && c.g < 90, 'Deep Trench': c => c.r > 150 && c.b > 150 && c.g < 90, 'Long Drift': c => c.b > 70 && c.r < 60 && c.g < 60 }
 const shows = (name, ms = 20000) => until(`the picture of ${name}`, async () => COLOURS[name](await app.picture()), ms)
 const moves = async () => { const a = await app.position(); await until('the time to move', async () => (await app.position()) > a, 8000) }
+// The position can show a jump before the film has started. Let Long Drift play before skipping to a resume point.
+const skipToForty = async () => {
+  const end = Date.now() + 8000
+  await until('Long Drift to start playing', async () => (await app.position()) > 0, 8000)
+  for (const at of [10, 20, 30, 40]) {
+    await app.key('right')
+    await until(`the jump to ${at} s`, async () => (await app.position()) >= at, end - Date.now())
+  }
+}
 const near = (a, b, by, what) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a}, not within ${by} of ${b}`)
 
 // --- starting and signing in ------------------------------------------------------------------
@@ -385,8 +394,7 @@ for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape'
 }
 scenario('APP-25 closing the window keeps your place', async () => {
   const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-  for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
-  await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position(); app = await person.reopen()
+  await skipToForty(); const at = await app.position(); app = await person.reopen()
   await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
 })
 scenario('APP-26 the end of a film marks it watched', async () => {
@@ -835,8 +843,7 @@ if (CLIENT === 'web') {
   })
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-    for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
-    await until('the jump', async () => (await app.position()) >= 40, 8000); await back()
+    await skipToForty(); await back()
     await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); assert.ok((await api.state(Id)).PlaybackPositionTicks >= 40e7)
     await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)
   })
@@ -853,8 +860,7 @@ if (CLIENT === 'web') {
   })
   scenario('APP-54 reloading in the player keeps your place', async () => {
     await home(); await play('Long Drift')
-    for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
-    await until('the jump', async () => (await app.position()) >= 40, 8000); await app.page.reload()
+    await skipToForty(); await app.page.reload()
     await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await app.see('Long Drift', { role: 'heading' })
     await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
   })
