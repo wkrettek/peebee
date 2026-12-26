@@ -814,6 +814,15 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     const p = await pick(api, deep.Id), { lengths } = await open(api, p.TranscodingUrl), longest = Math.max(...lengths); await end(p.session)
     assert.equal(Math.round(longest), differs({ jellyfin: 3, peebee: 1 }), `${longest}`)
   })
+  test('DIFF-3491 back to where a conversion broke off', async () => {
+    const old = new Set(server.segmentFiles()), p = await pick(api, (await api.movie('Long Drift')).Id, BROWSER, { EnableDirectPlay: false, EnableDirectStream: false, AllowVideoStreamCopy: false }), { segments } = await open(api, p.TranscodingUrl), half = segments.length >> 1
+    const written = () => server.segmentFiles().filter(f => !old.has(f)).map(f => +f.split('/').at(-1).replace(/^[0-9a-f]{32}/, '').match(/\d+/)[0]).filter(n => n >= half)
+    try {
+      await segment(api, segments[half]); await segment(api, segments[1]); const last = Math.max(half, ...written())
+      // Jellyfin gives it once the new conversion has come as far, so in a longer film much later still.
+      const t = performance.now(); await segment(api, segments[last]); const ms = Math.round(performance.now() - t); assert.equal(ms < 1000, differs({ jellyfin: false, peebee: true }), `piece ${last} of ${segments.length}, from ${half}: ${ms} ms`)
+    } finally { await end(p.session) }
+  })
   test('DIFF-1971 a playlist comes compressed to those who take it', async () => {
     const p = await pick(api, deep.Id), at = (await open(api, p.TranscodingUrl)).main, ask = how => api.get(at, { headers: { 'Accept-Encoding': how } })
     const small = await ask('gzip'), plain = await ask('identity'); await end(p.session)
