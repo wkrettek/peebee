@@ -46,8 +46,8 @@ if [ ! -d "$prefix" ]; then
         ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
             --disable-avdevice --disable-avfilter --disable-swscale \
-            --disable-everything --enable-demuxer=mov,matroska,mpegts,avi \
-            --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d \
+            --disable-everything --enable-demuxer=mov,matroska,mpegts,avi,aac,loas,ac3,eac3,dts,mp3 \
+            --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d --enable-bsf=extract_extradata \
             --enable-parser=aac_latm,ac3,dca,flac,mlp,mpegaudio,opus,vorbis \
             --enable-decoder=aac_latm,ac3,eac3,dca,truehd,mlp,opus,vorbis,flac,alac,mp2,mp3,wmav2,wmapro \
             --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_u8,pcm_bluray,pcm_dvd \
