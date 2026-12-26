@@ -84,9 +84,11 @@ try {
     go('--seed 266850610 --blocks 16', 300, join(dir, 'open.mp4'))
     go('--to 0 --blocks 4', 1, join(dir, 'late.mp4'))
     // A long gap can make a disposable B picture far from the goal the exact answer.
-    make('gap.mkv', [...h264, '-g', '120', '-x264-params', 'b-adapt=0:b-pyramid=none:scenecut=0',
-      '-vf', "setpts='if(lt(N,15),N,N+60)/24/TB'", '-fps_mode', 'passthrough'])
-    go('--to 2500000 --blocks 16 --follow 4', 1, films.pop())
+    for (const name of ['gap.mkv', 'gap.ts']) {
+      make(name, [...h264, '-g', '120', '-x264-params', 'b-adapt=0:b-pyramid=none:scenecut=0',
+        '-vf', "setpts='if(lt(N,15),N,N+60)/24/TB'", '-fps_mode', 'passthrough'])
+      go('--to 2500000 --blocks 16 --follow 4', 1, films.pop())
+    }
     const pressure = join(dir, 'pressure')
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')

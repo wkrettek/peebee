@@ -275,7 +275,7 @@ typedef struct {
     int draining;
     int retry_serial;
     int avi;
-    unsigned hevc_nal_width;
+    int hevc_nal_width;
     unsigned flags, rotation;
 } Film;
 
@@ -284,7 +284,7 @@ static unsigned range(int format, enum AVColorRange color_range) {
     return format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : color_range;
 }
 
-enum { HEVC_SPS_NAL = 33, HEVC_CONFIG_BYTES = 23 };
+enum { HEVC_ANNEX_B = -1, HEVC_SPS_NAL = 33, HEVC_CONFIG_BYTES = 23 };
 
 /* A higher temporal layer can reference a picture marked non-reference
  * in a lower layer. Require layer zero and temporal ID zero, also in SPS. */
@@ -322,14 +322,33 @@ static unsigned hevc_nal_width(const AVCodecParameters *p) {
     return sps && !size ? width : 0;
 }
 
-static int single_hevc_packet(const AVPacket *p, unsigned width) {
+static int single_hevc_annex_b(const uint8_t *data, size_t size, int needs_sps) {
+    const char start_code[] = {0, 0, 1};
+    const uint8_t *end = data + size, *start = memmem(data, size, start_code, sizeof start_code);
+    if (!start) return 0;
+    for (const uint8_t *p = data; p < start; ++p)
+        if (*p) return 0;
+    int sps = 0;
+    do {
+        const uint8_t *nal = start + sizeof start_code;
+        start = memmem(nal, end - nal, start_code, sizeof start_code);
+        const uint8_t *stop = start ? start : end;
+        while (stop > nal && !stop[-1]) --stop;
+        if (!single_hevc_nal(nal, stop - nal)) return 0;
+        if (nal[0] >> 1 == HEVC_SPS_NAL) sps = 1;
+    } while (start);
+    return !needs_sps || sps;
+}
+
+static int single_hevc_packet(const AVPacket *p, int width) {
     if (p->size <= 0 || av_packet_get_side_data(p, AV_PKT_DATA_NEW_EXTRADATA, NULL)) return 0;
+    if (width == HEVC_ANNEX_B) return single_hevc_annex_b(p->data, p->size, 0);
     const uint8_t *data = p->data;
     size_t size = p->size;
     while (size) {
-        if (size < width) return 0;
+        if (size < (unsigned)width) return 0;
         uint32_t length = 0;
-        for (unsigned i = 0; i < width; ++i) length = (length << 8) | data[i];
+        for (int i = 0; i < width; ++i) length = (length << 8) | data[i];
         data += width;
         size -= width;
         if (length > size || !single_hevc_nal(data, length)) return 0;
@@ -422,6 +441,9 @@ static int discover(Film *f, int announce, int threads) {
     f->video = f->format->streams[index];
     AVCodecParameters *p = f->video->codecpar;
     f->hevc_nal_width = hevc_nal_width(p);
+    if (p->codec_id == AV_CODEC_ID_HEVC && !f->hevc_nal_width && p->extradata_size > 0 &&
+        !strcmp(f->format->iformat->name, "mpegts") &&
+        single_hevc_annex_b(p->extradata, p->extradata_size, 1)) f->hevc_nal_width = HEVC_ANNEX_B;
     const AVPacketSideData *transform =
         av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
     f->rotation = transform ? rotation(transform->data, transform->size, 0) : 0;
@@ -643,6 +665,30 @@ static int replaced(Film *f) {
     return is;
 }
 
+/* Decode an exact seek already positioned at start. If it needs a retry,
+ * use the same start in the same clock, including a byte offset for TS. */
+static int decode_seek(Film *f, int64_t target, int before_first, int64_t ts,
+                       int64_t start, int flags, int may_discard) {
+    int can_discard = may_discard && !before_first && f->codec->has_b_frames &&
+        (f->codec->codec_id == AV_CODEC_ID_H264 || f->hevc_nal_width);
+#ifdef FILM_CHIP
+    if (chip) can_discard = 0;
+#endif
+    SeekDiscard discard = { .goal = ts, .last = AV_NOPTS_VALUE };
+    int result = decode_to(f, target, before_first, 1, can_discard ? &discard : NULL);
+    /* Don't settle on a different picture across a gap, or start SHOW
+     * after a picture we might have skipped. Redo from the same key. */
+    if (discard.last != AV_NOPTS_VALUE &&
+        (discard.uncertain || result != FOUND || (f->flags & FILM_NEAREST) ||
+         f->best->pts != f->best->best_effort_timestamp || discard.last >= f->best->pts)) {
+        if (replaced(f) || f->reader.expired || seek_to(f, start, flags) < 0) return NOT_FOUND;
+        f->flags = FILM_FINAL;
+        f->retry_serial = 0;
+        result = decode_to(f, target, before_first, 1, NULL);
+    }
+    return result;
+}
+
 /* A transport stream has no index. FFmpeg finds a packet by its time,
  * here and there in the file, but not a keyframe. So begin a little
  * earlier and read on without decoding, for the last keyframe that shows
@@ -768,7 +814,7 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     if (!strcmp(s->iformat->name, "mpegts")) {
         int64_t shows = INT64_MIN, at = hint >= 0 ? hint : before_first ? 0 : find_key(f, ts, &shows);
         if (at >= limits.open.size || seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
-        int result = decode_to(f, target, before_first, 1, NULL);
+        int result = decode_seek(f, target, before_first, ts, at, AVSEEK_FLAG_BYTE, hint < 0);
         // As below: what looks like damage may only be an open GOP.
         if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST) && f->time > target)) && at && hint < 0) {
             at = shows == INT64_MIN ? 0 : find_key(f, shows - 1, &shows);
@@ -817,23 +863,7 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
         f->retry_serial = 0;
         if (snapped == SNAP_RESEEK && (replaced(f) || seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0)) return 0;
     }
-    int can_discard = indexed && !before_first && f->codec->has_b_frames &&
-        (f->codec->codec_id == AV_CODEC_ID_H264 || f->hevc_nal_width);
-#ifdef FILM_CHIP
-    if (chip) can_discard = 0;
-#endif
-    SeekDiscard discard = { .goal = ts, .last = AV_NOPTS_VALUE };
-    int result = decode_to(f, target, before_first, 1, can_discard ? &discard : NULL);
-    /* Don't settle on a different picture across a gap, or start SHOW
-     * after a picture we might have skipped. Redo from the same key. */
-    if (discard.last != AV_NOPTS_VALUE &&
-        (discard.uncertain || result != FOUND || (f->flags & FILM_NEAREST) ||
-         f->best->pts != f->best->best_effort_timestamp || discard.last >= f->best->pts)) {
-        if (replaced(f) || f->reader.expired || seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
-        f->flags = FILM_FINAL;
-        f->retry_serial = 0;
-        result = decode_to(f, target, before_first, 1, NULL);
-    }
+    int result = decode_seek(f, target, before_first, ts, ts, AVSEEK_FLAG_BACKWARD, indexed);
     // Missing references on the leading B frames of an open GOP can
     // look like damage. Try the earlier key before settling for NEAREST.
     if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST))) &&
