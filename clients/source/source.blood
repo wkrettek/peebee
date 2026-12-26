@@ -17,8 +17,13 @@ const SILENCE_MS: u64 = 20000
 /// By so much of its beginning a file is known again that has become longer.
 const HEAD: u64 = 16384
 
+/// Where a block comes from: the file itself, or stretch `stretch` of a recording made of pieces, which begins with `piece`.
+/// `List` asks for the list of them, and for no block.
+@derive(Copy, Eq, Show)
+pub enum From { File, List, Pieces { stretch: u64, piece: u64 } }
+
 /// A block that is wanted, and the slot it goes to. `turn` as in `Line`.
-pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64 }
+pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64, pub from: From = .File }
 
 /// Why no more of a film comes.
 @derive(Copy, Eq, Show)
@@ -41,6 +46,8 @@ pub struct Line {
     /// How its file begins, and whether it is known to grow. Then the date says nothing any more.
     head: std.bytes.Bytes = std.bytes.Bytes.new(), grows: bool = false
     ended: Option<(u64, End)> = .None
+    /// Of a film in pieces: all of them, where those lie that came, and from which block to which there is nothing any more.
+    pieces: Vec<Piece> = [], marks: Vec<Mark> = [], over: Option<(u64, u64)> = .None
     closing: bool = false
     /// Which film and place the thread asks the server for, or nothing.
     busy: Option<(u64, u64)> = .None
@@ -66,6 +73,9 @@ pub fn begin(line: std.sync.Shared<std.sync.Mutex<Line>>, film: u64) needs { std
         l.grows = false
         l.ended = .None
         l.done.clear()
+        l.pieces.clear()
+        l.marks.clear()
+        l.over = .None
         l.rings()
     }
 }
@@ -112,7 +122,14 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
             let watching = fork { watch(inner, line, nudges) }
             let next = try orders.recv()
             while next is .Ok(first) {
-                let last = read_on(move first, orders, line, ring, nudges)
+                let last = match first.from {
+                    .File => read_on(move first, orders, line, ring, nudges)
+                    .List => {
+                        read_lists(first, line, ring, nudges)
+                        Option<Order>.None
+                    }
+                    .Pieces { stretch, piece } => read_pieces(move first, stretch, piece, orders, line, ring, nudges)
+                }
                 is_busy(line, .None)
                 next = if last is .Some(o) { .Ok(o) } else { try orders.recv() }
             }
@@ -146,6 +163,19 @@ fn say_done(line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Ord
 }
 fn wake(ring: std.os.Fd) needs { std.sys.Net } { let _ = try std.sys.Net.send(ring, b"!") }
 
+/// Whether the server only has no time now.
+fn later(status: u16) -> bool { status >= 500 || status == 408 || status == 429 }
+fn patient(move r: http.ClientRequest) -> http.ClientRequest { r.with_max_response_bytes(1 << 50).with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: SILENCE_MS, total_ms: 0, idle_ms: SILENCE_MS }) }
+/// Waits a little, or not at all if `o` isn't wanted any more.
+fn rest(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, nudges: std.sync.Channel<()>, ms: u64) needs { std.sys.Clock } {
+    let until = std.sys.Clock.now() + ms * 1000000
+    while wants(line, o) {
+        let now = std.sys.Clock.now()
+        if now >= until { break }
+        let _ = nudges.recv_timeout(until - now)
+    }
+}
+
 /// What an answer means for a film of which `known` bytes and the date `stamp` are known, if anything.
 enum Answer { Bytes { size: u64 }, Later, Over { how: End } }
 fn judge(status: u16, range: str, stamp: str, at: u64, known: Option<u64>, was: str, grows: bool) -> Answer {
@@ -159,15 +189,14 @@ fn judge(status: u16, range: str, stamp: str, at: u64, known: Option<u64>, was: 
     // Asked for a part of the file as it was, the server gives all of the new one, or has less than that.
     if known is .Some(_) && (status == 200 || status == 416) { return .Over { how: .Changed } }
     // The rest won't become better by asking again, unless the server only has no time now.
-    if status >= 500 || status == 408 || status == 429 { .Later } else { .Over { how: .Refused { status: status.to_u64() } } }
+    if later(status) { .Later } else { .Over { how: .Refused { status: status.to_u64() } } }
 }
 
 /// Whether the file at `url`, which began with `head` and had `known` bytes, has only become longer. Nothing if nobody answers.
 fn has_grown(url: str, known: u64, head: std.bytes.Bytes) -> Option<bool> needs { http.Client } {
     if head.len() < HEAD { return .Some(false) }
     let asked = http.ClientRequest.get(url).with_header("Range", "bytes=0-${HEAD - 1}") ?? return .None
-    asked = asked.with_max_response_bytes(1 << 50).with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: SILENCE_MS, total_ms: 0, idle_ms: SILENCE_MS })
-    let Ok(answer) = try http.Client.open(asked) else { return .None }
+    let Ok(answer) = try http.Client.open(patient(move asked)) else { return .None }
     let (status, headers, body) = answer.into_parts()
     defer http.Client.close_body_quiet(move body)
     if status != 206 || (length_in(headers.get("Content-Range") ?? "", 0) ?? 0) <= known { return .Some(false) }
@@ -215,8 +244,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Sh
         let at = o.block * peebee.film.BLOCK + got
         let asked = http.ClientRequest.get(o.url).with_header("Range", "bytes=$at-") ?? return .None
         if !was.is_empty() && !grows { asked = asked.with_header("If-Range", was) ?? return .None }
-        asked = asked.with_max_response_bytes(1 << 50).with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: SILENCE_MS, total_ms: 0, idle_ms: SILENCE_MS })
-        if (try http.Client.open(asked)) is .Ok(answer) {
+        if (try http.Client.open(patient(move asked))) is .Ok(answer) {
             let (status, headers, body) = answer.into_parts()
             defer http.Client.close_body_quiet(move body)
             let stamp = (headers.get("Last-Modified") ?? "").clone()
@@ -274,12 +302,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Sh
             }
         }
         // The line broke, or nobody answers. The same again, a little later, or at once if the place isn't wanted any more.
-        let until = std.sys.Clock.now() + wait * 1000000
-        while wants(line, o) {
-            let now = std.sys.Clock.now()
-            if now >= until { break }
-            let _ = nudges.recv_timeout(until - now)
-        }
+        rest(line, o, nudges, wait)
         wait = std.num.min(wait * 2, LONGEST_MS)
     }
 }

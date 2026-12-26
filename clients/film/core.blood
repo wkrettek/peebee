@@ -71,6 +71,8 @@ pub struct Core {
     places: Map<u64, u64> = Map.new()
     loans: Map<u64, Loan> = Map.new()
     loan: u64 = 0, clock: u64 = 0
+    /// Where there is no film, though its size says so: from the first block on, and between the other two.
+    pub none_from: Option<u64> = .None, pub none_between: Option<(u64, u64)> = .None
     readers: Vec<Option<Reader>> = [.None, .None]
     newest: u64 = 0
     /// Whether the pictures after the place were asked for, and the numbers of those that the window still holds.
@@ -102,7 +104,7 @@ pub fn Core.renew(mut c: Core) {
     c.filled = 0
     c.freed = 0
     c.kept.clear()
-    if c.goal is .Some(g) { c.jump(g.at_us, g.mode) }
+    if c.goal is .Some(g) { c.jump_from(g.at_us, g.mode, g.byte) }
 }
 
 /// A helper ended by itself, or had to go. Whether another one may try.
@@ -120,12 +122,14 @@ pub fn Core.died(mut c: Core) -> bool {
 }
 
 /// Goes to `at_us`. Whatever was on its way to another place is forgotten.
-pub fn Core.jump(mut c: Core, at_us: i64, mode: Mode) {
+pub fn Core.jump(mut c: Core, at_us: i64, mode: Mode) { c.jump_from(at_us, mode, .None) }
+/// The same, and decoding begins at `byte`, where a keyframe is known to be.
+pub fn Core.jump_from(mut c: Core, at_us: i64, mode: Mode, byte: Option<u64>) {
     c.run += 1
     c.following = false
     c.voice += 1
     c.hush()
-    let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode, track: c.track }
+    let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode, byte, track: c.track }
     c.goal = .Some(g)
     c.unsaid = .Some(g)
     if c.state == .Ready { c.state = .Seeking }
@@ -182,6 +186,7 @@ pub fn Core.heard(mut c: Core) {
 fn Core.ahead(c: Core) -> u64 {
     // On the way to a place only what is needed at once. The rest would take the processor from the decoder.
     if c.state == .Seeking { return 2 }
+    if c.shape.ahead is .Some(n) { return std.num.min(n, std.num.max((c.shape.blocks - std.num.min(c.shape.blocks, 2)) / 2, 1)) }
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
     let seconds = (lasts / 1000000).to_u64()
@@ -190,12 +195,16 @@ fn Core.ahead(c: Core) -> u64 {
 }
 
 fn Core.blocks(c: Core) -> u64 { (c.shape.size + BLOCK - 1) / BLOCK }
+/// Whether the film ends before `block`.
+fn Core.beyond(c: Core, block: u64) -> bool { block >= c.blocks() || c.none_from is .Some(n) && block >= n || c.none_between is .Some((a, b)) && block >= a && block < b }
+/// Whether `block` lies here.
+pub fn Core.has(c: Core, block: u64) -> bool { if c.places.lookup(block) is .Some(i) { c.slots[i].here } else { false } }
 fn index(cursor: Cursor) -> u64 { if cursor == .Picture { 0 } else { 1 } }
 
 /// Which block has to be fetched next, and into which slot. It counts as on its way from now on.
 pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     let wanted: Vec<u64> = []
-    for ahead in 0..c.ahead() { for i in 0..2 { if c.readers[i] is .Some(r) { if r.next + ahead < c.blocks() { wanted.push(r.next + ahead) } } } }
+    for ahead in 0..c.ahead() { for i in 0..2 { if c.readers[i] is .Some(r) { if !c.beyond(r.next + ahead) { wanted.push(r.next + ahead) } } } }
     // Soonest first. What is needed later has to make room for what is needed now, or a small store would stand still.
     for n in 0..wanted.len() {
         let block = wanted[n]
@@ -219,7 +228,7 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     .None
 }
 /// Whether a reader waits for a block that isn't here and isn't on its way either.
-pub fn Core.starves(c: Core) -> bool { c.readers.any({ r => r is .Some(it) && it.due && it.next < c.blocks() && !c.places.contains(it.next) }) }
+pub fn Core.starves(c: Core) -> bool { c.readers.any({ r => r is .Some(it) && it.due && !c.beyond(it.next) && !c.places.contains(it.next) }) }
 /// Block `block` is on its way to `slot` already, from before the film's size was known.
 pub fn Core.expect(mut c: Core, block: u64, slot: u64) {
     c.slots[slot] = Slot { block: .Some(block) }
@@ -240,7 +249,7 @@ fn Core.lend(mut c: Core) {
         let r = c.readers[i] ?? continue
         if !r.due || r.lent >= HOLDS { continue }
         let cursor: Cursor = if i == 0 { .Picture } else { .Sound }
-        if r.next >= c.blocks() {
+        if c.beyond(r.next) {
             c.out.push(say_past_end(r.run, cursor, 0, r.next))
             c.readers[i] = .Some(Reader { due: false, ..r })
             continue

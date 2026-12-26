@@ -227,7 +227,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     std.sync.Shared.with_mutex(booth) { mut b => b.level = level }
                     std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
                 }
-                .Play { url, hls, at, going, .. } if ours && !hls => own.play(url, at, going, orders, source)
+                .Play { url, hls, at, going, .. } if ours => own.play(url, hls, at, going, orders, source)
                 .Play { url, hls, at, going, width, height, rate, guessed } => {
                     own.stop(source)
                     let (w, h) = size_for(width, height)
@@ -244,7 +244,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Resume if own.on => own.resume()
                 .Resume => film.resume(voices, booth)
                 .Seek { at, loose } if own.on => {
-                    own.seek(at, loose)
+                    own.seek(at, loose, source)
                     hold.jumped(std.sys.Clock.now())
                 }
                 .Seek { at, .. } => film.cut(.Some(at), reels, shots, booth)

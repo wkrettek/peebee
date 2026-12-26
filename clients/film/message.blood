@@ -25,7 +25,12 @@ pub const ROOM: u64 = 536870912
 
 /// How the memory is cut, and what is known of the film. The pictures' part comes with the first `Kind`.
 @derive(Copy, Eq, Show)
-pub struct Shape { size: u64, blocks: u64, pictures: u64 = 0, picture_bytes: u64 = 0, sound_frames: u64 = 96000, most_w: u64 = 8192, most_h: u64 = 4320 }
+pub struct Shape { size: u64, blocks: u64, pictures: u64 = 0, picture_bytes: u64 = 0, sound_frames: u64 = 96000, most_w: u64 = 8192, most_h: u64 = 4320
+    /// What the clock in the file says at the film's start, if it isn't what the file begins with, in µs.
+    pub starts_us: Option<i64> = .None
+    /// How many blocks are fetched ahead of a reader, if the film's size doesn't say it.
+    pub ahead: Option<u64> = .None
+}
 
 @derive(Copy, Eq, Show)
 pub struct Picture {
@@ -78,8 +83,8 @@ fn number(c: Cursor) -> u32 { if c == .Picture { 0 } else { 1 } }
 pub fn say_open(s: Shape) -> std.bytes.Bytes {
     let b = begin(1, 0)
     b.push_u64_le(s.size)
-    b.push_u64_le(0)
-    for n in [0u64, 0, 0, 0, s.blocks, s.pictures, s.picture_bytes, s.sound_frames, s.most_w, s.most_h] { b.push_u32_le(small(n)) }
+    b.push_u64_le(bits(s.starts_us ?? 0))
+    for n in [0u64, 0, if s.starts_us is .Some(_) { 1 } else { 0 }, 0, s.blocks, s.pictures, s.picture_bytes, s.sound_frames, s.most_w, s.most_h] { b.push_u32_le(small(n)) }
     finish(move b)
 }
 /// How the memory for pictures is cut, once the film's size is known.

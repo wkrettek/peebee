@@ -9,7 +9,9 @@ struct Own {
     /// The memory and the helper. 0 before the first film.
     joint: u64 = 0
     core: peebee.film.Core = peebee.film.Core.new(peebee.film.Shape { size: 0, blocks: BLOCKS }), opened: bool = false
-    supply: peebee.source.Supply = peebee.source.Supply {}, url: str = ""
+    supply: peebee.source.Supply = peebee.source.Supply {}, url: str = "", hls: bool = false
+    /// How many pieces before the right one the last jump began, because that one begins later than its list says.
+    back: u64 = 0
     on: bool = false
     /// The film was at `at` when the clock said `ns`, and moves on from there if it is `rolling`.
     at: i64 = 0, ns: u64 = 0, rolling: bool = false
@@ -45,15 +47,16 @@ fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64(
 /// The helper lies beside this program.
 fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film" }
 
-fn Own.play(mut f: Own, url: str, at: f64, going: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.stop(line)
     if f.joint == 0 { f.joint = peebee.film.JointHost.new(BLOCKS) }
     f.on = true
     f.going = going
     f.url = url.clone()
+    f.hls = hls
     f.at = micros(at)
     f.wait()
-    f.supply.open(url, f.joint, orders, line)
+    if hls { f.supply.open_list(url, f.joint, orders, line) } else { f.supply.open(url, f.joint, orders, line) }
 }
 fn Own.wait(mut f: Own) needs { std.sys.Clock } {
     f.since = std.sys.Clock.now()
@@ -70,14 +73,29 @@ fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
 
-fn Own.seek(mut f: Own, at: f64, loose: f64) needs { std.sys.Clock, std.sys.Stdio } {
+fn Own.seek(mut f: Own, at: f64, loose: f64, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Clock, std.sys.Stdio } {
     if !f.on { return }
     f.note("goal")
     for p in std.mem.take(mut f.next) { f.core.give(p) }
     f.settle()
     f.at = micros(at)
     f.wait()
-    if f.opened { f.core.jump(f.at, if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact }) }
+    if f.opened { f.jump(f.at, if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact }, line) }
+}
+/// Sends the helper to `at`. In a film that comes in pieces it hears where to begin.
+fn Own.jump(mut f: Own, at: i64, mode: peebee.film.Mode, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) {
+    f.back = 0
+    let byte = f.supply.aim(mut f.core, at, 0, line)
+    f.core.jump_from(at, mode, byte)
+}
+/// How far the clock in the pieces is ahead of the film, once it is known what the first one began with. Peebee's is ahead
+/// by 2.4 s and Jellyfin's by 10. Jellyfin's pieces can begin later than their list says, so it isn't asked if we know better.
+fn Own.clock(f: Own) -> Option<i64> {
+    if !f.hls || f.core.shape.starts_us is .Some(_) { return .None }
+    let t = f.core.tracks.find({ t => !t.sound }) ?? return .None
+    let place = f.supply.opened_at()
+    let ahead = t.starts_us - place
+    if place == 0 { .Some(ahead) } else if ahead > 2_100_000 && ahead < 2_700_000 { .Some(2_400_000) } else if ahead > 9_500_000 { .Some(10_000_000) } else { .Some(ahead) }
 }
 
 /// Nothing of the place before counts any more.
@@ -243,7 +261,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         // Another file is there now. It is opened anew, at the same place.
         .Over { how: .Changed } => {
             let (url, at) = (f.url.clone(), f.place(std.sys.Clock.now()))
-            f.play(url, at.to_f64() / 1000000.0, f.going, orders, line)
+            f.play(url, f.hls, at.to_f64() / 1000000.0, f.going, orders, line)
             return (news, false)
         }
         _ => {}
@@ -251,7 +269,10 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
     if !f.opened && about is .First { size: bytes } {
         f.core = peebee.film.Core.new(peebee.film.Shape { size: bytes, blocks: BLOCKS })
         f.core.expect(0, 0)
-        f.core.jump(f.at, .Exact)
+        // A film in pieces is a recording without an end.
+        if f.hls { f.core.shape.ahead = .Some(8) }
+        f.jump(f.at, .Exact, line)
+        if f.hls { f.supply.start(orders) }
         f.opened = true
         if !f.begin(mut window) { return (f.fail(mut news, line), true) }
     }
@@ -308,6 +329,12 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                         if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
                     }
                     .Follow { picture } => f.next.push(picture)
+                    // The piece begins behind the place. The one before it does better.
+                    .Missed { code: _ } if f.hls && f.back < 3 => {
+                        f.back += 1
+                        let byte = f.supply.aim(mut f.core, f.at, f.back, line)
+                        f.core.jump_from(f.at, .Exact, byte)
+                    }
                     .Missed { code: _ } => {
                         f.since = 0
                         news.push(.Media { now: .Paused, at: f.at.to_f64() / 1000000.0 })
@@ -320,11 +347,19 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         if gone {
             if !f.core.died() { return (f.fail(mut news, line), true) }
             // Where the film is now, and not where the last jump went.
-            if f.rolling { f.core.jump(f.place(std.sys.Clock.now()), .Exact) }
+            if f.rolling { f.jump(f.place(std.sys.Clock.now()), .Exact, line) }
             f.core.renew()
             f.wait()
             if !f.begin(mut window) { return (f.fail(mut news, line), true) }
             gone = false
+            busy = true
+        }
+        if f.clock() is .Some(ahead) {
+            // It has to know this from the start, so it starts once more. What it read is still here.
+            f.core.shape.starts_us = .Some(ahead)
+            peebee.film.JointHost.stop(f.joint)
+            f.core.renew()
+            if !f.begin(mut window) { return (f.fail(mut news, line), true) }
             busy = true
         }
         let asked = f.supply.ordered
