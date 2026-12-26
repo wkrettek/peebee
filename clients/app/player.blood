@@ -352,6 +352,16 @@ fn Player.report(p: Player) -> str {
     })
 }
 
+/// The film's page is right at once, by the server's usual rule, and not only when it has answered: nothing to
+/// resume in the first 5% or in anything shorter than five minutes, and watched after 90%.
+fn App.left_at(mut a: App, id: str, at: i64) {
+    for s in mut a.shelves { for i in mut s.items { if i.id == id && i.ticks > 0 {
+        let seen = at > i.ticks / 10 * 9
+        i.position = if seen || i.ticks < ticks(300.0) || at < i.ticks / 20 { 0 } else { at }
+        if seen { i.played = true }
+    } } }
+}
+
 /// Closes the player. The page below asks for its data again once the server has the position.
 fn App.stop_playing(mut a: App) {
     if !a.player.open { return }
@@ -378,6 +388,7 @@ fn App.end_film(mut a: App) -> bool {
     let before = std.mem.take(mut a.player.before)
     // Whoever got further than that has a better place now.
     if told && before is .Some(l) && ticks(a.player.at) < l.position { a.lost = .Some(l.clone()) }
+    if told { a.left_at(a.player.item.clone(), ticks(a.player.at)) }
     for s in a.player.previews.sheets { if s.picture != 0 { a.todo.push(.Drop { id: s.picture }) } }
     a.player = Player {}
     a.note = ""

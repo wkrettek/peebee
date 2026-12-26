@@ -375,10 +375,12 @@ for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape'
   scenario(`APP-25 leaving with ${how} keeps your place`, async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
     for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
-    await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position(); await act()
+    await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position()
+    // The page doesn't wait for the server.
+    door.hold(/Playing\/Stopped/i); await act()
     const back = await until('the resume button', async () => (await app.buttons()).find(b => /^Resume from \d+:\d\d$/.test(b)))
-    const [m, s] = back.match(/\d+/g).map(Number); near(m * 60 + s, at, 2, 'the button says')
-    near((await api.state(Id)).PlaybackPositionTicks / 1e7, at, 2, 'the server has')
+    const [m, s] = back.match(/\d+/g).map(Number); near(m * 60 + s, at, 2, 'the button says'); door.open()
+    await until('the place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - at) <= 2)
   })
 }
 scenario('APP-25 closing the window keeps your place', async () => {

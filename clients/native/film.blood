@@ -451,6 +451,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         }
         if f.clock() is .Some(ahead) {
             // It has to know this from the start, so it starts once more. What it read is still here.
+            f.aim(line)
             f.core.shape.starts_us = .Some(ahead)
             peebee.film.JointHost.stop(f.joint)
             f.core.renew()
