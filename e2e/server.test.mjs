@@ -345,6 +345,16 @@ describe('noticing changes', 60000, ({ test, before, after }) => {
     put(quiet, 'Unasked (2004)'); put(root, 'Marker One (2004)'); await sees('Marker One'); await sleep(1500); assert.ok(!(await listed()).includes('Unasked'))
     await scan(a, 'the unasked one', async () => (await listed()).includes('Unasked'))
   })
+  test('SYS-7407 Radarr says what came and what went', async () => {
+    const at = '/Library/Media/Updated', { json: { Items: had } } = await a.get('/Auth/Keys'), key = async () => (await a.get('/Auth/Keys')).json.Items.find(k => !had.some(h => h.AccessToken === k.AccessToken)); await a.post('/Auth/Keys?app=Radarr'); const { AccessToken } = await key()
+    // As Radarr sends it, with small letters.
+    const say = async (body, token = AccessToken) => (await fetch(s.url + at, { method: 'POST', headers: { 'Content-Type': 'application/json', ...token && { Authorization: `MediaBrowser Token="${token}"` } }, body: JSON.stringify(body) })).status, tell = (updateType, ...path) => say({ updates: [{ path: join(...path), updateType }] })
+    assert.deepEqual([await say({}, ''), await say({}), await say([]), await say({ updates: null }), await say({ updates: [{}] }), await say({ updates: [{ path: '' }] }), await tell('Created', '/etc/passwd'), await tell('Created', `${quiet}x`, 'y')], [401, 204, 400, 400, 400, 400, 204, 204])
+    put(quiet, 'Not Told (2005)'); put(quiet, 'Told (2005)'); put(quiet, 'Told Too (2005)'); assert.equal(await tell('Created', quiet, 'Told (2005)'), 204); assert.equal(await tell('Modified', quiet, 'Told Too (2005)/Told Too (2005).mp4'), 204); await sees('Told'); await sees('Told Too')
+    rmSync(join(quiet, 'Told (2005)'), { recursive: true }); assert.equal(await tell('Deleted', quiet, 'Told (2005)'), 204); await loses('Told'); assert.ok((await listed()).includes('Told Too'))
+    // The whole library.
+    assert.equal(await tell('Modified', quiet), 204); await sees('Not Told'); for (const n of ['Not Told (2005)', 'Told Too (2005)']) rmSync(join(quiet, n), { recursive: true }); await scan(a, 'them to go', async () => !(await listed()).some(n => /Told/.test(n)))
+  })
   test('LIVE-6 open apps hear about films that come and go', async () => {
     const w = new WebSocket(`${s.url.replace('http', 'ws')}/socket?ApiKey=${a.token}&deviceId=${a.device}`), heard = []; w.onmessage = m => heard.push(JSON.parse(m.data)); await new Promise((yes, no) => { w.onopen = yes; w.onerror = no })
     const all = k => heard.filter(m => m.MessageType === 'LibraryChanged').flatMap(m => m.Data[k])

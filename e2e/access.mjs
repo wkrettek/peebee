@@ -267,6 +267,7 @@ export const CALLS = {
   'GET items/*/metadataeditor': row('admin', film('/MetadataEditor')),
   'GET localization/parentalratings': row('user', '/Localization/ParentalRatings'),
   'POST library/refresh': row('admin', '/Library/Refresh'),
+  'POST library/media/updated': row('user', '/Library/Media/Updated'),
   'POST items/*/images/primary': row('admin', film('/Images/Primary')),
   'POST items/*/images/primary/#': row('admin', film('/Images/Primary/0')),
   'DELETE items/*/images/primary': row('admin', c => `/Items/${c.none}/Images/Primary`),
