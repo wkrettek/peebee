@@ -20,6 +20,7 @@
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
 #   e2e/run.sh answers [--for SECONDS] [--seed N] [--round N] [--honest]   our apps, and a server that answers oddly, or only slowly
 #   e2e/run.sh film [--for SECONDS] [--seed N]   the Linux player's core: random jumps, late blocks, helpers that die
+#   e2e/run.sh zoo [--seed N] [--keep] [film ...]   every picture and 200 jumps against FFmpeg
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
@@ -41,7 +42,16 @@ case "$what" in
   compare) node fuzz/compare.mjs "$@" ;;
   line) node fuzz/line.mjs "$@" ;;
   answers) node fuzz/answers.mjs "$@" ;;
-  film) node fuzz/film.mjs "$@" ;;
+  zoo) node fuzz/zoo.mjs "$@" ;;
+  film)
+    status=0
+    node fuzz/film.mjs "$@" || status=1
+    # The stand-in alone also runs on machines without the decoder.
+    if [ -x ../build/peebee-film ]; then
+      if [ -n "${FILM_NIGHT:-}" ]; then node fuzz/zoo.mjs --seed "$FILM_NIGHT" || status=1
+      else node fuzz/zoo.mjs --quick || status=1; fi
+    fi
+    exit "$status" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
@@ -53,6 +63,7 @@ case "$what" in
     day="${1:-$(($(date +%s) / 86400))}"
     turns=$(grep -c '^[a-z]' fuzz/nightly); turn=$(grep '^[a-z]' fuzz/nightly | sed -n "$((day % turns + 1))p")
     echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
+    if [ "$turn" = film ]; then export FILM_NIGHT="$day"; fi
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
   crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
