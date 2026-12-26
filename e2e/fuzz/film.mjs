@@ -54,7 +54,14 @@ let bad = 0, jumps = 0, last = ''
 const go = (args, n, f) => {
   const r = spawnSync(program, [f ?? film, '--helper', f ? REAL : helper, ...(f ? ['--times', `${f}.times`, ...(f.includes('damaged') ? ['--damaged', '1'] : [])] : []), '--jumps', `${n}`, ...args.split(' ')], { encoding: 'utf8', timeout: 120000 }), said = r.error ? 'never ends' : r.stderr.trim()
   last = said
-  if (r.status === 0) jumps += n; else { bad++; console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`) }
+  const every = Number(/--kill (\d+)/.exec(args)?.[1] ?? 0)
+  const stops = Number(/Decoder recovery: (\d+) planned stops/.exec(said)?.[1])
+  if (r.status === 0 && (!every || stops === Math.floor(n / every))) jumps += n
+  else {
+    bad++
+    if (r.status === 0) console.log(`expected ${Math.floor(n / every)} planned stops`)
+    console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`)
+  }
 }
 try {
   execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
@@ -66,6 +73,8 @@ try {
     for (const decoder of ['libdav1d', 'aac']) if (!kinds.decoders.includes(decoder)) throw Error(`missing decoder ${decoder}`)
   }
   const end = Date.now() + seconds * 1000
+  // A quick jump could finish before its timer fired, even on the last jump.
+  go('--seed 349 --blocks 4 --kill 1 --to 0', 20)
   for (const k of KEPT) go(k, 2000)
   if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (!/damaged/.test(name)) { const said = last; go('--seed 2 --blocks 16 --follow 60', 40, films.at(-1)); last = said } if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
   else console.log('without the real helper: clients/film/build.sh makes it')
