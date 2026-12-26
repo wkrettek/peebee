@@ -23,7 +23,7 @@ for what in "$@"; do
   # The same process goes on inside, so the tests find its window. With --pid host it finds itself, too.
   # Our own environment names a graphics driver by a file that other systems call otherwise.
   printf '#!/bin/sh\nunset VK_ICD_FILENAMES\nexec nsenter -t %s -m -- %s/bin/peebee-native "$@"\n' "$pid" "$app" >"$own/app"; chmod +x "$own/app"
-  if PEEBEE_NATIVE="$own/app" e2e/run.sh player APP-3490 APP-34950 >"$own/said" 2>&1; then echo "✔ $what"; else bad=1; grep '^✖\|Error' "$own/said" | sort -u; echo "✖ $what"; fi
+  if PEEBEE_NATIVE="$own/app" e2e/run.sh player APP-3490 APP-34950 >"$own/said" 2>&1 && PEEBEE_NATIVE="$own/app" e2e/run.sh native APP-4790 >"$own/said" 2>&1; then echo "✔ $what"; else bad=1; grep '^✖\|Error' "$own/said" | sort -u; echo "✖ $what"; fi
   docker rm -f "$box" >/dev/null; box=
 done
 exit "$bad"
