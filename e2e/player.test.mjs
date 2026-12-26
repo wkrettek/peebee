@@ -197,7 +197,7 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   await sleep(300); eye.tell(spot(200.7), 'click'); await sleep(60); eye.seen.length = 0; at = await eye.press(spot(65), 'click'); await here('the second of two clicks', (x - b.x - 7) / (b.w - 14) * 320) // sleep: a hand
   // The film breaks here for good, as when the server made a piece anew while it was read. It is opened anew at its place.
   const helper = () => { try { return +execFileSync('pgrep', ['-P', `${app.proc.pid}`, 'peebee-film']) } catch { return 0 } }, was = await app.position()
-  for (let i = 0; i < 3; i++) { const p = helper(); process.kill(p, 'SIGKILL'); await until('another helper', () => helper() && helper() !== p, 5000) }
+  for (let i = 0; i < 3; i++) { const p = await until('a helper', () => helper(), 5000); process.kill(p, 'SIGKILL'); await until('another helper', () => helper() && helper() !== p, 5000) }
   eye.seen.length = 0; await until('it plays on', () => shown().length > 36, 10000); const now = await app.position(); assert.ok(now >= was && now < was + 12, `${was} and then ${now}`)
   await leave()
 })
