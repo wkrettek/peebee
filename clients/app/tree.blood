@@ -8,6 +8,8 @@ namespace peebee.app
 pub struct Seen {
     pub role: str, pub name: str, pub value: str
     pub secret: bool, pub disabled: bool, pub focused: bool
+    /// Whether a switch is on.
+    pub checked: bool
     pub x: f32, pub y: f32, pub w: f32, pub h: f32
 }
 
@@ -39,6 +41,7 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
         out.push(Seen {
             role, name, value: said, secret
             disabled: (n.flags & ui.DISABLED) != 0, focused: scene.focused().bits == n.id
+            checked: (n.flags & ui.CHECKED) != 0
             x, y, w: n.w, h: n.h
         })
     }

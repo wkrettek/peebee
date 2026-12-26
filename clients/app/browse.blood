@@ -85,6 +85,7 @@ fn App.list(a: App) -> ui.Id {
         .AddLibrary => ui.key("add-library").child("folders")
         .People => ui.key("people").child("list")
         .Person { .. } => ui.key("person").child("limits")
+        .InLists { .. } => ui.key("in-lists").child("lists")
         .SignIn | .Welcome | .Moving | .Player => ui.Id.none()
     }
 }
@@ -145,7 +146,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
     let add = ui.key("add-library")
-    a.focus == ui.key("home").child("search-box").child("search") || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
+    a.focus == ui.key("home").child("search-box").child("search") || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
 }
 
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
@@ -161,6 +162,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         .SignIn | .Welcome | .Moving | .Player => {}
         .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child(p.id).child("name").child("open")]) }
+        .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child(c.id).child("action")]) } }
         .Person { id } => if a.person(id) is .Some(n) {
             let list = ui.key("person").child("limits")
             for (key, _, _) in a.switches(a.people[n]) { out.push([list.child(key).child("action")]) }
@@ -275,7 +277,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary | .People | .Person { .. } | .Player => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .People | .Person { .. } | .InLists { .. } | .Player => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {
@@ -522,7 +524,7 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
         keys.push("resume")
         labels.push("Resume from ${clock(i.position)}")
     }
-    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" })] {
+    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" }), ("lists", "Add to a list")] {
         keys.push(key.clone())
         labels.push(label.clone())
     }
@@ -537,6 +539,7 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
                         "resume" => .Play { id: i.id.clone(), from: i.position }
                         "play" => .Play { id: i.id.clone(), from: 0 }
                         "played" => .Flip { id: i.id.clone(), what: .Played }
+                        "lists" => .Lists(i.id.clone())
                         _ => .Flip { id: i.id.clone(), what: .Favourite }
                     })
                 }

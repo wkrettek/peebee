@@ -149,6 +149,8 @@ pub enum Screen {
     Moving
     /// Everybody, and what one of them may see and do.
     People, Person { id: str }
+    /// Which playlists and collections a film is in.
+    InLists { id: str }
     Library { id: str, name: str }
     /// The page of a film, a show or an episode.
     Page { id: str }
@@ -168,6 +170,10 @@ enum Want {
     Drives, Folder { path: str }, Added, Scanned
     /// The people, the libraries that they may see, and a change to a limit.
     People, Folders, Limited
+    /// The lists that there are, whether this person may change one, what is in it, and the collections that a film is in.
+    Lists, MayChange { list: str }, Inside { list: str }, Collected
+    /// A film going into a list or out of it, and a new list.
+    Moved { list: str, to: bool }, MadeList
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// The same, for the item whose page is open.
@@ -241,6 +247,12 @@ pub enum Msg {
     Show(str)
     /// Plays everything in a playlist or a collection, one after the other.
     PlayAll(str)
+    /// Opens the screen that puts a film into lists.
+    Lists(str)
+    /// Puts it into this one, or takes it out.
+    InList(str)
+    ListName(ui.FieldChange)
+    MakeList
     /// The choices above a library, there and gone again, and what is chosen.
     Choices(Choices)
     SortBy { by: By, down: bool }
@@ -328,6 +340,8 @@ pub struct App {
     lists: Map<str, ListKind> = Map.new()
     /// The one that is about to be played whole, or empty, and what comes after the film that is playing.
     whole: str = "", queue: Vec<Item> = []
+    /// The lists that a film can go into, which film that is, and the name for a new one.
+    choice: Vec<Among> = [], sorting: str = "", pub list_name: ui.TextField = ui.TextField {}
     pub search: ui.TextField = ui.TextField {}
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
@@ -442,6 +456,7 @@ pub fn App.trail(a: App) -> Vec<str> {
             .AddLibrary => out.push("add-library")
             .People => out.push("people")
             .Person { id } => out.push("person/$id")
+            .InLists { id } => out.push("lists/$id")
             .Library { id, name: _ } => out.push(match a.lists.get_cloned(id) { .Some(.Playlist) => "playlist/$id", .Some(.Collection) => "collection/$id", .None => "library/$id" })
             .Page { id } => out.push("item/$id")
             .Player => out.push("play/${a.player.item}")
@@ -476,6 +491,7 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
             "playlist" => a.open_list(id, .Playlist, "")
             "collection" => a.open_list(id, .Collection, "")
             "item" => a.go(.Page { id })
+            "lists" => a.open_lists(id)
             "person" => if a.me.admin { a.go(.Person { id }) } else { return }
             "play" => {
                 let from = if a.item(id) is .Some(i) { i.position } else { 0 }
@@ -556,6 +572,9 @@ fn App.leave(mut a: App, note: str) {
     a.lists = Map.new()
     a.whole = ""
     a.queue = []
+    a.choice = []
+    a.sorting = ""
+    a.list_name.set("")
     a.shelves = []
     a.parts = []
     a.genres_of = ""
@@ -646,6 +665,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Scanned { a.looking = false }
     if w.want is .Added { a.adding.sent = false }
     if w.want is .Limited && status != 401 { return a.limited(status) }
+    if w.want is .Moved { list, to } && status != 401 { return a.moved_in(list, to, status) }
+    // Someone else's playlist, which isn't shown.
+    if w.want is .MayChange { .. } | .Inside { .. } && (status == 403 || status == 404) { return }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
         a.note = "Looking for the server…"
         return a.hunt_for(.Offer, a.server.value, a.me.server)
@@ -732,6 +754,14 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Scanned => a.got_scanned(v)
             .People => a.got_people(v)
             .Folders => a.got_folders(v)
+            .Lists => a.got_lists(v)
+            .MayChange { list } => if truth(v, "CanEdit") { a.ask(.Inside { list: list.clone() }, "GET", "/Playlists/$list", "") }
+            .Inside { list } => a.got_inside(list, listed(v, "ItemIds"))
+            .Collected => a.got_collected(items_in(v))
+            .MadeList => {
+                a.list_name.set("")
+                a.enter()
+            }
             .Views => {
                 let items = v.get("Items")?
                 a.views = []
@@ -756,7 +786,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
+            .Account | .Finish | .Added | .Limited | .Moved { .. } | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -899,6 +929,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Show(id) => a.open_item(id)
         .PlayAll(id) => a.play_all(id)
+        .Lists(id) => a.open_lists(id)
+        .InList(list) => a.put_in(list)
+        .ListName(c) => { let _ = a.list_name.apply_change(c) }
+        .MakeList => a.make_list()
         .Choices(which) => a.open_choices(which)
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
