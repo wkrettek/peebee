@@ -340,6 +340,33 @@ scenario('APP-44 only administrators add libraries', async () => {
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
   try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
+scenario('APP-792 add a music library from Home', async () => {
+  const path = join(MEDIA, 'music')
+  await home()
+  if (await app.find('Settings', 'button')) await app.click('Settings', 'button')
+  await app.click('Add library', 'button')
+  await app.click('Music', 'button')
+  assert.equal((await app.find('Library name', 'textbox')).value, 'Music')
+  await app.fill('Library name', 'Records')
+  await app.fill('Find a folder', path)
+  await until('the folder field to contain the path', async () => (await app.find('Find a folder', 'textbox')).value === path)
+  if (await app.find(`Open ${path}`, 'button')) {
+    await app.click(`Open ${path}`, 'button')
+    await app.see(`Folder: ${path}`)
+  } else {
+    await app.fill('Find a folder', '')
+    await walk(path)
+  }
+  await app.click('Add library', 'button')
+  try {
+    await app.see('Home', { role: 'heading' })
+    await library('Records')
+    await app.click('Low Water', 'button')
+    await app.see('Sand Flats', { role: 'button' })
+    const libraries = (await api.get('/Library/VirtualFolders')).json
+    assert.equal(libraries.find(l => l.Name === 'Records')?.CollectionType, 'music')
+  } finally { await api.del('/Library/VirtualFolders?name=Records') }
+})
 scenario('APP-1310 installed plugins and what they may do', async () => {
   const open = async () => { await app.click('Plugins', 'button'); await app.see('Plugins', { role: 'heading' }) }
   await home(); await open()
