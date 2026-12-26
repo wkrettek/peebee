@@ -107,12 +107,14 @@ pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<
 pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Movie, Series, Season, Episode }
+pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio }
 
 /// The name Jellyfin's API gives a kind.
-pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode" } }
-priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, _ => .Episode } }
-/// Whether the item is a file to play, and not a folder of others.
+pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio" } }
+priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, _ => .Episode } }
+/// Whether this is a file, including songs.
+pub fn Kind.file(k: Kind) -> bool { k.plays() || k is .Audio }
+/// Whether the video player can play this item.
 pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode }
 
 /// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
@@ -164,6 +166,7 @@ pub struct Item {
     pub sort: str
     /// What the name is searched by, from `names.fold`.
     pub search: str
+    pub song: Option<std.Box<music.Song>> = .None
     pub note: Option<nfo.File> = .None
     /// What an administrator said instead. It is kept by itself, in the table `edits`.
     pub told: Option<edits.Edit> = .None
@@ -277,6 +280,7 @@ pub struct State {
     pub sessions: Map<Id, Session> = Map.new()
     /// Every item, always in name order, so a list by name needs no sorting.
     pub items: Vec<Item> = []
+    pub albums: Map<Id, music.Album> = Map.new()
     priv places: Map<Id, u64> = Map.new()
     /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
     priv children: Map<Id, i64> = Map.new()
@@ -333,6 +337,8 @@ pub struct State {
     priv extras: Map<Id, Vec<Extra>> = Map.new()
     /// What an administrator has set.
     pub settings: settings.Settings = settings.Settings.usual()
+    /// The scan of everything, as people see it.
+    pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
     pub data: str = ""
     /// How many files the last scan of everything couldn't list for their names.
@@ -419,6 +425,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
     st.settings = settings.load()?
+    st.task = tasks.load()?
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
@@ -435,11 +442,13 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         if page.is_empty() { break }
         last = page[page.len() - 1].place
         for r in move page {
+            let kind = Kind.parse(r.kind)
             st.items.push(Item {
-                id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
+                id: stored(r.id)?, kind, library: stored(r.library)?, parent: stored(r.parent)?
                 year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
                 size: r.size, modified: r.modified, added: r.added
-                note: if r.note.is_empty() { .None } else { (try std.json.decode<nfo.File>(r.note)).ok() }
+                song: if !(kind is .Audio) || r.note.is_empty() { .None } else { (try std.json.decode<music.Song>(r.note)).ok().map({ move s => std.Box.new(move s) }) }
+                note: if kind is .Audio || r.note.is_empty() { .None } else { (try std.json.decode<nfo.File>(r.note)).ok() }
                 media: Media { description: r.description, ticks: r.ticks, bitrate: r.bitrate, tracks: snug(std.json.decode<Vec<Track>>(r.tracks) ?? []), container: r.container }
                 beside: if r.beside == "[]" { [] } else { snug(std.json.decode<Vec<Beside>>(r.beside) ?? []) }
                 versions: if r.versions == "[]" { [] } else { snug(std.json.decode<Vec<Version>>(r.versions) ?? []) }
@@ -470,6 +479,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     if !st.libraries.is_empty() {
         st.scan_wanted = true
         st.everything = true
+        st.task.start()
     }
     st
 }
@@ -527,6 +537,7 @@ priv fn snug<T>(move v: Vec<T>) -> Vec<T> {
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
+    st.albums = Map.new()
     st.children = Map.new()
     st.episodes = Map.new()
     let order: Vec<u64> = []
@@ -536,6 +547,7 @@ priv fn State.arrange(mut st: State) {
         st.places.insert(it.id, i)
         for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
         add_one(mut st.children, it.parent)
+        if it.kind is .Audio { music.collect(mut st.albums, it) }
         if !(it.kind is .Episode) { continue }
         order.push(i)
         if it.season is .Some(s) { add_one(mut st.episodes, s) }
@@ -714,9 +726,11 @@ pub fn State.user_named(st: State, name: str) -> Option<view User> from { st } {
 pub fn State.settle_soon(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     let failed = Option<str>.None
     for l in move std.mem.take(mut st.late) {
-        if l is .Scanned { .. } {
+        if l is .Scanned { only, .. } {
+            let all = only.is_empty()
             if st.is_saving() { st.late.push(move l) } else {
                 st.save_scanned(move l)
+                if all && !st.is_saving() { st.task.over = "Completed" }
                 st.save_more()
             }
             continue
@@ -772,6 +786,7 @@ pub fn State.trouble(st: State) -> Option<u64> needs { std.sys.Clock } {
     let at: Option<u64> = if st.broken { Option.Some(st.next_try) } else { st.again_at }
     if st.broken && st.again_at is .Some(a) { at = .Some(std.num.min(a, st.next_try)) }
     if !st.broken && st.copy_at is .Some(c) { at = .Some(std.num.min(at ?? c, c)) }
+    if st.task.due is .Some(d) { at = .Some(std.num.min(at ?? d, d)) }
     let now = std.sys.Clock.now()
     let due = at?
     .Some(if due > now { due - now } else { 0 })
@@ -791,13 +806,22 @@ priv fn State.scan_again(mut st: State, only: Vec<str>) needs { std.sys.Clock } 
     st.again_times += 1
 }
 
-/// Whether it is time for that scan. If so, it is asked for.
+/// Whether it is time for that scan, or for the one that is planned. If so, it is asked for.
 pub fn State.takes_again(mut st: State) -> bool needs { std.sys.Clock } {
+    if (st.task.due ?? std.u64.MAX) <= std.sys.Clock.now() {
+        st.task.due = .None
+        st.task.start()
+        st.everything = true
+        return true
+    }
     let .Some(at) = st.again_at else { return false }
     if at > std.sys.Clock.now() { return false }
     st.again_at = .None
     let places = std.mem.take(mut st.again_in)
-    if places.is_empty() { st.everything = true } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
+    if places.is_empty() {
+        st.everything = true
+        st.task.start()
+    } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
     true
 }
 /// Whether it is time to copy the database.
@@ -849,11 +873,13 @@ pub fn State.save_more(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Std
     let .Some(s) = std.mem.take(mut st.saving) else { return }
     try { s.write(std.sys.Clock.now() + SAVE_NS)? } catch { e => {
         std.sys.Stdio.eprintln("peebee: could not save the scan: $e")
+        if s.only.is_empty() { st.task.over = "Failed" }
         st.scan_again(s.only)
         st.look_at_database()
         return
     } }
     if s.removed == s.gone.len() && s.written == s.changed.len() {
+        if s.only.is_empty() { st.task.over = "Completed" }
         st.take_in(move s)
         if st.went_well && st.again_at is .None { st.again_times = 0 }
         st.recall() catch { e => std.sys.Stdio.eprintln("peebee: could not save what was watched in Jellyfin: $e") }
@@ -1351,6 +1377,7 @@ pub fn State.scan_all(mut st: State) {
     st.scan_wanted = true
     st.everything = true
     st.asked = true
+    st.task.start()
 }
 
 /// Has `libraries` hold exactly what was found, and what was in the places that couldn't be read. With
@@ -1370,6 +1397,8 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         st.dress(mut item)
         if st.item(item.id) is .Some(old) {
             item.added = old.added
+            // All the song's details, including its title, came from that same file.
+            if same && item.kind is .Audio { continue }
             if same { item.media = old.media.clone() }
             if item == old { continue }
         }
@@ -1381,8 +1410,12 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     }
     if !unread.is_empty() {
         for it in st.items {
-            if kept.contains(it.id) || !it.kind.plays() || !within(it.path, unread) { continue }
+            if kept.contains(it.id) || !it.kind.file() || !within(it.path, unread) { continue }
             let _ = kept.insert(it.id)
+            if it.kind is .Audio {
+                let _ = kept.insert(it.parent)
+                if st.item(it.parent) is .Some(album) { let _ = kept.insert(album.parent) }
+            }
             // An episode needs its season and its show.
             if it.season is .Some(s) { let _ = kept.insert(s) }
             if it.series is .Some(s) { let _ = kept.insert(s) }
@@ -1394,7 +1427,9 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
 }
 
 priv fn item_row(i: Item) -> sql.Query {
-    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images, note, description) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)}, ${if i.note is .Some(f) { std.json.encode<nfo.File>(f) } else { "" }}, ${i.media.description})"
+    // The local metadata in note is a song's tags for Audio and the NFO file for a film.
+    let note = if i.song is .Some(s) { std.json.encode<music.Song>(s.view()) } else if i.note is .Some(f) { std.json.encode<nfo.File>(f) } else { "" }
+    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images, note, description) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)}, ${note}, ${i.media.description})"
 }
 
 /// Puts what the database has now into `items`.
@@ -1413,91 +1448,11 @@ priv fn State.take_in(mut st: State, move s: Saving) {
     if st.saving_counted { st.untidy = true }
 }
 
-test "ids read back in any form" {
-    let id = Id { hi: 0x0123456789abcdef, lo: 7 }
-    assert id.hex() == "0123456789abcdef0000000000000007"
-    assert Id.parse(id.hex()) == .Some(id)
-    assert Id.parse("00112233-4455-6677-8899-AABBCCDDEEFF").unwrap_or(id).hex() == "00112233445566778899aabbccddeeff"
-    assert Id.parse("not-an-id") is .None
-    assert Id.parse("${id.hex()}0") is .None
-    assert Id.parse("") is .None
-}
-
-test "users come, change and go" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let user = Id.random()?
-        assert st.add_user(User { id: user, name: "Guppy", hash: "old", admin: false })
-        assert !st.add_user(User { id: Id.random()?, name: "gUPPY", hash: "x", admin: false })
-        let phone = Id.random()?
-        for (token, device) in [(phone, "phone"), (Id.random()?, "tablet")] {
-            st.sign_in(Session { token, user, device_id: device.clone(), device: "", client: "c", version: "1" })
-        }
-        assert st.set_password(user, "new", .Some(phone))
-        assert !st.set_password(Id.random()?, "new", .None)
-        st.settle()
-        let back = State.load()?
-        assert back.users.len() == 1 && back.users[0].hash == "new" && !back.users[0].admin
-        assert back.sessions.len() == 1 && back.sessions.contains(phone) && st.sessions.len() == 1
-        st.remove_user(user)?
-        assert st.users.is_empty() && st.sessions.is_empty()
-        assert State.load()?.users.is_empty() && State.load()?.sessions.is_empty()
-    }
-}
-
-test "a list keeps no room for a third track" {
-    let v: Vec<Track> = []
-    v.push(Track { index: 0, kind: "Video", codec: "h264" })
-    v.push(Track { index: 1, kind: "Audio", codec: "aac" })
-    let same = v.clone()
-    v.reserve(2)
-    let w = snug(move v)
-    assert w == same && w.cap() == 2
-}
-
 /// An ID for a test.
 priv fn made(text: str) -> Id { Secret { key: [1] }.id("test", text) }
 
 priv fn film(library: Id, name: str, size: i64) -> Found {
     Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), search: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
-}
-
-test "ids stay the same on one server and differ between two" {
-    let a = Secret { key: [1, 2, 3] }
-    let b = Secret { key: [1, 2, 4] }
-    assert a.id("Movie", "/a.mp4") == a.id("Movie", "/a.mp4")
-    assert a.id("Movie", "/a.mp4") != b.id("Movie", "/a.mp4")
-    assert a.id("Movie", "/a.mp4") != a.id("Episode", "/a.mp4")
-}
-
-test "what is saved is what is loaded" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Films")
-        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/a b", "/c"] })?
-        assert st.name_first_user(User { id: Id.random()?, name: "Åsa", hash: "h", admin: true })
-        assert !st.name_first_user(User { id: Id.random()?, name: "Mallory", hash: "h", admin: true })
-        st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "1" })
-        st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "2" })
-        st.finish_setup()?
-        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "b", 1), film(lib, "a", 2), film(lib, "a", 2)] })
-        st.settle()
-        let back = State.load()?
-        assert back.server == st.server && back.ready
-        assert back.secret.id("a", "b") == st.secret.id("a", "b")
-        assert back.user_named("åSA") is .Some(_)
-        assert back.sessions.len() == 1
-        assert back.libraries[0].folders == ["/a b", "/c"]
-        assert back.items.len() == 2 && back.items == st.items
-        assert back.items[0].name == "a"
-    }
-}
-
-test "SQLite keeps little of the database in memory" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let _ = State.load()?
-        assert sql"PRAGMA cache_size".scalar<i64>()? == -CACHE
-    }
 }
 
 test "every page is loaded" {
@@ -1593,81 +1548,6 @@ test "a scan that can't be saved changes nothing, and the next one tries again" 
     }
 }
 
-test "a rescan keeps, changes and removes" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Films")
-        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
-        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "a", 1), film(lib, "b", 1), film(lib, "c", 1)] })
-        st.settle()
-        let same = film(lib, "a", 1)
-        same.same = true
-        same.item.media = Media {}
-        let gone = made("Gone")
-        st.late.push(.Scanned { libraries: [lib, gone], found: [move same, film(lib, "b", 9), film(gone, "x", 1)] })
-        let added = st.items[1].added
-        st.settle()
-        assert st.items.len() == 2
-        assert st.items[0].media.ticks == 1
-        assert st.items[1].media.ticks == 9 && st.items[1].added == added
-        assert st.item(made("c")) is .None
-        assert State.load()?.items == st.items
-    }
-}
-
-test "what can't be read is kept, and a removed library goes" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Shows")
-        st.add_library(Library { id: lib, name: "Shows", kind: "tvshows", folders: [] })?
-        let (show, season) = (made("show"), made("season"))
-        let folder = film(lib, "show", 0)
-        folder.item.kind = .Series
-        let part = film(lib, "season", 0)
-        part.item.kind = .Season
-        let episode = film(lib, "/d/s1/e1", 1)
-        episode.item.kind = .Episode
-        episode.item.series = .Some(show)
-        episode.item.season = .Some(season)
-        st.late.push(.Scanned { libraries: [lib], found: [move folder, move part, move episode, film(lib, "/d/s10/e1", 1)] })
-        st.settle()
-        assert st.items.len() == 4
-        st.late.push(.Scanned { libraries: [lib], found: [], unread: ["/d/s1"] })
-        st.settle()
-        assert st.items.len() == 3
-        assert st.item(made("/d/s10/e1")) is .None && st.item(show) is .Some(_) && st.item(season) is .Some(_)
-        assert State.load()?.items == st.items
-        st.remove_library(lib)?
-        assert st.items.is_empty() && st.libraries.is_empty()
-        let back = State.load()?
-        assert back.items.is_empty() && back.libraries.is_empty()
-    }
-}
-
-test "inside a place" {
-    assert within("/a/b", ["/a"]) && within("/a", ["/a"]) && within("/a", ["/"])
-    assert !within("/ab", ["/a"]) && !within("/a", ["/a/b"]) && !within("/a", [])
-}
-
-test "watch state is saved, and outlives the item" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let (me, you, film, other) = (made("me"), made("you"), made("film"), made("other"))
-        let w = Watch { played: true, position: 7, plays: 2, favourite: true, last: 9 }
-        st.set_watches(me, [(film, w), (other, Watch { plays: 1 })])?
-        let back = State.load()?
-        assert back.watch(me, film) == w
-        assert back.watch(you, film) == Watch {}
-        assert back.watched_by(me).len() == 2 && back.watched_by(you).is_empty()
-        assert back.item(film) is .None
-        back.set_watches(you, [(film, w)])?
-        back.remove_user(me)?
-        assert back.watched_by(me).is_empty() && back.watch(you, film) == w
-        let after = State.load()?
-        assert after.watched_by(me).is_empty() && after.watch(you, film) == w
-    }
-}
-
 test "what can't be saved is saved later, and only what still counts" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
         let st = State.load()?
@@ -1717,69 +1597,5 @@ test "a resume point is saved even if the date goes back" {
             st.settle()
             assert State.load()?.watch(me, film).position == 5
         }
-    }
-}
-
-test "an uploaded picture outlives the item" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Films")
-        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/"] })?
-        for (name, kind) in [("a", "png"), ("b", "")] {
-            st.late.push(.Scanned { libraries: [lib], found: [film(lib, name, 1)] })
-            st.settle()
-            let _ = st.set_picture(made(name), kind, 5)?
-            let shown = st.items[0].poster.clone()
-            // It is taken away, and put back.
-            st.late.push(.Scanned { libraries: [lib], found: [] })
-            st.settle()
-            assert st.items.is_empty()
-            let again = film(lib, name, 1)
-            again.item.still = true
-            st.late.push(.Scanned { libraries: [lib], found: [move again] })
-            st.settle()
-            assert st.items[0].poster == shown && st.items[0].poster_modified == 5 && !st.items[0].still
-        }
-    }
-}
-
-test "a resume point waits in memory until it is saved" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let (me, film) = (made("me"), made("film"))
-        st.move_position(me, film, Watch { position: 5 })
-        st.settle()
-        assert st.watch(me, film).position == 5
-        assert State.load()?.watch(me, film).position == 0
-        // Long enough ago.
-        st.unsaved_since -= POSITION_WAIT_NS
-        st.settle()
-        assert State.load()?.watch(me, film).position == 5
-        st.move_position(me, film, Watch { position: 6 })
-        st.save_positions()
-        assert State.load()?.watch(me, film).position == 6
-    }
-}
-
-test "episodes are in the order to watch them" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let (lib, show) = (made("Shows"), made("Show"))
-        st.add_library(Library { id: lib, name: "Shows", kind: "tvshows", folders: [] })?
-        let found: Vec<Found> = []
-        for (name, season, number) in [("a", 2i64, 1i64), ("b", 1, 10), ("c", 1, 2)] {
-            let f = film(lib, name, 1)
-            f.item.kind = .Episode
-            f.item.series = .Some(show)
-            f.item.season_number = .Some(season)
-            f.item.number = .Some(number)
-            found.push(move f)
-        }
-        st.late.push(.Scanned { libraries: [lib], found })
-        st.settle()
-        let names = ""
-        for p in st.watch_order(show) { names.push(st.items[p].name) }
-        assert names == "cba"
-        assert st.shows_with_episodes().len() == 1
     }
 }

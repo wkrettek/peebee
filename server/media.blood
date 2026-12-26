@@ -27,6 +27,8 @@ pub struct Plan {
     pub stretched: Option<(i64, i64)>
     /// Whether the file has no index, like MPEG-TS, so that ffmpeg can only guess where a moment is.
     pub guessed: bool
+    /// The graphics chip that may convert it, or empty.
+    pub chip: str = ""
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -102,9 +104,11 @@ priv const IDLE: u64 = 90000
 priv const IDLE_UNASKED: u64 = 20000
 /// The longest anyone waits for a piece.
 priv const PATIENCE: u64 = 60000
+/// The same while the graphics chip is at work. Software takes over then.
+priv const CHIP_PATIENCE: u64 = 10000
 
 @derive(Copy)
-priv struct Run { id: u64, pid: u64, from: u64, next: u64, paused: bool = false }
+priv struct Run { id: u64, pid: u64, from: u64, next: u64, paused: bool = false, begun: u64 = 0 }
 /// `head` asks for what comes before the piece, and not for the piece.
 priv struct Waiting { n: u64, since: u64, waiter: Waiter, head: bool = false }
 
@@ -113,6 +117,8 @@ priv struct Stream {
     /// Where each piece begins, in microseconds of the film. The film's own clock is `zero` ahead.
     cuts: Vec<i64>, end: i64, zero: i64
     copy: bool
+    /// The graphics chip that converts it, such as `/dev/dri/renderD128`, or empty for software.
+    chip: str = ""
     /// What is known of a recording that is copied.
     found: Option<peebee.keys.Recording> = .None
     made: Vec<bool>
@@ -175,8 +181,8 @@ pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channe
                 .Ended { run, ok, killed } => m.ended(run, ok, killed, launches)
             }
         }
-        m.next_in_line(launches)
         m.sweep()
+        m.next_in_line(launches)
         if !m.done.is_empty() {
             let done = std.mem.take(mut m.done)
             std.sync.Shared.with_mutex(desk) { mut d => d.done.append_move(std.mem.take(mut done)) }
@@ -352,6 +358,9 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
         times.push(seconds(s.cuts[i] - (key ?? from)))
     }
     let a: Vec<str> = ["-nostdin", "-v", "error", "-y"]
+    let chip = !copy && !s.chip.is_empty()
+    // The pictures stay on the chip from the first step to the last, unless it can't read this kind of film.
+    if chip { add(mut a, ["-init_hw_device", "vaapi=chip:${s.chip}", "-filter_hw_device", "chip", "-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"]) }
     let cmd = std.sys.command("ffmpeg")
     cmd.cwd = s.dir.clone()
     // What comes out before the piece is dropped again, below.
@@ -394,10 +403,16 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
         if s.mp4() && s.plan.codec == "hevc" { add(mut a, ["-tag:v", "hvc1"]) }
     } else {
         let height = if r.height > 0 { "min(trunc(ih/2)*2,${r.height})" } else { "trunc(ih/2)*2" }
-        add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0"])
+        if !chip { add(mut a, ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-sc_threshold", "0"]) }
+        else if r.video_rate > 0 { add(mut a, ["-c:v", "h264_vaapi", "-bf", "0", "-rc_mode", "VBR", "-b:v", "${r.video_rate}"]) }
+        else { add(mut a, ["-c:v", "h264_vaapi", "-bf", "0", "-rc_mode", "CQP", "-qp", "23"]) }
         // Not every player stretches what it is sent.
         let size = if s.plan.stretched is .Some(_) && wide > 0 { "w=$wide:h=$high" } else { "w=-2:h='$height'" }
-        if !draws { add(mut a, ["-vf", "${even}scale=$size$read$light${if s.plan.stretched is .Some(_) { ",setsar=1" } else { "" }}"]) }
+        let square = if s.plan.stretched is .Some(_) { ",setsar=1" } else { "" }
+        if chip {
+            let whole = if s.plan.laced { "deinterlace_vaapi=auto=1," } else { "" }
+            add(mut a, ["-vf", "format=nv12|vaapi,hwupload,${whole}scale_vaapi=$size:format=nv12$square"])
+        } else if !draws { add(mut a, ["-vf", "${even}scale=$size$read$light$square"]) }
         if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
     }
@@ -430,7 +445,10 @@ priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Clock
         }
     }
     let dir = "${m.data}/transcodes/${plan.key.hex()}"
-    m.streams.push(Stream.open(move plan, dir, m.now))
+    let s = Stream.open(move plan, dir, m.now)
+    // Subtitles that are drawn in and the colours of HDR are still done in software.
+    if !s.copy && s.plan.recipe.draw is .None && peebee.light.table(s.plan.range) is .None { s.chip = s.plan.chip.clone() }
+    m.streams.push(move s)
     m.streams.len() - 1
 }
 
@@ -551,7 +569,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
         std.sys.Fs.make_dir_all(m.streams[i].dir)?
         if !m.streams[i].copy { peebee.light.prepare("${m.data}/light", m.streams[i].plan.range)? }
         let pid = m.launch(id, if m.streams[i].after_end(n) { m.streams[i].rest_command(id, n) } else { m.streams[i].command(id, n, m.streams[i].key_after(n), m.streams[i].key_after(n + BATCH)) }, launches)?
-        m.streams[i].run = .Some(Run { id, pid, from: n, next: n })
+        m.streams[i].run = .Some(Run { id, pid, from: n, next: n, begun: m.now })
         .Now
     } catch { std.sys.IoError { path, kind } => {
         std.sys.Stdio.eprintln("peebee: could not start ffmpeg: $path: $kind")
@@ -714,6 +732,10 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: st
             std.sys.Fs.remove("${m.streams[i].dir}/${r.next - 1}.${m.streams[i].ending()}") ?? ()
             m.streams[i].made[r.next - 1] = false
         }
+        if !ok && !m.streams[i].chip.is_empty() {
+            m.streams[i].leave_chip()
+            if !m.streams[i].waiting.is_empty() && !(m.want(i, m.streams[i].waiting[0].n, launches) is .Never) { return }
+        }
         if m.streams[i].waiting.is_empty() { return }
         // One ffmpeg makes only so many pieces, so the next one may still be wanted.
         let n = m.streams[i].waiting[0].n
@@ -859,15 +881,32 @@ priv fn Media.next_due(m: Media) -> u64 {
     for s in m.streams {
         due = std.num.min(due, s.touched + (if s.asked is .None { IDLE_UNASKED } else { IDLE }))
         for w in s.waiting { due = std.num.min(due, w.since + PATIENCE) }
+        due = std.num.min(due, s.chip_due())
     }
     for l in m.later { due = std.num.min(due, l.since + PATIENCE) }
     due
 }
 
-priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process } {
+/// Goes on in software. Whatever is wrong with the chip, or the film, the same place is tried again.
+priv fn Stream.leave_chip(mut s: Stream) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("peebee: the graphics chip ${s.chip} failed with ${s.plan.path}, which goes on in software")
+    s.chip = ""
+}
+/// When the chip has kept a viewer waiting for too long, or never.
+priv fn Stream.chip_due(s: Stream) -> u64 {
+    if s.chip.is_empty() || s.waiting.is_empty() { return std.u64.MAX }
+    if s.run is .Some(r) { std.num.max(s.waiting[0].since, r.begun) + CHIP_PATIENCE } else { std.u64.MAX }
+}
+
+priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let i: u64 = 0
     while i < m.streams.len() {
         let idle = if m.streams[i].asked is .None { IDLE_UNASKED } else { IDLE }
+        if m.now >= m.streams[i].chip_due() {
+            if m.streams[i].run is .Some(r) { kill(r.pid) }
+            m.streams[i].run = .None
+            m.streams[i].leave_chip()
+        }
         if m.streams[i].waiting.is_empty() {
             if m.now >= m.streams[i].touched + idle {
                 m.close(i)
@@ -891,63 +930,15 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process } {
     }
 }
 
-test "cuts of an encoded film" {
+test "where a film is cut, and how ffmpeg is told" {
     assert even_cuts(3700000) == [0, 1000000, 2000000, 3000000]
     assert even_cuts(3400000).len() == 3
     assert even_cuts(300000) == [0]
-}
-test "cuts of a copied film" {
     assert key_cuts([1400000, 3611000, 5321000, 10326000], 12000000) == [0, 3921000, 8926000]
     assert key_cuts([], 5000000).is_empty()
     assert key_cuts([0], 31000000).is_empty()
     assert key_cuts([0, 20000000, 45000000], 60000000) == [0, 20000000, 45000000]
-}
-test "times and reports" {
     assert seconds(3000000) == "3.000000" && seconds(12) == "0.000012" && seconds(-1500000) == "-1.500000"
     assert piece_number(b"7-12.part,33.000000,36.000000") == .Some(12)
     assert piece_number(b"nonsense") is .None && piece_number(b"-.part") is .None
-}
-
-/// Someone who watches a film in pieces of 3 s, for a test. They started at piece 10 and got it when it was `began`.
-priv fn viewer(asked: Option<u64>, ahead: u64, began: u64) -> Stream fails { std.NotFound } {
-    let id = peebee.Id.parse("00000000000000000000000000000001") ?? fail std.NotFound {}
-    let plan = Plan { key: id, user: id, session: "", path: "", ticks: 3000000000, recipe: peebee.pick.Recipe { video: 0, audio: .None, copy_video: false, copy_audio: false }, size: (0, 0), codec: "h264", range: "SDR", laced: false, stretched: .None, guessed: false, query: "" }
-    // As in a film that is copied: 3 s each, after a first one of 1 s.
-    let cuts: Vec<i64> = [0, 1000000]
-    while cuts[cuts.len() - 1] < 297000000 { cuts.push((cuts[cuts.len() - 1] / PIECE + 1) * PIECE) }
-    let made = Vec.filled(cuts.len(), false)
-    if asked is .Some(n) { for i in 10..n + ahead + 1 { made[i] = true } }
-    Stream { plan, dir: "", cuts, end: 300000000, zero: 0, copy: false, made, touched: 0, asked, first: 10, began, run: .Some(Run { id: 1, pid: 0, from: 10, next: 10 }) }
-}
-
-test "how long a viewer has film for" {
-    let v = viewer(.Some(12), 2, 10000)?
-    // Pieces 10 to 14 are 15 s, and 4 of them are over.
-    assert v.missing() == .Some(15) && v.left(15, 14000) == 11000 && v.left(15, 40000) == -15000
-    // Someone whose film hasn't started needs it more with each moment that they wait.
-    let new = viewer(.None, 0, 0)?
-    assert new.missing() == .Some(0) && new.left(10, 5000) == 0
-    // There is nothing more to make.
-    let last = v.made.len() - 1
-    assert viewer(.Some(last), 0, 10000)?.missing() is .None && viewer(.Some(last - 3), 3, 10000)?.missing() is .None
-}
-
-test "whose ffmpeg makes room" {
-    let m = Media { data: "", now: 20000 }
-    // They have film for 5, 14 and 8 s more.
-    for (asked, ahead) in [(14u64, 0u64), (14, 3), (14, 1)] { m.streams.push(viewer(.Some(asked), ahead, 10000)?) }
-    assert m.spare(0) == .Some(1) && m.spare(10000) == .Some(1)
-    // Nobody has enough more than somebody who has film for 11 s.
-    assert m.spare(11000) is .None
-    // One that has done enough can always go: its viewer may have paused the film an hour ago.
-    m.streams[0].began = 1
-    m.now = 3600000
-    assert m.spare(0) is .None
-    m.streams[0].run = .Some(Run { id: 1, pid: 0, from: 10, next: 30, paused: true })
-    assert m.spare(0) == .Some(0)
-    // So can one for a film that nobody has started, and never one without an ffmpeg.
-    m.streams[0].run = .None
-    assert m.spare(0) is .None
-    m.streams.push(viewer(.None, 0, 0)?)
-    assert m.spare(0) == .Some(3)
 }

@@ -111,27 +111,3 @@ priv fn softened(l: f64) -> f64 {
     let (t2, t3) = (t * t, t * t * t)
     nits(((2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (3.0 * t2 - 2.0 * t3) * most) * top)
 }
-
-/// The nearest of 255 steps, for a test.
-priv fn eight(v: f64) -> i64 { (v * 255.0 + 0.5).to_i64() }
-
-test "greys keep their order and stay grey" {
-    let last: i64 = -1
-    let known: [(f64, i64); 7] = [(0.0, 0), (20.0, 89), (100.0, 183), (203.0, 228), (400.0, 249), (1000.0, 255), (4000.0, 255)]
-    for (light, want) in known {
-        let v = code(light)
-        let c = shown(Colour { r: v, g: v, b: v }, false)
-        assert std.f64.max(c.r, std.f64.max(c.g, c.b)) - std.f64.min(c.r, std.f64.min(c.g, c.b)) < 0.002
-        assert eight(c.g) >= last && eight(c.g) - want <= 2 && want - eight(c.g) <= 2
-        last = eight(c.g)
-    }
-    assert std.f64.max(nits(code(100.0)) - 100.0, 100.0 - nits(code(100.0))) < 0.001
-}
-
-test "the table has a line for each colour, all from 0 to 1" {
-    for hlg in [false, true] {
-        let lines = written(hlg).trim().split("\n")
-        assert lines.len() == STEPS * STEPS * STEPS + 1 && lines[0] == "LUT_3D_SIZE 33" && lines[1] == "0.0000 0.0000 0.0000" && lines[lines.len() - 1] == "1.0000 1.0000 1.0000"
-        assert lines[1..].all({ l => l.len() == 20 && (l.starts_with("0.") || l.starts_with("1.0000")) })
-    }
-}

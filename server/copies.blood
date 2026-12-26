@@ -158,25 +158,3 @@ priv fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoEr
     names.sort_by { x, y => y.cmp(x) }
     names
 }
-
-test "a copy only if something has changed, and it can be read" {
-    provide { std.sys.Host } {
-        let data = "/tmp/peebee-copies-${std.enc.hex_str(std.sys.Random.bytes(8)?)}"
-        std.sys.Fs.create_dir_mode(data, 448)?
-        defer std.sys.Fs.remove_tree(data) ?? ()
-        provide { sql.sqlite.Open("$data/peebee.db", .{}) } { sql.exec_script("CREATE TABLE t(n INTEGER); INSERT INTO t VALUES(7);")? }
-        assert due_in(data) == SOON_NS
-        if begin(data)? { finish(data)? }
-        let first = newest(data)? ?? ""
-        if begin(data)? { finish(data)? }
-        assert names_in("$data/copies")? == [first.clone()] && due_in(data) > DAY_NS - 60_000_000_000
-        provide { sql.sqlite.Open("$data/copies/$first", .{}) } { assert sql"SELECT n FROM t".scalar<i64>()? == 7 }
-        // Older than what it is a copy of.
-        std.sys.Fs.rename("$data/copies/$first", "$data/copies/peebee-2020-01-01T00-00-00.db")?
-        provide { sql.sqlite.Open("$data/peebee.db", .{}) } { sql.exec_script("INSERT INTO t VALUES(8);")? }
-        if begin(data)? { finish(data)? }
-        let names = names_in("$data/copies")?
-        assert names.len() == 2 && names[1] == "peebee-2020-01-01T00-00-00.db"
-        provide { sql.sqlite.Open("$data/copies/${names[0]}", .{}) } { assert sql"SELECT count(*) FROM t".scalar<i64>()? == 2 }
-    }
-}

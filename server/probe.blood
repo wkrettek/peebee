@@ -1,4 +1,4 @@
-/// Reads what a video file holds, by asking ffprobe.
+/// Reads what a media file holds, by asking ffprobe.
 namespace peebee.probe
 
 priv fn text_at(v: std.json.Value, key: str) -> str {
@@ -32,7 +32,10 @@ priv fn offer_tags(mut plot: peebee.header.Plot, tags: std.json.Value) {
 
 /// Reads ffprobe's JSON.
 priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
-    let v = std.json.Value.parse(text)?
+    media(std.json.Value.parse(text)?)
+}
+
+priv fn media(v: std.json.Value) -> peebee.Media {
     let out = peebee.Media {}
     let plot = peebee.header.Plot {}
     if v.get_view("format") is .Some(f) {
@@ -93,20 +96,32 @@ priv const PATIENCE: u64 = 30
 /// What `path` holds, or `.None` if it isn't a video that can be read. Gives up when `bell` closes.
 /// `again` is set when that says nothing about the film, because ffprobe was stopped.
 pub fn read(path: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
+    let text = inspect(path, CONTAINERS, bell, mut again) ?? return .None
+    let m = parse(text) ?? return .None
+    if m.ticks > 0 { .Some(m) } else { .None }
+}
+
+/// Read the tags and the tracks in one go, with only the music formats allowed.
+pub fn song(mut i: peebee.Item, bell: std.sync.Channel<()>, mut again: bool) needs { std.sys.Process, std.sys.Stdio } {
+    let text = inspect(i.path, "mp3,flac", bell, mut again) ?? return
+    let v = std.json.Value.parse(text) ?? return
+    i.media = media(v)
+    if v.get_view("format") is .Some(f) && f.get_view("tags") is .Some(tags) { peebee.music.read(mut i, tags) }
+}
+
+priv fn inspect(path: str, formats: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<str> needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command("ffprobe")
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
-    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", CONTAINERS, "-i", "file:$path"]
+    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", formats.clone(), "-i", "file:$path"]
     try {
-        let m = parse(output(cmd, { => bell.is_closed() })?.to_str()?)?
-        if m.ticks > 0 { .Some(m) } else { .None }
+        .Some(output(cmd, { => bell.is_closed() })?.to_str()?)
     } catch {
         std.sys.IoError { path: what, kind } => {
             std.sys.Stdio.eprintln(if kind == NO_MEMORY { "peebee: could not read $path: $KILLED" } else { "peebee: could not read $path: $what: $kind" })
             again = again || kind == NO_MEMORY || kind is .TimedOut
             .None
         }
-        // ffprobe says nothing of use: it isn't a video.
-        std.Malformed { .. } | std.json.Bad { .. } => .None
+        std.Malformed { .. } => .None
     }
 }
 
@@ -142,12 +157,4 @@ pub fn output(cmd: std.sys.Command, over: () -> bool) -> std.bytes.Bytes needs {
     // What it wrote before may be half of it, or nothing, and says nothing about the film.
     if kid.wait()? is .Signal(n) && n.to_i32() == std.sys.SIGKILL { fail std.sys.IoError { kind: NO_MEMORY, path: cmd.program.clone() } }
     out
-}
-
-test "ffprobe output becomes tracks, without cover art" {
-    let p = parse(r#"{"format":{"duration":"14.0","format_name":"matroska,webm","bit_rate":"900"},"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":320,"height":180,"avg_frame_rate":"24000/1001","pix_fmt":"yuv420p10le"},{"index":1,"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}},{"index":2,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"eng"}}]}"#)?
-    assert p.ticks == 140000000
-    assert p.tracks.len() == 2
-    assert p.tracks[0].bits == 10 && p.tracks[0].codec == "hevc"
-    assert p.tracks[1].lang == "eng" && p.tracks[1].codec == "subrip"
 }

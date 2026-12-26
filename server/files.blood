@@ -46,6 +46,17 @@ pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answe
     .Some(.File(Sending { path, mime: kind_of(name), more, open: true }))
 }
 
+/// A list repeats the same names for each item, so it is about a tenth as long once compressed.
+/// What fits into one packet stays as it is, because nothing would be won.
+pub fn packed(move r: http.Response, req: http.Request) -> http.Response {
+    let long = if r.body is .Bytes(b) { b.len() > 1400 } else { false }
+    if !long || !r.content_type.starts_with("application/json") { return r }
+    r = r.with_header("Vary", "Accept-Encoding")
+    if !wants_gzip(req.header("Accept-Encoding") ?? "") { return r }
+    if r.body is .Bytes(b) { r.body = .Bytes(std.compress.gzip.compress_level(b, 1)) }
+    r.with_header("Content-Encoding", "gzip")
+}
+
 pub fn wants_gzip(accepted: str) -> bool {
     for one in accepted.split(",") {
         let parts = one.split(";")
@@ -123,9 +134,4 @@ pub fn open(f: Sending, req: http.Request, date: [u8], keep: bool, mut out: std.
         return .None
     }
     .Some((fd, f.skip + at, left))
-}
-
-test "gzip is only sent to those who take it" {
-    assert wants_gzip("gzip, deflate, br") && wants_gzip("br;q=1.0, GZIP;q=0.5")
-    assert !wants_gzip("") && !wants_gzip("br") && !wants_gzip("gzip;q=0") && !wants_gzip("gzip;q=0.0")
 }

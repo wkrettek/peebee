@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
-import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
@@ -102,6 +102,12 @@ describe('system', { concurrency: false }, () => {
       s.on('data', d => { got += d }); s.on('error', no); s.on('end', () => ok([+got.split(' ')[1], got.includes('AccessToken')]))
     })
     for (const n of [1, 7, 10000]) for (const [size, sent] of [[`Content-Length: ${body.length}`, body], ['Transfer-Encoding: chunked', chunks]]) assert.deepEqual(await send(size, sent, n), [200, true], `${size}, ${n} at a time`)
+  })
+  test('SYS-749 how full the drives are', async () => {
+    const { json } = await api.get('/System/Info/Storage'), { bsize, blocks, bavail } = statfsSync(server.dir), near = (a, b) => assert.ok(Math.abs(a - b) < 1e9, `${a} and ${b}`)
+    near(json.ProgramDataFolder.FreeSpace, bavail * bsize); near(json.ProgramDataFolder.UsedSpace, (blocks - bavail) * bsize); assert.equal(json.ProgramDataFolder.StorageType, 'Fixed'); assert.ok(json.ProgramDataFolder.DeviceId.startsWith('/'))
+    assert.deepEqual(Object.keys(json).sort(), ['CacheFolder', 'ImageCacheFolder', 'InternalMetadataFolder', 'Libraries', 'LogFolder', 'ProgramDataFolder', 'TranscodingTempFolder', 'WebFolder'])
+    const libraries = (await api.get('/Library/VirtualFolders')).json; assert.deepEqual(json.Libraries.map(l => [l.Name, l.Folders.map(f => f.Path)]).sort(), libraries.map(l => [l.Name, l.Locations]).sort())
   })
   test('SYS-744 SYS-745 DIFF-743 DIFF-744 what the dashboard offers to choose from', async () => {
     const all = async p => (await api.get(p)).json, one = (list, code) => list.find(l => l.ThreeLetterISOLanguageName === code || l.ThreeLetterISORegionName === code)
@@ -469,6 +475,11 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('SYS-3 paths ignore case and IDs may have dashes', async () => {
     const { Id } = await api.movie('Red Tide'), dashed = Id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
     assert.equal((await api.get(`/iTEMS/${Id}`)).json.Id, Id); assert.equal((await api.get(`/Items/${dashed}`)).json.Id, Id)
+  })
+  test('SYS-1220 a long list is compressed for those who take it', async () => {
+    const ask = how => api.get('/Items?recursive=true', { headers: { 'Accept-Encoding': how } }), small = await ask('gzip'), plain = await ask('identity')
+    assert.deepEqual([small, plain].map(r => [r.headers.get('content-encoding'), r.headers.get('vary')]), [['gzip', 'Accept-Encoding'], [null, 'Accept-Encoding']])
+    assert.deepEqual(small.json, plain.json)
   })
   test('SYS-4 a malformed ID is 400', async () => assert.equal((await api.get('/Items/not-an-id')).status, 400))
   test('BROWSE-1 libraries appear as views', async () => {
@@ -1255,6 +1266,43 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
+describe('scanning music', { concurrency: false }, () => {
+  before(signedIn)
+  after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
+  test('MUSIC-1 artists, albums and tagged songs', async () => {
+    const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
+    const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
+      LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
+        TypeOptions: types.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
+    })
+    assert.equal(r.status, 204)
+    const list = async type => (await api.items(`recursive=true&includeItemTypes=${type}&fields=ParentId,Genres`)).Items
+    await scan(api, 'the four songs', async () => {
+      const songs = await list('Audio')
+      return songs.length === 4 && songs.every(i => i.RunTimeTicks > 0)
+    })
+    const artists = await list('MusicArtist'), albums = await list('MusicAlbum'), songs = await list('Audio')
+    assert.deepEqual(artists.map(i => i.Name).sort(), ['Copper Finch', 'Reed Trio'])
+    assert.deepEqual(albums.map(i => i.Name).sort(), ['Low Water', 'Night Train', 'Wind Map'])
+    assert.deepEqual(songs.map(i => i.Name).sort(), ['East Wind', 'Platform Six', 'Sand Flats', 'The Ferry'])
+    for (const song of songs) {
+      const album = albums.find(i => i.Id === song.ParentId)
+      assert.equal(song.MediaType, 'Audio')
+      assert.equal(song.AlbumId, album.Id)
+      assert.equal(song.Album, album.Name)
+      assert.equal(song.AlbumArtist, artists.find(i => i.Id === album.ParentId).Name)
+    }
+    const low = albums.find(i => i.Name === 'Low Water'), guest = songs.find(i => i.Name === 'The Ferry')
+    assert.equal(low.RunTimeTicks, 160000000)
+    assert.deepEqual(low.Artists.slice().sort(), ['Copper Finch', 'Reed Trio'])
+    assert.deepEqual(guest.Artists, ['Reed Trio'])
+    assert.equal(guest.AlbumArtist, 'Copper Finch')
+    assert.equal(guest.IndexNumber, 2)
+    assert.equal(guest.ProductionYear, 2017)
+    assert.deepEqual(guest.Genres, ['Folk'])
+  })
+})
+
 describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () => {
   const dir = join(tmp, 'tongues'), srt = '1\n00:00:01,000 --> 00:00:03,000\nx\n', id = {}; let usual
   // `*` is default and `!` forced. The last part are files beside the film.
@@ -1424,6 +1472,22 @@ describe('watch state', { concurrency: false }, () => {
       const look = (await stranger.get('/Branding/Configuration', { anonymous: true })).json; assert.deepEqual([look.LoginDisclaimer, look.CustomCss, look.SplashscreenEnabled], ['Hello <b>', 'body { color: red }', false])
       for (const css of ['/Branding/Css', '/Branding/Css.css']) { const r = await stranger.get(css, { anonymous: true }); assert.equal(r.text, 'body { color: red }'); assert.match(r.headers.get('content-type'), /^text\/css/) }
     } finally { await save(usual); await save({}, `${at}/Branding`); await api.del(`/Users/${reader.userId}`) }
+  })
+  test('SYS-746 SYS-747 SYS-748 DIFF-746 DIFF-747 the scan as a task', async () => {
+    const T = '/ScheduledTasks', id = '7738148ffcd07979c7ceb148e06b3aed', one = async () => (await api.get(`${T}/${id}`)).json, status = async p => (await p).status, idle = () => until('the end of the scan', async () => (await one()).State === 'Idle', 20000)
+    const heard = [], socket = new WebSocket(`${server.url.replace('http', 'ws')}/socket?ApiKey=${api.token}&deviceId=${api.device}`); socket.onmessage = m => { const { MessageType, Data } = JSON.parse(m.data); if (MessageType === 'ScheduledTasksInfo') heard.push(Data.find(t => t.Id === id).State) }
+    await new Promise((ok, no) => { socket.onopen = ok; socket.onerror = no }); socket.send('{"MessageType":"ScheduledTasksInfoStart","Data":"0,1000"}')
+    try {
+      await idle(); const all = (await api.get(`${T}?isHidden=false`)).json, scanning = all.find(t => t.Key === 'RefreshLibrary'); assert.equal(all.length, differs({ jellyfin: 18, peebee: 1 }));
+      const { LastExecutionResult: last, ...rest } = await one(); assert.deepEqual(rest, { Name: 'Scan Media Library', State: 'Idle', Id: id, Triggers: [{ Type: 'IntervalTrigger', IntervalTicks: 432000000000 }], Description: 'Scans your media library for new files and refreshes metadata.', Category: 'Library', IsHidden: false, Key: 'RefreshLibrary' }); assert.deepEqual(scanning, { ...rest, LastExecutionResult: last })
+      assert.deepEqual([last.Status, last.Name, last.Key, last.Id], ['Completed', rest.Name, rest.Key, id]); assert.ok(Date.parse(last.StartTimeUtc) <= Date.parse(last.EndTimeUtc) && Date.now() - Date.parse(last.EndTimeUtc) < 600000)
+      heard.length = 0; assert.equal(await status(api.post(`${T}/Running/${id}`)), 204)
+      await until('a new result', async () => { const t = await one(); return t.State === 'Idle' && t.LastExecutionResult.StartTimeUtc > last.StartTimeUtc }, 20000); await until('word of it', () => heard.includes('Running') && heard.at(-1) === 'Idle', 5000)
+      for (const [call, nobody] of [[api.post(`${T}/Running/${NOWHERE}`), 404], [api.del(`${T}/Running/${NOWHERE}`), 404], [api.get(`${T}/${NOWHERE}`), 404], [api.post(`${T}/${NOWHERE}/Triggers`, []), 404], [api.del(`${T}/Running/${id}`), differs({ jellyfin: 500, peebee: 204 })]]) assert.equal(await status(call), nobody)
+      // When it runs.
+      const set = async t => [await status(api.post(`${T}/${id}/Triggers`, t)), (await one()).Triggers], plan = [{ Type: 'DailyTrigger', TimeOfDayTicks: 72000000000 }, { Type: 'WeeklyTrigger', TimeOfDayTicks: 0, DayOfWeek: 'Sunday', MaxRuntimeTicks: 36000000000 }, { Type: 'IntervalTrigger', IntervalTicks: 9000000000 }, { Type: 'StartupTrigger' }]
+      assert.deepEqual(await set(plan), [204, plan]); for (const bad of [[{ Type: 'Moon' }], [{ Type: 'IntervalTrigger' }], [{ Type: 'DailyTrigger' }], {}]) assert.deepEqual(await set(bad), [400, plan]); assert.deepEqual(await set([]), [204, []])
+    } finally { await api.post(`${T}/${id}/Triggers`, [{ Type: 'IntervalTrigger', IntervalTicks: 432000000000 }]); socket.close() }
   })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
@@ -2096,7 +2160,8 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
   })
   test('SYS-5 everything survives a restart', async () => {
     await extraOne(); const usual = (await api.get('/System/Configuration')).json; await api.post('/System/Configuration', { ...usual, ServerName: 'Reef', MaxResumePct: 80 })
-    const look = async () => { const m = await has('Extra One'), kept = (await api.get('/System/Configuration')).json; return { server: (await api.get('/System/Info/Public')).json.Id, name: [kept.ServerName, kept.MaxResumePct], films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
+    await api.post('/ScheduledTasks/7738148ffcd07979c7ceb148e06b3aed/Triggers', [{ Type: 'DailyTrigger', TimeOfDayTicks: 0 }])
+    const look = async () => { const m = await has('Extra One'), kept = (await api.get('/System/Configuration')).json; return { server: (await api.get('/System/Info/Public')).json.Id, name: [kept.ServerName, kept.MaxResumePct], task: await until('the scan', async () => { const t = (await api.get('/ScheduledTasks/7738148ffcd07979c7ceb148e06b3aed')).json; return t.State === 'Idle' && [t.Triggers, t.LastExecutionResult.Status] }), films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
     const earlier = await look(); assert.deepEqual(earlier.name, ['Reef', 80]); await server.restart(); assert.deepEqual(await look(), earlier); await api.post('/System/Configuration', usual)
   })
   test('LIB-9 DIFF-18 a drive that is not there', async () => {

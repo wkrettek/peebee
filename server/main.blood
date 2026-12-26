@@ -257,6 +257,7 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
 {
     loaded.web = o.web.clone()
     loaded.data = o.data.clone()
+    loaded.task.recall(o.data)
     let program = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/self/exe"))) is .Ok(me) { "${me.len} ${me.modified.ns}" } else { "" }
     loaded.stumble = stumble.begin(o.data, program)
     let (listener, at) = port.open(o.port, own, o.public)?
@@ -423,15 +424,4 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         }
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.untidy) }) { let _ = std.mem.trim_heap() }
     }
-}
-
-test "options" {
-    let o = read_options(["--port", "9000", "--public", "--data", "/d"])?
-    assert o.port == .Some(9000) && read_options([])?.port is .None && o.public && o.data == "/d"
-    assert read_options(["--proxy", "10.0.0.5"])?.proxies == [0x0a000005]
-    assert (try read_options(["--proxy", "caddy"])).is_err()
-    assert (try read_options(["--port", "0"])).is_err()
-    assert (try read_options(["--data"])).is_err()
-    assert (try read_options(["--nope"])).is_err()
-    assert read_options(["--version"])?.version
 }

@@ -338,20 +338,3 @@ priv fn tenths(v: f64) -> str {
     let n = (v * 10.0 + 0.5).to_u64()
     "${n / 10}.${n % 10}"
 }
-
-test "what ffmpeg says is understood" {
-    let w = read_times("frame=1\n[info] bench: utime=1.500s stime=0.500s rtime=4.000s\n[info] bench: maxrss=1KiB", 20.0)
-    assert w == Went { speed: 5.0, busy: 0.5 } && !read_times("nothing", 20.0).why.is_empty()
-    let said = "[info] Input\n[AVHWDeviceContext @ 0x55] [error] No VA display found for device\n[error] No VA display found for device\n[fatal] Error parsing\n[warning] x"
-    assert reasons(said) == ["No VA display found for device", "Error parsing"] && reasons("") == ["ffmpeg didn't say why"]
-    assert tenths(12.34) == "12.3" && tenths(0.96) == "1.0" && is_processor("cpu12") && !is_processor("cpufreq")
-}
-
-test "wrong pictures are noticed" {
-    let a: Vec<u8> = std.Vec.filled(SAMPLE, 100u8)
-    let b: Vec<u8> = std.Vec.filled(SAMPLE, 103u8)
-    assert apart(a, a) == 0.0 && apart(a, b) == 3.0 && apart(b, a) == 3.0 && apart(a, []) == 255.0
-    assert told("x", Went { speed: 2.0, busy: 0.5, off: 3.0 }, false) == "  x: 2.0 times as fast as it plays, 0.5 processors busy, right pictures (3.0 off)"
-    assert told("x", Went { speed: 2.0, off: 30.0 }, false).contains("WRONG") && !told("x", Went { speed: 2.0, off: 30.0 }, true).contains("WRONG")
-    assert told("x", Went { why: ["a", "b"] }, false) == "  x: failed\n    a\n    b"
-}

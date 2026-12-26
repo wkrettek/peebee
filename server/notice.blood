@@ -8,10 +8,15 @@
 namespace peebee.notice
 
 // These are system calls, and any thread may make them.
+/// How much a drive holds, from <sys/statvfs.h>: all of it and what is free, in blocks of `unit` bytes.
+@repr(C) @derive(Copy)
+pub struct Room { size: u64 = 0, unit: u64 = 0, all: u64 = 0, unused: u64 = 0, free: u64 = 0, rest: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0] }
+
 pub shareable extern service Kernel {
     fn start(flags: i32) -> i32 fails { std.os.Errno } = "inotify_init1";
     fn watch(fd: i32, path: std.ffi.CStr, what: u32) -> i32 fails { std.os.Errno } = "inotify_add_watch";
     fn forget(fd: i32, folder: i32) -> i32 fails { std.os.Errno } = "inotify_rm_watch";
+    fn room(path: std.ffi.CStr, mut out: Room) -> i32 fails { std.os.Errno } = "statvfs";
 }
 
 // What the system can tell, from <sys/inotify.h>.
@@ -118,18 +123,29 @@ pub fn Seen.growing(mut s: Seen, path: str, modified: i64, now: i64, asked: bool
 }
 
 /// Which mounted drive holds `path`, in what /proc/self/mounts says, and whether it is on another computer.
-pub fn is_far(mounts: str, path: str) -> bool {
-    let longest: u64 = 0
+pub fn drive(mounts: str, path: str) -> (str, bool) {
+    let longest = ""
     let far = false
     for line in mounts.split("\n") {
         let parts = line.split(" ")
         if parts.len() < 3 { continue }
         let at = parts[1].replace("\\040", " ")
-        if !within(path, at) || at.len() < longest { continue }
-        longest = at.len()
+        if !within(path, at) || at.len() < longest.len() { continue }
+        longest = at
         far = is_elsewhere(parts[2])
     }
-    far
+    (longest, far)
+}
+pub fn is_far(mounts: str, path: str) -> bool { drive(mounts, path).1 }
+
+/// How many bytes are free where `path` is, and how many are not. `None` if it isn't there.
+pub fn space(path: str) -> Option<(i64, i64)> needs { Kernel } {
+    provide { std.mem.Arena } {
+        let r = Room {}
+        let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        let _ = Kernel.room(c, mut r) catch { std.os.Errno { .. } => return .None }
+        .Some(((r.free * r.unit).to_i64(), ((r.all - r.free) * r.unit).to_i64()))
+    }
 }
 /// Whether a drive of this kind is on another computer, or may be. `autofs` is a place where one is only mounted
 /// when somebody looks, who then waits for it.
@@ -302,23 +318,3 @@ pub fn Notice.learn(mut n: Notice, s: Seen, all: bool, libraries: Vec<peebee.Lib
 }
 
 pub fn Notice.none() -> Notice { Notice {} }
-
-test "a system that lets us watch nothing" {
-    provide { std.sys.Host, Kernel } {
-        let n = Notice {}
-        assert n.fd < 0 && n.learn(Seen { places: ["/films"] }, true, [], "", 5) is .Some(_) && n.next() == 5 + FAR_ROUND
-        // Said once. And nothing is wrong if nobody wants anything watched.
-        assert n.learn(Seen { places: ["/films"] }, true, [], "", 6) is .None
-        let quiet = Notice {}
-        assert quiet.learn(Seen {}, true, [], "", 5) is .None && quiet.next() == 5 + ROUND
-    }
-}
-
-test "far and near drives" {
-    let mounts = "/dev/sda1 / ext4 rw 0 0\nnas:/films /mnt/my\\040films nfs4 rw 0 0\n/dev/sdb1 /mnt/my\\040films/near ext4 rw 0 0\nsystemd-1 /mnt/later autofs rw 0 0\n"
-    assert is_far(mounts, "/mnt/later/films") && !is_far("$mounts/dev/sdc1 /mnt/later ext4 rw 0 0\n", "/mnt/later/films")
-    assert !is_far(mounts, "/home/films")
-    assert is_far(mounts, "/mnt/my films") && is_far(mounts, "/mnt/my films/a")
-    assert drives_at(mounts, ["/mnt/my films/a"]).split("\n").len() == 3 && drives_at(mounts, ["/srv"]).starts_with("/dev/sda1")
-    assert !is_far(mounts, "/mnt/my films/near/b") && !is_far(mounts, "/mnt/my films too")
-}

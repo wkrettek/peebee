@@ -71,6 +71,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-743 | Which languages the server itself can speak (`/Localization/Options`) | 105 | English | Its messages are only in English |
 | DIFF-744 | The countries to choose from | 140, without Ghana and Cuba | every country in ISO 3166 | People live in the others too |
 | DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
+| DIFF-746 | Stopping a task that isn't running | 500 | 204, nothing happens | It may just have finished |
+| DIFF-747 | The tasks there are | twenty, most of them for what Peebee does by itself or doesn't have | the scan of the libraries | A button that does nothing helps nobody |
 | DIFF-750 | A playlist with films that someone may not see | shows them | leaves them out | A limit that a playlist gets around is none |
 | DIFF-751 | Someone else's private playlist, in `/Items?ids=` | gives its name | leaves it out | It is private |
 | DIFF-752 | A new collection with the name of one there is | empties that one and puts the new films in | is a second one | Nobody asked for the first to go |
@@ -237,14 +239,19 @@ names, users and what anyone watches are never sent.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 | SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
+| SYS-1220 | A long answer in JSON is compressed for an app that says it takes gzip, and for no other. |
 | SYS-740 | An administrator can change the server's settings (`/System/Configuration`, and groups such as `/System/Configuration/encoding`), and they survive a restart. What is left out goes back to the usual, what nobody knows is dropped, and something of the wrong kind is 400. Everyone who is signed in can read them, as apps do. |
 | SYS-741 | `ServerName` is what the server calls itself. Apps that look for servers on the network hear the new name after the next start. |
 | SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |
 | SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
 | SYS-744 | The languages and countries to choose from come with their ISO codes. |
 | SYS-745 | There are no plugins, so those lists are empty. |
+| SYS-746 | An administrator sees the scan of all libraries as a task (`/ScheduledTasks`): whether it runs, when it last began and ended, and how that went, also after a restart. They can start it and stop it. What a stopped scan found is left for the next one. |
+| SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
+| SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
+| SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
 
-The other settings are kept and shown again, but do nothing yet.
+One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 
 ### What existing apps ask for
 
@@ -429,6 +436,10 @@ The test library in `music/` has four tracks on three albums by two album artist
 One track has a guest artist. The filenames leave out the titles so that a test can
 tell whether the scanner read the tags. Each track plays a different steady tone.
 
+| ID | Behaviour |
+|---|---|
+| MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
+
 ### Images
 
 | ID | Behaviour |
@@ -518,6 +529,8 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 | HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
+| HLS-1341 | When an administrator chooses VA-API as hardware acceleration, in the settings as in Jellyfin (`HardwareAccelerationType` and `VaapiDevice` in `encoding`), a picture that has to be encoded is read, made smaller and encoded on that graphics chip, from the next film on. As in Jellyfin it is off until then. HDR and drawn-in subtitles are done in software for now, and so is everything with the other kinds of acceleration. |
+| HLS-1342 | If the chip isn't there, refuses a film, stops in the middle, or keeps a viewer waiting for 10 s, the film goes on in software at the same place, with every second right, and the log says so. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
 | HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
@@ -602,7 +615,7 @@ CPU and memory are for all of Chrome's processes, so most of the floor is Chrome
 
 | ID | Behaviour | Jellyfin | Floor | First target |
 |---|---|---|---|---|
-| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 2,115 KB, 1,340 and 1,144 ms | 1 KB, 43 and 37 ms | 400 KB, 100 and 70 ms |
+| PERF-11 | What the sign-in screen loads, and its time on a first and a later visit | 120 requests, 2,115 KB, 1,340 and 1,144 ms | 2 requests, 1 KB, 43 and 37 ms | 13 requests, 400 KB, 100 and 70 ms |
 | PERF-12 | From a press to the library, to a film, and back | 1,168, 164 and 360 ms | 136, 29 and 50 ms | one frame more than the floor |
 | PERF-13 | Scrolling 6,000 pixels of posters: late frames, and CPU | 23%, 4.2 s | 0%, 1.7 s | 1%, 1.5 times the floor |
 | PERF-14 | Memory after scrolling, and while playing | 784 and 610 MB | 597 and 593 MB | 100 MB more than the floor |

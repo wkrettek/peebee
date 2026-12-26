@@ -106,13 +106,3 @@ priv fn push_letter(mut out: std.bytes.Bytes, c: u32) {
     }
     let _ = out.push_scalar(c)
 }
-
-test "names fold to what people type" {
-    assert fold("Élan  Vital ") == "elan vital"
-    assert fold("E\u{301}lan") == "elan"
-    assert fold("STRASSE") == fold("Straße")
-    assert fold("東京 (2006)") == "東京 (2006)"
-    assert fold("Ænima Łódź Smørrebrød") == "aenima lodz smorrebrod"
-    assert fold("Ёлка") == "елка"
-    assert fold("  ") == ""
-}

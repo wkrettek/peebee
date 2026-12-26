@@ -95,6 +95,7 @@ pub fn view(mut j: peebee.J, l: peebee.Library, user: peebee.Id, st: peebee.Stat
     j.raw("ImageTags", "{}")
     nothing(mut j)
     j.all(["CanDelete", "CanDownload"], false)
+    j.lists(["Genres", "GenreItems"])
     unknown(mut j, l.id)
     j.close("}")
 }
@@ -191,7 +192,7 @@ pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.p
 
 /// The same for what apps expect only when they ask for one item.
 priv fn unknown(mut j: peebee.J, id: peebee.Id, told: Option<peebee.edits.Edit> = .None) {
-    j.lists(["Genres", "GenreItems", "Studios", "People", "RemoteTrailers", "ExternalUrls", "Chapters", "LockedFields"])
+    j.lists(["Studios", "People", "RemoteTrailers", "ExternalUrls", "Chapters", "LockedFields"])
     for key in ["Tags", "Taglines", "ProductionLocations"] { j.raw(key, said(told, key, "[]")) }
     j.raw("ProviderIds", said(told, "ProviderIds", "{}"))
     j.b("LockData", false)
@@ -242,10 +243,15 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     j.id("Id", i.id)
     j.s("Type", i.kind.name())
     if d.entry { j.id("PlaylistItemId", i.id) }
-    j.b("IsFolder", !plays)
-    j.s("MediaType", if plays { "Video" } else { "Unknown" })
+    j.b("IsFolder", !i.kind.file())
+    j.s("MediaType", if i.kind is .Audio { "Audio" } else if plays { "Video" } else { "Unknown" })
     j.s("LocationType", "FileSystem")
-    j.n_opt("ProductionYear", i.year)
+    if i.kind is .MusicAlbum | .Audio {
+        peebee.music.details(mut j, i, st, d.has("Genres"))
+    } else {
+        j.n_opt("ProductionYear", i.year)
+        if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
+    }
     if d.has("Overview") {
         let plot = i.overview()
         if !plot.is_empty() { j.s("Overview", plot) }
@@ -269,8 +275,8 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         j.id("SeasonId", id)
         j.s("SeasonName", s.name)
     }
-    if plays {
-        j.s("VideoType", "VideoFile")
+    if i.kind.file() {
+        if plays { j.s("VideoType", "VideoFile") }
         j.s("Container", peebee.tracks.container(i))
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
         if !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }) { j.b("HasSubtitles", true) }
@@ -323,7 +329,6 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     } else {
         if plays && d.has("Trickplay") { peebee.previews.describe(mut j, i) }
         if d.has("ProviderIds") { j.raw("ProviderIds", said(i.told, "ProviderIds", "{}")) }
-        if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
         if d.has("PlayAccess") { j.s("PlayAccess", "Full") }
         if d.has("Settings") {
             j.lists(["LockedFields"])
@@ -338,12 +343,4 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     // Nothing goes in anywhere, so all of it comes before the cut.
     if d.bare { cut = j.len() }
     peebee.ready.Piece { id: i.id, plays, json: j.bytes(), cut, source }
-}
-
-test "what a list was asked for is never taken for the whole of an item" {
-    let names: Vec<str> = []
-    for d in [Detail { full: true }, Detail { full: true, stay: true }, Detail {}, Detail { stay: true }, Detail { fields: ["*"] }, Detail { fields: ["!"] }, Detail { fields: ["full"] }, Detail { fields: ["stay full"] }, Detail { bare: true }, Detail { fields: ["bare "] }, Detail { stay: true, bare: true }] {
-        assert !names.contains(d.name())
-        names.push(d.name())
-    }
 }

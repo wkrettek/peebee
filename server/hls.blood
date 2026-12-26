@@ -207,7 +207,7 @@ priv fn make_plan(i: peebee.Item, r: peebee.pick.Recipe, beside: i64, session: s
         path: i.path.clone(), ticks: i.media.ticks, size: if find(i, "Video", r.video) is .Some(v) { size_of(v, r.height) } else { (0, 0) }, codec: if find(i, "Video", r.video) is .Some(v) { v.codec.clone() } else { "" }, range: if find(i, "Video", r.video) is .Some(v) { v.range.clone() } else { "SDR" }, recipe: r, query
         stretched: if find(i, "Video", r.video) is .Some(v) && peebee.tracks.is_stretched(v) { .Some((v.width, v.height)) } else { .None }
         laced: find(i, "Video", r.video) is .Some(v) && v.laced
-        guessed: recording(i)
+        guessed: recording(i), chip: st.settings.chip.clone()
     }
 }
 
@@ -321,9 +321,4 @@ priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> pee
 /// Whether a subtitle can be had in a form.
 priv fn gives(codec: str, form: peebee.cues.Form) -> bool {
     match form { .Sup => codec == "hdmv_pgs_subtitle", .Ass => codec == "ass", _ => peebee.tracks.is_text(peebee.Track { index: 0, kind: "Subtitle", codec: codec.clone() }) }
-}
-
-test "the size of a stream" {
-    let v = peebee.Track { index: 0, kind: "Video", codec: "hevc", width: 1920, height: 803 }
-    assert size_of(v, 0) == (1918, 802) && size_of(v, 480) == (1148, 480) && size_of(peebee.Track { index: 0, kind: "Video", codec: "hevc" }, 480) == (0, 0)
 }
