@@ -121,6 +121,21 @@ pub fn say_free(run: u64, picture: u64) -> std.bytes.Bytes {
     finish(move b)
 }
 
+/// The sound before `place` was taken out of the ring, or isn't wanted any more.
+pub fn say_heard(run: u64, place: u64) -> std.bytes.Bytes {
+    let b = begin(9, run)
+    b.push_u64_le(place)
+    finish(move b)
+}
+/// Another sound track, or the usual one, from `at_us` on. The pictures go on.
+pub fn say_track(run: u64, voice: u64, at_us: i64, track: Option<u64>) -> std.bytes.Bytes {
+    let b = begin(4, run)
+    b.push_u64_le(voice)
+    b.push_u64_le(bits(at_us))
+    b.push_u32_le(match track { .Some(n) => small(n), .None => 4294967295 })
+    finish(move b)
+}
+
 fn le(b: [u8], at: u64, n: u64) -> u64 {
     let x: u64 = 0
     for i in 0..n { x = x | b[at + i].to_u64() << (8 * i) }

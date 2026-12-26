@@ -29,6 +29,10 @@ struct Loan { slot: u64, cursor: Cursor }
 @derive(Copy)
 struct Reader { run: u64, next: u64, lent: u64 = 0, due: bool = true }
 
+/// Sound in the ring, and when it belongs.
+@derive(Copy, Eq, Show)
+pub struct Heard { pub at_us: i64, pub place: u64, pub frames: u64 }
+
 @derive(Copy, Eq, Show)
 pub enum State { Opening, Seeking, Ready, Failed { code: u64 } }
 
@@ -53,6 +57,10 @@ pub struct Core {
     pub goal: Option<Goal> = .None
     pub tracks: Vec<Track> = []
     run: u64 = 0, voice: u64 = 0
+    /// Which sound track, if somebody chose one.
+    track: Option<u64> = .None
+    /// Sound that lies in the ring and waits, up to where the helper filled it, and up to where it was given back.
+    sounds: Vec<Heard> = [], filled: u64 = 0, freed: u64 = 0
     /// Only the newest goal waits, so an old jump never stands in line.
     unsaid: Option<Goal> = .None
     out: Vec<std.bytes.Bytes> = []
@@ -85,6 +93,9 @@ pub fn Core.renew(mut c: Core) {
     c.readers = [.None, .None]
     c.tracks = []
     c.newest = 0
+    c.sounds = []
+    c.filled = 0
+    c.freed = 0
     if c.goal is .Some(g) { c.jump(g.at_us, g.mode) }
 }
 
@@ -106,10 +117,39 @@ pub fn Core.died(mut c: Core) -> bool {
 pub fn Core.jump(mut c: Core, at_us: i64, mode: Mode) {
     c.run += 1
     c.voice += 1
-    let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode }
+    c.hush()
+    let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode, track: c.track }
     c.goal = .Some(g)
     c.unsaid = .Some(g)
     if c.state == .Ready { c.state = .Seeking }
+}
+
+/// Takes sound track `track`, a stream of the film, from `at_us` on. The pictures go on as they are.
+pub fn Core.choose(mut c: Core, track: Option<u64>, at_us: i64) {
+    c.track = track
+    if c.goal is .None { return }
+    c.voice += 1
+    c.hush()
+    // A place that wasn't said yet says it too.
+    if c.unsaid is .Some(g) { c.unsaid = .Some(Goal { voice: c.voice, track, ..g }) } else { c.out.push(say_track(c.run, c.voice, std.num.clamp(at_us, 0, LONGEST_US), track)) }
+}
+
+/// The next piece of sound. It may be read until [[Core.took_sound]] gives its room back.
+pub fn Core.sound(c: Core) -> Option<Heard> { if c.sounds.is_empty() { .None } else { .Some(c.sounds[0]) } }
+pub fn Core.took_sound(mut c: Core) {
+    if c.sounds.is_empty() { return }
+    let h = c.sounds.remove(0) ?? return
+    c.free(h.place + h.frames)
+}
+/// Sound of another place, or of another track, isn't wanted any more.
+fn Core.hush(mut c: Core) {
+    c.sounds = []
+    c.free(c.filled)
+}
+fn Core.free(mut c: Core, place: u64) {
+    if place <= c.freed { return }
+    c.freed = place
+    c.out.push(say_heard(c.run, place))
 }
 
 /// What the helper should hear next. `heard` takes it away.
@@ -268,7 +308,12 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
                 acts.push(.Arrived { at_us: picture.at_us })
             }
         }
-        .Sound { run, voice, at_us: _, place: _, frames: _ } => if run > c.run || voice > c.voice { return .None }
+        .Sound { run, voice, at_us, place, frames } => {
+            // Pieces follow each other in the ring, and never go over what wasn't given back.
+            if run > c.run || voice > c.voice || place != c.filled || place + frames - c.freed > c.shape.sound_frames { return .None }
+            c.filled = place + frames
+            if run == c.run && voice == c.voice { c.sounds.push(Heard { at_us, place, frames }) } else { c.free(c.filled) }
+        }
         .Seam { file: _, byte: _, before_us: _, after_us: _ } => {}
         .End { run, cursor } => {
             if run > c.run { return .None }

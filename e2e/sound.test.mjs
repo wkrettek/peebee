@@ -1,7 +1,8 @@
 // The sound of our own Linux player, recorded behind the sound server. Runs with e2e/run.sh sound.
 import { after, before, describe, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { RATE, Room, apart, clicks, film, hum, loud, play } from './ear.mjs'
@@ -56,5 +57,45 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     writeFileSync(file('hurt'), Buffer.from(b.buffer)); const { room, p } = await heard(['0:at=0', '3700:end'], 'hurt'), x = room.heard()
     assert.ok(x.every(v => Math.abs(v) <= 1), 'too loud, or not a number'); const at = s => Math.round((p.began() + s * 1e9 - room.zero) / 1e9 * RATE)
     assert.ok(x.slice(at(1.1), at(1.9)).every(v => v === 0), 'what is not a number is heard'); assert.ok(Math.abs(x[at(3.5)] - .1) < .001, 'what comes after it is wrong')
+  })
+})
+
+// The helper gives the sound, and `clients/film/try/hear.c` plays the app's part. clients/film/build.sh makes the helper.
+const HELPER = join(import.meta.dirname, '../build/peebee-film')
+describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSync(HELPER) && 'run clients/film/build.sh first' }, () => {
+  const films = mkdtempSync(join(tmpdir(), 'heard-')), at = n => join(films, n), ffmpeg = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a], { maxBuffer: 1 << 30 })
+  const PICTURE = ['-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=24:d=30'], SOUND = () => ['-f', 'f32le', '-ar', '48000', '-ac', '2', '-t', '30', '-i', at('chirps')], CODE = ['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '96']
+  const left = b => { const all = new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); return Float32Array.from({ length: all.length / 2 }, (_, i) => all[2 * i]) }
+  // How far each second's chirp is from its place, in milliseconds, if the sound begins at `from`.
+  const places = (x, from) => Object.assign(Object.create(Room.prototype), { zero: 0, heard: () => x }).marks().map(m => ({ second: m.second, off: from + m.at / 1e6 - m.second * 1000 }))
+  const hear = (name, seconds, ...what) => {
+    const out = at(`${name}.out`), said = execFileSync(at('hear'), [HELPER, at(name), out, `${seconds}`, ...what.map(String)], { encoding: 'utf8', timeout: 60000 }); assert.match(said, /exit 0\n$/)
+    return said.split('\n').filter(l => l.startsWith('sound')).map((l, i) => { const [, picture, from, frames, holes] = l.split(' ').map(Number); return { picture, from, frames, holes, sound: left(readFileSync(`${out}.${i}`)) } })
+  }
+  before(() => { film(at('chirps'), 45); execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', at('hear'), join(import.meta.dirname, '../clients/film/try/hear.c')]) })
+  after(() => rmSync(films, { recursive: true, force: true }))
+  const KINDS = { 'aac.mp4': ['aac'], 'eac3.mp4': ['eac3', '-ac', '6'], 'alac.mp4': ['alac'], 'low.mp4': ['aac', '-ar', '44100', '-ac', '1'], 'aac.mkv': ['aac'], 'ac3.mkv': ['ac3', '-ac', '6'], 'dts.mkv': ['dca', '-strict', '-2', '-ac', '6'],
+    'truehd.mkv': ['truehd', '-strict', '-2'], 'opus.mkv': ['libopus'], 'vorbis.mkv': ['libvorbis'], 'flac.mkv': ['flac'], 'mp3.avi': ['libmp3lame'], 'aac.ts': ['aac'], 'mp2.ts': ['mp2'] }
+  for (const [name, how] of Object.entries(KINDS))
+  test(`APP-34944 ${name}`, () => {
+    ffmpeg(...PICTURE, ...SOUND(), ...CODE, '-c:a', ...how, at(name))
+    // Some containers don't say how late the sound is, so each film is held against what ffmpeg makes of it: how
+    // far the sound is from the first picture, which is what people see on the lips.
+    const { streams } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=start_time', '-of', 'json', at(name)]))
+    const usual = places(left(ffmpeg('-copyts', '-i', at(name), '-map', '0:a', '-af', 'aresample=async=1:first_pts=0', '-t', '6', '-ac', '2', '-ar', '48000', '-f', 'f32le', '-')), -1000 * streams[0].start_time)[2].off
+    const heard = hear(name, 2.2, 10e6, 20.5e6, 0, 5013000), first = heard[2].picture / 1000
+    for (const { picture, from, holes, sound } of heard) {
+      assert.ok(from >= picture - 1000 && from - picture < 50000, `picture at ${picture} µs, sound from ${from}`); assert.equal(holes, 0)
+      const found = places(sound, from / 1000); assert.ok(found.length >= 1 && found[0].second <= from / 1e6 + 1.01, 'a second is missing'); assert.deepEqual(found.filter(m => !(Math.abs(m.off - first - usual) < 6)), [])
+    }
+  })
+  test('APP-34945 another sound track, and jumps that overtake each other', () => {
+    ffmpeg(...PICTURE, ...SOUND(), '-f', 'lavfi', '-i', 'sine=f=700:r=48000:d=30', '-map', '0:v', '-map', '1:a', '-map', '2:a', ...CODE, '-c:a', 'aac', at('two.mkv'))
+    const x = [15e6]; let s = 1; const any = n => (s = (s * 1103515245 + 12345) % 2147483648, Math.floor(s / 2147483648 * n))
+    for (let i = 0; i < 300; i++) x.push(any(4) ? any(29e6) : `t:${1 + any(2)}`, `w:${any(4) ? any(10) : any(60)}`)
+    const all = hear('two.mkv', 1.2, ...x, 't:1', 11.9e6, 't:2'), [chirps, tone] = all.slice(-2)
+    assert.deepEqual(places(chirps.sound, chirps.from / 1000).map(m => [m.second, Math.abs(m.off) < 6]), [[12, true]]); assert.ok(Math.abs(tone.from - chirps.from) < 1000); assert.equal(places(tone.sound, 0).length, 0)
+    let up = 0; for (let i = 1; i < 48000; i++) if (tone.sound[i] >= 0 && tone.sound[i - 1] < 0) up++; assert.ok(Math.abs(up - 700) < 3, `${up} Hz`)
+    assert.ok(all.filter(o => o.frames > 0).length > 100, 'hardly any jump was heard')
   })
 })
