@@ -283,7 +283,7 @@ scenario('APP-10 home shows only rows that have something', async () => {
   const list = (await api.post('/Playlists', { Name: 'Mine', Ids: [(await movie('Long Drift')).Id], UserId: api.userId })).json.Id
   await home(); await app.see('Recently added', { role: 'heading' })
   assert.equal(await app.find('Continue watching'), undefined); assert.equal(await app.find('Next up'), undefined)
-  await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Playlists'), undefined); assert.equal((await api.del(`/Items/${list}`)).status, 204)
+  await app.see('Playlists', { role: 'button' }); assert.equal(await app.find('Collections'), undefined); assert.equal((await api.del(`/Items/${list}`)).status, 204)
   await api.watchTo((await movie('Long Drift')).Id, 100); await api.watched((await api.episodes())[0].Id)
   app = await person.reopen()
   const rows = []; for (const n of ['Continue watching', 'Next up', 'Recently added']) rows.push((await app.see(n, { role: 'heading' })).y)
@@ -298,6 +298,17 @@ scenario('APP-12 titles leave out the year', async () => {
   await home(); await film('Red Tide')
   await app.see('Red Tide', { role: 'heading' }); const all = (await app.text()).join('\n')
   assert.ok(!all.includes('(2019)'), all); assert.match(all, /\b2019\b/)
+})
+scenario('APP-1115 playlists and collections', async () => {
+  const [tide, reef, drift] = await Promise.all(['Red Tide', 'Blue Reef', 'Long Drift'].map(async n => (await movie(n)).Id)), made = []
+  const cards = async () => (await app.buttons()).filter(b => FILMS.includes(b)).join()
+  try {
+    made.push((await api.post('/Playlists', { Name: 'Rainy days (2019)', Ids: [tide, reef, tide], UserId: api.userId })).json.Id); made.push((await api.post(`/Collections?name=Deep&ids=${drift},${reef}`)).json.Id)
+    await home(); await library('Playlists'); await app.click('Rainy days (2019)', 'button'); await app.see('Rainy days (2019)', { role: 'heading' }); await until('its own order', async () => await cards() === 'Red Tide,Blue Reef,Red Tide')
+    if (CLIENT === 'web') { await app.page.reload(); await app.see('Rainy days (2019)', { role: 'heading' }); await until('the same after reloading', async () => await cards() === 'Red Tide,Blue Reef,Red Tide') }
+    await app.click('Blue Reef', 'button'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Rainy days (2019)', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Playlists', { role: 'heading' }); await app.click('Back', 'button')
+    await library('Collections'); await app.click('Deep', 'button'); await app.see('Deep', { role: 'heading' }); await until('what is in it', async () => (await cards()).split(',').toSorted().join() === 'Blue Reef,Long Drift')
+  } finally { for (const id of made) await api.del(`/Items/${id}`) }
 })
 scenario('APP-13 search as you type', async () => {
   await home(); await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })

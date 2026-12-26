@@ -309,6 +309,8 @@ pub struct App {
     missed: bool = false
     pub me: Saved = Saved { server: "", token: "", user: "", name: "" }
     pub views: Vec<View> = []
+    /// The playlists and collections that were opened: see `lists.blood`.
+    lists: Map<str, ListKind> = Map.new()
     pub search: ui.TextField = ui.TextField {}
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
@@ -421,7 +423,7 @@ pub fn App.trail(a: App) -> Vec<str> {
             .AddLibrary => out.push("add-library")
             .People => out.push("people")
             .Person { id } => out.push("person/$id")
-            .Library { id, name: _ } => out.push("library/$id")
+            .Library { id, name: _ } => out.push(match a.lists.get_cloned(id) { .Some(.Playlist) => "playlist/$id", .Some(.Collection) => "collection/$id", .None => "library/$id" })
             .Page { id } => out.push("item/$id")
             .Player => out.push("play/${a.player.item}")
         }
@@ -452,6 +454,8 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
                 let name = if a.views.find_index({ v => v.id == id }) is .Some(n) { a.views[n].name.clone() } else { "" }
                 a.go(.Library { id, name })
             }
+            "playlist" => a.open_list(id, .Playlist, "")
+            "collection" => a.open_list(id, .Collection, "")
             "item" => a.go(.Page { id })
             "person" => if a.me.admin { a.go(.Person { id }) } else { return }
             "play" => {
@@ -530,6 +534,7 @@ fn App.leave(mut a: App, note: str) {
     a.unsaved = []
     a.me.user = ""
     a.views = []
+    a.lists = Map.new()
     a.shelves = []
     a.changes = []
     a.lost = .None
@@ -710,8 +715,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                     a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
                 }
                 for i in 0..items.len() {
-                    // There is no screen for playlists and collections yet.
-                    if items.at_view(i) is .Some(x) && text(x, "CollectionType") != "playlists" && text(x, "CollectionType") != "boxsets" { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
+                    if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
@@ -862,7 +866,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.after(std.time.millis(16), .Arrive { trip, tries: tries - 1 })
             }
         }
-        .Show(id) => a.go(.Page { id })
+        .Show(id) => a.open_item(id)
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
