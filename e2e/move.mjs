@@ -21,7 +21,6 @@ await tv.post('/Users/Configuration', { ...kid.Configuration, SubtitleMode: 'Alw
 const add = async (n, more) => { const u = (await admin.post('/Users/New', { Name: n, Password: `${n}-Pass` })).json, a = await admin.as(`${n}-tv`, n, `${n}-Pass`); assert.equal((await admin.post(`/Users/${u.Id}/Policy`, { ...u.Policy, ...more })).status, 204); return a }
 const dory = await add('dory', { EnableAllFolders: false, EnabledFolders: [(await admin.get('/UserViews')).json.Items.find(l => l.Name === 'Shows').Id], EnableContentDownloading: false, EnableRemoteAccess: false, MaxActiveSessions: 2, EnableAllDevices: false, EnabledDevices: ['dory-tv', 'new-dory'], AccessSchedules: [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }] }), hank = await add('hank', { IsDisabled: true })
 assert.equal((await admin.post(`/Items/${long.Id}`, { ...(await admin.item(long.Id)), OfficialRating: 'R' })).status, 204); await sleep(1500)
-const evening = (await tv.post('/Playlists', { Name: 'Evening', Ids: [long.Id, red.Id, long.Id], UserId: kid.Id, IsPublic: false, Users: [{ UserId: nemo.userId, CanEdit: false }] })).json.Id, numbers = (await admin.post(`/Collections?name=Numbers&ids=${red.Id},${(await tv.show()).Id}`)).json.Id; await sleep(1500)
 // Jellyfin writes mixed.collection for one library and no .collection file for the other.
 for (const [name, kind, files] of [['Together', 'mixed', ['Cove', 'Islands/Season 1/Islands S01E02']], ['Untyped', '', ['Dunes']]]) {
   const dir = join(server.dir, name)
@@ -37,6 +36,7 @@ await scan(admin, 'the mixed libraries', async () => (await videos()).filter(i =
 const island = (await videos()).find(i => i.SeriesName === 'Islands')
 await tv.watched(island.Id)
 await until('the episode to be watched', async () => (await tv.state(island.Id)).Played)
+const evening = (await tv.post('/Playlists', { Name: 'Evening', Ids: [long.Id, red.Id, long.Id], UserId: kid.Id, IsPublic: false, Users: [{ UserId: nemo.userId, CanEdit: false }] })).json.Id, numbers = (await admin.post(`/Collections?name=Numbers&ids=${red.Id},${(await tv.show()).Id}`)).json.Id; await sleep(1500)
 const nemoSaw = (await nemo.movies()).Items.map(i => i.Name).sort()
 const before = { id: (await tv.get('/System/Info/Public')).json.Id, long: await tv.state(long.Id), red: await tv.state(red.Id) }; await server.stop()
 
