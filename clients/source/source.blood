@@ -8,7 +8,7 @@ namespace peebee.source
 const PIECE: u64 = 65536
 /// After a fault it is tried again after so long, then twice as long, and so on.
 const AGAIN_MS: u64 = 250
-const LONGEST_MS: u64 = 5000
+const LONGEST_MS: u64 = 1000
 /// When nothing comes for so long, another request is tried. A drive that has to wake up takes about ten seconds.
 const SILENCE_MS: u64 = 20000
 
