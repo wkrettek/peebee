@@ -1,4 +1,4 @@
-/* First paused jump (#349). Inherited fds: 3 socket, 4 film, 5 pictures.
+/* First paused jump (#349). See film.h for the inherited descriptors.
  * One reader keeps taking goals and returns while the decoder is busy. */
 #include "film.h"
 #include <pthread.h>
@@ -13,28 +13,28 @@
 #include <libavformat/avformat.h>
 #include <libavutil/imgutils.h>
 
-enum { WIRE = 3, INPUT = 4, OUTPUT = 5 };
+enum { MAX_SLOTS = 64 };
 static FilmMessage limits;
 static uint8_t *blocks, *pixels;
 
-/* One slot is enough while paused. Never hold the lock across socket I/O. */
+/* Never hold the lock across socket I/O. A zero picture number means free. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static FilmMessage goal, answer;
-static uint64_t outstanding, wanted_run;
+static uint64_t outstanding[MAX_SLOTS], wanted_run;
 static int64_t wanted = -1;
 
 static void put(FilmMessage m, int flags) {
     m.version = FILM_VERSION;
     ssize_t n;
-    do n = send(WIRE, &m, sizeof m, flags | MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
+    do n = send(FILM_SOCKET_FD, &m, sizeof m, flags | MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
     if (n != sizeof m) _exit(1);
 }
 
 static FilmMessage take(void) {
     FilmMessage m;
     ssize_t n;
-    do n = recv(WIRE, &m, sizeof m, MSG_TRUNC); while (n < 0 && errno == EINTR);
+    do n = recv(FILM_SOCKET_FD, &m, sizeof m, MSG_TRUNC); while (n < 0 && errno == EINTR);
     if (!n) _exit(0);
     if (n != sizeof m || m.version != FILM_VERSION) _exit(1);
     return m;
@@ -61,7 +61,8 @@ static void receive(FilmMessage m) {
         if (m.run == goal.run) goal.goal.show = 1;
         break;
     case FILM_FREE:
-        if (m.release.picture == outstanding) outstanding = 0;
+        for (unsigned i = 0; i < limits.open.pictures; ++i)
+            if (m.release.picture == outstanding[i]) outstanding[i] = 0;
         break;
     case FILM_HAVE:
         if (!m.have.loan || m.have.slot >= limits.open.blocks || m.have.valid > FILM_BLOCK_BYTES)
@@ -224,20 +225,21 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     }
 }
 
-static int picture(Film *f, uint64_t number) {
+static int picture(Film *f, unsigned slot, uint64_t number) {
+    uint8_t *dst = pixels + (size_t)slot * limits.open.picture_bytes;
     AVFrame *p = f->best;
     if (p->format != AV_PIX_FMT_YUV420P || p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
         return 0;
     int bytes = av_image_get_buffer_size(p->format, p->width, p->height, 1);
     if (bytes <= 0 || (unsigned)bytes > limits.open.picture_bytes ||
-        av_image_copy_to_buffer(pixels, bytes, (const uint8_t *const *)p->data,
+        av_image_copy_to_buffer(dst, bytes, (const uint8_t *const *)p->data,
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
     unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
     put((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
-        .picture = number, .at_us = f->time,
+        .picture = number, .slot = slot, .at_us = f->time,
         .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
         .width = w, .height = h, .layout = FILM_YUV420P, .bits = 8,
         .offset = {0, w*h, w*h + cw*((h+1)/2)}, .stride = {w, cw, cw},
@@ -246,6 +248,12 @@ static int picture(Film *f, uint64_t number) {
         .flags = FILM_FINAL | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
     } }, 0);
     return 1;
+}
+
+static unsigned available(void) {
+    for (unsigned i = 0; i < limits.open.pictures; ++i)
+        if (!outstanding[i]) return i;
+    return MAX_SLOTS;
 }
 
 static void *decode(void *unused) {
@@ -261,17 +269,18 @@ static void *decode(void *unused) {
         f.reader.run = next.run;
         int found = jump(&f, next.goal.at_us, next.goal.byte_hint);
         pthread_mutex_lock(&lock);
-        while (found && goal.run == next.run && (!goal.goal.show || outstanding))
+        unsigned slot = MAX_SLOTS;
+        while (found && goal.run == next.run && (!goal.goal.show || (slot = available()) == MAX_SLOTS))
             pthread_cond_wait(&changed, &lock);
         int current = goal.run == next.run;
-        if (found && current) outstanding = ++number;
+        if (found && current) outstanding[slot] = ++number;
         pthread_mutex_unlock(&lock);
         if (!current) continue;
         if (!found) {
             trouble(next.run, FILM_CORRUPT);
-        } else if (!picture(&f, number)) {
+        } else if (!picture(&f, slot, number)) {
             pthread_mutex_lock(&lock);
-            outstanding = 0;
+            outstanding[slot] = 0;
             pthread_mutex_unlock(&lock);
             trouble(next.run, FILM_UNSUPPORTED);
         } else if (f.format->duration > 0 && next.goal.at_us >= f.format->duration) {
@@ -293,14 +302,15 @@ int main(void) {
     limits = take();
     if (limits.kind != FILM_OPEN || limits.run || limits.open.source != FILM_FILE ||
         limits.open.growing || limits.open.seams || limits.open.size <= 0 ||
-        !limits.open.blocks || limits.open.blocks > 512 || !limits.open.pictures ||
-        !limits.open.picture_bytes || !limits.open.max_width || limits.open.max_width > FILM_MAX_WIDTH ||
+        !limits.open.blocks || limits.open.blocks > 512 || !limits.open.pictures || limits.open.pictures > MAX_SLOTS ||
+        !limits.open.picture_bytes || limits.open.picture_bytes > (1u << 30) ||
+        !limits.open.max_width || limits.open.max_width > FILM_MAX_WIDTH ||
         !limits.open.max_height || limits.open.max_height > FILM_MAX_HEIGHT) {
         trouble(0, FILM_UNSUPPORTED);
         return 1;
     }
-    blocks = pool(INPUT, (size_t)limits.open.blocks * FILM_BLOCK_BYTES, PROT_READ);
-    pixels = pool(OUTPUT, limits.open.picture_bytes, PROT_WRITE);
+    blocks = pool(FILM_BLOCKS_FD, (size_t)limits.open.blocks * FILM_BLOCK_BYTES, PROT_READ);
+    pixels = pool(FILM_PICTURES_FD, (size_t)limits.open.picture_bytes * limits.open.pictures, PROT_WRITE);
     pthread_t worker;
     if (pthread_create(&worker, NULL, decode, NULL)) return 1;
     for (;;) receive(take());

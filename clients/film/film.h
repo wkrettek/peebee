@@ -16,6 +16,9 @@
 #error "film messages require little endian"
 #endif
 
+/* Inherited by peebee-film. Descriptors 0 to 2 are /dev/null. The app
+ * starts the helper with an empty environment and no extra arguments. */
+enum { FILM_SOCKET_FD = 3, FILM_BLOCKS_FD = 4, FILM_PICTURES_FD = 5, FILM_SOUND_FD = 6 };
 enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 256 * 1024,
        FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,
        FILM_MAX_STRIDE = 65536 };
@@ -83,10 +86,12 @@ typedef struct {
             uint32_t rotation, matrix, range, primaries, transfer;
         } track_info;
         struct { uint32_t tracks, seekable; } ready;
-        /* Stream starting here, replacing this cursor's earlier NEED. */
+        /* Stream from here. Replaces this cursor's earlier NEED regardless
+         * of run. A new GOAL alone does not change the requested bytes. */
         struct { uint64_t byte; uint32_t cursor, file; } need;
         struct { uint64_t loan; } back;  /* exactly once, even for stale HAVE */
         /* picture increases from 1. FREE once by number even for old runs.
+         * The screen may hold one picture until it has shown the next.
          * Reuse a slot only after both FREE and decoder release. Offsets
          * are bytes from slot start, strides positive bytes in Y/U/V order.
          * Above 8 bits use little-endian 16-bit samples. Crop is pixels
