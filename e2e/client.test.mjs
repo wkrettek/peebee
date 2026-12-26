@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
-import { Server } from './server.mjs'
+import { Server, TARGET } from './server.mjs'
 import { screenSaver } from './saver.mjs'
 
 let server, api, door, person, app
@@ -290,6 +290,27 @@ scenario('APP-44 only administrators add libraries', async () => {
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
   try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
+scenario('APP-1310 installed plugins and what they may do', async () => {
+  const open = async () => { await app.click('Plugins', 'button'); await app.see('Plugins', { role: 'heading' }) }
+  await home(); await open()
+  // The reference has its own plugins. Leave them as they are.
+  if (TARGET === 'jellyfin') { await app.see((await api.get('/Plugins')).json[0].Name); return }
+  await app.see('No plugins installed'); await app.click('Back', 'button')
+  const folder = join(server.dir, 'plugins', 'bells')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'plugin.toml'), 'name = "Bells"\nversion = "1.0"\napi = 1\nwants = ["film.finished"]\n[needs]\nread = ["watched"]\nweb = ["notify.example"]\n')
+  writeFileSync(join(folder, 'main.lua'), '')
+  try {
+    const state = async () => (await api.get('/Plugins')).json.find(p => p.Name === 'Bells').Status
+    await open(); await app.see('Bells'); await app.see('Enable Bells', { role: 'button' })
+    assert.match((await app.text()).join(' '), /hears who watches what.*talks to notify\.example/); assert.equal(await state(), 'Disabled')
+    await app.click('Enable Bells', 'button'); await app.see('Disable Bells', { role: 'button' }); assert.equal(await state(), 'Active')
+    door.loses = /\/Disable$/i
+    await app.click('Disable Bells', 'button'); await app.see("Couldn't change the plugin"); door.mend()
+    await app.see('Disable Bells', { role: 'button' }); assert.equal(await state(), 'Active')
+    await app.click('Disable Bells', 'button'); await app.see('Enable Bells', { role: 'button' }); assert.equal(await state(), 'Disabled')
+  } finally { rmSync(folder, { recursive: true, force: true }); rmSync(folder + '.json', { force: true }) }
+})
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
   const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
   try {
@@ -305,7 +326,7 @@ scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
     await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
     await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // They see it at once, and have no such button.
-    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
+    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined); assert.equal(await app.find('Plugins', 'button'), undefined)
   } finally { await api.del(`/Users/${kid.Id}`) }
 })
 

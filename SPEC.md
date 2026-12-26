@@ -877,6 +877,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-800 | Administrators have "People" on the home screen, which lists everybody with their limits in a few words. Nobody else has it. |
 | APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |
 | APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
+| APP-1310 | Only administrators have "Plugins" on the home screen. They can see which plugins are installed, what each may do and whether it is on. They can enable or disable one. The app shows what the server saved, and says if the change failed. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
 | APP-1070 | "I already use Jellyfin" on that first screen says in three steps how to start Peebee with Jellyfin's data folder (see "Moving in from Jellyfin"), and what comes along. "I have done that" goes on to the sign-in screen, or says that nothing has moved in yet. Nobody can start the move from here, because until setup is finished anyone may be looking. |
 

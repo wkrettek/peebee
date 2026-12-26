@@ -10,6 +10,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         .Welcome => welcome(a, t, page, mut v)
         .Moving => moving(a, t, page, mut v)
         .People => people(a, t, page, mut v)
+        .Plugins => plugins(a, t, page, mut v)
         .Person { id } => person(a, id, t, page, mut v)
         .AddLibrary => add_library(a, t, page, mut v)
         .Library { id, name } => library(a, id, name, t, page, mut v)
@@ -282,7 +283,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     // Over a film, a long title may not hide the picture.
     let lines = wrap(mut v, title, font, std.num.max(v.width() - 2.0 * EDGE - back - taken - 4.0, 60.0), if a.player.open && v.width() < NARROW { 2 } else { 5 })
     let first = a.screens.len() == 1
-    let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Sign out"] } else { ["Sign out"] }
+    let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Plugins", "Sign out"] } else { ["Sign out"] }
     let need = width(mut v, title, font) + BESIDE
     for d in doors { need += button_width(mut v, d) + BESIDE }
     // On a phone they go below the title.
@@ -305,17 +306,16 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
         }
         v.space()
         if fills { short_button(mut v, "full", full, full_short, .FullScreen) }
-        if first && !below { ways_out(a, mut v) }
+        if first && a.me.admin && !below { manage(mut v) }
+        if first { button(mut v, "out", "Sign out", .SignOut) }
     }
-    if below { v.row("below", ui.Box { gap: BESIDE }) { mut v => ways_out(a, mut v) } }
+    if below && a.me.admin { v.row("below", ui.Box { gap: BESIDE }) { mut v => manage(mut v) } }
 }
 
-fn ways_out(a: App, mut v: ui.View<Msg>) {
-    if a.me.admin {
-        button(mut v, "people", "People", .OpenPeople)
-        button(mut v, "add", "Add library", .NewLibrary)
-    }
-    button(mut v, "out", "Sign out", .SignOut)
+fn manage(mut v: ui.View<Msg>) {
+    button(mut v, "people", "People", .OpenPeople)
+    button(mut v, "add", "Add library", .NewLibrary)
+    button(mut v, "plugins", "Plugins", .OpenPlugins)
 }
 
 fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
