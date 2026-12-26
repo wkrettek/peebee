@@ -470,8 +470,8 @@ priv fn add_columns() needs { sql.Db } fails { sql.Error } {
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("images") { sql.exec_script("ALTER TABLE items ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("description") {
-        // Keep unavailable films listed. Read their MP4 headers once more when we next see them.
-        sql.exec_script("BEGIN; ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE items ADD COLUMN description TEXT NOT NULL DEFAULT ''; UPDATE items SET modified = 0 WHERE kind = 'Movie' AND container LIKE '%mp4%'; COMMIT")?
+        // Keep unavailable films listed. Read their MP4 and Matroska headers once more when we next see them.
+        sql.exec_script("BEGIN; ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE items ADD COLUMN description TEXT NOT NULL DEFAULT ''; UPDATE items SET modified = 0 WHERE kind = 'Movie' AND (container LIKE '%mp4%' OR container LIKE '%matroska%'); COMMIT")?
     }
 }
 

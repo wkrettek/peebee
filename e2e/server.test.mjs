@@ -1106,17 +1106,28 @@ describe('what a film says about itself', { concurrency: false }, () => {
     writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year></movie>')
     writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><actor><name>Someone</name></actor></movie>')
     put('Sea (2006)', source)
+    const embed = (name, ext, ...tags) => {
+      const dir = join(root, name); mkdirSync(dir)
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', ...tags, join(dir, name + '.' + ext)])
+    }
+    embed('Shore (2007)', 'mp4', '-metadata', 'comment=Note', '-metadata', 'description=Brief', '-metadata', 'synopsis=The full story')
+    embed('Squall (2008)', 'mkv', '-metadata', 'comment=Note', '-metadata', 'description=Wind and rain',
+      '-metadata:s:v:0', 'description=Video', '-metadata:s:a:0', 'synopsis=Audio')
+    embed('Tide (2009)', 'mp4', '-metadata', 'comment=High water')
+    embed('Wave (2010)', 'mkv', '-metadata', 'description=Brief', '-metadata:s:v:0', 'synopsis=Rising seas')
     assert.equal((await addLibrary(api, 'Local', 'movies', root)).status, 204)
     const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Local').ItemId
     const list = async fields => (await api.movies(`parentId=${lib}&fields=${fields}`)).Items
-    await scan(api, 'the three local films', async () => { const all = await list(''); return all.length === 3 && all.every(i => i.RunTimeTicks > 0) })
+    await scan(api, 'the seven local films', async () => { const all = await list(''); return all.length === 7 && all.every(i => i.RunTimeTicks > 0) })
     const films = await list('Overview')
     assert.deepEqual(films.map(i => [i.Name, i.ProductionYear, i.Overview]), [
-      ['Coral', 2005, 'Inside the film'], ['Rock & Roll', 1999, 'Waves & wind'], ['Sea (2006)', 2006, undefined]
+      ['Coral', 2005, 'Inside the film'], ['Rock & Roll', 1999, 'Waves & wind'], ['Sea (2006)', 2006, undefined],
+      ['Shore (2007)', 2007, 'The full story'], ['Squall (2008)', 2008, 'Wind and rain'], ['Tide (2009)', 2009, 'High water'],
+      ['Wave (2010)', 2010, 'Rising seas']
     ])
     assert.equal((await api.item(films[1].Id)).Overview, 'Waves & wind')
     assert.ok((await list('')).every(i => i.Overview === undefined))
-    for (const [has, expected] of [[true, ['Coral', 'Rock & Roll']], [false, ['Sea']]]) {
+    for (const [has, expected] of [[true, ['Coral', 'Rock & Roll', 'Shore', 'Squall', 'Tide', 'Wave']], [false, ['Sea']]]) {
       assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)
     }
   })
