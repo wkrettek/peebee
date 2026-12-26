@@ -45,6 +45,8 @@ typedef struct {
     uint32_t tex_w, tex_h, tex_cw, tex_ch, at;
     bool     sent;
     bool     no_chip, may_copy, asked;
+    uint64_t id;                   // the picture's number
+    uint64_t shown, shown_ns;      // the last one that went out, and when
 } Screen;
 
 // --- the copy -----------------------------------------------------------------------------------
@@ -389,6 +391,27 @@ static bool screen_send(UiGpu *g, Screen *s) {
     return s->sent = true;
 }
 
+/// Whether nothing of the interface can be seen over the film. Controls that are out of the way are still drawn, for
+/// screen readers, but so faint that it makes no difference, and drawing nothing at all is much faster.
+static bool screen_alone(const QuadInst *quads, uint32_t qn, const TextRun *runs, uint32_t rn, const StrokeInst *strokes, uint32_t sn, const ImageInst *images, uint32_t in, uint32_t tn) {
+    if (!the_screen.here || tn) return false;
+    const float faint = 0.005f;
+    for (uint32_t i = 0; i < qn; i++) {
+        const QuadInst *q = &quads[i];
+        if (q->kind != 0u || (float)q->fill.w > faint || (float)q->second_ink.w > faint || ((float)q->shadow.x > 0.01f && (float)q->shadow.w > faint)) return false;
+    }
+    for (uint32_t i = 0; i < rn; i++) if (runs[i].rgba[3] > 1u) return false;
+    for (uint32_t i = 0; i < sn; i++) if ((float)strokes[i].ink.w > faint) return false;
+    for (uint32_t i = 0; i < in; i++) if ((float)images[i].tint.w > faint) return false;
+    return true;
+}
+
+/// The frame went out. `ns` is the clock then: how long the screen takes after that, nobody tells us yet.
+static void screen_went(uint64_t ns) {
+    Screen *s = &the_screen;
+    if (s->here && s->shown != s->id) { s->shown = s->id; s->shown_ns = ns; }
+}
+
 /// Puts the film into the frame, with black around it. True if it did, and then nothing may clear the frame.
 static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     Screen *s = &the_screen;
@@ -431,12 +454,22 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
 }
 
 // --- for screen.blood ---------------------------------------------------------------------------
-/// The next frame shows this picture. 1 if it was taken; the bytes aren't needed afterwards.
-uint64_t peebee_screen_put(const uint8_t *bytes, uint64_t len, const ScreenPicture *about, uint64_t count) {
-    return about && count == 1u && screen_put(&the_screen, bytes, len, about) ? 1u : 0u;
+/// The next frame shows this picture, whose number is `id`. 1 if it was taken; the bytes aren't needed afterwards.
+uint64_t peebee_screen_put(const uint8_t *bytes, uint64_t len, const ScreenPicture *about, uint64_t count, uint64_t id) {
+    if (!about || count != 1u || !screen_put(&the_screen, bytes, len, about)) return 0u;
+    the_screen.id = id;
+    return 1u;
+}
+
+/// The number of the last picture that went out, and what the clock said. Two numbers, or 0 if there is no room.
+uint64_t peebee_screen_shown(uint64_t *to, uint64_t room) {
+    if (!to || room < 2u) return 0u;
+    to[0] = the_screen.shown; to[1] = the_screen.shown_ns;
+    return 2u;
 }
 
 /// There is no film any more.
 void peebee_screen_clear(void) {
     the_screen.here = false;
+    the_screen.id = the_screen.shown = 0;
 }

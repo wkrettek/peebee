@@ -16,10 +16,16 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 
 1. Pick a `ready` issue. Label it `taken` and comment "Taken by NAME". Any name will do, but sign with
    it, because we all post from one account.
-2. Never push to `main`. If you set up before 25 Dec, run `git config core.hooksPath .githooks`, which
+2. Never push to `main` directly. If you set up before 25 Dec, run `git config core.hooksPath .githooks`, which
    stops you from doing so by accident. Branch from `main` and stay in the files the issue owns where you can.
-3. Open small pull requests early: "Part of #12", then "Closes #12". Run your own area's tests and paste
-   the summary. The maintainer or Robin runs everything else, reviews and merges.
+3. Open small pull requests: "Part of #12", then "Closes #12". Run the suites of what you touched, and paste
+   the summary. **When it is green, merge it yourself**, with a merge commit. Green means your suites on your
+   machine and GitHub's check. It needn't be up to date with `main`, as long as it merges without a conflict.
+   Don't rebase and test again because `main` moved, and don't wait for a review.
+   **Leave these to the maintainer:** sign-in, rights and what is open without one; anything that deletes or moves
+   people's files; `AGENTS.md`, `.github/`, `tools/review.sh`, a test or a speed target made weaker.
+   The maintainer tests `main` all the time. **If `main` is red, that goes before everything else:** whoever merged
+   the cause repairs it at once, going forward. After half an hour it is reverted. Releases come only from a green `main`.
    A new difference takes its number from the issue, so that no two clash: issue 76 has DIFF-760 to 769.
 4. GitHub's minutes are few and cost the owner money. Run the tests on your own machine, and push when you
    are done, not in between. GitHub only checks a pull request when it is opened.
