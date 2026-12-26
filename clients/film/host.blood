@@ -10,6 +10,12 @@ pub extern service JointHost {
     fn pid(joint: u64) -> i64 = "peebee_joint_pid"
     fn send(joint: u64, what: [u8]) -> i64 = "peebee_joint_send"
     fn receive(joint: u64, mut into: [u8]) -> i64 = "peebee_joint_receive"
-    fn put(joint: u64, slot: u64, at: u64, what: [u8]) -> i64 = "peebee_joint_put"
+    /// Where the pictures lie.
+    fn pictures(joint: u64) -> u64 = "peebee_joint_pictures"
     fn look(joint: u64, at: u64, mut into: [u8]) -> i64 = "peebee_joint_look"
+}
+
+/// Writing the film's blocks. Any thread may, as long as nobody else writes the same slot and the joint isn't freed.
+pub shareable extern service JointMemory {
+    fn put(joint: u64, slot: u64, at: u64, what: [u8]) -> i64 = "peebee_joint_put"
 }

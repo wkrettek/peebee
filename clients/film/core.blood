@@ -161,6 +161,11 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     }
     .None
 }
+/// Block `block` is on its way to `slot` already, from before the film's size was known.
+pub fn Core.expect(mut c: Core, block: u64, slot: u64) {
+    c.slots[slot] = Slot { block: .Some(block) }
+    c.places.insert(block, slot)
+}
 /// The block lies in its slot now. Or it couldn't be had, and may be asked for again.
 pub fn Core.fetched(mut c: Core, slot: u64, here: bool) {
     if here { c.slots[slot].here = true } else {

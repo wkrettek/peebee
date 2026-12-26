@@ -38,7 +38,7 @@ fn at_or_before(times: Vec<i64>, to: i64) -> i64 {
 }
 
 /// The number that is drawn in the picture.
-fn drawn(joint: u64, each: u64, p: peebee.film.Picture) -> u64 needs { peebee.film.JointHost } {
+fn drawn(joint: u64, each: u64, p: peebee.film.Picture) -> u64 needs { peebee.film.JointHost, peebee.film.JointMemory } {
     let row = std.bytes.Bytes.new()
     for _ in 0..512 { row.push_byte(0) }
     if peebee.film.JointHost.look(joint, p.slot * each + p.y + p.y_step * 8, mut row.slice_mut(0, 512)) != 0 { return 18446744073709551615 }
@@ -47,14 +47,14 @@ fn drawn(joint: u64, each: u64, p: peebee.film.Picture) -> u64 needs { peebee.fi
     n
 }
 
-pub fn main() -> u8 { provide { std.sys.Host, peebee.film.JointHost } { run() } }
+pub fn main() -> u8 { provide { std.sys.Host, peebee.film.JointHost, peebee.film.JointMemory } { run() } }
 
 fn fault(what: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("✖ $what")
     1
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, peebee.film.JointHost } {
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, peebee.film.JointHost, peebee.film.JointMemory } {
     let o = asked() ?? return fault("usage: peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N]")
     let film = try std.sys.Fs.open(o.film, .Read)
     let .Ok(file) = move film else { return fault("no such film") }
@@ -140,7 +140,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
         while !gone && core.want() is .Some((block, slot)) {
             let noise: Vec<u8> = []
             for _ in 0..4096 { noise.push(165) }
-            for i in 0..64 { let _ = peebee.film.JointHost.put(joint, slot, i * 4096, noise) }
+            for i in 0..64 { let _ = peebee.film.JointMemory.put(joint, slot, i * 4096, noise) }
             reads += 1
             coming.push(Coming { block, slot, at: std.sys.Clock.now() + (if o.slow > 0 { rng.below(o.slow * 1000) } else { 0 }) })
             busy = true
@@ -151,7 +151,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             let (block, slot) = (c.block, c.slot)
             let bytes = std.bytes.Bytes.with_capacity(peebee.film.BLOCK)
             while bytes.len() < peebee.film.BLOCK && (std.sys.Fs.read_at(file, block * peebee.film.BLOCK + bytes.len(), peebee.film.BLOCK - bytes.len(), mut bytes) ?? 0) > 0 {}
-            let _ = peebee.film.JointHost.put(joint, slot, 0, bytes.view_of())
+            let _ = peebee.film.JointMemory.put(joint, slot, 0, bytes.view_of())
             core.fetched(slot, !bytes.is_empty())
             busy = true
         }

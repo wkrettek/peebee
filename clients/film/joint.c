@@ -137,6 +137,7 @@ int64_t peebee_joint_put(uint64_t h, uint64_t slot, uint64_t at, const uint8_t *
   memcpy(J->film.at + slot * FILM_BLOCK_BYTES + at, what, n);
   return 0;
 }
+uint64_t peebee_joint_pictures(uint64_t h) { return (uint64_t)(uintptr_t)J->pictures.at; }
 // Copies out of the pictures. 0, or -1 if that isn't inside.
 int64_t peebee_joint_look(uint64_t h, uint64_t at, uint8_t *into, size_t n) {
   if (!J->pictures.at || at > J->pictures.size || n > J->pictures.size - at) return -1;

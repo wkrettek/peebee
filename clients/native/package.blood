@@ -8,6 +8,7 @@ Package {
     deps: [
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "peebee.app" }
+        Dep { name: "peebee.film", allow_ffi: true }
         Dep { name: "image", source: .Blood }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
