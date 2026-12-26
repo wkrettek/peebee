@@ -219,6 +219,7 @@ names, users and what anyone watches are never sent.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 | SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
+| SYS-1220 | A long answer in JSON is compressed for an app that says it takes gzip, and for no other. |
 
 ### What existing apps ask for
 

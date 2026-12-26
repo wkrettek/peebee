@@ -461,6 +461,11 @@ describe('libraries and browsing', { concurrency: false }, () => {
     const { Id } = await api.movie('Red Tide'), dashed = Id.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
     assert.equal((await api.get(`/iTEMS/${Id}`)).json.Id, Id); assert.equal((await api.get(`/Items/${dashed}`)).json.Id, Id)
   })
+  test('SYS-1220 a long list is compressed for those who take it', async () => {
+    const ask = how => api.get('/Items?recursive=true', { headers: { 'Accept-Encoding': how } }), small = await ask('gzip'), plain = await ask('identity')
+    assert.deepEqual([small, plain].map(r => [r.headers.get('content-encoding'), r.headers.get('vary')]), [['gzip', 'Accept-Encoding'], [null, 'Accept-Encoding']])
+    assert.deepEqual(small.json, plain.json)
+  })
   test('SYS-4 a malformed ID is 400', async () => assert.equal((await api.get('/Items/not-an-id')).status, 400))
   test('BROWSE-1 libraries appear as views', async () => {
     const r = (await api.get(`/UserViews?userId=${api.userId}`)).json
