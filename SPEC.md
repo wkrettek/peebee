@@ -855,7 +855,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34940 | The sound is within 40 ms of the picture: from the start, after a jump, after a pause, and at half to double speed. Voices keep their pitch at any speed. |
 | APP-34941 | Nothing clicks when the sound starts, stops, pauses, jumps, or changes its speed or loudness. After a pause or a jump the old sound is gone within 60 ms. |
 | APP-34942 | Without speakers the film goes on. When the speakers or headphones are unplugged, the sound goes on from the others within 2 s, in its place. |
-| APP-34943 | Damaged sound is never louder than the loudest sound there is, and what isn't a number is silent. |
+| APP-34943 | Damaged sound respects the selected volume once it has settled, at normal and changed speeds. What isn't a number is silent. |
 | APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, in its place to within 6 ms of what ffmpeg makes of it. |
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 
@@ -894,6 +894,11 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
+| APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
+| APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
+| APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
+| APP-3512 | When another film takes the place of the one that plays, the player opens it anew at the same place, and never mixes the two. |
+| APP-3513 | When the server refuses the film (401, 403, 404), the player stops and doesn't ask again. |
 | APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
 | APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |

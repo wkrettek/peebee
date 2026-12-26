@@ -52,11 +52,15 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     try { const p = play(room, file('chirps'), ['0:at=0', '1500:end']); await p.done; assert.ok(Math.abs(p.lines().at(-1)[1] / 1e6 - 1.5) < .1) } finally { room.close() }
   })
   test('APP-34943 damaged sound hurts nobody', async () => {
-    // A second each of far too loud, not a number, and endless, with a quiet tone between them.
+    // Oversized samples, NaNs and infinities precede an ordinary quiet signal.
     const b = new Float32Array(4 * RATE * 2); for (let i = 0; i < b.length; i++) { const t = i / 2 / RATE; b[i] = t < 1 ? 1e30 * (i & 2 ? 1 : -1) : t < 2 ? NaN : t < 3 ? (i & 2 ? Infinity : -Infinity) : .1 }
-    writeFileSync(file('hurt'), Buffer.from(b.buffer)); const { room, p } = await heard(['0:at=0', '3700:end'], 'hurt'), x = room.heard()
-    assert.ok(x.every(v => Math.abs(v) <= 1), 'too loud, or not a number'); const at = s => Math.round((p.began() + s * 1e9 - room.zero) / 1e9 * RATE)
-    assert.ok(x.slice(at(1.1), at(1.9)).every(v => v === 0), 'what is not a number is heard'); assert.ok(Math.abs(x[at(3.5)] - .1) < .001, 'what comes after it is wrong')
+    writeFileSync(file('hurt'), Buffer.from(b.buffer)); const { room, p } = await heard(['0:at=0', '0:level=0.25', '3700:end'], 'hurt'), x = room.heard()
+    assert.ok(x.every(v => Math.abs(v) <= 1), 'too loud, or not a number')
+    const at = s => Math.round((p.began() + s * 1e9 - room.zero) / 1e9 * RATE)
+    const oversized = x.slice(at(.2), at(.8))
+    assert.ok(oversized.some(v => Math.abs(v) >= .249), 'the oversized samples were not heard')
+    assert.ok(oversized.every(v => Math.abs(v) <= .251), 'damaged sound exceeded the selected volume')
+    assert.ok(x.slice(at(1.1), at(1.9)).every(v => v === 0), 'what is not a number is heard'); assert.ok(Math.abs(x[at(3.5)] - .025) < .001, 'what comes after it is wrong')
   })
 })
 
