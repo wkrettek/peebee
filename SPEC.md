@@ -711,6 +711,12 @@ machine, and `e2e/run.sh perf` refuses to mix them.
 Peebee executable for each input. The executable runs from its installed directory. Each
 measurement in these commands writes its results to a fresh temporary file.
 
+`PEEBEE_FILE_COUNTS=1 node perf/client.mjs peebee start,browse` reports successful
+regular-file `read` and `pread` calls and their bytes during the first visit to
+each screen. Peebee's database and its side files have separate counts. The intervals
+include reads served from cache and any background reads by the server. This
+diagnostic writes its report to standard output only.
+
 ---
 
 ## Hard days
