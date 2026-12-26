@@ -227,6 +227,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
+| MOVE-5310 | A signed-in app can open a film, episode or show from a card it kept from Jellyfin. Its old ID gives the details and ancestors of the same item by path, with Peebee's ID and the viewer's current limits. It gives no public picture. This survives a restart. |
 
 ### Updating
 
