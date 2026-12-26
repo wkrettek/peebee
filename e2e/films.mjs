@@ -1,7 +1,7 @@
 // Films whose pictures carry their number, so that a test can tell which picture it sees: 20 cells across, in two
 // bands at 18% and 82% of the height. White, black, the number's 16 bits in Gray code, and 2 for checking.
 //   node e2e/films.mjs [NAME ...]     makes them, all if none is named, and prints how long each took
-// They are kept in $FILMS or /tmp/peebee-films, and made again when what makes them has changed.
+// They are kept in $FILMS or /tmp/peebee-films, and each made again when what makes it has changed.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -60,12 +60,14 @@ export const FILMS = {
   'real-open.ts': out => encode(out, real(true)),
   'real.ts': (out, need) => joined(out, need('real-open.ts'), 30, '-f', 'mpegts'),
 }
-const version = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex').slice(0, 12)
+/// Changes when what makes this film does, or one that it is made from. Another film in the list changes nothing: all of them take 16 GB.
+const made = name => `${FILMS[name]}${[...`${FILMS[name]}`.matchAll(/need\('([^']+)'\)/g)].map(m => made(m[1])).join('')}`
+const version = name => createHash('sha256').update([run, ff, marks, encode, joined, x264, CUTS, real, CELLS, made(name)].join('\n')).digest('hex').slice(0, 12)
 
 /// Where the film `name` is. It is made if it isn't there.
 export function film(name) {
-  const dir = join(store, version), at = join(dir, name); if (existsSync(at)) return at
   if (!FILMS[name]) throw Error(`no film ${name}. There are ${Object.keys(FILMS).join(', ')}.`)
+  const dir = join(store, version(name)), at = join(dir, name); if (existsSync(at)) return at
   mkdirSync(dir, { recursive: true }); const part = join(dir, `part-${process.pid}-${name}`); FILMS[name](part, film); renameSync(part, at); return at
 }
 /// What is in a film, by its packets: `{ times, keys, numbers }`. The picture at place `n` is due `times[n]` seconds after

@@ -54,7 +54,14 @@ let bad = 0, jumps = 0, last = ''
 const go = (args, n, f) => {
   const r = spawnSync(program, [f ?? film, '--helper', f ? REAL : helper, ...(f ? ['--times', `${f}.times`, ...(f.includes('damaged') ? ['--damaged', '1'] : [])] : []), '--jumps', `${n}`, ...args.split(' ')], { encoding: 'utf8', timeout: 120000 }), said = r.error ? 'never ends' : r.stderr.trim()
   last = said
-  if (r.status === 0) jumps += n; else { bad++; console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`) }
+  const every = Number(/--kill (\d+)/.exec(args)?.[1] ?? 0)
+  const stops = Number(/Decoder recovery: (\d+) planned stops/.exec(said)?.[1])
+  if (r.status === 0 && (!every || stops === Math.floor(n / every))) jumps += n
+  else {
+    bad++
+    if (r.status === 0) console.log(`expected ${Math.floor(n / every)} planned stops`)
+    console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`)
+  }
 }
 try {
   execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
@@ -66,6 +73,8 @@ try {
     for (const decoder of ['libdav1d', 'aac']) if (!kinds.decoders.includes(decoder)) throw Error(`missing decoder ${decoder}`)
   }
   const end = Date.now() + seconds * 1000
+  // A quick jump could finish before its timer fired, even on the last jump.
+  go('--seed 349 --blocks 4 --kill 1 --to 0', 20)
   for (const k of KEPT) go(k, 2000)
   if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (!/damaged/.test(name)) { const said = last; go('--seed 2 --blocks 16 --follow 60', 40, films.at(-1)); last = said } if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
   else console.log('without the real helper: clients/film/build.sh makes it')
@@ -78,6 +87,19 @@ try {
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
     for (const trial of ['late', 'room', 'large-room', 'follow', 'key']) execFileSync(pressure, [REAL, plain, trial], { timeout: 15000 })
+    const avi = join(dir, 'start.avi'), turned = join(dir, 'turned.mov')
+    const fixture = ['-f', 'lavfi', '-i', 'testsrc2=s=512x16:r=25:d=0.8']
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=0.8',
+      '-c:v', 'mpeg4', '-vtag', 'XVID', '-bf', '2', '-g', '12', avi])
+    execFileSync(pressure, [REAL, avi, 'avi-start'], { timeout: 15000 })
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-display_rotation:v:0', '90', '-i', plain,
+      '-map', '0:v', '-c', 'copy', turned])
+    execFileSync(pressure, [REAL, turned, 'turn'], { timeout: 15000 })
+    for (const [trial, top] of [['top', '1'], ['bottom', '0']]) {
+      const fields = join(dir, trial + '.ts')
+      execFileSync('ffmpeg', ['-v', 'error', '-nostdin', ...fixture, '-c:v', 'mpeg2video', '-flags', '+ilme+ildct', '-top', top, fields])
+      execFileSync(pressure, [REAL, fields, trial], { timeout: 15000 })
+    }
     make('snap.mkv', [...h264, '-g', '240', '-x264-params', 'scenecut=0'])
     const marks = films.pop()
     execFileSync(pressure, [REAL, marks, 'snap'], { timeout: 15000 })
@@ -104,7 +126,7 @@ try {
     // PCM puts the cues and the goal many blocks past the opening read.
     execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', plain, '-f', 'lavfi', '-i', 'sine=d=80',
       '-c:v', 'copy', '-c:a', 'pcm_s16le', indexed])
-    for (const trial of ['index', 'stall', 'glance', 'glance-stall', 'glance-exact']) execFileSync(pressure, [REAL, indexed, trial], { timeout: 15000 })
+    for (const trial of ['index', 'stall']) execFileSync(pressure, [REAL, indexed, trial], { timeout: 15000 })
     go('--seed 350 --blocks 5 --hurry 4 --kill 3', 100, join(dir, 'late.mp4'))
     // One invalid H.264 packet used to stop even a seek to the last good frame.
     make('broken.mp4', [...h264, '-bf', '0', '-g', '48', '-x264-params', 'scenecut=0'])

@@ -1,7 +1,8 @@
 // When the screen refreshes, from X11's Present extension. Included by ui's wgpu_linux.c (see ui.patch).
 //
-// The server is asked now and then for the number of the last refresh and its moment. Two answers give the time
-// between two refreshes. The requests are written out here, because that saves everybody a library more.
+// The server is asked now and then for the number of the last refresh and its moment. A row of answers gives the time
+// between two refreshes. Without a real screen the server names the moment of its answer instead, which is up to a
+// refresh late. So one answer alone counts for little: the rate is taken from the whole row, and the earliest count. The requests are written out here, because that saves everybody a library more.
 //
 // On Wayland nobody is asked yet, and pictures go when they are due.
 #if __has_include(<xcb/xcbext.h>)
@@ -15,6 +16,7 @@ typedef struct {
     xcb_special_event_t *mail;
     uint64_t asked_ns;             // when the server was asked last
     uint64_t ust0, msc0, ust, msc; // the first answer of a row and the latest: microseconds and number
+    double   base, every;          // where the refresh `msc` lies by all of them, and how long it is to the next
 } Refresh;
 static Refresh the_refresh;
 static xcb_extension_t refresh_present = { "Present", 0 };
@@ -49,14 +51,22 @@ static void refresh_forget(void) {
 }
 
 static void refresh_heard(Refresh *r, uint64_t ust, uint64_t msc) {
-    if (msc == r->msc && ust == r->ust) return;
+    if (msc <= r->msc && ust >= r->ust && r->msc - msc < 2u) return; // nothing new
+    uint64_t n = msc - r->msc;
     bool row = r->msc0 && msc > r->msc && ust > r->ust;
-    if (row && r->msc - r->msc0 >= 8u) {
-        // Another rate, or a server that counted something else for a while.
-        double all = (double)(r->ust - r->ust0) / (double)(r->msc - r->msc0), this = (double)(ust - r->ust) / (double)(msc - r->msc);
-        if (this > all * 1.02 || this < all * 0.98) row = false;
+    // Another rate, or a server that counted something else for a while. A late answer or two aren't that.
+    if (row && r->every > 0.0) {
+        double off = (double)(ust - r->ust) - (double)n * r->every;
+        row = (off < 0.0 ? -off : off) < r->every * 1.5 + 0.05 * (double)n * r->every;
     }
-    if (!row) { r->ust0 = ust; r->msc0 = msc; }
+    if (!row) {
+        r->ust0 = ust; r->msc0 = msc; r->base = (double)ust; r->every = 0.0;
+    } else {
+        r->every = (double)(ust - r->ust0) / (double)(msc - r->msc0);
+        // An early one shows where the refresh really is. Late ones only pull it along slowly.
+        double by_row = r->base + (double)n * r->every;
+        r->base = (double)ust < by_row ? (double)ust : by_row + ((double)ust - by_row) * 0.05;
+    }
     r->ust = ust; r->msc = msc;
 }
 
@@ -75,16 +85,17 @@ static bool refresh_grid(uint64_t now, uint64_t to[2]) {
         if (kind == 1u && ust < now / 1000u + 100000u && ust + 5000000u > now / 1000u) refresh_heard(r, ust, msc);
         free(ev);
     }
-    bool known = r->msc0 && r->msc - r->msc0 >= 8u;
-    if (now - r->asked_ns >= (known ? 500000000u : 100000000u)) {
+    // A second's worth. Until then pictures go when they are due.
+    bool known = r->msc0 && r->every > 0.0 && r->ust - r->ust0 >= 1000000u;
+    if (now - r->asked_ns >= (known && r->ust - r->ust0 >= 10000000u ? 500000000u : 100000000u)) {
         struct { uint8_t major, minor; uint16_t len; uint32_t window, serial, pad; uint64_t target, divisor, remainder; } req = { .window = r->window };
         refresh_send(r->x, 2u /* notify msc */, &req, sizeof req);
         xcb_flush(r->x);
         r->asked_ns = now;
     }
     if (!known) return false;
-    to[0] = r->ust * 1000u;
-    to[1] = (r->ust - r->ust0) * 1000u / (r->msc - r->msc0);
+    to[0] = (uint64_t)(r->base * 1000.0);
+    to[1] = (uint64_t)(r->every * 1000.0);
     return true;
 }
 #else

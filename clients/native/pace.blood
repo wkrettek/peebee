@@ -105,8 +105,8 @@ fn Pace.turn(mut p: Pace, now: u64, due: u64, after: Option<u64>) -> Turn {
     }
     let slot = std.num.max(goes, first)
     if after is .Some(a) && p.nearest(a) <= slot { return .Skip }
-    // Half a refresh ahead: early enough, and never so early that it is shown one too soon.
-    let from = slot - std.num.min(p.every / 2, slot)
+    // Drawing takes most of a refresh on a slow computer. A whole one ahead it could be shown one too soon.
+    let from = slot - std.num.min(p.every / 4 * 3, slot)
     if now < from { return .At(from) }
     p.last = slot
     p.learn(due)
@@ -219,9 +219,9 @@ test "more pictures than refreshes, and a window that was held up" {
     // After a jump, nothing of before is in the way: the same refresh is free again.
     let p = Pace {}
     p.grid(1_000_000_000, 20_000_000)
-    assert p.turn(1_989_000_000, 2_000_000_000, .None) == .At(1_990_000_000)
+    assert p.turn(1_984_000_000, 2_000_000_000, .None) == .At(1_985_000_000)
     assert p.turn(1_991_000_000, 2_000_000_000, .None) == .Now
-    assert p.turn(1_991_000_000, 2_000_000_000, .None) == .At(2_010_000_000)
+    assert p.turn(1_991_000_000, 2_000_000_000, .None) == .At(2_005_000_000)
     p.start()
     assert p.turn(1_991_000_000, 2_000_000_000, .None) == .Now
     // A screen that says nonsense is no screen.

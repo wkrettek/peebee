@@ -151,9 +151,11 @@ static int choose(Voice *v, int32_t track) {
     if (!v->packet || !v->frame) return 0;
     AVFormatContext *s = v->format;
     v->video = av_find_best_stream(s, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-    int index = track < 0 ? av_find_best_stream(s, AVMEDIA_TYPE_AUDIO, -1, v->video, NULL, 0) : track;
-    if (index < 0 || index >= (int)s->nb_streams ||
-        s->streams[index]->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) return 0;
+    // A wrong number is no reason for silence.
+    int index = track >= 0 && track < (int)s->nb_streams &&
+        s->streams[track]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO ? track :
+        av_find_best_stream(s, AVMEDIA_TYPE_AUDIO, -1, v->video, NULL, 0);
+    if (index < 0) return 0;
     if (v->stream == s->streams[index] && v->codec) return 1;
     avcodec_free_context(&v->codec);
     v->stream = s->streams[index];
