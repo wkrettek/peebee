@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS watches(
   PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS lists(id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS edits(item TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS facts(path TEXT PRIMARY KEY, age INTEGER, finer INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS awaited(
   user TEXT NOT NULL, path TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
@@ -164,6 +165,8 @@ pub struct Item {
     /// What the name is searched by, from `names.fold`.
     pub search: str
     pub note: Option<nfo.File> = .None
+    /// What an administrator said instead. It is kept by itself, in the table `edits`.
+    pub told: Option<edits.Edit> = .None
     pub year: Option<i64> = .None, pub number: Option<i64> = .None, pub season_number: Option<i64> = .None
     pub series: Option<Id> = .None, pub season: Option<Id> = .None
     /// `added` is when the file came to this disk. For a show it is when its newest episode did.
@@ -184,6 +187,7 @@ pub struct Item {
 
 /// A plot beside a film comes before the description inside it.
 pub fn Item.overview(i: Item) -> view str from { i } {
+    if i.told is .Some(e) { return e.plot[..] }
     if !(i.kind is .Movie) { return i.name[0..0] }
     if i.note is .Some(f) && !f.plot.is_empty() { return f.plot[..] }
     i.media.description[..]
@@ -286,6 +290,7 @@ pub struct State {
     /// What users did in Jellyfin with files that no scan has found yet, by path. It waits for as long as it takes:
     /// a drive may be mounted later.
     priv awaited: Map<str, Vec<(Id, Watch)>> = Map.new()
+    priv edits: Map<Id, edits.Edit> = Map.new()
     /// Ratings and tags, by path.
     priv facts: Map<str, rights.Fact> = Map.new()
     /// The items that each user with limits may not see. Someone without limits isn't in here.
@@ -356,6 +361,8 @@ priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str, r
 priv struct FactRow { path: str, age: Option<i64>, finer: i64, tags: str }
 @derive(sql.Row)
 priv struct ListRow { json: str }
+@derive(sql.Row)
+priv struct EditRow { item: str, json: str }
 @derive(sql.Row)
 priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str, version: str }
 @derive(sql.Row)
@@ -456,6 +463,8 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
     for r in move sql"SELECT json FROM lists".query_as<ListRow>()? { st.lists.push(std.json.decode<lists.List>(r.json) ?? fail sql.Error.Decode) }
     st.sort_lists()
+    for r in move sql"SELECT item, json FROM edits".query_as<EditRow>()? { st.edits.insert(stored(r.item)?, std.json.decode<edits.Edit>(r.json) ?? fail sql.Error.Decode) }
+    for i in mut st.items { if st.edits.get_cloned(i.id) is .Some(e) { i.told = .Some(e) } }
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
@@ -557,9 +566,10 @@ priv fn State.bar(mut st: State) {
         if !u.rights.narrow() { continue }
         let out: Set<Id> = Set.new()
         for i in st.items {
-            let show = if i.series is .Some(s) && st.item(s) is .Some(x) { st.facts.get_cloned(x.path) } else { Option<rights.Fact>.None }
+            let show = if i.series is .Some(s) && st.item(s) is .Some(x) { if x.told is .Some(e) { Option<rights.Fact>.Some(e.fact(st.facts.get_cloned(x.path))) } else { st.facts.get_cloned(x.path) } } else { Option<rights.Fact>.None }
             // A season has its show's folder.
             let own = if i.kind is .Season { Option<rights.Fact>.None } else { st.facts.get_cloned(i.path) }
+            if i.told is .Some(e) { own = .Some(e.fact(own)) }
             if own is .None { for v in i.versions { if own is .None { own = st.facts.get_cloned(v.path) } } }
             if !u.rights.library(i.library) || !u.rights.item(if i.kind is .Movie { "Movie" } else { "Series" }, own, show) { let _ = out.insert(i.id) }
         }
@@ -1157,8 +1167,17 @@ pub fn State.set_library(mut st: State, l: Library) needs { sql.Db, std.sys.Cloc
 /// Where an uploaded picture is. The name changes with the picture, so that nobody gets half of each.
 pub fn State.upload_path(st: State, id: Id, kind: str, modified: i64) -> str { "${st.data}/uploads/${id.hex()}-$modified.$kind" }
 
-/// Gives an item the picture that was uploaded for it, if there is one.
+/// Gives an item what was changed about it, and the picture that was uploaded for it, if there is one.
 priv fn State.dress(st: State, mut i: Item) {
+    if st.edits.get_cloned(i.id) is .Some(e) {
+        if !e.name.is_empty() { i.name = e.name.clone() }
+        i.search = names.fold(i.name)
+        // Seasons stay in their order.
+        if !(i.kind is .Season) { i.sort = names.sort_name(if e.sort.is_empty() { i.name } else { e.sort }) }
+        i.year = e.year
+        if i.kind is .Episode { i.number = e.number }
+        i.told = .Some(e)
+    }
     if st.extras.get_cloned(i.id) is .Some(all) {
         i.images.retain { p => !all.any({ e => e.image.path == p.path && (!e.hidden || e.image.modified == p.modified) }) }
         for e in all {
@@ -1200,7 +1219,7 @@ pub fn State.drop_picture(mut st: State, id: Id) -> str needs { sql.Db, std.sys.
     old
 }
 /// Has an item's folder looked at again, for the pictures that it has by itself.
-priv fn State.look_at(mut st: State, id: Id) {
+pub fn State.look_at(mut st: State, id: Id) {
     let .Some(i) = st.item(id) else { return }
     let (path, library) = (i.path.clone(), i.library)
     // A scan looks at whole entries of a library's folder.
@@ -1283,6 +1302,33 @@ priv fn State.redress(mut st: State, id: Id) needs { sql.Db } fails { sql.Error 
     st.items[at] = move i
     if !st.ears.is_empty() { st.altered.push(id) }
     st.arrange()
+}
+
+/// Keeps what an administrator said of an item, or forgets it, and then the next scan finds what its files say.
+pub fn State.edit(mut st: State, id: Id, move e: Option<edits.Edit>) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let .Some(x) = e else {
+        let _ = sql"DELETE FROM edits WHERE item = ${id.hex()}".exec()?
+        let _ = st.edits.remove(id)
+        return
+    }
+    let .Some(at) = st.items.find_index({ i => i.id == id }) else { return }
+    let old = st.edits.get_cloned(id)
+    st.edits.insert(id, x.clone())
+    let i = st.items[at].clone()
+    st.dress(mut i)
+    sql.tx_write { mut tx =>
+        let _ = tx.exec(sql"INSERT OR REPLACE INTO edits(item, json) VALUES(${id.hex()}, ${std.json.encode<edits.Edit>(x)})")?
+        let _ = tx.exec(item_row(i))?
+    } catch { why => {
+        if old is .Some(o) { st.edits.insert(id, o) } else { let _ = st.edits.remove(id) }
+        fail why
+    } }
+    st.items[at] = move i
+    if !st.ears.is_empty() { st.altered.push(id) }
+    st.arrange()
+    // Without a name, it gets that of its files back.
+    if x.name.is_empty() { st.look_at(id) }
 }
 
 /// Forgets a library and its items. The files stay, and so do their IDs if it's added again.

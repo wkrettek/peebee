@@ -594,9 +594,8 @@ priv fn episodes(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Ref
     if season is .Some(s) && !(st.item(s) is .Some(i) && i.kind is .Season) { fail peebee.Refuse { status: 404 } }
     let number = a.q_int("season")?
     let out: Vec<u64> = []
-    for n in 0..st.items.len() {
+    for n in st.watch_order(show) {
         let i = st.items[n]
-        if !(i.kind is .Episode) || i.series != .Some(show) { continue }
         if season is .Some(_) && i.season != season { continue }
         // The season's own ID says it better than its number.
         if season is .None && number is .Some(_) && i.season_number != number { continue }

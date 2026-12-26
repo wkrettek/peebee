@@ -190,9 +190,10 @@ priv fn backdrops(i: peebee.Item) -> str {
 pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.path} ${p.modified}")) }
 
 /// The same for what apps expect only when they ask for one item.
-priv fn unknown(mut j: peebee.J, id: peebee.Id) {
-    j.lists(["Genres", "GenreItems", "Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters", "LockedFields"])
-    j.raw("ProviderIds", "{}")
+priv fn unknown(mut j: peebee.J, id: peebee.Id, told: Option<peebee.edits.Edit> = .None) {
+    j.lists(["Genres", "GenreItems", "Studios", "People", "RemoteTrailers", "ExternalUrls", "Chapters", "LockedFields"])
+    for key in ["Tags", "Taglines", "ProductionLocations"] { j.raw(key, said(told, key, "[]")) }
+    j.raw("ProviderIds", said(told, "ProviderIds", "{}"))
     j.b("LockData", false)
     j.b("EnableMediaSourceDisplay", true)
     j.s("PlayAccess", "Full")
@@ -200,6 +201,9 @@ priv fn unknown(mut j: peebee.J, id: peebee.Id) {
     j.n("SpecialFeatureCount", 0)
     j.id("DisplayPreferencesId", id)
 }
+
+/// What an administrator said of `key`, or what stands there usually, as JSON.
+priv fn said(told: Option<peebee.edits.Edit>, key: str, usual: str) -> str { if told is .Some(e) { e.said(key) ?? usual.clone() } else { usual.clone() } }
 
 /// Writes the item at `n`. Only what the user has done with it is worked out each time.
 pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detail, mut made: peebee.ready.Pieces) {
@@ -245,6 +249,14 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("Overview") {
         let plot = i.overview()
         if !plot.is_empty() { j.s("Overview", plot) }
+    }
+    // An episode has its show's.
+    let rated = if i.told is .Some(e) && !e.rating.is_empty() { e.rating.clone() } else if i.series is .Some(id) && st.item(id) is .Some(s) && s.told is .Some(e) { e.rating.clone() } else { "" }
+    if !rated.is_empty() { j.s("OfficialRating", rated) }
+    if i.told is .Some(e) {
+        for key in ["PremiereDate", "CommunityRating", "CriticRating", "Status"] { if e.said(key) is .Some(json) { j.raw(key, json) } }
+        for key in ["OriginalTitle", "CustomRating"] { if d.has(key) && e.said(key) is .Some(json) { j.raw(key, json) } }
+        if d.full && !e.sort.is_empty() { j.s("ForcedSortName", e.sort) }
     }
     j.n_opt("IndexNumber", i.number)
     if i.kind is .Episode && i.number is .Some(n) { j.n_opt("IndexNumberEnd", peebee.names.last_episode(i.name, n)) }
@@ -306,11 +318,11 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("CanDelete") { j.b("CanDelete", false) }
     if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.full {
-        unknown(mut j, i.id)
+        unknown(mut j, i.id, i.told)
         if plays { peebee.previews.describe(mut j, i) }
     } else {
         if plays && d.has("Trickplay") { peebee.previews.describe(mut j, i) }
-        if d.has("ProviderIds") { j.raw("ProviderIds", "{}") }
+        if d.has("ProviderIds") { j.raw("ProviderIds", said(i.told, "ProviderIds", "{}")) }
         if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
         if d.has("PlayAccess") { j.s("PlayAccess", "Full") }
         if d.has("Settings") {
@@ -320,7 +332,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         if d.has("EnableMediaSourceDisplay") { j.b("EnableMediaSourceDisplay", true) }
         if d.has("DisplayPreferencesId") { j.id("DisplayPreferencesId", i.id) }
         for name in ["SpecialFeatureCount", "LocalTrailerCount"] { if d.has(name) { j.n(name, 0) } }
-        for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
+        for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, said(i.told, name, "[]")) } }
     }
     j.close("}")
     // Nothing goes in anywhere, so all of it comes before the cut.
