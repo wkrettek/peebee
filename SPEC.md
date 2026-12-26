@@ -392,6 +392,12 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-12 | Episodes named as anime usually is, `[Group] Name - 05 [1080p]`, are numbered, also as `05v2` and with `_` for spaces. |
 | SHOW-13 | A file that holds several episodes, such as `S01E01-E02`, `S01E03E04` or `1x05-06`, says which is the last in `IndexNumberEnd`. |
 
+### Music
+
+The test library in `music/` has four tracks on three albums by two album artists.
+One track has a guest artist. The filenames leave out the titles so that a test can
+tell whether the scanner read the tags. Each track plays a different steady tone.
+
 ### Images
 
 | ID | Behaviour |
@@ -786,7 +792,7 @@ client, and never includes a password.
 
 ## Not specified yet
 
-Each needs its own section here before any code: music, photos and live TV; collections and playlists;
+Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
