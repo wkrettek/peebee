@@ -9,18 +9,15 @@
 //   exact   the last one, after which nothing changes. It has to be the picture of that place, or the jump is WRONG
 // It says so when another machine took time from this one meanwhile. Nothing is saved: put what you find into the pull
 // request, with both films, because an easy one hides what films cost.
-import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, extname, join } from 'node:path'
-import { createInterface } from 'node:readline'
-import { fileURLToPath } from 'node:url'
+import { extname, join } from 'node:path'
 import { apart, middle, seekPlan, seekTurns } from './duel-plan.mjs'
 process.env.CLIENT = 'native'
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../e2e/lib.mjs')
-const { Server } = await import('../e2e/server.mjs'), { Person } = await import('../e2e/clients.mjs'), { film, truth } = await import('../e2e/films.mjs')
-const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const { Server } = await import('../e2e/server.mjs'), { Person } = await import('../e2e/clients.mjs'), { due, film, key, truth } = await import('../e2e/films.mjs'), { Eye } = await import('../e2e/eye.mjs')
 
 const args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
 const jumps = +flag('--jumps', 40), who = flag('--who', 'app,mpv').split(','), films = flag('--film', 'plain.mp4,plain.mkv,plain.ts,real.mkv,real.ts').split(',')
@@ -28,23 +25,6 @@ const seed = +flag('--seed', 1) >>> 0
 const ALL = ['cold', 'warm', 'near', 'held', 'play'], whats = args.length ? args : ALL; if (whats.some(w => !ALL.includes(w))) { console.error(`duel: ${args.join(' ')}? There are ${ALL.join(', ')}.`); process.exit(2) }
 const randomFrom = initial => { let r = initial; return n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n } }
 const random = randomFrom(seed), resample = randomFrom(seed ^ 0x4a1c7f5d)
-
-// --- the eye ---
-const eye = join(root, 'build/eye')
-if (!existsSync(eye) || statSync(eye).mtimeMs < statSync(join(root, 'e2e/eye.c')).mtimeMs) execFileSync('cc', ['-O2', '-o', eye, join(root, 'e2e/eye.c'), ...['xcb', 'xcb-damage', 'xcb-shm', 'xcb-xtest', 'xcb-keysyms', 'X11'].map(l => `-l${l}`)], { stdio: 'inherit' })
-class Eye {
-  static async open(display) {
-    const e = new Eye(); e.seen = []; e.presses = []; e.kid = spawn(eye, { env: { ...process.env, DISPLAY: display }, stdio: ['pipe', 'pipe', 'inherit'] })
-    createInterface({ input: e.kid.stdout }).on('line', l => { const [what, t, a, b] = l.split(' '); if (what === 'seen') e.seen.push({ t: +t, top: +a, bottom: +b }); else if (what === 'press') e.presses.push(+t); else if (what === 'ready') e.ready = true })
-    await until('the eye', () => e.ready, 5000); return e
-  }
-  tell(...lines) { this.kid.stdin.write(lines.join('\n') + '\n') }
-  /// Does something that presses once, and gives the moment of it.
-  async press(...lines) { const n = this.presses.length; this.tell(...lines); await until('the press', () => this.presses.length > n, 2000); return this.presses[n] }
-  /// Waits until no other picture has come for `ms`.
-  async still(ms = 400, most = 15000) { const end = performance.now() + most; for (let n = -1; ;) { const now = this.seen.length; if (now === n) return; n = now; await sleep(ms); if (performance.now() > end) throw Error('the picture never stands still') } }
-  close() { this.kid.kill() }
-}
 
 // --- the two players ---
 class App {
@@ -90,9 +70,6 @@ class Mpv {
 
 // --- measuring ---
 const slow = a => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * 0.95))]
-/// The place of the picture that is due at `t`: the last one that has begun.
-const due = (times, t) => { let a = 0, b = times.length; while (b - a > 1) { const m = a + b >> 1; if (times[m] <= t + 0.001) a = m; else b = m } return a }
-const key = (keys, n) => keys.findLast(k => k <= n) ?? 0
 async function one(p, to, warm) {
   const { eye } = p, { times, keys, numbers } = truth(p.film.file), had = eye.seen.at(-1)?.top; eye.seen.length = 0
   const { at, to: asked, loose } = await p.jump(to, warm), near = (a, b) => ((a - b) % 5760 + 5760) % 5760, n = due(times, asked), from = key(keys, n), wide = Math.ceil(loose * 24) + 1
