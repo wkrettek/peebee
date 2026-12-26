@@ -702,6 +702,12 @@ headless decoder and client core.
 | PERF-18 | A jump in a film that needs no encoding: the file as it is, repacked, and a recording without an index | 201 and 405 ms; 187 and 509 ms; 196 and 368 ms | 200 and 400 ms |
 | PERF-19 | A jump in a film whose picture has to be encoded | 1,812 ms, and 1 in 20 never comes | 500 ms and 1 s |
 
+The web client benchmark can count paint calls while the library is idle.
+With `PEEBEE_DRAW_COUNTS=1 node perf/client.mjs peebee idle` it counts the web
+host's paint calls, including any repaints, during 20 seconds after the
+library has settled. Chromium's precise JavaScript coverage affects execution
+time. This diagnostic prints its measurements and leaves saved results unchanged.
+
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
 

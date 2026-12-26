@@ -8,11 +8,17 @@ import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
+import { idleDraws } from './draw-counts.mjs'
 import { cpus, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const target = process.argv[2], STAGES = ['start', 'browse', 'scroll', 'play', 'idle'], only = process.argv[3]?.split(',') ?? STAGES
 if (!['jellyfin', 'peebee', 'floor'].includes(target) || only.some(s => !STAGES.includes(s))) { console.error(`usage: node perf/client.mjs jellyfin|peebee|floor [${STAGES.join(',')}]`); process.exit(2) }
+const countDraws = process.env.PEEBEE_DRAW_COUNTS === '1'
+if (countDraws && (target !== 'peebee' || only.length !== 1 || only[0] !== 'idle')) {
+  console.error('PEEBEE_DRAW_COUNTS=1 needs Peebee idle'); process.exit(2)
+}
+if (countDraws) process.env.DRY = '1'
 const want = s => only.includes(s), here = dirname(fileURLToPath(import.meta.url)), FILMS = Number(process.env.FILMS ?? 2000)
 process.env.TARGET = target === 'floor' ? 'peebee' : target
 // Jellyfin's server shows our client in the tests. Here it has to show its own.
@@ -189,6 +195,7 @@ try {
   }
   if (only.some(s => s !== 'start')) {
     const b = await Browser.open(), p = b.page
+    const draws = countDraws ? await idleDraws(b.net, url).catch(async e => { await b.close(); throw e }) : null
     await p.goto(url); await b.shown(ui.signIn)
     const counts = want('browse') ? browseCounts(b.net) : null
     counts?.begin('home')
@@ -217,7 +224,20 @@ try {
       note('scroll_late_percent', round(gaps.filter(g => g > 25).length / gaps.length * 100)); note('scroll_worst_ms', round(gaps.at(-1), 0)); note('scroll_cpu_ms', round((cpu(pids) - used) * 1000, 0))
       note('memory_mb', memory(b.pids()))
     }
-    if (want('idle')) { await sleep(5000); const pids = b.pids(), used = cpu(pids); await sleep(20000); note('idle_cpu_ms_per_min', round((cpu(pids) - used) * 3000, 0)) }
+    if (want('idle')) {
+      await sleep(5000)
+      if (draws) {
+        try {
+          await draws.begin()
+          await sleep(20000)
+          note('idle_20s_draws', await draws.end())
+        } catch (e) { await b.close(); throw e }
+      } else {
+        const pids = b.pids(), used = cpu(pids)
+        await sleep(20000)
+        note('idle_cpu_ms_per_min', round((cpu(pids) - used) * 3000, 0))
+      }
+    }
     if (want('play')) {
       if (want('scroll')) { await p.mouse.wheel(0, -20000); await sleep(1500) }
       const drawn = `() => { const v = document.querySelector('video'); return !!v && v.readyState >= 2 && v.getVideoPlaybackQuality().totalVideoFrames > 0 }`
