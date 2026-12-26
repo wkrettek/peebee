@@ -707,6 +707,10 @@ met, tighten it.
 Numbers are from one 2-core 2.1 GHz virtual machine. They only compare with others from the same
 machine, and `e2e/run.sh perf` refuses to mix them.
 
+`perf/bench.mjs ab` and `noise` accept a Git reference or an absolute path to an already-built
+Peebee executable for each input. The executable runs from its installed directory. Each
+measurement in these commands writes its results to a fresh temporary file.
+
 ---
 
 ## Hard days
