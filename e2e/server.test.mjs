@@ -3170,7 +3170,17 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
       CREATE TABLE "Permissions" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" INTEGER); CREATE TABLE "Preferences" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" TEXT); CREATE TABLE "AccessSchedules" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "DayOfWeek" INTEGER, "StartHour" REAL, "EndHour" REAL);
       CREATE TABLE "Devices" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "AccessToken" TEXT, "AppName" TEXT, "AppVersion" TEXT, "DeviceName" TEXT, "DeviceId" TEXT, "DateLastActivity" TEXT); CREATE TABLE "Peoples" ("Id" TEXT PRIMARY KEY, "Name" TEXT); CREATE INDEX "IX_Peoples_NameLower" ON "Peoples" (lower("Name"));
       CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT, "Name" TEXT NULL, "InheritedParentalRatingValue" INTEGER NULL, "InheritedParentalRatingSubValue" INTEGER NULL, "Tags" TEXT NULL, "Data" TEXT NULL, "DateCreated" TEXT NULL); CREATE TABLE "LinkedChildren" ("ParentId" TEXT, "SortOrder" INTEGER, "ChildId" TEXT, "ChildType" INTEGER); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
-    const add = (t, ...v) => db.prepare(`INSERT INTO "${t}" VALUES (${v.map(() => '?').join()})`).run(...v); let n = 0
+    db.exec(`ALTER TABLE BaseItems ADD COLUMN Overview TEXT;
+      ALTER TABLE BaseItems ADD COLUMN Genres TEXT;
+      ALTER TABLE Peoples ADD COLUMN PersonType TEXT;
+      CREATE TABLE PeopleBaseItemMap(ItemId TEXT, PeopleId TEXT, Role TEXT, ListOrder INTEGER, SortOrder INTEGER);
+      CREATE TABLE BaseItemImageInfos(ItemId TEXT, ImageType INTEGER, Path TEXT);`)
+    const add = (t, ...values) => {
+      if (t === 'BaseItems') values.push(null, null)
+      if (t === 'Peoples') values.push(null)
+      db.prepare(`INSERT INTO "${t}" VALUES (${values.map(() => '?').join()})`).run(...values)
+    }
+    let n = 0
     for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0, name === 'dory' ? 1 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
     // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
     for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
@@ -3241,6 +3251,43 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     for (const [options, said] of [[['--jellyfin', root], /no data\/jellyfin\.db/], [['--jellyfin', await leave('elsewhere', '/media/films')], /isn't here.*--folder \/media=/], [['--jellyfin', await leave('nobody', films, { password: false })], /none of Jellyfin's administrators/]]) { const [code, text] = await tried(...options); assert.equal(code, 1, text); assert.match(text, said) }
     const busy = await leave('busy', films); writeFileSync(join(busy, 'data/jellyfin.db-wal'), 'x'); const [code, text] = await tried('--jellyfin', busy); assert.equal(code, 1); assert.match(text, /still running/)
     for (const d of readdirSync(root).filter(d => d.startsWith('try-'))) assert.deepEqual(readdirSync(join(root, d)).filter(f => /copy/.test(f)), [])
+  })
+  test('MOVE-780 Jellyfin metadata follows a remapped film across a restart', { skip: TARGET !== 'peebee' }, async () => {
+    const { DatabaseSync } = await import('node:sqlite')
+    const films = join(root, 'moved films'), old = await leave('details', '/media/films')
+    // The library and item paths can have different spellings for the same folder.
+    writeFileSync(join(old, 'root/default/Films/films.mblink'), '/media/films/./')
+    const id = '3'.repeat(32), folder = join(old, 'metadata/library/33', id)
+    mkdirSync(folder, { recursive: true })
+    const poster = readFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg'))
+    writeFileSync(join(folder, 'poster.jpg'), poster)
+    const db = new DatabaseSync(join(old, 'data/jellyfin.db'))
+    const previous = db.prepare('SELECT Id FROM BaseItems WHERE Name = ?').get('Late (2003)').Id
+    db.prepare('UPDATE BaseItems SET Id=?, Overview=?, Genres=? WHERE Id=?').run(dashed(id), 'A long way home.', 'Sea|Drama', previous)
+    db.prepare('UPDATE UserData SET ItemId=? WHERE ItemId=?').run(dashed(id), previous)
+    db.prepare('UPDATE LinkedChildren SET ChildId=? WHERE ChildId=?').run(dashed(id), previous)
+    db.exec("INSERT INTO Peoples VALUES ('p', 'Faye Vale', 'Actor'), ('d', 'Rio Vale', 'Director')")
+    db.prepare("INSERT INTO PeopleBaseItemMap VALUES (?, 'd', '', 1, NULL), (?, 'p', 'Mate', 0, 1)").run(dashed(id), dashed(id))
+    db.prepare('INSERT INTO BaseItemImageInfos VALUES (?, 0, ?)').run(dashed(id), `%MetadataPath%/library/33/${id}/poster.jpg`)
+    db.close()
+    film(films, 'One (2001)')
+    assert.equal(await start('catalogue', '--jellyfin', old, '--folder', `/media/films=${films}`), null, log)
+    await until('the first scan', () => /have not been found/.test(log))
+    await stop()
+    assert.deepEqual(readFileSync(join(folder, 'poster.jpg')), poster)
+    renameSync(old, old + '-offline')
+    film(films, 'Late (2003)')
+    const tv = new Api(`http://127.0.0.1:${port}`, 'tv', token, ids.guppy.toLowerCase())
+    for (let run = 0; run < 2; run++) {
+      assert.equal(await start('catalogue'), null, log)
+      const movie = await until('the late film', () => tv.movie('Late'), 10000)
+      const info = await tv.item(movie.Id)
+      assert.equal(info.Overview, 'A long way home.')
+      assert.deepEqual(info.Genres, ['Sea', 'Drama'])
+      assert.deepEqual(info.People.map(p => [p.Name, p.Type, p.Role]), [['Faye Vale', 'Actor', 'Mate'], ['Rio Vale', 'Director', '']])
+      assert.deepEqual((await tv.get(`/Items/${movie.Id}/Images/Primary`)).buf, poster)
+      await stop()
+    }
   })
 })
 
