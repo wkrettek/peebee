@@ -30,6 +30,10 @@ pub struct Rights {
     /// Tags of what they may not see, and of all that they may.
     pub never: Vec<str> = [], pub only: Vec<str> = []
     pub hours: Vec<Hours> = []
+    /// Can delete films, files and all. Without one it goes by whether they are an administrator, as it was before this could be said.
+    pub deletes: Option<bool> = .None
+    /// The libraries in which they can, if not everywhere, by their IDs.
+    pub deletes_in: Vec<str> = []
     /// Watching together: `CreateAndJoinGroups`, `JoinGroups` or `None`.
     pub together: str = peebee.together.EVERYTHING
 }
@@ -89,6 +93,8 @@ pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
         r.together = (x.as_str() ?? "").clone()
         if !peebee.listed([peebee.together.EVERYTHING, "JoinGroups", "None"], r.together) { fail peebee.Refuse { status: 400 } }
     }
+    r.deletes = .Some(yes(v, "EnableContentDeletion", false)?)
+    for one in words(v, "EnableContentDeletionFromFolders")? { r.deletes_in.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
     r.unrated = words(v, "BlockUnratedItems")?
     r.devices = words(v, "EnabledDevices")?
     r.never = words(v, "BlockedTags")?
@@ -128,8 +134,16 @@ priv fn words(v: std.json.Value, name: str) -> Vec<str> fails { peebee.Refuse } 
     out
 }
 
+/// Whether they can delete what is in `library`.
+pub fn Rights.deletes(r: Rights, admin: bool, library: peebee.Id) -> bool { (r.deletes ?? admin) || r.deletes_in.contains(library.hex()) }
+
+/// The same in words, for `Detail` in `dto.blood`: `all`, or the libraries' IDs.
+pub fn Rights.clears(r: Rights, admin: bool) -> str { if r.deletes ?? admin { "all" } else { std.text.join(r.deletes_in, " ") } }
+
 /// The part of a user's `Policy` that is about this.
-pub fn write(mut j: peebee.J, r: Rights) {
+pub fn write(mut j: peebee.J, r: Rights, admin: bool) {
+    j.b("EnableContentDeletion", r.deletes ?? admin)
+    j.raw("EnableContentDeletionFromFolders", std.json.encode<Vec<str>>(r.deletes_in))
     j.b("IsDisabled", r.off)
     j.b("EnableRemoteAccess", !r.home)
     j.b("EnableMediaPlayback", !r.mute)
