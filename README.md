@@ -8,6 +8,20 @@ A media server and clients in [Blood](https://github.com/anomalyco/blood) that s
 for devices that need it, and takes over from Jellyfin. There are a web client and a Linux client.
 [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 
+## Try the server locally
+
+Get the Linux server archive and install FFmpeg as described in [Installing](docs/installing.md).
+Unpack the archive and run this from the unpacked folder.
+
+```sh
+./peebee --data ./peebee-try --web ./web --port 8099
+```
+
+Open [http://127.0.0.1:8099](http://127.0.0.1:8099) on the same computer, make your first account, and
+[add a library](docs/installing.md#your-first-library). If port 8099 is in use, choose a different
+port in both the command and the address. Press Ctrl+C in the terminal to stop. Run the same command
+again to keep using the trial library.
+
 ## Working on it
 
 [AGENTS.md](AGENTS.md) explains setup, how to take an issue, and the rules.
