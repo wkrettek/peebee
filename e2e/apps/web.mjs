@@ -148,8 +148,10 @@ await part('run a task', async () => { await page.goto(`${url}/web/#/dashboard/t
 await part('save a setting', async () => { await page.goto(`${url}/web/#/dashboard/playback/resume`); const box = page.locator('input:visible').nth(1); await box.waitFor(); await box.fill('85'); await page.getByRole('button', { name: 'Save' }).click(); await until('the server to know', async () => (await admin.get('/System/Configuration')).json.MaxResumePct === 85, 5000) })
 await part('a backup, and back to it', async () => {
   const dialog = page.locator('[role=dialog]:visible'), press = async (where, name) => { await where.getByRole('button', { name, exact: true }).last().click() }, users = async () => (await admin.get('/Users')).json.map(u => u.Name)
-  await page.goto(`${url}/web/#/dashboard/backups`); await press(page, 'Create Backup'); await press(dialog, 'Create'); await until('the backup', async () => (await admin.get('/Backup')).json.length === 1, 15000); await until('the dialogs to go', async () => await dialog.count() === 0)
-  await admin.post('/Users/New', { Name: 'late', Password: 'late-Pass1' }); await press(page, 'Restore'); await press(dialog, 'Restore'); await until('the user to be gone', async () => !(await users().catch(() => ['late'])).includes('late'), 30000)
+  // The server made one by itself when it came back, further up. The newest comes first.
+  const many = async () => (await admin.get('/Backup')).json.length, was = await many()
+  await page.goto(`${url}/web/#/dashboard/backups`); await press(page, 'Create Backup'); await press(dialog, 'Create'); await until('the backup', async () => await many() > was, 15000); await until('the dialogs to go', async () => await dialog.count() === 0)
+  await admin.post('/Users/New', { Name: 'late', Password: 'late-Pass1' }); await page.getByRole('button', { name: 'Restore', exact: true }).first().click(); await press(dialog, 'Restore'); await until('the user to be gone', async () => !(await users().catch(() => ['late'])).includes('late'), 30000)
 })
 await part('restart', async () => {
   let gone = false; const away = until('the server to go', async () => { const r = await fetch(`${server.url}/System/Ping`).catch(() => null); gone ||= r?.status !== 200; return gone || server.log.split('peebee: begins anew').length > 2 }, 20000)
