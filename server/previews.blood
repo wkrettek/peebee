@@ -111,9 +111,10 @@ priv fn stops(path: str, from: u64, count: u64) -> str {
 }
 
 priv fn drawn(from: Vec<str>, count: u64, s: Strip, light: str, range: str, over: () -> bool) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let cmd = std.sys.command("ffmpeg")
+    // Whoever seeks is watching a film at that moment, perhaps on this computer. That goes first.
+    let cmd = std.sys.command("nice")
     // Only pictures that stand on their own are read, as `still` in `pictures.blood` does.
-    cmd.args = ["-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey"]
+    cmd.args = ["-n", "19", "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey"]
     for a in from { cmd.args.push(a.clone()) }
     // `fps` repeats a picture where the next is far away, and `tpad` does so at the end of the film.
     for a in ["-map", "0:V:0", "-vf", "fps=1/$SECONDS:start_time=0:round=up,${peebee.light.scaled("scale=${s.width}:${s.height}", range)},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
