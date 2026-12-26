@@ -735,6 +735,9 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. Whoever runs out of film soonest comes first. The same goes for subtitles that have to be taken out of a film. |
 | HARD-1212 | If the copy of the day falls due while nothing can be saved, the server answers everybody as before once the disk works again, and makes the copy then. |
 | HARD-1213 | While the copy of the day of a large database is read through, people are answered as fast as ever. |
+| HARD-34940 | A film goes on when the sound server is killed, or stops answering. Once it is back, so is the sound, in its place, within 3 s. |
+| HARD-34941 | While every core of the computer is busy, the sound of a film stays within 40 ms of its picture. |
+| HARD-34942 | A hundred pauses, jumps and changes of speed at random moments: no click, and the sound is in its place afterwards. On PipeWire too. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 | HARD-34900 | However a recording is damaged, cut short or put together, asking where to begin reading it (PLAY-3490) answers within a second, with a place in the file or with 404. |
@@ -840,6 +843,19 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-34 | Words on controls are never squeezed. Controls that don't fit beside each other go on another line, and a name too long for the window ends in "…", but not for a screen reader. |
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
 | APP-36 | In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
+
+### The sound of our own Linux player
+
+The player isn't in the app yet (issue 349). Its sound is, as `clients/sound`, and is tested by itself: a small program
+plays a film without pictures and says which moment of the film is when, and what a sound server puts out is recorded.
+`e2e/run.sh sound` runs these, and `e2e/run.sh wide HARD` those that take the sound server away.
+
+| ID | What people notice |
+|---|---|
+| APP-34940 | The sound is within 40 ms of the picture: from the start, after a jump, after a pause, and at half to double speed. Voices keep their pitch at any speed. |
+| APP-34941 | Nothing clicks when the sound starts, stops, pauses, jumps, or changes its speed or loudness. After a pause or a jump the old sound is gone within 60 ms. |
+| APP-34942 | Without speakers the film goes on. When the speakers or headphones are unplugged, the sound goes on from the others within 2 s, in its place. |
+| APP-34943 | Damaged sound is never louder than the loudest sound there is, and what isn't a number is silent. |
 
 ### Habits
 

@@ -1,0 +1,78 @@
+/// Plays the sound of a film that has no pictures, for the tests: `sound FILE [MS:WHAT]...`. FILE is 32 bit floats, two
+/// channels, 48 kHz. At each time it does what is said: `at=SECONDS` jumps, `hold`, `go`, `speed=N`, `level=N`, `end`.
+/// Whenever the film's line changes it says so. That is where a picture would be.
+namespace peebee.sound
+
+pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Unix, std.sys.Net } fails { std.sys.IoError, std.Malformed, std.Overflow, std.NotFound } {
+    provide { std.tasks.PoolTasks, Pulse } {
+        let args = std.os.args()
+        let film = std.sys.Fs.read(args[0])?
+        let frames = film.len().to_i64() / 8
+        let (hear, ring) = std.sys.Unix.pair_nonblocking()?
+        defer std.sys.Net.close_quiet(move hear)
+        defer std.sys.Net.close_quiet(move ring)
+        let ear: std.sync.Shared<std.sync.Mutex<Ear>> = std.sync.Shared.new_mutex(Ear {})
+        defer std.sync.Shared.release_mutex(move ear)
+        let began = std.sys.Clock.now().to_i64()
+        let left: Vec<(i64, str, f64)> = []
+        for a in args[1..] {
+            let colon = a.find(":")?
+            left.push((std.num.parse_i64(a[..colon])?, a[colon + 1..].clone(), std.num.parse_f64(a[(a.find("=") ?? 0) + 1..]) ?? 0.0))
+        }
+        scope {
+            let sound = fork { play(ear, hear.borrow()) }
+            let given: i64 = 0
+            let steered = began
+            loop {
+                let now = std.sys.Clock.now().to_i64()
+                let changed = false
+                let over = false
+                while !left.is_empty() && now - began >= left[0].0 * 1000000 {
+                    let (_, what, to) = left.remove(0) ?? break
+                    std.sync.Shared.with_mutex(ear) { mut e =>
+                        let l = Line { at: e.line.film(now), since: now, speed: e.line.speed }
+                        if what.starts_with("at=") {
+                            given = (to * 48000.0).to_i64()
+                            e.jump(Line { at: given * 1000000 / RATE, since: now, speed: 1.0 })
+                        }
+                        if what == "hold" { e.line = Line { speed: 0.0, ..l } }
+                        if what == "go" { e.line = Line { speed: 1.0, ..l } }
+                        if what.starts_with("speed=") { e.line = Line { speed: to, ..l } }
+                        if what.starts_with("level=") { e.level = to }
+                        if what == "end" { e.over = true }
+                    }
+                    over = over || what == "end"
+                    changed = true
+                }
+                if changed { let _ = try std.sys.Net.send(ring, b"!") }
+                let line = std.sync.Shared.with_mutex(ear) { mut e =>
+                    while e.room() > 4096 && given < frames {
+                        let many = std.num.min(4096, frames - given)
+                        let some: Vec<f32> = Vec.with_capacity((many * 2).to_u64())
+                        for i in 0..(many * 2).to_u64() { some.push(sample(film.view_of(), given.to_u64() * 2 + i)) }
+                        e.give(given * 1000000 / RATE, some.view_of())
+                        given += many
+                    }
+                    if now - steered > 100000000 && e.line.speed != 0.0 {
+                        steered = now
+                        if e.off() is .Some(off) {
+                            e.line = e.line.steer(off, now)
+                            changed = true
+                        }
+                    }
+                    e.line
+                }
+                if changed { let _ = try std.sys.Stdio.write_out("$now ${line.film(now)} ${line.speed * (1.0 + line.bend)}\n") }
+                if over { break }
+                std.sys.Clock.sleep(std.time.Duration { ns: 5000000 })
+            }
+            let _ = sound.join()
+        }
+    }
+
+}
+
+priv fn sample(film: [u8], n: u64) -> f32 {
+    let at = n * 4
+    f32.from_bits(film[at].to_u32() | film[at + 1].to_u32() << 8 | film[at + 2].to_u32() << 16 | film[at + 3].to_u32() << 24)
+}
