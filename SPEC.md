@@ -934,6 +934,9 @@ For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture
 uses spare room and does not settle the jump or start its sound. A hidden goal
 keeps its pictures until SHOW. After the final picture the helper waits.
+On a software H.264 jump in MP4 or Matroska, decoding may leave out
+unreferenced pictures well before the goal. If one of those pictures could
+be the answer or follow it, the helper repeats the jump with every picture.
 For slider snapping in indexed MP4 or Matroska, the closest verified key
 picture within half a slider dot is the final picture. An equally close key
 before the goal wins. Without a qualifying key the helper seeks exactly and
