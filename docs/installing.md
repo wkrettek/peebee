@@ -100,4 +100,4 @@ yourself.
 
 ## From outside your home
 
-Peebee has no HTTPS of its own. Put Caddy or nginx in front of it first.
+Peebee has no HTTPS of its own. [Watching from outside your home](https.md) says how to put Caddy or nginx in front of it.
