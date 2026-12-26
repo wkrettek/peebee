@@ -605,6 +605,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-1341 | When an administrator chooses VA-API as hardware acceleration, in the settings as in Jellyfin (`HardwareAccelerationType` and `VaapiDevice` in `encoding`), a picture that has to be encoded is read, made smaller and encoded on that graphics chip, from the next film on. As in Jellyfin it is off until then. HDR and drawn-in subtitles are done in software for now, and so is everything with the other kinds of acceleration. |
 | HLS-1342 | If the chip isn't there, refuses a film, stops in the middle, or keeps a viewer waiting for 10 s, the film goes on in software at the same place, with every second right, and the log says so. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
+| HLS-14 | Whoever asks for a piece gets it, also when somebody else has waited for another one in vain, or has long gone. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
 | HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
 | HLS-1192 | A film whose dots are wider than they are high, as on a DVD, says so and how it looks (`16:9`). Pictures taken from it, previews and streams that are encoded have the right shape, in ordinary dots. |
