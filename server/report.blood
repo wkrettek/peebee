@@ -8,8 +8,8 @@ namespace peebee.report
 priv const USUAL: [str; 2] = ["/var/lib/peebee", "/data"]
 
 /// How sentences in the log begin.
-priv const SAID: [str; 32] = ["begins anew", "went back to", "could not go back to", "can't go back to", "another server on this computer", "can't delete", "could not bring", "could not convert", "could not make a picture", "could not read", "could not save", "could not start", "could not start ffmpeg", "database"
-    "everything is saved again", "ffmpeg gave subtitles that aren't text", "ffmpeg isn't installed", "left out, because looking at it ended the server twice", "moved in from Jellyfin", "not listed, because the names aren't UTF-8"
+priv const SAID: [str; 33] = ["begins anew", "went back to", "could not go back to", "can't go back to", "another server on this computer", "can't delete", "could not bring", "could not convert", "could not make a picture", "could not read", "could not save", "could not start", "could not start ffmpeg", "database"
+    "everything is saved again", "ffmpeg gave subtitles that aren't text", "ffmpeg isn't installed", "left out, because looking at it ended the server twice", "may not read", "moved in from Jellyfin", "not listed, because the names aren't UTF-8"
     "nothing can be saved at the moment", "piece", "port", "saving works again", "system error", "the database is open again, but", "the graphics chip", "the system gave no random bytes", "there is no copy of the database for today"
     "this server is set up already", "this server's usual port", "this version lays out its data in another way"]
 /// Why something didn't work, as the system, SQLite and ffmpeg say it.
