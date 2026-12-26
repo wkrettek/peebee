@@ -795,7 +795,7 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     }
     await api.del('/Library/VirtualFolders?name=Light')
   })
-  test('HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 the right picture without an index, one in halves, and one with wide dots', async () => {
+  test('HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the right picture without an index, one in halves, and one with wide dots', async () => {
     // Black, and white from the 14th second on, with a keyframe every 5 s. So the piece that starts at 12 s begins black,
     // unless it begins with the keyframe at 15 s. The AVI has pictures that lean on later ones.
     const root = join(tmp, 'no-index'), make = (name, ending, ...how) => { mkdirSync(join(root, name), { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=10:d=20,drawbox=color=white:t=fill:enable='gte(t,14)'", '-f', 'lavfi', '-i', 'sine=300:d=20', '-g', '50', ...how, '-shortest', join(root, name, `${name}.${ending}`)]) }
@@ -821,6 +821,14 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
         const f = join(tmp, 'first.ts'); writeFileSync(f, await segment(api, p.segments[i]))
         const light = [...execFileSync('ffmpeg', ['-v', 'quiet', '-i', f, '-fps_mode', 'passthrough', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])]
         assert.equal(light.length >= p.lengths[i] * 10 - 2 && light.slice(0, 15).every(x => x < 40), right, `${name} from ${from} s: ${light}`)
+      }
+      // The film's own keyframes are 5 s apart. The last piece is asked for first, as after a jump, so two ffmpegs make them.
+      for (const [GoesByPieceTimes, apart] of [[true, [5, 5, 5]], [false, differs({ jellyfin: [5, 5, 5], peebee: Array(19).fill(1) })]]) {
+        const p = await open(api, (await pick(api, (await find('Recorded')).Id, { ...BROWSER, DirectPlayProfiles: [], GoesByPieceTimes }, { EnableDirectPlay: false, EnableDirectStream: false })).TranscodingUrl), keys = []; let count = 0
+        for (const s of [...p.segments].reverse()) { const f = join(tmp, 'keys.ts'); writeFileSync(f, await segment(api, s)); for (const l of execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', f]).toString().trim().split('\n')) { count++; if (l.includes('K')) keys.push(parseFloat(l)) } }
+        const once = [...new Set(keys)].sort((a, b) => a - b); assert.deepEqual(once.slice(1).map((k, i) => Math.round(k - once[i])), apart, `${GoesByPieceTimes}: ${once}`)
+        // Jellyfin's pieces have some pictures twice.
+        assert.ok(differs({ jellyfin: count >= 200, peebee: count === 200 }), `${count} pictures`)
       }
     } finally { await api.del('/Library/VirtualFolders?name=No%20index') }
   })
@@ -1088,6 +1096,37 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
     const m = await ask('Disc', 2, VTT, { Format: 'pgssub', Method: 'External' }), t = track(m, 2); assert.deepEqual([m.SupportsDirectPlay, t.DeliveryMethod], [true, 'External'])
     const r = await api.get(t.DeliveryUrl, { anonymous: true }), f = join(tmp, 'got.sup'); assert.equal(r.status, 200); writeFileSync(f, r.buf); assert.equal(r.buf.length, readFileSync(join(tmp, 'same.sup')).length)
     const times = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', f]).toString().trim().split('\n').map(parseFloat); assert.deepEqual([...new Set(times)].map(x => Math.round(x * 10) / 10), [1, 3, 4.5, 13])
+  })
+})
+
+describe('what a film says about itself', { concurrency: false }, () => {
+  before(filled)
+  after(async () => { await api.del('/Library/VirtualFolders?name=Local') })
+  test('LIB-780 LIB-781 film titles, years and plots from disk', async () => {
+    const root = join(tmp, 'local'), source = file('Red Tide (2019)'), tagged = join(tmp, 'tagged.mp4')
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', '-metadata', 'description=Inside the film', tagged])
+    const put = (name, from) => {
+      const dir = join(root, name); mkdirSync(dir, { recursive: true })
+      copyFileSync(from, join(dir, name + '.mp4'))
+      return join(dir, name + '.nfo')
+    }
+    writeFileSync(put('Bay (2004)', tagged), '<movie><title>Other</title></movie>')
+    writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year></movie>')
+    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><actor><name>Someone</name></actor></movie>')
+    put('Sea (2006)', source)
+    assert.equal((await addLibrary(api, 'Local', 'movies', root)).status, 204)
+    const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Local').ItemId
+    const list = async fields => (await api.movies(`parentId=${lib}&fields=${fields}`)).Items
+    await scan(api, 'the three local films', async () => { const all = await list(''); return all.length === 3 && all.every(i => i.RunTimeTicks > 0) })
+    const films = await list('Overview')
+    assert.deepEqual(films.map(i => [i.Name, i.ProductionYear, i.Overview]), [
+      ['Coral', 2005, 'Inside the film'], ['Rock & Roll', 1999, 'Waves & wind'], ['Sea (2006)', 2006, undefined]
+    ])
+    assert.equal((await api.item(films[1].Id)).Overview, 'Waves & wind')
+    assert.ok((await list('')).every(i => i.Overview === undefined))
+    for (const [has, expected] of [[true, ['Coral', 'Rock & Roll']], [false, ['Sea']]]) {
+      assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)
+    }
   })
 })
 

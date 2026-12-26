@@ -20,6 +20,10 @@ fn Keep.forget(k: Keep) needs { std.sys.Fs } { std.sys.Fs.remove("${k.dir}/sessi
 fn Keep.kept(k: Keep) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${k.dir}/likes.json") ?? "" }
 fn Keep.keep(k: Keep, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { write_private("${k.dir}/likes.json", text)? }
 
+/// How large the window was, such as `1280x720`.
+fn Keep.size(k: Keep) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("${k.dir}/window") ?? "").trim() }
+fn Keep.keep_size(k: Keep, w: f32, h: f32) needs { std.sys.Fs } fails { std.sys.IoError } { write_private("${k.dir}/window", "${w.to_u64()}x${h.to_u64()}")? }
+
 /// This installation's random name, made the first time.
 fn Keep.device(k: Keep) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let path = "${k.dir}/device"

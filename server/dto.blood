@@ -68,6 +68,7 @@ priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f =>
 /// Changes whenever the file or its picture does.
 pub fn etag(i: peebee.Item) -> str {
     let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified} ${i.still}"
+    if i.note is .Some(f) { all.push(" ${f.path} ${f.size} ${f.modified}") }
     for p in i.images { all.push(" ${p.path} ${p.modified}") }
     for b in i.beside { all.push(" ${b.path} ${b.size} ${b.modified}") }
     for v in i.versions { all.push(" ${v.path} ${v.size} ${v.modified} ${v.beside.len()}") }
@@ -241,6 +242,10 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     j.s("MediaType", if plays { "Video" } else { "Unknown" })
     j.s("LocationType", "FileSystem")
     j.n_opt("ProductionYear", i.year)
+    if d.has("Overview") {
+        let plot = i.overview()
+        if !plot.is_empty() { j.s("Overview", plot) }
+    }
     j.n_opt("IndexNumber", i.number)
     if i.kind is .Episode && i.number is .Some(n) { j.n_opt("IndexNumberEnd", peebee.names.last_episode(i.name, n)) }
     j.n_opt("ParentIndexNumber", i.season_number)

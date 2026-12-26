@@ -31,6 +31,7 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
         out.ticks = (num_at(f, "duration") * 10000000.0).to_i64()
         out.container = text_at(f, "format_name")
         out.bitrate = int_at(f, "bit_rate")
+        if f.get_view("tags") is .Some(tags) { out.description = text_at(tags, "description") }
     }
     let .Some(streams) = v.get_view("streams") else { return out }
     for i in 0..streams.len() {

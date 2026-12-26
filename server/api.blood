@@ -274,11 +274,24 @@ priv const NEW_LIBRARY: str = "POST library/virtualfolders"
 pub const FOLDERS: u64 = 16
 
 /// The thread that looks through the server's folders. A network drive that is gone may keep it waiting for minutes,
-/// and nobody else should wait with it.
-pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+/// and nobody else should wait with it. It is seldom asked for anything, so it reads the copy of the day through too.
+pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Errand>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
-    while (move try folders.recv()) is .Ok(j) {
+    while (move try folders.recv()) is .Ok(e) {
+        let j = match e {
+            .Answer(j) => j
+            .ReadCopy(data) => {
+                copies.finish(data) catch {
+                    copies.Lost { why } => no_copy(why)
+                    std.sys.IoError { path, kind } => no_copy("$path: $kind")
+                }
+                // That took memory which isn't needed again for a day.
+                std.sync.Shared.with_mutex(state) { mut st => st.untidy = true }
+                finished(errands, 1, waker)
+                continue
+            }
+        }
         let checked: Option<bool> = .None
         let a = answer_slowly(j.req, j.outside, state, mut checked)
         let req: Option<http.Request> = if checked is .Some(_) { .Some(j.req.clone()) } else { .None }
@@ -286,6 +299,16 @@ pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: st
         finished(errands, 1, waker)
     }
 }
+
+/// Has the copy that was just made read through. If sixteen others wait there, tomorrow's will do.
+pub fn read_through(data: str, folders: std.sync.Channel<serve.Errand>, errands: std.sync.Shared<std.sync.Atomic<u64>>) needs { std.sys.Stdio } {
+    started(errands)
+    if !folders.try_send(.ReadCopy(data.clone())).is_ok() {
+        dropped(errands, 1)
+        no_copy("too much to do")
+    }
+}
+pub fn no_copy(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("peebee: there is no copy of the database for today: $why") }
 
 /// Counts one more thing for another thread to do. It comes before the thread is told, so that the count never runs short.
 pub fn started(errands: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = std.sync.Shared.with(errands) { n => n.fetch_add(1, .AcqRel) } }
@@ -308,7 +331,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Job>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn read(move order: far.Order, may_refuse: bool) -> bool {
@@ -327,7 +350,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             if a.route.contains(" environment/") || (a.route == NEW_LIBRARY && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
-                if folders.try_send(serve.Job { line, req: req.clone(), outside: a.outside }).is_ok() { return .None }
+                if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }
                 dropped(errands, 1)
                 return .Some(status(503))
             }

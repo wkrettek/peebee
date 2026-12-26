@@ -210,8 +210,8 @@ priv struct Narrow {
     wide: i64 = 0, wide_most: i64 = MANY, high: i64 = 0, high_most: i64 = MANY
     hd: Option<bool> = .None, uhd: Option<bool> = .None
     number: Option<i64> = .None, season: Option<i64> = .None
-    /// Whether it has subtitles or a poster, and in which languages the sound or the subtitles have to be.
-    words: Option<bool> = .None, poster: bool = false, shows: Vec<peebee.Shows> = []
+    /// Whether it has a plot, subtitles or a poster, and in which languages the sound or the subtitles have to be.
+    overview: Option<bool> = .None, words: Option<bool> = .None, poster: bool = false, shows: Vec<peebee.Shows> = []
     sounds: Vec<str> = [], tongues: Vec<str> = []
     since: i64 = 0
 }
@@ -221,7 +221,7 @@ priv struct Narrow {
 /// `minCriticRating`, `minOfficialRating`, `maxOfficialRating` and `hasParentalRating`.
 priv const UNKNOWN: [str; 17] = ["genres", "genreids", "tags", "studios", "studioids", "person", "personids", "artists", "artistids", "albumartistids", "contributingartistids", "albumids", "officialratings", "mincommunityrating", "minpremieredate", "maxpremieredate", "seriesstatus"]
 /// The same for questions with yes or no: nothing is, so "no" is everything.
-priv const NEVER: [str; 18] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasofficialrating", "hasoverview", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
+priv const NEVER: [str; 17] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasofficialrating", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
 priv fn listed_in(names: [str], name: str) -> bool {
     for n in names { if n == name { return true } }
     false
@@ -265,6 +265,7 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
             "is4k" => w.uhd = .Some(v.eq_ignore_ascii_case("true"))
             "indexnumber" => w.number = .Some(number(v)?)
             "parentindexnumber" => w.season = .Some(number(v)?)
+            "hasoverview" => w.overview = .Some(v.eq_ignore_ascii_case("true"))
             "hassubtitles" => w.words = .Some(v.eq_ignore_ascii_case("true"))
             "audiolanguages" => w.sounds = tongues(a.q_all(k))
             "subtitlelanguages" => w.tongues = tongues(a.q_all(k))
@@ -297,6 +298,7 @@ priv fn Narrow.has(w: Narrow, i: peebee.Item) -> bool {
     if w.uhd is .Some(yes) && is_uhd(size(i)) != yes { return false }
     if w.number is .Some(_) && i.number != w.number { return false }
     if w.season is .Some(_) && i.season_number != w.season { return false }
+    if w.overview is .Some(yes) && i.overview().is_empty() == yes { return false }
     if w.words is .Some(yes) && has_track(i, "Subtitle", []) != yes { return false }
     if !w.sounds.is_empty() && !has_track(i, "Audio", w.sounds) { return false }
     if !w.tongues.is_empty() && !has_track(i, "Subtitle", w.tongues) { return false }
