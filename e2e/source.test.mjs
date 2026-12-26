@@ -48,6 +48,12 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     const front = join(dir, 'front.mp4'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-movflags', '+faststart', front]); copyFileSync(`${mp4}.times`, `${front}.times`)
     await through(front, async door => { door.next({}); door.next({ late: Infinity }); door.next({ after: 1000, hang: Infinity }); const r = await jumps(front, `${door.url}/film`, '--jumps 6 --seed 5 --away 300'); right(r); assert.ok(r.took < 5000, `${r.took} ms`); assert.ok(door.log.filter(l => l.ended === 'left').length >= 2, JSON.stringify(door.log)) })
   })
+  test('APP-3519 a server that falls silent while a film opens is asked again', async () => {
+    // Nothing at all, or nothing after a line that broke. No jump gets past the film's first bytes.
+    await Promise.all([[], [{ after: 300000, cut: true }]].map(first => through(mkv, async door => {
+      for (const how of [...first, { late: Infinity }]) door.next(how); const r = await jumps(mkv, `${door.url}/film`, '--jumps 2 --seed 1'); right(r); assert.ok(r.took > 4900 && r.took < 7000, `${r.took} ms ${JSON.stringify(door.log)}`)
+    })))
+  })
   test('APP-3511 the server goes away and comes back', async () => {
     await through(mp4, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 400 --seed 6 --pause 10 --blocks 12'); await until('some jumps', () => door.log.length > 60); await door.shut(); const before = door.log.length
       // sleep: it has to be away for longer than the first tries.

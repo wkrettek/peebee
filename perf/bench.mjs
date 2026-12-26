@@ -1,15 +1,16 @@
 // Measures one server on a library of 2,000 films: node perf/bench.mjs jellyfin|peebee [STAGE,...]
-// Compare two commits: node perf/bench.mjs ab main BRANCH [STAGE,...]
-// Measure the noise:   node perf/bench.mjs noise main [STAGE,...]
+// Compare two builds: node perf/bench.mjs ab REF_OR_BINARY REF_OR_BINARY [STAGE,...]
+// Measure the noise:  node perf/bench.mjs noise REF_OR_BINARY [STAGE,...]
+// A binary is an absolute path to an already-built Peebee executable.
 // Both run eight times without changing the saved measurements.
 // Stages: scan idle start answers files hls. Naming some runs only those, and keeps the other saved
 // results. Every number is saved as soon as it is known. A full run takes about 7 minutes on Jellyfin.
 // The server is pinned to one core and the load to another, so runs are comparable.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { cpus, tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const here = dirname(fileURLToPath(import.meta.url))
 const target = process.argv[2]
@@ -146,17 +147,23 @@ try {
   }
 } finally { await server.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
 
-// Build each revision once. Use this checkout's driver for both, even if the other
-// revision has older tests. Each child gets an empty results file of its own.
+// Build each revision once and use installed executables in place. Both use
+// this checkout's driver. Each child gets an empty results file of its own.
 async function compare(noise, args) {
   const [a, b, stages] = noise ? [args[0], args[0], args[1]] : args
   if (!a || !b || args.length > (noise ? 2 : 3) || stages?.split(',').some(s => !STAGES.includes(s))) {
-    console.error('usage: node perf/bench.mjs ab REF REF [STAGE,...] | noise REF [STAGE,...]')
+    console.error('usage: node perf/bench.mjs ab REF_OR_BINARY REF_OR_BINARY [STAGE,...] | noise REF_OR_BINARY [STAGE,...]')
     process.exit(2)
   }
   const root = dirname(here), dir = mkdtempSync(join(tmpdir(), 'peebee-ab-'))
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
-  const resolve = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`)
+  const resolve = name => {
+    if (!isAbsolute(name)) return { sha: git('rev-parse', '--verify', '--end-of-options', `${name}^{commit}`) }
+    const path = realpathSync(name)
+    if (!statSync(path).isFile()) throw Error(`expected an executable file: ${name}`)
+    accessSync(path, constants.X_OK)
+    return { path }
+  }
   const build = sha => {
     const cwd = join(dir, sha), archive = join(dir, 'source.tar')
     mkdirSync(cwd)
@@ -167,8 +174,10 @@ async function compare(noise, args) {
   }
   try {
     const left = resolve(a), right = noise ? left : resolve(b)
-    console.log(`A = ${a} (${left.slice(0, 12)}), B = ${b} (${right.slice(0, 12)})`)
-    const A = build(left), B = left === right ? A : build(right)
+    const label = (name, input) => input.sha ? `${name} (${input.sha.slice(0, 12)})` : input.path
+    console.log(`A = ${label(a, left)}, B = ${label(b, right)}`)
+    const A = left.path ?? build(left.sha)
+    const B = right.path ?? (left.sha === right.sha ? A : build(right.sha))
     const runs = { A: [], B: [] }
     for (const side of 'ABBAABBA') {
       // Look just before each run, while neither the server nor wrk is running.
