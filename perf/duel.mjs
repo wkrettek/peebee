@@ -95,9 +95,13 @@ const due = (times, t) => { let a = 0, b = times.length; while (b - a > 1) { con
 const key = (keys, n) => keys.findLast(k => k <= n) ?? 0
 async function one(p, to, warm) {
   const { eye } = p, { times, keys, numbers } = truth(p.film.file), had = eye.seen.at(-1)?.top; eye.seen.length = 0
-  const { at, to: asked, loose } = await p.jump(to, warm); await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), 20000).catch(() => {}); await eye.still()
-  const near = (a, b) => ((a - b) % 5760 + 5760) % 5760, new_ = eye.seen.filter(s => s.t > at && s.top >= 0), n = due(times, asked), from = key(keys, n), wide = Math.ceil(loose * 24) + 1
+  const { at, to: asked, loose } = await p.jump(to, warm), near = (a, b) => ((a - b) % 5760 + 5760) % 5760, n = due(times, asked), from = key(keys, n), wide = Math.ceil(loose * 24) + 1
+  // Whoever is there already has nothing new to show.
+  const there = had !== undefined && Math.min(near(had, numbers[n]), near(numbers[n], had)) <= wide
+  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {}); await eye.still()
+  const new_ = eye.seen.filter(s => s.t > at && s.top >= 0)
   const first = new_.find(s => s.top !== had && near(s.top, numbers[from]) <= n - from + wide), end = new_.at(-1), last = end && new_.find(s => s.top === end.top && (s.bottom === s.top || s.bottom < 0)), off = last ? near(last.top, numbers[n]) : NaN, shift = off > 2880 ? off - 5760 : off
+  if (there && !last) return { right: true, torn: 0, asked }
   return { first: first && first.t - at, exact: last && last.t - at, off: shift, right: p.quick ? !!last && near(last.top, numbers[from]) <= n - from + wide : Math.abs(shift) <= wide, torn: eye.seen.filter(s => s.top >= 0 && s.bottom >= 0 && s.top !== s.bottom).length, asked }
 }
 /// The right arrow key held for 2 s from a third of the film on, 30 times a second, 10 s of film each.
@@ -141,7 +145,7 @@ try {
       if (what === 'near' && f.long > 1200) { console.log(`${f.file.padEnd(11)} near needs a film of 20 minutes at most`); continue }
       const { start, steps } = seekPlan(f.long, jumps, what, random)
       for (const w of who) {
-        if (!(await one(players[w], start, false)).right) console.log(`${w} ${f.file} ${what}: the starting seek did not show the expected picture`)
+        const x = await one(players[w], start, false); if (!x.right) console.log(`${w} ${f.file} ${what}: the starting seek did not show the expected picture: ${x.off} pictures off at ${x.asked.toFixed(2)} s`)
       }
       for (const { player, block } of seekTurns(steps, who)) {
         const before = cpu()
