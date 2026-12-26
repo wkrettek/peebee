@@ -1,4 +1,7 @@
 // Measures one server on a library of 2,000 films: node perf/bench.mjs jellyfin|peebee [STAGE,...]
+// Compare two commits: node perf/bench.mjs ab main BRANCH [STAGE,...]
+// Measure the noise:   node perf/bench.mjs noise main [STAGE,...]
+// Both run eight times without changing the saved measurements.
 // Stages: scan idle start answers files hls. Naming some runs only those, and keeps the other saved
 // results. Every number is saved as soon as it is known. A full run takes about 7 minutes on Jellyfin.
 // The server is pinned to one core and the load to another, so runs are comparable.
@@ -8,19 +11,25 @@ import { createServer } from 'node:net'
 import { cpus, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+const here = dirname(fileURLToPath(import.meta.url))
 const target = process.argv[2]
-const STAGES = ['scan', 'idle', 'start', 'answers', 'files', 'hls'], only = process.argv[3]?.split(',') ?? STAGES
+const STAGES = ['scan', 'idle', 'start', 'answers', 'files', 'hls']
+if (target === 'ab' || target === 'noise') {
+  await compare(target === 'noise', process.argv.slice(3))
+  process.exit(0)
+}
+const only = process.argv[3]?.split(',') ?? STAGES
 if (!['jellyfin', 'peebee'].includes(target) || only.some(s => !STAGES.includes(s))) { console.error(`usage: node perf/bench.mjs jellyfin|peebee [${STAGES.join(',')}]`); process.exit(2) }
 const want = s => only.includes(s)
 process.env.TARGET = target
 const { Api, MEDIA, addLibrary, finishSetup, sleep, until } = await import('../e2e/lib.mjs')
 const { Server } = await import('../e2e/server.mjs')
-const here = dirname(fileURLToPath(import.meta.url)), // Only these stages depend on the size of the library.
-  FULL = ['scan', 'idle', 'start', 'answers'].some(want), FILMS = FULL ? 2000 : 10, SECS = Number(process.env.BENCH_SECS ?? 5)
-const saved = join(here, `results/${target}.json`), dir = mkdtempSync(join(tmpdir(), 'bench-'))
+// Only these stages depend on the size of the library.
+const FULL = ['scan', 'idle', 'start', 'answers'].some(want), FILMS = FULL ? 2000 : 10, SECS = Number(process.env.BENCH_SECS ?? 5)
+const saved = process.env.BENCH_OUTPUT ?? join(here, `results/${target}.json`), dir = mkdtempSync(join(tmpdir(), 'bench-'))
 const out = existsSync(saved) ? JSON.parse(readFileSync(saved, 'utf8')) : { target, films: 2000, cpu: '', results: {}, floor: {} }
 if (out.cpu && out.cpu !== cpus()[0].model) throw Error(`the saved results are from another machine (${out.cpu}): measure everything again, starting with jellyfin`)
-out.cpu = cpus()[0].model; mkdirSync(join(here, 'results'), { recursive: true })
+out.cpu = cpus()[0].model; mkdirSync(dirname(saved), { recursive: true })
 const note = (k, v, floor) => { out.results[k] = v; if (floor !== undefined) out.floor[k] = floor; writeFileSync(saved, JSON.stringify(out, null, 2) + '\n'); console.log(`${k.padEnd(34)} ${String(v).padStart(12)}${floor === undefined ? '' : `   floor ${floor}`}`) }
 const round = (n, d = 2) => +n.toFixed(d)
 
@@ -136,3 +145,70 @@ try {
     note('hls_copy_seek_ms', await first(long.Id, 300), await bare('Long Drift (2010)/Long Drift (2010).mp4', 300, ['-c:v', 'copy']))
   }
 } finally { await server.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
+
+// Build each revision once. Use this checkout's driver for both, even if the other
+// revision has older tests. Each child gets an empty results file of its own.
+async function compare(noise, args) {
+  const [a, b, stages] = noise ? [args[0], args[0], args[1]] : args
+  if (!a || !b || args.length > (noise ? 2 : 3) || stages?.split(',').some(s => !STAGES.includes(s))) {
+    console.error('usage: node perf/bench.mjs ab REF REF [STAGE,...] | noise REF [STAGE,...]')
+    process.exit(2)
+  }
+  const root = dirname(here), dir = mkdtempSync(join(tmpdir(), 'peebee-ab-'))
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  const resolve = ref => git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`)
+  const build = sha => {
+    const cwd = join(dir, sha), archive = join(dir, 'source.tar')
+    mkdirSync(cwd)
+    git('archive', '-o', archive, sha)
+    execFileSync('tar', ['-xf', archive], { cwd })
+    execFileSync('./build.sh', { cwd, stdio: 'inherit' })
+    return join(cwd, 'build/peebee')
+  }
+  try {
+    const left = resolve(a), right = noise ? left : resolve(b)
+    console.log(`A = ${a} (${left.slice(0, 12)}), B = ${b} (${right.slice(0, 12)})`)
+    const A = build(left), B = left === right ? A : build(right)
+    const runs = { A: [], B: [] }
+    for (const side of 'ABBAABBA') {
+      // Look just before each run, while neither the server nor wrk is running.
+      const before = cpus()
+      await new Promise(done => setTimeout(done, 500))
+      const busy = cpus().flatMap(({ times }, i) => {
+        const old = before[i]?.times
+        if (!old) return []
+        const total = Object.keys(times).reduce((sum, k) => sum + times[k] - old[k], 0)
+        return total && times.idle - old.idle < 0.9 * total ? [i] : []
+      })
+      const name = side + (runs[side].length + 1)
+      if (busy.length) console.warn(`${name}: other work on CPU ${busy.join(', ')} before the run`)
+      console.error(`Measuring ${name}`)
+      const file = join(dir, name + '.json')
+      execFileSync(process.execPath, [process.argv[1], 'peebee', ...(stages ? [stages] : [])], {
+        env: { ...process.env, PEEBEE: side === 'A' ? A : B, BENCH_OUTPUT: file, TMPDIR: dir },
+        stdio: ['ignore', 'ignore', 'inherit']
+      })
+      runs[side].push(JSON.parse(readFileSync(file, 'utf8')).results)
+    }
+    report(runs, noise)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+function report({ A, B }, noise) {
+  const mean = xs => xs.reduce((s, x) => s + x, 0) / xs.length
+  const range = xs => Math.max(...xs) - Math.min(...xs)
+  const fmt = x => String(+x.toFixed(4))
+  console.log('4 pairs, AB BA AB BA. Noise is the largest spread within one build.')
+  console.log('measure'.padEnd(30), ...['mean A', 'mean B', 'B - A', 'noise'].map(s => s.padStart(11)), ' approximate 95% interval for B - A')
+  for (const key of Object.keys(A[0])) {
+    const a = A.map(r => r[key]), b = B.map(r => r[key])
+    if (![...a, ...b].every(Number.isFinite)) throw Error(`missing measurement: ${key}`)
+    const changes = b.map((v, i) => v - a[i]), delta = mean(changes)
+    // Paired t interval, four differences and three degrees of freedom.
+    const margin = 3.182 * Math.sqrt(changes.reduce((s, x) => s + (x - delta) ** 2, 0) / (4 * 3))
+    const spread = noise ? range([...a, ...b]) : Math.max(range(a), range(b))
+    const verdict = noise ? '' : Math.abs(delta) <= Math.max(spread, margin) ? "can't tell" : delta > 0 ? 'higher' : 'lower'
+    console.log(key.padEnd(30), ...[mean(a), mean(b), delta, spread].map(x => fmt(x).padStart(11)),
+      ` [${fmt(delta - margin)}, ${fmt(delta + margin)}] ${verdict}`)
+  }
+}
