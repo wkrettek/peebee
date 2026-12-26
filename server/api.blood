@@ -29,9 +29,9 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 28] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 29] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
-    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
+    "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "GET getutctime", "POST users/authenticatebyname", "GET users/public"]
 
 /// These work out a password's hash, which takes a tenth of a second, or ask a disk that may be asleep, so they run on another thread.
 priv const SLOW: [str; 5] = ["POST users/authenticatebyname", "POST startup/user", "POST users/new", "POST users/password", "POST users/*/password"]
@@ -135,7 +135,7 @@ priv fn take_apart(req: http.Request) -> Ask fails { Refuse } {
     a
 }
 
-priv fn listed(names: [str], name: str) -> bool {
+pub fn listed(names: [str], name: str) -> bool {
     for n in names { if n == name { return true } }
     false
 }
@@ -188,6 +188,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     // What is said of a version is said of its film. Only what plays it cares which one it is.
     if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
+    if together.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
     if settings.route(a, req, mut st)? is .Some(o) { return o }
     if tasks.route(a, req, mut st)? is .Some(o) { return o }
@@ -452,7 +453,11 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         if more { waker.wake() }
     }
 
-    fn silent(token: Id) { std.sync.Shared.with_mutex(state) { mut st => st.ears.retain { t => t != token } } }
+    fn silent(token: Id) { std.sync.Shared.with_mutex(state) { mut st =>
+        st.ears.retain { t => t != token }
+        together.leave(mut st, token, std.sys.Clock.wall().ns)
+        if live.due(st) { waker.wake() }
+    } }
     fn notice(now: u64, told: bool, remounted: bool) -> u64 {
         let (scan, next) = std.sync.Shared.with_mutex(state) { mut st =>
             if told { hear(mut st, now) }

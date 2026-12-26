@@ -30,6 +30,8 @@ pub struct Rights {
     /// Tags of what they may not see, and of all that they may.
     pub never: Vec<str> = [], pub only: Vec<str> = []
     pub hours: Vec<Hours> = []
+    /// Watching together: `CreateAndJoinGroups`, `JoinGroups` or `None`.
+    pub together: str = peebee.together.EVERYTHING
 }
 
 /// What is known about a film or a show that a limit can be about. Without an `age` it has no rating.
@@ -83,6 +85,10 @@ pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
     if !v.is_object() || peebee.field(v, "AuthenticationProviderId").is_empty() { fail peebee.Refuse { status: 400 } }
     let r = Rights { off: yes(v, "IsDisabled", false)?, home: !yes(v, "EnableRemoteAccess", true)?, mute: !yes(v, "EnableMediaPlayback", true)?, stay: !yes(v, "EnableContentDownloading", true)?, some: !yes(v, "EnableAllFolders", true)?, known: !yes(v, "EnableAllDevices", true)?, most: std.num.max(number(v, "MaxActiveSessions")? ?? 0, 0), age: number(v, "MaxParentalRating")?, finer: number(v, "MaxParentalSubRating")? }
     for one in words(v, "EnabledFolders")? { r.libraries.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
+    if v.get_view("SyncPlayAccess") is .Some(x) {
+        r.together = (x.as_str() ?? "").clone()
+        if !peebee.listed([peebee.together.EVERYTHING, "JoinGroups", "None"], r.together) { fail peebee.Refuse { status: 400 } }
+    }
     r.unrated = words(v, "BlockUnratedItems")?
     r.devices = words(v, "EnabledDevices")?
     r.never = words(v, "BlockedTags")?
@@ -132,6 +138,7 @@ pub fn write(mut j: peebee.J, r: Rights) {
     j.b("EnableAllDevices", !r.known)
     j.raw("EnabledDevices", std.json.encode<Vec<str>>(r.devices))
     j.n("MaxActiveSessions", r.most)
+    j.s("SyncPlayAccess", r.together)
     if r.age is .Some(a) { j.n("MaxParentalRating", a) }
     if r.finer is .Some(f) { j.n("MaxParentalSubRating", f) }
     j.raw("EnabledFolders", std.json.encode<Vec<str>>(r.libraries))

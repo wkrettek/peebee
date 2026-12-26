@@ -1632,6 +1632,101 @@ describe('watch state', { concurrency: false }, () => {
   })
 })
 
+describe('watching together', { concurrency: false, timeout: 60000 }, () => {
+  let films, guest, a, b
+  const all = []
+  before(async () => { await filled(); films = (await api.movies()).Items.map(i => i.Id); await api.post('/Users/New', { Name: 'marlin', Password: 'sync-Pass' }); guest = await api.as('sync-b', 'marlin', 'sync-Pass'); a = await listen(await api.as('sync-a')); b = await listen(guest) })
+  after(async () => { for (const w of all) w.close(); await api.del(`/Users/${guest.userId}`) })
+  /// Someone with a socket. `go` asks for something, and `next` waits for what is heard then, and forgets it.
+  const listen = async who => {
+    const w = new WebSocket(`${server.url.replace('http', 'ws')}/socket?ApiKey=${who.token}&deviceId=${who.device}`), heard = []; all.push(w); w.onmessage = m => { const j = JSON.parse(m.data); if (/^SyncPlay/.test(j.MessageType)) heard.push(j.Data) }; await new Promise((ok, no) => { w.onopen = ok; w.onerror = no })
+    const me = { who, w, heard, go: async (what, body) => { const r = await who.post(`/SyncPlay/${what}`, body); assert.ok([200, 204].includes(r.status), `${what}: ${r.status}`); return r.json }, groups: async () => (await who.get('/SyncPlay/List')).json,
+      next: async what => { const n = await until(what, () => { const at = heard.findIndex(d => (d.Command ?? d.Type) === what); return at >= 0 && at + 1 }, 10000); return heard.splice(0, n).at(-1) },
+      list: async why => { for (;;) { const d = (await me.next('PlayQueue')).Data; if (d.Reason === why) { me.item = d.Playlist[d.PlayingItemIndex]?.PlaylistItemId; return d } } } }
+    return me
+  }
+  const ready = (who, seconds, more) => who.go('Ready', { When: new Date().toISOString(), PositionTicks: Math.round(seconds * 1e7), IsPlaying: false, PlaylistItemId: who.item, ...more })
+  const both = async what => { const [x, y] = await Promise.all([a.next(what), b.next(what)]); assert.deepEqual([x.When, x.PositionTicks, x.PlaylistItemId], [y.When, y.PositionTicks, y.PlaylistItemId]); return x }
+  const lists = async why => { const [x, y] = await Promise.all([a.list(why), b.list(why)]); assert.deepEqual(x.Playlist, y.Playlist); return { films: x.Playlist.map(e => films.indexOf(e.ItemId)), at: x.PlayingItemIndex, from: x.StartPositionTicks / 1e7, repeat: x.RepeatMode, order: x.ShuffleMode } }
+  /// The two of them, with these films, at this one.
+  const group = async (at = 3, seconds = 0) => { for (const x of [a, b]) x.heard.length = 0; const g = await a.go('New', { GroupName: 'Film night' }); await b.go('Join', { GroupId: g.GroupId }); await a.go('SetNewQueue', { PlayingQueue: films, PlayingItemPosition: at, StartPositionTicks: seconds * 1e7 }); await lists('NewPlaylist'); return g.GroupId }
+  const playing = async (at, seconds) => { const g = await group(at, seconds); await ready(a, seconds); await ready(b, seconds); await both('Unpause'); return g }
+  const early = d => Date.parse(d.When) - Date.parse(d.EmittedAt)
+  test('SYNC-1 a group, and who is in it', async () => {
+    assert.deepEqual(await a.groups(), []); await a.go('Pause'); assert.equal((await a.next('NotInGroup')).GroupId, '0'.repeat(32)); await a.go('Join', { GroupId: NOWHERE }); await a.next('GroupDoesNotExist')
+    const g = await a.go('New', { GroupName: ' Film night ' }); assert.deepEqual([g.GroupName, g.State, g.Participants], ['Film night', 'Idle', [USER]]); assert.deepEqual((await a.next('GroupJoined')).Data.Participants, [USER]); assert.equal(early(await a.next('Stop')) <= 0, true)
+    assert.equal((await b.groups())[0].GroupId, g.GroupId); await b.go('Join', { GroupId: g.GroupId }); assert.equal((await a.next('UserJoined')).Data, 'marlin'); assert.deepEqual((await b.next('GroupJoined')).Data.Participants, [USER, 'marlin'])
+    assert.deepEqual((await guest.get(`/SyncPlay/${g.GroupId}`)).json.Participants, [USER, 'marlin']); assert.equal((await guest.get(`/SyncPlay/${NOWHERE}`)).status, 404)
+    await b.go('Leave'); assert.equal((await b.next('GroupLeft')).GroupId, g.GroupId); assert.equal((await a.next('UserLeft')).Data, 'marlin'); await a.go('Leave'); assert.deepEqual(await a.groups(), [])
+    assert.equal((await api.post('/SyncPlay/New', { GroupName: 'x'.repeat(201) })).status, 400)
+  })
+  test('SYNC-2 a film starts for everyone at the same moment, once all have loaded it', async () => {
+    await group(3, 50); await ready(a, 50); assert.equal((await a.next('Pause')).PositionTicks, 5e8); assert.equal((await a.groups())[0].State, 'Waiting')
+    // Too far off, and about another film.
+    await ready(b, 53); assert.equal((await b.next('Seek')).PositionTicks, 5e8); await ready(b, 50, { PlaylistItemId: NOWHERE }); await b.list('SetCurrentItem'); await ready(b, 50.1); const d = await both('Unpause'); assert.equal(d.PositionTicks, 5e8); assert.ok(Math.abs(early(d) - 1000) < 100, `${early(d)}`); assert.equal((await b.groups())[0].State, 'Playing')
+  })
+  test('SYNC-3 pausing, going on and jumping', async () => {
+    await group(3, 50); for (const x of [a, b]) await x.go('Ping', { Ping: 0 }); await ready(a, 50); await ready(b, 50); await both('Unpause')
+    await sleep(700) // sleep: the film starts half a second from then, and has to have played a little
+    await b.go('Pause'); const p = await both('Pause'); assert.ok(p.PositionTicks > 5e8 && p.PositionTicks < 54e7); assert.deepEqual((await a.next('StateUpdate')).Data, { State: 'Paused', Reason: 'Pause' })
+    await a.go('Seek', { PositionTicks: 1e9 }); await both('Seek'); await ready(a, 100); await ready(b, 100); assert.equal((await both('Pause')).PositionTicks, 1e9); assert.equal((await a.groups())[0].State, 'Paused')
+    // The slowest connection counts, there and back.
+    await a.go('Ping', { Ping: 20 }); await b.go('Ping', { Ping: 900 }); await a.go('Unpause'); const u = await both('Unpause'); assert.equal(u.PositionTicks, 1e9); assert.ok(Math.abs(early(u) - 1800) < 100, `${early(u)}`)
+    await b.go('Seek', { PositionTicks: 15e8 }); assert.equal((await both('Seek')).PositionTicks, 15e8); await ready(a, 150); await ready(b, 150); assert.equal((await both('Unpause')).PositionTicks, 15e8)
+    await a.go('Seek', { PositionTicks: 1e13 }); assert.equal((await both('Seek')).PositionTicks, 4e9);
+    await a.go('Stop'); await both('Stop'); assert.equal((await a.groups())[0].State, 'Idle'); await b.go('Unpause'); assert.deepEqual((await lists('NewPlaylist')).at, 3)
+  })
+  test('SYNC-4 the others wait for whoever has to load, joins or leaves', async () => {
+    const g = await playing(3, 50); await b.go('Buffering', { When: new Date().toISOString(), PositionTicks: 5e8, IsPlaying: true, PlaylistItemId: b.item }); const at = (await a.next('Pause')).PositionTicks; await until('the reason', async () => (await b.next('StateUpdate')).Data.Reason === 'Buffer')
+    // It went on playing while it loaded, so the others start when it gets to them.
+    await ready(b, at / 1e7 - 3, { IsPlaying: true }); const d = await a.next('Unpause'); assert.equal(d.PositionTicks, at); assert.ok(early(d) > 2500 && early(d) < 3100, `${early(d)}`)
+    await b.go('Leave'); await a.next('UserLeft'); await b.go('Join', { GroupId: g }); await a.next('Pause'); assert.equal((await b.list('NewPlaylist')).PlayingItemIndex, 3); assert.equal((await a.groups())[0].State, 'Waiting'); await b.go('Leave'); await a.next('Unpause'); assert.equal((await a.groups())[0].State, 'Playing')
+    await b.go('Join', { GroupId: g }); await b.list('NewPlaylist'); await b.go('SetIgnoreWait', { IgnoreWait: true }); await both('Unpause'); await a.go('Unpause'); await a.next('Unpause')
+  })
+  test('DIFF-730 someone whom the others needn\'t wait for has to load', async () => {
+    await playing(3, 50); await b.go('SetIgnoreWait', { IgnoreWait: true }); await b.go('Buffering', { When: new Date().toISOString(), PositionTicks: 5e8, IsPlaying: true, PlaylistItemId: b.item }); assert.equal((await a.groups())[0].State, differs({ jellyfin: 'Waiting', peebee: 'Playing' }))
+  })
+  test('SYNC-5 DIFF-731 the list of a group', async () => {
+    await playing(1, 0); const change = async (what, body, why) => { await a.go(what, body); return lists(why) }, ids = () => a.item
+    let l = await change('NextItem', { PlaylistItemId: ids() }, 'NextItem'); assert.deepEqual([l.at, l.from], [2, 0]); assert.equal((await a.groups())[0].State, 'Waiting')
+    // Both say it when a film ends. The second is about one that has gone.
+    await b.go('NextItem', { PlaylistItemId: NOWHERE }); l = await change('PreviousItem', { PlaylistItemId: ids() }, 'PreviousItem'); assert.equal(l.at, 1)
+    l = await change('Queue', { ItemIds: [films[0]], Mode: 'Queue' }, 'Queue'); assert.deepEqual(l.films, [0, 1, 2, 3, 4, 0]); l = await change('Queue', { ItemIds: [films[4]], Mode: 'QueueNext' }, 'QueueNext'); assert.deepEqual([l.films, l.at], [[0, 1, 4, 2, 3, 4, 0], 1])
+    l = await change('SetShuffleMode', { Mode: 'Shuffle' }, 'ShuffleMode'); assert.deepEqual([l.films[0], l.at, l.order, [...l.films].sort()], [1, 0, 'Shuffle', [0, 0, 1, 2, 3, 4, 4]]); l = await change('SetShuffleMode', { Mode: 'Sorted' }, 'ShuffleMode'); assert.deepEqual([l.films, l.at], [[0, 1, 4, 2, 3, 4, 0], 1])
+    l = await change('SetRepeatMode', { Mode: 'RepeatAll' }, 'RepeatMode'); assert.equal(l.repeat, 'RepeatAll'); l = await change('PreviousItem', { PlaylistItemId: ids() }, 'PreviousItem'); l = await change('PreviousItem', { PlaylistItemId: ids() }, 'PreviousItem'); assert.equal(l.at, 6)
+    await change('SetRepeatMode', { Mode: 'RepeatOne' }, 'RepeatMode'); l = await change('NextItem', { PlaylistItemId: ids() }, 'NextItem'); assert.equal(l.at, 6)
+    l = await change('RemoveFromPlaylist', { PlaylistItemIds: [ids()], ClearPlaylist: false, ClearPlayingItem: false }, 'RemoveItems'); assert.deepEqual([l.films, l.at], [[0, 1, 4, 2, 3, 4], 5])
+    l = await change('SetNewQueue', { PlayingQueue: films, PlayingItemPosition: 0, StartPositionTicks: 0 }, 'NewPlaylist'); assert.equal(l.repeat, 'RepeatNone'); await a.go('PreviousItem', { PlaylistItemId: ids() })
+    const move = NewIndex => change('MovePlaylistItem', { PlaylistItemId: ids(), NewIndex }, 'MoveItem'); l = await move(2); assert.deepEqual([l.films, l.at], [[1, 2, 0, 3, 4], 2]); const it = ids(); l = await move(99); assert.deepEqual([l.films, l.at], [[1, 2, 3, 4, 0], 4])
+    await a.go('SetPlaylistItem', { PlaylistItemId: NOWHERE }); l = await change('SetRepeatMode', { Mode: 'RepeatNone' }, 'RepeatMode'); assert.equal(l.at, differs({ jellyfin: -1, peebee: 4 }))
+    l = await change('SetPlaylistItem', { PlaylistItemId: it }, 'SetCurrentItem'); assert.equal(l.at, 4); l = await change('RemoveFromPlaylist', { ClearPlaylist: true, ClearPlayingItem: false }, 'RemoveItems'); assert.deepEqual([l.films, l.at], [[0], 0])
+    l = await change('RemoveFromPlaylist', { ClearPlaylist: true, ClearPlayingItem: true }, 'RemoveItems'); assert.deepEqual([l.films, l.at], [[], -1]); await both('Stop'); assert.equal((await a.groups())[0].State, 'Idle')
+    for (const bad of [{ ItemIds: ['x'], Mode: 'Queue' }, { ItemIds: [], Mode: 'x' }]) assert.equal((await a.who.post('/SyncPlay/Queue', bad)).status, 400)
+  })
+  test('SYNC-6 who may watch together, and what', async () => {
+    const policy = (await api.get(`/Users/${guest.userId}`)).json.Policy, limit = more => api.post(`/Users/${guest.userId}/Policy`, { ...policy, ...more }), may = async () => [(await guest.get('/SyncPlay/List')).status, (await guest.post('/SyncPlay/New', { GroupName: 'x' })).status, (await guest.post('/SyncPlay/Pause')).status]
+    await b.go('Leave'); await a.go('New', { GroupName: 'x' }); assert.equal(policy.SyncPlayAccess, 'CreateAndJoinGroups'); assert.equal((await guest.post('/SyncPlay/Pause')).status, 403)
+    assert.equal((await limit({ SyncPlayAccess: 'JoinGroups' })).status, 204); assert.equal((await guest.get('/Users/Me')).json.Policy.SyncPlayAccess, 'JoinGroups'); assert.deepEqual(await may(), [200, 403, 403])
+    await limit({ SyncPlayAccess: 'None' }); assert.deepEqual(await may(), [403, 403, 403]); assert.equal((await limit({ SyncPlayAccess: 'x' })).status, 400)
+    // Only shows. A group with a film is hidden, and one with him in it doesn't take a film.
+    const shows = (await api.get('/UserViews')).json.Items.find(l => l.Name === 'Shows').Id, queue = { PlayingQueue: films, PlayingItemPosition: 0, StartPositionTicks: 0 }
+    await limit({ EnableAllFolders: false, EnabledFolders: [shows] }); const { GroupId } = (await a.groups())[0]; await a.go('SetNewQueue', queue); await a.list('NewPlaylist'); b.heard.length = 0
+    assert.deepEqual([await b.groups(), (await guest.get(`/SyncPlay/${GroupId}`)).status], [[], 404]); await b.go('Join', { GroupId }); await b.next('LibraryAccessDenied')
+    const g = await a.go('New', { GroupName: 'y' }); await b.go('Join', { GroupId: g.GroupId }); a.heard.length = 0; await a.go('SetNewQueue', queue); assert.equal((await a.groups())[0].State, 'Idle'); await limit({}); assert.equal((await anon())[0], 401)
+  })
+  const anon = async () => [(await api.anon().get('/SyncPlay/List', { anonymous: true })).status]
+  test('SYNC-7 whoever closes the app is out of the group', async () => {
+    const g = await playing(3, 50), more = await listen(guest); b.w.close()
+    await sleep(500) // sleep: nothing says that he stayed, over his other connection
+    assert.equal((await a.groups())[0].Participants.length, 2)
+    b = more; await b.go('Join', { GroupId: g }); a.heard.length = 0; b.w.close(); assert.equal((await a.next('UserLeft')).Data, 'marlin'); assert.deepEqual((await a.groups())[0].Participants, [USER])
+    const tablet = await api.as('sync-tablet'), t = await listen(tablet); await t.go('Join', { GroupId: g }); await a.next('UserJoined'); await tablet.post('/Sessions/Logout'); await a.next('UserLeft'); a.w.close(); await until('the empty group to go', async () => !(await api.get('/SyncPlay/List')).json.length)
+  })
+  test('SYNC-8 the time on the server', async () => {
+    const before = Date.now(), t = (await api.anon().get('/GetUtcTime', { anonymous: true })).json; for (const n of ['RequestReceptionTime', 'ResponseTransmissionTime']) assert.ok(Date.parse(t[n]) >= before - 1 && Date.parse(t[n]) <= Date.now() + 1, t[n])
+  })
+})
+
 describe('live updates', { concurrency: false, timeout: 60000 }, () => {
   let guest, film
   const all = []
@@ -2472,12 +2567,12 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     const { DatabaseSync } = await import('node:sqlite'), { pbkdf2Sync } = await import('node:crypto'), d = join(root, name); mkdirSync(join(d, 'data'), { recursive: true }); mkdirSync(join(d, 'root/default/Films'), { recursive: true })
     writeFileSync(join(d, 'data/device.txt'), `\ufeff${'e'.repeat(32)}`); writeFileSync(join(d, 'root/default/Films/movies.collection'), ''); writeFileSync(join(d, 'root/default/Films/films.mblink'), films); writeFileSync(join(d, 'root/default/Films/options.xml'), '<LibraryOptions><EnableRealtimeMonitor>false</EnableRealtimeMonitor></LibraryOptions>')
     const db = new DatabaseSync(join(d, 'data/jellyfin.db')), hash = p => `$PBKDF2-SHA512$iterations=210000$${'0A'.repeat(16)}$${pbkdf2Sync(p, Buffer.from('0a'.repeat(16), 'hex'), 210000, 64, 'sha512').toString('hex').toUpperCase()}`
-    db.exec(`CREATE TABLE "Users" ("Id" TEXT NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY, "InternalId" INTEGER, "Username" TEXT, "Password" TEXT NULL, "AudioLanguagePreference" TEXT NULL, "SubtitleLanguagePreference" TEXT NULL, "SubtitleMode" INTEGER, "CastReceiverId" TEXT NULL, "PlayDefaultAudioTrack" INTEGER, "RememberAudioSelections" INTEGER, "RememberSubtitleSelections" INTEGER, "HidePlayedInLatest" INTEGER, "EnableNextEpisodeAutoPlay" INTEGER, "DisplayMissingEpisodes" INTEGER, "DisplayCollectionsView" INTEGER, "MaxParentalRatingScore" INTEGER NULL, "MaxParentalRatingSubScore" INTEGER NULL, "MaxActiveSessions" INTEGER);
+    db.exec(`CREATE TABLE "Users" ("Id" TEXT NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY, "InternalId" INTEGER, "Username" TEXT, "Password" TEXT NULL, "AudioLanguagePreference" TEXT NULL, "SubtitleLanguagePreference" TEXT NULL, "SubtitleMode" INTEGER, "CastReceiverId" TEXT NULL, "PlayDefaultAudioTrack" INTEGER, "RememberAudioSelections" INTEGER, "RememberSubtitleSelections" INTEGER, "HidePlayedInLatest" INTEGER, "EnableNextEpisodeAutoPlay" INTEGER, "DisplayMissingEpisodes" INTEGER, "DisplayCollectionsView" INTEGER, "MaxParentalRatingScore" INTEGER NULL, "MaxParentalRatingSubScore" INTEGER NULL, "MaxActiveSessions" INTEGER, "SyncPlayAccess" INTEGER);
       CREATE TABLE "Permissions" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" INTEGER); CREATE TABLE "Preferences" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" TEXT); CREATE TABLE "AccessSchedules" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "DayOfWeek" INTEGER, "StartHour" REAL, "EndHour" REAL);
       CREATE TABLE "Devices" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "AccessToken" TEXT, "AppName" TEXT, "AppVersion" TEXT, "DeviceName" TEXT, "DeviceId" TEXT, "DateLastActivity" TEXT); CREATE TABLE "Peoples" ("Id" TEXT PRIMARY KEY, "Name" TEXT); CREATE INDEX "IX_Peoples_NameLower" ON "Peoples" (lower("Name"));
       CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT, "Name" TEXT NULL, "InheritedParentalRatingValue" INTEGER NULL, "InheritedParentalRatingSubValue" INTEGER NULL, "Tags" TEXT NULL); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
     const add = (t, ...v) => db.prepare(`INSERT INTO "${t}" VALUES (${v.map(() => '?').join()})`).run(...v); let n = 0
-    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
+    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0, name === 'dory' ? 1 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
     // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
     for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
     add('Permissions', null, 2, dashed(ids.hank), 1); add('Permissions', null, 11, dashed(ids.dory), 0); add('Preferences', null, 5, dashed(ids.dory), dashed('9'.repeat(32))); add('Preferences', null, 0, dashed(ids.dory), 'scary, sad'); add('Permissions', null, 14, dashed(ids.dory), 0); add('Preferences', null, 3, dashed(ids.dory), 'dory,tablet'); add('AccessSchedules', 1, dashed(ids.dory), 7, 0, 24)
@@ -2507,7 +2602,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     // Nemo may see up to 10. Two is 17, and One has no rating. Dory may see nothing sad.
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
-    const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.MaxActiveSessions, p.EnabledDevices, p.EnableAllDevices, (await new Api(tv.url, 'phone').signIn('dory', 'dory-Pass')).status, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, 3, ['dory', 'tablet'], false, 403, [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
+    const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.MaxActiveSessions, p.EnabledDevices, p.EnableAllDevices, (await new Api(tv.url, 'phone').signIn('dory', 'dory-Pass')).status, p.SyncPlayAccess, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, 3, ['dory', 'tablet'], false, 403, 'JoinGroups', [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
     assert.match(log, /1 playlists stay behind/); assert.deepEqual([(await tv.get('/Users/Me')).json.Policy.EnableRemoteAccess, (await dory.get('/Users/Me')).json.Policy.EnableRemoteAccess], [true, false]); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)

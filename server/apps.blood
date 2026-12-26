@@ -56,7 +56,6 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
         "GET artists" | "GET persons" | "GET studios" | "GET genres" | "GET livetv/programs" => .Some(none(a)?)
         // An app looking for others it could control. None can be, yet.
         "GET sessions" => if a.q("controllableByUserId") is .Some(_) { .Some(json("[]")) } else { .None }
-        "GET syncplay/list" => .Some(json("[]"))
         "GET items/counts" => .Some(counts(a, st)?)
         "GET items/filters" => .Some(filters(a, true, st)?)
         "GET items/filters2" => .Some(filters(a, false, st)?)
