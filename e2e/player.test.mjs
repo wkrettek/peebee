@@ -1,6 +1,7 @@
 // The pictures of our own Linux player, as they are on the screen. Runs with e2e/run.sh player.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
@@ -16,8 +17,9 @@ const FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => 
 let server, person, app, eye
 before(async () => {
   for (const f of FILMS) { mkdirSync(join(dir, named(f))); symlinkSync(film(f), join(dir, named(f), named(f) + extname(f))) }
+  mkdirSync(join(dir, 'screen recording')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', '-c:a', 'copy', join(dir, 'screen recording/screen recording.mkv')])
   server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
-  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length)
+  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 1)
   person = new Person(server.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
   eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720')
 }, { timeout: 120000 })
@@ -54,6 +56,12 @@ for (const name of FILMS) {
     const { x, y, to, dot } = await slider(13.3); await jump([`move ${x} ${y}`, 'click'], to, dot); await jump(['key Left'], to - 10, dot)
   }))
 }
+
+test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
+  await app.click('screen recording', 'button'); eye.seen.length = 0; await app.click('Play', 'button')
+  await until('pictures, one after another', () => new Set(eye.seen.filter(s => s.top >= 0).map(s => s.top)).size > 10, 10000)
+  await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+})
 
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
   await rest(); const places = []; for (const s of [17, 3, 12, 6, 18, 1, 9, 15, 4, 11, 2, 14.2]) places.push(await slider(s))

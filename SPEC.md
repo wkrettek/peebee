@@ -896,6 +896,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
 | APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
+| APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
