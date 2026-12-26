@@ -3,6 +3,8 @@ namespace peebee.app
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    if a.report.open { return report(a, t, page, mut v) }
+    if a.reports() { v.key(.F { n: 8 }, ui.Mods {}, .WriteReport) }
     list_keys(a, mut v)
     match a.screen() {
         .SignIn => sign_in(a, t, page, mut v)
@@ -274,11 +276,15 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let fills = a.player.open && a.host.windowed
     let (full, full_short) = if a.full { ("Leave full screen", "Leave") } else { ("Full screen", "Full screen") }
     let taken = if fills { button_width(mut v, if v.width() < NARROW { full_short } else { full }) + BESIDE } else { 0.0 }
+    // On home it is among the others, and beside a film that failed under its message.
+    let tells = a.reports() && a.screens.len() > 1 && !a.player.failed
+    if tells { taken += button_width(mut v, if v.width() < NARROW { WRONG } else { BUTTON }) + BESIDE }
     let back = if a.screens.len() > 1 { button_width(mut v, "Back") + BESIDE } else { 0.0 }
     // Over a film, a long title may not hide the picture.
     let lines = wrap(mut v, title, font, std.num.max(v.width() - 2.0 * EDGE - back - taken - 4.0, 60.0), if a.player.open && v.width() < NARROW { 2 } else { 5 })
     let first = a.screens.len() == 1
     let doors: Vec<str> = if !first { [] } else if a.me.admin { ["People", "Add library", "Sign out"] } else { ["Sign out"] }
+    if first && a.reports() { doors.insert(doors.len() - 1, BUTTON.clone()) ?? () }
     let need = width(mut v, title, font) + BESIDE
     for d in doors { need += button_width(mut v, d) + BESIDE }
     // On a phone they go below the title.
@@ -300,18 +306,28 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             }
         }
         v.space()
+        if tells { short_button(mut v, "tell", BUTTON, WRONG, .WriteReport) }
         if fills { short_button(mut v, "full", full, full_short, .FullScreen) }
-        if first && !below { ways_out(a, mut v) }
+        if first && !below { ways_out(a, doors, 0, doors.len(), mut v) }
     }
-    if below { v.row("below", ui.Box { gap: BESIDE }) { mut v => ways_out(a, mut v) } }
+    if below {
+        let rows = on_lines(mut v, doors, v.width() - 2.0 * EDGE)
+        for n in 0..rows.len() { v.row("below$n", ui.Box { gap: BESIDE }) { mut v => ways_out(a, doors, rows[n].0, rows[n].1, mut v) } }
+    }
 }
 
-fn ways_out(a: App, mut v: ui.View<Msg>) {
-    if a.me.admin {
-        button(mut v, "people", "People", .OpenPeople)
-        button(mut v, "add", "Add library", .NewLibrary)
+/// The same on a phone.
+const WRONG: str = "Wrong?"
+
+fn ways_out(a: App, doors: Vec<str>, from: u64, upto: u64, mut v: ui.View<Msg>) {
+    for n in from..upto {
+        match doors[n] {
+            "People" => button(mut v, "people", doors[n], .OpenPeople)
+            "Add library" => button(mut v, "add", doors[n], .NewLibrary)
+            "Sign out" => button(mut v, "out", doors[n], .SignOut)
+            _ => button(mut v, "tell", doors[n], .WriteReport)
+        }
     }
-    button(mut v, "out", "Sign out", .SignOut)
 }
 
 fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {

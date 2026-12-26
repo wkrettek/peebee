@@ -46,6 +46,7 @@ typedef struct {
     uint32_t tex_w, tex_h, tex_cw, tex_ch, at;
     bool     sent;
     bool     no_chip, may_copy, asked;
+    char     driver[100];         // Its name, for a report.
     uint64_t id;                   // the picture's number
     uint64_t shown, shown_ns;      // the last one that went out, and when
 } Screen;
@@ -302,6 +303,13 @@ static WGPUTextureFormat screen_plain(WGPUTextureFormat f) {
     return f;
 }
 
+uint64_t peebee_screen_driver(uint8_t *to, uint64_t room) {
+    uint64_t n = strlen(the_screen.driver);
+    if (n > room) n = room;
+    memcpy(to, the_screen.driver, n);
+    return n;
+}
+
 /// What the window's buffers have to allow, besides being drawn into.
 static void screen_configure(UiGpu *g, WGPUSurfaceConfiguration *cfg, WGPUTextureFormat views[2]) {
     Screen *s = &the_screen;
@@ -310,6 +318,7 @@ static void screen_configure(UiGpu *g, WGPUSurfaceConfiguration *cfg, WGPUTextur
         WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
         if (wgpuAdapterGetInfo(g->adapter, &info) == WGPUStatus_Success) {
             s->no_chip = info.adapterType == WGPUAdapterType_CPU;
+            snprintf(s->driver, sizeof s->driver, "%.*s, %.*s", (int)info.device.length, info.device.data ? info.device.data : "", (int)info.description.length, info.description.data ? info.description.data : "");
             wgpuAdapterInfoFreeMembers(info);
         }
         // Asked for its surface, wgpu-native 29 forgets to name CopyDst, though Mesa's software driver has it.
