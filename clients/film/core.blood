@@ -125,6 +125,8 @@ pub fn Core.heard(mut c: Core) {
 /// How many blocks are fetched ahead of each reader. Both together always leave one for a new place and one besides, so
 /// that no reader can take all the room and keep the film from going on.
 fn Core.ahead(c: Core) -> u64 {
+    // On the way to a place only what is needed at once. The rest would take the processor from the decoder.
+    if c.state == .Seeking { return 2 }
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
     let seconds = (lasts / 1000000).to_u64()

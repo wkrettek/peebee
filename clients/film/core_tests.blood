@@ -37,16 +37,24 @@ test "held" {
     }
     assert shown == 59
 }
-/// A paused film asks for nothing more.
+/// Fetches what the core wants and gives back what it lends, again and again. Gives how many blocks that took.
+fn feed(mut c: Core) -> u64 {
+    let n: u64 = 0
+    for _ in 0..2000 {
+        while c.want() is .Some((_, s)) { c.fetched(s, true); n += 1 }
+        for k in c.loans.keys() { let _ = c.hear(.Back { loan: k }) }
+    }
+    n
+}
+/// On the way to a place only two blocks come, so that the decoder has the processor. Once the picture is there, some
+/// more are read ahead, and then a paused film asks for nothing.
 test "paused" {
     let c = at_rest()
     let _ = c.hear(.Need { run: 1, cursor: .Picture, file: 0, byte: 0 })
-    let n: u64 = 0
-    for _ in 0..2000 {
-        while c.want() is .Some((b, s)) { c.fetched(s, true); n += 1 }
-        for k in c.loans.keys() { let _ = c.hear(.Back { loan: k }) }
-    }
-    assert n == 4
+    assert feed(mut c) == 2
+    assert c.hear(shot(1, 1, 0, 5_000_000, true)) is .Some(_)
+    assert feed(mut c) == 2
+    assert feed(mut c) == 0
 }
 
 /// Three helpers that end at the same place are enough, and elsewhere another one may try.
