@@ -31,6 +31,8 @@ pub struct Settings {
     pub sends: bool = true
     /// Whether people can send reports of faults from their app.
     pub reports: bool = true
+    /// Whether the sign-in page has its own picture.
+    pub splash: bool = false
     /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
     pub chip: str = ""
 }
@@ -56,6 +58,7 @@ priv fn Settings.apply(mut s: Settings) {
         // It becomes part of what ffmpeg is told, where a comma would start something else.
         if device.starts_with("/") && !device.contains(",") { s.chip = device.clone() }
     }
+    s.splash = peebee.pick.flag(std.json.Value.parse(s.text("branding") ?? "") ?? std.json.Value.Null, "SplashscreenEnabled", false)
     let v = std.json.Value.parse(s.text("") ?? "") ?? return
     let name = peebee.field(v, "ServerName").trim()
     s.name = if name.is_empty() { peebee.system.NAME.clone() } else { name }

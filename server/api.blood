@@ -31,7 +31,7 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 32] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "POST quickconnect/initiate", "GET quickconnect/connect", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 33] = ["GET branding/splashscreen", "GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "POST quickconnect/initiate", "GET quickconnect/connect", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
     "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "GET getutctime", "POST users/authenticatebyname", "POST users/authenticatewithquickconnect", "GET users/public"]
 
