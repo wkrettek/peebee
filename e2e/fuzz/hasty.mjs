@@ -43,7 +43,7 @@ const picture = async () => {
 const apart = (a, b) => { const d = Math.abs(a - b) % ROUND; return Math.min(d, ROUND - d) }
 const helpers = () => { try { return execFileSync('pgrep', ['-P', `${app.proc.pid}`, '-f', 'peebee-film'], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
 const did = []; let faults = 0, presses = 0, looks = 0, aims = 0, returns = 0, ends = 0, slowest = 0
-const fault = (what, more = {}) => { faults++; console.log(`✖ ${what} ${JSON.stringify(more)}\n  after ${did.slice(-20).join(', ')}`) }
+const fault = (what, more = {}) => { faults++; console.log(`✖ ${showing}: ${what} ${JSON.stringify(more)}\n  after ${did.slice(-20).join(', ')}`) }
 /// Where the film was when the app last showed it. A film gives its page back at its end, and nowhere else.
 let place = 0
 const watch = async () => { try { place = await app.position() } catch {} }
@@ -73,9 +73,9 @@ const HANDS = {
   slider: () => slider(false), drag: () => slider(true), size: async () => { if (!await app.full()) await app.resize(pick([900, 1100, 1280]), pick([600, 720, 800])) },
   'out and in': async () => { await leave(); await start() },
   'another film': async () => { await leave(); await app.click('Back', 'button'); await choose(); await app.see('Play', { role: 'button' }); await start() },
-  /// Looks up something else for a moment, and comes back.
+  /// Looks up something else for a moment, and comes back. Whoever leaves before the first picture hasn't been there, and keeps the old place.
   'come back': async () => {
-    await window_(); stir(); await sleep(900); await watch(); if (await over()) { await start(); return } const was = await app.position(); await leave(); await sleep(300); const resumed = await start(); returns++ // sleep: the last jump arrives
+    await window_(); stir(); await sleep(900); await until('a picture', async () => await picture() >= 0 || await over(), patience(5000)); await watch(); if (await over()) { await start(); return } const was = await app.position(); await leave(); await sleep(300); const resumed = await start(); returns++ // sleep: the last jump arrives
     // Jellyfin's rule: from 5 to 90 percent.
     if (!resumed) { if (was > LONG * .06 && was < LONG * .88) fault('no Resume', { was }); return }
     let now = -1; await until('a picture', async () => (now = await picture()) >= 0, patience(3000)); if (apart(now, was + 1) > 4) fault('it resumes elsewhere', { was, now })
