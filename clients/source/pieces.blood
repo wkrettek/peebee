@@ -212,6 +212,12 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
             skip = 0
             continue
         }
+        if sick is .Some(then) && std.sys.Clock.now() - then > HOPE_NS { refused = .Some(500) }
+        if refused is .Some(status) {
+            std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, .Refused { status })) } })
+            say_done(line, ring, o, false)
+            return .None
+        }
         rest(line, o, nudges, wait)
         wait = std.num.min(wait * 2, LONGEST_MS)
     }

@@ -3,7 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <!-- The scripts name each other, so a browser would find them one after another. The app is compiled while they come. -->
-<script>app = WebAssembly.compileStreaming(fetch('surface.wasm'))</script>
+<script>app = fetch('surface.wasm').then(r => { if (!r.ok) throw Error(`HTTP ${r.status}`); return WebAssembly.compileStreaming(r) })</script>
 <link rel="modulepreload" href="peebee.js">
 <link rel="modulepreload" href="host.js">
 <link rel="modulepreload" href="abi.js">

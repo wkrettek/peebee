@@ -83,8 +83,8 @@ export function player(v, hear) {
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
         hls = new Hls({ startPosition: start })
-        // A server that can't convert the film says 500 each time. By itself this would go on asking for a
-        // minute, while the person waits. A connection that is gone may well come back, though.
+        // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
+        // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0, last = -1
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
@@ -96,7 +96,7 @@ export function player(v, hear) {
           if (e.networkDetails?.getResponseHeader?.('X-Film-Over')) { over = true; hls.stopLoad(); setTimeout(() => { if (mine === turn) finish() }, 500) }
         })
         hls.on(Hls.Events.ERROR, (_, e) => {
-          if (e.fatal || e.response?.code >= 500 && ++refused === 3) return say('Failed')
+          if (e.fatal || e.response?.code >= 400 && ++refused === 3) return say('Failed')
           // Jellyfin says so once, and doesn't answer when it is asked again.
           if (refused === 1) { clearTimeout(patience); patience = setTimeout(() => { if (mine === turn) say('Failed') }, 6000) }
         })

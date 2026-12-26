@@ -141,6 +141,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
 | DIFF-1166 | A short series of which the files are called nothing but `Name.Part.1` and `Name.Part.2` | one episode in two parts | two episodes | They have an evening each |
 | DIFF-1165 | A folder inside a film's folder that has a year, when the inner one names no year or the same film, such as `Red Tide (2019)/Bonus Disc` or `Red Tide (2019)/Red.Tide.2019.1080p` | is a film called "Bonus Disc", or the same film once more | isn't listed | It goes with the film. A sequel in there says its own year |
+| DIFF-5080 | Loose episodes of several shows have the same number, such as `A S01E01` and `B S01E01` | is one episode, and the others count as its versions | lists each | All but one could not be found |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
@@ -220,7 +221,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| MOVE-1 | Film, show and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-1 | Film, show, music and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all, or tell other people's devices what to do. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
@@ -283,8 +284,14 @@ names, users and what anyone watches are never sent.
 | SYS-7404 | An administrator can go back to one of them (`/Backup/Restore`). It is read through first, and a damaged one is refused while everything goes on. Then the server begins anew with it, within seconds, and what was there is only moved aside. |
 | SYS-7405 | An administrator can restart the server and shut it down (`/System/Restart`, `/System/Shutdown`). Open apps are told first, and everything is saved. |
 | SYS-7406 | Whoever is signed in can send the log of their app (`/ClientLog/Document`), up to 1 MB, unless an administrator has switched that off. Administrators find it beside the server's own. |
+| SYS-7407 | Programs that bring films, such as Radarr and Sonarr, can say where something came, changed or went (`/Library/Media/Updated`), with a user's token or an API key. Then the server looks there, also in a library that it doesn't watch (LIB-14). A place outside the libraries is passed over, and a body that says no place is 400. |
 | SYS-2900 | `peebee --report` prints what helps to find a fault, to send along with it: version and build, system, ffmpeg, the kind of each drive and the room left, how many films, users and devices there are, how long the server has run and how much memory it took, and what the log complained about in the last three days. It works while the server runs and when it doesn't start. No name of a film, file, folder, person or device is in it, no address and no token, and it isn't sent anywhere. |
 | SYS-2901 | When something keeps everybody waiting for longer than 100 ms, the log says for how long and which call it was, at most once in ten seconds, and the report lists the last of those. |
+| SYS-5300 | Whoever is signed in can report a fault from their app (`POST /Peebee/Report`): the server sends it to GitHub, as a ticket. What goes out is what they wrote, the version of the server and the app, and the report's own number. `POST /Peebee/Report/Preview` shows exactly that, and sends nothing. |
+| SYS-5301 | Only if they tick it, technical details go too: what `peebee --report` prints (SYS-2900), what the app says of itself (system, screen, driver, page, player), and what kind of film it is about, by its codecs and size. They are gathered in that moment and not before. No name of a film, file, folder, person or device is in them, no address and no token. |
+| SYS-5302 | An administrator gives the server a GitHub token once, for everybody at home (`POST /Peebee/Report/Settings`), or takes it away. Only the server's user can read it on the disk. Nobody is told what it is, and it isn't in the database's copies, the log, a report, or the list of programs. It goes to GitHub and nowhere else, also when GitHub's answer leads elsewhere. |
+| SYS-5303 | Without a token the answer has the address of a ticket that is filled in, and so it has if GitHub doesn't take the token. If GitHub can't be reached, the app sends the report again later. It becomes one ticket, also if it had got there and only the answer was lost. |
+| SYS-5304 | Everybody can send five reports in an hour. An administrator can switch it off for all. |
 
 One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 
@@ -404,6 +411,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
+| LIB-5080 | A video that lies loose in a folder of shows is an episode without a show, called by its file's name, even if that has no number. It is in its library, among the episodes and in searches, but not in what is new or what comes next, which go by show. |
+| LIB-31 | A disc that was copied whole is a film, called by its folder: a DVD (`VIDEO_TS`, or its files right in the film's folder) or a Blu-ray (`BDMV`). The film on it is the largest title of a DVD, whose files play as one, or the largest stream of a Blu-ray. A DVD is always converted, and can't be downloaded. One whose path has a `|` isn't listed. |
 | LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
 | LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. What is listed and hasn't changed stays listed all the while. |
@@ -414,11 +423,14 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-18 | A film's running time is how long it plays. What was cut from it without encoding it again doesn't count, though it is still in the file, and neither does a last subtitle that ends after the film. |
 | LIB-19 | A file or folder may have any name. One that looks like a command, SQL, HTML, an option or an address is listed as it is written, plays, and does nothing else. |
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
+| LIB-1881 | A folder that the server may not read is left out. The log says how many there are and names one. |
 | LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
 | LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
 | LIB-782 | A movie's NFO supplies its genres, studios, actors and their roles, directors and writers. Genres separated by slashes are listed separately. Repeated genres and studios keep the first spelling. Actors with an order number come first in numerical order. Other actors keep their file order. The movie page includes them. Movie lists include `Genres` and `GenreItems` when asked for `Genres`, `Studios` when asked for it, and `People` when asked for it. The same genre, studio or person has the same ID on different movies. |
 | LIB-783 | `GET /Persons`, `GET /Genres` and `GET /Studios` list the people, genres and studios of visible items. A list can be narrowed to a library or by name and paged. On `/Persons`, `appearsInItemId` restricts the list to one title. `personTypes` and `excludePersonTypes` apply to each credit on the visible titles, with the spelling shown in `Type`. A named entry opens by name or through `GET /Items/ID`, with its film count. Movie lists use `person`, `personIds`, `genres`, `genreIds`, `studios` and `studioIds` to find films with those credits. `personTypes` limits the kind of credit. Person names in the `person` filter match their spelling. Genre and studio IDs can be separated by commas or pipes. |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
+| DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
+| DIFF-5170 | A DVD with a short film and something else on it, such as a trailer | plays the first file of each title, one after the other | the largest title, to its end | The film is what one wants to see |
 
 ### Browsing
 
@@ -556,6 +568,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
 | VER-4 | The version that a viewer played last comes first for them the next time. |
 | VER-5 | Each version has its own previews for seeking, because a longer cut has other pictures at the same time. |
+| VER-7 | A film in several files, `Film (2001) CD1.avi` and `Film (2001) CD2.avi`, or `part1`, `pt1`, `disc1` and `dvd1`, is listed once and starts with the first. `PartCount` says how many there are, and `/Videos/ID/AdditionalParts` gives the others, in order. Each of them plays by its own ID and has its own watch state. No list, search or count has them, and who may not see the film may not see them. |
 | VER-6 | Files in one folder with the same season and episode numbers are versions of that episode, called by what each name adds to the part that all of them share. Those with a resolution in it come first, the highest first, then the plain name, then the rest by name. The episode counts once, and is watched once. |
 
 ### Which tracks a film starts with
@@ -593,6 +606,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-1341 | When an administrator chooses VA-API as hardware acceleration, in the settings as in Jellyfin (`HardwareAccelerationType` and `VaapiDevice` in `encoding`), a picture that has to be encoded is read, made smaller and encoded on that graphics chip, from the next film on. As in Jellyfin it is off until then. HDR and drawn-in subtitles are done in software for now, and so is everything with the other kinds of acceleration. |
 | HLS-1342 | If the chip isn't there, refuses a film, stops in the middle, or keeps a viewer waiting for 10 s, the film goes on in software at the same place, with every second right, and the log says so. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
+| HLS-14 | Whoever asks for a piece gets it, also when somebody else has waited for another one in vain, or has long gone. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
 | HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
 | HLS-1192 | A film whose dots are wider than they are high, as on a DVD, says so and how it looks (`16:9`). Pictures taken from it, previews and streams that are encoded have the right shape, in ordinary dots. |
@@ -722,11 +736,25 @@ headless decoder and client core.
 | PERF-18 | A jump in a film that needs no encoding: the file as it is, repacked, and a recording without an index | 201 and 405 ms; 187 and 509 ms; 196 and 368 ms | 200 and 400 ms |
 | PERF-19 | A jump in a film whose picture has to be encoded | 1,812 ms, and 1 in 20 never comes | 500 ms and 1 s |
 
-The web client benchmark can count paint calls while the library is idle.
-With `PEEBEE_DRAW_COUNTS=1 node perf/client.mjs peebee idle` it counts the web
-host's paint calls, including any repaints, during 20 seconds after the
-library has settled. Chromium's precise JavaScript coverage affects execution
-time. This diagnostic prints its measurements and leaves saved results unchanged.
+With `PEEBEE_DRAW_COUNTS=1 node perf/client.mjs peebee browse,idle`, the web
+client benchmark counts calls to the web host's paint function, including
+repaints. It reports separate counts for sign-in through Home, the first
+library open, the first film open and Back to the library. The idle count
+covers 20 seconds after the library settles. Chromium's precise JavaScript
+coverage affects execution time. This diagnostic prints its measurements
+and leaves saved results unchanged.
+
+The Peebee Chromium browse benchmark with its default 2,000 generated films
+checks these ceilings for the first navigation. Requests and encoded bytes
+are charged to the action that started the request, including any redirect.
+Home includes submitting sign-in. KiB are 1,024 bytes.
+
+| Action | HTTP requests at most | Encoded response bytes at most |
+|---|---:|---:|
+| Sign-in through Home | 29 | 256 KiB |
+| Open the library | 33 | 448 KiB |
+| Open a film | 1 | 2 KiB |
+| Back to the library | 1 | 128 KiB |
 
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
@@ -857,15 +885,19 @@ The warning about privacy comes with that choice (see "Who can see what").
 | ID | Behaviour |
 |---|---|
 | APP-20 | "Play" fills the window with the film. The picture is really the film's, and the time moves forward. |
+| APP-1113 | "Sort" above a library orders it by name, date added, release date, length, when it was last watched, or at random, and either way round. The client keeps that for each library, also after it was closed. |
+| APP-1114 | "Filter" above a library shows only what is unwatched or watched, favourites, or some genres. With several genres, one of them is enough. While any of it is on, the button says how many there are, and "Show all" ends it. It is forgotten when the client closes, because films would seem lost. |
 | APP-21 | A file the client can't decode itself plays all the same, transcoded by the server. |
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. |
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume, at once, also when the server is slow to answer. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
+| APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
@@ -965,7 +997,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3514 | A jump in a long recording (MPEG-TS), which has no index, reads only a little of the file around the place, on any server, and shows exactly the right picture. |
 | APP-3516 | Our own player plays a recording (MPEG-TS) that was repacked from another file, where a note about the timing comes before the header it belongs to. Its first picture needs less than 2 MB of the file, whatever kind of sound it has. |
 | APP-3517 | A recording that is still going on plays, also on a slow line, as long as it was when it was opened, and jumps in it arrive. That its file grows doesn't open it anew. |
-| APP-3518 | A film that the server has to convert plays in our own player like any other: it begins and goes on where it was left, every jump shows the right picture, the sound is with it, and it ends with its last picture. The same goes for the pieces of a real Jellyfin, which don't always begin where their list says. |
+| APP-3518 | A film that the server has to convert plays in our own player like any other: it begins and goes on where it was left, every jump shows the right picture, the sound is with it, and it ends with its last picture. The same goes for the pieces of a real Jellyfin, which don't always begin where their list says. If it breaks in the middle, it is opened anew at the same place by itself, once at each place. |
 | APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
 | APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |

@@ -73,6 +73,9 @@ const SHOWS = {
   'extras': (t, y, e) => [`${t}/Season 1/${t} S01E01.${e}`, `${t}/${pick(['Extras', 'Trailers', 'Season 1/Extras', 'Season 1/Featurettes'])}/thing.${e}`],
   'season in another language': (t, y, e) => [`${t}/${pick(['Staffel', 'Saison', 'Temporada', 'Sæson', 'Säsong'])} 1/${t} S01E01.${e}`],
   'a year in the title': (t, y, e) => [`${t} 1923/Season 1/${t} 1923 S01E01.${e}`],
+  // Each with a number of its own, because Jellyfin takes those with the same for one (DIFF-5080).
+  'loose': (t, y, e) => [`${t} S02E${100 + +(/\d+(?=qz?$)/.exec(t) ?? 0)}.${e}`],
+  'loose, without a number': (t, y, e) => [`${t}.${e}`],
   'over a hundred': (t, y, e) => [99, 100, 1001].map(n => `${t}/Season 1/${t} S01E${n}.${e}`),
 }
 const put = f => { mkdirSync(dirname(f), { recursive: true }); copyFileSync(clip, f) }

@@ -102,7 +102,8 @@ priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile:
     let w = peebee.pick.Wish {
         draw: if show is .Some(s) { .Some(s.0) } else { .None }, shows: show is .Some(s) && s.1
         audio: in_film(start.sound, i.beside.len().to_i64()), rate: std.num.max(rate ?? 0, 0)
-        direct: asked_flag(a, body, "EnableDirectPlay"), stream: asked_flag(a, body, "EnableTranscoding")
+        // A DVD is several files.
+        direct: asked_flag(a, body, "EnableDirectPlay") && !peebee.probe.is_dvd(i.path), stream: asked_flag(a, body, "EnableTranscoding")
         copy_video: asked_flag(a, body, "AllowVideoStreamCopy"), copy_audio: asked_flag(a, body, "AllowAudioStreamCopy")
     }
     let way = peebee.pick.choose(i, profile, w)
