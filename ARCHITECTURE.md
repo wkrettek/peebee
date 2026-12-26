@@ -48,6 +48,7 @@ e2e/  perf/        tests and measurements
 | `backup.blood` | backups from the dashboard, and ending the server or beginning anew in the same process |
 | `steer.blood` | one app tells another what to do |
 | `report.blood` | `--report`, what helps to find a fault. Only words listed in it get out of the log, so a new sentence there belongs in its list |
+| `tell.blood` | reports that people send from their app, as tickets on GitHub, and the token for that |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `art.blood` | backdrops, logos and other pictures beside films, by their names |
 | `notice.blood` | noticing files that come, change and go |
