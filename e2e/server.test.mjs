@@ -1165,7 +1165,7 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
 describe('what a film says about itself', { concurrency: false }, () => {
   before(filled)
   after(async () => { await api.del('/Library/VirtualFolders?name=Local') })
-  test('LIB-780 LIB-781 LIB-782 film metadata from disk', async () => {
+  test('LIB-780 LIB-781 LIB-782 LIB-783 DIFF-780 film metadata from disk', async () => {
     const root = join(tmp, 'local'), source = file('Red Tide (2019)'), tagged = join(tmp, 'tagged.mp4')
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', '-metadata', 'description=Inside the film', tagged])
     const put = (name, from) => {
@@ -1178,7 +1178,7 @@ describe('what a film says about itself', { concurrency: false }, () => {
       '<genre>Drama</genre><genre>Action / Adventure</genre><genre>DRAMA</genre><studio>First &amp; Co.</studio><studio>FIRST &amp; CO.</studio>' +
       '<actor><name>Bea Actor</name><role>Captain</role><order>3</order></actor><actor><name>Ann Actor</name><role>Pilot</role><order>1</order></actor>' +
       '<director>Dee Dir</director><writer>Wes Writer</writer></movie>')
-    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><genre>drama</genre><studio>First &amp; Co.</studio><actor><name>Bea Actor</name><role>Guest</role></actor></movie>')
+    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><genre>drama</genre><studio>First &amp; Co.</studio><actor><name>Bea Actor</name><role>Guest</role></actor><director>Ann Actor</director></movie>')
     put('Sea (2006)', source)
     const embed = (name, ext, ...tags) => {
       const dir = join(root, name); mkdirSync(dir)
@@ -1214,11 +1214,43 @@ describe('what a film says about itself', { concurrency: false }, () => {
       assert.deepEqual(listedBay[field], bay[field])
       assert.deepEqual(sea[field], [])
     }
-    assert.deepEqual(people(coral.People), [['Bea Actor', 'Guest', 'Actor']])
+    assert.deepEqual(people(coral.People), [['Bea Actor', 'Guest', 'Actor'], ['Ann Actor', '', 'Director']])
     for (const [first, second] of [[coral.GenreItems[0], bay.GenreItems[0]], [coral.Studios[0], bay.Studios[0]], [coral.People[0], bay.People[1]]]) {
       assert.match(first.Id, /^[a-f0-9]{32}$/)
       assert.equal(first.Id, second.Id)
     }
+    await until('the people index', async () => (await api.get('/Persons?searchTerm=Ann%20Actor')).json.Items?.some(i => i.Id === bay.People[0].Id), 4500)
+    const movieQuery = 'recursive=true&includeItemTypes=Movie&sortBy=SortName'
+    for (const [plural, type, item, nameKey, idKey] of [
+      ['Persons', 'Person', bay.People[0], 'person', 'personIds'],
+      ['Genres', 'Genre', bay.GenreItems[0], 'genres', 'genreIds'],
+      ['Studios', 'Studio', bay.Studios[0], 'studios', 'studioIds']
+    ]) {
+      const name = encodeURIComponent(item.Name)
+      const path = `/${plural}`
+      for (const details of [`${path}/${encodeURIComponent(item.Name)}`, `/Items/${item.Id}`]) {
+        const r = await api.get(details)
+        assert.equal(r.status, 200, details)
+        assert.deepEqual([r.json.Id, r.json.Type, r.json.MovieCount], [item.Id, type, 2])
+      }
+      const r = await api.get(`${path}?parentId=${lib}&searchTerm=${name}&limit=1&sortBy=SortName`)
+      assert.equal(r.status, 200)
+      assert.deepEqual([r.json.Items.map(i => i.Id), r.json.TotalRecordCount, r.json.StartIndex], [[item.Id], 1, 0])
+      const emptyPage = await api.get(`${path}?parentId=${lib}&searchTerm=${name}&startIndex=1&limit=1`)
+      assert.deepEqual([emptyPage.json.Items, emptyPage.json.TotalRecordCount, emptyPage.json.StartIndex], [[], 1, 1])
+      for (const filter of [`${nameKey}=${name}`, `${idKey}=${item.Id}`]) {
+        assert.deepEqual(names((await api.get(`/Items?${movieQuery}&${filter}`)).json), ['Coral', 'Rock & Roll'], filter)
+      }
+    }
+    assert.deepEqual(names((await api.get(`/Items?${movieQuery}&person=${encodeURIComponent(bay.People[0].Name)}&personTypes=Actor`)).json), ['Rock & Roll'])
+    assert.deepEqual(names((await api.get(`/Items?${movieQuery}&person=ann%20actor`)).json), [])
+    assert.deepEqual(names((await api.get(`/Items?${movieQuery}&personIds=${bay.People[0].Id}&personTypes=Actor`)).json), ['Rock & Roll'])
+    const twoGenres = bay.GenreItems.slice(0, 2).map(i => i.Id).join('%7C')
+    const localQuery = `${movieQuery}&parentId=${lib}`
+    assert.deepEqual(names((await api.get(`/Items?${localQuery}&genreIds=${twoGenres}`)).json),
+      differs({ jellyfin: names(await api.movies(localQuery)), peebee: ['Coral', 'Rock & Roll'] }))
+    const studios = await api.get(`/Studios?parentId=${lib}&enableTotalRecordCount=false`)
+    assert.deepEqual([studios.json.Items.map(i => i.Id), studios.json.TotalRecordCount], [[bay.Studios[0].Id], 0])
     assert.ok((await list('')).every(i => ['Overview', 'Genres', 'GenreItems', 'Studios', 'People'].every(field => i[field] === undefined)))
     for (const [has, expected] of [[true, ['Coral', 'Rock & Roll', 'Shore', 'Squall', 'Tide', 'Wave']], [false, ['Sea']]]) {
       assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)

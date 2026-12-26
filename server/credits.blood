@@ -1,0 +1,155 @@
+/// Names attached to library items. The index is rebuilt with the other lists of item places.
+namespace peebee.credits
+
+@derive(Copy, Eq, Hash)
+pub enum Kind { Person, Genre, Studio }
+
+priv fn Kind.name(k: Kind) -> str { match k { .Person => "Person", .Genre => "Genre", .Studio => "Studio" } }
+pub fn Kind.id(k: Kind, name: str, secret: peebee.Secret) -> peebee.Id {
+    let scope = match k { .Person => "person", .Genre => "genre", .Studio => "studio" }
+    secret.id(scope, std.text.lower(name))
+}
+
+pub struct Entry {
+    pub kind: Kind, pub name: str, pub places: Vec<u64> = []
+}
+pub struct Index { entries: Map<peebee.Id, Entry> = Map.new() }
+
+priv fn add(mut by_name: Map<(Kind, str), Entry>, k: Kind, name: str, place: u64) {
+    if name.is_empty() { return }
+    let key = (k, std.text.lower(name))
+    let entry = by_name.remove(key) ?? Entry { kind: k, name: name.clone() }
+    if entry.places.is_empty() || entry.places[entry.places.len() - 1] != place { entry.places.push(place) }
+    by_name.insert(move key, move entry)
+}
+
+pub fn index(items: Vec<peebee.Item>, secret: peebee.Secret) -> Index {
+    let by_name: Map<(Kind, str), Entry> = Map.new()
+    for n in 0..items.len() {
+        let i = items[n]
+        if i.genres() is .Some(names) {
+            for name in names.view_of() { add(mut by_name, .Genre, name, n) }
+        }
+        if i.studios() is .Some(names) {
+            for name in names.view_of() { add(mut by_name, .Studio, name, n) }
+        }
+        if i.people() is .Some(names) {
+            for person in names.view_of() { add(mut by_name, .Person, person.name, n) }
+        }
+    }
+    let out = Index {}
+    for (_, e) in move by_name.into_entries() { out.entries.insert(e.kind.id(e.name, secret), move e) }
+    out
+}
+
+pub fn Index.holds(x: Index, kind: Kind, id: peebee.Id, place: u64) -> bool {
+    let .Some(e) = x.entries.get_view(id) else { return false }
+    if e.kind != kind { return false }
+    let from: u64 = 0
+    let to = e.places.len()
+    while from < to {
+        let middle = from + (to - from) / 2
+        if e.places[middle] < place { from = middle + 1 } else { to = middle }
+    }
+    from < e.places.len() && e.places[from] == place
+}
+
+priv fn write(mut j: peebee.J, id: peebee.Id, e: Entry, user: peebee.Id, st: peebee.State, full: bool, data: bool) {
+    j.open("{")
+    j.s("Name", e.name)
+    j.id("Id", id)
+    j.id("ServerId", st.server)
+    j.s("Type", e.kind.name())
+    j.s("LocationType", "FileSystem")
+    j.s("MediaType", "Unknown")
+    if full {
+        let count: i64 = 0
+        let movies: i64 = 0
+        for n in e.places {
+            let i = st.items[n]
+            if !st.sees(user, i.id) { continue }
+            count += 1
+            if i.kind is .Movie { movies += 1 }
+        }
+        j.n("ChildCount", count)
+        j.n("MovieCount", movies)
+        j.lists(["Genres", "GenreItems"])
+    }
+    if data {
+        j.key("UserData")
+        j.open("{")
+        j.n("PlaybackPositionTicks", 0)
+        j.n("PlayCount", 0)
+        j.b("IsFavorite", st.watch(user, id).favourite)
+        j.b("Played", false)
+        j.s("Key", "${e.kind.name()}-${e.name}")
+        j.id("ItemId", id)
+        j.close("}")
+    }
+    j.close("}")
+}
+
+pub fn item(id: peebee.Id, user: peebee.Id, st: peebee.State) -> Option<peebee.Answer> {
+    let .Some(e) = st.made.credits.entries.get_view(id) else { return .None }
+    if !e.places.any({ n => st.sees(user, st.items[n].id) }) { return .None }
+    let j = peebee.J.new()
+    write(mut j, id, e, user, st, true, true)
+    .Some(j.reply())
+}
+
+priv fn listed(a: peebee.Ask, kind: Kind, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
+    let user = a.user()?.id
+    let parent = a.q_id("parentId")?
+    let search = peebee.names.fold(a.q("searchTerm") ?? "")
+    let want = a.q_all("includeItemTypes")
+    let skip = a.q_all("excludeItemTypes")
+    let found: Vec<(str, peebee.Id)> = []
+    for id in st.made.credits.entries.keys_view() {
+        let e = st.made.credits.entries.get_view(id) ?? continue
+        if e.kind != kind || !peebee.names.fold(e.name).contains(search) { continue }
+        if e.places.any({ n =>
+            let i = st.items[n]
+            (parent is .None || parent == .Some(i.parent) || parent == .Some(i.library) || parent == i.series) &&
+                (want.is_empty() || want.any({ k => k.eq_ignore_ascii_case(i.kind.name()) })) &&
+                !skip.any({ k => k.eq_ignore_ascii_case(i.kind.name()) }) && st.sees(user, i.id)
+        }) { found.push((peebee.names.sort_name(e.name), id)) }
+    }
+    found.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.hex().cmp(y.1.hex()) }) }
+    if kind is .Genre && a.q_is("sortOrder", "Descending") { found.reverse() }
+    let start = std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64()
+    let limit = a.q_int("limit")? ?? -1
+    let total = found.len()
+    let from = std.num.min(start, total)
+    let to = if limit < 0 { total } else { from + std.num.min(limit.to_u64(), total - from) }
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("Items")
+    j.open("[")
+    for (_, id) in found.view_of()[from..to] {
+        if st.made.credits.entries.get_view(id) is .Some(e) { write(mut j, id, e, user, st, false, !a.q_is("enableUserData", "false")) }
+    }
+    j.close("]")
+    j.n("StartIndex", start.to_i64())
+    j.n("TotalRecordCount", if !(kind is .Person) && a.q_is("enableTotalRecordCount", "false") { 0 } else { total.to_i64() })
+    j.close("}")
+    j.reply()
+}
+
+pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+    if !a.route.starts_with("GET ") || a.parts.is_empty() || a.parts.len() > 2 { return .None }
+    let first = a.parts[0]
+    let k = if first.eq_ignore_ascii_case("persons") { Kind.Person }
+        else if first.eq_ignore_ascii_case("genres") { Kind.Genre }
+        else if first.eq_ignore_ascii_case("studios") { Kind.Studio }
+        else { return .None }
+    if a.parts.len() == 1 { return .Some(listed(a, k, st)?) }
+    let user = a.user()?.id
+    let name = a.parts[1]
+    let id = k.id(name, st.secret)
+    if item(id, user, st) is .Some(response) { return .Some(response) }
+    if k is .Person { fail peebee.Refuse { status: 404 } }
+    // Jellyfin supplies an empty genre or studio for a name that has no titles.
+    let j = peebee.J.new()
+    write(mut j, id, Entry { kind: k, name: name.clone() }, user, st, true, true)
+    .Some(j.reply())
+}
