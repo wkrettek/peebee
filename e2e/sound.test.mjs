@@ -93,6 +93,21 @@ describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSy
       const found = places(sound, from / 1000); assert.ok(found.length >= 1 && found[0].second <= from / 1e6 + 1.01, 'a second is missing'); assert.deepEqual(found.filter(m => !(Math.abs(m.off - first - usual) < 6)), [])
     }
   })
+  test('APP-34944 low-rate PCM stays continuous when upsampled', () => {
+    const name = 'lowrate.mkv'
+    ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=24:d=4', '-f', 'lavfi', '-i', 'sine=f=733:r=8000:d=4',
+      ...CODE, '-c:a', 'pcm_s16le', at(name))
+    const reference = left(ffmpeg('-i', at(name), '-map', '0:a:0', '-ac', '2', '-ar', '48000', '-f', 'f32le', '-'))
+    const [{ from, frames, holes, sound }] = hear(name, 5, 0)
+    assert.deepEqual([from, frames, holes], [0, 4 * RATE, 0])
+    assert.equal(sound.length, reference.length)
+    let error = 0, power = 0
+    for (let i = 0; i < sound.length; i++) {
+      error += (sound[i] - reference[i]) ** 2
+      power += reference[i] ** 2
+    }
+    assert.ok(error < power * 0.0001, `relative RMS error ${Math.sqrt(error / power)}`)
+  })
   test('APP-34945 another sound track, and jumps that overtake each other', () => {
     ffmpeg(...PICTURE, ...SOUND(), '-f', 'lavfi', '-i', 'sine=f=700:r=48000:d=30', '-map', '0:v', '-map', '1:a', '-map', '2:a', ...CODE, '-c:a', 'aac', at('two.mkv'))
     const x = [15e6]; let s = 1; const any = n => (s = (s * 1103515245 + 12345) % 2147483648, Math.floor(s / 2147483648 * n))
