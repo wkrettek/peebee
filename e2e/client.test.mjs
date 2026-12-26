@@ -550,6 +550,15 @@ scenario('APP-1692 the time alone until there is a picture, and pictures that ar
     const now = await app.find('1:00'); near(now.x + now.w / 2, time.x + time.w / 2, 1, 'the time stays, across'); near(now.y, time.y, 1, 'the time stays, down'); assert.equal((await app.find('Position')).y, bar.y); assert.equal(sheets(), 1)
   }, 120, () => door.hold(/Trickplay/))
 })
+scenario('APP-12205 films that are only looked into, while the server still makes their previews', async () => {
+  await home(); const from = door.log.length, sheets = () => door.log.slice(from).filter(l => /Trickplay/.test(l)).length; door.hold(/Trickplay/); await library('Movies')
+  // More of them than the app, or a browser, asks for at the same time.
+  for (let n = 0; n < (CLIENT === 'web' ? 7 : 5); n++) {
+    await app.click(['Long Drift', 'Deep Trench'][n % 2], 'button'); await app.click('Play', 'button'); await until('the previews to be asked for', () => sheets() > n, 6000)
+    await app.key('escape'); await app.see('Play', { role: 'button' }); await app.key('escape'); await app.see('Movies', { role: 'heading' })
+  }
+  await app.click('Red Tide', 'button'); await app.see('Red Tide', { role: 'heading' }); await app.click('Play', 'button'); await shows('Red Tide', 5000); await moves()
+})
 scenario('APP-1692 a film without pictures shows the time', () => striped(async ({ at, above, red, sheets }) => {
   await app.pull(at(5.5)); await app.see('0:05'); await sleep(500); assert.ok(red(await above(5))); assert.equal(sheets(), 0)
 }, 9))

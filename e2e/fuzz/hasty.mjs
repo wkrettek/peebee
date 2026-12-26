@@ -78,7 +78,8 @@ const HANDS = {
     await window_(); stir(); await sleep(900); await until('a picture', async () => await picture() >= 0 || await over(), patience(5000)); await watch(); if (await over()) { await start(); return } const was = await app.position(); await leave(); await sleep(300); const resumed = await start(); returns++ // sleep: the last jump arrives
     // Jellyfin's rule: from 5 to 90 percent.
     if (!resumed) { if (was > LONG * .06 && was < LONG * .88) fault('no Resume', { was }); return }
-    let now = -1; await until('a picture', async () => (now = await picture()) >= 0, patience(3000)); if (apart(now, was + 1) > 4) fault('it resumes elsewhere', { was, now })
+    // The last keyframe may show first.
+    let now = -1; if (!await until('the picture', async () => (now = await picture()) >= 0 && apart(now, was + 1) <= 4, patience(3000)).catch(() => 0)) fault('it resumes elsewhere', { was, now })
   }
 }
 /// What the app takes at the moment.
