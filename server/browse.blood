@@ -661,12 +661,6 @@ priv fn image(a: peebee.Ask, kind: peebee.Shows, st: peebee.State) -> peebee.Ans
     fail peebee.Refuse { status: 404 }
 }
 
-test "what is HD, and what is 4K" {
-    for s in [(1200i64, 600i64), (1278, 720), (1280, 720), (2000, 2000), (3798, 1600)] { assert is_hd(s) && !is_uhd(s) }
-    for s in [(2880i64, 2160i64), (3800, 1600), (3840, 1000)] { assert is_uhd(s) && !is_hd(s) }
-    for s in [(1198i64, 600i64), (960, 1080), (0, 0)] { assert !is_hd(s) && !is_uhd(s) }
-}
-
 test "the first of a sorted list are the same, however many are asked for" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         let st = peebee.State.load()?

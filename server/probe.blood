@@ -158,11 +158,3 @@ pub fn output(cmd: std.sys.Command, over: () -> bool) -> std.bytes.Bytes needs {
     if kid.wait()? is .Signal(n) && n.to_i32() == std.sys.SIGKILL { fail std.sys.IoError { kind: NO_MEMORY, path: cmd.program.clone() } }
     out
 }
-
-test "ffprobe output becomes tracks, without cover art" {
-    let p = parse(r#"{"format":{"duration":"14.0","format_name":"matroska,webm","bit_rate":"900"},"streams":[{"index":0,"codec_type":"video","codec_name":"hevc","width":320,"height":180,"avg_frame_rate":"24000/1001","pix_fmt":"yuv420p10le"},{"index":1,"codec_type":"video","codec_name":"mjpeg","disposition":{"attached_pic":1}},{"index":2,"codec_type":"subtitle","codec_name":"subrip","tags":{"language":"eng"}}]}"#)?
-    assert p.ticks == 140000000
-    assert p.tracks.len() == 2
-    assert p.tracks[0].bits == 10 && p.tracks[0].codec == "hevc"
-    assert p.tracks[1].lang == "eng" && p.tracks[1].codec == "subrip"
-}

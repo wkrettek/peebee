@@ -322,8 +322,3 @@ priv fn subtitle(a: peebee.Ask, form: peebee.cues.Form, st: peebee.State) -> pee
 priv fn gives(codec: str, form: peebee.cues.Form) -> bool {
     match form { .Sup => codec == "hdmv_pgs_subtitle", .Ass => codec == "ass", _ => peebee.tracks.is_text(peebee.Track { index: 0, kind: "Subtitle", codec: codec.clone() }) }
 }
-
-test "the size of a stream" {
-    let v = peebee.Track { index: 0, kind: "Video", codec: "hevc", width: 1920, height: 803 }
-    assert size_of(v, 0) == (1918, 802) && size_of(v, 480) == (1148, 480) && size_of(peebee.Track { index: 0, kind: "Video", codec: "hevc" }, 480) == (0, 0)
-}

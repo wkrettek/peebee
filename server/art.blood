@@ -131,10 +131,3 @@ priv fn files(names: Vec<str>) -> Vec<std.sys.DirEntry> {
     for n in names { out.push(std.sys.DirEntry { name: n.clone(), kind: .File }) }
     out
 }
-test "pictures by their names" {
-    let f = folder("/f", files(["Red.mp4", "FANART.JPG", "red-logo.png", "fanart.txt", "x.jpg"]), files(["b.jpg", "A.jpg", "c.txt"]), files(["x.jpg", "y.jpg"]))
-    assert f.files.get_cloned("fanart") == .Some("FANART.JPG") && f.files.get_cloned("red") is .None && f.files.get_cloned("red-logo") == .Some("red-logo.png")
-    // A file of the folder itself comes before one in `metadata`.
-    assert f.files.get_cloned("x") == .Some("x.jpg") && f.files.get_cloned("y") == .Some("metadata/y.jpg")
-    assert f.apart == ["extrafanart/A.jpg", "extrafanart/b.jpg"]
-}

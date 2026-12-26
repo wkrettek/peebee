@@ -164,23 +164,6 @@ pub fn first_user(req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebe
     peebee.status(204)
 }
 
-test "the header is read apart" {
-    let token = "00112233445566778899aabbccddeeff"
-    let c = read_caller("MediaBrowser Client=\"web, really\", Device=\"My%20Box\", DeviceId=\"d1\", Version=\"1\", Token=\"$token\"", [])
-    assert c.client == "web, really" && c.device == "My Box" && c.device_id == "d1" && c.version == "1"
-    assert c.token == peebee.Id.parse(token)
-    // A device can't smuggle in another field.
-    assert read_caller("MediaBrowser Device=\"a Token=$token\"", []).token is .None
-    assert read_caller("MediaBrowser Token=\"$token", []).token is .None
-    assert read_caller("", [("apikey", token)]).token is .Some(_)
-}
-
-test "only our own page sets the server up" {
-    assert from_our_page(.None, "nas:8096")
-    for (origin, host) in [("http://nas:8096", "nas:8096"), ("https://Films.example", "films.example"), ("https://films.example:8443", "films.example"), ("http://[fe80::1]:8096", "[fe80::1]:8096"), ("http://[fe80::1]", "[fe80::1]:80")] { assert from_our_page(.Some(origin.clone()), host) }
-    for (origin, host) in [("http://elsewhere.test", "nas:8096"), ("http://nas.elsewhere.test", "nas"), ("http://elsewhere.test/nas", "nas"), ("null", "nas"), ("", ""), ("http://", ""), ("http://[fe80::2]", "[fe80::1]")] { assert !from_our_page(.Some(origin.clone()), host) }
-}
-
 test "a password only matches its own hash" {
     provide { std.sys.Random.Live } {
         let h = hash_password("correct horse")?

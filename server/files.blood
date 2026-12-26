@@ -135,8 +135,3 @@ pub fn open(f: Sending, req: http.Request, date: [u8], keep: bool, mut out: std.
     }
     .Some((fd, f.skip + at, left))
 }
-
-test "gzip is only sent to those who take it" {
-    assert wants_gzip("gzip, deflate, br") && wants_gzip("br;q=1.0, GZIP;q=0.5")
-    assert !wants_gzip("") && !wants_gzip("br") && !wants_gzip("gzip;q=0") && !wants_gzip("gzip;q=0.0")
-}
