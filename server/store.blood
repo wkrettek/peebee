@@ -1085,9 +1085,7 @@ priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.
     for (path, id) in found {
         for (user, then) in st.awaited.get_cloned(path) ?? [] {
             if st.user(user) is .None { continue }
-            let now = st.watch(user, id)
-            let w = if now.last > then.last { now } else { then }
-            st.set_watches(user, [(id, Watch { plays: std.num.max(now.plays, then.plays), favourite: now.favourite || then.favourite, ..w })])?
+            st.set_watches(user, [(id, newer(st.watch(user, id), then))])?
         }
         let _ = sql"DELETE FROM awaited WHERE path = $path".exec()?
         let _ = st.awaited.remove(path)
@@ -1183,7 +1181,7 @@ pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { 
     st.watches.insert(Seen { user, item }, w)
 }
 
-priv fn State.save_scanned(mut st: State, move l: Late) needs { std.sys.Clock } {
+priv fn State.save_scanned(mut st: State, move l: Late) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     if move l is .Scanned { libraries, found, unread, only, again } {
         st.save_scan(libraries, move found, unread, only)
         if again { st.scan_again(only) } else if st.saving is .None && st.again_at is .None { st.again_times = 0 }
@@ -1570,7 +1568,7 @@ pub fn State.scan_all(mut st: State) {
 /// Has `libraries` hold exactly what was found, and what was in the places that couldn't be read. With
 /// `only`, that goes for what is in those places, and the rest stays.
 /// Works out which items changed, and only those are written.
-priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, unread: Vec<str>, only: Vec<str>) needs { std.sys.Clock } {
+priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, unread: Vec<str>, only: Vec<str>) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     // A library may have been removed while it was being scanned.
     found.retain { f => st.libraries.any({ l => l.id == f.item.library }) }
     let now = std.sys.Clock.wall().ns
@@ -1621,8 +1619,49 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     }
     let gone: Vec<Id> = []
     for it in st.items { if libraries.contains(it.library) && !kept.contains(it.id) && (only.is_empty() || within(it.path, only)) { gone.push(it.id) } }
+    st.follow(gone, mut changed) catch { e => {
+        std.sys.Stdio.eprintln("peebee: could not save the scan: $e")
+        st.scan_again(only)
+        st.look_at_database()
+        return
+    } }
     if !gone.is_empty() || !changed.is_empty() { st.saving = .Some(Saving { only: only.clone(), gone, changed }) }
 }
+
+/// An episode is known by its show's folder and its number, so a file can get another ID without being touched, such as when
+/// another folder of its show comes. What people did with it, its place in lists and the day that it came go along. This
+/// is written before the scan is, so that nothing is lost if the server stops in between.
+priv fn State.follow(mut st: State, gone: Vec<Id>, mut changed: Vec<Item>) needs { sql.Db } fails { sql.Error } {
+    let were: Map<str, Id> = Map.new()
+    for id in gone { if st.item(id) is .Some(i) && i.kind.plays() { were.insert(i.path.clone(), id) } }
+    for c in changed { if c.kind.plays() && st.item(c.id) is .Some(i) && i.path != c.path { were.insert(i.path.clone(), c.id) } }
+    if were.is_empty() { return }
+    let lost: Set<Id> = Set.new()
+    for id in gone { let _ = lost.insert(id) }
+    let now: Map<str, str> = Map.new()
+    let pairs: Vec<(Id, Id)> = []
+    for c in mut changed {
+        if !c.kind.plays() { continue }
+        let .Some(old) = were.get_cloned(c.path) else { continue }
+        if old == c.id { continue }
+        if st.item(c.id) is .None && st.item(old) is .Some(i) { c.added = i.added }
+        if lost.contains(old) { now.insert(old.hex(), c.id.hex()) }
+        pairs.push((old, c.id))
+    }
+    for user in st.users.map({ u => u.id }) {
+        let marks: Vec<(Id, Watch)> = []
+        for (old, id) in pairs { if st.watches.get_view(Seen { user, item: old }) is .Some(w) { marks.push((id, newer(st.watch(user, id), w.to_owned()))) } }
+        if !marks.is_empty() { st.set_watches(user, marks)? }
+    }
+    if now.is_empty() { return }
+    for l in st.lists.filter({ l => l.items.any({ i => now.contains(i) }) }) {
+        let new = l.clone()
+        new.items = l.items.map({ i => now.get_cloned(i) ?? i.clone() })
+        st.save_list(new)?
+    }
+}
+/// What someone did last counts, and nothing is forgotten.
+priv fn newer(now: Watch, then: Watch) -> Watch { Watch { plays: std.num.max(now.plays, then.plays), favourite: now.favourite || then.favourite, ..(if now.last > then.last { now } else { then }) } }
 
 priv fn item_row(i: Item) -> sql.Query {
     // The local metadata in note is a song's tags for Audio and the NFO file for a film.
