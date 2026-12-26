@@ -855,7 +855,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34940 | The sound is within 40 ms of the picture: from the start, after a jump, after a pause, and at half to double speed. Voices keep their pitch at any speed. |
 | APP-34941 | Nothing clicks when the sound starts, stops, pauses, jumps, or changes its speed or loudness. After a pause or a jump the old sound is gone within 60 ms. |
 | APP-34942 | Without speakers the film goes on. When the speakers or headphones are unplugged, the sound goes on from the others within 2 s, in its place. |
-| APP-34943 | Damaged sound is never louder than the loudest sound there is, and what isn't a number is silent. |
+| APP-34943 | Damaged sound respects the selected volume once it has settled, at normal and changed speeds. What isn't a number is silent. |
 
 ### Habits
 
