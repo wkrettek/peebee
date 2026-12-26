@@ -10,7 +10,7 @@
     "repack_slow_ms": 485,
     "convert_ms": 611,
     "convert_slow_ms": 787,
-    "record_ms": 1228,
-    "record_slow_ms": 1961
+    "record_ms": 160,
+    "record_slow_ms": 528
   }
 }
