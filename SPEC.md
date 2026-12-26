@@ -741,6 +741,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1229 | "Speed" in the player goes from half to twice as fast, in steps of a quarter, and voices keep their pitch. ">" and "]" are a step faster, "<" and "[" a step slower. The next film goes as fast as the last, also after closing the client, and the button stands out while that isn't the usual speed. |
 | APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
 | APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
+| APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
