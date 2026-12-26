@@ -12,7 +12,16 @@ all of it first.
 It becomes a ticket at [github.com/wkrettek/peebee](https://github.com/wkrettek/peebee/issues). Whoever can open that page
 can read it.
 
-## Letting your server send it
+## When the server is Jellyfin
+
+Press **F8** or choose **Something is wrong**. **Show what is sent** builds the preview on your device.
+The optional details come only from the app. Jellyfin receives no report and needs no GitHub token.
+
+**Send** opens a draft on GitHub. If your browser blocks it, choose **Open GitHub**. For a long report,
+paste the copied text into the draft. Check it there and submit it with a GitHub account that can open
+the repository.
+
+## Letting your Peebee server send it
 
 Without this, a browser opens with the ticket filled in, and whoever sends it needs an account at GitHub. With a token,
 your server sends the reports of everybody at home.
