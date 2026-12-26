@@ -880,6 +880,14 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3504 | Whatever goes wrong with a driver, and at whichever picture, no kind of film is called right. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
+After a jump the Linux film helper gives one final picture and waits.
+For a visible goal, SHOW starts playback from the next picture without
+seeking again. For a hidden goal the first SHOW reveals the prepared
+picture and another starts playback. Following pictures come in display
+order, only while a slot is free. A new goal stops them. After the last
+picture the helper sends END for that run. Full-range pictures keep
+their original samples and tell the screen to use the full range.
+
 The Linux software film helper reads only through its inherited socket and
 shared memory. The film socket trial checks that both threads are confined
 before the first read. Once confined, the helper cannot open files, create

@@ -121,6 +121,60 @@ static FilmMessage until(unsigned kind, uint64_t *loan) {
     }
 }
 
+static FilmMessage frame(uint64_t *loan, const unsigned char *pixels, uint64_t run,
+                         uint64_t number, unsigned index, unsigned flag) {
+    FilmMessage m = until(FILM_PICTURE, loan);
+    assert(m.run == run && m.picture.picture == number && m.picture.slot < 2);
+    assert((m.picture.flags & ~FILM_KEY) == flag);
+    assert(m.picture.at_us == (index * 1000 + 12) / 24 * 1000);
+    const unsigned char *row = pixels + m.picture.slot * SLOT_BYTES + 8 * 512;
+    unsigned drawn = 0;
+    for (unsigned i = 0; i < 32; ++i) drawn = drawn * 2 + (row[16 * i + 8] > 125);
+    assert(drawn == index);
+    return m;
+}
+
+static void release(FilmMessage m) {
+    send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
+}
+
+static void follow(uint64_t *loan, const unsigned char *pixels) {
+    until(FILM_READY, loan);
+    // Between frames: the decoder has already seen 31 to settle on 30.
+    send_message((FilmMessage){ .kind = FILM_GOAL, .run = 1, .goal = {
+        .voice = 1, .at_us = 1260000, .byte_hint = -1, .show = 0, .track = -1 } });
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+    FilmMessage a = frame(loan, pixels, 1, 1, 30, FILM_FINAL);
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+    FilmMessage b = frame(loan, pixels, 1, 2, 31, FILM_FOLLOWING);
+    assert(a.picture.slot != b.picture.slot);
+    // A late loan must come back even while both picture slots are held.
+    send_message((FilmMessage){ .kind = FILM_HAVE, .have.loan = ++*loan });
+    FilmMessage back = read_message();
+    assert(back.kind == FILM_BACK && back.back.loan == *loan);
+    release(b);
+    FilmMessage c = frame(loan, pixels, 1, 3, 32, FILM_FOLLOWING);
+    assert(c.picture.slot == b.picture.slot);
+
+    // Replace the run while it is out of room. A stale SHOW has no effect.
+    jump(2, 83208000);
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+    release(c);
+    release(a);
+    release(frame(loan, pixels, 2, 4, 1997, FILM_FINAL));
+    // While paused with both slots free we still get only the loan back.
+    send_message((FilmMessage){ .kind = FILM_HAVE, .have.loan = ++*loan });
+    back = read_message();
+    assert(back.kind == FILM_BACK && back.back.loan == *loan);
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 2 });
+    release(frame(loan, pixels, 2, 5, 1998, FILM_FOLLOWING));
+    release(frame(loan, pixels, 2, 6, 1999, FILM_FOLLOWING));
+    FilmMessage end = until(FILM_END, loan);
+    assert(end.run == 2 && end.end.cursor == FILM_VIDEO);
+    jump(3, 0);
+    release(frame(loan, pixels, 3, 7, 0, FILM_FINAL));
+}
+
 static int memory(const char *name, size_t bytes) {
     int fd = memfd_create(name, MFD_ALLOW_SEALING | MFD_CLOEXEC);
     assert(fd >= 0 && ftruncate(fd, bytes) == 0);
@@ -136,7 +190,9 @@ int main(int argc, char **argv) {
     int room = !strcmp(argv[3], "room"), large_room = !strcmp(argv[3], "large-room");
     int dynamic = room || large_room;
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
-    size_t capacity = dynamic ? FILM_POOL_BYTES : SLOT_BYTES;
+    int playback = !strcmp(argv[3], "follow");
+    unsigned slots = playback ? 2 : 1;
+    size_t capacity = dynamic ? FILM_POOL_BYTES : slots * SLOT_BYTES;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
     assert(film >= 0 && fstat(film, &file) == 0 && file.st_size > 0);
@@ -178,7 +234,7 @@ int main(int argc, char **argv) {
     close(both[1]);
     uint64_t loan = 0;
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
-        .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : 1,
+        .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : slots,
         .picture_bytes = dynamic ? 0 : SLOT_BYTES,
         .sound_frames = 1, .max_width = hevc ? 96 : 512, .max_height = hevc ? 64 : 16 } });
     if (dynamic) {
@@ -198,6 +254,24 @@ int main(int argc, char **argv) {
         send_message((FilmMessage){ .kind = FILM_HAVE, .have = { .loan = ++loan } });
         m = read_message();
         assert(m.kind == FILM_BACK && m.back.loan == loan);
+    } else if (!strcmp(argv[3], "full")) {
+        FilmMessage track = until(FILM_KIND, &loan);
+        assert(track.track_info.range == 2);
+        until(FILM_READY, &loan);
+        jump(1, 0);
+        FilmMessage first = frame(&loan, pixels, 1, 1, 0, FILM_FINAL);
+        assert(first.picture.range == 2);
+        release(first);
+        send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+        FilmMessage next = until(FILM_PICTURE, &loan);
+        assert(next.picture.range == 2 && (next.picture.flags & FILM_FOLLOWING));
+        const unsigned char *row = (const unsigned char *)pixels + 8 * 512;
+        assert(row[8] < 8 && row[504] > 247);
+        send_message((FilmMessage){ .kind = FILM_GOAL, .run = 2, .goal = {
+            .voice = 2, .byte_hint = -1, .show = 0, .track = -1 } });
+        release(next);
+    } else if (playback) {
+        follow(&loan, pixels);
     } else if (hevc) {
         // Leaving a delayed picture in HEVC's output queue used to make
         // the next backward seek use the previous seek's timestamp.
