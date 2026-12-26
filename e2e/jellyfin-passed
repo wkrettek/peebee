@@ -198,6 +198,10 @@ af92c82dbba72b22 SHOW-3 shows count what is left to watch
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
 75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
+18b62091a1187462 AUTH-729 AUTH-7202 which can be told, and by whom
+1f439e647d945554 AUTH-7200 what to play
+3c0a12b0ae0c77a6 AUTH-7201 everything else
+b60a6bf1e28548bb DIFF-727 DIFF-728 DIFF-729 nothing for nobody
 6b4c9c2d3aa5f2d8 SYNC-1 a group, and who is in it
 900873c5ce6badb1 SYNC-2 a film starts for everyone at the same moment, once all have loaded it
 68ef21b365308f45 SYNC-3 pausing, going on and jumping
@@ -286,7 +290,7 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-669a5dab91bb7c8c MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+ada78c8e0e3063cf MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version

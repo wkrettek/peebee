@@ -46,6 +46,7 @@ e2e/  perf/        tests and measurements
 | `music.blood` | tags on songs and what they tell us about an album |
 | `stumble.blood` | leaving out a file that ends the server each time it is looked at |
 | `backup.blood` | backups from the dashboard, and ending the server or beginning anew in the same process |
+| `steer.blood` | one app tells another what to do |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `art.blood` | backdrops, logos and other pictures beside films, by their names |
 | `notice.blood` | noticing files that come, change and go |

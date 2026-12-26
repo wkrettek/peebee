@@ -36,6 +36,8 @@ pub struct Rights {
     pub deletes_in: Vec<str> = []
     /// Watching together: `CreateAndJoinGroups`, `JoinGroups` or `None`.
     pub together: str = peebee.together.EVERYTHING
+    /// Can tell other people's devices what to do.
+    pub steers: bool = false
 }
 
 /// What is known about a film or a show that a limit can be about. Without an `age` it has no rating.
@@ -94,6 +96,7 @@ pub fn read(v: std.json.Value) -> (bool, Rights) fails { peebee.Refuse } {
         if !peebee.listed([peebee.together.EVERYTHING, "JoinGroups", "None"], r.together) { fail peebee.Refuse { status: 400 } }
     }
     r.deletes = .Some(yes(v, "EnableContentDeletion", false)?)
+    r.steers = yes(v, "EnableRemoteControlOfOtherUsers", false)?
     for one in words(v, "EnableContentDeletionFromFolders")? { r.deletes_in.push((peebee.Id.parse(one) ?? fail peebee.Refuse { status: 400 }).hex()) }
     r.unrated = words(v, "BlockUnratedItems")?
     r.devices = words(v, "EnabledDevices")?
@@ -145,6 +148,7 @@ pub fn write(mut j: peebee.J, r: Rights, admin: bool) {
     j.b("EnableContentDeletion", r.deletes ?? admin)
     j.raw("EnableContentDeletionFromFolders", std.json.encode<Vec<str>>(r.deletes_in))
     j.b("IsDisabled", r.off)
+    j.b("EnableRemoteControlOfOtherUsers", r.steers)
     j.b("EnableRemoteAccess", !r.home)
     j.b("EnableMediaPlayback", !r.mute)
     j.b("EnableContentDownloading", !r.stay)

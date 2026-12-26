@@ -55,6 +55,14 @@ await part('sign in with a code', async () => {
 })
 await part('home', async () => { await page.locator('h2:visible', { hasText: 'Next Up' }).first().waitFor(); return (await page.locator('h2:visible').allInnerTexts()).join(', ') })
 await part('films', async () => { await card('Movies').click(); await card('Red Tide').waitFor(); await sleep(1000); return `${await page.locator('.card:visible').count()} cards` })
+await part('told by another app', async () => {
+  // This browser is the television, and a telephone tells it what to do.
+  const film = await admin.movie('Long Drift'), me = await until('the television can be told', async () => (await admin.get(`/Sessions?controllableByUserId=${admin.userId}`)).json[0], 15000), tell = async (path, body) => { const r = await admin.post(`/Sessions/${me.Id}${path}`, body); if (r.status !== 204) throw Error(`${path}: ${r.status}`) }
+  await tell('/Message', { Header: 'Kitchen', Text: 'Dinner is ready', TimeoutMs: 4000 }); await page.getByText('Dinner is ready').waitFor()
+  await tell(`/Playing?playCommand=PlayNow&itemIds=${film.Id}`); await moving()
+  await tell('/Playing/Pause'); await until('the pause', async () => (await video()).paused); await tell('/Playing/Seek?seekPositionTicks=100000000'); await until('the jump', async () => Math.abs((await video()).at - 10) < 1); await tell('/Playing/Unpause'); await until('it goes on', async () => !(await video()).paused)
+  await tell('/Playing/Stop'); await until('the player to close', async () => !(await video())?.w, 8000); await page.goto(`${url}/web/#/home`); await card('Movies').waitFor(); return 'a message, play, pause, jump, go on, stop'
+})
 await part('a film', async () => { await open((await admin.movie('Long Drift')).Id); return page.locator('.itemName:visible, h1:visible').first().innerText() })
 await part('play', async () => play())
 await part('seek', async () => { await page.keyboard.press('ArrowRight'); await sleep(500); await page.keyboard.press('ArrowRight'); return moving() })
