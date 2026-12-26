@@ -3265,7 +3265,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     const films = join(root, 'moved films'), old = await leave('details', '/media/films')
     // The library and item paths can have different spellings for the same folder.
     writeFileSync(join(old, 'root/default/Films/films.mblink'), '/media/films/./')
-    const id = '3'.repeat(32), folder = join(old, 'metadata/library/33', id)
+    const id = 'e'.repeat(32), folder = join(old, 'metadata/library/ee', id)
     mkdirSync(folder, { recursive: true })
     const poster = readFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg'))
     writeFileSync(join(folder, 'poster.jpg'), poster)
@@ -3276,7 +3276,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     db.prepare('UPDATE LinkedChildren SET ChildId=? WHERE ChildId=?').run(dashed(id), previous)
     db.exec("INSERT INTO Peoples VALUES ('p', 'Faye Vale', 'Actor'), ('d', 'Rio Vale', 'Director')")
     db.prepare("INSERT INTO PeopleBaseItemMap VALUES (?, 'd', '', 1, NULL), (?, 'p', 'Mate', 0, 1)").run(dashed(id), dashed(id))
-    db.prepare('INSERT INTO BaseItemImageInfos VALUES (?, 0, ?)').run(dashed(id), `%MetadataPath%/library/33/${id}/poster.jpg`)
+    db.prepare('INSERT INTO BaseItemImageInfos VALUES (?, 0, ?)').run(dashed(id), `%MetadataPath%/library/ee/${id}/poster.jpg`)
     db.close()
     film(films, 'One (2001)')
     assert.equal(await start('catalogue', '--jellyfin', old, '--folder', `/media/films=${films}`), null, log)

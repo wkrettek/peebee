@@ -898,9 +898,8 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. "Playlists" and "Collections" have a button as soon as there is one to see. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown, and an episode that was begun is only in the first. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown, and an episode that was begun is only in the first. Playlists and collections aren't libraries, and have no button yet. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-790 | On the web a music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
