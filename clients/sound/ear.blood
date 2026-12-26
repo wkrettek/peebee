@@ -292,11 +292,14 @@ priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs 
         if n < FADE { continue }
         let out: Vec<f32> = Vec.filled((n * 2).to_u64(), 0.0f32)
         let heard = told[3] + (told[1] - back - told[2]) * 1000000000 / RATE
-        std.sync.Shared.with_mutex(ear) { mut e =>
+        let same = std.sync.Shared.with_mutex(ear) { mut e =>
             if news { e.part() }
-            // Whatever came in between is seen at the next turn.
-            if e.turn == turn && speed != 0.0 && e.line.speed == speed { e.fill(mut out, heard) }
+            let same = e.turn == turn && !e.over && e.line.speed == speed
+            if same && speed != 0.0 { e.fill(mut out, heard) }
+            same || over && speed == 0.0
         }
+        // Something changed just now. Silence without a fade before it would click.
+        if !same && !news { continue }
         if news {
             // As much of the old sound as there is, which may be less than a whole fade.
             let fade = std.num.clamp(back, 1, FADE)

@@ -177,8 +177,9 @@ int32_t peebee_ear_step(void *ear, int64_t wait_us, int64_t least, int64_t *out,
     if (e->asked && t - e->asked > 2000000000) return -1;
     room = e->stream_writable_size(e->stream);
     out[0] = (room == (size_t)-1 ? 0 : (int64_t)(room / FRAME)) + e->back;
-    // There should always be 20 ms that can still be faded out, also where the server asks for less.
-    int64_t more = e->heard_at ? still_ours(e) + RATE / 50 - e->written : 0;
+    // There should always be something that can still be faded out, also where the server asks for less. It may be 40 ms
+    // until we are here again.
+    int64_t more = e->heard_at ? still_ours(e) + RATE / 20 - e->written : 0;
     if (more > out[0]) out[0] = more;
     out[1] = e->written;
     out[2] = e->heard;
