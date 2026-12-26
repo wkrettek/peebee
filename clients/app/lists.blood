@@ -88,3 +88,117 @@ fn number_copies(mut items: Vec<Item>) {
 
 /// What a card is called among the others.
 fn Item.key(i: Item) -> str { if i.copy == 0 { i.id.clone() } else { "${i.id}-${i.copy}" } }
+
+/// A list that a film can go into. It is shown once it is `known` whether the film is in it (`has`), and that this person
+/// may change it.
+struct Among { id: str, name: str, kind: ListKind, has: bool = false, known: bool = false }
+
+@derive(std.Json)
+struct NewList {
+    @std.Json(rename: "Name") name: str
+    @std.Json(rename: "Ids") ids: Vec<str>
+    @std.Json(rename: "UserId") user: str
+}
+
+fn App.open_lists(mut a: App, id: str) {
+    if a.sorting != id {
+        // What is still on its way is about another film.
+        a.waiting.retain { w => !(w.want is .Lists | .MayChange { .. } | .Inside { .. } | .Collected) }
+        a.held.retain { w => !(w.want is .Lists | .MayChange { .. } | .Inside { .. } | .Collected) }
+        a.choice = []
+    }
+    a.sorting = id.clone()
+    a.list_name.set("")
+    a.go(.InLists { id: id.clone() })
+}
+
+fn App.ask_lists(mut a: App, id: str) {
+    let user = "userId=${a.me.user}"
+    if a.item(id) is .None { a.ask_for("page/$id", "/Items/$id?$user") }
+    // Only administrators change collections.
+    a.ask(.Lists, "GET", "/Items?$user&recursive=true&sortBy=SortName&includeItemTypes=${if a.me.admin { "Playlist,BoxSet" } else { "Playlist" }}", "")
+}
+
+fn App.got_lists(mut a: App, v: std.json.Value) {
+    let now: Vec<Among> = []
+    let sets = false
+    for i in items_in(v) {
+        let kind = i.list() ?? continue
+        if kind is .Collection { sets = true }
+        let old = a.choice.find_index({ c => c.id == i.id })
+        now.push(if old is .Some(n) { Among { id: i.id.clone(), name: i.title.clone(), kind, has: a.choice[n].has, known: a.choice[n].known } } else { Among { id: i.id.clone(), name: i.title.clone(), kind } })
+    }
+    a.choice = now
+    let user = a.me.user.clone()
+    let asked: Vec<str> = []
+    for c in a.choice { if c.kind is .Playlist { asked.push(c.id.clone()) } }
+    for list in asked { a.ask(.MayChange { list: list.clone() }, "GET", "/Playlists/$list/Users/$user", "") }
+    if sets { a.ask(.Collected, "GET", "/Items/${a.sorting}/Collections?userId=$user", "") }
+}
+
+/// Whether the film is in `list`. While a change is on its way, that is newer.
+fn App.learn(mut a: App, list: str, has: bool) {
+    if a.changes_list(list) { return }
+    for c in mut a.choice { if c.id == list {
+        c.has = has
+        c.known = true
+    } }
+}
+fn App.got_inside(mut a: App, list: str, ids: Vec<str>) {
+    let film = no_dashes(a.sorting)
+    a.learn(list, ids.any({ i => no_dashes(i) == film }))
+}
+fn App.got_collected(mut a: App, sets: Vec<Item>) {
+    let all: Vec<str> = []
+    for c in a.choice { if c.kind is .Collection { all.push(c.id.clone()) } }
+    for list in all { a.learn(list, sets.any({ s => s.id == list })) }
+}
+fn App.changes_list(a: App, list: str) -> bool { a.expects(.Moved { list: list.clone(), to: true }) || a.expects(.Moved { list: list.clone(), to: false }) }
+
+/// Shows the change at once, and undoes it if the server refuses. A second press waits for the first.
+fn App.put_in(mut a: App, list: str) {
+    let at = a.choice.find_index({ c => c.id == list }) ?? return
+    if !(a.screen() is .InLists { .. }) || a.changes_list(list) { return }
+    let to = !a.choice[at].has
+    a.choice[at].has = to
+    a.note = ""
+    // An answer from before this doesn't count any more.
+    a.waiting.retain { w => !(w.want is .Collected) && w.want != .Inside { list: list.clone() } }
+    a.held.retain { w => !(w.want is .Collected) && w.want != .Inside { list: list.clone() } }
+    let film = a.sorting.clone()
+    let path = if a.choice[at].kind is .Collection { "/Collections/$list/Items?ids=$film" } else if to { "/Playlists/$list/Items?ids=$film&userId=${a.me.user}" } else { "/Playlists/$list/Items?entryIds=$film" }
+    a.ask(.Moved { list: list.clone(), to }, if to { "POST" } else { "DELETE" }, path, "")
+}
+fn App.moved_in(mut a: App, list: str, to: bool, status: u64) {
+    if status >= 200 && status <= 299 { return }
+    for c in mut a.choice { if c.id == list { c.has = !to } }
+    a.note = if status == 0 { "Can't reach the server, so that wasn't saved" } else if status == 403 { "You can't change this list" } else { "That wasn't saved. The server answered with an error ($status)" }
+}
+
+fn App.make_list(mut a: App) {
+    if !(a.screen() is .InLists { .. }) || a.expects(.MadeList) { return }
+    let name = a.list_name.value.trim().clone()
+    if name.is_empty() {
+        a.note = "Enter a name for the playlist"
+        return
+    }
+    a.ask(.MadeList, "POST", "/Playlists", std.json.encode<NewList>(NewList { name, ids: [a.sorting.clone()], user: a.me.user.clone() }))
+}
+
+fn new_list_box() -> ui.Id { ui.key("in-lists").child("form").child("name") }
+
+fn in_lists(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("in-lists", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+        top(a, if a.item(id) is .Some(i) { "Lists for ${i.title}" } else { "Lists" }, mut v)
+        note(a, t, mut v)
+        v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
+            caption(mut v, "name-is", "New playlist, which everyone here can see", t)
+            v.text_field("name", "New playlist", a.list_name, field(a.list_name, t, mut v), { move c => .ListName(move c) })
+            button(mut v, "make", "Make playlist", .MakeList)
+            if a.here == new_list_box() { v.key(.Enter, ui.Mods {}, .MakeList) }
+        }
+        v.scroll("lists", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
+            for c in a.choice { if c.known { tick(mut v, c.id, if c.kind is .Collection { "${c.name} (collection)" } else { c.name }, c.has, t, .InList(c.id.clone())) } }
+        }
+    }
+}

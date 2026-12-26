@@ -601,6 +601,23 @@ scenario('APP-1116 a list plays from its first film to its last', async () => {
     await app.click('Back', 'button'); await app.see('Qxfin', { role: 'heading' })
   } finally { for (const id of made) await api.del(`/Items/${id}`) }
 })
+scenario('APP-1117 a film goes into a list and out of it', async () => {
+  const { Id } = await movie('Red Tide'), reef = (await movie('Blue Reef')).Id, minnow = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, kid = await api.as('kid', 'minnow', 'Minnow-Pass'), made = []
+  const inside = async list => ((await api.get(`/Playlists/${list}/Items?userId=${api.userId}`)).json?.Items ?? (await api.items(`parentId=${list}`)).Items).map(i => i.Id), on = async name => (await app.see(name, { role: 'switch' })).checked
+  try {
+    const mine = (await api.post('/Playlists', { Name: 'Mine', Ids: [reef], UserId: api.userId })).json.Id, theirs = (await kid.post('/Playlists', { Name: 'Not mine', Ids: [reef], UserId: kid.userId })).json.Id, set = (await api.post(`/Collections?name=Qxbox&ids=${reef},${Id}`)).json.Id; made.push(mine, theirs, set)
+    await home(); await film('Red Tide'); await app.click('Add to a list', 'button'); await app.see('Lists for Red Tide', { role: 'heading' })
+    assert.equal(await on('Mine'), false); assert.equal(await on('Qxbox (collection)'), true); assert.equal(await app.find('Not mine'), undefined)
+    await app.click('Mine', 'switch'); await until('it is in', async () => (await inside(mine)).join() === `${reef},${Id}` && await on('Mine')); await app.click('Mine', 'switch'); await until('it is out', async () => (await inside(mine)).join() === reef && !await on('Mine'))
+    await app.click('Qxbox (collection)', 'switch'); await until('it is out of the collection', async () => (await inside(set)).join() === reef)
+    await app.fill('New playlist', 'Tonight'); await app.click('Make playlist', 'button'); await until('the new one', async () => await app.find('Tonight', 'switch') && await on('Tonight'))
+    const list = (await api.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Tonight').Id; made.push(list); assert.deepEqual(await inside(list), [Id])
+    door.cut(); await app.click('Mine', 'switch'); await app.see("Can't reach the server, so that wasn't saved"); assert.equal(await on('Mine'), false); door.mend()
+    // Who isn't an administrator has no collections there.
+    await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await film('Red Tide'); await app.click('Add to a list', 'button')
+    assert.equal(await on('Not mine'), false); assert.equal(await app.find('Mine'), undefined); assert.equal(await app.find('Qxbox (collection)'), undefined)
+  } finally { for (const id of made) await api.del(`/Items/${id}`); await api.del(`/Users/${minnow.Id}`) }
+})
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
   // As a download that stopped: the header says 400 s, and there are about 180. No client takes this kind of picture as it is in a browser.
   const dir = mkdtempSync(join(tmpdir(), 'broken-')), d = join(dir, 'Half Moon (2004)'), f = join(d, 'Half Moon (2004).mkv'); mkdirSync(d)
