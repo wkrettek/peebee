@@ -856,7 +856,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34941 | Nothing clicks when the sound starts, stops, pauses, jumps, or changes its speed or loudness. After a pause or a jump the old sound is gone within 60 ms. |
 | APP-34942 | Without speakers the film goes on. When the speakers or headphones are unplugged, the sound goes on from the others within 2 s, in its place. |
 | APP-34943 | Damaged sound respects the selected volume once it has settled, at normal and changed speeds. What isn't a number is silent. |
-| APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, in its place to within 6 ms of what ffmpeg makes of it. |
+| APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, in its place to within 6 ms of what ffmpeg makes of it. Low-rate PCM keeps the same waveform when resampled to 48 kHz. |
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 | APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. |
 
@@ -910,7 +910,10 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3504 | Whatever goes wrong with a driver, and at whichever picture, no kind of film is called right. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
-After a jump the Linux film helper gives one final picture and waits.
+For a visible exact jump the Linux film helper may send a clean key picture
+before the requested time, while it decodes the final picture. The key picture
+uses spare room and does not settle the jump or start its sound. A hidden goal
+keeps its pictures until SHOW. After the final picture the helper waits.
 For a visible goal, SHOW starts playback from the next picture without
 seeking again. For a hidden goal the first SHOW reveals the prepared
 picture and another starts playback. Following pictures come in display

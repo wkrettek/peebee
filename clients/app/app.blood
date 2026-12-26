@@ -32,7 +32,8 @@ pub enum Do {
     Pause
     Resume
     /// Go to `at`, and give that as the position from now on, even while the picture isn't there yet.
-    Seek { at: f64 }
+    /// A picture up to `loose` seconds away will do, because the person couldn't point any better. 0 means just there.
+    Seek { at: f64, loose: f64 }
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
     /// Stop playing and let go of it.
@@ -224,6 +225,8 @@ pub enum Msg {
     Toggle
     Skip(f64)
     Jump(f64)
+    /// The slider was let go at `to`, and one dot of it is `dot` seconds wide.
+    Slide { to: f64, dot: f64 }
     /// The pointer is over this place on the time line, or has left it.
     Point(f64)
     Unpoint
@@ -721,7 +724,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Drag(_) | .Undrag | .Subtitles | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag(_) | .Undrag | .Subtitles | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
         a.player.waking = msg is .Drag(_) || msg is .Volume { done: false, .. }
         return move cmds
     }
@@ -833,6 +836,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Toggle => a.toggle()
         .Skip(by) => a.skip(by)
         .Jump(to) => a.jump(to)
+        .Slide { to, dot } => a.jump_near(to, dot / 2.0)
         .Point(to) => a.point(to)
         .Unpoint => a.player.over = .None
         .Drag(to) => a.drag(to)
