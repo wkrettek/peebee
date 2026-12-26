@@ -874,9 +874,10 @@ For the clients that ask for a server. The web client comes from its own, so it 
 |---|---|
 | APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Password again" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
 | APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
-| APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
+| APP-42 | After that you are signed in and asked for your first library: whether it holds films, shows or music, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+| APP-792 | An administrator can choose Music when adding a library. The library is called Music unless they name it. They can open its albums from Home. An album opened during the scan refreshes when it finishes. |
 | APP-710 | In People an administrator can add someone with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
 | APP-800 | Administrators have "People" on the home screen, which lists everybody with their limits in a few words. Nobody else has it. |
 | APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |

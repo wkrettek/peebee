@@ -10,7 +10,7 @@ pub struct Folder { pub name: str, pub path: str }
 
 /// What is filled in on the screen that adds a library.
 pub struct Adding {
-    /// `movies` or `tvshows`.
+    /// `movies`, `tvshows` or `music`.
     pub kind: str = "movies"
     /// `named` says that the person changed it.
     pub name: ui.TextField = ui.TextField {}, pub named: bool = false
@@ -86,7 +86,11 @@ fn App.new_library(mut a: App) {
 
 fn App.holds(mut a: App, kind: str) {
     a.adding.kind = kind.clone()
-    if !a.adding.named { a.adding.name.set(if kind == "tvshows" { "Shows" } else { "Films" }) }
+    if !a.adding.named { a.adding.name.set(match kind {
+        "tvshows" => "Shows"
+        "music" => "Music"
+        _ => "Films"
+    }) }
 }
 
 fn App.got_drives(mut a: App, v: std.json.Value) {
@@ -139,7 +143,10 @@ fn App.add_library(mut a: App) {
     let none: Vec<str> = []
     let types: Vec<Lookups> = []
     let own: Vec<str> = ["Embedded Image Extractor", "Screen Grabber"]
-    for kind in ["Movie", "Series", "Season", "Episode"] { types.push(Lookups { kind: kind.clone(), words: none.clone(), pictures: if kind == "Movie" || kind == "Episode" { own.clone() } else { none.clone() } }) }
+    let kinds: Vec<str> = if a.adding.kind == "music" { ["MusicArtist", "MusicAlbum", "Audio", "MusicVideo"] } else { ["Movie", "Series", "Season", "Episode"] }
+    for kind in kinds {
+        types.push(Lookups { kind: kind.clone(), words: none.clone(), pictures: if kind == "Movie" || kind == "Episode" { own.clone() } else { none.clone() } })
+    }
     let body = std.json.encode<NewLibrary>(NewLibrary { options: Options { watched: true, paths: [Place1 { path: a.adding.path.clone() }], types } })
     a.adding.sent = true
     a.ask(.Added, "POST", "/Library/VirtualFolders?name=$part&collectionType=${a.adding.kind}&refreshLibrary=true", body)
@@ -239,10 +246,9 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         top(a, "Add a library", mut v)
         v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
             v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-                for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows")] {
+                for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows"), ("music", "Music", "music")] {
                     kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
                 }
-                quiet(mut v, "kind", if d.kind == "tvshows" { "It holds shows" } else { "It holds films" }, t)
             }
             caption(mut v, "name-is", "Library name", t)
             v.text_field("name", "Library name", d.name, field(d.name, t, mut v), { move c => .Called(move c) })
