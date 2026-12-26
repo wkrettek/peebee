@@ -685,7 +685,10 @@ after 20 s counts as 20 s. The files are on the same machine, which has two core
 
 In the Linux client, `perf/duel.mjs` measures more exactly, with `e2e/eye.c`: from a real press to the first and to the
 exact picture, by the number that each picture of a film carries, in turns with mpv, and in a demanding film of two
-hours as well as in an easy one. `perf/jump.mjs` watches 60 times a second through a pipe, which adds about 40 ms.
+hours as well as in an easy one. `perf/jump.mjs` watches 60 times a second through a pipe, which adds about 40 ms. Both players start each seek scenario at the
+same point and get the same requested times and waits in the same order. The comparison interval
+resamples matching blocks of ten seeks, using only pairs where both players showed the right
+picture and recorded the measured event. Wrong and missing pictures are counted separately.
 
 | ID | Behaviour | Jellyfin | First target |
 |---|---|---|---|

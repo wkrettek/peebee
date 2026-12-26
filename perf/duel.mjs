@@ -14,15 +14,18 @@ import { tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { apart, middle, seekPlan, seekTurns } from './duel-plan.mjs'
 process.env.CLIENT = 'native'
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../e2e/lib.mjs')
 const { Server } = await import('../e2e/server.mjs'), { Person } = await import('../e2e/clients.mjs'), { film, truth } = await import('../e2e/films.mjs')
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
 const args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
-const jumps = +flag('--jumps', 40), who = flag('--who', 'app,mpv').split(','), films = flag('--film', 'plain.mp4,plain.mkv,plain.ts,real.mkv,real.ts').split(','); let r = +flag('--seed', 1) >>> 0
+const jumps = +flag('--jumps', 40), who = flag('--who', 'app,mpv').split(','), films = flag('--film', 'plain.mp4,plain.mkv,plain.ts,real.mkv,real.ts').split(',')
+const seed = +flag('--seed', 1) >>> 0
 const ALL = ['cold', 'warm', 'near', 'held', 'play'], whats = args.length ? args : ALL; if (whats.some(w => !ALL.includes(w))) { console.error(`duel: ${args.join(' ')}? There are ${ALL.join(', ')}.`); process.exit(2) }
-const random = n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n }
+const randomFrom = initial => { let r = initial; return n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n } }
+const random = randomFrom(seed), resample = randomFrom(seed ^ 0x4a1c7f5d)
 
 // --- the eye ---
 const eye = join(root, 'build/eye')
@@ -82,7 +85,7 @@ class Mpv {
 }
 
 // --- measuring ---
-const middle = a => [...a].sort((x, y) => x - y)[a.length >> 1], slow = a => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * 0.95))]
+const slow = a => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(a.length * 0.95))]
 /// The place of the picture that is due at `t`: the last one that has begun.
 const due = (times, t) => { let a = 0, b = times.length; while (b - a > 1) { const m = a + b >> 1; if (times[m] <= t + 0.001) a = m; else b = m } return a }
 const key = (keys, n) => keys.findLast(k => k <= n) ?? 0
@@ -99,12 +102,6 @@ async function held(p) {
   const from = eye.presses[n], end = eye.presses.at(-1), whole = eye.seen.filter((s, i, a) => s.t > from && s.top >= 0 && s.top !== a[i - 1]?.top && (s.bottom === s.top || s.bottom < 0)), at = [from, ...whole.filter(s => s.t <= end).map(s => s.t), end], gaps = at.slice(1).map((t, i) => t - at[i])
   return { pictures: whole.filter(s => s.t <= end).length, gap: middle(gaps), worst: Math.max(...gaps), last: whole.length ? whole.at(-1).t - end : NaN }
 }
-/// How much slower the first is than the second, in ms, as a range that holds with 95% certainty: the middle ones of
-/// blocks of 10 jumps, drawn again and again by chance.
-function apart(a, b) {
-  const drawn = v => { const n = Math.ceil(v.length / 10), out = []; for (let i = 0; i < n; i++) { const k = random(n); out.push(...v.slice(k * 10, k * 10 + 10)) } return middle(out) }
-  const d = Array.from({ length: 2000 }, () => drawn(a) - drawn(b)).sort((x, y) => x - y); return [d[50], d[1949]]
-}
 const cpu = () => { const [, ...n] = readFileSync('/proc/stat', 'utf8').split('\n')[0].trim().split(/\s+/).map(Number); return { stolen: n[7] ?? 0, all: n.reduce((a, b) => a + b, 0) } }
 
 const server = await Server.fresh(), dir = mkdtempSync(join(tmpdir(), 'player-')), players = {}
@@ -118,8 +115,11 @@ try {
   const said = []
   const report = (f, kept) => {
     for (const what of whats) for (const q of ['first', 'exact']) {
-      const [a, b] = ['app', 'mpv'].map(w => (kept[`${w} ${what}`] ?? []).map(x => x[q]).filter(x => x !== undefined)); if (a.length < 40 || b.length < 40) continue
-      const [from, to] = apart(a, b); said.push(`${' '.repeat(11)} ${what} ${q}: ${from > 0 ? 'the app is slower' : to < 0 ? 'the app is faster' : 'the same'}, by ${from.toFixed(0)} to ${to.toFixed(0)} ms`)
+      const [a, b] = ['app', 'mpv'].map(w => kept[`${w} ${what}`] ?? [])
+      const range = apart(a, b, q, resample)
+      if (!range) continue
+      const { from, to, count } = range
+      said.push(`${' '.repeat(11)} ${what} ${q}: ${from > 0 ? 'the app is slower' : to < 0 ? 'the app is faster' : 'the same'}, by ${from.toFixed(0)} to ${to.toFixed(0)} ms (${count} matched seeks)`)
     }
     for (const [k, a] of Object.entries(kept)) {
       const ok = a.filter(x => x.exact !== undefined), wrong = a.filter(x => !x.right), show = q => { const v = ok.map(x => x[q]).filter(x => x !== undefined); return v.length ? `${middle(v).toFixed(0).padStart(5)} ${slow(v).toFixed(0).padStart(5)}` : '    -     -' }
@@ -130,16 +130,24 @@ try {
   }
   for (const f of shelf) {
     const kept = {}, keep = (k, x) => (kept[k] ??= []).push(x)
-    for (const w of who) { const ms = await players[w].start(f); players[w].at = 0; if (w === 'app') keep('app play', { first: ms, exact: ms, right: true, torn: 0 }) }
+    for (const w of who) { const ms = await players[w].start(f); if (w === 'app') keep('app play', { first: ms, exact: ms, right: true, torn: 0 }) }
     report(f, kept)
-    for (const what of whats.filter(w => w !== 'held' && w !== 'play')) { for (let done = 0; done < jumps; done += 10) for (const w of done / 10 % 2 ? [...who].reverse() : who) {
-      const p = players[w], before = cpu()
-      for (let i = 0; i < Math.min(10, jumps - done); i++) {
-        const now = p.at, end = f.long - 10; let to; if (what === 'near') to = Math.max(3, now + (i % 2 ? 3 : -3)); else do to = 5 + random((end - 5) * 100) / 100; while (Math.abs(to - now) < 12)
-        keep(`${w} ${what}`, await one(p, to, what === 'warm')); p.at = to; await sleep(150 + random(250))
+    for (const what of whats.filter(w => w !== 'held' && w !== 'play')) {
+      const { start, steps } = seekPlan(f.long, jumps, what, random)
+      for (const w of who) {
+        if (!(await one(players[w], start, false)).right) console.log(`${w} ${f.file} ${what}: the starting seek did not show the expected picture`)
       }
-      const after = cpu(); if ((after.stolen - before.stolen) / (after.all - before.all) > 0.01) console.log(`${w} ${f.file} ${what}: another machine took time from this one`)
-    } report(f, kept) }
+      for (const { player, block } of seekTurns(steps, who)) {
+        const before = cpu()
+        for (const { to, wait } of block) {
+          keep(`${player} ${what}`, await one(players[player], to, what === 'warm'))
+          await sleep(wait)
+        }
+        const after = cpu()
+        if ((after.stolen - before.stolen) / (after.all - before.all) > 0.01) console.log(`${player} ${f.file} ${what}: another machine took time from this one`)
+      }
+      report(f, kept)
+    }
     if (whats.includes('held')) for (const w of who) { const a = []; for (let i = 0; i < 5; i++) a.push(await held(players[w])); const of = k => middle(a.map(x => x[k])).toFixed(0); console.log(`${f.file.padEnd(11)} ${w} held  ${of('pictures').padStart(3)} pictures in 2 s, one each ${of('gap')} ms, worst ${of('worst')} ms, the last one ${of('last')} ms after letting go`) }
     for (const w of who) await players[w].end()
   }
