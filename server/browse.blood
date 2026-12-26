@@ -113,6 +113,7 @@ priv fn shelf(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { 
     // Nobody can watch or like a list as such.
     if Narrow.of(a)?.none || peebee.watch.Wanted.of(a).any() { found = [] }
     found.retain { l => peebee.names.fold(l.name).contains(term) }
+    found.sort_by { x, y => peebee.names.sort_name(x.name).cmp(peebee.names.sort_name(y.name)) }
     if a.q_all("sortOrder").any({ o => std.text.ascii_lower_str(o).starts_with("desc") }) { found.reverse() }
     .Some(page_of_lists(a, found, user, st)?)
 }

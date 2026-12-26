@@ -83,5 +83,5 @@ people with an age limit see them, unless you block films without a rating for t
 Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoever guesses wait instead, because
 otherwise a stranger could lock you out.
 
-Not yet: music, photos and other libraries, playlists, collections, pictures and descriptions that Jellyfin looked
+Not yet: music, photos and other libraries, pictures and descriptions that Jellyfin looked
 up, plugins, and live TV.
