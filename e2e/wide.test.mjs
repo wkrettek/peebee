@@ -380,6 +380,16 @@ describe('hard days', { concurrency: false }, () => {
     } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of names.entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
 
+  test('HLS-14 one who waits in vain costs nobody else anything', { timeout: 120000 }, () => withServer(async api => {
+    await scan(api, 'the films', async () => (await api.movie('Long Drift'))?.RunTimeTicks > 0)
+    const DeviceProfile = { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }] }
+    const r = await api.post(`/Items/${(await api.movie('Long Drift')).Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile, EnableDirectPlay: false, AllowVideoStreamCopy: false }), lines = (t, base) => t.split('\n').filter(l => l && l[0] !== '#').map(l => new URL(l, base))
+    const get = (u, signal) => fetch(u, { signal }), [main] = lines(await (await get(new URL(r.json.MediaSources[0].TranscodingUrl, api.url))).text(), new URL(r.json.MediaSources[0].TranscodingUrl, api.url)), all = lines(await (await get(main)).text(), main)
+    // Asked for and left again, as after each jump. That one is never made, because the next jump goes elsewhere.
+    const left = Date.now(); await get(all[350], AbortSignal.timeout(10)).then(() => assert.fail('that was too quick'), () => {}); assert.equal((await get(all[5])).status, 200)
+    await sleep(58500) // sleep: a minute is how long the server lets anyone wait
+    const said = []; for (let n = 60; Date.now() - left < 62000; n = n > 300 ? 20 : n + 41) said.push((await get(all[n])).status); assert.ok(said.length > 4 && said.every(s => s === 200), said.join())
+  }))
   test('HLS-1340 the check of what the graphics chip can do', async () => {
     const [bin] = Server.prototype.command.call({ dir: tmpdir(), port: 1 }), left = () => readdirSync('/tmp').filter(n => n.includes('peebee-check')), before = left()
     const p = spawn(bin, ['--check-video'], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', bad = ''; p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { bad += d })

@@ -913,6 +913,13 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
                 continue
             }
         } else if m.now >= m.streams[i].waiting[0].since + PATIENCE {
+            let n = m.streams[i].waiting[0].n
+            if m.streams[i].run is .Some(r) && (n < r.from || n >= r.next + REACH) {
+                // The ffmpeg that is at work was started for somebody else, and does well.
+                let Waiting { n: _, since: _, waiter, head: _ } = m.streams[i].waiting.remove(0) ?? return
+                m.refuse(move waiter, 504)
+                continue
+            }
             if m.streams[i].run is .Some(r) { kill(r.pid) }
             m.streams[i].run = .None
             m.give_up(i, 504)
