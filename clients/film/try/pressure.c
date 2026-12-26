@@ -288,7 +288,8 @@ int main(int argc, char **argv) {
         int cpus = CPU_COUNT(&affinity);
         unsigned decoders = cpus > 4 ? 4 : cpus;
         until(FILM_READY, &loan);
-        assert(confined() == 2 + (decoders > 1 ? decoders : 0));
+        // One that reads messages, one for the pictures, one for the sound, and the decoder's own.
+        assert(confined() == 3 + (decoders > 1 ? decoders : 0));
         jump(1, 1250000);
         release(frame(&loan, pixels, 1, 1, 30, FILM_FINAL));
     } else if (playback) {
