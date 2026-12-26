@@ -30,6 +30,9 @@ export const CALLS = {
   'POST system/ping': row('anyone', '/System/Ping'),
   'GET getutctime': row('anyone', '/GetUtcTime'),
   'GET quickconnect/enabled': row('anyone', '/QuickConnect/Enabled'),
+  'POST quickconnect/initiate': row('anyone', '/QuickConnect/Initiate'),
+  'GET quickconnect/connect': row('anyone', '/QuickConnect/Connect?secret=x'),
+  'POST users/authenticatewithquickconnect': row('anyone', '/Users/AuthenticateWithQuickConnect', EMPTY),
   'GET branding/configuration': row('anyone', '/Branding/Configuration'),
   'GET branding/css': row('anyone', '/Branding/Css'),
   'GET branding/css.css': row('anyone', '/Branding/Css.css'),
@@ -54,6 +57,7 @@ export const CALLS = {
   'POST startup/user': row('setup', '/Startup/User'),
   'POST startup/complete': row('setup', '/Startup/Complete'),
 
+  'POST quickconnect/authorize': row('user', '/QuickConnect/Authorize?code=0'),
   'GET system/info': row('user', '/System/Info'),
   'GET system/configuration': row('user', '/System/Configuration'),
   'GET system/configuration/metadata': row('user', '/System/Configuration/metadata'),

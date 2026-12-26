@@ -175,6 +175,7 @@ f058f73467b055a5 WATCH-2 favourites
 fe4eea67924cf733 SYS-7400 SYS-7401 SYS-7402 what happened, and the log
 16bd162633c1d0b9 AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play
 8ae2d0bb89d79ebf AUTH-724 AUTH-725 DIFF-721 DIFF-722 keys for scripts
+3a51ff78f2452790 AUTH-726 AUTH-727 AUTH-728 DIFF-723 DIFF-724 DIFF-725 DIFF-726 signing in with a code
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way
 9301579ba8390700 DIFF-14 progress from before the start

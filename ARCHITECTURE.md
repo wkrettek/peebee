@@ -28,6 +28,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `devices.blood` | who is signed in on what, when they were last here, and what they play |
 | `scripts.blood` | API keys, and what someone who has one may ask for |
+| `quick.blood` | Quick Connect: signing in with a code that somebody else confirms |
 | `activity.blood` | what happened: who signed in, who watched what |
 | `log.blood` | the log, which also goes to a file for each day |
 | `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |

@@ -1661,6 +1661,30 @@ describe('watch state', { concurrency: false }, () => {
     // Taking it away.
     assert.equal(await status(api.del(`${K}/${one.AccessToken}`)), 204); assert.equal((await by('GET', '/Users')).status, 401); assert.equal(await status(api.del(`${K}/${one.AccessToken}`)), 204); assert.deepEqual(mine(await list()).map(i => i.AppName), ['Reef other']); await api.del(`${K}/${two.AccessToken}`)
   })
+  test('AUTH-726 AUTH-727 AUTH-728 DIFF-723 DIFF-724 DIFF-725 DIFF-726 signing in with a code', async () => {
+    const Q = '/QuickConnect', IN = '/Users/AuthenticateWithQuickConnect', made = (await api.post('/Users/New', { Name: 'uma', Password: 'uma-Pass' })).json, phone = await api.anon('uma phone').as('uma phone', 'uma', 'uma-Pass'), tv = api.anon('uma tv')
+    const ask = async () => (await tv.post(`${Q}/Initiate`)).json, state = s => tv.get(`${Q}/Connect?secret=${s.Secret}`), confirm = async (s, who = phone, more = '') => (await who.post(`${Q}/Authorize?code=${s.Code}${more}`)).status, enter = s => tv.post(IN, { Secret: s.Secret })
+    try {
+      assert.equal((await tv.get(`${Q}/Enabled`)).json, true)
+      const one = await ask(), other = await ask(); assert.match(one.Code, /^\d{6}$/); assert.notEqual(one.Code, other.Code); assert.ok(one.Secret.length >= 32); assert.ok(Math.abs(Date.now() - Date.parse(one.DateAdded)) < 60000)
+      assert.deepEqual([one.Authenticated, one.DeviceId, one.DeviceName, one.AppName, one.AppVersion], [false, 'uma tv', 'node', 'e2e', '1.0.0']); assert.equal((await fetch(`${server.url}${Q}/Initiate`, { method: 'POST' })).status, 400)
+      // Nobody has confirmed it.
+      assert.deepEqual([(await state(one)).json.Authenticated, (await enter(one)).status, await confirm(one, tv), await confirm({ Code: '000000' }), await confirm({ Code: '' })], [false, 404, 401, 404, 400])
+      assert.deepEqual([(await state({ Secret: 'x' })).status, (await tv.get(`${Q}/Connect`)).status, (await tv.post(IN, { Secret: 'x' })).status, (await tv.post(IN, {})).status, await confirm(one, phone, `&userId=${api.userId}`)], [404, 400, 404, 400, 403])
+      // Somebody has.
+      assert.equal(await confirm(one), 200); assert.equal(await confirm(one), differs({ jellyfin: 500, peebee: 409 })); assert.deepEqual([(await state(one)).json.Authenticated, (await state(other)).json.Authenticated], [true, false])
+      const r = await enter(one), signed = new Api(server.url, 'uma tv', r.json.AccessToken, made.Id); assert.deepEqual([r.status, r.json.User.Name, r.json.SessionInfo.DeviceId, (await signed.get('/Users/Me')).json.Id], [200, 'uma', 'uma tv', made.Id])
+      assert.equal((await enter(one)).status, differs({ jellyfin: 200, peebee: 404 })); assert.ok((await api.get('/Devices')).json.Items.some(d => d.Id === 'uma tv' && d.LastUserName === 'uma')); assert.ok((await api.get('/System/ActivityLog/Entries?limit=10')).json.Items.some(e => e.Type === 'AuthenticationSucceeded' && e.UserId === made.Id))
+      assert.equal(await confirm(other, api, `&userId=${made.Id}`), differs({ jellyfin: 200, peebee: 403 }))
+      // Switched off: first all of it, then the user.
+      const usual = (await api.get('/System/Configuration')).json, late = await ask(); assert.equal(await confirm(late), 200)
+      try {
+        assert.equal((await api.post('/System/Configuration', { ...usual, QuickConnectAvailable: false })).status, 204); assert.equal((await tv.get(`${Q}/Enabled`)).json, false)
+        assert.deepEqual([(await tv.post(`${Q}/Initiate`)).status, (await state(late)).status, await confirm(late), (await enter(late)).status], [401, 401, 401, 401])
+      } finally { await api.post('/System/Configuration', usual) }
+      await api.post(`/Users/${made.Id}/Policy`, { ...made.Policy, IsDisabled: true }); assert.equal((await enter(late)).status, differs({ jellyfin: 200, peebee: 403 }))
+    } finally { await api.del(`/Users/${made.Id}`) }
+  })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
       await api.watched(red, false)

@@ -366,6 +366,8 @@ pub struct State {
     pub lives: Vec<devices.Live> = [], pub names: Map<str, str> = Map.new()
     /// What scripts sign in with.
     pub scripts: Map<Id, scripts.Key> = Map.new()
+    /// The devices that show a code and wait for somebody to confirm it.
+    pub quick: Vec<quick.Request> = []
     /// The scan of everything, as people see it.
     pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
