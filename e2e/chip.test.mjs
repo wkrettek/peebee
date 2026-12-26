@@ -75,20 +75,35 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       const said = spawnSync(join(build, 'peebee-chip'), [dir, '/dev/null'], { encoding: 'utf8', env: { PATH: process.env.PATH, LD_PRELOAD: driver, LIBVA_DRIVERS_PATH: build, LIBVA_DRIVER_NAME: 'false', FALSE_RAW: join(dir, `of-${name}`), FALSE_KNOWN: join(dir, `of-${name}`, 'known'), FALSE_CHIP: 'right' } }).stdout; assert.match(said, /Chip 1: 1 of 1 kinds of film right/, said)
     }
   })
+  before(() => {
+    execFileSync('cc', ['-std=gnu11', '-O1', '-pthread', join(root, 'clients/film/try/pressure.c'), '-o', join(dir, 'pressure')])
+    execFileSync('ffmpeg', ['-v', 'error', '-i', join(dir, 'h264.mp4'), '-c', 'copy', join(dir, 'record.ts')])
+  })
   after(() => process.env.KEEP ? console.log(dir) : rmSync(dir, { recursive: true, force: true }))
   /// Random jumps with the driver in this mood. `fetched` is how many pictures the driver gave, which it writes down itself.
   // As the app does it: the chip gets one try for each film, and after that it is the plain helper.
-  const jumps = (name, mood, args = '') => {
+  const start = (name, mood) => {
     const at = join(dir, `of-${name}`), used = join(at, 'used'); rmSync(used, { force: true })
     writeFileSync(helper, `#!/bin/sh\n[ ! -e '${at}/started' ] || exec '${plain}'\n: > '${at}/started'\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${build}/peebee-film-chip'\n`, { mode: 0o755 }); rmSync(join(at, 'started'), { force: true })
-    const r = spawnSync(program, [join(dir, name), '--helper', helper, '--times', join(dir, `${name}.times`), '--jumps', args ? '200' : '40', '--seed', '7', ...args.split(' ').filter(Boolean)], { encoding: 'utf8', timeout: 60000 })
-    return { code: r.status, said: r.stdout + r.stderr, fetched: existsSync(used) ? readFileSync(used, 'latin1') : '' }
+    return () => existsSync(used) ? readFileSync(used, 'latin1') : ''
+  }
+  const jumps = (name, mood, args = '') => {
+    const fetched = start(name, mood), r = spawnSync(program, [join(dir, name), '--helper', helper, '--times', join(dir, `${name}.times`), '--jumps', args ? '200' : '40', '--seed', '7', ...args.split(' ').filter(Boolean)], { encoding: 'utf8', timeout: 60000 })
+    return { code: r.status, said: r.stdout + r.stderr, fetched: fetched() }
+  }
+  /// Plays it from the first picture to the last. Each has to be the next one. Gives how many the chip gave.
+  const through = (name, mood) => {
+    const fetched = start(name === 'record.ts' ? 'h264.mp4' : name, mood), r = spawnSync(join(dir, 'pressure'), [helper, join(dir, name), 'through'], { encoding: 'utf8', timeout: 30000 })
+    assert.equal(r.status, 0, `${name}, ${mood}: ${r.stderr}`); return fetched().length
   }
   test('APP-3505 jumps with pictures from the chip', () => {
     for (const name of Object.keys(kinds)) { const r = jumps(name, 'right', '--press 2 --hurry 30'); assert.equal(r.code, 0, `${name}: ${r.said}`); assert.ok(r.fetched.length >= 100, `${name}: only ${r.fetched.length} pictures came from the chip`) }
+    for (const name of [...Object.keys(kinds), 'record.ts']) assert.equal(through(name, 'right'), N)
   })
   test('APP-3506 the processor takes over when the chip fails, and nobody notices', () => {
     for (const name of Object.keys(kinds)) for (const mood of ['nostart', 'nothing', 'notake', 'fail:0', 'fail:300', 'unfetched:0', 'unfetched:20']) { const r = jumps(name, mood); assert.equal(r.code, 0, `${name}, ${mood}: ${r.said}`); assert.ok(r.fetched.length <= 20, `${name}, ${mood}: ${r.fetched.length} from the chip`); assert.match(r.said, /, 1 helpers,/) }
+    // While it plays, in the middle of a group of pictures too.
+    for (const name of [...Object.keys(kinds), 'record.ts']) for (const mood of ['fail:0', 'fail:77', 'fail:150', 'unfetched:0', 'unfetched:1', 'unfetched:140']) { const n = through(name, mood); assert.ok(n <= +mood.split(':')[1], `${name}, ${mood}: ${n}`) }
   })
   test('APP-3507 a driver that crashes, ends or hangs costs one helper, and no jump', () => {
     for (const name of Object.keys(kinds)) for (const mood of ['crashstart', 'crash:0', 'crash:300', 'exit:100', 'hang:100']) { const r = jumps(name, mood); assert.equal(r.code, 0, `${name}, ${mood}: ${r.said}`); assert.match(r.said, /, 2 helpers,/) }

@@ -18,7 +18,7 @@
 #define F_SEAL_FUTURE_WRITE 0x10
 #endif
 
-enum { LATE = 128, SLOT_BYTES = 24576 };
+enum { LATE = 128, SLOT_BYTES = 24576, TALL_BYTES = 49152 };
 static int conn;
 static int film, interrupt, stall, check_sandbox;
 static pid_t helper_pid;
@@ -175,6 +175,22 @@ static void follow(uint64_t *loan, const unsigned char *pixels) {
     release(frame(loan, pixels, 3, 7, 0, FILM_FINAL));
 }
 
+// Play a film of 240 numbered pictures to its end. Each has to be the next, whoever decodes it.
+static void through(uint64_t *loan, const unsigned char *pixels) {
+    until(FILM_READY, loan);
+    jump(1, 0);
+    for (unsigned n = 0; n < 240; ++n) {
+        FilmMessage m = until(FILM_PICTURE, loan);
+        const unsigned char *row = pixels + m.picture.slot * TALL_BYTES + m.picture.offset[0] + 8 * m.picture.stride[0];
+        unsigned drawn = 0;
+        for (unsigned i = 0; i < 32; ++i) drawn = drawn * 2 + (row[16 * i + 8] > 125);
+        assert(drawn == n && (m.picture.flags & (n ? FILM_FOLLOWING : FILM_FINAL)));
+        if (!n) send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+        release(m);
+    }
+    assert(until(FILM_END, loan).run == 1);
+}
+
 static int memory(const char *name, size_t bytes) {
     int fd = memfd_create(name, MFD_ALLOW_SEALING | MFD_CLOEXEC);
     assert(fd >= 0 && ftruncate(fd, bytes) == 0);
@@ -191,8 +207,9 @@ int main(int argc, char **argv) {
     int dynamic = room || large_room;
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
     int playback = !strcmp(argv[3], "follow");
-    unsigned slots = playback ? 2 : 1;
-    size_t capacity = dynamic ? FILM_POOL_BYTES : slots * SLOT_BYTES;
+    int tall = !strcmp(argv[3], "through");
+    unsigned slots = playback || tall ? 2 : 1, slot_bytes = tall ? TALL_BYTES : SLOT_BYTES;
+    size_t capacity = dynamic ? FILM_POOL_BYTES : slots * slot_bytes;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
     assert(film >= 0 && fstat(film, &file) == 0 && file.st_size > 0);
@@ -235,8 +252,8 @@ int main(int argc, char **argv) {
     uint64_t loan = 0;
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
         .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : slots,
-        .picture_bytes = dynamic ? 0 : SLOT_BYTES,
-        .sound_frames = 1, .max_width = hevc ? 96 : 512, .max_height = hevc ? 64 : 16 } });
+        .picture_bytes = dynamic ? 0 : slot_bytes,
+        .sound_frames = 1, .max_width = hevc ? 96 : 512, .max_height = hevc || tall ? 64 : 16 } });
     if (dynamic) {
         FilmMessage track = until(FILM_KIND, &loan);
         assert(track.track_info.width == 512 && track.track_info.height == 16);
@@ -270,6 +287,8 @@ int main(int argc, char **argv) {
         send_message((FilmMessage){ .kind = FILM_GOAL, .run = 2, .goal = {
             .voice = 2, .byte_hint = -1, .show = 0, .track = -1 } });
         release(next);
+    } else if (tall) {
+        through(&loan, pixels);
     } else if (playback) {
         follow(&loan, pixels);
     } else if (hevc) {
