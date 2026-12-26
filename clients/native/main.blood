@@ -133,7 +133,7 @@ priv fn run(asked: Options) -> u8
         reels.close()
         shots.close()
         std.sync.Shared.with_mutex(booth, { mut b => b.closing = true })
-        // Those that wait for ffmpeg are let go by a visit each.
+        // Those that wait for the player are let go by a visit each.
         for _ in 0..RELAYS { if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) } }
         for r in move relays { std.tasks.Task.cancel(move r) }
         // Nobody is left to hear an answer that is still on its way.
@@ -157,7 +157,7 @@ priv const LAST_WORD_NS: u64 = 1_500_000_000
 /// How long a closing window waits for answers that something else has to come after.
 priv const ORDER_NS: u64 = 500_000_000
 
-/// What the app says this device can play: everything, because ffmpeg can. If it can't after all, the
+/// What the app says this device can play: everything, because mpv can. If it can't after all, the
 /// app asks the server to convert.
 priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
 

@@ -20,7 +20,7 @@ for devices that need it, and takes over from Jellyfin. There are a web client a
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 
 [The desktop app on Linux](docs/desktop-app.md) says how to install it. For one that you built yourself, with its icon and in
-the menu, put `build/peebee-native` on your `PATH` and run `cp -r build/share ~/.local/`.
+the menu, put `build/peebee-native` and `build/peebee-player` in a folder on your `PATH` and run `cp -r build/share ~/.local/`.
 
 | Command | Checks |
 |---|---|

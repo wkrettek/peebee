@@ -421,6 +421,16 @@ scenario('APP-1970 a jump in a recording goes where it should', async () => {
     }
   } finally { await api.del('/Library/VirtualFolders?name=Recordings'); rmSync(dir, { recursive: true, force: true }) }
 })
+if (CLIENT === 'native') {
+  scenario('APP-3490 the player falls over', async () => {
+    await home(); await play('Long Drift'); await moves(); await app.key('right'); await until('the jump', async () => (await app.position()) >= 10); await moves()
+    // Its parent is the window, so nobody else's player is meant.
+    const player = () => execFileSync('ps', ['-o', 'pid=,comm=', '--ppid', `${app.proc.pid}`]).toString().split('\n').filter(l => /peebee-player/.test(l)).map(l => parseInt(l))[0]
+    const first = player(), at = await app.position(); assert.ok(first); process.kill(first, 'SIGKILL')
+    await until('another player', () => player() && player() !== first); await moves(); const now = await app.position(); assert.ok(now >= at && now < at + 8, `from ${at} to ${now}`); await shows('Long Drift')
+    const second = player(); process.kill(second, 'SIGKILL'); await until('a third player', () => player() && player() !== second); await moves(); assert.ok((await app.position()) >= now); await app.see('Pause', { role: 'button' })
+  })
+}
 scenario('APP-28 a film that cannot be played says so', async () => {
   const dir = join(person.home, 'broken'), name = 'Lost Reel (1999)'; mkdirSync(join(dir, name), { recursive: true })
   const f = join(dir, name, `${name}.mp4`); writeFileSync(f, readFileSync(`${MEDIA}/movies/Blue Reef (2021)/Blue Reef (2021).mp4`))

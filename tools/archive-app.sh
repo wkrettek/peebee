@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 name="peebee-app-$(tools/version.sh)-linux-x86-64" out="$PWD/build"
 clients/build.sh native
 to="$out/$name"; rm -rf "$to"; mkdir -p "$to/bin" "$to/lib/peebee" "$to/share"
-cp "$out/peebee-native" "$to/bin/"; cp -R "$out/share/." "$to/share/"
+cp "$out/peebee-native" "$out/peebee-player" "$to/bin/"; cp -R "$out/share/." "$to/share/"
 # No system has this library, so it comes along, and the app looks for it beside itself.
 cp /usr/local/lib/libwgpu_native.so "$to/lib/peebee/"
 patchelf --set-rpath '$ORIGIN/../lib/peebee' "$to/bin/peebee-native"

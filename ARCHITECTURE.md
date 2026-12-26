@@ -5,7 +5,7 @@ simplest way that does it decides how. Where we differ on purpose, SPEC.md has a
 Inside, whatever makes it faster is welcome if Jellyfin's apps notice nothing but the speed.
 
 ```
-build.sh           builds everything into build/: peebee, web/ and peebee-native
+build.sh           builds everything into build/: peebee, web/, peebee-native and peebee-player
 server/            package peebee          the server
 clients/app/       package peebee.app      both clients' screens and logic, with no input or output
 clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, plus a small JS host
@@ -205,8 +205,9 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `main.blood` | the options, the window and its loop |
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in, and looking for servers |
 | `poster.blood` | fetching pictures and making them the right size |
-| `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
-| `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
+| `player.blood` | films: starting the player, telling it what to do, and showing its pictures |
+| `player.c` | the player, `peebee-player`: a program of its own around mpv's library |
+| `relay.blood` | fetching films for the player, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 
 `clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
@@ -243,7 +244,7 @@ that from 1:40"). The hosts do them and send back what happened. It never touche
 clock or a file, so both clients behave the same and it can be tested without a window.
 
 Video goes in the `v.surface` slot `FILM`. The web host puts a `<video>` element there, under the
-canvas, and the native host draws frames from ffmpeg as an image it replaces each time
+canvas, and the native host draws frames from its player as an image it replaces each time
 (`Window.replace_image`).
 
 **What a host does to play** is six `Do`s (`Play`, `Pause`, `Resume`, `Seek`, `Alert`, `Stop`) and one
@@ -252,11 +253,12 @@ timer: it counts in the film's own time. It reads the subtitles itself and asks 
 when the line changes. `Host.can` says what the device decodes. If a file fails that the host said it
 could play, the app asks the server once for a converted one.
 
-In the native client, `player.blood` runs two ffmpegs. One sends pictures, which wait three deep in a
-queue until they are due. The other plays the sound itself and says ten times a second how far it is. The
-sound leads and the pictures follow, because a skipped picture is hardly seen but a gap in the sound is
-heard. A jump ends both and starts two new ones. A 1080p picture takes 4.6 ms to put in the window, so
-none larger is asked for.
+In the native client, `player.blood` starts `peebee-player` for each film. That is mpv's library in a program of its own,
+because a damaged film may end it and the window should stay. It lives as long as the film is open, so a jump only seeks:
+the connection, the index and the decoders are kept. It takes lines such as `seek 3 61.5` and sends pictures, 1080p at most,
+through a pipe. Each says after which jump it was made, so one from before a jump is never shown. If it falls over, it is
+started again once where the film was, and after that the server is asked for a converted film. mpv must only be listened to
+there, never asked: while it waits for its picture to be drawn, it answers after 200 ms.
 
 In the browser, `web/player.js` lets `<video>` play the playlist where it can (Chrome and Safari).
 `web/hls/hls.js` is fetched only where it can't, such as in Firefox.

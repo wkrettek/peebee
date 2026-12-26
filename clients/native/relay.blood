@@ -1,31 +1,31 @@
-/// Fetches films for ffmpeg, so that the sign-in token never leaves this program.
+/// Fetches films for the player, so that the sign-in token never leaves this program.
 ///
 /// Everyone with an account on a computer can read the arguments of its programs, and a film's address
-/// has the token in it. So ffmpeg gets an address on this computer instead, with a random word that is
+/// has the token in it. So the player gets an address on this computer instead, with a random word that is
 /// good for one film. Others can reach that port as well, but they can't guess the word.
 ///
 /// A film is asked for in parts, each as large as about a quarter of a second can bring.
 namespace peebee.native
 
-/// ffmpeg uses two at a time, and two more while a jump replaces them.
+/// It uses two at a time, and two more while a jump replaces them.
 const RELAYS: u64 = 6
 const LEAST_PART: u64 = 131072
 const MOST_PART: u64 = 4194304
 /// How long a part should take.
 const PART_NS: u64 = 250_000_000
-/// The longest request from ffmpeg, and how long it may take to send it.
+/// The longest request from the player, and how long it may take to send it.
 const MOST_ASKED: u64 = 16384
 const ASK_NS: u64 = 2_000_000_000
 
-/// What ffmpeg may fetch now, and the word that opens it.
+/// What the player may fetch now, and the word that opens it.
 @derive(Eq)
 struct Pass { word: str = "", url: str = "", hls: bool = false }
 
-/// A request from ffmpeg.
+/// A request from the player.
 @derive(Eq, Show)
 struct Wish { word: str, rest: str, from: Option<u64> }
 
-/// Reads a request. Only what ffmpeg sends is understood.
+/// Reads a request. Only what it sends is understood.
 fn read_wish(head: str) -> Option<Wish> {
     let lines = head.split("\r\n")
     let first = lines[0].split(" ")
@@ -36,7 +36,7 @@ fn read_wish(head: str) -> Option<Wish> {
     for l in lines {
         let at = l.find(":") ?? continue
         if !l[0..at].trim().eq_ignore_ascii_case("range") { continue }
-        // ffmpeg asks for everything from a place on, and hangs up when it has enough.
+        // It asks for everything from a place on, and hangs up when it has enough.
         let value = l[at + 1..l.len()].trim()
         let range = value.strip_prefix("bytes=") ?? return .None
         from = .Some(std.num.parse_u64(range.split("-")[0]) ?? return .None)
@@ -54,14 +54,14 @@ fn real(p: Pass, rest: str) -> Option<str> {
     .Some("${plain[0..slash]}/$rest")
 }
 
-/// Makes a word for `url`, and gives the address for ffmpeg.
+/// Makes a word for `url`, and gives the address for the player.
 fn admit(url: str, hls: bool, port: u16, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> str needs { std.sys.Random } fails { std.os.Errno } {
     let word = std.enc.hex_str(std.sys.Random.bytes(16)?)
     std.sync.Shared.with_mutex(booth, { mut b => b.pass = Pass { word: word.clone(), url: url.clone(), hls } })
     "http://127.0.0.1:$port/$word/${if hls { "film.m3u8" } else { "film" }}"
 }
 
-/// Answers ffmpeg until the window closes.
+/// Answers the player until the window closes.
 fn relay(listener: std.os.Fd, booth: std.sync.Shared<std.sync.Mutex<Booth>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
@@ -122,7 +122,7 @@ fn serve(line: std.os.Fd, pass: Pass) needs { std.sys.Net, std.sys.Poll, std.sys
             std.sys.Net.send(line, "HTTP/1.1 $status\r\nContent-Type: ${r.headers.get("Content-Type") ?? "video/mp4"}\r\nContent-Length: ${whole - at}\r\nAccept-Ranges: bytes\r\n${range}Connection: close\r\n\r\n")?
             size = .Some(whole)
         }
-        // The film went away. Hanging up early tells ffmpeg to ask again.
+        // The film went away. Hanging up early tells the player to ask again.
         if r.status != 206 || r.body.is_empty() { return }
         let took = std.num.max(std.sys.Clock.now() - began, 1000000)
         std.sys.Net.send(line, r.body.view_of())?
@@ -138,7 +138,7 @@ fn length_in(range: str, at: u64) -> Option<u64> {
     if n <= at { .None } else { .Some(n) }
 }
 
-test "requests from ffmpeg" {
+test "requests from the player" {
     assert read_wish("GET /w0/film HTTP/1.1\r\nUser-Agent: Lavf\r\nRange: bytes=500-\r\nHost: x\r\n\r\n") == .Some(Wish { word: "w0", rest: "film", from: .Some(500) })
     assert read_wish("GET /w0/hls1/main/0.ts?a=1&b=/x HTTP/1.1\r\n\r\n") == .Some(Wish { word: "w0", rest: "hls1/main/0.ts?a=1&b=/x", from: .None })
     for bad in ["", "GET", "POST /w0/film HTTP/1.1\r\n\r\n", "GET film HTTP/1.1\r\n\r\n", "GET /film HTTP/1.1\r\n\r\n", "GET /w/film HTTP/1.1\r\nRange: bytes=-5\r\n\r\n"] { assert read_wish(bad) is .None }

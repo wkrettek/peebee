@@ -65,6 +65,9 @@ int main(int c, char **v) {
       {"vf", "lavfi=[bwdif=mode=send_frame:deint=interlaced]"}, {"stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5"}, {"cache", "yes"}, {"demuxer-max-bytes", "100MiB"}, {"demuxer-max-back-bytes", "100MiB"}};
   for (size_t i = 0; i < sizeof set / sizeof *set; i++)
     if (mpv_set_option_string(m, set[i][0], set[i][1]) < 0) fprintf(stderr, "peebee-player: this mpv doesn't know %s\n", set[i][0]);
+  // A converted film is a list of pieces, all from the server.
+  const char *end = strrchr(v[1], '/');
+  if (end && !strcmp(end, "/film.m3u8") && (mpv_set_option_string(m, "access-references", "yes") < 0 || mpv_set_option_string(m, "demuxer-lavf-o", "protocol_whitelist=[http,tcp]") < 0)) return 1;
   mpv_set_option_string(m, "start", v[2]);
   mpv_set_option_string(m, "speed", v[6]);
   mpv_set_option_string(m, "pause", strcmp(v[7], "going") ? "yes" : "no");

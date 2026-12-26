@@ -804,6 +804,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
+| APP-3490 | In the desktop app, if the program that plays the film falls over, the film goes on where it was. If that happens again, the server is asked for a converted film. |
 
 ---
 
