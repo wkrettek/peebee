@@ -890,6 +890,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 |---|---|
 | APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown, and an episode that was begun is only in the first. Playlists and collections aren't libraries, and have no button yet. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-790 | On the web a music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
@@ -897,6 +898,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
 | APP-16 | A show's page lists its seasons and episodes in order. Choosing an episode opens its page. |
+| APP-12207 | Above them, "Play" goes on with the show: with the episode begun last ("Resume from 1:40"), or the one after the last that was watched, or else the first. Its name is beside it. |
 | APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
