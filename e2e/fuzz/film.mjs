@@ -38,7 +38,7 @@ const FILMS = {
 }
 const films = []
 const make = (name, args) => {
-  const f = join(dir, name), n = /^(hevc|av1)/.test(name) ? 240 : 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
+  const f = join(dir, name), n = /^(hevc|av1|gap)/.test(name) ? 240 : 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
   for (let i = 0; i < n; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(/late|sound|pieces|record/.test(name) ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 }))
@@ -83,6 +83,10 @@ try {
     go('--to 35252535 --blocks 16', 1, join(dir, 'open.mp4'))
     go('--seed 266850610 --blocks 16', 300, join(dir, 'open.mp4'))
     go('--to 0 --blocks 4', 1, join(dir, 'late.mp4'))
+    // A long gap can make a disposable B picture far from the goal the exact answer.
+    make('gap.mkv', [...h264, '-g', '120', '-x264-params', 'b-adapt=0:b-pyramid=none:scenecut=0',
+      '-vf', "setpts='if(lt(N,15),N,N+60)/24/TB'", '-fps_mode', 'passthrough'])
+    go('--to 2500000 --blocks 16 --follow 4', 1, films.pop())
     const pressure = join(dir, 'pressure')
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
