@@ -16,6 +16,8 @@ const LONGEST_MS: u64 = 1000
 /// to wake up takes about ten seconds, and a server that converts can take longer, so for that it's the longest at once.
 const HUSH_MS: u64 = 5000
 const SILENCE_MS: u64 = 20000
+/// So long a server may say that it can't make a piece, before the film is given up.
+const HOPE_NS: u64 = 5_000_000_000
 /// By so much of its beginning a file is known again that has become longer.
 const HEAD: u64 = 16384
 
