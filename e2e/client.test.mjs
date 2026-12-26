@@ -413,7 +413,7 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   // The last one of a season, and then the last one of all.
   await open(two); await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
   await until('the next one', () => playing(three), 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
-  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); assert.equal(await seen(three), true); assert.equal(await app.full(), false)
+  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
 })
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
