@@ -1,26 +1,44 @@
 /// Making the app's requests.
 namespace peebee.native
 
-/// Takes requests from `line` until it closes, and leaves each answer on the desk.
+/// How many requests are under way at once.
+priv const HANDS: u64 = 4
+/// The longest answer that is taken. A film is about 600 bytes of a library's list.
+priv const LONGEST_ANSWER: u64 = 134217728
+
+/// Takes requests from `line` until it closes, and leaves each answer on the desk. Connections stay open
+/// for the next request, and lists come compressed.
 fn answer_requests(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
     needs { std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
 {
     // The server is usually on the home network, without HTTPS.
-    let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
-    provide { http.DnsLookup, http.ClientFetch(config) } {
-        while (try line.recv()) is .Ok(d) {
-            if d is .Fetch { id, method, url, auth, body, within: _ } {
-                let (status, text) = fetch(method, url, auth, body, 0) catch { _ => (0u64, "") }
-                find_letters(text, desk)
-                std.sync.Shared.with_mutex(desk, { mut k => k.answers.push(.Reply { id, status, body: text.clone() }) })
-                // A full socket means the window has plenty of wake-ups waiting already.
-                let _ = try std.sys.Net.send(ring, b"!")
-            }
-            if d is .Picture { url, whole } {
-                let p = picture(url, whole) catch { _ => Poster { url: url.clone() } }
-                std.sync.Shared.with_mutex(desk, { mut k => k.posters.push(std.mem.replace(mut p, Poster { url: "" })) })
-                let _ = try std.sys.Net.send(ring, b"!")
-            }
+    let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    provide { http.DnsLookup, http.Client.Reactor(config), http.Client.DecompressWith(http.DecompressConfig { max_bytes: LONGEST_ANSWER }) } {
+        scope {
+            let all = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+            for _ in 0..HANDS { all.push_linear(fork { answer_some(line, desk, ring) }) }
+            Vec.drain_with(move all) { move t => std.tasks.Task.join_ok(move t) }
+        }
+    }
+}
+
+priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { http.Client, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
+{
+    while (try line.recv()) is .Ok(d) {
+        if d is .Fetch { id, method, url, auth, body, within: _ } {
+            // The other side may have closed a connection that was kept. What only reads is then asked again, but
+            // what changes something can't be, and would be lost. So that gets a connection of its own.
+            let (status, text) = if method == "GET" { fetch(method, url, auth, body, 0) catch { _ => (0u64, "") } } else { fetch_alone(method, url, auth, body, 0) }
+            find_letters(text, desk)
+            std.sync.Shared.with_mutex(desk, { mut k => k.answers.push(.Reply { id, status, body: text.clone() }) })
+            // A full socket means the window has plenty of wake-ups waiting already.
+            let _ = try std.sys.Net.send(ring, b"!")
+        }
+        if d is .Picture { url, whole } {
+            let p = picture(url, whole) catch { _ => Poster { url: url.clone() } }
+            std.sync.Shared.with_mutex(desk, { mut k => k.posters.push(std.mem.replace(mut p, Poster { url: "" })) })
+            let _ = try std.sys.Net.send(ring, b"!")
         }
     }
 }
@@ -44,11 +62,8 @@ priv fn try_place(d: peebee.app.Do, desk: std.sync.Shared<std.sync.Mutex<Desk>>,
 {
     let news = match d {
         .Fetch { id, method, url, auth, body, within } => {
-            let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
-            provide { http.DnsLookup, http.ClientFetch(config) } {
-                let (status, text) = fetch(method, url, auth, body, within) catch { _ => (0u64, "") }
-                peebee.app.Event.Reply { id, status, body: text }
-            }
+            let (status, text) = fetch_alone(method, url, auth, body, within)
+            peebee.app.Event.Reply { id, status, body: text }
         }
         .LookAround => peebee.app.Event.Nearby { addresses: look_around() catch { _ => [] } }
         _ => return
@@ -93,12 +108,21 @@ priv fn look_around() -> Vec<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clo
 /// From <asm/socket.h>.
 priv const SO_BROADCAST: i32 = 6
 
+/// On a connection of its own.
+priv fn fetch_alone(method: str, url: str, auth: str, body: str, within: u64) -> (u64, str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
+{
+    let config = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { http.DnsLookup, http.ClientFetch(config) } { fetch(method, url, auth, body, within) catch { _ => (0u64, "") } }
+}
+
 /// `within` is how many milliseconds it may take, or 0 for as long as usual.
 priv fn fetch(method: str, url: str, auth: str, body: str, within: u64) -> (u64, str) needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
     let r = if method == "POST" { http.ClientRequest.post(url) } else if method == "DELETE" { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
     if !body.is_empty() { r = r.with_json_body(body) }
     if !auth.is_empty() { r = r.with_header("Authorization", auth)? }
     if within > 0 { r = r.with_timeout(http.ClientTimeout { connect_ms: within, headers_ms: within, total_ms: within, idle_ms: within }) }
+    if within == 0 { r.max_response_bytes = LONGEST_ANSWER }
     let answer = http.Client.execute(r)?
     (answer.status.to_u64(), std.text.from_utf8_lossy(answer.body.view_of()))
 }

@@ -64,12 +64,13 @@ pub fn json(text: str) -> peebee.Answer {
     .Reply(http.Response.bytes(200, out.into_vec()).with_content_type("application/json; charset=utf-8"))
 }
 
-priv fn known(id: peebee.Id, st: peebee.State) fails { peebee.Refuse } {
-    if st.item(id) is .None && !st.libraries.any({ l => l.id == id }) { fail peebee.Refuse { status: 404 } }
+priv fn known(a: peebee.Ask, st: peebee.State) fails { peebee.Refuse } {
+    let id = a.ids[0]
+    if st.item(id) is .None && !st.libraries.any({ l => l.id == id }) && st.list(a.user()?.id, id) is .None { fail peebee.Refuse { status: 404 } }
 }
 
 priv fn theme(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    known(a.ids[0], st)?
+    known(a, st)?
     let j = peebee.J.new()
     j.open("{")
     for name in ["ThemeVideosResult", "ThemeSongsResult", "SoundtrackSongsResult"] { j.raw(name, "{\"OwnerId\":\"${a.ids[0].hex()}\",\"Items\":[],\"TotalRecordCount\":0,\"StartIndex\":0}") }
@@ -133,7 +134,7 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
 
 /// The extras of an item that has none.
 priv fn nothing(a: peebee.Ask, counted: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    if st.list(a.user()?.id, a.ids[0]) is .None { known(a.ids[0], st)? }
+    known(a, st)?
     if counted { none(a)? } else { json("[]") }
 }
 
