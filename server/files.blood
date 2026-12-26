@@ -34,6 +34,14 @@ pub fn route(a: peebee.Ask, _req: http.Request, st: peebee.State) -> Option<peeb
         if !(audio == "stream" || audio.starts_with("stream.")) || !a.q_is("static", "true") { return .None }
         return .Some(send_song(song(a, st)?))
     }
+    if a.route == "GET peebee/videos/*/key" {
+        let at = a.q_int("at")? ?? -1
+        if at < 0 { fail peebee.Refuse { status: 400 } }
+        let i = version(a, st)?
+        // Any other kind of film has an index, and the file isn't even opened.
+        if !i.kind.plays() || kind_of(i.path) != "video/mp2t" { fail peebee.Refuse { status: 404 } }
+        return .Some(.Key { path: i.path.clone(), at })
+    }
     // `stream`, `stream.mp4` and so on. Whatever the address says, the file is sent as what it is.
     let name = a.route.strip_prefix("GET videos/*/") ?? return .None
     if name != "stream" && !name.starts_with("stream.") { return .None }

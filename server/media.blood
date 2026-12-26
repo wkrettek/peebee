@@ -314,7 +314,7 @@ priv fn Stream.playlist(s: Stream, small: bool) -> http.Response {
 }
 
 /// The keyframe that piece `n` of a copied recording begins with, if there is one before the next piece.
-priv fn Stream.key_after(s: Stream, n: u64) -> Option<i64> needs { std.sys.Fs } {
+priv fn Stream.key_after(s: Stream, n: u64) -> Option<i64> needs { std.sys.Fs, std.sys.Clock } {
     if s.found is .Some(r) && n < s.cuts.len() && r.next(s.plan.path, s.cuts[n]) is .Some(at) && at < (if n + 1 < s.cuts.len() { s.cuts[n + 1] } else { s.end }) { .Some(at) } else { .None }
 }
 
@@ -552,7 +552,7 @@ priv fn start_of(path: str, at: u64, n: u64) -> std.bytes.Bytes needs { std.sys.
 }
 
 /// Has piece `n` on its way. False if there is no room for another ffmpeg.
-priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Launch>) -> Help needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Launch>) -> Help needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     if m.streams[i].made[n] || (m.streams[i].rest && m.streams[i].after_end(n)) { return .Now }
     if m.streams[i].run is .Some(r) {
         if n >= r.from && n < r.next + REACH {
@@ -578,7 +578,7 @@ priv fn Media.want(mut m: Media, i: u64, n: u64, launches: std.sync.Channel<Laun
 }
 
 /// Gives the ffmpegs that are free to those who wait for one, whoever runs out of film soonest first.
-priv fn Media.next_in_line(mut m: Media, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.next_in_line(mut m: Media, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     loop {
         let soonest = std.i64.MAX
         let stream: Option<u64> = .None
@@ -720,7 +720,7 @@ priv fn Media.hand_out(mut m: Media, i: u64) needs { std.sys.Fs } {
     }
 }
 
-priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: std.sync.Channel<Launch>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
     m.running -= 1
     for i in 0..m.streams.len() {
         let .Some(r) = m.streams[i].run else { continue }

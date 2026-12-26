@@ -858,6 +858,33 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     }
     await api.del('/Library/VirtualFolders?name=Light')
   })
+  test('PLAY-3490 DIFF-3490 where to begin reading a recording', async () => {
+    const root = join(tmp, 'keys'), path = (n, end) => join(root, n, `${n}.${end}`), ff = (to, ...how) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=64x64:r=10:d=40', '-f', 'lavfi', '-i', 'sine=300:d=40', '-pix_fmt', 'yuv420p', '-c:a', 'mp2', ...how, to])
+    const films = [['Closed (2001)', 'ts', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '47', '-force_key_frames', '7.3,7.9,31'], ['Broadcast (2002)', 'ts', '-c:v', 'libx264', '-preset', 'veryfast', '-x264-params', 'open-gop=1:keyint=30:bframes=3', '-output_ts_offset', '95430'],
+      ['Older (2003)', 'ts', '-c:v', 'mpeg2video', '-bf', '2', '-g', '25'], ['Newer (2004)', 'ts', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error:keyint=30:open-gop=1'], ['Camera (2005)', 'm2ts', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-f', 'mpegts', '-mpegts_m2ts_mode', '1']]
+    for (const [n, end, ...how] of films) { mkdirSync(join(root, n), { recursive: true }); ff(path(n, end), ...how) }
+    // What ffprobe takes for a keyframe: when it is shown, and where it begins.
+    const truth = f => { const { format, packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,pos,flags:format=start_time', '-of', 'json', f])); return packets.filter(p => p.flags[0] === 'K').map(p => [Math.round((p.pts_time - format.start_time) * 1e6), +p.pos]) }
+    assert.equal((await addLibrary(api, 'Keys', 'movies', root)).status, 204)
+    try {
+      const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === plain(n) && i.RunTimeTicks > 0); await scan(api, 'the recordings', async () => (await Promise.all(films.map(f => find(f[0])))).every(Boolean))
+      const ask = (id, at) => api.get(`/Peebee/Videos/${id}/Key?at=${at}`)
+      if (TARGET === 'jellyfin') { for (const [n] of films) assert.equal((await ask((await find(n)).Id, 0)).status, 404); return }
+      const check = async (id, f, times) => { const keys = truth(f); assert.ok(keys.length > 5); for (const at of times ?? [0, 1, ...keys.flatMap(([t]) => [t - 2, t + 2, t + 1500000]), 9e12]) {
+        const r = await ask(id, Math.max(at, 0)), n = Math.max(keys.findLastIndex(k => k[0] <= at + 1), 0), [k, after] = [keys[n], keys[n + 1]], near = (a, b) => a === b || Math.abs(a - b) < 2; assert.equal(r.status, 200, `${f} at ${at}`)
+        assert.ok(near(r.json.Time, k[0]) && r.json.Byte === k[1] && near(r.json.Next, after?.[0]), `${f} at ${at}: ${r.text}, not ${k} and ${after}`) } }
+      for (const [n, end] of films) await check((await find(n)).Id, path(n, end))
+      const { Id } = await find('Closed (2001)'), f = path('Closed (2001)', 'ts'), whole = readFileSync(f), stamp = async () => [(await ask(Id, 9e6)).headers.get('last-modified'), (await api.get(`/Videos/${Id}/stream?static=true`)).headers.get('last-modified')]
+      assert.equal(...await stamp()); for (const at of ['', 'x', '-1', '1.5']) assert.equal((await ask(Id, at)).status, 400)
+      assert.deepEqual([(await ask(NOWHERE, 0)).status, (await ask((await api.movie('Red Tide')).Id, 0)).status, (await api.get(`/Peebee/Videos/${Id}/Key?at=0`, { anonymous: true })).status], [404, 404, 401])
+      // Still being recorded, and then another film in its place, each before a scan has seen it.
+      writeFileSync(f, whole.subarray(0, 188 * Math.floor(whole.length / 376))); await check(Id, f); ff(f, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '35'); await check(Id, f); assert.equal(...await stamp())
+      // Its end is before its start.
+      const half = 188 * Math.floor(whole.length / 376); writeFileSync(f, Buffer.concat([whole.subarray(half), whole.subarray(0, half)])); assert.equal((await ask(Id, 9e12)).status, 404)
+      // Damaged at its end, all of it, and gone.
+      writeFileSync(f, Buffer.concat([whole, Buffer.alloc(9999, 7)])); assert.ok([200, 404].includes((await ask(Id, 9e6)).status)); writeFileSync(f, Buffer.alloc(3000000, 71)); assert.equal((await ask(Id, 9e6)).status, 404); rmSync(f); assert.equal((await ask(Id, 9e6)).status, 404)
+    } finally { await api.del('/Library/VirtualFolders?name=Keys') }
+  })
   test('HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the right picture without an index, one in halves, and one with wide dots', async () => {
     // Black, and white from the 14th second on, with a keyframe every 5 s. So the piece that starts at 12 s begins black,
     // unless it begins with the keyframe at 15 s. The AVI has pictures that lean on later ones.
@@ -2114,6 +2141,7 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
   test('DIFF-801 someone who may not play', async () => {
     assert.equal((await limit(kid.userId, { EnableMediaPlayback: false })).status, 204); const info = (await kid.get(`/Items/${seen.Id}/PlaybackInfo`)).json
     assert.deepEqual([info.MediaSources.length, info.ErrorCode, (await kid.get(`/Videos/${seen.Id}/stream?static=true`)).status, (await kid.get(`/Items/${seen.Id}`)).status], differs({ jellyfin: [1, undefined, 200, 200], peebee: [0, 'NotAllowed', 403, 200] }))
+    assert.equal((await kid.get(`/Peebee/Videos/${seen.Id}/Key?at=0`)).status, differs({ jellyfin: 404, peebee: 403 }))
   })
   test('LIMIT-4 who may change limits', async () => {
     const mine = (await kid.get('/Users/Me')).json.Policy, a = await api.get('/Users/Me').then(r => r.json)
