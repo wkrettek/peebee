@@ -1,0 +1,20 @@
+/// All that isn't watching, behind one button on Home.
+namespace peebee.app
+
+fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
+        top(a, "Settings", mut v)
+        note(a, t, mut v)
+        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            // So that somebody at a shared computer sees whose password it is.
+            quiet(mut v, "me", "Signed in as ${a.me.name}", t)
+            button(mut v, "password", "Change password", .EditPassword)
+            button(mut v, "out", "Sign out", .SignOut)
+            if a.me.admin {
+                quiet(mut v, "server", "This server, for everybody", t)
+                button(mut v, "people", "People", .OpenPeople)
+                button(mut v, "add", "Add library", .NewLibrary)
+            }
+        }
+    }
+}

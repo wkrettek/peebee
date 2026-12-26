@@ -82,6 +82,7 @@ fn App.list(a: App) -> ui.Id {
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => ui.key("page").child("episodes")
         .AddLibrary => ui.key("add-library").child("folders")
+        .Settings => ui.key("settings").child("list")
         .People => ui.key("people").child("list")
         .Person { .. } => ui.key("person").child("limits")
         .SignIn | .Welcome | .Moving | .Player => ui.Id.none()
@@ -158,6 +159,11 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     let out: Vec<Vec<ui.Id>> = []
     match a.screen() {
         .SignIn | .Welcome | .Moving | .Player => {}
+        .Settings => {
+            let list = ui.key("settings").child("list")
+            for key in ["password", "out"] { out.push([list.child(key)]) }
+            if a.me.admin { for key in ["people", "add"] { out.push([list.child(key)]) } }
+        }
         .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child(p.id).child("name").child("open")]) }
         .Person { id } => if a.person(id) is .Some(n) {
@@ -276,7 +282,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary | .People | .Person { .. } | .Player => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Person { .. } | .Player => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {

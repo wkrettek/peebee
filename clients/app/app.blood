@@ -157,6 +157,8 @@ pub enum Screen {
     Welcome, AddLibrary
     /// How to bring everything from Jellyfin.
     Moving
+    /// All that isn't watching.
+    Settings
     /// Everybody, and what one of them may see and do.
     People, Person { id: str }
     Library { id: str, name: str }
@@ -226,7 +228,7 @@ pub enum Msg {
     Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
-    OpenPeople, OpenPerson(str)
+    OpenSettings, OpenPeople, OpenPerson(str)
     NewPerson, CancelPerson, CreatePerson
     PersonName(ui.FieldChange), PersonPass(ui.FieldChange), PersonAgain(ui.FieldChange)
     /// Turns a limit of someone over.
@@ -466,6 +468,7 @@ pub fn App.trail(a: App) -> Vec<str> {
         match s {
             .SignIn | .Welcome | .Moving | .Home => {}
             .AddLibrary => out.push("add-library")
+            .Settings => out.push("settings")
             .People => out.push("people")
             .Person { id } => out.push("person/$id")
             .Library { id, name: _ } => out.push(match a.lists.get_cloned(id) { .Some(.Playlist) => "playlist/$id", .Some(.Collection) => "collection/$id", .None => "library/$id" })
@@ -484,6 +487,11 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
         if step == "add-library" {
             if !a.me.admin || a.screen() is .AddLibrary { return }
             a.new_library()
+            continue
+        }
+        if step == "settings" {
+            if a.screen() is .Settings { return }
+            a.go(.Settings)
             continue
         }
         if step == "people" {
@@ -864,6 +872,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
+        .OpenSettings => if a.screen() is .Home { a.go(.Settings) }
         .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
         .OpenPerson(id) => a.go(.Person { id })
         .NewPerson => if a.me.admin && a.screen() is .People && !a.expects(.CreatedPerson) {
