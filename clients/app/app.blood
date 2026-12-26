@@ -39,6 +39,11 @@ pub enum Do {
     /// [[Do.Unpeek]] it won't. Only for hosts that said they want to know.
     Peek { at: f64, loose: f64 }
     Unpeek
+    /// The page of a film that this device plays as it is stays open, so a [[Do.Play]] of `url` probably comes soon, from
+    /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
+    /// [[Do.Unready]] it won't come. Only for hosts that said they want to know.
+    Ready { url: str, at: f64, sound: i64 }
+    Unready
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
     /// Stop playing and let go of it.
@@ -111,6 +116,8 @@ pub struct Host {
     pub loud: bool = false
     /// Whether it gets ready for a jump while the slider is still held.
     pub peeks: bool = false
+    /// Whether it gets a film ready while its page is open.
+    pub readies: bool = false
     /// Whether it can play faster and slower.
     pub quick: bool = false
     /// Whether it plays any sound that a file has, and can change to another in between. If not, the server makes a
@@ -163,6 +170,8 @@ enum Want {
     People, Folders, Limited
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
+    /// The same, for the item whose page is open.
+    Readied { id: str }
     /// Which previews there are of the film that is playing.
     Previews
     /// A list of items, kept on the shelf `key`.
@@ -258,6 +267,8 @@ pub enum Msg {
     Tap
     /// It is too late for that, if nothing was pressed since the `nth` time.
     Settle { nth: u64 }
+    /// A film's page has been open for a moment.
+    Stayed { nth: u64 }
     FullScreen
 }
 
@@ -341,6 +352,10 @@ pub struct App {
     waiting: Vec<Waiting> = []
     last_id: u64 = 0
     todo: Vec<Do> = []
+    /// The film's page that has been open since the last press or longer, or empty, and its number.
+    page: str = "", pages: u64 = 0
+    /// The film that the host is getting ready, or empty.
+    ready: str = ""
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -394,6 +409,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
     }
+    a.tidy_ready()
 }
 
 /// The screens from home to this one, for a browser's history and addresses. Home itself isn't in it.
@@ -581,6 +597,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
     if w.want is .Ignored { return }
+    // Then the film only starts a little later.
+    if w.want is .Readied { .. } && status != 200 && status != 401 { return }
     // This only helps to choose the first screen, and signing in says what is wrong.
     if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
@@ -703,6 +721,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .Returned => a.enter()
             .Stream => a.got_stream(v)
+            .Readied { id: item } => a.got_ready(item, v)
             .Account | .Finish | .Added | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
@@ -875,8 +894,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             cmds.after(std.time.millis(DOUBLE_MS), .Settle { nth: a.player.taps })
         }
         .Settle { nth } => if nth == a.player.taps { a.player.tapped = false }
+        .Stayed { nth } => if nth == a.pages { a.ask_ready() }
         .FullScreen => a.fill_screen(!a.full)
     }
     if !a.refocus.is_none() { cmds.focus(a.refocus) }
+    if a.turned_page() { cmds.after(std.time.millis(STAYS_MS), .Stayed { nth: a.pages }) }
     move cmds
 }

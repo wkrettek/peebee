@@ -723,14 +723,16 @@ describe('the sound of our own player', { concurrency: false }, () => {
       server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('keys'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
       person = new Person(server.url); const app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.click('Lips', 'button')
       eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720'); await room.listen(); await room.further(100); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 8000)
-      const end = performance.now() + 60000, press = key => eye.press(`key ${key}`); let still = false
+      const end = performance.now() + 60000, press = key => eye.press(`key ${key}`), hushes = []; let still = false, down = 0
       while (performance.now() < end) {
-        for (let n = any(3) ? 1 : 2 + any(6); n > 0; n--) { const key = ['Right', 'Right', 'Left', 'space'][any(4)]; if (key === 'space') still = !still; await press(key); await sleep(any(4) ? any(120) : any(500)) }
+        for (let n = any(3) ? 1 : 2 + any(6); n > 0; n--) { const hushed = hushes.length % 2, key = ['Right', 'Right', 'Left', 'space', 'm', ...hushed ? ['m', 'm'] : [down < 10 ? 'Down' : 'Up', 'Up']][any(7)]
+          if (key === 'space') still = !still; if (key === 'Down') down++; if (key === 'Up') down = Math.max(0, down - 1); const t = await press(key); if (key === 'm') hushes.push(t); await sleep(any(4) ? any(120) : any(500)) }
         if (still) { await press('space'); still = false }
+        if (hushes.length % 2 && any(2)) hushes.push(await press('m'))
         await sleep(1300 + any(3000))
       }
       await room.further(300); const place = new Map(numbers.map((n, i) => [n, times[i]])), calm = t => t > eye.presses[0] && t + 560 < room.zero / 1e6 + room.bytes / 192 && !eye.presses.some(p => p > t - 1000 && p < t + 560)
-      const seen = eye.seen.filter(s => Number.isInteger(place.get(s.top)) && calm(s.t)).map(s => ({ second: place.get(s.top), t: s.t })), marks = room.marks().map(m => ({ second: m.second, t: m.at / 1e6 })).filter(m => calm(m.t)), alone = (a, b) => a.filter(x => !b.some(y => y.second === x.second && Math.abs(y.t - x.t) < 60))
+      const seen = eye.seen.filter(s => Number.isInteger(place.get(s.top)) && calm(s.t) && hushes.filter(h => h < s.t).length % 2 === 0).map(s => ({ second: place.get(s.top), t: s.t })), marks = room.marks().map(m => ({ second: m.second, t: m.at / 1e6 })).filter(m => calm(m.t)), alone = (a, b) => a.filter(x => !b.some(y => y.second === x.second && Math.abs(y.t - x.t) < 60))
       t.diagnostic(`${eye.presses.length} presses, ${marks.length} seconds heard`); assert.ok(marks.length > 10, `only ${marks.length} seconds were heard undisturbed`)
       // One at the edge of being disturbed counts for one side only.
       const edge = x => eye.presses.some(p => Math.abs(p - (x.t - 1000)) < 60 || Math.abs(p - (x.t + 560)) < 60)

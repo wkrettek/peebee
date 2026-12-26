@@ -14,7 +14,8 @@ take the one from [RPM Fusion](https://rpmfusion.org).
 
 If you already use Jellyfin, start with [Moving from Jellyfin](moving-from-jellyfin.md).
 
-There is no release to download yet. Until then, run `tools/archive.sh` in the repository, then `cd build`.
+Take the newest `peebee-0.1.0-linux-x86-64.tar.gz` from [Releases](https://github.com/wkrettek/peebee/releases). If there is
+none yet, run `tools/archive.sh` in the repository, then `cd build`.
 
 ```sh
 tar xzf peebee-0.1.0-linux-x86-64.tar.gz
