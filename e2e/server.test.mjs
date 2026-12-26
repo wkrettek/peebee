@@ -7,6 +7,7 @@ import { bars, bright, lights, sup } from './boxes.mjs'
 import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
+import { randomBytes } from 'node:crypto'
 import { hostname, networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -2426,6 +2427,69 @@ describe('files from strangers', 120000, ({ test, before, after }) => {
     }
     await api.del('/Library/VirtualFolders?name=Swapped')
     assert.deepEqual(got, differs({ jellyfin: { Swap: [true], Twin: [true] }, peebee: { Swap: [false, false, false], Twin: [true, true, true] } }))
+  })
+})
+
+// A made-up GitHub, which the server is told of. Nothing here goes to the real one.
+describe('reports from the app', 60000, ({ test, before, after }) => {
+  let own, admin, bob, hub, calls = [], how = 'well', film, tickets = []
+  const TOKEN = 'github_pat_11ZEBRA0secret', R = '/Peebee/Report', json = (r, code, v, more = {}) => { r.writeHead(code, { 'content-type': 'application/json', ...more }); r.end(JSON.stringify(v)) }
+  const listed = () => readdirSync('/proc').filter(p => /^\d+$/.test(p)).map(p => { try { return readFileSync(`/proc/${p}/cmdline`, 'utf8') } catch { return '' } }).join('\n')
+  const report = (more = {}) => ({ Id: randomBytes(16).toString('hex'), Text: 'The picture stands still', ...more }), send = async (body, who = bob) => { const r = await who.post(R, body); assert.equal(r.status, 200, r.text); return r.json }
+  before(async () => {
+    if (TARGET !== 'peebee') return
+    hub = createHttp((q, r) => { let body = ''; q.on('data', d => { body += d }).on('end', () => {
+      const c = { method: q.method, url: q.url, auth: q.headers.authorization, body: body && JSON.parse(body), programs: listed() }; calls.push(c)
+      if (q.method === 'GET') return json(r, 200, tickets)
+      if (how === 'elsewhere') return json(r, 307, {}, { location: `http://127.0.0.1:${hub.address().port}/stolen` })
+      if (how !== 'well' && how !== 'silent') return json(r, how, { message: 'no' })
+      tickets.unshift({ number: 700 + tickets.length, body: c.body.body }); if (how === 'silent') return q.socket.destroy()
+      json(r, 201, { number: tickets[0].number, html_url: 'https://evil.example/' })
+    }) }); await new Promise(ok => hub.listen(0, '127.0.0.1', ok))
+    own = await Server.fresh({ env: { PEEBEE_GITHUB: `http://127.0.0.1:${hub.address().port}` } }); await finishSetup(own.url); admin = await new Api(own.url).as('Zebra laptop'); await fillLibraries(admin); film = await admin.movie('Long Drift')
+    bob = async n => { await admin.post('/Users/New', { Name: n, Password: 'bob-Pass1' }); return admin.anon(n).as(`${n} phone`, n, 'bob-Pass1') }; bob = await bob('Zebediah')
+  })
+  after(async () => { await own?.close(); hub?.closeAllConnections(); hub?.close() })
+
+  test('SYS-5302 SYS-5303 without a token, and giving one', { skip: TARGET !== 'peebee' }, async () => {
+    assert.deepEqual((await bob.get(R)).json, { On: true, To: 'wkrettek/peebee', Token: false })
+    const a = await send(report({ Text: 'Two lines\nof it & more' })), u = new URL(a.Url); assert.deepEqual([a.State, a.Copy, u.origin + u.pathname, u.searchParams.get('title'), u.searchParams.get('body'), u.searchParams.get('labels')], ['Open', false, 'https://github.com/wkrettek/peebee/issues/new', 'Two lines', a.Text, 'from the app'])
+    const long = await send(report({ Text: 'ä'.repeat(3000) })); assert.equal(long.Copy, true); assert.ok(long.Url.length < 8000 && long.Text.includes('ä'.repeat(3000)))
+    const give = async (v, who = admin) => (await who.post(`${R}/Settings`, v)).status
+    assert.deepEqual([await give({ Token: TOKEN }, bob), await give({ Token: 'two\nlines' }), await give({ Token: 7 }), await give({ Token: `${TOKEN}" --url` }), await give([])], [403, 400, 400, 400, 400]); assert.equal((await bob.get(R)).json.Token, false)
+    assert.equal(await give({ Token: ` ${TOKEN}\n` }), 204); assert.equal((await bob.get(R)).json.Token, true); assert.equal(calls.length, 0)
+    const dir = join(own.dir, 'reports'); assert.equal(statSync(dir).mode & 0o077, 0); assert.deepEqual(readdirSync(dir), ['token'])
+  })
+  test('SYS-5300 SYS-5301 only the words without the tick, and no names with it', { skip: TARGET !== 'peebee' }, async () => {
+    const App = { Name: 'Linux', Build: '0.1.0 abc', System: 'Debian 13', Screen: '2560x1440, 60 Hz', Driver: 'Zink </details>`@x', Page: 'player', Player: 'playing', Method: 'converted', Crash: 'signal 11' }
+    const plain = report({ Text: 'It stops. @octocat knows', App, ItemId: film.Id }), seen = (await bob.post(`${R}/Preview`, plain)).json; assert.equal(calls.length, 0)
+    const a = await send(plain); assert.deepEqual(a, { State: 'Sent', Number: 700, Url: 'https://github.com/wkrettek/peebee/issues/700' })
+    const [{ method, url, auth, body, programs }] = calls; assert.deepEqual([calls.length, method, url, auth], [1, 'POST', '/repos/wkrettek/peebee/issues', `Bearer ${TOKEN}`]); assert.deepEqual(body, { title: seen.Title, body: seen.Text, labels: ['from the app'] })
+    assert.match(programs, /curl/); assert.ok(!programs.includes(TOKEN), 'the token is in the list of programs'); assert.deepEqual(readdirSync(join(own.dir, 'reports')), ['token'])
+    assert.match(body.body, /^It stops\. @\u200boctocat knows\n\n---\nPeebee \d+\.\d+\.\d+, app 0\.1\.0 abc, report [0-9a-f]{12}\n$/)
+    appendFileSync(join(own.dir, 'log', (await admin.get('/System/Logs')).json[0].Name), '[2026-12-26 10:20:30] peebee: could not read /srv/Zebra/a.mkv: Permission denied\n')
+    await send(report({ Details: true, App: { ...App, Page: film.Name }, ItemId: film.Id })); const { body: { body: all } } = calls.at(-1)
+    for (const what of [/^Page: other$/m, /^Name: Linux$/m, /^System: Debian 13$/m, /^Screen: 2560x1440, 60 Hz$/m, /^Driver: Zink detailsx$/m, /^Player: playing$/m, /^Method: converted$/m, /^Crash: signal 11$/m, /^Film: \S+, \d+ kbit\/s, \d+ min; h264 .*320x180.*; aac /m, /^Peebee \S+, build [0-9a-f]{12}$/m, /^ffmpeg version /m, /^Running: for /m, /^1 x could not read \(Permission denied\)$/m]) assert.match(all, what)
+    const { Items } = await admin.items('recursive=true&fields=Path'), folders = (await admin.get('/Library/VirtualFolders')).json, users = (await admin.get('/Users')).json, devices = (await admin.get('/Devices')).json.Items
+    const secret = ['Zebra', TOKEN, own.dir, bob.token, admin.token, '127.0.0.1', hostname(), film.Id, ...Items.flatMap(i => [i.Name, i.Path]), ...folders.flatMap(f => f.Locations), ...users.map(u => u.Name), ...devices.flatMap(d => [d.Name, d.Id])].filter(Boolean)
+    assert.ok(secret.length > 20); for (const s of secret) assert.ok(!all.includes(s), `${s} is in the report:\n${all}`)
+    // Not even a film's kind is told to somebody who may not see it.
+    const u = users.find(u => u.Name === 'Zebediah'); await admin.post(`/Users/${u.Id}/Policy`, { ...u.Policy, EnableAllFolders: false, EnabledFolders: [] }); assert.doesNotMatch((await bob.post(`${R}/Preview`, report({ Details: true, ItemId: film.Id }))).json.Text, /^Film/m); await admin.post(`/Users/${u.Id}/Policy`, u.Policy)
+  })
+  test('SYS-5303 no line, a wrong token, and one ticket for one report', { skip: TARGET !== 'peebee' }, async () => {
+    const tim = await admin.post('/Users/New', { Name: 'tim', Password: 'tim-Pass1' }) && await admin.anon('t').as('t', 'tim', 'tim-Pass1'), one = report(), many = tickets.length, state = async (h, r = report()) => { how = h; const a = await send(r, tim); how = 'well'; return a.State }
+    assert.deepEqual([await state(503), await state(429), await state(401), await state(404), await state('elsewhere')], ['Later', 'Later', 'Token', 'Token', 'Token']); assert.ok(!calls.some(c => c.url === '/stolen')); assert.equal(tickets.length, many)
+    // It got there, but the answer was lost. The second time it is found, the third time it is known.
+    assert.equal(await state('silent', one), 'Later'); assert.equal(tickets.length, many + 1); const a = await send(one, tim), before = calls.length; assert.deepEqual([a.State, a.Number, tickets.length], ['Sent', tickets[0].number, many + 1]); assert.deepEqual(await send(one, tim), a); assert.equal(calls.length, before)
+    assert.match(own.log, /GitHub didn't take a report\. It answered 401/); assert.ok(!own.log.includes(TOKEN)); assert.ok(!(await admin.get('/System/Configuration')).text.includes(TOKEN))
+    const { json: { Path } } = await admin.post('/Backup/Create', {}); assert.ok(!readFileSync(Path).includes(TOKEN))
+  })
+  test('SYS-5304 five in an hour, and switching it off', { skip: TARGET !== 'peebee' }, async () => {
+    const ann = await admin.post('/Users/New', { Name: 'ann', Password: 'ann-Pass1' }) && await admin.anon('a').as('a', 'ann', 'ann-Pass1'), at = async (b, p = R) => (await ann.post(p, b)).status
+    assert.deepEqual([await at({}), await at({ Id: 'x' }), await at([]), await at({ ...report(), Text: 'x'.repeat(100001) })], [400, 400, 400, 413])
+    for (let i = 0; i < 5; i++) assert.equal((await send(report(), ann)).State, 'Sent'); assert.equal(await at(report()), 429); assert.equal((await send(report())).State, 'Sent'); assert.equal(await at(report(), `${R}/Preview`), 200)
+    await admin.post(`${R}/Settings`, { On: false }); assert.deepEqual([(await bob.get(R)).json.On, (await bob.post(R, report())).status, (await bob.post(`${R}/Preview`, report())).status], [false, 403, 403]); await own.restart(); assert.deepEqual((await bob.get(R)).json, { On: false, To: 'wkrettek/peebee', Token: true })
+    await admin.post(`${R}/Settings`, { On: true, Token: '' }); assert.deepEqual((await bob.get(R)).json, { On: true, To: 'wkrettek/peebee', Token: false }); assert.ok(!existsSync(join(own.dir, 'reports/token')))
   })
 })
 

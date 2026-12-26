@@ -10,6 +10,8 @@ Rather a container? See [Running it in a container](container.md).
 **ffmpeg**, from your system: `sudo apt install ffmpeg`, or `sudo pacman -S ffmpeg`. Fedora's own can't make H.264, so
 take the one from [RPM Fusion](https://rpmfusion.org).
 
+**curl**, only if your server should [send reports of faults](reporting-faults.md) by itself.
+
 ## Install
 
 If you already use Jellyfin, start with [Moving from Jellyfin](moving-from-jellyfin.md).

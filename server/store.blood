@@ -364,6 +364,7 @@ pub struct State {
     priv extras: Map<Id, Vec<Extra>> = Map.new()
     /// What an administrator has set.
     pub settings: settings.Settings = settings.Settings.usual()
+    pub tries: tell.Tries = tell.Tries.none()
     /// Who has been here since the start, and the names that administrators gave to devices.
     pub lives: Vec<devices.Live> = [], pub names: Map<str, str> = Map.new()
     /// What scripts sign in with.
