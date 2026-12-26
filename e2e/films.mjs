@@ -57,6 +57,9 @@ export const FILMS = {
   'plain.mkv': (out, need) => ff('-i', need('plain.mp4'), '-c:v', 'copy', '-c:a', 'ac3', out),
   'plain.ts': (out, need) => ff('-i', need('plain.mp4'), '-c:v', 'copy', '-c:a', 'mp2', out),
   'plain-long.mkv': (out, need) => joined(out, need('plain.mkv'), 4),
+  // As downloaded from the web.
+  'small.webm': out => encode(out, { audio: ['-c:a', 'libopus'], video: ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-g', '48'] }),
+  'vp9.webm': out => encode(out, { size: '1280x720', seconds: 240, audio: ['-c:a', 'libopus'], video: ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1', '-g', '120', '-b:v', '3M'] }),
   // As films in 4K are, though not as large.
   'hevc10.mkv': out => encode(out, { size: '1920x1080', seconds: 240, audio: ['-c:a', 'ac3'], video: ['-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le', '-b:v', '8M', '-x265-params', 'keyint=240:min-keyint=240:scenecut=0:bframes=3:open-gop=0:log-level=error'] }),
   'hevc10-long.mkv': (out, need) => joined(out, need('hevc10.mkv'), 4),
