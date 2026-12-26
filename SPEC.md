@@ -66,6 +66,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
 | DIFF-720 | A device that nobody knows is given a name | keeps it | 404 | It would stay for ever |
+| DIFF-730 | Someone whom the others needn't wait for (`SetIgnoreWait`) has to load | everyone stops, and only goes on when that device says so | the others go on | That is what they asked for |
+| DIFF-731 | A group is asked to go to something that isn't in its list | no film is the current one any more, and nobody hears of it | nothing changes | The list may just have changed |
+| DIFF-732 | A photo that says it has to be turned, as phones save them, in a smaller size | lies on its side | the whole photo, which says so still | It is seen the right way up |
 | DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
 | DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
 | DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
@@ -483,6 +486,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | PLAY-5 | An unknown item is 404. |
 | PLAY-6 | Several viewers can read different parts of one file at the same time. |
 | PLAY-7 | If the file changed since the client saw it (`If-Range`), the whole file is sent. If it hasn't (`If-Modified-Since`), the answer is 304. |
+| PLAY-750 | `/Items/ID/Download` sends the same file for a browser to save under its own name, whatever is in that name, and `/Items/ID/File` sends it without that. Ranges work for both. What has no file, such as a show, is 400 and 404. A version of a film has an ID of its own, and gives its own file. |
 
 ### Choosing how to play
 
@@ -598,6 +602,22 @@ An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes mad
 | LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
 | LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
 | LIVE-6 | When films or episodes come, change or go, every open socket hears which ones, in `LibraryChanged`. |
+
+### Watching together
+
+Jellyfin calls it SyncPlay. A few devices form a group, and the server tells their sockets what to do and at which
+moment to do it, so they show the same picture without talking to each other.
+
+| ID | Behaviour |
+|---|---|
+| SYNC-1 | Anyone signed in can start a group, see which there are, join one and leave it. A device is in one group at a time. Everyone in it hears who comes and goes, and a group ends with its last member. Asking for something outside of a group, or for a group that is gone, is answered on the socket (`NotInGroup`, `GroupDoesNotExist`). |
+| SYNC-2 | A list of films goes to everyone, with the one to start and where. Once all have loaded it, they are told to start at one moment, half a second or more from then. Whoever is more than half a second off the place is sent to it first, and whoever loaded another film gets the list again. |
+| SYNC-3 | Anyone can pause, go on, jump and stop, for all. Going on gives twice the time that the slowest connection takes, by `Ping`, and at least half a second. After a jump everybody waits for all to be ready. A jump past the end goes to the end. |
+| SYNC-4 | When someone has to load, or joins, the others pause until that is done or they have left. Asking to go on twice doesn't wait any longer, and nobody waits for a device that said so (`SetIgnoreWait`). |
+| SYNC-5 | Everyone can add to the list, put the next film in, move, take out, shuffle, repeat, and go to another film. A request for the next one counts only if it names the one that plays, because every device sends it when a film ends. Without the one that plays, the one before it does. |
+| SYNC-6 | An administrator can say whether someone may start groups, only join them, or neither (`SyncPlayAccess`). A group with something that a user may not see is hidden from them, and a list with something that a member may not see isn't taken. |
+| SYNC-7 | Closing the app, with its last connection, or signing out leaves the group. |
+| SYNC-8 | `/GetUtcTime` gives the server's time to anyone, so that devices can set their clocks by it. |
 
 ## Speed
 
@@ -850,6 +870,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; remote control; Quick Connect;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
 Windows clients.
