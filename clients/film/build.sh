@@ -60,9 +60,9 @@ if [ ! -d "$prefix" ]; then
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
             --disable-avdevice --disable-avfilter --disable-swscale \
             --disable-everything --enable-demuxer=mov,matroska,mpegts,avi,aac,loas,ac3,eac3,dts,mp3 \
-            --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d --enable-bsf=extract_extradata \
+            --enable-parser=vp8,vp9,h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d --enable-bsf=extract_extradata \
             --enable-parser=aac_latm,ac3,dca,flac,mlp,mpegaudio,opus,vorbis \
-            --enable-decoder="$(sounds),speex,s302m" --enable-decoder=h264,hevc,libdav1d,mpeg4,mpeg2video
+            --enable-decoder="$(sounds),speex,s302m" --enable-decoder=vp8,vp9,h264,hevc,libdav1d,mpeg4,mpeg2video
         make -j"$jobs" DESTDIR="$dest" install
     )
     mkdir -p "$dest/notices"
