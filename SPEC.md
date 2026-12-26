@@ -639,7 +639,7 @@ An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes mad
 | ID | Behaviour |
 |---|---|
 | LIVE-1 | The socket needs a sign-in. An ordinary request to its address is 404. |
-| LIVE-2 | The first message, `ForceKeepAlive`, says within how many seconds the app must send something. A `KeepAlive` is answered with one. |
+| LIVE-2 | The first message, `ForceKeepAlive`, says within how many seconds the app must send something. A `KeepAlive` is answered with one. No two messages have the same `MessageId`, even after the server was restarted: some apps pass over what they have had. |
 | LIVE-3 | When something is watched, stopped, marked or made a favourite, every socket of that user hears it, with the new state of the item and of its season. Nobody else does. |
 | LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
 | LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |

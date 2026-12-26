@@ -2054,6 +2054,10 @@ describe('live updates', 60000, ({ test, before, after }) => {
     const w = await listen(api); const [first] = await until('the first message', () => w.heard.length && w.heard)
     assert.equal(first.MessageType, 'ForceKeepAlive'); assert.ok(first.Data >= 10)
     w.send('{"MessageType":"KeepAlive"}'); await until('the answer', () => w.heard.some(m => m.MessageType === 'KeepAlive'))
+    // jellyfin-mpv-shim passes over an ID that it has had, so it was deaf once the server had restarted.
+    const change = async w => { for (const on of [true, false]) { await api.favourite(film, on); await until('the change', () => news(w, film).at(-1)?.IsFavorite === on) } }
+    await change(w); await server.restart(); await until('the server', async () => (await api.get('/Users/Me')).status === 200); const again = await until('a new socket', () => listen(api)); await change(again)
+    const ids = [...w.heard, ...again.heard].map(m => m.MessageId); assert.deepEqual(ids, [...new Set(ids)])
   })
   test('LIVE-3 what is watched on one device is heard on the others', async () => {
     const phone = await api.as('phone'), mine = [await listen(api), await listen(phone)], theirs = await listen(guest)
