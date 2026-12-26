@@ -283,7 +283,8 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
             if picture.last && !picture.nearest {
                 let fits = match g.mode {
                     .Exact => picture.at_us <= g.at_us + NEARLY_US
-                    .Snap { slack_us } => picture.at_us <= g.at_us + slack_us + NEARLY_US && picture.at_us + slack_us + NEARLY_US >= g.at_us
+                    // How long before it is no fault: the picture of a place may have begun well before it.
+                    .Snap { slack_us } => picture.at_us <= g.at_us + slack_us + NEARLY_US
                     .Glance => true
                 }
                 if !fits { return .None }
