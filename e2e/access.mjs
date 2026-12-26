@@ -167,7 +167,7 @@ export const CALLS = {
   'GET videos/*/*/subtitles/#/stream.': row('user', c => `/Videos/${c.film}/${c.film}/Subtitles/99/Stream.vtt`, FOR_ALL),
   'GET videos/*/*/subtitles/#/#/stream.': row('user', c => `/Videos/${c.film}/${c.film}/Subtitles/99/0/Stream.vtt`, FOR_ALL),
   // 404 on Jellyfin, which has no such call.
-  'GET peebee/videos/*/key': row('user', c => `/Peebee/Videos/${c.film}/Key?at=0`, { jellyfin: 'anyone' }),
+  'GET peebee/videos/*/stream': row('user', c => `/Peebee/Videos/${c.film}/stream?at=0`, { jellyfin: 'anyone' }),
   'GET videos/*/trickplay/#/': row('user', video('/Trickplay/320/tiles.m3u8')),
   'DELETE videos/activeencodings': row('user', '/Videos/ActiveEncodings?playSessionId=access&deviceId=access'),
 
