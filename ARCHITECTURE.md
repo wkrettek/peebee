@@ -28,6 +28,7 @@ e2e/  perf/        tests and measurements
 | `system.blood` | what the server says about itself |
 | `devices.blood` | who is signed in on what, when they were last here, and what they play |
 | `scripts.blood` | API keys, and what someone who has one may ask for |
+| `quick.blood` | Quick Connect: signing in with a code that somebody else confirms |
 | `activity.blood` | what happened: who signed in, who watched what |
 | `log.blood` | the log, which also goes to a file for each day |
 | `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |
@@ -274,6 +275,9 @@ Draw them with `poster()` in `browse.blood`.
 
 **Clients don't have to wait for the server.** Real Jellyfin can serve the web client and answer the
 native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
+
+A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with
+the picture. The folder is emptied when it holds more than 10,000. `perf/native.mjs` measures the native client.
 
 ## What we learned about Blood 0.0.22
 
