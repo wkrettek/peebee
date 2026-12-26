@@ -5,13 +5,13 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
-import { Server } from './server.mjs'
+import { Server, TARGET } from './server.mjs'
 import { screenSaver } from './saver.mjs'
 
 let server, api, door, person, app
@@ -22,11 +22,14 @@ class Door {
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
+      if (d.desk && /^\/Peebee\/Report/.test(req.url)) return d.report(req, res)
       // As a proxy does whose server is gone.
       if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
       const pass = () => {
         const u = new URL(target), grow = d.grows?.test(req.url)
         const up = request({ host: u.hostname, port: u.port, method: req.method, path: req.url, headers: grow ? { ...req.headers, 'accept-encoding': 'identity' } : req.headers }, async r => {
+          // The server made the change. Only the proxy saw its answer.
+          if (d.dropReply?.test(req.url)) { d.dropReply = null; r.resume(); res.writeHead(502); return res.end() }
           // Hold the answer, so it still says what was true before a later request.
           if (d.holdReply?.test(req.url)) {
             d.holdReply = null
@@ -47,11 +50,21 @@ class Door {
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
   }
+  /// Stands in for the part of the server that sends reports. `desk` is `{ on, says, got }`: what it answers, and what it was sent.
+  async report(req, res) {
+    const say = o => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
+    if (req.method === 'GET') return say({ On: this.desk.on ?? true, To: 'someone/peebee', Token: !!this.desk.token })
+    const body = Buffer.concat(await req.toArray()).toString()
+    if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
+    if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: `This goes out\n${body}` })
+    this.desk.got.push(body); say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
+  }
   /// Keeps requests whose address looks like this waiting, until `open`.
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.loses = this.grows = null }
+  mend() { this.shut = this.lost = false; this.loses = this.grows = this.desk = null }
+  mend() { this.shut = this.lost = false; this.loses = this.grows = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -229,6 +242,8 @@ const unset = (title, fn) => test(`${title} [${CLIENT}]`, { timeout: 60000 }, as
     const f = join(process.env.E2E_SHOTS ?? '/tmp', `${CLIENT}-${title.split(' ')[0]}.png`); await app?.screenshot(f).then(() => { e.message += `\n(screen: ${f})` }).catch(() => {}); throw e
   } finally { await person.leave(); person = app = null; await s.close() }
 })
+/// Makes the first account without the app. Jellyfin has nobody to name until it is asked who that is.
+const account = async s => { await fetch(`${s.url}/Startup/User`); return (await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status }
 const create = async (name, pass, again = pass) => { await app.fill('Name', name); await app.fill('Password', pass); await app.fill('Password again', again); await app.click('Create account', 'button') }
 /// Goes down to a folder from the top, as a person would.
 const walk = async path => {
@@ -249,16 +264,51 @@ unset('APP-1070 someone who already uses Jellyfin is told how to move', async s 
   await app.click('I already use Jellyfin', 'button'); await app.see('Move in from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin');
   await app.click('I have done that', 'button'); await app.see('Nothing has moved in yet'); await app.click('Back', 'button'); await app.see('Welcome to Peebee', { role: 'heading' }); await app.click('I already use Jellyfin', 'button')
   // It is set up now, as after a move.
-  await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' }); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
+  await account(s); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
   await app.click('I have done that', 'button'); await app.see('Sign in as you did in Jellyfin'); await app.fill('Name', 'fin'); await app.fill('Password', 'Reef-Pass'); await app.click('Sign in', 'button'); await app.see('Home', { role: 'heading' })
 })
+unset('APP-1240 a folder behind a closed one', async () => {
+  // What is asked for a home folder that the server may not look into. This server may look everywhere, but there is no such one.
+  const films = realpathSync(join(MEDIA, 'movies')); await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
+  await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); await app.fill('Find a folder', '/home/nobody-lives-here/Videos'); await app.click('Open /home/nobody-lives-here/Videos', 'button'); await app.see("Can't open that folder. The server may not be allowed to read it."); await until('the command', async () => (await app.text()).join(' ').includes('sudo setfacl -m u:peebee:x /home/nobody-lives-here'), 3000)
+  await app.fill('Find a folder', films); await app.see(`Open ${films}`, { role: 'button' }); await app.key('enter'); await app.see(`Folder: ${films}`); assert.ok(!(await app.text()).join(' ').includes('setfacl')); await app.click('Add library', 'button'); await app.see('Red Tide', { role: 'button', ms: 20000 })
+})
 unset('APP-1230 setting up goes on from where it stopped', async s => {
-  assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
+  assert.equal(await account(s), 204)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
 })
 unset('APP-1230 someone else made the account', async s => {
-  assert.equal((await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status, 204)
+  assert.equal(await account(s), 204)
   await create('ann', 'Other-Pass'); await app.see('Wrong name or password'); await app.see('Sign in', { role: 'button' })
+})
+scenario('APP-711 changing my password keeps only this device signed in', async () => {
+  const made = (await api.post('/Users/New', { Name: 'lily', Password: 'Lily-Pass' })).json
+  try {
+    const other = await api.as('tablet', 'lily', 'Lily-Pass')
+    await signIn('lily', 'Lily-Pass'); await app.click('Change password', 'button')
+    await app.fill('Current password', 'Lily-Pass'); await app.fill('New password', 'River-Pass'); await app.fill('New password again', 'different')
+    for (const box of ['Current password', 'New password', 'New password again']) assert.equal((await app.find(box)).secret, true)
+    assert.doesNotMatch(JSON.stringify(await app.controls()), /Lily-Pass|River-Pass|different/)
+    await app.click('Save password', 'button'); await app.see("The passwords don't match")
+    await app.fill('New password again', 'River-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
+    assert.equal((await other.get('/Users/Me')).status, 401)
+    await app.click('Done', 'button'); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
+    await api.as('tablet', 'lily', 'River-Pass')
+  } finally { await api.del(`/Users/${made.Id}`) }
+})
+scenario('APP-712 resetting someone else’s password signs them out', async () => {
+  const made = (await api.post('/Users/New', { Name: 'pond', Password: 'Pond-Pass' })).json
+  try {
+    const viewer = await api.as('tv', 'pond', 'Pond-Pass')
+    await home(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    assert.equal(await app.find('Reset password', 'button'), undefined)
+    await app.click('Back', 'button'); await app.click('pond', 'button'); await app.click('Reset password', 'button')
+    await app.fill('New password', 'Lake-Pass'); assert.equal(await app.find('Current password'), undefined)
+    await app.fill('New password again', 'Lake-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
+    assert.equal((await viewer.get('/Users/Me')).status, 401)
+    await app.click('Done', 'button'); await app.see('pond', { role: 'heading' })
+    await api.as('tv', 'pond', 'Lake-Pass')
+  } finally { await api.del(`/Users/${made.Id}`) }
 })
 unset('APP-42 APP-43 the first library', async s => {
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await walk(`${MEDIA}/movies`); await app.see(`Folder: ${MEDIA}/movies`)
@@ -266,7 +316,7 @@ unset('APP-42 APP-43 the first library', async s => {
   assert.equal((await app.find('Library name', 'textbox')).value, 'Films'); await app.click('Add library', 'button')
   await app.see('Home', { role: 'heading' }); await app.see('Red Tide', { role: 'button', ms: 20000 }); await app.see('Films', { role: 'button' })
   await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
-  await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
+  await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
 scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
   await home(); await app.click('People', 'button'); await app.see(USER, { role: 'button' })
@@ -290,6 +340,30 @@ scenario('APP-44 only administrators add libraries', async () => {
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
   try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
+scenario('APP-1310 installed plugins and what they may do', async () => {
+  const open = async () => { await app.click('Plugins', 'button'); await app.see('Plugins', { role: 'heading' }) }
+  await home(); await open()
+  // The reference has its own plugins. Leave them as they are.
+  if (TARGET === 'jellyfin') { await app.see((await api.get('/Plugins')).json[0].Name); return }
+  await app.see('No plugins installed'); await app.click('Back', 'button')
+  const folder = join(server.dir, 'plugins', 'bells')
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, 'plugin.toml'), 'name = "Bells"\nversion = "1.0"\napi = 1\nwants = ["film.finished"]\n[needs]\nread = ["watched"]\nweb = ["notify.example"]\n')
+  writeFileSync(join(folder, 'main.lua'), '')
+  try {
+    const state = async () => (await api.get('/Plugins')).json.find(p => p.Name === 'Bells').Status
+    await open(); await app.see('Bells'); await app.see('Enable Bells', { role: 'button' })
+    assert.match((await app.text()).join(' '), /hears who watches what.*talks to notify\.example/); assert.equal(await state(), 'Disabled')
+    await app.click('Enable Bells', 'button'); await app.see('Disable Bells', { role: 'button' }); assert.equal(await state(), 'Active')
+    door.loses = /\/Disable$/i
+    await app.click('Disable Bells', 'button'); await app.see("Couldn't change the plugin"); door.mend()
+    await app.see('Disable Bells', { role: 'button' }); assert.equal(await state(), 'Active')
+    // This time the change goes through and only its answer is lost. Show what was saved, without replaying it.
+    door.dropReply = /\/Disable$/i
+    await app.click('Disable Bells', 'button'); await app.see('Enable Bells', { role: 'button' }); assert.equal(await state(), 'Disabled')
+    assert.equal(door.log.filter(s => /POST .*\/Disable$/i.test(s)).length, 1); assert.equal(await app.find("Couldn't change the plugin"), undefined)
+  } finally { rmSync(folder, { recursive: true, force: true }); rmSync(folder + '.json', { force: true }) }
+})
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
   const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
   try {
@@ -305,7 +379,7 @@ scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
     await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
     await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // They see it at once, and have no such button.
-    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
+    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined); assert.equal(await app.find('Plugins', 'button'), undefined)
   } finally { await api.del(`/Users/${kid.Id}`) }
 })
 
@@ -387,7 +461,21 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await home(); await library('Shows'); await app.click('Fin Tales', 'button')
   const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
   assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
-  await app.click('Fin Tales S01E02', 'button'); await app.see('Play', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+  await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+})
+scenario('APP-10 APP-12207 going on with a show', async () => {
+  const all = await api.episodes(), next = async (button, name) => {
+    // The page asks the server again each time it is opened, so what was seen before may show for a moment.
+    await app.click('Fin Tales', 'button'); await until(`${name} beside "${button}"`, async () => { const at = await app.find(button, 'button'); return at && (await app.controls()).some(c => c.name === name && c.role !== 'button' && Math.abs(c.y - at.y) < 20) }, 5000)
+  }
+  const out = async () => { await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' }) }
+  await home(); await library('Shows'); await next('Play', 'Fin Tales S01E01'); await out()
+  // Our episodes are short, and the server usually remembers no place in those.
+  const usual = (await api.get('/System/Configuration')).json; await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
+  try { await api.watchTo(all[0].Id, 4) } finally { await api.post('/System/Configuration', usual) }
+  await next('Resume from 0:04', 'Fin Tales S01E01'); await out(); await app.click('Back', 'button'); await app.see('Continue watching', { role: 'heading' })
+  assert.equal((await app.buttons()).filter(b => b === 'Fin Tales S01E01').length, 1); assert.equal(await app.find('Next up'), undefined); await library('Shows')
+  await api.watched(all[0].Id); await api.watched(all[1].Id); await next('Play', 'Fin Tales S02E01'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.see('Fin Tales S02E01'); await app.key('escape'); await app.see('Season 1', { role: 'heading' })
 })
 scenario('APP-17 a poster is shown when there is one', async () => {
   const before = door.log.length; await home(); await library('Movies')
@@ -408,7 +496,7 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
 })
 
 if (CLIENT === 'web') {
-  scenario('APP-790 play an album, then start with a song', async () => {
+  scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
     assert.equal((await api.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
       LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -417,16 +505,34 @@ if (CLIENT === 'web') {
     try {
       const songs = async () => (await api.items('recursive=true&includeItemTypes=Audio')).Items
       await scan(api, 'four songs', async () => (await songs()).filter(i => i.RunTimeTicks > 0).length === 4)
+      const audioPlans = []
+      await app.page.route('**/PlaybackInfo?*', async route => {
+        const req = route.request(), body = req.postDataJSON()
+        if (body?.DeviceProfile?.DirectPlayProfiles?.some(profile => profile.Type === 'Audio')) audioPlans.push(body)
+        await route.continue()
+      })
+      await app.page.evaluate(() => localStorage.setItem('peebee.kept', JSON.stringify({ quality: 420000 })))
+      await app.page.reload()
       await home(); await library('Records')
       await app.click('Low Water', 'button')
       await app.click('Play album', 'button')
       await app.see('Sand Flats', { role: 'heading' }); await moves()
+      await app.see('Next song', { role: 'button' })
       await app.see('The Ferry', { role: 'heading', ms: 15000 }); await moves()
+      assert.equal(await app.find('Next song', 'button'), undefined)
       await app.see('Play album', { role: 'button', ms: 15000 })
+      await app.click('Play album', 'button')
+      await app.see('Sand Flats', { role: 'heading' }); await moves()
+      await app.click('Pause', 'button')
+      await app.click('Next song', 'button')
+      await app.see('The Ferry', { role: 'heading' }); await moves()
+      await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
       await app.click('Back', 'button'); await app.click('Wind Map', 'button')
       await app.click('East Wind', 'button')
       await app.see('East Wind', { role: 'heading' }); await moves()
       await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+      assert.equal(audioPlans.length, 5)
+      assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
     } finally { await api.del('/Library/VirtualFolders?name=Records') }
   })
 }
@@ -543,7 +649,10 @@ scenario('APP-1118 a list can be deleted', async () => {
   const mine = (await api.post('/Playlists', { Name: 'Mine', Ids: [Id], UserId: api.userId })).json.Id, theirs = (await kid.post('/Playlists', { Name: 'Theirs', Ids: [Id], UserId: kid.userId })).json.Id
   try {
     await signIn('minnow', 'Minnow-Pass'); await app.see('Playlists', { role: 'button' }); await library('Playlists'); await app.click('Mine', 'button'); await app.see('Play all', { role: 'button' }); await app.see('Red Tide', { role: 'button' }); assert.equal(await app.find('Delete playlist'), undefined)
-    await app.click('Back', 'button'); await app.click('Theirs', 'button'); await app.click('Delete playlist', 'button'); await app.see('Delete this playlist? The films in it stay.'); await app.click('Keep it', 'button'); await app.see('Play all', { role: 'button' }); assert.equal(await names(), 'Mine,Theirs')
+    await app.click('Back', 'button')
+    // While the list isn't there yet, neither button is. Otherwise the second one would move the first.
+    door.hold(/Playlists\/\w+\/Items/i); await app.click('Theirs', 'button'); await until('its own page', () => door.log.some(l => l.includes(`/Items/${theirs}?`)), 5000); await sleep(300); assert.equal(await app.find('Delete playlist'), undefined); door.open() // sleep: long enough to draw it
+    await app.click('Delete playlist', 'button'); await app.see('Delete this playlist? The films in it stay.'); await app.click('Keep it', 'button'); await app.see('Play all', { role: 'button' }); assert.equal(await names(), 'Mine,Theirs')
     await app.click('Delete playlist', 'button'); await app.click('Delete', 'button'); await app.see('Playlists', { role: 'heading' }); await app.see('Mine', { role: 'button' }); await app.gone('Theirs'); assert.equal(await names(), 'Mine'); assert.equal((await api.get(`/Items/${Id}?userId=${api.userId}`)).status, 200)
   } finally { for (const id of [mine, theirs]) await api.del(`/Items/${id}`); await api.del(`/Users/${minnow.Id}`) }
 })
@@ -586,6 +695,52 @@ scenario('APP-34952 another sound track', async () => {
     if (CLIENT === 'web') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
   } finally { await api.del('/Library/VirtualFolders?name=Tongues'); rmSync(dir, { recursive: true, force: true }) }
 })
+const WRONG = 'Something is wrong', wrong = async words => { await app.see('What went wrong?', { role: 'textbox' }); await until('the focus', async () => (await app.find('What went wrong?', 'textbox')).focused, 3000); if (words) await app.fill('What went wrong?', words) }
+scenario('APP-5300 a report in two presses and a sentence', async () => {
+  door.desk = { on: false, got: [] }; await home(); await app.see('Recently added'); assert.equal(await app.find(WRONG), undefined, 'they are switched off')
+  door.desk.on = true; app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await play('Long Drift'); await moves()
+  await app.click(WRONG, 'button'); await wrong('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
+  const [sent] = door.desk.got.map(b => JSON.parse(b)); assert.match(sent.Id, /^[0-9a-f]{32}$/); assert.deepEqual({ ...sent, Id: '' }, { Id: '', Text: 'The picture jumped', Details: false, App: { Build: '0.1.0' } }); assert.equal(door.desk.got.length, 1)
+  await app.click('Close', 'button'); await app.see('Pause', { role: 'button' }); await moves(); assert.ok(door.log.slice(0, n).every(l => !/POST .*Report/.test(l)), 'nothing before the press')
+  // Without the mouse, and with nothing to say.
+  await app.key('F8'); await wrong(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); await app.key('Escape'); await app.see('Pause', { role: 'button' }); assert.equal(JSON.parse(door.desk.got[1]).Text, '')
+})
+scenario('APP-5301 what a report has in it', async () => {
+  door.desk = { got: [] }; await home(); await play('Red Tide'); await app.click(WRONG, 'button'); await wrong('Look')
+  await app.click('Show what is sent', 'button'); await app.see('This goes out'); assert.deepEqual(door.desk.got, []); const text = async () => (await app.text()).join(''); assert.ok(!/System/.test(await text()))
+  await app.click('Add anonymous technical details'); await app.click('Show what is sent', 'button'); await until('the details', async () => /System/.test(await text()), 5000); await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
+  const [sent] = door.desk.got, { App, ...rest } = JSON.parse(sent); assert.equal(rest.Details, true); assert.equal(rest.ItemId, (await movie('Red Tide')).Id); assert.deepEqual(Object.keys(App), ['Name', 'Build', 'System', 'Screen', 'Driver', 'Page', 'Player', 'Method', 'Crash'])
+  assert.equal(App.Page, 'player'); assert.match(App.Player, /^playing at \d+ s of \d+$/); assert.match(App.Screen, /\d+x\d+/); assert.ok(App.System); if (CLIENT === 'native') assert.ok(App.Driver); assert.equal(App.Crash, '')
+  // A short name of a computer can be a part of a chip's.
+  for (const secret of ['Red Tide', 'red tide', USER, ...hostname().length > 3 ? [hostname()] : [], door.url, new URL(door.url).host, api.token, person.home]) assert.ok(!sent.includes(secret), `${secret} is in ${sent}`)
+  // It stays ticked.
+  await app.click('Close', 'button'); await app.click(WRONG, 'button'); await wrong(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); assert.equal(JSON.parse(door.desk.got[1]).Details, true)
+})
+scenario('APP-5302 a report that can\'t go out now', async () => {
+  const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(WRONG, 'button'); await wrong('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
+  app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen(); await until('the third', () => door.desk.got.length === 3, 10000)
+  assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
+  // Only GitHub's page is opened.
+  const opened = join(person.home, 'opened'); if (CLIENT === 'web') await app.page.evaluate(() => { window.open = u => { window.opened = u } }); const what = async () => CLIENT === 'web' ? await app.page.evaluate(() => window.opened) : existsSync(opened) ? readFileSync(opened, 'utf8').trim() : undefined
+  if (CLIENT === 'native') { const tools = join(person.home, 'tools'), path = process.env.PATH; mkdirSync(tools); writeFileSync(join(tools, 'xdg-open'), `#!/bin/sh\nprintf %s "$1" >'${opened}'\n`, { mode: 0o755 }); process.env.PATH = `${tools}:${path}`; try { app = await person.reopen() } finally { process.env.PATH = path } }
+  door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(WRONG, 'button'); await wrong('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
+  door.desk.says = { ...later, State: 'Open' }; await app.click(WRONG, 'button'); await wrong('Two'); await app.click('Send', 'button'); await app.see('Open GitHub', { role: 'button' }); await until('the page', async () => await what() === later.Url, 5000)
+})
+scenario('APP-5304 the server\'s token', async () => {
+  const SET = 'Let the server send reports by itself', other = (await api.post('/Users/New', { Name: 'urchin', Password: 'Urchin-Pass' })).json; door.desk = { got: [] }
+  try {
+    await home(); await app.click(WRONG, 'button'); await wrong(); await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
+    await app.click('Save', 'button'); await app.see('The server sends reports by itself now.'); assert.equal(door.desk.token, 'github_pat_11SECRET')
+    await app.click('Change how reports are sent', 'button'); await app.click('Remove the token', 'button'); await app.see('The server has no token any more.'); assert.equal(door.desk.token, ''); await app.see(SET, { role: 'button' }); await app.click('Cancel', 'button')
+    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(WRONG, 'button'); await wrong(); assert.equal(await app.find(SET), undefined)
+  } finally { await api.del(`/Users/${other.Id}`) }
+})
+if (CLIENT === 'native') {
+  scenario('APP-5303 after a crash', async () => {
+    door.desk = { got: [] }; await home(); await app.see(WRONG, { role: 'button' }); const gone = new Promise(r => app.proc.on('exit', r)); app.proc.kill('SIGKILL'); await gone; app = await person.reopen()
+    await app.see('Peebee ended by itself the last time. Do you want to tell us?'); await app.click('Cancel', 'button'); await app.see('Movies', { role: 'button' }); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); assert.equal(await app.find('What went wrong?'), undefined, 'only once'); assert.deepEqual(door.desk.got, [])
+  })
+}
 scenario('APP-1112 a smaller quality', async () => {
   // Noise can't be made small, so it has the 3 Mbit/s that it is given.
   const dir = mkdtempSync(join(tmpdir(), 'quality-')), d = join(dir, 'Much To See (2004)'); mkdirSync(d)
@@ -677,9 +832,13 @@ const striped = async (fn, most = 120, before = () => {}) => {
   const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)', f = join(person.home, 'line.png'); mkdirSync(join(dir, name), { recursive: true })
   const part = c => ['-f', 'lavfi', '-t', `${Math.min(most, 40)}`, '-i', `color=${c}:size=320x180:rate=5`], all = most < 120 ? ['red'] : ['red', 'lime', 'blue']
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...all.flatMap(part), '-filter_complex', `concat=n=${all.length}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
-  assert.equal((await addLibrary(api, 'Stripes', 'movies', dir)).status, 204)
+  const jellyfin = process.env.TARGET === 'jellyfin'
+  // Jellyfin only makes previews when it is told to, and all of them beforehand.
+  assert.equal((await (jellyfin ? api.post('/Library/VirtualFolders?name=Stripes&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: dir }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } }) : addLibrary(api, 'Stripes', 'movies', dir))).status, 204)
   try {
-    await scan(api, 'Striped', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0)); before()
+    const one = async () => (await api.movies()).Items.find(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0); await scan(api, 'Striped', one)
+    if (jellyfin && most === 120) { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await api.item((await one()).Id)).Trickplay ?? {}).length > 0) }
+    before()
     const from = door.log.length; await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
     const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await moves(); await app.click('Pause', 'button'); await app.see('Play', { role: 'button' })
     const bar = await app.see('Position'), at = s => ({ x: bar.x + 7 + (bar.w - 14) * s / most, y: bar.y + bar.h / 2 })
@@ -826,7 +985,7 @@ scenario('APP-1220 the keys and the click that people know from other players', 
 scenario('APP-1223 the volume stays as it was', async () => {
   const level = async () => (await app.see('Volume', { role: 'slider' })).value, is = want => until(`the volume at ${want}`, async () => await level() === want, 3000)
   // What the browser really plays. The native client's ffmpeg can't be asked.
-  const heard = async want => { if (CLIENT === 'web') assert.ok(Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001) }
+  const heard = async want => { if (CLIENT === 'web') await until(`${want} to be heard`, async () => Math.abs(await app.page.evaluate(() => document.querySelector('video').volume) - want) < 0.001, 1000) }
   await home(); await play('Long Drift'); await is('100%'); for (let i = 0; i < 6; i++) await app.key('down')
   await is('70%'); await heard(0.7); await app.key('up'); await is('75%'); await app.key('m'); await is('0%'); await heard(0); await app.click('Unmute', 'button'); await is('75%'); await heard(0.75)
   const c = await app.find('Volume'); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2); await is('50%'); await app.click('Mute', 'button'); await is('0%')
@@ -856,7 +1015,8 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
   const art = await fetch(o.poster); assert.equal(art.status, 200); assert.match(art.headers.get('content-type'), /^image/)
   await app.press('toggle'); await app.see('Play', { role: 'button' }); await is('a pause', o => !o.going); await app.press('toggle'); await app.see('Pause', { role: 'button' }); await is('it to go on', o => o.going)
   await app.press('seek', 5); await until('5 s', async () => Math.abs(await app.position() - 5) <= 1.5, 4000); await app.press('skip', 10); await until('15 s', async () => await app.position() >= 14, 4000); await is('the jump', o => o.at >= 14)
-  await app.press('stop'); await app.see('Mark watched', { role: 'button' }); await until('no film', async () => !(await app.outside()), 5000)
+  // Jellyfin counts so short a film as watched by now (DIFF-10).
+  await app.press('stop'); await until('the page', async () => await app.find('Mark watched', 'button') ?? await app.find('Mark unwatched', 'button'), 10000); await until('no film', async () => !(await app.outside()), 5000)
 })
 scenario('APP-1226 a lost place comes back', async () => {
   const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }

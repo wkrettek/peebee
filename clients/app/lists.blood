@@ -43,7 +43,9 @@ fn list_actions(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
         }
         return
     }
-    let full = a.shelf("library/$id") is .Some(s) && !s.items.is_empty()
+    // Not before the list is in, or "Play all" would push the other button away from under a finger.
+    let .Some(s) = a.shelf("library/$id") else { return }
+    let full = !s.items.is_empty()
     if full || mine { v.row("list-actions", ui.Box { gap: BESIDE }) { mut v =>
         if full { button(mut v, "all", "Play all", .PlayAll(id.clone())) }
         if mine { button(mut v, "ask", "Delete $name", .AskDelete(id.clone())) }

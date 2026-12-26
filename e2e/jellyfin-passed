@@ -158,7 +158,7 @@ a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
 c972472d49903035 VER-5 previews of each version
 b94e67b3134a01cc VER-6 DIFF-7700 versions of an episode
 4936ca8e48b45536 DIFF-777 DIFF-778 versions named in other ways
-f5e3055332b16298 MUSIC-1 MUSIC-2 MUSIC-3 DIFF-790 scanning, browsing and playing original songs
+d2fd4c664879cfad MUSIC-1 MUSIC-2 MUSIC-3 MUSIC-4 DIFF-790 scanning, playing and reading lyrics from original songs
 844dd92bf73a291a TRACK-1 DIFF-772 settings are kept
 6526541d8fff070e TRACK-2 the sound
 53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
@@ -250,6 +250,7 @@ ec45c67bd134707a LIST-1 LIST-2 making and changing a playlist
 e8ae30b5fc9874ba LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it
 dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
 bc23c010d7bb4584 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
+a9916298c554628d LIST-1 DIFF-759 a playlist in a playlist
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
 c24abe9e90b201c8 LIB-19 names that look like commands, SQL or HTML
@@ -267,10 +268,12 @@ f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 9bcfd44926b92055 LIB-18 a running time is how long a film plays
 e622b8196383fcd8 DIFF-19 a film replaced by a better copy
-ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
+39bebf3fa75a635a SHOW-6 SHOW-7 DIFF-20 DIFF-1168 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
+61929beb6497e970 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 DIFF-5081 shows kept in other ways
 a13f0e63681dddb1 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 shows kept in other ways
+5c69034563b80420 SHOW-17 DIFF-1167 a show with a folder for each season
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 21e695d92d2e5e74 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
@@ -290,6 +293,8 @@ e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing wh
 36a2193d6ab74714 IMG-760 IMG-761 IMG-762 DIFF-767 DIFF-768 DIFF-769 backdrops, logos and the pictures of episodes
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
+097c4bbaed1f05e3 IMG-763 IMG-764 DIFF-7602 DIFF-7603 uploading and deleting other pictures, and the list of them
+b1afee04174f7837 IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page
 731f31b0983bacac IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
@@ -307,5 +312,5 @@ f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
 4914db55133b3e83 PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished
 6b9cbb3e954300f1 PLUG-3 PLUG-4 it does only what an administrator agreed to
 a3a159b3ad5d6718 PLUG-6 no table and no answer is too deep for it
-da5d15d85203d90f PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices
-d5c1cc7a157a7d04 PLUG-2 what else it hears of
+8858b82900de0b40 PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices
+588361135a42e931 PLUG-2 what else it hears of
