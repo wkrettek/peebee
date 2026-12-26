@@ -34,7 +34,6 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | ID | Case | Jellyfin 12.4 | Peebee | Why |
 |---|---|---|---|---|
 | DIFF-1 | Video file or subtitle requested without a token | sends it | 401 | Anyone who learns an item's ID could otherwise download the film |
-| DIFF-790 | A static song stream is requested without a token | sends it | 401 | Song files require a sign-in just like films |
 | DIFF-2 | Deleting the only administrator | 500, and signs them out | 400, nothing changes | A refusal shouldn't have side effects |
 | DIFF-3 | A subtitle track that doesn't exist | 500 | 404 | It's a wrong request, not a server fault |
 | DIFF-4 | An HLS segment past the end | 200 | 404 | Same |
@@ -103,6 +102,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
 | DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
+| DIFF-790 | A static song stream is requested without a token | sends it | 401 | Song files require a sign-in just like films |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
