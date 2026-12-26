@@ -269,6 +269,13 @@ static int decode_to(Film *f, int64_t target, int before_first) {
     unsigned missing = 0;
     int last_packet_key = 0;
     avcodec_flush_buffers(f->codec);
+    if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
+        // FFmpeg 8.1.4 can leave pictures in HEVC's output queue after
+        // flushing, especially when the last seek drained near EOF.
+        // Discard those before feeding the first packet of the new seek.
+        while (avcodec_receive_frame(f->codec, f->frame) == 0)
+            av_frame_unref(f->frame);
+    }
     av_frame_unref(f->best);
     for (;;) {
         pthread_mutex_lock(&lock);

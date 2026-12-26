@@ -80,6 +80,14 @@ try {
     execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', plain, '-frames:v', '48', '-pix_fmt', 'yuv420p10le',
       '-c:v', 'libx265', '-x265-params', 'pools=none:frame-threads=1:log-level=error', deep])
     execFileSync(pressure, [REAL, deep, 'deep'], { timeout: 15000 })
+    // Two seeks with the first near EOF, leaving pictures in the decoder.
+    for (const container of ['mp4', 'mkv', 'ts']) {
+      const short = join(dir, `short-hevc.${container}`)
+      execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=0.8',
+        '-threads:v', '1', '-g', '8', '-c:v', 'libx265', '-preset', 'ultrafast',
+        '-x265-params', 'pools=none:frame-threads=1:log-level=error', short])
+      execFileSync(pressure, [REAL, short, container === 'mp4' ? 'hevc-mp4' : 'hevc'], { timeout: 15000 })
+    }
     writeFileSync(unsupported, Buffer.alloc(4096))
     execFileSync(pressure, [REAL, unsupported, 'unsupported'], { timeout: 15000 })
     // PCM puts the cues and the goal many blocks past the opening read.

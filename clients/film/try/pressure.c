@@ -135,6 +135,7 @@ int main(int argc, char **argv) {
     stall = !strcmp(argv[3], "stall");
     int room = !strcmp(argv[3], "room"), large_room = !strcmp(argv[3], "large-room");
     int dynamic = room || large_room;
+    int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
     size_t capacity = dynamic ? FILM_POOL_BYTES : SLOT_BYTES;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
@@ -179,7 +180,7 @@ int main(int argc, char **argv) {
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
         .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : 1,
         .picture_bytes = dynamic ? 0 : SLOT_BYTES,
-        .sound_frames = 1, .max_width = 512, .max_height = 16 } });
+        .sound_frames = 1, .max_width = hevc ? 96 : 512, .max_height = hevc ? 64 : 16 } });
     if (dynamic) {
         FilmMessage track = until(FILM_KIND, &loan);
         assert(track.track_info.width == 512 && track.track_info.height == 16);
@@ -197,6 +198,20 @@ int main(int argc, char **argv) {
         send_message((FilmMessage){ .kind = FILM_HAVE, .have = { .loan = ++loan } });
         m = read_message();
         assert(m.kind == FILM_BACK && m.back.loan == loan);
+    } else if (hevc) {
+        // Leaving a delayed picture in HEVC's output queue used to make
+        // the next backward seek use the previous seek's timestamp.
+        int mp4 = !strcmp(argv[3], "hevc-mp4");
+        const int64_t goals[] = { mp4 ? 706213 : 709977, mp4 ? 44285 : 594867 };
+        const int64_t times[] = { 680000, mp4 ? 40000 : 560000 };
+        until(FILM_READY, &loan);
+        for (unsigned i = 0; i < 2; ++i) {
+            jump(i + 1, goals[i]);
+            FilmMessage m = until(FILM_PICTURE, &loan);
+            assert(m.run == i + 1 && (m.picture.flags & FILM_FINAL));
+            assert(m.picture.at_us == times[i] && !(m.picture.flags & FILM_NEAREST));
+            send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
+        }
     } else if (!strcmp(argv[3], "deep")) {
         until(FILM_READY, &loan);
         jump(1, 1250000);
