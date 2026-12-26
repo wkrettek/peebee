@@ -11,6 +11,8 @@ enum Stage {
     Open { words: str, long: bool }
     /// There is no line. It goes later.
     Later
+    /// An administrator is asked for the server's token.
+    Token
 }
 
 /// What the answer of [[Do.Gather]] is for.
@@ -20,6 +22,8 @@ enum After { Nothing, Show, Send }
 struct Complaint {
     /// Where reports go, or empty if this server can't send any.
     to: str = "", asked: bool = false
+    /// Whether the server can send by itself, the token as it is typed, and what became of it.
+    able: bool = false, token: ui.TextField = ui.TextField {}, said: str = ""
     open: bool = false, stage: Stage = .Writing
     words: ui.TextField = ui.TextField {}
     /// Whether the film went on when the box opened.
@@ -66,6 +70,7 @@ fn App.got_reports(mut a: App, status: u64, body: str) {
     let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
     if !truth(v, "On") { return }
     a.report.to = text(v, "To")
+    a.report.able = truth(v, "Token")
     for old in a.likes.unsent { a.ask(.Resent { body: old.clone() }, "POST", "/Peebee/Report", old) }
     if a.host.crashed && !a.report.to.is_empty() && !a.player.open {
         a.host.crashed = false
@@ -85,7 +90,7 @@ fn App.resent(mut a: App, body: str, status: u64, answer: str) {
 
 fn App.open_report(mut a: App) {
     if !a.reports() { return }
-    let r = Complaint { to: a.report.to.clone(), asked: true, open: true }
+    let r = Complaint { to: a.report.to.clone(), able: a.report.able, asked: true, open: true }
     if a.player.open && a.player.going && !a.player.failed {
         a.toggle()
         r.was = true
@@ -97,7 +102,32 @@ fn App.close_report(mut a: App) {
     if !a.report.open { return }
     a.report.open = false
     a.report.words.set("")
+    a.report.token.set("")
     if a.report.was && a.player.open && !a.player.going { a.toggle() }
+}
+
+fn App.set_up_reports(mut a: App) {
+    if !a.report.open || !a.me.admin { return }
+    a.report.stage = if a.report.stage is .Token { .Writing } else { .Token }
+    a.report.token.set("")
+    a.report.said = ""
+    a.aim = ui.key("report").child("form").child(if a.report.stage is .Token { "token" } else { "words" })
+}
+/// Gives the token to the server, which never shows it again. The app forgets it at once.
+fn App.keep_token(mut a: App, gone: bool) {
+    let token = a.report.token.value.trim().clone()
+    if a.report.stage != .Token || !gone && token.is_empty() { return }
+    a.report.token.set("")
+    a.ask(.Token { gone }, "POST", "/Peebee/Report/Settings", "{\"Token\":${std.json.encode<str>(if gone { "" } else { token })}}")
+}
+fn App.token_kept(mut a: App, gone: bool, status: u64) {
+    if status != 204 {
+        a.report.said = if status == 0 { "Can't reach the server" } else { "The server didn't take it. Is all of the token there?" }
+        return
+    }
+    a.report.able = !gone
+    a.report.said = if gone { "The server has no token any more." } else { "The server sends reports by itself now." }
+    if a.report.stage is .Token { a.report.stage = .Writing }
 }
 
 fn App.gather(mut a: App, after: After) {
@@ -189,6 +219,11 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         button(mut v, "show", "Show what is sent", .ShowReport)
                         button(mut v, "close", "Cancel", .CloseReport)
                     }
+                    if a.me.admin { button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, .SetUpReports) }
+                    if !r.said.is_empty() {
+                        say(mut v, "kept", r.said, ui.Style { font: small })
+                        v.describe(0, STATUS)
+                    }
                     if !r.preview.is_empty() { v.scroll("preview", ui.Box { h: .Fixed(std.num.min(v.height() * 0.4, 320.0)), gap: 2.0 }) { mut v =>
                         let all = r.preview.split("\n")
                         for n in 0..all.len() { lines(mut v, "said-$n", if all[n].is_empty() { " " } else { all[n] }, small, room) }
@@ -198,6 +233,23 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     heading(mut v, "title", "Sent, thank you")
                     if number > 0 { lines(mut v, "number", "It is number $number.", font, room) }
                     button(mut v, "close", "Close", .CloseReport)
+                }
+                .Token => {
+                    v.key(.Enter, ui.Mods {}, .KeepToken { gone: false })
+                    heading(mut v, "title", "Let the server send reports by itself")
+                    lines(mut v, "why", if r.able { "It has a token from GitHub, so everybody at home can send a report without an account there. A new one takes its place." } else { "With a token from GitHub, everybody at home can send a report without an account there. The guide \"When something goes wrong\" says how to make one that can do nothing else." }, font, room)
+                    caption(mut v, "token-is", "GitHub token", t)
+                    v.text_field("token", "GitHub token", mask(r.token), field(r.token, t, mut v), { move c => .ReportToken(move c) })
+                    lines(mut v, "safe", "Only the server keeps it, and nobody can read it back.", small, room)
+                    if !r.said.is_empty() {
+                        say(mut v, "kept", r.said, ui.Style { font: small })
+                        v.describe(0, ALERT)
+                    }
+                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
+                        kind_button(mut v, "keep", "Save", ui.kit.ButtonStyle { kind: .Primary }, "", .KeepToken { gone: false })
+                        if r.able { button(mut v, "gone", "Remove the token", .KeepToken { gone: true }) }
+                        button(mut v, "back", "Cancel", .SetUpReports)
+                    }
                 }
                 .Later => {
                     heading(mut v, "title", "Kept, thank you")
