@@ -1,7 +1,7 @@
 #!/bin/sh
 # Brings out what is on main as a pre-release, for whoever wants the newest and tells us what is wrong with it.
 #   tools/nightly.sh build      the archives, tried on clean systems, and the notes. Needs Docker
-#   tools/nightly.sh publish    puts them on GitHub. .github/workflows/nightly.yml does both after its tests
+#   tools/nightly.sh publish    puts them on GitHub. .github/workflows/nightly.yml does both every night
 set -eu
 cd "$(dirname "$0")/.."
 version=$(tools/version.sh)
