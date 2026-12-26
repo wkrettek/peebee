@@ -320,7 +320,7 @@ pub struct State {
     priv places: Map<Id, u64> = Map.new()
     /// Old cards by file, and their current destination. Kept apart from places: public pictures
     /// and changes to the library must never accept an ID made by another server.
-    priv imported: Map<Id, Id> = Map.new()
+    priv old_ids: Map<Id, Id> = Map.new()
     priv cards: Map<Id, Id> = Map.new()
     /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
     priv children: Map<Id, i64> = Map.new()
@@ -489,7 +489,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     st.scripts = scripts.load()?
     st.task = tasks.load()?
     for r in move sql"SELECT id, path, kind FROM jellyfin_cards".query_as<move_in.Card>()? {
-        st.imported.insert(st.secret.id(r.kind, r.path), stored(r.id)?)
+        st.old_ids.insert(st.secret.id(r.kind, r.path), stored(r.id)?)
     }
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version, seen FROM sessions".query_as<SessionRow>()? {
@@ -617,10 +617,10 @@ priv fn State.arrange(mut st: State) {
     for i in 0..st.items.len() {
         let it = st.items[i]
         st.places.insert(it.id, i)
-        if !st.imported.is_empty() && (it.kind.plays() || it.kind is .Series) {
-            if st.imported.get_cloned(st.secret.id(it.kind.name(), it.path)) is .Some(old) { st.cards.insert(old, it.id) }
+        if !st.old_ids.is_empty() && (it.kind.plays() || it.kind is .Series) {
+            if st.old_ids.get_cloned(st.secret.id(it.kind.name(), it.path)) is .Some(old) { st.cards.insert(old, it.id) }
             for v in it.versions {
-                if st.imported.get_cloned(st.secret.id(it.kind.name(), v.path)) is .Some(old) { st.cards.insert(old, it.id) }
+                if st.old_ids.get_cloned(st.secret.id(it.kind.name(), v.path)) is .Some(old) { st.cards.insert(old, it.id) }
             }
         }
         for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
@@ -1056,7 +1056,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         // It may have had another one while Jellyfin was running, but now apps look for it where that was.
         let _ = tx.exec(sql"DELETE FROM settings WHERE name = 'port'")?
     }?
-    for c in old.cards { st.imported.insert(st.secret.id(c.kind, c.path), stored(c.id)?) }
+    for c in old.cards { st.old_ids.insert(st.secret.id(c.kind, c.path), stored(c.id)?) }
     for (path, f) in old.facts { st.facts.insert(path.clone(), f.clone()) }
     for s in old.seen { st.await(s.path, s.user, s.watch) }
     st.imported = std.mem.take(mut old.details)
