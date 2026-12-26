@@ -7,12 +7,22 @@ priv const VERSION: str = "12.4.0"
 pub const NAME: str = "Peebee"
 priv const PRODUCT: str = "Jellyfin Server"
 
-pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
+pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock } fails { peebee.Refuse } {
     match a.route {
         "GET " | "GET web" => .Some(.Reply(http.Response.empty(302).with_header("Location", "/web/")))
         "GET system/ping" | "POST system/ping" => {
             let j = peebee.J.new()
             j.text(PRODUCT)
+            .Some(j.reply())
+        }
+        // Apps that watch together set their clocks by this.
+        "GET getutctime" => {
+            let now = std.time.format_rfc3339(std.sys.Clock.wall())
+            let j = peebee.J.new()
+            j.open("{")
+            j.s("RequestReceptionTime", now)
+            j.s("ResponseTransmissionTime", now)
+            j.close("}")
             .Some(j.reply())
         }
         "GET system/info/public" => {

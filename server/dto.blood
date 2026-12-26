@@ -31,7 +31,6 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.n("RemoteClientBitrateLimit", 0)
     j.s("AuthenticationProviderId", "Peebee")
     j.s("PasswordResetProviderId", "Peebee")
-    j.s("SyncPlayAccess", "None")
     j.close("}")
     j.close("}")
 }

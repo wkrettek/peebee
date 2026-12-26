@@ -194,6 +194,15 @@ af92c82dbba72b22 SHOW-3 shows count what is left to watch
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
 75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
+6b4c9c2d3aa5f2d8 SYNC-1 a group, and who is in it
+900873c5ce6badb1 SYNC-2 a film starts for everyone at the same moment, once all have loaded it
+68ef21b365308f45 SYNC-3 pausing, going on and jumping
+e1c058939a437d45 SYNC-4 the others wait for whoever has to load, joins or leaves
+9e9690e19696448d DIFF-730 someone whom the others needn't wait for has to load
+b270f9c22bfe1ced SYNC-5 DIFF-731 the list of a group
+dbcdb7f6d1117577 SYNC-6 who may watch together, and what
+a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
+efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 1a249121eeebcbaa LIVE-2 keeping it open
 d85b11216fb7557c LIVE-3 what is watched on one device is heard on the others
@@ -239,7 +248,7 @@ dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
 608a9dc606c8e341 AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
-ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
+9b4dffd38da815d3 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 32ea491f3e992f7d DIFF-11 a library name that is taken
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
@@ -267,9 +276,9 @@ e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing wh
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 097c4bbaed1f05e3 IMG-763 IMG-764 DIFF-7602 DIFF-7603 uploading and deleting other pictures, and the list of them
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
-80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
+5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-b93da629a89d1d9f MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+170d3b92953b6662 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version
