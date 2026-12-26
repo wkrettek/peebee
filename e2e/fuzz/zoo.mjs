@@ -114,7 +114,9 @@ function trial(name) {
   // not. Give OPEN the reference clock for this film alone.
   const origin = name === 'tracks.mkv' ? Math.round(+container.start_time * 1e6) : 'auto'
   if (origin !== 'auto' && !Number.isSafeInteger(origin)) throw Error('missing start time')
-  const args = [helper, file, String(frames.length), String(origin), ...goals.map(String)]
+  // A preview needs a spare slot for FINAL. Keep a one-slot trial too.
+  const slots = name === 'plain.mkv' ? '1' : '2'
+  const args = [helper, file, String(frames.length), String(origin), slots, ...goals.map(String)]
   const r = spawnSync(driver, args, { timeout: 15000, maxBuffer: 16 << 20 })
   if (r.error) throw r.error
   if (r.status === 2 && !r.stdout.length) {

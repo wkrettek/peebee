@@ -16,9 +16,9 @@ static void tell(FilmMessage m) {
     assert(peebee_joint_send(host, (uint8_t *)&m, sizeof m) == 1);
 }
 
-static void copy(FilmMessage m) {
+static void copy(FilmMessage m, unsigned slots) {
     const typeof(m.picture) p = m.picture;
-    assert(p.width && p.width <= SIDE && p.height && p.height <= SIDE && !p.slot);
+    assert(p.width && p.width <= SIDE && p.height && p.height <= SIDE && p.slot < slots);
     assert(p.bits == 8 || p.bits == 10 || p.bits == 12);
     assert(p.layout >= FILM_YUV420P && p.layout <= FILM_YUV444P);
     printf("%" PRId64 " %u %u %u %u %u %u %u %u %u %u\n", p.at_us, p.flags, p.width, p.height,
@@ -31,17 +31,20 @@ static void copy(FilmMessage m) {
         for (unsigned y = 0; y < h; y++) {
             uint8_t row[SIDE * 2];
             uint64_t at = p.offset[i] + (uint64_t)y * p.stride[i];
-            assert(!peebee_joint_look(host, at, row, bytes));
+            assert(at + bytes <= SLOT);
+            assert(!peebee_joint_look(host, p.slot * SLOT + at, row, bytes));
             assert(fwrite(row, 1, bytes, stdout) == bytes);
         }
     }
 }
 
 int main(int argc, char **argv) {
-    assert(argc > 5);
+    assert(argc > 6);
     unsigned frames = strtoul(argv[3], NULL, 10), shown = 0;
     int known = strcmp(argv[4], "auto") != 0;
-    int next = 5;
+    unsigned slots = strtoul(argv[5], NULL, 10);
+    assert(slots == 1 || slots == 2);
+    int next = 6;
     struct stat file;
     int fd = open(argv[2], O_RDONLY | O_CLOEXEC);
     assert(fd >= 0 && !fstat(fd, &file) && file.st_size > 0 && file.st_size <= FILM_BLOCK_BYTES);
@@ -50,10 +53,12 @@ int main(int argc, char **argv) {
     close(fd);
     host = peebee_joint_new(1);
     assert(host && !peebee_joint_put(host, 0, 0, film, file.st_size));
-    assert(!peebee_joint_start(host, (uint8_t *)argv[1], strlen(argv[1]), SLOT, 1));
+    // The joint needs a sound descriptor. Leave sound_frames zero in OPEN
+    // so this picture-only trial does not start a second reader.
+    assert(!peebee_joint_start(host, (uint8_t *)argv[1], strlen(argv[1]), slots * SLOT, 1));
     tell((FilmMessage){ .kind = FILM_OPEN, .open = { .size = file.st_size, .blocks = 1,
         .start_known = known, .start_us = known ? strtoll(argv[4], NULL, 10) : 0,
-        .pictures = 1, .picture_bytes = SLOT, .sound_frames = 1, .max_width = SIDE, .max_height = SIDE } });
+        .pictures = slots, .picture_bytes = SLOT, .max_width = SIDE, .max_height = SIDE } });
     struct pollfd sock = { .fd = peebee_joint_socket(host), .events = POLLIN };
     uint64_t run = 0, loan = 0, picture = 0, preview = 0;
     for (;;) {
@@ -85,13 +90,13 @@ int main(int argc, char **argv) {
             unsigned expected = run == 1 && shown ? FILM_FOLLOWING : FILM_FINAL;
             int early = m.picture.flags == FILM_KEY;
             if (early) {
-                assert(run > 1 && preview != run);
+                assert(slots > 1 && run > 1 && preview != run);
                 preview = run;
             } else assert((m.picture.flags & (FILM_FINAL | FILM_FOLLOWING)) == expected);
-            copy(m);
+            copy(m, slots);
             tell((FilmMessage){ .kind = FILM_FREE, .run = run, .release.picture = m.picture.picture });
             if (early) continue; // Still owed the exact picture on this run.
-            // Play from zero through END, reusing just one slot. The rest
+            // Play from zero through END, returning each picture. The rest
             // of the goals are paused seeks on the same open film.
             if (run == 1) {
                 assert(shown < frames);
