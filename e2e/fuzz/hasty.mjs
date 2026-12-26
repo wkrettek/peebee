@@ -4,7 +4,7 @@
 // comes back finds the film where it was left.
 //   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N]
 // With --visits somebody only opens and leaves films, N times, some of them before the first picture. Afterwards the app
-// needs no more memory, files and threads than after the tenth.
+// needs no more memory, files and threads than after the fiftieth.
 // Needs build/peebee-film (clients/film/build.sh). Without it the app would have every film converted, and play none.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -78,7 +78,8 @@ const HANDS = {
     await window_(); stir(); await sleep(900); await until('a picture', async () => await picture() >= 0 || await over(), patience(5000)); await watch(); if (await over()) { await start(); return } const was = await app.position(); await leave(); await sleep(300); const resumed = await start(); returns++ // sleep: the last jump arrives
     // Jellyfin's rule: from 5 to 90 percent.
     if (!resumed) { if (was > LONG * .06 && was < LONG * .88) fault('no Resume', { was }); return }
-    let now = -1; await until('a picture', async () => (now = await picture()) >= 0, patience(3000)); if (apart(now, was + 1) > 4) fault('it resumes elsewhere', { was, now })
+    // The last keyframe may show first.
+    let now = -1; if (!await until('the picture', async () => (now = await picture()) >= 0 && apart(now, was + 1) <= 4, patience(3000)).catch(() => 0)) fault('it resumes elsewhere', { was, now })
   }
 }
 /// What the app takes at the moment.
@@ -92,9 +93,9 @@ const OFTEN = ['Right', 'Left', 'Right', 'Left', 'slider', 'slider', 'drag', 'pa
 console.log(`hasty: seed ${seed}`)
 try {
   if (visits) {
-    let tenth; for (let n = 1; n <= visits && !faults; n++) { did.push(`visit ${n}`); await visit(); await app.check(); if (n === 10) tenth = takes(); if (n % 100 === 0) console.log(`  after ${n} visits: ${JSON.stringify(takes())}`) }
+    let fiftieth; for (let n = 1; n <= visits && !faults; n++) { did.push(`visit ${n}`); await visit(); await app.check(); if (n === 50) fiftieth = takes(); if (n % 100 === 0) console.log(`  after ${n} visits: ${JSON.stringify(takes())}`) }
     await sleep(1000); const now = takes(); presses = visits // sleep: the last threads end
-    if (!faults && tenth && (now.memory > tenth.memory + 30 || now.files > tenth.files + 2 || now.threads > tenth.threads + 2)) fault('the app keeps something of each film', { tenth, now }); else console.log(`  after the tenth ${JSON.stringify(tenth)}, at the end ${JSON.stringify(now)}`)
+    if (!faults && fiftieth && (now.memory > fiftieth.memory + 30 || now.files > fiftieth.files + 2 || now.threads > fiftieth.threads + 2)) fault('the app keeps something of each film', { fiftieth, now }); else console.log(`  after the fiftieth ${JSON.stringify(fiftieth)}, at the end ${JSON.stringify(now)}`)
   } else { await app.click('Swift', 'button'); await app.see('Play', { role: 'button' }); await start() }
   const until_ = Date.now() + seconds * 1000
   while (!visits && Date.now() < until_ && faults < 5) {

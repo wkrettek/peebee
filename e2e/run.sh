@@ -11,6 +11,7 @@
 #   e2e/run.sh sound [ID ...]            the sound of our own Linux player, recorded
 #   e2e/run.sh chip [ID ...]             the check of the graphics chip, with a false driver (clients/film/chip/build.sh --false)
 #   e2e/run.sh move                      use real Jellyfin, stop it, and start ours in its place
+#   e2e/run.sh swap                      both web clients, signed in through the move and back
 #   e2e/run.sh side                      both on one computer, and every app with either
 #   e2e/run.sh compare [--for SECONDS] [--seed N] [--rude]   random questions to both servers, answers compared
 #   e2e/run.sh compare --changes [--for SECONDS] [--seed N]   the same random changes to both, and then what they know
@@ -75,6 +76,7 @@ case "$what" in
   sound) run sound.test.mjs ;;
   player) TARGET=peebee CLIENT=native run player.test.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
+  swap) TARGET=jellyfin CLIENT=web node swap.mjs ;;
   leave) TARGET=jellyfin node leave.mjs "$@" ;;
   side) TARGET=jellyfin node side.mjs ;;
   peebee) TARGET=peebee run server.test.mjs ;;

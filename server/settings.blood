@@ -91,8 +91,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             out.push_str(peebee.field(v, "CustomCss"))
             return .Some(.Reply(http.Response.bytes(200, out.into_vec()).with_content_type("text/css; charset=utf-8")))
         }
-        // There are no plugins. The dashboard asks for them on every page.
-        "GET plugins" | "GET packages" | "GET repositories" | "GET web/configurationpages" => {
+        // There is no shop for plugins. The dashboard asks for them on every page.
+        "GET packages" | "GET repositories" | "GET web/configurationpages" => {
             let _ = a.admin()?
             return .Some(peebee.apps.json("[]"))
         }
