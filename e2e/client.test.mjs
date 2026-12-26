@@ -301,12 +301,14 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await app.click('Fin Tales S01E02', 'button'); await app.see('Play', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
 })
 scenario('APP-17 a poster is shown when there is one', async () => {
-  await home(); await film('Red Tide')
+  const before = door.log.length; await home(); await film('Red Tide')
   const poster = await app.see('Poster of Red Tide', { role: 'img' }); const f = join(person.home, 'poster.png'); await app.screenshot(f)
   const { execFileSync } = await import('node:child_process')
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(poster.w / 2)}:${Math.floor(poster.h / 2)}:${Math.floor(poster.x + poster.w / 4)}:${Math.floor(poster.y + poster.h / 4)},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
   assert.ok(r > 150 && g < 90 && b < 90, `the poster is red, the screen has ${r},${g},${b}`)
   await app.click('Back', 'button'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' }); assert.equal(await app.find('Poster of Blue Reef'), undefined)
+  // This screen has one dot for each point.
+  const sizes = new Set(door.log.slice(before).filter(l => /Images.Primary/.test(l)).map(l => /fillWidth=\d+&fillHeight=\d+/.exec(l)?.[0])); assert.deepEqual([...sizes], [`fillWidth=${Math.round(poster.w)}&fillHeight=${Math.round(poster.h)}`])
 })
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })

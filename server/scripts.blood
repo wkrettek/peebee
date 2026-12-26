@@ -1,0 +1,94 @@
+/// API keys: what scripts and other programs sign in with. A key is nobody, and may do what an administrator may.
+namespace peebee.scripts
+
+/// What it is for, and when it was made.
+pub struct Key { pub app: str, pub made: i64 }
+
+/// In the table `settings`, a key comes after this.
+priv const KEPT: str = "key/"
+/// Whoever asks with a key.
+priv const NOBODY: str = "00000000000000000000000000000000"
+
+/// What makes sense without a user. Everything else needs one, so that a new call can't write down what nobody did.
+priv const GENERAL: [str; 21] = ["system/", "auth/", "devices", "library/", "libraries/", "scheduledtasks", "plugins", "packages", "repositories", "web/", "localization/", "environment/", "branding/", "collections", "playback/bitratetest", "items", "videos/", "shows/*/", "genres", "persons", "studios"]
+/// These begin like one of those, but are about a user.
+priv const PERSONAL: [str; 5] = ["items/latest", "items/suggestions", "items/*/playbackinfo", "items/*/userdata", "videos/activeencodings"]
+
+/// Who a request with the key `token` is for: nobody. Like an administrator, it can't ask for what belongs to a user (DIFF-16).
+pub fn who(a: peebee.Ask, token: peebee.Id, account: bool) -> peebee.Me fails { peebee.Refuse } {
+    if !account && (a.route.contains(" users/*/") || a.q_id("userId")? is .Some(_)) { fail peebee.Refuse { status: 403 } }
+    let at = a.route.find(" ") ?? 0
+    let call: str = a.route[at + 1..].clone()
+    let whole = account || ["users", "users/new", "sessions"].any({ x => call == x }) || GENERAL.any({ x => call.starts_with(x) }) && !PERSONAL.any({ x => call == x })
+    if !whole { fail peebee.Refuse { status: 400 } }
+    peebee.Me { id: peebee.Id.parse(NOBODY) ?? token, admin: true, token }
+}
+
+pub fn load() -> Map<peebee.Id, Key> needs { sql.Db } fails { sql.Error } {
+    let out: Map<peebee.Id, Key> = Map.new()
+    for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'key/%'".query_as<Row>()? {
+        let at = r.value.find(" ") ?? continue
+        let .Some(token) = peebee.Id.parse(r.name[KEPT.len()..r.name.len()]) else { continue }
+        out.insert(token, Key { app: r.value[at + 1..].clone(), made: std.num.parse_i64(r.value[..at]) ?? 0 })
+    }
+    out
+}
+@derive(sql.Row)
+priv struct Row { name: str, value: str }
+
+pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno } {
+    match a.route {
+        "GET auth/keys" => {
+            let _ = a.admin()?
+            let all: Vec<(peebee.Id, Key)> = []
+            for t in st.scripts.keys() { if st.scripts.get_cloned(t) is .Some(k) { all.push((t, k)) } }
+            all.sort_by { x, y => x.1.made.cmp(y.1.made) }
+            let j = peebee.J.new()
+            j.open("{")
+            j.key("Items")
+            j.open("[")
+            for (token, k) in all {
+                j.open("{")
+                j.n("Id", 0)
+                j.id("AccessToken", token)
+                for name in ["DeviceId", "AppVersion", "DeviceName"] { j.s(name, "") }
+                j.s("AppName", k.app)
+                j.s("UserId", NOBODY)
+                j.b("IsActive", false)
+                j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: k.made }))
+                j.s("DateLastActivity", "0001-01-01T00:00:00.0000000Z")
+                j.close("}")
+            }
+            j.close("]")
+            j.n("TotalRecordCount", all.len().to_i64())
+            j.n("StartIndex", 0)
+            j.close("}")
+            .Some(j.reply())
+        }
+        "POST auth/keys" => {
+            let _ = a.admin()?
+            let app = (a.q("app") ?? "").trim()
+            if app.is_empty() || app.len() > 200 { fail peebee.Refuse { status: 400 } }
+            let (token, made) = (peebee.Id.random()?, std.sys.Clock.wall().ns)
+            let _ = sql"INSERT INTO settings(name, value) VALUES(${"$KEPT${token.hex()}"}, ${"$made $app"})".exec()?
+            st.scripts.insert(token, Key { app, made })
+            .Some(peebee.status(204))
+        }
+        "DELETE auth/keys/*" => {
+            let _ = a.admin()?
+            let _ = sql"DELETE FROM settings WHERE name = ${"$KEPT${a.ids[0].hex()}"}".exec()?
+            let _ = st.scripts.remove(a.ids[0])
+            .Some(peebee.status(204))
+        }
+        // How users sign in, for the page where an administrator changes one.
+        "GET auth/providers" => {
+            let _ = a.admin()?
+            .Some(peebee.apps.json(r#"[{"Name":"Default","Id":"Peebee"}]"#))
+        }
+        "GET auth/passwordresetproviders" => {
+            let _ = a.admin()?
+            .Some(peebee.apps.json(r#"[{"Name":"Default Password Reset Provider","Id":"Peebee"}]"#))
+        }
+        _ => .None
+    }
+}
