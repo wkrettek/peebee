@@ -738,6 +738,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-34940 | A film goes on when the sound server is killed, or stops answering. Once it is back, so is the sound, in its place, within 3 s. |
 | HARD-34941 | While every core of the computer is busy, the sound of a film stays within 40 ms of its picture. |
 | HARD-34942 | A hundred pauses, jumps and changes of speed at random moments: no click, and the sound is in its place afterwards. On PipeWire too. |
+| HARD-34943 | A film in the app's own player, and somebody who jumps and pauses at random moments for a minute: whenever nothing was pressed for a second, the sound is within 60 ms of its picture, and no second is silent. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 | HARD-34900 | However a recording is damaged, cut short or put together, asking where to begin reading it (PLAY-3490) answers within a second, with a place in the file or with 404. |
@@ -897,6 +898,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
 | APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
+| APP-3492 | While an arrow key is held, the picture of our own player moves along, also when each jump takes longer than the key needs to come again. Once it is let go, the picture of the last place comes. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
 | APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
@@ -916,6 +918,10 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |
 | APP-3503 | Without its films, or with damaged ones, the check never says that a chip is right. |
 | APP-3504 | Whatever goes wrong with a driver, and at whichever picture, no kind of film is called right. |
+| APP-3505 | On a computer whose graphics chip can decode the film, our own player shows the chip's pictures, each at its place, also after many quick jumps. |
+| APP-3506 | What the chip can't do, or fails at, the processor does from the same place on, for the rest of the film. No jump is lost, nothing is shown wrong, and a film that plays goes on with the very next picture. |
+| APP-3507 | A driver that crashes or hangs costs one helper, within 2 s. The film goes on at the same place without the chip. |
+| APP-3508 | A driver can't start a program, reach the network or change a file. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 For a visible exact jump the Linux film helper may send a clean key picture
