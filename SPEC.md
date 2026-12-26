@@ -915,6 +915,10 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |
 | APP-3503 | Without its films, or with damaged ones, the check never says that a chip is right. |
 | APP-3504 | Whatever goes wrong with a driver, and at whichever picture, no kind of film is called right. |
+| APP-3505 | On a computer whose graphics chip can decode the film, our own player shows the chip's pictures, each at its place, also after many quick jumps. |
+| APP-3506 | What the chip can't do, or fails at, the processor does from the same place on, for the rest of the film. No jump is lost, nothing is shown wrong, and a film that plays goes on with the very next picture. |
+| APP-3507 | A driver that crashes or hangs costs one helper, within 2 s. The film goes on at the same place without the chip. |
+| APP-3508 | A driver can't start a program, reach the network or change a file. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 For a visible exact jump the Linux film helper may send a clean key picture
