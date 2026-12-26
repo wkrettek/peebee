@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
 import { Server } from './server.mjs'
+import { screenSaver } from './saver.mjs'
 
 let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
@@ -658,6 +659,20 @@ scenario('APP-1229 faster and slower', async () => {
   // Round to the slowest, also while it is paused.
   await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); await moves(); await sleep(500); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
   await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); await moves(); near(await pace(), 0.75, 0.3, 'the next film is')
+})
+scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
+  if (CLIENT === 'native') {
+    const saver = await screenSaver(join(person.home, 'bus')), on = async want => until(`the screen to ${want ? 'stay on' : 'be left alone'}`, async () => saver.held.size === (want ? 1 : 0), 3000)
+    await home(); await film('Long Drift'); await sleep(300); assert.equal(saver.asked, 0); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await on(true); await moves(); assert.deepEqual([...saver.held.values()], ['Peebee'])
+    await app.key('space'); await on(false); await app.key('space'); await on(true); await app.key('right'); await moves(); await on(true); assert.equal(saver.asked, 2)
+    // Pressed twice so fast that the first answer is still on its way.
+    await app.key('space'); await app.key('space'); await app.key('space'); await sleep(500); await on(false); await app.key('space'); await on(true); await app.click('Back', 'button'); await on(false); saver.close()
+  } else {
+    const pointer = () => app.page.evaluate(() => { return getComputedStyle(document.elementFromPoint(410, 305)).cursor })
+    await home(); await play('Long Drift'); await app.page.mouse.move(400, 300); await sleep(200); assert.notEqual(await pointer(), 'none')
+    await until('the pointer to go', async () => await pointer() === 'none', 6000); await app.page.mouse.move(420, 310); await until('the pointer to come back', async () => await pointer() !== 'none', 1000)
+    await until('the pointer to go again', async () => await pointer() === 'none', 6000); await app.key('escape'); await app.see('Mark watched', { role: 'button' }); assert.notEqual(await pointer(), 'none')
+  }
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

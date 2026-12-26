@@ -1,0 +1,16 @@
+{
+  "target": "native",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "results": {
+    "near_ms": 350,
+    "near_slow_ms": 499,
+    "direct_ms": 407,
+    "direct_slow_ms": 512,
+    "repack_ms": 406,
+    "repack_slow_ms": 532,
+    "convert_ms": 322,
+    "convert_slow_ms": 357,
+    "record_ms": 674,
+    "record_slow_ms": 2119
+  }
+}
