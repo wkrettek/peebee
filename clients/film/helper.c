@@ -49,10 +49,6 @@ static unsigned sounds;
 static int64_t origin, picture_byte;
 /* Only the video decoder spends picture numbers, also across reopens. */
 static uint64_t picture_number, preview_run;
-/* With lock held: a visible glance may finish its first picture while
- * newer glances queue up. The socket reader can revoke this at once. */
-static uint64_t glance_run;
-static struct timespec glance_until;
 
 /* At most one pending return per loan. A separate reader keeps draining
  * requests while the decoder waits for space to send a return. */
@@ -129,7 +125,6 @@ static void receive(FilmMessage m) {
         break;
     case FILM_GOAL:
         if (m.run > goal.run) {
-            if (m.goal.mode != FILM_GLANCE || !m.goal.show) glance_run = 0;
             goal = m;
             playing = 0;
             tune = (Tune){ m.run, m.goal.voice, 0, m.goal.byte_hint, m.goal.track };
@@ -197,17 +192,8 @@ static struct timespec seek_deadline(void) {
     return t;
 }
 
-static int reached(struct timespec deadline) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec > deadline.tv_sec ||
-        (t.tv_sec == deadline.tv_sec && t.tv_nsec >= deadline.tv_nsec);
-}
-
 /* Another place, or another sound track. Called with lock held. */
 static int stale(const Reader *r) {
-    if (r->cursor == FILM_VIDEO && r->run && r->run == glance_run && r->run != goal.run)
-        return reached(glance_until);
     return r->run != goal.run || (r->voice && r->voice != tune.voice);
 }
 
@@ -215,7 +201,10 @@ static int stale(const Reader *r) {
  * takes longer than this, and opening again would only take longer still.
  * Called with the lock held. */
 static int timed_out(Reader *r) {
-    if (stale(r) && ((r->cursor == FILM_VIDEO && r->run == glance_run) || reached(r->deadline)))
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    if (stale(r) && (t.tv_sec > r->deadline.tv_sec ||
+        (t.tv_sec == r->deadline.tv_sec && t.tv_nsec >= r->deadline.tv_nsec)))
         r->expired = 1;
     return r->expired;
 }
@@ -243,12 +232,10 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
     pthread_mutex_lock(&lock);
     while (!answers[r->cursor].kind && (protect || !r->run || !stale(r))) {
         if (protect && timed_out(r)) break;
-        if (r->cursor == FILM_VIDEO && queued) send_returns();
-        else if (r->cursor == FILM_VIDEO && r->run == glance_run && r->run != goal.run)
-            pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &glance_until);
-        else if (protect && stale(r))
+        if (protect && stale(r) && (r->cursor == FILM_AUDIO || !queued))
             pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &r->deadline);
-        else pthread_cond_wait(&changed, &lock);
+        else if (r->cursor == FILM_AUDIO) pthread_cond_wait(&changed, &lock);
+        else wait_for_input();
     }
     FilmMessage m = answers[r->cursor];
     answers[r->cursor].kind = 0;
@@ -412,7 +399,7 @@ static int next_frame(Film *f, int seeking) {
     for (;;) {
         pthread_mutex_lock(&lock);
         send_returns();
-        int cancelled = stale(&f->reader);
+        int cancelled = goal.run != f->reader.run;
         pthread_mutex_unlock(&lock);
         if (cancelled) return NOT_FOUND;
         int rc = avcodec_receive_frame(f->codec, f->frame);
@@ -541,7 +528,7 @@ static int seek_to(Film *f, int64_t ts, int flags) {
 
 static int replaced(Film *f) {
     pthread_mutex_lock(&lock);
-    int is = stale(&f->reader);
+    int is = goal.run != f->reader.run;
     pthread_mutex_unlock(&lock);
     return is;
 }
@@ -770,16 +757,13 @@ static void preview_key(Film *f, int64_t target) {
     uint64_t run = f->reader.run;
     // Close targets tend to have their exact picture in the decoder's
     // reorder queue already. Avoid putting up a key just to replace it.
-    if (preview_run == run || f->time < 0 || f->time > target) return;
+    if (preview_run == run || f->time < 0 || target - f->time < 250000) return;
     pthread_mutex_lock(&lock);
     unsigned slot = available();
     // Keep a slot for the final even if this preview is held by the app.
     unsigned spare = slot + 1;
     while (spare < limits.open.pictures && outstanding[spare]) ++spare;
-    int current = goal.run == run;
-    int finishing = !current && !stale(&f->reader);
-    int send = spare < limits.open.pictures &&
-        (finishing || (current && preview_allowed && target - f->time >= 250000));
+    int send = goal.run == run && preview_allowed && spare < limits.open.pictures;
     if (send) outstanding[slot] = ++picture_number;
     pthread_mutex_unlock(&lock);
     if (!send) return;
@@ -788,12 +772,12 @@ static void preview_key(Film *f, int64_t target) {
     f->flags = FILM_KEY;
     int shown = picture(f, slot, picture_number);
     f->flags = flags;
-    pthread_mutex_lock(&lock);
-    if (shown) {
-        preview_run = run;
-        if (glance_run == run) glance_run = 0;
-    } else outstanding[slot] = 0;
-    pthread_mutex_unlock(&lock);
+    if (shown) preview_run = run;
+    else {
+        pthread_mutex_lock(&lock);
+        outstanding[slot] = 0;
+        pthread_mutex_unlock(&lock);
+    }
 }
 
 /* Closing with unread input can hide TROUBLE behind a socket reset.
@@ -958,8 +942,6 @@ static void *decode(void *unused) {
         pthread_mutex_lock(&lock);
         while (goal.run == f.reader.run) wait_for_input();
         FilmMessage next = goal;
-        glance_run = preview_allowed && next.goal.mode == FILM_GLANCE ? next.run : 0;
-        if (glance_run) glance_until = seek_deadline();
         pthread_mutex_unlock(&lock);
         f.reader.run = next.run;
         int found;
@@ -992,9 +974,6 @@ broken:
                 found = 0;
             }
         }
-        pthread_mutex_lock(&lock);
-        if (glance_run == next.run) glance_run = 0;
-        pthread_mutex_unlock(&lock);
         if (found) {
             int past_end = f.format->duration > 0 && next.goal.at_us >= f.format->duration &&
                 f.time < next.goal.at_us;

@@ -104,7 +104,7 @@ try {
     // PCM puts the cues and the goal many blocks past the opening read.
     execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', plain, '-f', 'lavfi', '-i', 'sine=d=80',
       '-c:v', 'copy', '-c:a', 'pcm_s16le', indexed])
-    for (const trial of ['index', 'stall', 'glance', 'glance-stall', 'glance-exact']) execFileSync(pressure, [REAL, indexed, trial], { timeout: 15000 })
+    for (const trial of ['index', 'stall']) execFileSync(pressure, [REAL, indexed, trial], { timeout: 15000 })
     go('--seed 350 --blocks 5 --hurry 4 --kill 3', 100, join(dir, 'late.mp4'))
     // One invalid H.264 packet used to stop even a seek to the last good frame.
     make('broken.mp4', [...h264, '-bf', '0', '-g', '48', '-x264-params', 'scenecut=0'])
