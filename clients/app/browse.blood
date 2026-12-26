@@ -308,6 +308,14 @@ fn App.keep_pictures(mut a: App, need: Vec<str>) {
     for id in gone { a.todo.push(.Drop { id }) }
 }
 
+/// The host says how many dots there are to a point, whenever that may have changed. Posters made for another
+/// screen are asked for again.
+pub fn App.sharpen(mut a: App, dots: f64) {
+    if dots == a.host.sharpness || !(dots > 0.0) { return }
+    a.host.sharpness = dots
+    a.keep_pictures([])
+}
+
 /// The end of a poster's address. More dots than the screen has only cost time and memory.
 fn App.poster_size(a: App) -> str {
     let w = (CARD_W.to_f64() * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0) + 0.5).to_u64()

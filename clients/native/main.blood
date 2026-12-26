@@ -179,6 +179,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     let seen = ""
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {
+        // Another screen may have smaller dots.
+        if window.window_display() is .Some(d) { app.sharpen(d.scale.to_f64()) }
         if app.follow(mut scene) { scene.invalidate() }
         // What the app wants done. Places to try go together.
         let places: Vec<peebee.app.Do> = []
