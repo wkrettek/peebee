@@ -960,6 +960,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         for s in old.sessions { let _ = tx.exec(sql"INSERT INTO sessions(token, user, device_id, device, client, version) VALUES(${s.token.hex()}, ${s.user.hex()}, ${s.device_id}, ${s.device}, ${s.client}, ${s.version})")? }
         for l in old.libraries { let _ = tx.exec(sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})")? }
         for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
+        for l in old.lists { let _ = tx.exec(sql"INSERT OR REPLACE INTO lists(id, json) VALUES(${l.id}, ${std.json.encode<lists.List>(l)})")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
         let _ = tx.exec(sql"INSERT INTO settings(name, value) VALUES('ready', '1')")?
         // It may have had another one while Jellyfin was running, but now apps look for it where that was.
@@ -967,6 +968,8 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
     }?
     for (path, f) in old.facts { st.facts.insert(path.clone(), f.clone()) }
     for s in old.seen { st.await(s.path, s.user, s.watch) }
+    st.lists = std.mem.take(mut old.lists)
+    st.sort_lists()
     for s in old.sessions { st.sessions.insert(s.token, s.clone()) }
     st.users = std.mem.take(mut old.users)
     st.libraries = std.mem.take(mut old.libraries)
@@ -979,6 +982,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
 
 /// Gives the files that have been found what users did with them in Jellyfin. What someone did here since wins.
 priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.Error } {
+    st.recall_lists()?
     if st.awaited.is_empty() { return }
     let found: Vec<(str, Id)> = []
     for i in st.items {
@@ -1004,6 +1008,26 @@ priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.
     }
     std.sys.Stdio.eprintln("peebee: ${st.awaited.len()} that someone watched in Jellyfin have not been found. They get it back when they turn up:")
     for path in st.awaited.keys_view() { std.sys.Stdio.eprintln("  $path") }
+}
+
+/// The same for playlists and collections, whose items are paths until then.
+priv fn State.recall_lists(mut st: State) needs { sql.Db } fails { sql.Error } {
+    let wanted: Set<str> = Set.new()
+    for l in st.lists { for i in l.items { if i.starts_with("/") { let _ = wanted.insert(i.clone()) } } }
+    if wanted.is_empty() { return }
+    let found: Map<str, str> = Map.new()
+    for i in st.items {
+        if i.kind != .Season && wanted.contains(i.path) { found.insert(i.path.clone(), i.id.hex()) }
+        for v in i.versions { if wanted.contains(v.path) { found.insert(v.path.clone(), i.id.hex()) } }
+    }
+    let changed: Vec<lists.List> = []
+    for l in st.lists {
+        if !l.items.any({ i => found.contains(i) }) { continue }
+        let new = l.clone()
+        new.items = l.items.map({ i => found.get_cloned(i) ?? i.clone() })
+        changed.push(move new)
+    }
+    for l in changed { st.save_list(l)? }
 }
 
 /// Records what `user` did. Give the whole of each `Watch`, starting from what [[State.watch]] says.

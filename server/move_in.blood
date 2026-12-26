@@ -23,6 +23,8 @@ pub struct Old {
     pub libraries: Vec<peebee.Library> = [], pub seen: Vec<Seen> = []
     /// Ratings and tags of films, shows and episodes, by path.
     pub facts: Vec<(str, peebee.rights.Fact)> = []
+    /// Playlists and collections. Their items are paths until a scan has found them.
+    pub lists: Vec<peebee.lists.List> = []
     /// What the administrator should know.
     pub notes: Vec<str> = []
 }
@@ -46,6 +48,10 @@ priv struct HoursRow { user: str, day: i64, start: f64, stop: f64 }
 priv struct AboutRow { path: str, age: Option<i64>, finer: i64, tags: str }
 @derive(sql.Row)
 priv struct DeviceRow { user: str, token: str, id: str, name: str, app: str, version: str }
+@derive(sql.Row)
+priv struct ListRow { id: str, kind: str, name: str, data: str, made: str }
+@derive(sql.Row)
+priv struct ChildRow { list: str, path: str }
 @derive(sql.Row)
 priv struct SeenRow { user: str, path: str, played: i64, position: i64, plays: i64, favourite: i64, last: Option<str> }
 
@@ -194,9 +200,20 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         let last = if r.last is .Some(text) { time(text) } else { 0 }
         old.seen.push(Seen { user, path: here(r.path, renamed), watch: peebee.Watch { played: r.played != 0, position: if r.played != 0 { 0 } else { std.num.max(r.position, 0) }, plays: std.num.max(r.plays, 0), favourite: r.favourite != 0, last } })
     }
-    for (what, kind) in [("playlists", "%.Playlist"), ("collections", "%.BoxSet")] {
-        let n = sql"SELECT count(*) FROM BaseItems WHERE Type LIKE $kind".scalar<i64>()?
-        if n > 0 { old.notes.push("$n $what stay behind, because Peebee has none yet") }
+    let within: Map<str, Vec<str>> = Map.new()
+    for r in move sql"SELECT c.ParentId AS list, b.Path AS path FROM LinkedChildren c JOIN BaseItems b ON b.Id = c.ChildId WHERE b.Path IS NOT NULL ORDER BY c.ParentId, c.SortOrder".query_as<ChildRow>()? { within.push_entry(plain(r.list), here(r.path, renamed)) }
+    for r in move sql"SELECT Id AS id, Type AS kind, coalesce(Name, '') AS name, coalesce(Data, '') AS data, coalesce(DateCreated, '') AS made FROM BaseItems WHERE Type LIKE '%.Playlist' OR Type LIKE '%.BoxSet'".query_as<ListRow>()? {
+        if peebee.Id.parse(r.id) is .None { continue }
+        let l = peebee.lists.List { id: plain(r.id), set: r.kind.ends_with(".BoxSet"), name: r.name, items: within.get_cloned(plain(r.id)) ?? [], added: time(r.made) }
+        if !l.set {
+            let v = std.json.Value.parse(r.data) ?? std.json.Value.Null
+            l.owner = plain(peebee.field(v, "OwnerUserId"))
+            l.open = if v.get_view("OpenAccess") is .Some(x) { x.as_bool() ?? false } else { false }
+            if v.get_view("Shares") is .Some(all) { for n in 0..all.len() { if all.at_view(n) is .Some(s) {
+                l.shares.push(peebee.lists.Share { user: plain(peebee.field(s, "UserId")), edit: if s.get_view("CanEdit") is .Some(x) { x.as_bool() ?? false } else { false } })
+            } } }
+        }
+        old.lists.push(l)
     }
     if !old.users.any({ u => u.admin && !u.hash.is_empty() && !u.rights.off }) { fail Cannot { why: "none of Jellyfin's administrators has a password that can come along. Set one in Jellyfin first" } }
 }
