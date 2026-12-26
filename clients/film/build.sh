@@ -1,35 +1,64 @@
 #!/bin/sh
-# Standalone trial only. Needs a C compiler, make, nasm, curl and xz.
-# Run clients/film/build.sh to make build/peebee-film. No system FFmpeg needed.
+# Run clients/film/build.sh with a C compiler, make, nasm, curl, xz,
+# pkg-config, meson and ninja. No system FFmpeg or dav1d needed.
 set -eu
 cd "$(dirname "$0")/../.."
 tools=${PEEBEE_TOOLS:-"$HOME/.peebee"}
 v=8.1.4
 sha=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
+dav=1.5.5
+dav_sha=ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
 mkdir -p "$tools/dl" build
 tools=$(cd "$tools" && pwd)
-archive="$tools/dl/ffmpeg-$v.tar.xz"
-prefix="$tools/film-$v-1"
-if [ ! -f "$prefix/lib/libavformat.a" ]; then
-    work=$(mktemp -d "$tools/film.XXXXXXXX")
-    trap 'rm -rf "$work"' EXIT
-    if [ ! -f "$archive" ]; then
-        curl -fsSL --retry 3 "https://ffmpeg.org/releases/ffmpeg-$v.tar.xz" -o "$work/archive"
-        mv "$work/archive" "$archive"
+work=$(mktemp -d "$tools/film.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+jobs=${JOBS:-2}
+
+# Check cached sources too. Never cache a partial or unverified download.
+source_tar() {
+    name=${1##*/}
+    file="$tools/dl/$name"
+    if [ ! -f "$file" ]; then
+        file="$work/$name"
+        curl -fsSL --retry 3 "$1" -o "$file"
     fi
-    echo "$sha  $archive" | sha256sum -c -
-    tar -xf "$archive" -C "$work"
+    echo "$2  $file" | sha256sum -c -
+    if [ "$file" = "$work/$name" ]; then mv "$file" "$tools/dl/$name"; fi
+    printf '%s  %s\n' "$2" "$1" >> "$work/sources"
+}
+source_tar "https://ffmpeg.org/releases/ffmpeg-$v.tar.xz" "$sha"
+source_tar "https://download.videolan.org/pub/videolan/dav1d/$dav/dav1d-$dav.tar.xz" "$dav_sha"
+
+# A new configuration must not pick up an older library.
+recipe=$(sha256sum clients/film/build.sh | cut -c1-16)
+prefix="$tools/film-$v-$(uname -m)-$recipe"
+if [ ! -d "$prefix" ]; then
+    tar -xf "$tools/dl/ffmpeg-$v.tar.xz" -C "$work"
+    tar -xf "$tools/dl/dav1d-$dav.tar.xz" -C "$work"
+    dest="$work/install"
+    meson setup "$work/dav" "$work/dav1d-$dav" --prefix=/ --libdir=lib \
+        --default-library=static --buildtype=release -Denable_tools=false \
+        -Denable_tests=false -Denable_examples=false -Denable_docs=false
+    DESTDIR="$dest" ninja -C "$work/dav" -j "$jobs" install
     (
         cd "$work/ffmpeg-$v"
-        ./configure --prefix="$work/install" --disable-autodetect --disable-network \
+        export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$dest/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$dest"
+        ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
             --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
             --disable-everything --enable-demuxer=mov,matroska,mpegts,avi \
-            --enable-parser=h264,mpeg4video,mpegvideo --enable-decoder=h264,mpeg4,mpeg2video
-        make -j"${JOBS:-2}" install
+            --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d \
+            --enable-decoder=h264,hevc,libdav1d,aac,mpeg4,mpeg2video
+        make -j"$jobs" DESTDIR="$dest" install
     )
-    mv -T "$work/install" "$prefix"
+    mkdir -p "$dest/notices"
+    cp "$work/ffmpeg-$v/COPYING.LGPLv2.1" "$dest/notices/FFmpeg.txt"
+    cp "$work/dav1d-$dav/COPYING" "$dest/notices/dav1d.txt"
+    cp "$work/sources" clients/film/build.sh "$dest/notices/"
+    mv -T "$dest" "$prefix"
 fi
 cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O2 -pthread -I"$prefix/include" \
     clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
-    "$prefix/lib/libavutil.a" -lm -latomic -o build/peebee-film
+    "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o build/peebee-film
+mkdir -p build/film-notices
+cp "$prefix/notices/"* build/film-notices/

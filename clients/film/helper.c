@@ -223,6 +223,9 @@ static int discover(Film *f, int announce) {
      * and exact slot capacity are checked separately before copying out. */
     f->codec->max_pixels = (int64_t)(limits.open.max_width + 128) * (limits.open.max_height + 128);
     f->codec->thread_count = 1;
+    // H.264 can otherwise conceal broken references and return an
+    // unmarked duplicate. Let decode_to recover at a clean keyframe.
+    if (p->codec_id == AV_CODEC_ID_H264) f->codec->err_recognition |= AV_EF_EXPLODE;
     f->codec->pkt_timebase = f->video->time_base;
     if (avcodec_open2(f->codec, decoder, NULL) < 0) return 0;
     f->packet = av_packet_alloc();
@@ -350,15 +353,14 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     AVStream *v = f->video;
     int64_t when;
     if (target < 0 || __builtin_add_overflow(target, f->origin, &when)) return 0;
-    int past_end = s->duration > 0 && target >= s->duration;
-    if (past_end) {
-        target = s->duration - 1;
-        if (__builtin_add_overflow(target, f->origin, &when)) return 0;
-    }
+    // A Matroska duration can equal the last frame's timestamp. Seek
+    // inside the file, but decode up to the original goal, including it.
+    if (s->duration > 0 && target >= s->duration &&
+        __builtin_add_overflow(s->duration - 1, f->origin, &when)) return 0;
     int64_t ts = av_rescale_q_rnd(when, AV_TIME_BASE_Q, v->time_base, AV_ROUND_DOWN);
     int before_first = v->start_time != AV_NOPTS_VALUE &&
         when < av_rescale_q(v->start_time, v->time_base, AV_TIME_BASE_Q);
-    f->nearest = past_end;
+    f->nearest = 0;
     if (before_first) ts = v->start_time;
 
     /* A transport-stream byte hint names a safe point from the server.
@@ -382,15 +384,21 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     }
     if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     int result = decode_to(f, target, before_first);
-    if (result == OVERSHOT && earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0)
+    // Missing references on the leading B frames of an open GOP can
+    // look like damage. Try the earlier key before settling for NEAREST.
+    if ((result == OVERSHOT || (result == FOUND && f->nearest && f->time > target)) &&
+        earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
+        f->nearest = 0;
         result = decode_to(f, target, 0);
+    }
     return result == FOUND;
 }
 
 static int picture(Film *f, unsigned slot, uint64_t number) {
     uint8_t *dst = pixels + (size_t)slot * limits.open.picture_bytes;
     AVFrame *p = f->best;
-    if (p->format != AV_PIX_FMT_YUV420P || p->width <= 0 || p->height <= 0 ||
+    unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
+    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P) || p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
         return 0;
     int bytes = av_image_get_buffer_size(p->format, p->width, p->height, 1);
@@ -398,13 +406,14 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         av_image_copy_to_buffer(dst, bytes, (const uint8_t *const *)p->data,
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
     unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
+    unsigned y = w * sample, uv = cw * sample;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
     put((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
         .picture = number, .slot = slot, .at_us = f->time,
         .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
-        .width = w, .height = h, .layout = FILM_YUV420P, .bits = 8,
-        .offset = {0, w*h, w*h + cw*((h+1)/2)}, .stride = {w, cw, cw},
+        .width = w, .height = h, .layout = FILM_YUV420P, .bits = sample == 2 ? 10 : 8,
+        .offset = {0, y*h, y*h + uv*((h+1)/2)}, .stride = {y, uv, uv},
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
         .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
         .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
@@ -492,6 +501,9 @@ static void *decode(void *unused) {
         if (found && current) outstanding[slot] = ++number;
         pthread_mutex_unlock(&lock);
         if (!current) continue;
+        int past_end = found && f.format->duration > 0 &&
+            next.goal.at_us >= f.format->duration && f.time < next.goal.at_us;
+        if (past_end) f.nearest = 1;
         if (!found) {
             trouble(next.run, FILM_CORRUPT);
         } else if (!picture(&f, slot, number)) {
@@ -499,7 +511,7 @@ static void *decode(void *unused) {
             outstanding[slot] = 0;
             pthread_mutex_unlock(&lock);
             trouble(next.run, FILM_UNSUPPORTED);
-        } else if (f.format->duration > 0 && next.goal.at_us >= f.format->duration) {
+        } else if (past_end) {
             put((FilmMessage){ .kind = FILM_END, .run = next.run, .end.cursor = FILM_VIDEO });
         }
     }
@@ -514,7 +526,31 @@ static uint8_t *pool(int fd, size_t bytes, int access) {
     return p;
 }
 
-int main(void) {
+/* Only advertise video that this helper can deliver. AAC is linked for
+ * stream discovery, but the sound ring is not fed yet. The decoder names
+ * let the app check which implementation the build actually contains. */
+static int kinds(void) {
+    static const enum AVCodecID ids[] = {
+        AV_CODEC_ID_H264, AV_CODEC_ID_HEVC, AV_CODEC_ID_AV1,
+        AV_CODEC_ID_MPEG4, AV_CODEC_ID_MPEG2VIDEO, AV_CODEC_ID_AAC
+    };
+    fputs("{\"video\":[", stdout);
+    for (int names = 0; names < 2; ++names) {
+        if (names) fputs("],\"audio\":[],\"decoders\":[", stdout);
+        const char *sep = "";
+        for (unsigned i = 0; i < sizeof ids / sizeof ids[0]; ++i) {
+            const AVCodec *codec = avcodec_find_decoder(ids[i]);
+            if (!codec || (!names && codec->type != AVMEDIA_TYPE_VIDEO)) continue;
+            printf("%s\"%s\"", sep, names ? codec->name : avcodec_get_name(ids[i]));
+            sep = ",";
+        }
+    }
+    return puts("],\"pixel_formats\":[\"yuv420p\",\"yuv420p10le\"]}") < 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--kinds")) return kinds();
+    if (argc != 1) return 1;
     struct timeval timeout = { .tv_sec = 2 };
     if (setsockopt(FILM_SOCKET_FD, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) return 1;
     av_log_set_level(AV_LOG_QUIET);

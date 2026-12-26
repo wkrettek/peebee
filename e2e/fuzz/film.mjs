@@ -21,6 +21,9 @@ const KEPT = [
 const REAL = join(root, 'build/peebee-film'), h264 = ['-c:v', 'libx264', '-preset', 'fast', '-qp', '18', '-bf', '3']
 // Picture N shows N as 32 black and white cells. What is behind the name is what may go wrong.
 const FILMS = {
+  // APP-60. The bundled library has to decode these without a system codec.
+  'hevc.mp4': ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'pools=none:frame-threads=1:log-level=error', '-g', '48'],
+  'av1.mkv': ['-c:v', 'libaom-av1', '-cpu-used', '8', '-threads', '2', '-crf', '20', '-g', '48'],
   'plain.mkv': [...h264, '-g', '240'],
   // As large as a real one, 3 Mbit/s, so that it counts how much is read.
   'heavy.mkv': [...h264.filter(a => !/qp|^18$/.test(a)), '-g', '240', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-x264-params', 'nal-hrd=cbr'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
@@ -33,7 +36,7 @@ const FILMS = {
 }
 const films = []
 const make = (name, args) => {
-  const f = join(dir, name), n = 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
+  const f = join(dir, name), n = /^(hevc|av1)/.test(name) ? 240 : 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
   for (let i = 0; i < n; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(/late|sound|pieces/.test(name) ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 }))
@@ -55,6 +58,11 @@ try {
   execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
   execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', helper, join(root, 'clients/film/try/numbers.c')])
   const FRAMES = 345600, b = Buffer.alloc(FRAMES * 64); for (let i = 0; i < FRAMES; i++) { b.fill(i % 251, i * 64, i * 64 + 64); b.writeUInt32LE(i, i * 64) } writeFileSync(film, b)
+  if (existsSync(REAL)) {
+    const kinds = JSON.parse(execFileSync(REAL, ['--kinds'], { encoding: 'utf8' }))
+    for (const codec of ['h264', 'hevc', 'av1']) if (!kinds.video.includes(codec)) throw Error(`missing video codec ${codec}`)
+    for (const decoder of ['libdav1d', 'aac']) if (!kinds.decoders.includes(decoder)) throw Error(`missing decoder ${decoder}`)
+  }
   const end = Date.now() + seconds * 1000
   for (const k of KEPT) go(k, 2000)
   if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); const n = bad; go('--seed 1 --blocks 16', 300, films.at(-1)); if (bad === n && +/(\d+) blocks/.exec(last)[1] > 400) { bad++; console.log(`${name} reads too much: ${last}`) } else if (bad === n) console.log(`${name.padEnd(12)} ${last.replace(/^.*?helpers, /, '').replace(/ for 10 jumps.*/, ' for 10 jumps')}`) }
@@ -67,6 +75,11 @@ try {
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
     for (const trial of ['late', 'room', 'large-room']) execFileSync(pressure, [REAL, plain, trial], { timeout: 15000 })
+    // Ten-bit samples occupy two bytes. Check both chroma planes and the drawn number.
+    const deep = join(dir, 'main10.mp4')
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-i', plain, '-frames:v', '48', '-pix_fmt', 'yuv420p10le',
+      '-c:v', 'libx265', '-x265-params', 'pools=none:frame-threads=1:log-level=error', deep])
+    execFileSync(pressure, [REAL, deep, 'deep'], { timeout: 15000 })
     writeFileSync(unsupported, Buffer.alloc(4096))
     execFileSync(pressure, [REAL, unsupported, 'unsupported'], { timeout: 15000 })
     // PCM puts the cues and the goal many blocks past the opening read.
@@ -82,6 +95,11 @@ try {
     // Clear the length of the first NAL unit in frame 30, leaving the file index intact.
     bytes.writeUInt32BE(0, +packets[30].pos)
     writeFileSync(broken, bytes)
+    execFileSync(pressure, [REAL, broken, 'hole'], { timeout: 15000 })
+    // Frame 315 in the first damaged group used to show 303 without NEAREST.
+    go('--to 13125000 --blocks 4', 1, join(dir, 'damaged.mp4'))
+    // A broken H.264 reference made frame 912 look like 908 (seed 1).
+    go('--to 38021482 --blocks 16', 1, join(dir, 'damaged.mp4'))
     go('--to 1240000 --blocks 4', 1, broken)
     go('--to 2500000 --blocks 4', 1, broken)
   }

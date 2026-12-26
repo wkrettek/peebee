@@ -15,7 +15,7 @@
 #define F_SEAL_FUTURE_WRITE 0x10
 #endif
 
-enum { LATE = 128, SLOT_BYTES = 16384 };
+enum { LATE = 128, SLOT_BYTES = 24576 };
 static int conn;
 static int film, interrupt, stall;
 static unsigned char *input;
@@ -140,6 +140,42 @@ int main(int argc, char **argv) {
         send_message((FilmMessage){ .kind = FILM_HAVE, .have = { .loan = ++loan } });
         m = read_message();
         assert(m.kind == FILM_BACK && m.back.loan == loan);
+    } else if (!strcmp(argv[3], "deep")) {
+        until(FILM_READY, &loan);
+        jump(1, 1250000);
+        FilmMessage m = until(FILM_PICTURE, &loan);
+        assert(m.run == 1 && m.picture.at_us == 1250000 && (m.picture.flags & FILM_FINAL));
+        assert(m.picture.slot == 0 && m.picture.width == 512 && m.picture.height == 16);
+        assert(m.picture.bits == 10 && m.picture.layout == FILM_YUV420P);
+        assert(m.picture.offset[0] == 0 && m.picture.offset[1] == 16384 && m.picture.offset[2] == 20480);
+        assert(m.picture.stride[0] == 1024 && m.picture.stride[1] == 512 && m.picture.stride[2] == 512);
+        const uint16_t *samples = pixels;
+        unsigned number = 0;
+        for (unsigned cell = 0; cell < 32; ++cell) {
+            unsigned y = samples[8 * 512 + 16 * cell + 8];
+            assert(y <= 1023);
+            number = 2 * number + (y > 500);
+        }
+        assert(number == 30);
+        for (unsigned plane = 1; plane <= 2; ++plane) {
+            unsigned value = samples[m.picture.offset[plane] / 2];
+            assert(value > 480 && value < 544);
+        }
+        send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
+    } else if (!strcmp(argv[3], "hole")) {
+        // Frame 30 cannot be decoded. Frame 29 is exact just before the
+        // hole and only a substitute at the hole. Later, frame 48 is closer.
+        until(FILM_READY, &loan);
+        const int64_t goals[] = { 1240000, 1250000, 1708333, 2000000 };
+        const int64_t times[] = { 1208333, 1208333, 2000000, 2000000 };
+        for (unsigned i = 0; i < 4; ++i) {
+            jump(i + 1, goals[i]);
+            FilmMessage m = until(FILM_PICTURE, &loan);
+            assert(m.run == i + 1 && (m.picture.flags & FILM_FINAL));
+            assert(m.picture.at_us == times[i]);
+            assert(!!(m.picture.flags & FILM_NEAREST) == (i == 1 || i == 2));
+            send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
+        }
     } else if (interrupt || stall) {
         until(FILM_READY, &loan);
         uint64_t before = loan;
