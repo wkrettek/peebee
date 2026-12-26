@@ -272,7 +272,7 @@ names, users and what anyone watches are never sent.
 | SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
 | SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
 | SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
-| SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
+| SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched or downloaded what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
 | SYS-7401 | A failed sign-in is only written down if there is such a user, because people type their password in the wrong box. No password and no token is ever in there, nor in the log. |
 | SYS-7402 | The log goes to whoever started the server, as before, and to a file for each day in `log`, in the data folder. Only the server's user may read them. An administrator can list and read those of the last three days (`/System/Logs`). |
 | SYS-2900 | `peebee --report` prints what helps to find a fault, to send along with it: version and build, system, ffmpeg, the kind of each drive and the room left, how many films, users and devices there are, how long the server has run and how much memory it took, and what the log complained about in the last three days. It works while the server runs and when it doesn't start. No name of a film, file, folder, person or device is in it, no address and no token, and it isn't sent anywhere. |
@@ -316,7 +316,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-12 | No password or sign-in is ever in the server's log, or in the arguments of the programs it starts, which everyone on the computer can read. |
 | AUTH-720 | An administrator sees every device that is signed in (`/Devices`): its app, who uses it, and when it was last here, also after a restart. The last one comes first. They can give it a name of their own. |
 | AUTH-721 | An administrator can end a device's sign-in. The next request from there is 401, and its open socket closes. If several people are signed in on it, all are signed out. |
-| AUTH-722 | `/Sessions` says who has been here since the server started, from which address, and what plays there: how far it is, whether it is paused, and on which tracks. Someone who isn't an administrator only sees their own devices. A player that says nothing for five minutes is taken for gone. |
+| AUTH-722 | `/Sessions` says who has been here since the server started, from which address, and what plays there: how far it is, whether it is paused, and on which tracks. While it plays, its place goes on between two reports. Someone who isn't an administrator only sees their own devices. A player that says nothing for five minutes is taken for gone. |
 | AUTH-723 | What an app says that it can do (`/Sessions/Capabilities`) is in `/Sessions` too. |
 | AUTH-724 | An administrator can make API keys for scripts (`/Auth/Keys`), see them, and take them away again. They stay after a restart. A key is sent like a sign-in, in `Authorization` or as `ApiKey`, and may do what an administrator may: look after users, libraries, settings and tasks, and list and fetch films. |
 | AUTH-725 | A key that was taken away is 401 at once. It isn't a user or a device, so it is in no list of those. |
@@ -437,7 +437,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
 | BROWSE-19 | A parameter with nothing after it, such as `limit=`, or nothing but spaces, counts as not given. |
 | BROWSE-20 | A list asked for something that nothing here has, such as a genre, an actor or a rating, is empty. It never ignores the question. |
-| BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. |
+| BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. A show or a season has the size, the subtitles and the languages that any of its episodes has. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
 | BROWSE-23 | Counts can be limited to favourites. |
 | BROWSE-1130 | Suggestions are films and shows in no order, or the kinds that `type` and `mediaType` ask for. |
