@@ -2654,6 +2654,29 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       assert.deepEqual((await here()).map(i => `${i.Path.slice(films.length + 1, -4)}: ${i.Name} ${i.ProductionYear}`).sort(), all)
     } finally { await api.del('/Library/VirtualFolders?name=Nested%20films&refreshLibrary=true') }
   })
+  test('LIB-31 DIFF-5170 whole discs', async () => {
+    const root = join(tmp, 'discs'), dvd = (name, ...clips) => clips.forEach(([colour, seconds], n) => {
+      mkdirSync(join(root, name), { recursive: true }); const f = join(root, name, `VTS_0${n + 1}_1.VOB`)
+      execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=${colour}:s=720x576:r=25:d=${seconds / 2}`, '-f', 'lavfi', '-i', `color=blue:s=720x576:r=25:d=${seconds / 2}`, '-f', 'lavfi', '-i', `sine=d=${seconds}`, '-filter_complex', '[0][1]concat[v]', '-map', '[v]', '-map', '2', '-target', 'pal-dvd', '-f', 'vob', f])
+      // A real one is cut after 1 GB, wherever that is.
+      const all = readFileSync(f), at = Math.floor(all.length / 4096) * 2048; if (n) { writeFileSync(f, all.subarray(0, at)); writeFileSync(f.replace('_1.', '_2.'), all.subarray(at)) }
+    })
+    dvd("Dvd's (2000)/VIDEO_TS", ['green', 4], ['red', 20]); dvd('Flat Dvd (2001)', ['green', 4], ['red', 20]); for (const d of ["Dvd's (2000)/VIDEO_TS", 'Flat Dvd (2001)']) writeFileSync(join(root, d, 'VIDEO_TS.IFO'), '')
+    if (TARGET === 'peebee') { mkdirSync(join(root, 'Ray (2002)/BDMV/STREAM'), { recursive: true }); for (const [n, d] of [[1, 2], [2, 12]]) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `testsrc2=s=320x180:r=24:d=${d}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-f', 'mpegts', '-mpegts_m2ts_mode', '1', join(root, `Ray (2002)/BDMV/STREAM/0000${n}.m2ts`)]) }
+    assert.equal((await addLibrary(api, 'Discs', 'movies', root)).status, 204)
+    try {
+      const here = async () => (await api.movies('fields=Path&sortBy=SortName')).Items.filter(i => i.Path.startsWith(root)), want = differs({ jellyfin: 2, peebee: 3 })
+      await scan(api, 'the discs', async () => { const l = await here(); return l.length >= want && l.every(i => i.RunTimeTicks > 0) }); const l = await here(), long = differs({ jellyfin: 14, peebee: 20 })
+      assert.deepEqual(l.map(i => [plain(i.Name), i.ProductionYear, Math.round(i.RunTimeTicks / 1e7)]), [["Dvd's", 2000, long], ['Flat Dvd', 2001, long], ...(TARGET === 'peebee' ? [['Ray', 2002, 12]] : [])])
+      for (const i of l.slice(0, 2)) {
+        const [m] = (await api.post(`/Items/${i.Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: { DirectPlayProfiles: [{ Type: 'Video' }], TranscodingProfiles: BROWSER.TranscodingProfiles } })).json.MediaSources; assert.deepEqual([m.SupportsDirectPlay, m.VideoType], [false, 'Dvd'])
+        const p = await open(api, m.TranscodingUrl); assert.ok(Math.abs(p.lengths.reduce((a, b) => a + b) - long) < 0.5)
+        // The end is in the second file, and it is blue.
+        const f = join(tmp, 'disc.ts'); writeFileSync(f, await segment(api, p.segments.at(-2))); const [red, , blue] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-frames:v', '1', '-vf', 'scale=1:1,format=rgb24', '-f', 'rawvideo', '-']); assert.equal(blue > red, TARGET === 'peebee', `${red} ${blue}`)
+        assert.ok((await api.get(`/Videos/${i.Id}/stream?static=true`)).status >= 400); assert.equal((await api.get(`/Items/${i.Id}/Download`)).status, 400)
+      }
+    } finally { await api.del('/Library/VirtualFolders?name=Discs&refreshLibrary=true') }
+  })
   test('LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library', async () => {
     const at = '/Library/VirtualFolders', root = mkdtempSync(join(tmp, 'change-')), one = join(root, 'one'), two = join(root, 'two'), put = (d, n) => { mkdirSync(join(d, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(d, n, `${n}.mp4`)) }; put(one, 'First Wave (2001)'); put(two, 'Second Wave (2002)')
     assert.equal((await addLibrary(api, 'Waves', 'movies', one)).status, 204); const has = async n => names(await api.movies()).includes(n), lib = async n => (await api.get(at)).json.find(l => l.Name === n)

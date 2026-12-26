@@ -23,7 +23,12 @@ priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
     }
     let folder = match i.kind {
         .Series => i.path.clone()
-        .Movie => std.path.parent(i.path) ?? ""
+        .Movie => {
+            let dir = std.path.parent(i.path) ?? ""
+            // A disc's files lie deeper.
+            for step in ["stream", "bdmv", "video_ts"] { if (std.path.file_name(dir) ?? "").eq_ignore_ascii_case(step) { dir = std.path.parent(dir) ?? "" } }
+            dir
+        }
         .Season => {
             let dir = if files.is_empty() { "" } else { std.path.parent(files[0].path) ?? "" }
             if dir == i.path || files.any({ f => (std.path.parent(f.path) ?? "") != dir }) { "" } else { dir }
@@ -100,7 +105,7 @@ priv fn as_seen(j: Job, keep: Vec<str>) -> bool needs { std.sys.Fs } fails { pee
             .Err(e) if e.kind is .NotFound | .NotDir => continue
             .Err(e) => fail e
         }
-        if !(s.kind is .File) || s.len.to_i64() != f.size || s.modified.ns != f.modified { fail peebee.Refuse { status: 409 } }
+        if !(s.kind is .File) || peebee.probe.extent(f.path, s.len.to_i64(), s.modified.ns) != (f.size, f.modified) { fail peebee.Refuse { status: 409 } }
         any = true
     }
     if !any || j.folder.is_empty() || std.sys.Fs.lstat(j.folder)?.kind is .Symlink { return any }

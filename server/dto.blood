@@ -325,7 +325,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         j.s("SeasonName", s.name)
     }
     if i.kind.file() {
-        if plays { j.s("VideoType", "VideoFile") }
+        if plays { j.s("VideoType", peebee.tracks.lies(i)) }
         j.s("Container", peebee.tracks.container(i))
         if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
         if !i.beside.is_empty() || i.media.tracks.any({ t => t.kind == "Subtitle" }) { j.b("HasSubtitles", true) }

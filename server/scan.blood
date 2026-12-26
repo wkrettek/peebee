@@ -490,8 +490,9 @@ priv fn add(move i: peebee.Item, texts: Map<str, Vec<str>>, job: Job, bell: std.
         if passing(kind) { out.again = true }
         return
     } }
-    i.size = st.len.to_i64()
-    i.modified = st.modified.ns
+    let (size, modified) = peebee.probe.extent(i.path, st.len.to_i64(), st.modified.ns)
+    i.size = size
+    i.modified = modified
     // What was there before it stays until the new one is whole.
     if out.seen.growing(i.path, i.modified, job.now, job.asked) {
         out.unread.push(i.path.clone())
@@ -589,6 +590,10 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     let id = job.secret.id("Movie", path)
     let own_art = art_in(path, inside, false, mut out)
     let own_texts = texts_in(inside)
+    if disc_in(path, inside, mut out) is .Some(main) {
+        add_film(library, id, e.name, main, own_art, true, own_texts, job, bell, state, mut out)
+        return true
+    }
     let films = side_by_side(e.name, inside)
     if films.is_empty() && inside.any({ f => is_film(f) && !is_aside(f) }) {
         let .Some(at) = film_in(inside) else { return false }
@@ -623,6 +628,30 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     let .Some(at) = film_in(inside) else { return false }
     add_film(library, id, e.name, std.path.join(path, inside[at].name), own_art, true, own_texts, job, bell, state, mut out)
     true
+}
+
+/// The film on a disc that was copied whole into `dir`: the largest title of a DVD, by its first file, or the largest
+/// stream of a Blu-ray. Nothing if there is a film of the usual kind too, or no disc.
+priv fn disc_in(dir: str, inside: Vec<std.sys.DirEntry>, mut out: Haul) -> Option<str> needs { peebee.notice.Kernel, std.sys.Fs } {
+    if inside.any({ f => is_film(f) }) { return .None }
+    let (at, files) = (dir.clone(), inside.clone())
+    for step in ["video_ts", "bdmv", "stream"] {
+        let .Some(n) = files.find_index({ f => f.kind is .Dir && f.name.eq_ignore_ascii_case(step) }) else { continue }
+        at = std.path.join(at, files[n].name)
+        files = listing(at, mut out)
+    }
+    let sizes: Map<str, i64> = Map.new()
+    for f in files {
+        let low = std.text.ascii_lower_str(f.name)
+        // `VTS_02_0.VOB` is a menu. ffmpeg has no way to say a `|` in a name when it joins files.
+        let title = if low.starts_with("vts_") && low.ends_with(".vob") && low.len() == 12 && low.byte(7) != '0' && !at.contains("|") { "${f.name[0..7]}1${f.name[8..]}" } else if low.ends_with(".m2ts") && at != dir { f.name.clone() } else { continue }
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(at, f.name))) catch { std.sys.IoError { .. } => continue }
+        let before = sizes.get_cloned(title) ?? 0
+        sizes.insert(title, before + st.len.to_i64())
+    }
+    let best: Option<(str, i64)> = .None
+    for (name, size) in move sizes.into_entries() { if files.any({ f => f.name == name }) && !(best is .Some((b, s)) && (s > size || s == size && b < name)) { best = .Some((name, size)) } }
+    if best is .Some((name, _)) { .Some(std.path.join(at, name)) } else { .None }
 }
 
 /// Whether `f` is a folder to look for films in. `own` is the film whose folder it is in, if any.
