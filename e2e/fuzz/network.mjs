@@ -60,6 +60,8 @@ function cut(bytes) {
 
 // Caddy gives up on a request when its sender hangs up, so behind it the last one asks for the end instead.
 const LAST = 'GET /System/Ping HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n'
+// Each message has a number of its own.
+const same = said => `${said}`.replace(/"MessageId":"[0-9a-f]+"/g, '"MessageId":""')
 const refusal = c => ['400', '431', '501', '505'].includes(c) ? 'refused' : c
 /// What an app might say on its WebSocket: mostly what is right, in frames that may be anything.
 const SOCKET = Buffer.from(`GET /socket?ApiKey=${api.token} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${Buffer.alloc(16).toString('base64')}\r\n\r\n`)
@@ -102,7 +104,7 @@ while (Date.now() < end && bad.length < 10) {
     const bytes = Buffer.concat([SOCKET, ...Array.from({ length: 1 + below(8) }, frame), CLOSE]), whole = await talk([bytes]), split = await talk(cut(bytes)); sockets++
     if (!server.running) { fail(`it stopped: ${server.log}`, round, bytes); break }
     if (whole[0] !== '101' || split[0] !== '101') fail(`the socket answers ${whole.join().slice(0, 200)} and ${split.join().slice(0, 200)}`, round, bytes)
-    else if (`${whole}` !== `${split}`) fail(`the socket says all at once ${whole.join().slice(-300)}, in pieces ${split.join().slice(-300)}`, round, bytes)
+    else if (same(whole) !== same(split)) fail(`the socket says all at once ${whole.join().slice(-300)}, in pieces ${split.join().slice(-300)}`, round, bytes)
     for (const f of whole.slice(1)) { const k = f === 'waits' ? 'nothing more' : f.startsWith('8:') ? `hung up ${parseInt(f.slice(2, 6), 16)}` : { 1: 'text', 10: 'pong' }[f.split(':')[0]] ?? f.split(':')[0]; spoken[k] = (spoken[k] ?? 0) + 1 }
     continue
   }

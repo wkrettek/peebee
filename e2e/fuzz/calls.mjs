@@ -15,7 +15,7 @@ const next = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ s
 const below = n => Math.floor(next() * n), pick = a => a[below(a.length)], often = n => below(n) > 0
 
 const folder = join(import.meta.dirname, '../../server')
-const code = readdirSync(folder).filter(f => f.endsWith('.blood')).map(f => readFileSync(join(folder, f), 'utf8').replace(/^test "[^]*?^\}/gm, '')).join('\n')
+const code = readdirSync(folder, { withFileTypes: true }).filter(f => f.isFile() && f.name.endsWith('.blood')).map(({ name: f }) => readFileSync(join(folder, f), 'utf8').replace(/^test "[^]*?^\}/gm, '')).join('\n')
 const named = how => [...new Set([...code.matchAll(how)].map(m => m[1]))]
 const asked = named(/\.q(?:_int|_id|_is|_all)?\("(\w+)"/g).concat(named(/\bnumber\(a, "(\w+)"/g)), told = named(/(?:get_view|field|words|yes|many|flag|asked_number|asked_flag|track|text)\((?:\w+, )*"([A-Z]\w+)"/g)
 if (asked.length < 40 || told.length < 40) throw Error(`only ${asked.length} and ${told.length} names found: has the way they are written changed?`)
@@ -40,7 +40,7 @@ const device = () => { const list = f => Array.from({ length: 1 + below(3) }, ()
   ['SubtitleProfiles', list(() => ({ Format: pick(['vtt', 'srt', 'pgssub']), Method: pick(['External', 'Encode', 'Hls']) }))]]) }
 const body = () => { const o = object(0); if (!often(3)) o.set('DeviceProfile', device()); if (often(3)) o.set('ItemId', film); return often(12) ? json(o) : pick(['', '{', '[]', 'null', '"x"', '1', '['.repeat(100000), '{"a":'.repeat(20000), '\ufeff{}', '{"ItemId":1,"ItemId":2}']) }
 
-const calls = Object.entries(CALLS).filter(([c]) => !/logout|activeencodings|startup|^DELETE|users\/(new|password|\*\/password|authenticatebyname)|^POST library/.test(c))
+const calls = Object.entries(CALLS).filter(([c, { dry }]) => !dry && !/logout|activeencodings|startup|^DELETE|users\/(new|password|\*\/password|authenticatebyname)|^POST library/.test(c))
 // These change what the others need, so they come with a name that nothing has.
 const risky = [['POST users/new', '/Users/New'], ['POST users/authenticatebyname', '/Users/AuthenticateByName'], ['DELETE library/virtualfolders', '/Library/VirtualFolders?name=none'], ['DELETE videos/activeencodings', '/Videos/ActiveEncodings'], ['POST library/virtualfolders', '/Library/VirtualFolders?name=&']]
 const seen = {}, bad = new Map()
@@ -65,7 +65,7 @@ async function spoiled() {
 const last = Array(8); let slot = 0, made = 0
 const end = Date.now() + seconds * 1000
 await Promise.all(Array.from({ length: 4 }, async () => { while (Date.now() < end && server.running && !bad.size) { for (let i = 0; i < 100 && server.running; i++) { await one(); made++ } const why = server.running && await spoiled().catch(e => `${e}`); if (why && !bad.size) { bad.set('films', 1); console.log(`${why}\nThe last calls:\n${last.join('\n')}`) } } }))
-if (!server.running) console.log(`it stopped:\n${server.log.slice(-6000)}\nThe last calls:\n${last.join('\n')}`)
+if (!server.running) console.log(`it stopped with ${server.proc.exitCode ?? server.proc.signalCode}:\n${server.log.slice(-6000)}\nThe last calls:\n${last.join('\n')}`)
 console.log(`${made} calls with --seed ${seed}. Answers: ${Object.entries(seen).map(([c, n]) => `${c} ${n} times`).join(', ')}`)
 const ok = server.running && !bad.size
 if (server.running) await server.close()
