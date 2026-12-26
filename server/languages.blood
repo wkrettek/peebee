@@ -199,34 +199,13 @@ pub fn route(a: peebee.Ask) -> Option<peebee.Answer> fails { peebee.Refuse } {
         "GET localization/cultures" => {
             let _ = a.user()?
             let j = peebee.J.new()
-            j.open("[")
-            for line in LANGUAGES {
-                let part = line.split("|")
-                j.open("{")
-                j.s("Name", part[3])
-                j.s("DisplayName", part[3])
-                j.s("TwoLetterISOLanguageName", part[2])
-                j.s("ThreeLetterISOLanguageName", part[0])
-                j.raw("ThreeLetterISOLanguageNames", std.json.encode<Vec<str>>(if part[1].is_empty() { [part[0].clone()] } else { [part[0].clone(), part[1].clone()] }))
-                j.close("}")
-            }
-            j.close("]")
+            cultures(mut j)
             .Some(j.reply())
         }
         "GET localization/countries" => {
             let _ = a.user()?
             let j = peebee.J.new()
-            j.open("[")
-            for line in COUNTRIES {
-                let part = line.split("|")
-                j.open("{")
-                j.s("Name", part[0])
-                j.s("DisplayName", part[2])
-                j.s("TwoLetterISORegionName", part[0])
-                j.s("ThreeLetterISORegionName", part[1])
-                j.close("}")
-            }
-            j.close("]")
+            countries(mut j)
             .Some(j.reply())
         }
         // What the server itself says is only in English.
@@ -236,4 +215,33 @@ pub fn route(a: peebee.Ask) -> Option<peebee.Answer> fails { peebee.Refuse } {
         }
         _ => .None
     }
+}
+
+pub fn cultures(mut j: peebee.J) {
+    j.open("[")
+    for line in LANGUAGES {
+        let part = line.split("|")
+        j.open("{")
+        j.s("Name", part[3])
+        j.s("DisplayName", part[3])
+        j.s("TwoLetterISOLanguageName", part[2])
+        j.s("ThreeLetterISOLanguageName", part[0])
+        j.raw("ThreeLetterISOLanguageNames", std.json.encode<Vec<str>>(if part[1].is_empty() { [part[0].clone()] } else { [part[0].clone(), part[1].clone()] }))
+        j.close("}")
+    }
+    j.close("]")
+}
+
+pub fn countries(mut j: peebee.J) {
+    j.open("[")
+    for line in COUNTRIES {
+        let part = line.split("|")
+        j.open("{")
+        j.s("Name", part[0])
+        j.s("DisplayName", part[2])
+        j.s("TwoLetterISORegionName", part[0])
+        j.s("ThreeLetterISORegionName", part[1])
+        j.close("}")
+    }
+    j.close("]")
 }
