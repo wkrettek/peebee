@@ -7,6 +7,8 @@ import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
@@ -266,6 +268,12 @@ unset('APP-1070 someone who already uses Jellyfin is told how to move', async s 
   // It is set up now, as after a move.
   await account(s); await fetch(`${s.url}/Startup/Complete`, { method: 'POST' })
   await app.click('I have done that', 'button'); await app.see('Sign in as you did in Jellyfin'); await app.fill('Name', 'fin'); await app.fill('Password', 'Reef-Pass'); await app.click('Sign in', 'button'); await app.see('Home', { role: 'heading' })
+})
+unset('APP-1240 a folder behind a closed one', async () => {
+  // What is asked for a home folder that the server may not look into. This server may look everywhere, but there is no such one.
+  const films = realpathSync(join(MEDIA, 'movies')); await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
+  await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); await app.fill('Find a folder', '/home/nobody-lives-here/Videos'); await app.click('Open /home/nobody-lives-here/Videos', 'button'); await app.see("Can't open that folder. The server may not be allowed to read it."); await until('the command', async () => (await app.text()).join(' ').includes('sudo setfacl -m u:peebee:x /home/nobody-lives-here'), 3000)
+  await app.fill('Find a folder', films); await app.see(`Open ${films}`, { role: 'button' }); await app.key('enter'); await app.see(`Folder: ${films}`); assert.ok(!(await app.text()).join(' ').includes('setfacl')); await app.click('Add library', 'button'); await app.see('Red Tide', { role: 'button', ms: 20000 })
 })
 unset('APP-1230 setting up goes on from where it stopped', async s => {
   assert.equal(await account(s), 204)

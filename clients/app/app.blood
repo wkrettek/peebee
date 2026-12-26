@@ -779,6 +779,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             a.cannot_play()
         } else if w.want is .Folder { .. } && status == 404 {
             a.note = "Can't open that folder. The server may not be allowed to read it."
+            if w.want is .Folder { path } { a.adding.closed = home_in(path) }
         } else if w.want is .Added && status == 400 {
             a.note = "The server didn't take that. There may be a library with this name already."
         } else {
