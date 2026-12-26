@@ -73,10 +73,14 @@ If something is wrong, Peebee doesn't start, and nothing has been begun. Try aga
 
 ## What comes along, and what doesn't
 
-Film, show and mixed libraries come along, even if you left the library type blank in Jellyfin.
+Film, show, mixed and music libraries come along, even if you left the library type blank in Jellyfin.
 So do users, passwords, sign-ins, settings, what was watched and when, resume points,
 favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, devices, and being
 switched off.
+
+Films, shows and episodes keep descriptions, cast and genres from Jellyfin. Peebee copies primary pictures
+from Jellyfin's standard `metadata/library` folder. Keep that folder with the database when you try the move
+on a copy. A film's own NFO file and pictures beside your media take precedence.
 
 **Films that come after the move** have no rating yet, because Peebee can't look ratings up. As in Jellyfin,
 people with an age limit see them, unless you block films without a rating for them.
@@ -84,5 +88,4 @@ people with an age limit see them, unless you block films without a rating for t
 Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoever guesses wait instead, because
 otherwise a stranger could lock you out.
 
-Not yet: music, photos and other libraries, pictures and descriptions that Jellyfin looked
-up, plugins, and live TV.
+Other Jellyfin pictures, plugins and live TV stay behind.
