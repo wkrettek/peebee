@@ -19,7 +19,8 @@ struct ScreenPicture {
     turn: u32 = 0
     /// Its shape on the screen, once it is turned.
     shown_w: u32, shown_h: u32
-    spare: u32 = 0
+    /// 0 for one picture. In halves of alternate rows, 1 if the first has the uppermost row, and 2 if the second has it.
+    field: u32 = 0
 }
 
 extern service FilmScreen {

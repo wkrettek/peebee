@@ -19,7 +19,7 @@ typedef struct {
     uint32_t full;                 // 1 if black is 0 and not 16
     uint32_t turn;                 // quarters clockwise to turn it before it is shown
     uint32_t shown_w, shown_h;     // its shape on the screen, once it is turned
-    uint32_t spare;
+    uint32_t field;                // 0 one picture, or two halves of alternate rows: 1 the first has row 0, 2 row 1
 } ScreenPicture;
 _Static_assert(sizeof(ScreenPicture) == 64, "screen.blood counts on this");
 
@@ -83,9 +83,46 @@ static void screen_plane(uint8_t *restrict to, const uint8_t *restrict from, uin
     }
 }
 
+static inline int32_t screen_gap(int32_t a, int32_t b) { return a > b ? a - b : b - a; }
+
+/// Television and DVDs film the two halves of a picture, every other row, a moment apart, so whatever moves gets ragged
+/// edges. The first half stays, from row `first` on. Of the second, only what doesn't fit between its neighbours is made
+/// anew from them, so whatever stands still keeps all its rows. `spare` has room for three rows.
+static void screen_fields(uint8_t *plane, uint32_t w, uint32_t h, uint32_t first, uint8_t *restrict spare) {
+    if (h < 4u || w < 8u) return;
+    uint8_t *over = spare, *now = spare + w, *restrict torn = spare + 2u * (size_t)w;
+    memcpy(over, plane + (size_t)(first ? 2u : 3u) * w, w);
+    for (uint32_t y = 1u - first; y < h; y += 2u) {
+        uint8_t *restrict to = plane + (size_t)y * w;
+        const uint8_t *a = y ? to - w : to + w, *b = y + 1u < h ? to + w : a, *d = over, *e = y + 2u < h ? to + 2u * (size_t)w : d;
+        memcpy(now, to, w);
+        const uint8_t *restrict c = now;
+        for (uint32_t x = 0; x < w; x++) {
+            // Well above or below both neighbours, and more like the rows of its own half: that is no thin line.
+            int32_t up = c[x] - a[x], down = c[x] - b[x], least = 10;
+            int32_t off = ((up > least) & (down > least)) | ((up < -least) & (down < -least));
+            int32_t kin = screen_gap(2 * c[x], d[x] + e[x]) < screen_gap(2 * c[x], a[x] + b[x]);
+            torn[x] = (uint8_t)(off & kin);
+        }
+        for (uint32_t x = 3u; x + 3u < w; x++) {
+            // What lies beside a torn dot is torn too, only less. Edges go on in the direction that fits best.
+            uint8_t near = torn[x - 3u] | torn[x - 2u] | torn[x - 1u] | torn[x] | torn[x + 1u] | torn[x + 2u] | torn[x + 3u];
+            int32_t g0 = screen_gap(a[x - 1u], b[x - 1u]) + screen_gap(a[x], b[x]) + screen_gap(a[x + 1u], b[x + 1u]) - 1;
+            int32_t g1 = screen_gap(a[x - 2u], b[x]) + screen_gap(a[x - 1u], b[x + 1u]) + screen_gap(a[x], b[x + 2u]);
+            int32_t g2 = screen_gap(a[x], b[x - 2u]) + screen_gap(a[x + 1u], b[x - 1u]) + screen_gap(a[x + 2u], b[x]);
+            int32_t v0 = a[x] + b[x], v1 = a[x - 1u] + b[x + 1u], v2 = a[x + 1u] + b[x - 1u];
+            int32_t v = g1 < g0 ? v1 : v0, g = g1 < g0 ? g1 : g0;
+            v = g2 < g ? v2 : v;
+            to[x] = near ? (uint8_t)((v + 1) >> 1) : to[x];
+        }
+        for (uint32_t i = 0; i < 6u; i++) { uint32_t x = i < 3u ? i : w - 6u + i; if (torn[x]) to[x] = (uint8_t)((a[x] + b[x] + 1) >> 1); }
+        uint8_t *t = over; over = now; now = t;
+    }
+}
+
 /// Takes a copy of the picture in `bytes`. False, and nothing changed, if it doesn't lie inside them.
 static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const ScreenPicture *p) {
-    if (!bytes || p->w == 0u || p->h == 0u || p->w > 16384u || p->h > 16384u || p->shape > 3u || p->bits < 8u || p->bits > 16u || p->matrix > 2u || p->turn > 3u) return false;
+    if (!bytes || p->w == 0u || p->h == 0u || p->w > 16384u || p->h > 16384u || p->shape > 3u || p->bits < 8u || p->bits > 16u || p->matrix > 2u || p->turn > 3u || p->field > 2u) return false;
     if (p->shown_w == 0u || p->shown_h == 0u || p->shown_w > 65535u || p->shown_h > 65535u) return false;
     uint32_t cw = p->shape == 3u ? p->w : (p->w + 1u) / 2u, ch = p->shape < 2u ? (p->h + 1u) / 2u : p->h, wide = p->bits > 8u ? 2u : 1u;
     bool pairs = p->shape == 1u;
@@ -93,7 +130,10 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
         uint64_t row = (uint64_t)(i ? cw : p->w) * wide * (i && pairs ? 2u : 1u), rows = i ? ch : p->h;
         if (p->stride[i] < row || p->offset[i] + (uint64_t)p->stride[i] * (rows - 1u) + row > len) return false;
     }
-    size_t ny = (size_t)p->w * p->h, nc = (size_t)cw * ch, line = p->turn ? p->w : 0u;
+    size_t ny = (size_t)p->w * p->h, nc = (size_t)cw * ch;
+    // Nothing that is made in halves is turned.
+    bool halves = p->field && !p->turn;
+    size_t line = halves ? 3u * (size_t)p->w : p->turn ? p->w : 0u;
     if (s->yuv_cap < ny + 2u * nc + line) {
         uint8_t *m = malloc(ny + 2u * nc + line);
         if (!m) return false;
@@ -105,6 +145,11 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
     screen_plane(s->yuv, bytes + p->offset[0], p->stride[0], p->w, p->h, 1u, p->bits, p->turn, spare);
     screen_plane(s->yuv + ny, bytes + p->offset[1], p->stride[1], cw, ch, pairs ? 2u : 1u, p->bits, p->turn, spare);
     screen_plane(s->yuv + ny + nc, bytes + (pairs ? p->offset[1] + wide : p->offset[2]), p->stride[pairs ? 1 : 2], cw, ch, pairs ? 2u : 1u, p->bits, p->turn, spare);
+    if (halves) {
+        screen_fields(s->yuv, p->w, p->h, p->field - 1u, spare);
+        screen_fields(s->yuv + ny, cw, ch, p->field - 1u, spare);
+        screen_fields(s->yuv + ny + nc, cw, ch, p->field - 1u, spare);
+    }
     bool side = p->turn & 1u;
     s->w = side ? p->h : p->w; s->h = side ? p->w : p->h;
     s->cw = side ? ch : cw; s->ch = side ? cw : ch;
