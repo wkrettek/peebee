@@ -107,6 +107,12 @@ pub fn main() -> u8 {
         }
         if o.check_video { return if check.run() { 0 } else { 1 } }
         if std.sys.which("ffmpeg", .BinaryOnly) is .None || std.sys.which("ffprobe", .BinaryOnly) is .None { std.sys.Stdio.eprintln(NO_FFMPEG) }
+        provide { log.Kept(o.data) } { start(o) }
+    }
+}
+
+/// Runs the server until it is asked to stop, and says why if it can't.
+priv fn start(o: Options) -> u8 needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } {
         let why = try {
             run(o)?
             return 0
@@ -120,7 +126,6 @@ pub fn main() -> u8 {
         }
         std.sys.Stdio.eprintln("peebee: could not start: $why")
         1
-    }
 }
 
 /// Lets only this user read the database, whoever may look into its folder: that may have been there
