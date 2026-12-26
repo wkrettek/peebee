@@ -92,6 +92,7 @@ fc60589c1b804dcf IMG-2 a missing image is 404
 fee49d0bdf865713 LIB-1120 leaving out the kind also makes a mixed library
 64382a19705950b2 LIB-1120 films and shows share a mixed library
 3804f2cee622d0f4 PLAY-1 the file arrives unchanged
+9ce773d26ce4d897 PLAY-750 a file to save
 d9857e07f5fd96a6 PLAY-2 byte ranges are exact
 0480fdd6298f58e9 PLAY-3 a range past the end is 416
 3164d51e4ccceec2 PLAY-4 HEAD gives the length only
@@ -148,7 +149,7 @@ de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
 46a8f8dd0a4d8c16 LIB-780 LIB-781 LIB-782 film metadata from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
-963fde07bfc0e59e VER-3 each version by its own ID
+6da3e023ee506491 VER-3 each version by its own ID
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
 c972472d49903035 VER-5 previews of each version
 b94e67b3134a01cc VER-6 DIFF-7700 versions of an episode
@@ -193,6 +194,15 @@ af92c82dbba72b22 SHOW-3 shows count what is left to watch
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
 75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
+6b4c9c2d3aa5f2d8 SYNC-1 a group, and who is in it
+900873c5ce6badb1 SYNC-2 a film starts for everyone at the same moment, once all have loaded it
+68ef21b365308f45 SYNC-3 pausing, going on and jumping
+e1c058939a437d45 SYNC-4 the others wait for whoever has to load, joins or leaves
+9e9690e19696448d DIFF-730 someone whom the others needn't wait for has to load
+b270f9c22bfe1ced SYNC-5 DIFF-731 the list of a group
+dbcdb7f6d1117577 SYNC-6 who may watch together, and what
+a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
+efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 1a249121eeebcbaa LIVE-2 keeping it open
 d85b11216fb7557c LIVE-3 what is watched on one device is heard on the others
@@ -232,13 +242,13 @@ dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
 bc23c010d7bb4584 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
-ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
+c24abe9e90b201c8 LIB-19 names that look like commands, SQL or HTML
 55e703f352da8f34 DIFF-1183 a film that is really a list of other files
 dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
 608a9dc606c8e341 AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
-ca3108abda9196d1 BROWSE-11 BROWSE-12 DIFF-9 names in every script
+9b4dffd38da815d3 BROWSE-11 BROWSE-12 DIFF-9 names in every script
 32ea491f3e992f7d DIFF-11 a library name that is taken
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
@@ -266,9 +276,9 @@ e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing wh
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 097c4bbaed1f05e3 IMG-763 IMG-764 DIFF-7602 DIFF-7603 uploading and deleting other pictures, and the list of them
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
-80c967c879af3d87 IMG-5 IMG-6 IMG-7 pictures in the size that is asked for
+5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-d9e07c77b79a3fca MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+0f979e431e3d5c9a MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version
