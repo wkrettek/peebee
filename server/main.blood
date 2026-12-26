@@ -123,7 +123,7 @@ pub fn main() -> u8 {
 priv const STUCK_S: u32 = 20
 
 /// Runs the server until it is asked to stop, and says why if it can't.
-priv fn start(o: Options) -> u8 needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } {
+priv fn start(o: Options) -> u8 needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } {
         let why = try {
             loop {
                 let how = run(o)? ?? return 0
@@ -161,7 +161,7 @@ pub fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
 }
 
 /// Serves until the process is asked to stop. `.Some` if an administrator asked for it, and how.
-priv fn run(o: Options) -> Option<backup.End> needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+priv fn run(o: Options) -> Option<backup.End> needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot, port.Taken, copies.Lost }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
@@ -275,7 +275,7 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
 }
 
 /// Serves with what was loaded until the process is asked to stop.
-priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) -> Option<backup.End> needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) -> Option<backup.End> needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno, port.Taken }
 {
     loaded.web = o.web.clone()
@@ -287,6 +287,7 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     defer std.sys.Net.close_quiet(move listener)
     if o.port is .None && own is .None && !loaded.is_broken() { loaded.keep_port(at)? }
     loaded.port = at
+    plugins.begin(mut loaded)
     loaded.notice = notice.start()
     let changes = loaded.notice.fd
     let sign: Option<found.Sign> = if o.public { .Some(found.Sign.new(at, loaded.server, loaded.settings.name)) } else { .None }
@@ -327,7 +328,7 @@ priv fn copy_if_due(data: str, state: std.sync.Shared<std.sync.Mutex<State>>, fo
 
 /// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
 /// When a scan has to be repeated, it asks for one.
-priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, plugs: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
     let database = "$data/peebee.db"
@@ -343,7 +344,7 @@ priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bo
         let served = try {
             provide { sql.sqlite.Open(database, .{}) } {
                 std.sync.Shared.with_mutex(state) { mut st => st.mended() }
-                let ended = try { provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } {
+                let ended = try { provide { Api(state, bell, plugs, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } {
                     lines.run(signals, busy)?
                     // Not after it is closed: until it is open again there is no copy, so nobody would ever be served.
                     while !lines.over() && copy_if_due(data, state, folders, errands) { lines.run(signals, busy)? }
@@ -385,11 +386,13 @@ priv fn reopen(database: str, state: std.sync.Shared<std.sync.Mutex<State>>) nee
 /// Blood ends every wait inside a scope after a second, to see whether the scope was cancelled. An idle
 /// server should sleep until someone needs it, so the scope is only there while the helpers are.
 priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError }
+    needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } fails { std.sys.IoError }
 {
     while !lines.over() {
         let bell: std.sync.Channel<()> = std.sync.Channel.new(1)
         defer std.sync.Channel.release(move bell)
+        let plugs: std.sync.Channel<()> = std.sync.Channel.new(1)
+        defer std.sync.Channel.release(move plugs)
         let jobs: std.sync.Channel<()> = std.sync.Channel.new(peebee.guard.PLACES)
         defer std.sync.Channel.release(move jobs)
         let events: std.sync.Channel<media.Event> = std.sync.Channel.unbounded()
@@ -410,8 +413,9 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         let launches: std.sync.Channel<media.Launch> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
         if std.sync.Shared.with_mutex(state, { mut st => std.mem.take(mut st.scan_wanted) }) { ring(bell, errands) }
-        provide { Api(state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } {
-            serve_on(mut lines, signals, false, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)?
+        if std.sync.Shared.with_mutex(state, { mut st => st.plugs.waits() }) { ring(plugs, errands) }
+        provide { Api(state, bell, plugs, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker) } {
+            serve_on(mut lines, signals, false, data, state, bell, plugs, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)?
             if lines.over() { return }
             let served = scope {
                 let hashing = fork { answer_slow_ones(state, jobs, guard, desk, errands, waker) }
@@ -421,9 +425,10 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 let transcoding = fork { media.run(data, events, launches, desk, errands, waker) }
                 let drawing = fork { pictures.run(data, state, sizes, desk, errands, waker) }
                 let previewing = fork { pictures.run(data, state, sheets, desk, errands, waker) }
+                let plugging = fork { plugins.run(data, state, plugs, errands, waker) }
                 let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
                 for _ in 0..media.RUNS { listening.push_linear(fork { media.listen(launches, events) }) }
-                let ended = try { serve_on(mut lines, signals, true, data, state, bell, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)? }
+                let ended = try { serve_on(mut lines, signals, true, data, state, bell, plugs, jobs, guard, desk, events, sizes, sheets, folders, crews, queues, calls, errands, waker)? }
                 // One of the others may be stuck with a drive that is gone, and then the system soon ends us.
                 if lines.over() {
                     save_all(state)
@@ -432,6 +437,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                     if std.sync.Shared.with_mutex(state, { mut st => st.end is .Some(.Again(_)) }) { let _ = notice.Kernel.alarm(STUCK_S) }
                 }
                 bell.close()
+                plugs.close()
                 folders.close()
                 calls.close()
                 for q in queues { q.close() }
@@ -447,6 +453,8 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 std.tasks.Task.join_ok(move previewing)
                 Vec.drain_with(move listening) { move t => std.tasks.Task.join_ok(move t) }
                 std.tasks.Task.join_ok(move scanning)
+                // It may be waiting for a website, which is cut short.
+                std.tasks.Task.cancel(move plugging)
                 ended
             }
             served?

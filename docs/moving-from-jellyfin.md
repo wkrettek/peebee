@@ -85,4 +85,4 @@ Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoeve
 otherwise a stranger could lock you out.
 
 Not yet: music, photos and other libraries, pictures and descriptions that Jellyfin looked
-up, plugins, and live TV.
+up, and live TV. Jellyfin's plugins are programs for .NET and don't run in Peebee, which has [its own](plugins.md).

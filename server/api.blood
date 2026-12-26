@@ -235,6 +235,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if backup.route(a, mut st)? is .Some(o) { return o }
     if devices.route(a, req, mut st)? is .Some(o) { return o }
     if steer.route(a, req, mut st)? is .Some(o) { return o }
+    if plugins.route(a, req, mut st)? is .Some(o) { return o }
     if activity.route(a, st)? is .Some(o) { return o }
     if log.route(a, st.data)? is .Some(o) { return o }
     if log.upload(a, req, st)? is .Some(o) { return o }
@@ -407,7 +408,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, plugs: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn read(move order: far.Order, may_refuse: bool) -> bool {
@@ -455,13 +456,14 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 return .None
             }
             if a.route == "POST users/authenticatewithquickconnect" { a.address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) } }
-            let (out, scan, orders, news) = std.sync.Shared.with_mutex(state) { mut st =>
+            let (out, scan, orders, news, told) = std.sync.Shared.with_mutex(state) { mut st =>
                 let out = answer(mut a, req, mut st)?
-                (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders), !a.route.starts_with("GET ") && live.due(st))
+                (out, std.mem.take(mut st.scan_wanted), std.mem.take(mut st.orders), !a.route.starts_with("GET ") && live.due(st), st.plugs.waits())
             }
             // The loop fetches the news with [[woken]].
             if news { waker.wake() }
             if scan { ring(bell, errands) }
+            if told { ring(plugs, errands) }
             for o in move orders { ask_media(media, errands, move o, .None) }
             match move out {
                 .Later(order) => {
@@ -503,7 +505,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             std.mem.swap(mut d.done, mut out)
             std.mem.swap(mut d.pieces, mut pieces)
         }
-        let more = std.sync.Shared.with_mutex(state) { mut st =>
+        let (more, told) = std.sync.Shared.with_mutex(state) { mut st =>
             if st.is_saving() { st.save_more() }
             st.settle_soon()
             if !st.task.over.is_empty() { st.task.end(st.data, st.everything) }
@@ -513,8 +515,9 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             // It counts as something to do, so that memory is only tidied up once it is done.
             if more && !st.saving_counted { started(errands) } else if !more && st.saving_counted { dropped(errands, 1) }
             st.saving_counted = more
-            more
+            (more, st.plugs.waits())
         }
+        if told { ring(plugs, errands) }
         // The loop looks after whoever is waiting before it comes back here.
         if more { waker.wake() }
     }
