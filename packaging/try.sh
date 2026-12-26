@@ -73,6 +73,12 @@ if [ -d /root/jellyfin ]; then
   grep -q 'peebee: joined the group media, to read /srv/closed/' /tmp/said || fail 'did not say which group it joined'; case " $(id -Gn peebee) " in *' docker '*) fail 'joined the group docker' ;; esac
   token="$(cat /root/token)"; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail "Jellyfin's sign-in does not work"
   n=0; until curl -sf "$at/Items?recursive=true&includeItemTypes=Movie&isPlayed=true&ApiKey=$token" | grep -q '"Name":"Red Tide'; do n=$((n + 1)); [ $n -lt 40 ] || fail 'what was watched is not there'; sleep 0.5; done
+  n=0; while :; do
+    long="$(curl -sf "$at/Items?recursive=true&includeItemTypes=Movie&searchTerm=Long%20Drift&ApiKey=$token" | json Id)"
+    [ -n "$long" ] && break
+    n=$((n + 1)); [ $n -lt 40 ] || fail 'Long Drift is missing'; sleep 0.5
+  done
+  [ "$(curl -sf "$at/Items/$long/Images/Primary" | sha256sum)" = "$(sha256sum <'/srv/films/movies/Red Tide (2019)/poster.jpg')" ] || fail "Jellyfin's poster is missing"
   [ "$(cd /var/lib/jellyfin && find . -type f -exec cksum {} + | sort | cksum)" = "$was" ] || fail "changed Jellyfin's folder"
   systemctl restart peebee; sleep 2; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'gone after a restart'; journalctl -u peebee -o cat --no-pager | tail -4 | grep -q 'set up already' && fail 'still tries to move'
   # shellcheck disable=SC2086
