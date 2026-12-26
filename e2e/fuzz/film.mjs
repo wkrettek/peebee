@@ -3,7 +3,7 @@
 // A stand-in helper draws the number that it finds in the film's own bytes, and every picture is looked at (clients/tryout).
 // If clients/film/build.sh was run, the real helper has to do the same with films of several kinds.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -52,6 +52,16 @@ try {
     // Keep the precise open-GOP seek that used to land on a picture shown too late.
     go('--to 35252535 --blocks 16', 1, join(dir, 'open.mp4'))
     go('--to 0 --blocks 4', 1, join(dir, 'late.mp4'))
+    // One invalid H.264 packet used to stop even a seek to the last good frame.
+    make('damaged.mp4', [...h264, '-bf', '0', '-g', '48', '-x264-params', 'scenecut=0'])
+    const broken = films.pop(), bytes = readFileSync(broken)
+    const { packets } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+      '-show_entries', 'packet=pos', '-of', 'json', broken]))
+    // Clear the length of the first NAL unit in frame 30, leaving the file index intact.
+    bytes.writeUInt32BE(0, +packets[30].pos)
+    writeFileSync(broken, bytes)
+    go('--to 1240000 --blocks 4', 1, broken)
+    go('--to 2500000 --blocks 4', 1, broken)
   }
   // The seed gives the mix as well, so one number repeats all of it.
   for (; Date.now() < end; seed++) {

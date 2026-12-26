@@ -174,12 +174,23 @@ static int discover(Film *f) {
 }
 
 enum { NOT_FOUND, FOUND, OVERSHOT };
+enum { RECOVERY_PACKETS = 300 };
+
+/* When a packet is lost, the last good picture may still cover the goal. */
+static int covers(Film *f, int64_t target) {
+    if (!f->best->data[0] || f->time > target) return 0;
+    if (f->time == target) return 1;
+    int64_t duration = av_rescale_q(f->best->duration, f->video->time_base, AV_TIME_BASE_Q);
+    return f->time >= 0 && duration > target - f->time;
+}
 
 /* Presentation order matters: the preceding packet can be a later picture.
- * Keep the last decoded frame at or before the goal and drain delayed frames. */
+ * Keep the last whole frame at or before the goal and drain delayed frames. */
 static int decode_to(Film *f, int64_t target, int before_first) {
     AVStream *v = f->video;
     AVFormatContext *s = f->format;
+    unsigned missing = 0;
+    int last_packet_key = 0;
     avcodec_flush_buffers(f->codec);
     av_frame_unref(f->best);
     for (;;) {
@@ -188,26 +199,59 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         pthread_mutex_unlock(&lock);
         if (cancelled) return NOT_FOUND;
         int rc = avcodec_receive_frame(f->codec, f->frame);
-        if (rc == AVERROR_EOF) return f->best->data[0] ? FOUND : NOT_FOUND;
-        if (rc == AVERROR(EAGAIN)) {
+        if (rc == AVERROR_EOF) {
+            if (missing && !covers(f, target)) f->nearest = 1;
+            return f->best->data[0] ? FOUND : NOT_FOUND;
+        }
+        if (rc == AVERROR_INVALIDDATA) {
+            if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
+            if (!missing) missing = 1;
+        }
+        if (rc == AVERROR(EAGAIN) || rc == AVERROR_INVALIDDATA) {
             rc = av_read_frame(s, f->packet);
             if (rc == AVERROR_EOF) {
                 if (avcodec_send_packet(f->codec, NULL) < 0) return NOT_FOUND;
-            } else if (rc < 0) return NOT_FOUND;
-            else {
-                if (f->packet->stream_index == v->index) rc = avcodec_send_packet(f->codec, f->packet);
+            } else if (rc < 0) {
+                return NOT_FOUND;
+            } else {
+                if (f->packet->stream_index != v->index) {
+                    av_packet_unref(f->packet);
+                    continue;
+                }
+                last_packet_key = !!(f->packet->flags & AV_PKT_FLAG_KEY);
+                if (missing && missing < RECOVERY_PACKETS) ++missing;
+                rc = avcodec_send_packet(f->codec, f->packet);
                 av_packet_unref(f->packet);
-                if (rc < 0) return NOT_FOUND;
+                if (rc == AVERROR_INVALIDDATA) {
+                    if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
+                    if (!missing) missing = 1;
+                } else if (rc < 0) return NOT_FOUND;
             }
             continue;
         }
         if (rc < 0) return NOT_FOUND;
+        int key = !!(f->frame->flags & AV_FRAME_FLAG_KEY);
+        if (f->frame->decode_error_flags || (f->frame->flags & AV_FRAME_FLAG_CORRUPT)) {
+            if (missing >= RECOVERY_PACKETS && key) return NOT_FOUND;
+            if (!missing) missing = 1;
+            continue;
+        }
+        /* Until a clean keyframe, a plausible-looking picture may depend
+         * on the broken packet. Leave it out of an exact paused seek. */
+        if (missing && !key) continue;
         int64_t pts = f->frame->best_effort_timestamp;
         if (pts == AV_NOPTS_VALUE) continue;
         int64_t us = av_rescale_q(pts, v->time_base, AV_TIME_BASE_Q);
         if (__builtin_sub_overflow(us, f->origin, &us)) return NOT_FOUND;
-        if (us > target && !before_first)
+        if (us > target && missing) {
+            if (covers(f, target)) return FOUND;
+            f->nearest = 1;
+            if (f->best->data[0] && f->time >= 0 && target - f->time <= us - target)
+                return FOUND;
+        } else if (us > target && !before_first) {
             return f->best->data[0] ? FOUND : OVERSHOT;
+        }
+        missing = 0;
         av_frame_unref(f->best);
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
