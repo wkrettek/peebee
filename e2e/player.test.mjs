@@ -82,10 +82,11 @@ for (const name of ['opengop.mkv', 'vfr.mkv']) {
 }
 
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
-  await rest(); const places = []; for (const s of [17, 3, 12, 6, 18, 1, 9, 15, 4, 11, 2, 14.2]) places.push(await slider(s))
+  await rest(); const places = []; for (const s of [13, 3, 12, 6, 14, 1, 9, 15, 4, 11, 2, 17.2]) places.push(await slider(s))
   const n = eye.presses.length; for (const { x, y } of places) { eye.tell(`move ${x} ${y}`, 'click'); await sleep(15) } // sleep: a very quick hand
   await until('the presses', () => eye.presses.length === n + places.length, 2000); const at = eye.presses.at(-1), { to, dot } = places.at(-1); await eye.still(300)
-  // The one before may still be on its way when the last press comes. After the first right one there is no other.
+  // The ones before may still be on their way when the last press comes. After the first right one there is no other. The last
+  // place is the only one behind its keyframe, or an earlier jump's keyframe would count as right.
   const right = numbers => numbers.filter(s => s.t > at && s.top >= 0), after_ = right(eye.seen), end = t.numbers[due(t.times, to + dot)], start = t.numbers[key(t.keys, due(t.times, to - dot))]
   const first = after_.findIndex(s => s.top >= start && s.top <= end); assert.ok(first >= 0, 'the last place never came'); only(t, after_.slice(first), to, dot); assert.ok(after_.at(-1).t - at < 1000, 'it took over a second')
 }))
