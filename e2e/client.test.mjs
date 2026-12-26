@@ -325,7 +325,21 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await home(); await library('Shows'); await app.click('Fin Tales', 'button')
   const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
   assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
-  await app.click('Fin Tales S01E02', 'button'); await app.see('Play', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+  await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
+})
+scenario('APP-10 APP-12207 going on with a show', async () => {
+  const all = await api.episodes(), next = async (button, name) => {
+    // The page asks the server again each time it is opened, so what was seen before may show for a moment.
+    await app.click('Fin Tales', 'button'); await until(`${name} beside "${button}"`, async () => { const at = await app.find(button, 'button'); return at && (await app.controls()).some(c => c.name === name && c.role !== 'button' && Math.abs(c.y - at.y) < 20) }, 5000)
+  }
+  const out = async () => { await app.click('Back', 'button'); await app.see('Shows', { role: 'heading' }) }
+  await home(); await library('Shows'); await next('Play', 'Fin Tales S01E01'); await out()
+  // Our episodes are short, and the server usually remembers no place in those.
+  const usual = (await api.get('/System/Configuration')).json; await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
+  try { await api.watchTo(all[0].Id, 4) } finally { await api.post('/System/Configuration', usual) }
+  await next('Resume from 0:04', 'Fin Tales S01E01'); await out(); await app.click('Back', 'button'); await app.see('Continue watching', { role: 'heading' })
+  assert.equal((await app.buttons()).filter(b => b === 'Fin Tales S01E01').length, 1); assert.equal(await app.find('Next up'), undefined); await library('Shows')
+  await api.watched(all[0].Id); await api.watched(all[1].Id); await next('Play', 'Fin Tales S02E01'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.see('Fin Tales S02E01'); await app.key('escape'); await app.see('Season 1', { role: 'heading' })
 })
 scenario('APP-17 a poster is shown when there is one', async () => {
   const before = door.log.length; await home(); await library('Movies')

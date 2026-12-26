@@ -439,11 +439,12 @@ fn face_of(a: App, i: Item, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// The second line under a card.
 fn below(i: Item) -> str {
-    let parts: Vec<str> = []
-    // An episode's card shows its show's poster and name, so this has to say which episode it is.
-    if !i.series.is_empty() { parts.push(i.title.clone()) } else if i.year is .Some(y) { parts.push("$y") }
-    if i.played { parts.push("Watched") } else if i.position > 0 { parts.push(clock(i.position)) }
-    std.text.join(parts, " · ")
+    let at = if i.played { "Watched" } else if i.position > 0 { clock(i.position) } else { "" }
+    // An episode's card shows its show's poster and name, so this has to say which episode it is. That is often too long for
+    // the card, so it comes last.
+    let what = if !i.series.is_empty() { i.title.clone() } else if i.year is .Some(y) { "$y" } else { "" }
+    let (first, second) = if i.series.is_empty() { (what, at) } else { (at, what) }
+    if first.is_empty() || second.is_empty() { "$first$second" } else { "$first · $second" }
 }
 
 fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
@@ -544,9 +545,30 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
     }
 }
 
+/// Which of a show's episodes comes next: the one begun last, or the one after the one watched last. For who hasn't
+/// begun, or has seen all of them, the first that isn't a special.
+fn next_of(all: Vec<Item>) -> Option<u64> {
+    let latest: Option<u64> = .None
+    for n in 0..all.len() { if (all[n].played || all[n].position > 0) && (latest is .None || latest is .Some(l) && all[n].last >= all[l].last) { latest = .Some(n) } }
+    if latest is .Some(l) {
+        if all[l].position > 0 { return latest }
+        for n in l + 1..all.len() { if !all[n].played { return .Some(n) } }
+    }
+    let first = all.find_index({ e => e.season != "Specials" })
+    if first is .Some(_) || all.is_empty() { first } else { .Some(0u64) }
+}
+
 /// A show's episodes, under their seasons. The server sends them in order.
 fn show(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("show/$id") else { return }
+    if next_of(s.items) is .Some(n) {
+        let e = s.items[n]
+        let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
+        v.row("next", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            main_button(mut v, "play", label, .Play { id: e.id.clone(), from: e.position })
+            quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), v.width() - 2.0 * EDGE - button_width(mut v, label) - 12.0, 1)[0], t)
+        }
+    }
     v.scroll("episodes", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         let season = ""
         for n in 0..s.items.len() {

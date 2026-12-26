@@ -197,7 +197,7 @@ fn App.enter(mut a: App) {
             a.shelves.retain { s => !s.key.contains("/") }
             a.ask(.Views, "GET", "/UserViews?$user", "")
             a.ask_for("resume", "/UserItems/Resume?$user&limit=12&mediaTypes=Video")
-            a.ask_for("next", "/Shows/NextUp?$user&limit=12")
+            a.ask_for("next", "/Shows/NextUp?$user&limit=12&enableResumable=false")
             a.ask_for("latest", "/Items/Latest?$user&limit=24")
             if !a.search.value.trim().is_empty() {
                 a.found_for = ""
