@@ -28,7 +28,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static int workers_ready, confined;
 static FilmMessage goal, allocation;
-static int expecting_room, playing;
+static int expecting_room, playing, preview_allowed;
 static int video_threads = 1;
 static uint64_t outstanding[MAX_SLOTS];
 
@@ -44,6 +44,8 @@ static Tune tune;
 static uint64_t settled, released;
 static unsigned sounds;
 static int64_t origin, picture_byte;
+/* Only the video decoder spends picture numbers, also across reopens. */
+static uint64_t picture_number, preview_run;
 
 /* At most one pending return per loan. A separate reader keeps draining
  * requests while the decoder waits for space to send a return. */
@@ -51,12 +53,19 @@ typedef struct { uint64_t run, loan; } Return;
 static Return returns[RETURN_LIMIT];
 static unsigned returning, queued;
 
-static void put(FilmMessage m) {
+static int send_record(FilmMessage m, int optional) {
     m.version = FILM_VERSION;
     ssize_t n;
-    do n = send(FILM_SOCKET_FD, &m, sizeof m, MSG_NOSIGNAL); while (n < 0 && errno == EINTR);
+    int flags = MSG_NOSIGNAL | (optional ? MSG_DONTWAIT : 0);
+    do n = send(FILM_SOCKET_FD, &m, sizeof m, flags); while (n < 0 && errno == EINTR);
+    if (optional && n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 0;
     // The app may close the film at any moment.
     if (n != sizeof m) _exit(errno == EPIPE || errno == ECONNRESET ? 0 : 1);
+    return 1;
+}
+
+static void put(FilmMessage m) {
+    send_record(m, 0);
 }
 
 static FilmMessage take(void) {
@@ -116,6 +125,9 @@ static void receive(FilmMessage m) {
             goal = m;
             playing = 0;
             tune = (Tune){ m.run, m.goal.voice, 0, m.goal.byte_hint, m.goal.track };
+            // A prepared goal is never previewed, even if SHOW arrives
+            // before the decoder wakes up to process the goal.
+            preview_allowed = m.goal.show && (m.goal.mode == FILM_EXACT || m.goal.mode == FILM_GLANCE);
         }
         break;
     case FILM_TRACK:
@@ -436,6 +448,8 @@ static int next_frame(Film *f, int seeking) {
     }
 }
 
+static void preview_key(Film *f, int64_t target);
+
 /* Keep the last whole frame at or before the goal. If deciding which
  * one required reading another, that is the first picture of playback. */
 static int decode_to(Film *f, int64_t target, int before_first) {
@@ -471,6 +485,7 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         av_frame_unref(f->best);
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
+        if (f->best->flags & AV_FRAME_FLAG_KEY) preview_key(f, target);
         if (us >= target) {
             if (us > target) f->flags |= FILM_NEAREST;
             return FOUND;
@@ -585,12 +600,12 @@ static int jump(Film *f, int64_t target, int64_t hint) {
 }
 
 /* Tells the app about the picture in `slot`. */
-static void announce(Film *f, unsigned slot, uint64_t number, int layout, int bits,
-                     const unsigned *offset, const unsigned *stride) {
+static int announce(Film *f, unsigned slot, uint64_t number, int layout, int bits,
+                    const unsigned *offset, const unsigned *stride) {
     AVFrame *p = f->best;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
-    put((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
+    return send_record((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
         .picture = number, .slot = slot, .at_us = f->time,
         .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
         .width = p->width, .height = p->height, .layout = layout, .bits = bits,
@@ -598,7 +613,7 @@ static void announce(Film *f, unsigned slot, uint64_t number, int layout, int bi
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
         .range = range(p->format, p->color_range), .primaries = p->color_primaries, .transfer = p->color_trc,
         .flags = f->flags | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
-    } });
+    } }, f->flags == FILM_KEY);
 }
 
 static int picture(Film *f, unsigned slot, uint64_t number) {
@@ -615,15 +630,41 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
     unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
     unsigned y = w * sample, uv = cw * sample;
-    announce(f, slot, number, FILM_YUV420P, sample == 2 ? 10 : 8,
-             (unsigned[3]){0, y*h, y*h + uv*((h+1)/2)}, (unsigned[3]){y, uv, uv});
-    return 1;
+    return announce(f, slot, number, FILM_YUV420P, sample == 2 ? 10 : 8,
+                    (unsigned[3]){0, y*h, y*h + uv*((h+1)/2)}, (unsigned[3]){y, uv, uv});
 }
 
 static unsigned available(void) {
     for (unsigned i = 0; i < limits.open.pictures; ++i)
         if (!outstanding[i]) return i;
     return MAX_SLOTS;
+}
+
+static void preview_key(Film *f, int64_t target) {
+    uint64_t run = f->reader.run;
+    // Close targets tend to have their exact picture in the decoder's
+    // reorder queue already. Avoid putting up a key just to replace it.
+    if (preview_run == run || f->time < 0 || target - f->time < 250000) return;
+    pthread_mutex_lock(&lock);
+    unsigned slot = available();
+    // Keep a slot for the final even if this preview is held by the app.
+    unsigned spare = slot + 1;
+    while (spare < limits.open.pictures && outstanding[spare]) ++spare;
+    int send = goal.run == run && preview_allowed && spare < limits.open.pictures;
+    if (send) outstanding[slot] = ++picture_number;
+    pthread_mutex_unlock(&lock);
+    if (!send) return;
+
+    unsigned flags = f->flags;
+    f->flags = FILM_KEY;
+    int shown = picture(f, slot, picture_number);
+    f->flags = flags;
+    if (shown) preview_run = run;
+    else {
+        pthread_mutex_lock(&lock);
+        outstanding[slot] = 0;
+        pthread_mutex_unlock(&lock);
+    }
 }
 
 /* Closing with unread input can hide TROUBLE behind a socket reset.
@@ -740,7 +781,6 @@ static void *decode(void *unused) {
         limits.open.picture_bytes = allocation.room.picture_bytes;
     }
     pthread_mutex_unlock(&lock);
-    uint64_t number = 0;
     for (;;) {
         pthread_mutex_lock(&lock);
         while (goal.run == f.reader.run) wait_for_input();
@@ -767,7 +807,7 @@ static void *decode(void *unused) {
         if (found) {
             int past_end = f.format->duration > 0 && next.goal.at_us >= f.format->duration &&
                 f.time < next.goal.at_us;
-            deliver(&f, &number, past_end);
+            deliver(&f, &picture_number, past_end);
         } else {
             pthread_mutex_lock(&lock);
             int current = goal.run == next.run;

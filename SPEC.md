@@ -909,7 +909,10 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3504 | Whatever goes wrong with a driver, and at whichever picture, no kind of film is called right. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
 
-After a jump the Linux film helper gives one final picture and waits.
+For a visible exact jump the Linux film helper may send a clean key picture
+before the requested time, while it decodes the final picture. The key picture
+uses spare room and does not settle the jump or start its sound. A hidden goal
+keeps its pictures until SHOW. After the final picture the helper waits.
 For a visible goal, SHOW starts playback from the next picture without
 seeking again. For a hidden goal the first SHOW reveals the prepared
 picture and another starts playback. Following pictures come in display
