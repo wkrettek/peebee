@@ -6,11 +6,12 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { parseArgs } from 'node:util'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-const root = join(import.meta.dirname, '../..'), helper = join(root, 'build/peebee-film')
-if (!existsSync(helper)) throw Error('build the helper with clients/film/build.sh first')
+const root = join(import.meta.dirname, '../..'), helper = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
+if (!existsSync(helper)) throw Error(`missing helper ${helper}; run clients/film/build.sh first`)
 const h = 'libx264', hevc = 'libx265 -preset ultrafast -x265-params pools=none:frame-threads=1:log-level=error'
+const hevcLayers = 'libx265 -pix_fmt yuv420p10le -x265-params pools=none:frame-threads=1:log-level=error:temporal-layers=2:keyint=25:b-adapt=0:bframes=4:open-gop=0'
 const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'
 const films = {
   'plain.mp4': h, 'plain.mkv': h, 'plain.mov': h, 'plain.ts': h, 'plain.m2ts': h, 'plain.flv': h,
@@ -20,7 +21,7 @@ const films = {
   'full.mp4': h + ' -color_range pc', 'full.mkv': hevc + ' -color_range pc',
   'hevc.mp4': hevc, 'hevc.mkv': hevc, 'hevc.ts': hevc,
   'hevc10.mkv': hevc + ' -pix_fmt yuv420p10le', 'hevc10.mp4': hevc + ' -pix_fmt yuv420p10le',
-  'hevc-layers.mkv': 'libx265 -pix_fmt yuv420p10le -x265-params pools=none:frame-threads=1:log-level=error:temporal-layers=2:keyint=25:b-adapt=0:bframes=4:open-gop=0',
+  'hevc-layers.mkv': hevcLayers, 'hevc-layers.ts': hevcLayers,
   'hevc12.mkv': hevc + ' -pix_fmt yuv420p12le',
   'av1.mp4': av1, 'av1-10.mkv': av1 + ' -pix_fmt yuv420p10le', 'av1.mkv': av1, 'av1.webm': av1,
   'vp8.webm': 'libvpx', 'vp9.webm': vp9, 'vp9.mkv': vp9, 'vp9.mp4': vp9,
@@ -40,7 +41,7 @@ const films = {
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
-const required = new Set(['hevc-layers.mkv', ...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv',
+const required = new Set(['hevc-layers.mkv', 'hevc-layers.ts', ...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv',
   'xvid-b.avi', 'turned.mov', 'fields.ts', 'bottom.ts'])
 const sound = {
   'mono.mov': ['pcm_s16le', 1], 'stereo.mov': ['pcm_f32le', 2], 'six.mov': ['pcm_s24le', 6],
@@ -122,7 +123,7 @@ function make(name, file) {
   else if (name === 'turned.mov') {
     ff(...src, ...opts, file + '.mov')
     ff('-display_rotation:v:0', '90', '-i', file + '.mov', '-c', 'copy', file)
-  } else if (name === 'hevc-layers.mkv') {
+  } else if (name.startsWith('hevc-layers.')) {
     // Older x265 used a boolean. Current x265 takes a layer count.
     for (const layers of [2, 1]) {
       const params = opts.at(-1).replace('temporal-layers=2', 'temporal-layers=' + layers)

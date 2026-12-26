@@ -94,12 +94,12 @@ const slow = a => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor
 async function one(p, to, warm, by) {
   const { eye } = p, { times, keys, numbers } = truth(p.film.file), had = eye.seen.at(-1)?.top; eye.seen.length = 0
   const { at, to: asked, loose, half = 0 } = by ? await p.step(by, to) : await p.jump(to, warm), near = (a, b) => ((a - b) % 5760 + 5760) % 5760, n = due(times, asked), from = key(keys, n), wide = Math.ceil(loose * 24) + 1
-  // Whoever is there already has nothing new to show.
-  const there = had !== undefined && Math.min(near(had, numbers[n]), near(numbers[n], had)) <= wide
-  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {})
-  // The keyframe may show long before the exact one, so standing still doesn't mean that it is over.
   // Our slider stays at a keyframe that is nearer than half a dot.
   const snaps = new Set(half ? keys.filter(k => Math.abs(times[k] - asked) <= half).map(k => numbers[k]) : [])
+  // Whoever is there already has nothing new to show. The film's pictures begin anew every four minutes, so that happens.
+  const there = had !== undefined && (snaps.has(had) || Math.min(near(had, numbers[n]), near(numbers[n], had)) <= wide)
+  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {})
+  // The keyframe may show long before the exact one, so standing still doesn't mean that it is over.
   const fits = x => x?.top >= 0 && x.t > at && snaps.has(x.top) || x?.top >= 0 && x.t > at && Math.min(near(x.top, numbers[n]), near(numbers[n], x.top)) <= wide
   if (!p.quick) await until('the exact picture', () => fits(eye.seen.at(-1)), 5000).catch(() => {}); await eye.still()
   const new_ = eye.seen.filter(s => s.t > at && s.top >= 0)
@@ -151,7 +151,10 @@ try {
   }
   for (const f of shelf) {
     const kept = {}, keep = (k, x) => (kept[k] ??= []).push(x)
-    for (const w of who) { const ms = await players[w].start(f); if (w !== 'mpv' && w !== 'quick') keep(`${w} play`, { first: ms, exact: ms, right: true, torn: 0 }) }
+    // Ten times if `play` is asked for. mpv by itself is started anew with each film, so its time would say something else.
+    for (let i = whats.includes('play') ? 10 : 1; i--;) for (const w of i % 2 ? [...who].reverse() : who) {
+      const ms = await players[w].start(f); if (w !== 'mpv' && w !== 'quick') keep(`${w} play`, { first: ms, exact: ms, right: true, torn: 0 }); if (i) await players[w].end()
+    }
     report(f, kept)
     for (const what of whats.filter(w => w !== 'held' && w !== 'play')) {
       // 3 s have to be more than a few dots of the slider.

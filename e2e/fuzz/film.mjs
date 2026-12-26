@@ -5,9 +5,12 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-const root = join(import.meta.dirname, '../..'), program = join(root, 'build/peebee-try'), dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
+const root = join(import.meta.dirname, '../..'), program = join(root, 'build/peebee-try')
+const REAL = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
+if (process.env.PEEBEE_FILM !== undefined && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
+const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : process.argv[i + 1] }
 const seconds = +option('for', '60'); let seed = +option('seed', `${Date.now() % 1e9}`)
 if (!existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/setup.sh clients first'); process.exit(2) }
@@ -18,7 +21,7 @@ const KEPT = [
   // A rest was counted as a jump, and no helper was ever killed at the 100th.
   '--seed 349 --blocks 4 --kill 100',
 ]
-const REAL = join(root, 'build/peebee-film'), h264 = ['-c:v', 'libx264', '-preset', 'fast', '-qp', '18', '-bf', '3']
+const h264 = ['-c:v', 'libx264', '-preset', 'fast', '-qp', '18', '-bf', '3']
 // Picture N shows N as 32 black and white cells. What is behind the name is what may go wrong.
 const FILMS = {
   // APP-60. The bundled library has to decode these without a system codec.
@@ -84,9 +87,11 @@ try {
     go('--seed 266850610 --blocks 16', 300, join(dir, 'open.mp4'))
     go('--to 0 --blocks 4', 1, join(dir, 'late.mp4'))
     // A long gap can make a disposable B picture far from the goal the exact answer.
-    make('gap.mkv', [...h264, '-g', '120', '-x264-params', 'b-adapt=0:b-pyramid=none:scenecut=0',
-      '-vf', "setpts='if(lt(N,15),N,N+60)/24/TB'", '-fps_mode', 'passthrough'])
-    go('--to 2500000 --blocks 16 --follow 4', 1, films.pop())
+    for (const name of ['gap.mkv', 'gap.ts']) {
+      make(name, [...h264, '-g', '120', '-x264-params', 'b-adapt=0:b-pyramid=none:scenecut=0',
+        '-vf', "setpts='if(lt(N,15),N,N+60)/24/TB'", '-fps_mode', 'passthrough'])
+      go('--to 2500000 --blocks 16 --follow 4', 1, films.pop())
+    }
     const pressure = join(dir, 'pressure')
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
