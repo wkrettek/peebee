@@ -20,11 +20,11 @@ const next = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ s
 const below = n => Math.floor(next() * n), pick = a => a[below(a.length)]
 if (!existsSync(join(import.meta.dirname, '../../build/peebee-film'))) { console.log('hasty: run clients/film/build.sh first'); process.exit(2) }
 
-// Eight minutes each: a film under five isn't offered to be resumed. The numbers begin anew after four.
-const TITLES = { Swift: 'mp4', Heron: 'mkv', Tern: 'ts' }, LONG = 480, ROUND = 240, dir = mkdtempSync(join(tmpdir(), 'hasty-'))
-for (const [t, kind] of Object.entries(TITLES)) { mkdirSync(join(dir, t)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-stream_loop', '1', '-i', film('long.mp4'), '-map', '0', '-c', 'copy', join(dir, t, `${t}.${kind}`)]) }
+// The last one is converted by the server, and then a place that nobody asked for before may take seconds. Eight minutes each: a film under five isn't offered to be resumed. The numbers begin anew after four.
+const TITLES = { Swift: 'mp4', Heron: 'mkv', Tern: 'ts', Wren: 'webm' }, LONG = 480, ROUND = 240, dir = mkdtempSync(join(tmpdir(), 'hasty-'))
+for (const [t, kind] of Object.entries(TITLES)) { mkdirSync(join(dir, t)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-stream_loop', '1', '-i', film(kind === 'webm' ? 'long.webm' : 'long.mp4'), '-map', '0', '-c', 'copy', join(dir, t, `${t}.${kind}`)]) }
 const server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('hands'); await addLibrary(api, 'Films', 'movies', dir)
-await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === 3)
+await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === 4)
 const person = new Person(server.url), app = await person.open(); await app.manage()
 await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see('Swift', { role: 'button' })
 
@@ -53,6 +53,8 @@ const over = async () => {
 }
 const stir = () => app.x11('mousemove', '--window', app.win, 300, 200 + below(50))
 const window_ = async () => { if (await app.full()) { await app.key('Escape'); await until('a window', async () => !await app.full(), 4000) } }
+let showing = 'Swift'
+const choose = () => app.click(showing = pick(Object.keys(TITLES)), 'button'), patience = usual => TITLES[showing] === 'webm' ? 25000 : usual
 const start = async () => { place = 0; const b = await app.buttons(), r = b.find(x => x.startsWith('Resume')); await app.click(r ?? 'Play', 'button'); await app.see('Position', { ms: 15000 }); return r }
 const leave = async () => { await window_(); await app.key('Escape'); await app.gone('Position', 5000); await until('the helper to end', () => helpers() === 0, 1500); await sleep(400) } // sleep: the page learns where the film was left
 /// Where the slider was let go, in seconds, and when, until something else is pressed.
@@ -70,20 +72,20 @@ const HANDS = {
   Right: () => app.key('Right'), Left: () => app.key('Left'), pause: () => app.key('space'), start: () => app.key('Home'), end: () => app.key('End'), 'full screen': async () => { await app.key('f'); await sleep(400) }, // sleep: the window grows
   slider: () => slider(false), drag: () => slider(true), size: async () => { if (!await app.full()) await app.resize(pick([900, 1100, 1280]), pick([600, 720, 800])) },
   'out and in': async () => { await leave(); await start() },
-  'another film': async () => { await leave(); await app.click('Back', 'button'); await app.click(pick(Object.keys(TITLES)), 'button'); await app.see('Play', { role: 'button' }); await start() },
+  'another film': async () => { await leave(); await app.click('Back', 'button'); await choose(); await app.see('Play', { role: 'button' }); await start() },
   /// Looks up something else for a moment, and comes back.
   'come back': async () => {
     await window_(); stir(); await sleep(900); await watch(); if (await over()) { await start(); return } const was = await app.position(); await leave(); await sleep(300); const resumed = await start(); returns++ // sleep: the last jump arrives
     // Jellyfin's rule: from 5 to 90 percent.
     if (!resumed) { if (was > LONG * .06 && was < LONG * .88) fault('no Resume', { was }); return }
-    let now = -1; await until('a picture', async () => (now = await picture()) >= 0, 3000); if (apart(now, was + 1) > 4) fault('it resumes elsewhere', { was, now })
+    let now = -1; await until('a picture', async () => (now = await picture()) >= 0, patience(3000)); if (apart(now, was + 1) > 4) fault('it resumes elsewhere', { was, now })
   }
 }
 /// What the app takes at the moment.
 const takes = () => { const of = `/proc/${app.proc.pid}`, status = readFileSync(`${of}/status`, 'utf8'); return { memory: Math.round(+/VmRSS:\s+(\d+)/.exec(status)[1] / 1024), files: readdirSync(`${of}/fd`).length, threads: +/Threads:\s+(\d+)/.exec(status)[1] } }
 const visit = async () => {
-  const quick = below(4) === 0; await app.click(pick(Object.keys(TITLES)), 'button'); await app.see('Play', { role: 'button' }); await start()
-  if (!quick) { await until('a picture', async () => await picture() >= 0, 8000); if (helpers() !== 1) fault(`${helpers()} helpers`); if (below(2)) await app.key('Right') }
+  const quick = below(4) === 0; await choose(); await app.see('Play', { role: 'button' }); await start()
+  if (!quick) { await until('a picture', async () => await picture() >= 0, patience(8000)); if (helpers() !== 1) fault(`${helpers()} helpers`); if (below(2)) await app.key('Right') }
   await leave(); await app.click('Back', 'button'); await app.see('Swift', { role: 'button' })
 }
 const OFTEN = ['Right', 'Left', 'Right', 'Left', 'slider', 'slider', 'drag', 'pause', ...Object.keys(HANDS)]
@@ -100,11 +102,11 @@ try {
     await app.check(); let at = -1, shown = -1; const from = Date.now()
     stir(); await sleep(100) // sleep: the controls come
     if (await over()) await start()
-    const right = await until('the right picture', async () => { at = await app.position(); shown = await picture(); return shown >= 0 && apart(shown, at + .5) < 1.6 }, 5000).then(() => true, () => false)
+    const right = await until('the right picture', async () => { at = await app.position(); shown = await picture(); return shown >= 0 && apart(shown, at + .5) < 1.6 }, patience(5000)).then(() => true, () => false)
     // It may have played on since.
     if (aimed && right) { const since = at - aimed.to; aims++; if (since < -2 || since > (Date.now() - aimed.when) / 1000 + 1) fault('the slider went elsewhere', { to: Math.round(aimed.to), at }) }
-    looks++; slowest = Math.max(slowest, Date.now() - from); if (!right) fault('the picture is not the place', { at, shown }); if (helpers() !== 1) fault(`${helpers()} helpers`, { page: (await app.buttons()).slice(0, 6) })
+    looks++; if (TITLES[showing] !== 'webm') slowest = Math.max(slowest, Date.now() - from); if (!right) fault('the picture is not the place', { at, shown }); if (helpers() !== 1) fault(`${helpers()} helpers`, { page: (await app.buttons()).slice(0, 6) })
   }
 } catch (e) { const page = await app.text().catch(() => []); fault(e.message.split('\n')[0], { page: page.slice(0, 12), full: await app.full().catch(() => 0) }) }
-try { const { memory, files } = takes(); console.log(`hasty: ${presses} presses, ${looks} looks, ${aims} of them after the slider, ${returns} returns, ${ends} endings, settled within ${slowest} ms, ${memory} MB, ${files} open files: ${faults ? `${faults} faults, seed ${seed}` : 'no fault'}`) } catch { console.log(`hasty: the app is gone, seed ${seed}`); faults++ }
+try { const { memory, files } = takes(); console.log(`hasty: ${presses} presses, ${looks} looks, ${aims} of them after the slider, ${returns} returns, ${ends} endings, settled within ${slowest} ms if not converted, ${memory} MB, ${files} open files: ${faults ? `${faults} faults, seed ${seed}` : 'no fault'}`) } catch { console.log(`hasty: the app is gone, seed ${seed}`); faults++ }
 await person.leave().catch(e => { faults++; console.log(e.message.split('\n')[0]) }); await server.close(); rmSync(dir, { recursive: true, force: true }); process.exit(faults ? 1 : 0)
