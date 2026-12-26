@@ -11,6 +11,8 @@ pub const KEEP_ALIVE: u64 = 60
 pub enum News {
     /// For every socket of `user`.
     Tell { user: peebee.Id, text: str }
+    /// For the sockets of one sign-in.
+    Say { token: peebee.Id, text: str }
     /// This sign-in is over.
     HangUp { token: peebee.Id }
 }
@@ -34,11 +36,13 @@ pub fn reply(text: str) -> Option<str> {
 }
 
 /// Whether there is anything for [[news]] to say.
-pub fn due(st: peebee.State) -> bool { !st.task.news.is_empty() && !st.ears.is_empty() || !st.changed.is_empty() || !st.came.is_empty() || !st.altered.is_empty() || !st.went.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
+pub fn due(st: peebee.State) -> bool { !st.to_say.is_empty() || !st.task.news.is_empty() && !st.ears.is_empty() || !st.changed.is_empty() || !st.came.is_empty() || !st.altered.is_empty() || !st.went.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
 
 /// Everything that open sockets haven't heard yet.
-pub fn news(mut st: peebee.State, mut out: Vec<News>) {
+pub fn news(mut st: peebee.State, mut out: Vec<News>) needs { std.sys.Clock } {
     for t in st.ears { if st.sessions.get_view(t) is .None { out.push(.HangUp { token: t }) } }
+    peebee.together.tidy(mut st)
+    for n in move std.mem.take(mut st.to_say) { out.push(n) }
     let open = st.ears.filter({ t => st.sessions.get_view(t) is .Some(_) })
     st.ears = open
     library(mut st, mut out)
@@ -70,14 +74,15 @@ pub fn news(mut st: peebee.State, mut out: Vec<News>) {
     }
 }
 
-/// The start of a message, up to what is in its `Data`.
+/// The start of a message, up to what is in its `Data`, which is an object.
 priv fn message(kind: str, mut st: peebee.State) -> peebee.J {
     let j = peebee.J.new()
     begin(mut j, kind, mut st)
     j.open("{")
     j
 }
-priv fn begin(mut j: peebee.J, kind: str, mut st: peebee.State) {
+/// The same for any `Data`.
+pub fn begin(mut j: peebee.J, kind: str, mut st: peebee.State) {
     j.open("{")
     j.s("MessageType", kind)
     st.told += 1
