@@ -69,6 +69,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-730 | Someone whom the others needn't wait for (`SetIgnoreWait`) has to load | everyone stops, and only goes on when that device says so | the others go on | That is what they asked for |
 | DIFF-731 | A group is asked to go to something that isn't in its list | no film is the current one any more, and nobody hears of it | nothing changes | The list may just have changed |
 | DIFF-732 | A photo that says it has to be turned, as phones save them, in a smaller size | lies on its side | the whole photo, which says so still | It is seen the right way up |
+| DIFF-721 | A script with an API key asks for a user's films, or what they watched | acts for that user, whoever it is | 403 | As for an administrator (DIFF-16). It can list all films without a user |
+| DIFF-722 | A script with an API key asks for something that needs a user, and names none | 400, 500, or nothing at all happens | 400 | It isn't the server's fault, and somebody should notice |
 | DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
 | DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
 | DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
@@ -298,6 +300,8 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-721 | An administrator can end a device's sign-in. The next request from there is 401, and its open socket closes. If several people are signed in on it, all are signed out. |
 | AUTH-722 | `/Sessions` says who has been here since the server started, from which address, and what plays there: how far it is, whether it is paused, and on which tracks. Someone who isn't an administrator only sees their own devices. A player that says nothing for five minutes is taken for gone. |
 | AUTH-723 | What an app says that it can do (`/Sessions/Capabilities`) is in `/Sessions` too. |
+| AUTH-724 | An administrator can make API keys for scripts (`/Auth/Keys`), see them, and take them away again. They stay after a restart. A key is sent like a sign-in, in `Authorization` or as `ApiKey`, and may do what an administrator may: look after users, libraries, settings and tasks, and list and fetch films. |
+| AUTH-725 | A key that was taken away is 401 at once. It isn't a user or a device, so it is in no list of those. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
