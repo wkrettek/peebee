@@ -1,0 +1,56 @@
+// Our own player's way to the film's bytes, on a line that goes wrong: e2e/run.sh source
+// The same code as in the window fetches, a real helper decodes, and every picture is looked at (clients/tryout). What the
+// line did is said by the door (door.mjs), and not by the player.
+import { test, before, after, describe } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { copyFileSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { openDoor, trouble } from './door.mjs'
+import { sleep, until } from './lib.mjs'
+
+const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_FILM ?? join(root, 'build/peebee-film'); let dir, mp4, mkv, other
+// Picture N shows N in 32 cells. 3 Mbit/s, so that a jump has something to fetch.
+const film = (name, rate) => {
+  const f = join(dir, name), N = 1500, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(N * one, 128)
+  for (let i = 0; i < N; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-c:v', 'libx264', '-preset', 'fast', '-bf', '3', '-g', '96', '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate, '-x264-params', 'nal-hrd=cbr', f], { input: raw, stdio: ['pipe', 'ignore', 'inherit'] })
+  const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n')); return f
+}
+/// Random jumps with the film from this address, and as much memory as in the window. With --blocks 12 it has to ask more often. Ends when all of them are right, or at the first that isn't.
+const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '512', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
+const right = r => assert.equal(r.code, 0, r.said)
+const through = async (target, f) => { const door = await openDoor(target); try { await f(door) } finally { await door.close() } }
+
+describe('the film\'s bytes', { concurrency: false }, () => {
+  before(() => { dir = mkdtempSync(join(tmpdir(), 'source-')); mp4 = film('a.mp4', '3M'); mkv = film('a.mkv', '3M'); other = film('b.mp4', '4M'); execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] }) })
+  after(() => rmSync(dir, { recursive: true, force: true }))
+  test('APP-3509 each kind of trouble by itself, and all of them at random', async () => {
+    for (const f of [mp4, mkv]) await through(f, async door => { right(await jumps(f, `${door.url}/film`, '--jumps 100 --seed 1')); assert.ok(door.log.length <= 101, `${door.log.length} requests for 100 jumps`) })
+    // It goes on from the byte where the line broke, and asks for nothing twice.
+    for (const how of [{ after: 200000, cut: true }, { after: 5000, cut: true }, { refuse: 503 }, { late: 700 }, { rate: 1e6 }]) await through(mp4, async door => {
+      door.next(how); right(await jumps(mp4, `${door.url}/film`, '--jumps 1 --to 1 --seed 1')); if (how.cut) assert.deepEqual([door.log[0].given, door.log[1].from], [how.after, how.after]); if (how.refuse) assert.equal(door.log[1].from, 0)
+    })
+    const seed = +(process.env.SEED ?? Date.now() % 1e9); let n = seed; const next = () => { n = n + 0x6d2b79f5 | 0; let t = Math.imul(n ^ n >>> 15, 1 | n); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }; console.log(`APP-3509 seed ${seed}`)
+    for (const [f, args] of [[mp4, '--jumps 40'], [mkv, '--jumps 40'], [mp4, '--jumps 40 --press 3 --hurry 2000 --kill 7']]) await through(f, async door => { door.always(trouble(next)); right(await jumps(f, `${door.url}/film`, `${args} --seed ${seed}`)); assert.ok(door.log.some(l => l.ended !== 'whole' || l.status === 503)) })
+  })
+  test('APP-3510 a jump gets through while the server keeps silent, and so does closing', async () => {
+    // The first jump to a new place never gets an answer. The one after it has to come at once.
+    await through(mp4, async door => { door.next({}); door.next({ late: Infinity }); door.next({ after: 1000, hang: Infinity }); const r = await jumps(mp4, `${door.url}/film`, '--jumps 6 --seed 5 --away 300'); right(r); assert.ok(r.took < 5000, `${r.took} ms`); assert.ok(door.log.filter(l => l.ended === 'left').length >= 2, JSON.stringify(door.log)) })
+  })
+  test('APP-3511 the server goes away and comes back', async () => {
+    await through(mp4, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 400 --seed 6 --pause 10 --blocks 12'); await until('some jumps', () => door.log.length > 60); await door.shut(); const before = door.log.length
+      // sleep: it has to be away for longer than the first tries.
+      await sleep(1500); await door.open(); right(await r); assert.ok(door.log.length > before + 60) })
+  })
+  test('APP-3512 another film takes its place, and nothing is mixed', async () => {
+    // The same pictures in other bytes. The first request for more finds out.
+    const at = join(dir, 'served.mp4'); copyFileSync(mp4, at); utimesSync(at, 1e9, 1e9)
+    await through(at, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 300 --seed 7 --pause 10 --blocks 12'); for (const f of [other, mp4]) { const n = door.log.length; await until('some jumps', () => door.log.length > n + 60); copyFileSync(f, `${at}.new`); utimesSync(`${at}.new`, f === mp4 ? 1.2e9 : 1.1e9, f === mp4 ? 1.2e9 : 1.1e9); renameSync(`${at}.new`, at) } const w = await r; right(w); assert.match(w.said, /Another film 2 times/) })
+  })
+  test('APP-3513 what the server refuses isn\'t asked for again', async () => {
+    for (const refuse of [401, 403, 404]) await through(mp4, async door => { door.next({ refuse }); const r = await jumps(mp4, `${door.url}/film`, '--jumps 1 --seed 1'); assert.equal(r.code, 1); assert.match(r.said, /the server doesn't give the film/); assert.equal(door.log.length, 1); door.next({}); door.next({ refuse }); const later = await jumps(mp4, `${door.url}/film`, '--jumps 50 --seed 1 --blocks 12'); assert.equal(later.code, 1); assert.match(later.said, new RegExp(`the server said ${refuse}`)); assert.equal(door.log.length, 3) })
+  })
+})
