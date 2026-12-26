@@ -198,8 +198,8 @@ enum Want {
     Shelf { key: str }
     /// Which genres a library has.
     Genres { library: str }
-    /// What was found for `term`.
-    Found { term: str }
+    /// What was found for `term`: films and shows, or `episodes`.
+    Found { term: str, episodes: bool }
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
     /// Whether reports can be sent, what one would look like, and one that was sent now, or had waited.
@@ -851,7 +851,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Genres { library } => a.got_genres(library, v)
-            .Found { term } => a.found(term, items_in(v), id)
+            .Found { term, episodes } => a.found(term, episodes, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .ChangedPassword => {}
             .Returned => a.enter()

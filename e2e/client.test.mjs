@@ -438,6 +438,8 @@ scenario('APP-1115 playlists and collections', async () => {
 scenario('APP-13 search as you type', async () => {
   await home(); await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
   await until('only the match', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === 'Deep Trench')
+  // The show comes before its episodes, though their names come first.
+  await app.fill('Search', 'fin tales'); await app.see('Fin Tales S02E01', { role: 'button' }); const found = (await app.buttons()).filter(b => b.startsWith('Fin Tales')); assert.equal(found[0], 'Fin Tales'); assert.equal(found.length, 4)
   await app.type('zzz'); await app.see('Nothing found')
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
