@@ -25,6 +25,8 @@ const FILMS = {
   'hevc.mp4': ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'pools=none:frame-threads=1:log-level=error', '-g', '48'],
   'av1.mkv': ['-c:v', 'libaom-av1', '-cpu-used', '8', '-threads', '2', '-crf', '20', '-g', '48'],
   'plain.mkv': [...h264, '-g', '240'],
+  // Black is 0 and white 255, as telephones film.
+  'full.mp4': [...h264, '-g', '48', '-pix_fmt', 'yuvj420p'],
   // As large as a real one, 3 Mbit/s, so that it counts how much is read.
   'heavy.mkv': [...h264.filter(a => !/qp|^18$/.test(a)), '-g', '240', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-x264-params', 'nal-hrd=cbr'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
   // The keyframe is shown later than the pictures that follow it in the file.

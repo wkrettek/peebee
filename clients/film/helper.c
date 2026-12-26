@@ -398,7 +398,9 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
     uint8_t *dst = pixels + (size_t)slot * limits.open.picture_bytes;
     AVFrame *p = f->best;
     unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
-    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P) || p->width <= 0 || p->height <= 0 ||
+    /* FFmpeg still has a format of its own for 8 bits in full range. */
+    int full = p->format == AV_PIX_FMT_YUVJ420P || p->color_range == AVCOL_RANGE_JPEG;
+    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P && p->format != AV_PIX_FMT_YUVJ420P) || p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
         return 0;
     int bytes = av_image_get_buffer_size(p->format, p->width, p->height, 1);
@@ -415,7 +417,7 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
         .width = w, .height = h, .layout = FILM_YUV420P, .bits = sample == 2 ? 10 : 8,
         .offset = {0, y*h, y*h + uv*((h+1)/2)}, .stride = {y, uv, uv},
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
-        .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
+        .range = full ? 2 : p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
         .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
     } });
     return 1;
