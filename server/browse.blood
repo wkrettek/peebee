@@ -17,6 +17,7 @@ pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs
             let top = !a.q_is("recursive", "true") && a.q("parentId") is .None && a.q("ids") is .None && term(a).is_empty()
             .Some(if top { page_of_views(a, st)? } else { window(a, select(a, st)?, mut st)? })
         }
+        "GET search/hints" => .Some(hints(a, st)?)
         "GET items/latest" => .Some(latest(a, mut st)?)
         "GET items/suggestions" => .Some(suggestions(a, mut st)?)
         // Nothing here says when an episode will come.
@@ -275,7 +276,9 @@ priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee
                     w.audio = false
                 }
                 if asked.any({ f => f.eq_ignore_ascii_case("IsNotFolder") }) { w.folders = false }
-                known = !w.files || !w.folders
+                // Peebee has favourites, and no likes besides.
+                if asked.any({ f => f.eq_ignore_ascii_case("Likes") }) { w.none = true }
+                known = !w.files || !w.folders || w.none
             }
             "minwidth" => w.wide = number(v)?
             "maxwidth" => w.wide_most = number(v)?
@@ -603,6 +606,24 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     j.open("[")
     items(mut j, found, user, mut st, d)
     j.close("]")
+    j.reply()
+}
+
+/// What is found while someone types, in few words. Some apps search with this.
+priv fn hints(a: peebee.Ask, st: peebee.State) -> peebee.Answer needs { std.sys.Clock } fails { peebee.Refuse } {
+    if term(a).is_empty() { fail peebee.Refuse { status: 400 } }
+    let found = if a.q_is("includeMedia", "false") { [] } else { select(a, st)? }
+    let from = std.num.min(std.num.max(a.q_int("startIndex")? ?? 0, 0).to_u64(), found.len())
+    let limit = a.q_int("limit")? ?? -1
+    let to = if limit < 0 { found.len() } else { from + std.num.min(limit.to_u64(), found.len() - from) }
+    let j = peebee.J.new()
+    j.open("{")
+    j.key("SearchHints")
+    j.open("[")
+    for n in found.view_of()[from..to] { peebee.dto.hint(mut j, st.items[n], st) }
+    j.close("]")
+    j.n("TotalRecordCount", found.len().to_i64())
+    j.close("}")
     j.reply()
 }
 
