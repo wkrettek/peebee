@@ -411,6 +411,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
 | LIB-5080 | A video that lies loose in a folder of shows is an episode without a show, called by its file's name, even if that has no number. It is in its library, among the episodes and in searches, but not in what is new or what comes next, which go by show. |
+| LIB-31 | A disc that was copied whole is a film, called by its folder: a DVD (`VIDEO_TS`, or its files right in the film's folder) or a Blu-ray (`BDMV`). The film on it is the largest title of a DVD, whose files play as one, or the largest stream of a Blu-ray. A DVD is always converted, and can't be downloaded. One whose path has a `|` isn't listed. |
 | LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
 | LIB-13 | The same goes for files and folders that are renamed, replaced or removed, and for pictures. What is listed and hasn't changed stays listed all the while. |
@@ -428,6 +429,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-783 | `GET /Persons`, `GET /Genres` and `GET /Studios` list the people, genres and studios of visible items. A list can be narrowed to a library or by name and paged. On `/Persons`, `appearsInItemId` restricts the list to one title. `personTypes` and `excludePersonTypes` apply to each credit on the visible titles, with the spelling shown in `Type`. A named entry opens by name or through `GET /Items/ID`, with its film count. Movie lists use `person`, `personIds`, `genres`, `genreIds`, `studios` and `studioIds` to find films with those credits. `personTypes` limits the kind of credit. Person names in the `person` filter match their spelling. Genre and studio IDs can be separated by commas or pipes. |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 | DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
+| DIFF-5170 | A DVD with a short film and something else on it, such as a trailer | plays the first file of each title, one after the other | the largest title, to its end | The film is what one wants to see |
 
 ### Browsing
 
