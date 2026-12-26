@@ -844,6 +844,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 |---|---|
 | APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
+| APP-1116 | "Play all" plays a playlist or a collection from its first film to its last, each from its beginning, and a full screen stays full. A show in it stands for all its episodes. After the last one, or after "Back", the list returns. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type. With none, it says "Nothing found". |
@@ -866,9 +867,11 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume, at once, also when the server is slow to answer. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
+| APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |

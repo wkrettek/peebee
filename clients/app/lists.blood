@@ -30,6 +30,53 @@ fn App.sorts(a: App, id: str) -> bool {
     !a.lists.contains(id) && !a.views.any({ v => v.id == id && (v.kind == "playlists" || v.kind == "boxsets") })
 }
 
+fn list_actions(a: App, id: str, mut v: ui.View<Msg>) {
+    if a.shelf("library/$id") is .Some(s) && !s.items.is_empty() { v.row("list-actions", ui.Box { gap: BESIDE }) { mut v => button(mut v, "all", "Play all", .PlayAll(id.clone())) } }
+}
+
+/// A show stands for its episodes, which have to be here first.
+fn App.play_all(mut a: App, id: str) {
+    if a.player.open { return }
+    let .Some(s) = a.shelf("library/$id") else { return }
+    let shows: Vec<str> = []
+    for i in s.items { if i.kind == "Series" { shows.push(i.id.clone()) } }
+    a.whole = id.clone()
+    for show in shows { a.ask_for("show/$show", "/Shows/$show/Episodes?userId=${a.me.user}") }
+    a.start_whole()
+}
+
+/// Begins with [[App.whole]] once all its episodes are in, unless the person went elsewhere meanwhile.
+fn App.start_whole(mut a: App) {
+    if !(a.screen() is .Library { id, name: _ } && id == a.whole) {
+        a.whole = ""
+        return
+    }
+    let all: Vec<Item> = []
+    let .Some(s) = a.shelf("library/${a.whole}") else { return }
+    for i in s.items {
+        if i.kind != "Series" {
+            all.push(i.clone())
+            continue
+        }
+        if a.expects(.Shelf { key: "show/${i.id}" }) { return }
+        let .Some(show) = a.shelf("show/${i.id}") else { return }
+        for e in show.items { all.push(e.clone()) }
+    }
+    a.whole = ""
+    all.retain { i => i.kind != "Season" && i.list() is .None }
+    let first = all.remove(0) ?? return
+    a.play(first.id, 0.0)
+    a.queue = all
+    a.player.sought = true
+}
+
+/// The next one of the list. After the last one no other episode follows, because it isn't in the list.
+fn App.play_queued(mut a: App) {
+    let i = a.queue.remove(0) ?? return
+    a.play_on(i)
+    a.player.sought = true
+}
+
 /// Tells the copies of a film in a playlist apart, which may have one several times.
 fn number_copies(mut items: Vec<Item>) {
     let seen: Map<str, u64> = Map.new()

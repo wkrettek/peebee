@@ -47,7 +47,7 @@ fn likes_in(kept: str) -> Likes {
     let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return Likes {} }
     let orders: Vec<Order> = []
     if v.get_view("orders") is .Some(list) { for n in 0..list.len() { if list.at_view(n) is .Some(x) { orders.push(Order { library: text(x, "library"), by: text(x, "by"), down: truth(x, "down") }) } } }
-    Likes { orders, volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, speed: sound_speed(real(v, "speed")), subtitles: text(v, "subtitles") }
+    Likes { orders, volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, speed: sound_speed(real(v, "speed")), subtitles: text(v, "subtitles"), quality: std.num.max(number(v, "quality"), 0) }
 }
 
 /// The name of an enum's variant, which is `{"Name":{..}}`, or just `"Name"` when it carries nothing.
