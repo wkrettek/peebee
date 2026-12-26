@@ -31,8 +31,15 @@ Peebee starts with the computer from now on.
 **Coming from Jellyfin?** Don't make an account. Read [Moving from Jellyfin](moving-from-jellyfin.md) first: the installer
 takes everything over, but only into a Peebee that nobody has set up yet.
 
-**Your films** may be anywhere, but the user `peebee` has to be allowed to read them. If a folder shows up empty:
-`sudo -u peebee ls /path/to/films`. A common reason is a home folder that is closed to others.
+**Your films** may be anywhere, but the user `peebee` has to be allowed to read them. Home folders are usually closed to
+others, on Ubuntu too. For films in `/home/anna/Videos`, let Peebee pass through `/home/anna`, without seeing what else is there:
+
+```sh
+sudo setfacl -m u:peebee:x /home/anna
+```
+
+`sudo -u peebee ls /home/anna/Videos` shows whether that is enough. If `setfacl` is missing, install the package `acl`. When a
+scan meets a folder that it may not read, `journalctl -u peebee` names it.
 
 | | |
 |---|---|

@@ -241,8 +241,8 @@ struct Job {
 }
 
 /// What a scan brings back. `unread` and `again` are in [[peebee.Late]].
-/// `nameless` is what has a name that isn't UTF-8.
-struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "", nameless: Vec<str> = [] }
+/// `nameless` is what has a name that isn't UTF-8, and `closed` are folders that the server may not read.
+struct Haul { again: bool = false, found: Vec<peebee.Found> = [], unread: Vec<str> = [], seen: peebee.notice.Seen = peebee.notice.Seen {}, mounts: str = "", nameless: Vec<str> = [], closed: Vec<str> = [] }
 
 /// Scans whenever `bell` rings, until it is closed.
 pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.Channel<()>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
@@ -279,6 +279,10 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
             if job.only.is_empty() && haul.nameless.len() != st.nameless {
                 st.nameless = haul.nameless.len()
                 if st.nameless > 0 { std.sys.Stdio.eprintln("peebee: not listed, because the names aren't UTF-8: ${haul.nameless[0]}${if st.nameless > 1 { " and ${st.nameless - 1} more" } else { "" }}. Give them other names; convmv does many at once") }
+            }
+            if job.only.is_empty() && haul.closed.len() != st.closed {
+                st.closed = haul.closed.len()
+                if st.closed > 0 { std.sys.Stdio.eprintln("peebee: may not read ${haul.closed[0]}${if st.closed > 1 { " and ${st.closed - 1} more" } else { "" }}, so what is in there is missing. docs/installing.md says how to allow it") }
             }
             if st.notice.learn(haul.seen, job.only.is_empty(), st.libraries, haul.mounts, std.sys.Clock.now() / 1000000) is .Some(advice) { std.sys.Stdio.eprintln("peebee: $advice") }
         }
@@ -395,6 +399,7 @@ priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee
     let std.os.DirListing { entries: all, invalid } = std.sys.Fs.list_lossless(dir) catch { std.sys.IoError { kind, .. } => {
         out.unread.push(dir.clone())
         if passing(kind) { out.again = true }
+        if kind is .Denied && !out.closed.contains(dir) { out.closed.push(dir.clone()) }
         return []
     } }
     for raw in invalid { out.nameless.push("${std.path.join(dir, std.text.from_utf8_lossy(raw))}") }

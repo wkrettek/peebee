@@ -374,6 +374,8 @@ pub struct State {
     pub data: str = ""
     /// How many files the last scan of everything couldn't list for their names.
     pub nameless: u64 = 0
+    /// How many folders it wasn't allowed to read.
+    pub closed: u64 = 0
     /// What a scan is at, and what it leaves out.
     pub stumble: stumble.Stumble = stumble.Stumble.none()
     /// Items that came, changed and went since open sockets last heard.

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { cpus, homedir, tmpdir } from 'node:os'
@@ -150,6 +150,21 @@ describe('hard days', { concurrency: false }, () => {
       assert.equal((await addLibrary(api, 'Old', 'movies', root)).status, 204); await api.post('/Library/Refresh'); await until('the good one', async () => (await api.movies()).Items.some(i => i.Name.startsWith('Good')))
       await until('the log', () => /aren't UTF-8.* and 1 more/.test(server.log)); assert.ok(!(await api.movies()).Items.some(i => i.Name.startsWith('Mixed')))
     } finally { rmSync(root, { recursive: true, force: true }) }
+  }))
+  test('LIB-1881 folders that the server may not read', () => withServer(async (api, server) => {
+    const root = mkdtempSync(join(tmpdir(), 'closed-')), closed = ['Anna', 'Bob'].map(n => join(root, n))
+    try {
+      for (const d of [...closed, join(root, 'Good (2001)')]) { mkdirSync(d); copyFileSync(clip, join(d, 'Good (2001).mp4')) }
+      for (const d of closed) chmodSync(d, 0)
+      // An administrator of the computer may read everything, so then the server gives that up.
+      if (process.getuid() === 0) { const none = '-dac_override,-dac_read_search'; server.under = ['setpriv', `--inh-caps=${none}`, `--bounding-set=${none}`]; await server.restart() }
+      assert.equal((await addLibrary(api, 'Home', 'movies', root)).status, 204); await api.post('/Library/Refresh'); await until('the good one', async () => (await api.movies()).Items.some(i => i.Name.startsWith('Good')))
+      const said = () => server.log.match(/may not read .*/g) ?? []; await until('the log', () => said().length > 0, 5000)
+      assert.match(said()[0], /closed-\w+\/(Anna|Bob) and 1 more, so what is in there is missing/)
+      // Once it is allowed to, they come with the next scan, and nothing is said again.
+      for (const d of closed) chmodSync(d, 0o755)
+      await api.post('/Library/Refresh'); await until('all of them', async () => (await api.movies()).Items.filter(i => i.Path?.startsWith(root) || /^(Good|Anna|Bob)/.test(i.Name)).length >= 3, 15000); assert.equal(said().length, 1)
+    } finally { for (const d of closed) chmodSync(d, 0o755); rmSync(root, { recursive: true, force: true }) }
   }))
   test('HARD-4 ffmpeg stops in the middle', () => withServer(async (api, server) => {
     const { Id } = await api.movie('Deep Trench'), device = { MaxStreamingBitrate: 8000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }

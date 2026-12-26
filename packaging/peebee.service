@@ -11,6 +11,8 @@ StartLimitBurst=5
 User=peebee
 Group=peebee
 EnvironmentFile=/etc/peebee.conf
+# Only the move from Jellyfin fills this in. See install.sh.
+Environment=PEEBEE_ONCE=
 ExecStart=/opt/peebee/peebee --data /var/lib/peebee --web /opt/peebee/web $PEEBEE_OPTIONS $PEEBEE_ONCE
 Restart=on-failure
 RestartSec=5
