@@ -307,6 +307,10 @@ For an UndefinedBehaviorSanitizer run, build with `clients/film/build.sh --ubsan
 `PEEBEE_FILM=build/peebee-film-ubsan` for `e2e/run.sh film` or `e2e/run.sh zoo`. The separate binary
 instruments the helper's C code and links the usual pinned FFmpeg and dav1d libraries.
 
+Use `e2e/run.sh film --min-jumps-per-film 10000` for a coverage run. After the timed phase,
+the fuzzer tops up each film in the random fixture set to the requested seek count and reports
+successful and requested seeks per film. This mode requires a real helper.
+
 ## What we learned about Blood 0.0.22
 
 - A trap, such as an overflow or an index out of range, ends the whole server. Check every number that
