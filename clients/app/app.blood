@@ -285,6 +285,7 @@ pub struct App {
     pub people: Vec<Person> = [], folders: Vec<View> = []
     /// Whose limits were changed while others were being saved.
     unsaved: Vec<str> = []
+    people_again: bool = false
     /// Whether to go on with the first library after signing in.
     first: bool = false
     /// Whether a new library is being scanned, and an answer about that is due.
@@ -528,6 +529,7 @@ fn App.leave(mut a: App, note: str) {
     a.me.token = ""
     a.people = []
     a.unsaved = []
+    a.people_again = false
     a.me.user = ""
     a.views = []
     a.shelves = []
