@@ -4,15 +4,12 @@ namespace peebee.native
 
 /// 128 MB of film. It takes memory only as far as it is used.
 const BLOCKS: u64 = 512
-/// So many blocks are asked for at once. More would keep a new place waiting.
-const ORDERED: u64 = 2
 
 struct Own {
     /// The memory and the helper. 0 before the first film.
     joint: u64 = 0
     core: peebee.film.Core = peebee.film.Core.new(peebee.film.Shape { size: 0, blocks: BLOCKS }), opened: bool = false
-    /// Which film this is, and which place it is fetched from.
-    film: u64 = 0, turn: u64 = 0, url: str = ""
+    supply: peebee.source.Supply = peebee.source.Supply {}, url: str = ""
     on: bool = false
     /// The film was at `at` when the clock said `ns`, and moves on from there if it is `rolling`.
     at: i64 = 0, ns: u64 = 0, rolling: bool = false
@@ -26,7 +23,6 @@ struct Own {
     /// When the next picture goes up, or 0.
     due: u64 = 0
     told: u64 = 0, alert: f64 = -1.0
-    ordered: u64 = 0, last: u64 = 0
     /// Since when a picture is missing, or 0, and whether the app knows.
     since: u64 = 0, said: bool = false
     shown: bool = false
@@ -45,7 +41,7 @@ fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64(
 /// The helper lies beside this program.
 fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film" }
 
-fn Own.play(mut f: Own, url: str, at: f64, going: bool, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+fn Own.play(mut f: Own, url: str, at: f64, going: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.stop(line)
     if f.joint == 0 { f.joint = peebee.film.JointHost.new(BLOCKS) }
     f.on = true
@@ -53,30 +49,19 @@ fn Own.play(mut f: Own, url: str, at: f64, going: bool, orders: std.sync.Channel
     f.url = url.clone()
     f.at = micros(at)
     f.wait()
-    // The first block says how large the film is, and the helper needs it anyway.
-    let _ = orders.send(Order { film: f.film, turn: f.turn, url: url.clone(), joint: f.joint, block: 0, slot: 0 })
+    f.supply.open(url, f.joint, orders, line)
 }
 fn Own.wait(mut f: Own) needs { std.sys.Clock } {
     f.since = std.sys.Clock.now()
     f.said = false
 }
-fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { peebee.film.JointHost, ui.WindowHost } {
-    f.film += 1
-    f.turn = 0
-    let film = f.film
-    std.sync.Shared.with_mutex(line) { mut l =>
-        l.film = film
-        l.turn = 0
-        l.size = .None
-        l.refused = .None
-        l.done.clear()
-    }
+fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, peebee.film.JointHost, ui.WindowHost } {
+    f.supply.stop(line)
     f.drop_wake()
     if f.joint != 0 { peebee.film.JointHost.stop(f.joint) }
     f.opened = false
     f.on = false
     f.shown = false
-    f.ordered = 0
     f.settle()
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
@@ -227,20 +212,26 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
 }
 
 /// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
-fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) -> (Vec<peebee.app.Event>, bool)
-    needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, FilmScreen, ScreenMemory }
+fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, FilmScreen, ScreenMemory }
 {
     let news: Vec<peebee.app.Event> = []
     let drawn = false
     if !f.on { return (news, false) }
-    let film = f.film
-    let (done, size, refused) = std.sync.Shared.with_mutex(line, { mut l => (std.mem.take(mut l.done), l.size, l.refused) })
-    if refused is .Some((n, _)) && n == film { return (f.fail(mut news, line), true) }
-    if !f.opened && size is .Some((n, bytes)) && n == film {
+    let about = f.supply.first(line)
+    match about {
+        .Over { how: .Refused { status: _ } } => return (f.fail(mut news, line), true)
+        // Another file is there now. It is opened anew, at the same place.
+        .Over { how: .Changed } => {
+            let (url, at) = (f.url.clone(), f.place(std.sys.Clock.now()))
+            f.play(url, at.to_f64() / 1000000.0, f.going, orders, line)
+            return (news, false)
+        }
+        _ => {}
+    }
+    if !f.opened && about is .First { size: bytes } {
         f.core = peebee.film.Core.new(peebee.film.Shape { size: bytes, blocks: BLOCKS })
         f.core.expect(0, 0)
-        f.ordered = 1
-        f.last = 0
         f.core.jump(f.at, .Exact)
         f.opened = true
         if !f.begin(mut window) { return (f.fail(mut news, line), true) }
@@ -249,12 +240,9 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<Order>, 
         f.late(mut news)
         return (news, false)
     }
-    for (n, slot, here) in done {
-        if n != film { continue }
-        f.note("block here")
-        f.core.fetched(slot, here)
-        f.ordered -= 1
-    }
+    let before = f.supply.ordered
+    let _ = f.supply.take(mut f.core, line)
+    if f.supply.ordered < before { f.note("block here") }
     let gone = false
     let buffer = std.bytes.Bytes.new()
     for _ in 0..peebee.film.MESSAGE { buffer.push_byte(0) }
@@ -320,18 +308,9 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<Order>, 
             gone = false
             busy = true
         }
-        while f.ordered < ORDERED && f.core.want() is .Some((block, slot)) {
-            // Another place: what is on its way is for the old one.
-            if block != f.last + 1 && f.ordered > 0 {
-                f.turn += 1
-                let turn = f.turn
-                std.sync.Shared.with_mutex(line, { mut l => l.turn = turn })
-            }
-            f.last = block
-            f.ordered += 1
-            f.note("ask $block")
-            let _ = orders.send(Order { film, turn: f.turn, url: f.url.clone(), joint: f.joint, block, slot })
-        }
+        let asked = f.supply.ordered
+        f.supply.order(mut f.core, orders, line)
+        if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
     }
     if f.go_on(mut news) { drawn = true }
@@ -350,7 +329,7 @@ fn Own.late(mut f: Own, mut news: Vec<peebee.app.Event>) needs { std.sys.Clock }
     f.said = true
     news.push(.Media { now: .Waiting, at: f.at.to_f64() / 1000000.0 })
 }
-fn Own.fail(mut f: Own, mut news: Vec<peebee.app.Event>, line: std.sync.Shared<std.sync.Mutex<Line>>) -> Vec<peebee.app.Event> needs { peebee.film.JointHost, ui.WindowHost } {
+fn Own.fail(mut f: Own, mut news: Vec<peebee.app.Event>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> Vec<peebee.app.Event> needs { std.sys.Net, peebee.film.JointHost, ui.WindowHost } {
     news.push(.Media { now: .Failed, at: f.at.to_f64() / 1000000.0 })
     f.stop(line)
     std.mem.take(mut news)
