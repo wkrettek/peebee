@@ -6,6 +6,7 @@
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
 #   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox)
+#   e2e/run.sh player [ID ...]           our own player's pictures, read from the screen (clients/film/build.sh)
 #   e2e/run.sh source [ID ...]           our own player's way to the film's bytes, on a bad line (clients/film/build.sh)
 #   e2e/run.sh sound [ID ...]            the sound of our own Linux player, recorded
 #   e2e/run.sh chip [ID ...]             the check of the graphics chip, with a false driver (clients/film/chip/build.sh --false)
@@ -61,6 +62,7 @@ case "$what" in
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   sound) run sound.test.mjs ;;
+  player) TARGET=peebee CLIENT=native run player.test.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
   leave) TARGET=jellyfin node leave.mjs "$@" ;;
   side) TARGET=jellyfin node side.mjs ;;
