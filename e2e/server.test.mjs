@@ -677,6 +677,12 @@ describe('playing the original file', { concurrency: false }, () => {
     assert.equal(r.status, 200); assert.match(r.type, /^video\/mp4/); assert.ok(r.buf.equals(readFileSync(file('Red Tide (2019)'))))
     assert.equal(r.headers.get('content-length'), `${r.buf.length}`)
   })
+  test('PLAY-750 a file to save', async () => {
+    const all = readFileSync(file('Red Tide (2019)')), show = (await api.show()).Id, get = (id, what, o) => api.get(`/Items/${id}/${what}`, o), as = r => r.headers.get('content-disposition')
+    const [d, f] = [await get(red.Id, 'Download'), await get(red.Id, 'File')]; assert.deepEqual([d.status, d.buf.equals(all), as(d), f.status, f.buf.equals(all), as(f)], [200, true, "attachment; filename=\"Red Tide (2019).mp4\"; filename*=UTF-8''Red%20Tide%20%282019%29.mp4", 200, true, null])
+    const part = await get(red.Id, 'Download', { headers: { Range: 'bytes=10-19' } }); assert.deepEqual([part.status, part.buf.equals(all.subarray(10, 20))], [206, true])
+    assert.deepEqual([(await get(show, 'Download')).status, (await get(show, 'File')).status, (await get(NOWHERE, 'Download')).status, (await get(red.Id, 'Download', { anonymous: true })).status], [400, 404, 404, 401])
+  })
   test('PLAY-2 byte ranges are exact', async () => {
     const all = readFileSync(file('Red Tide (2019)')), n = all.length
     for (const [range, from, to] of [['bytes=0-99', 0, 100], ['bytes=1000-1999', 1000, 2000], [`bytes=${n - 10}-`, n - 10, n], ['bytes=-50', n - 50, n], ['bytes=0-', 0, n]]) {
@@ -1244,6 +1250,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
     for (const m of [big, small]) { const l = await sources(d.Id, { MediaSourceId: m.Id }); assert.deepEqual(l.map(x => x.Id), [m.Id]) }
     const it = await api.item(small.Id); assert.deepEqual([plain(it.Name), it.Type, it.MediaSources.length], ['Dash', 'Movie', 3])
     for (const [m, f] of [[big, short], [small, long]]) for (const at of [`/Videos/${d.Id}/stream?static=true&mediaSourceId=${m.Id}`, `/Videos/${m.Id}/stream?static=true`]) assert.equal(+(await api.call('HEAD', at)).headers.get('content-length'), readFileSync(f).length, at)
+    for (const [m, f] of [[big, short], [small, long]]) assert.equal((await api.get(`/Items/${m.Id}/Download`)).buf.length, readFileSync(f).length)
     const [s] = await sources(d.Id, { MediaSourceId: small.Id, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] } }), t = s.MediaStreams.find(x => x.Type === 'Subtitle'); assert.match((await api.get(t.DeliveryUrl, { anonymous: true })).text, /small/)
     const p = await open(api, s.TranscodingUrl); assert.ok(Math.abs(p.lengths.reduce((a, b) => a + b) - 400) < 1); await segment(api, p.segments[0])
     const none = await api.post(`/Items/${d.Id}/PlaybackInfo?userId=${api.userId}`, { MediaSourceId: '00000000000000000000000000000001' }); assert.deepEqual([none.status, none.json.MediaSources, none.json.ErrorCode], [200, [], 'NoCompatibleStream'])
@@ -1291,7 +1298,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
 describe('scanning music', { concurrency: false }, () => {
   before(signedIn)
   after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
-  test('MUSIC-1 artists, albums and tagged songs', async () => {
+  test('MUSIC-1 MUSIC-2 DIFF-790 scanning and playing original songs', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
     const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
       LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -1322,6 +1329,38 @@ describe('scanning music', { concurrency: false }, () => {
     assert.equal(guest.IndexNumber, 2)
     assert.equal(guest.ProductionYear, 2017)
     assert.deepEqual(guest.Genres, ['Folk'])
+    for (const [song, format, type, path] of [
+      [guest, 'flac', 'audio/flac', ['Copper Finch', 'Low Water', '02.flac']],
+      [songs.find(i => i.Name === 'East Wind'), 'mp3', 'audio/mpeg', ['Copper Finch', 'Wind Map', '01.mp3']]
+    ]) {
+      const info = '/Items/' + song.Id + '/PlaybackInfo?userId=' + api.userId
+      const ask = (codecs, extra = {}) => api.post(info, {
+        DeviceProfile: { DirectPlayProfiles: [{ Type: 'Audio', Container: codecs, AudioCodec: codecs }] }, ...extra
+      })
+      const r = await ask('mp3,flac')
+      assert.equal(r.status, 200)
+      const [src] = r.json.MediaSources
+      assert.deepEqual([src.Id, src.Container, src.SupportsDirectPlay, src.SupportsDirectStream, src.SupportsTranscoding],
+        [song.Id, format, true, true, false])
+      assert.deepEqual(src.MediaStreams.map(t => [t.Type, t.Codec]), [['Audio', format]])
+      assert.equal((await ask('aac')).json.MediaSources[0].SupportsDirectPlay, false)
+      assert.equal((await ask('mp3,flac', { EnableDirectPlay: false })).json.MediaSources[0].SupportsDirectPlay, false)
+
+      const root = '/Audio/' + song.Id
+      const bytes = readFileSync(join(MEDIA, 'music', ...path))
+      const full = await api.get(root + '/stream.' + format + '?static=true')
+      assert.equal(full.status, 200)
+      assert.equal(full.type, type)
+      assert.deepEqual(full.buf, bytes)
+      const options = { headers: { Range: 'bytes=5-36' } }
+      const part = await api.get(root + '/universal?container=mp3%7Cmp3,flac%7Cflac', options)
+      assert.equal(part.status, 206)
+      assert.equal(part.type, type)
+      assert.equal(part.headers.get('content-range'), `bytes 5-36/${bytes.length}`)
+      assert.deepEqual(part.buf, bytes.subarray(5, 37))
+      const anon = await api.anon().get(root + '/stream?static=true', { ...options, anonymous: true })
+      assert.equal(anon.status, differs({ jellyfin: 206, peebee: 401 }))
+    }
   })
 })
 
@@ -1533,6 +1572,33 @@ describe('watch state', { concurrency: false }, () => {
     if (TARGET === 'peebee') { assert.match(log.text, /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] peebee: http:/m); assert.equal(statSync(join(server.dir, 'log')).mode & 0o077, 0) }
     for (const text of [JSON.stringify(await all()), ...(TARGET === 'peebee' ? [log.text] : [])]) for (const no of [secret, 'wrong-turtle-Pass', 'wrong-box', t.token, api.token]) assert.ok(!text.includes(no), no)
   })
+  test('AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play', async () => {
+    const made = (await api.post('/Users/New', { Name: 'ray', Password: 'ray-Pass' })).json, on = d => api.anon(d).as(d, 'ray', 'ray-Pass'), status = async p => (await p).status, film = await api.movie('Long Drift')
+    const phone = await on('ray phone'), tv = await on('ray tv'), shared = await api.as('ray tv'), devices = async () => (await api.get('/Devices')).json, here = async (id, who = api) => (await who.get(`/Sessions?deviceId=${encodeURIComponent(id)}`)).json
+    try {
+      const all = await devices(), one = all.Items.find(d => d.Id === 'ray phone'); assert.equal(all.TotalRecordCount, all.Items.length); assert.equal(all.Items.filter(d => d.Id === 'ray tv').length, 2)
+      const { DateLastActivity, ...rest } = one; assert.ok(Math.abs(Date.now() - Date.parse(DateLastActivity)) < 60000)
+      assert.deepEqual(rest, { Name: 'node', Id: 'ray phone', LastUserName: 'ray', AppName: 'e2e', AppVersion: '1.0.0', LastUserId: made.Id, Capabilities: { PlayableMediaTypes: [], SupportedCommands: [], SupportsMediaControl: false, SupportsPersistentIdentifier: true } })
+      const dates = all.Items.map(d => Date.parse(d.DateLastActivity)); assert.deepEqual(dates, [...dates].sort((a, b) => b - a)); assert.ok(!JSON.stringify(all).includes(phone.token))
+      // A name of its own.
+      const O = '/Devices/Options?id='; assert.deepEqual([await status(api.get(`${O}ray phone`)), await status(api.post(`${O}ray phone`, { CustomName: 'Kitchen' })), await status(api.get('/Devices/Info?id=none')), await status(api.get('/Devices/Info')), await status(api.post(`${O}none`, { CustomName: 'x' }))], [404, 204, 404, 400, differs({ jellyfin: 204, peebee: 404 })])
+      assert.equal((await api.get(`${O}ray phone`)).json.CustomName, 'Kitchen'); assert.equal((await api.get('/Devices/Info?id=ray phone')).json.CustomName, 'Kitchen')
+      // Who is here.
+      const [s] = await here('ray phone'); assert.deepEqual([s.UserName, s.UserId, s.Client, s.DeviceName, s.HasCustomDeviceName, s.RemoteEndPoint, s.IsActive, s.NowPlayingItem, s.PlayState.IsPaused], ['ray', made.Id, 'e2e', 'Kitchen', true, '127.0.0.1', true, undefined, false])
+      assert.deepEqual((await phone.get('/Sessions')).json.map(x => x.DeviceId).sort(), ['ray phone', 'ray tv']); assert.ok((await api.get('/Sessions?activeWithinSeconds=960')).json.some(x => x.UserName === 'ray')); assert.deepEqual((await phone.get('/Sessions')).json.filter(x => x.UserName !== 'ray'), [])
+      await phone.report('', film.Id, 0); await phone.report('/Progress', film.Id, 20); let [p] = await here('ray phone')
+      assert.deepEqual([p.NowPlayingItem.Id, p.NowPlayingItem.RunTimeTicks, p.NowPlayingItem.UserData, p.PlayState.PositionTicks, p.PlayState.PlayMethod, p.PlayState.MediaSourceId, p.PlayState.CanSeek], [film.Id, film.RunTimeTicks, undefined, 2e8, 'DirectPlay', film.Id, true]); assert.ok(p.NowPlayingItem.MediaStreams.length > 1)
+      await phone.post('/Sessions/Playing/Progress', { ItemId: film.Id, MediaSourceId: film.Id, PositionTicks: 3e8, IsPaused: true, IsMuted: true, VolumeLevel: 40, AudioStreamIndex: 1, CanSeek: true, PlayMethod: 'DirectPlay' }); [p] = await here('ray phone')
+      assert.deepEqual([p.PlayState.PositionTicks, p.PlayState.IsPaused, p.PlayState.IsMuted, p.PlayState.VolumeLevel, p.PlayState.AudioStreamIndex, !!p.LastPausedDate], [3e8, true, true, 40, 1, true])
+      await phone.report('/Stopped', film.Id, 30); [p] = await here('ray phone'); assert.deepEqual([p.NowPlayingItem, p.PlayState.PositionTicks], [undefined, undefined])
+      assert.equal(await status(phone.post('/Sessions/Capabilities/Full', { PlayableMediaTypes: ['Video'], SupportedCommands: ['Play', 'DisplayMessage'], SupportsMediaControl: true })), 204); [p] = await here('ray phone')
+      assert.deepEqual([p.PlayableMediaTypes, p.SupportedCommands, p.Capabilities.SupportsMediaControl, p.Capabilities.SupportedCommands], [['Video'], ['Play', 'DisplayMessage'], true, ['Play', 'DisplayMessage']])
+      // Ending it.
+      const socket = new WebSocket(`${server.url.replace('http', 'ws')}/socket?ApiKey=${phone.token}&deviceId=ray%20phone`), closed = new Promise(ok => { socket.onclose = () => ok(true) }); await new Promise((ok, no) => { socket.onopen = ok; socket.onerror = no })
+      assert.deepEqual([await status(phone.del('/Devices?id=ray phone')), await status(api.del('/Devices?id=ray phone')), await status(phone.get('/Users/Me')), await status(tv.get('/Users/Me')), await status(api.del('/Devices?id=ray phone'))], [403, 204, 401, 200, 400]); assert.ok(await Promise.race([closed, sleep(5000)])); assert.deepEqual(await here('ray phone'), [])
+      assert.equal(await status(api.del('/Devices?id=ray tv')), 204); assert.deepEqual([await status(tv.get('/Users/Me')), await status(shared.get('/Users/Me'))], [401, 401]); assert.ok(!(await devices()).Items.some(d => d.Id.startsWith('ray ')))
+    } finally { await api.del(`/Users/${made.Id}`) }
+  })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
       await api.watched(red, false)
@@ -1651,6 +1717,101 @@ describe('watch state', { concurrency: false }, () => {
     await api.report('', all[1].Id, 0); await until('the show', async () => (await next()).length === 1); assert.deepEqual(await next(), differs({ jellyfin: [all[0].Name], peebee: [all[1].Name] })); await api.watched(all[1].Id, false); assert.deepEqual(await next(), [])
     await api.watched(all[0].SeasonId); await api.favourite(all[0].Id); assert.equal((await api.state(all[0].Id)).Played, differs({ jellyfin: false, peebee: true }))
     await api.favourite(all[0].Id, false); for (const e of all) await api.watched(e.Id, false)
+  })
+})
+
+describe('watching together', { concurrency: false, timeout: 60000 }, () => {
+  let films, guest, a, b
+  const all = []
+  before(async () => { await filled(); films = (await api.movies()).Items.map(i => i.Id); await api.post('/Users/New', { Name: 'marlin', Password: 'sync-Pass' }); guest = await api.as('sync-b', 'marlin', 'sync-Pass'); a = await listen(await api.as('sync-a')); b = await listen(guest) })
+  after(async () => { for (const w of all) w.close(); await api.del(`/Users/${guest.userId}`) })
+  /// Someone with a socket. `go` asks for something, and `next` waits for what is heard then, and forgets it.
+  const listen = async who => {
+    const w = new WebSocket(`${server.url.replace('http', 'ws')}/socket?ApiKey=${who.token}&deviceId=${who.device}`), heard = []; all.push(w); w.onmessage = m => { const j = JSON.parse(m.data); if (/^SyncPlay/.test(j.MessageType)) heard.push(j.Data) }; await new Promise((ok, no) => { w.onopen = ok; w.onerror = no })
+    const me = { who, w, heard, go: async (what, body) => { const r = await who.post(`/SyncPlay/${what}`, body); assert.ok([200, 204].includes(r.status), `${what}: ${r.status}`); return r.json }, groups: async () => (await who.get('/SyncPlay/List')).json,
+      next: async what => { const n = await until(what, () => { const at = heard.findIndex(d => (d.Command ?? d.Type) === what); return at >= 0 && at + 1 }, 10000); return heard.splice(0, n).at(-1) },
+      list: async why => { for (;;) { const d = (await me.next('PlayQueue')).Data; if (d.Reason === why) { me.item = d.Playlist[d.PlayingItemIndex]?.PlaylistItemId; return d } } } }
+    return me
+  }
+  const ready = (who, seconds, more) => who.go('Ready', { When: new Date().toISOString(), PositionTicks: Math.round(seconds * 1e7), IsPlaying: false, PlaylistItemId: who.item, ...more })
+  const both = async what => { const [x, y] = await Promise.all([a.next(what), b.next(what)]); assert.deepEqual([x.When, x.PositionTicks, x.PlaylistItemId], [y.When, y.PositionTicks, y.PlaylistItemId]); return x }
+  const lists = async why => { const [x, y] = await Promise.all([a.list(why), b.list(why)]); assert.deepEqual(x.Playlist, y.Playlist); return { films: x.Playlist.map(e => films.indexOf(e.ItemId)), at: x.PlayingItemIndex, from: x.StartPositionTicks / 1e7, repeat: x.RepeatMode, order: x.ShuffleMode } }
+  /// The two of them, with these films, at this one.
+  const group = async (at = 3, seconds = 0) => { for (const x of [a, b]) x.heard.length = 0; const g = await a.go('New', { GroupName: 'Film night' }); await b.go('Join', { GroupId: g.GroupId }); await a.go('SetNewQueue', { PlayingQueue: films, PlayingItemPosition: at, StartPositionTicks: seconds * 1e7 }); await lists('NewPlaylist'); return g.GroupId }
+  const playing = async (at, seconds) => { const g = await group(at, seconds); await ready(a, seconds); await ready(b, seconds); await both('Unpause'); return g }
+  const early = d => Date.parse(d.When) - Date.parse(d.EmittedAt)
+  test('SYNC-1 a group, and who is in it', async () => {
+    assert.deepEqual(await a.groups(), []); await a.go('Pause'); assert.equal((await a.next('NotInGroup')).GroupId, '0'.repeat(32)); await a.go('Join', { GroupId: NOWHERE }); await a.next('GroupDoesNotExist')
+    const g = await a.go('New', { GroupName: ' Film night ' }); assert.deepEqual([g.GroupName, g.State, g.Participants], ['Film night', 'Idle', [USER]]); assert.deepEqual((await a.next('GroupJoined')).Data.Participants, [USER]); assert.equal(early(await a.next('Stop')) <= 0, true)
+    assert.equal((await b.groups())[0].GroupId, g.GroupId); await b.go('Join', { GroupId: g.GroupId }); assert.equal((await a.next('UserJoined')).Data, 'marlin'); assert.deepEqual((await b.next('GroupJoined')).Data.Participants, [USER, 'marlin'])
+    assert.deepEqual((await guest.get(`/SyncPlay/${g.GroupId}`)).json.Participants, [USER, 'marlin']); assert.equal((await guest.get(`/SyncPlay/${NOWHERE}`)).status, 404)
+    await b.go('Leave'); assert.equal((await b.next('GroupLeft')).GroupId, g.GroupId); assert.equal((await a.next('UserLeft')).Data, 'marlin'); await a.go('Leave'); assert.deepEqual(await a.groups(), [])
+    assert.equal((await api.post('/SyncPlay/New', { GroupName: 'x'.repeat(201) })).status, 400)
+  })
+  test('SYNC-2 a film starts for everyone at the same moment, once all have loaded it', async () => {
+    await group(3, 50); await ready(a, 50); assert.equal((await a.next('Pause')).PositionTicks, 5e8); assert.equal((await a.groups())[0].State, 'Waiting')
+    // Too far off, and about another film.
+    await ready(b, 53); assert.equal((await b.next('Seek')).PositionTicks, 5e8); await ready(b, 50, { PlaylistItemId: NOWHERE }); await b.list('SetCurrentItem'); await ready(b, 50.1); const d = await both('Unpause'); assert.equal(d.PositionTicks, 5e8); assert.ok(Math.abs(early(d) - 1000) < 100, `${early(d)}`); assert.equal((await b.groups())[0].State, 'Playing')
+  })
+  test('SYNC-3 pausing, going on and jumping', async () => {
+    await group(3, 50); for (const x of [a, b]) await x.go('Ping', { Ping: 0 }); await ready(a, 50); await ready(b, 50); await both('Unpause')
+    await sleep(700) // sleep: the film starts half a second from then, and has to have played a little
+    await b.go('Pause'); const p = await both('Pause'); assert.ok(p.PositionTicks > 5e8 && p.PositionTicks < 54e7); assert.deepEqual((await a.next('StateUpdate')).Data, { State: 'Paused', Reason: 'Pause' })
+    await a.go('Seek', { PositionTicks: 1e9 }); await both('Seek'); await ready(a, 100); await ready(b, 100); assert.equal((await both('Pause')).PositionTicks, 1e9); assert.equal((await a.groups())[0].State, 'Paused')
+    // The slowest connection counts, there and back.
+    await a.go('Ping', { Ping: 20 }); await b.go('Ping', { Ping: 900 }); await a.go('Unpause'); const u = await both('Unpause'); assert.equal(u.PositionTicks, 1e9); assert.ok(Math.abs(early(u) - 1800) < 100, `${early(u)}`)
+    await b.go('Seek', { PositionTicks: 15e8 }); assert.equal((await both('Seek')).PositionTicks, 15e8); await ready(a, 150); await ready(b, 150); assert.equal((await both('Unpause')).PositionTicks, 15e8)
+    await a.go('Seek', { PositionTicks: 1e13 }); assert.equal((await both('Seek')).PositionTicks, 4e9);
+    await a.go('Stop'); await both('Stop'); assert.equal((await a.groups())[0].State, 'Idle'); await b.go('Unpause'); assert.deepEqual((await lists('NewPlaylist')).at, 3)
+  })
+  test('SYNC-4 the others wait for whoever has to load, joins or leaves', async () => {
+    const g = await playing(3, 50); await b.go('Buffering', { When: new Date().toISOString(), PositionTicks: 5e8, IsPlaying: true, PlaylistItemId: b.item }); const at = (await a.next('Pause')).PositionTicks; await until('the reason', async () => (await b.next('StateUpdate')).Data.Reason === 'Buffer')
+    // It went on playing while it loaded, so the others start when it gets to them.
+    await ready(b, at / 1e7 - 3, { IsPlaying: true }); const d = await a.next('Unpause'); assert.equal(d.PositionTicks, at); assert.ok(early(d) > 2500 && early(d) < 3100, `${early(d)}`)
+    await b.go('Leave'); await a.next('UserLeft'); await b.go('Join', { GroupId: g }); await a.next('Pause'); assert.equal((await b.list('NewPlaylist')).PlayingItemIndex, 3); assert.equal((await a.groups())[0].State, 'Waiting'); await b.go('Leave'); await a.next('Unpause'); assert.equal((await a.groups())[0].State, 'Playing')
+    await b.go('Join', { GroupId: g }); await b.list('NewPlaylist'); await b.go('SetIgnoreWait', { IgnoreWait: true }); await both('Unpause'); await a.go('Unpause'); await a.next('Unpause')
+  })
+  test('DIFF-730 someone whom the others needn\'t wait for has to load', async () => {
+    await playing(3, 50); await b.go('SetIgnoreWait', { IgnoreWait: true }); await b.go('Buffering', { When: new Date().toISOString(), PositionTicks: 5e8, IsPlaying: true, PlaylistItemId: b.item }); assert.equal((await a.groups())[0].State, differs({ jellyfin: 'Waiting', peebee: 'Playing' }))
+  })
+  test('SYNC-5 DIFF-731 the list of a group', async () => {
+    await playing(1, 0); const change = async (what, body, why) => { await a.go(what, body); return lists(why) }, ids = () => a.item
+    let l = await change('NextItem', { PlaylistItemId: ids() }, 'NextItem'); assert.deepEqual([l.at, l.from], [2, 0]); assert.equal((await a.groups())[0].State, 'Waiting')
+    // Both say it when a film ends. The second is about one that has gone.
+    await b.go('NextItem', { PlaylistItemId: NOWHERE }); l = await change('PreviousItem', { PlaylistItemId: ids() }, 'PreviousItem'); assert.equal(l.at, 1)
+    l = await change('Queue', { ItemIds: [films[0]], Mode: 'Queue' }, 'Queue'); assert.deepEqual(l.films, [0, 1, 2, 3, 4, 0]); l = await change('Queue', { ItemIds: [films[4]], Mode: 'QueueNext' }, 'QueueNext'); assert.deepEqual([l.films, l.at], [[0, 1, 4, 2, 3, 4, 0], 1])
+    l = await change('SetShuffleMode', { Mode: 'Shuffle' }, 'ShuffleMode'); assert.deepEqual([l.films[0], l.at, l.order, [...l.films].sort()], [1, 0, 'Shuffle', [0, 0, 1, 2, 3, 4, 4]]); l = await change('SetShuffleMode', { Mode: 'Sorted' }, 'ShuffleMode'); assert.deepEqual([l.films, l.at], [[0, 1, 4, 2, 3, 4, 0], 1])
+    l = await change('SetRepeatMode', { Mode: 'RepeatAll' }, 'RepeatMode'); assert.equal(l.repeat, 'RepeatAll'); l = await change('PreviousItem', { PlaylistItemId: ids() }, 'PreviousItem'); l = await change('PreviousItem', { PlaylistItemId: ids() }, 'PreviousItem'); assert.equal(l.at, 6)
+    await change('SetRepeatMode', { Mode: 'RepeatOne' }, 'RepeatMode'); l = await change('NextItem', { PlaylistItemId: ids() }, 'NextItem'); assert.equal(l.at, 6)
+    l = await change('RemoveFromPlaylist', { PlaylistItemIds: [ids()], ClearPlaylist: false, ClearPlayingItem: false }, 'RemoveItems'); assert.deepEqual([l.films, l.at], [[0, 1, 4, 2, 3, 4], 5])
+    l = await change('SetNewQueue', { PlayingQueue: films, PlayingItemPosition: 0, StartPositionTicks: 0 }, 'NewPlaylist'); assert.equal(l.repeat, 'RepeatNone'); await a.go('PreviousItem', { PlaylistItemId: ids() })
+    const move = NewIndex => change('MovePlaylistItem', { PlaylistItemId: ids(), NewIndex }, 'MoveItem'); l = await move(2); assert.deepEqual([l.films, l.at], [[1, 2, 0, 3, 4], 2]); const it = ids(); l = await move(99); assert.deepEqual([l.films, l.at], [[1, 2, 3, 4, 0], 4])
+    await a.go('SetPlaylistItem', { PlaylistItemId: NOWHERE }); l = await change('SetRepeatMode', { Mode: 'RepeatNone' }, 'RepeatMode'); assert.equal(l.at, differs({ jellyfin: -1, peebee: 4 }))
+    l = await change('SetPlaylistItem', { PlaylistItemId: it }, 'SetCurrentItem'); assert.equal(l.at, 4); l = await change('RemoveFromPlaylist', { ClearPlaylist: true, ClearPlayingItem: false }, 'RemoveItems'); assert.deepEqual([l.films, l.at], [[0], 0])
+    l = await change('RemoveFromPlaylist', { ClearPlaylist: true, ClearPlayingItem: true }, 'RemoveItems'); assert.deepEqual([l.films, l.at], [[], -1]); await both('Stop'); assert.equal((await a.groups())[0].State, 'Idle')
+    for (const bad of [{ ItemIds: ['x'], Mode: 'Queue' }, { ItemIds: [], Mode: 'x' }]) assert.equal((await a.who.post('/SyncPlay/Queue', bad)).status, 400)
+  })
+  test('SYNC-6 who may watch together, and what', async () => {
+    const policy = (await api.get(`/Users/${guest.userId}`)).json.Policy, limit = more => api.post(`/Users/${guest.userId}/Policy`, { ...policy, ...more }), may = async () => [(await guest.get('/SyncPlay/List')).status, (await guest.post('/SyncPlay/New', { GroupName: 'x' })).status, (await guest.post('/SyncPlay/Pause')).status]
+    await b.go('Leave'); await a.go('New', { GroupName: 'x' }); assert.equal(policy.SyncPlayAccess, 'CreateAndJoinGroups'); assert.equal((await guest.post('/SyncPlay/Pause')).status, 403)
+    assert.equal((await limit({ SyncPlayAccess: 'JoinGroups' })).status, 204); assert.equal((await guest.get('/Users/Me')).json.Policy.SyncPlayAccess, 'JoinGroups'); assert.deepEqual(await may(), [200, 403, 403])
+    await limit({ SyncPlayAccess: 'None' }); assert.deepEqual(await may(), [403, 403, 403]); assert.equal((await limit({ SyncPlayAccess: 'x' })).status, 400)
+    // Only shows. A group with a film is hidden, and one with him in it doesn't take a film.
+    const shows = (await api.get('/UserViews')).json.Items.find(l => l.Name === 'Shows').Id, queue = { PlayingQueue: films, PlayingItemPosition: 0, StartPositionTicks: 0 }
+    await limit({ EnableAllFolders: false, EnabledFolders: [shows] }); const { GroupId } = (await a.groups())[0]; await a.go('SetNewQueue', queue); await a.list('NewPlaylist'); b.heard.length = 0
+    assert.deepEqual([await b.groups(), (await guest.get(`/SyncPlay/${GroupId}`)).status], [[], 404]); await b.go('Join', { GroupId }); await b.next('LibraryAccessDenied')
+    const g = await a.go('New', { GroupName: 'y' }); await b.go('Join', { GroupId: g.GroupId }); a.heard.length = 0; await a.go('SetNewQueue', queue); assert.equal((await a.groups())[0].State, 'Idle'); await limit({}); assert.equal((await anon())[0], 401)
+  })
+  const anon = async () => [(await api.anon().get('/SyncPlay/List', { anonymous: true })).status]
+  test('SYNC-7 whoever closes the app is out of the group', async () => {
+    const g = await playing(3, 50), more = await listen(guest); b.w.close()
+    await sleep(500) // sleep: nothing says that he stayed, over his other connection
+    assert.equal((await a.groups())[0].Participants.length, 2)
+    b = more; await b.go('Join', { GroupId: g }); a.heard.length = 0; b.w.close(); assert.equal((await a.next('UserLeft')).Data, 'marlin'); assert.deepEqual((await a.groups())[0].Participants, [USER])
+    const tablet = await api.as('sync-tablet'), t = await listen(tablet); await t.go('Join', { GroupId: g }); await a.next('UserJoined'); await tablet.post('/Sessions/Logout'); await a.next('UserLeft'); a.w.close(); await until('the empty group to go', async () => !(await api.get('/SyncPlay/List')).json.length)
+  })
+  test('SYNC-8 the time on the server', async () => {
+    const before = Date.now(), t = (await api.anon().get('/GetUtcTime', { anonymous: true })).json; for (const n of ['RequestReceptionTime', 'ResponseTransmissionTime']) assert.ok(Date.parse(t[n]) >= before - 1 && Date.parse(t[n]) <= Date.now() + 1, t[n])
   })
 })
 
@@ -2015,6 +2176,7 @@ describe('files from strangers', { concurrency: false, timeout: 120000 }, () => 
     for (const n of odd) {
       const i = all.find(i => i.Path === join(root, `${n} (2002)`, `${n} (2002).mp4`)); assert.ok(i, n)
       const r = await api.get(`/Videos/${i.Id}/stream?static=true`); assert.equal(r.status, 200, n); assert.equal(r.buf.length, statSync(film).size, n)
+      const d = await api.get(`/Items/${i.Id}/Download`), exact = /filename\*=UTF-8''(.*)$/.exec(d.headers.get('content-disposition'))[1]; assert.equal(d.buf.length, r.buf.length, n); assert.equal(decodeURIComponent(exact).replaceAll('"', ''), `${n} (2002).mp4`.replaceAll('"', ''))
     }
     for (const d of ['.', root, server.dir]) assert.ok(!existsSync(join(d, 'pwned')))
   })
@@ -2094,10 +2256,10 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     await until('Extra One', () => has('Extra One'))
   })
   test('BROWSE-11 BROWSE-12 DIFF-9 names in every script', async () => {
-    await extraOne(); const odd = ['Élan Vital (2002)', 'Straße (2003)', '東京 (2006)', '100% Wolf (2004)', 'Film 2 (2001)', 'Film 10 (2001)', 'Eagle (2001)', 'Ezra (2001)']
+    await extraOne(); const odd = ['Élan Vital (2002)', 'Straße (2003)', '東京 (2006)', '100% Wolf (2004)', 'Film 2 (2001)', 'Film 10 (2001)', 'Eagle (2001)', 'Ezra (2001)', 'Ame\u0301lie (2007)']
     for (const n of odd) put(n); await scan(api, 'the odd names', async () => { const all = await api.movies(); return odd.every(n => all.Items.some(i => i.Name === n && i.RunTimeTicks > 0)) })
     const find = async q => names(await api.movies(`searchTerm=${encodeURIComponent(q)}`))
-    for (const [q, name] of [['elan', 'Élan Vital'], ['ÉLAN', 'Élan Vital'], ['strasse', 'Straße'], ['東京', '東京'], ['100%', '100% Wolf']]) assert.deepEqual(await find(q), [name], q)
+    for (const [q, name] of [['elan', 'Élan Vital'], ['ÉLAN', 'Élan Vital'], ['strasse', 'Straße'], ['東京', '東京'], ['amelie', 'Ame\u0301lie'], ['amélie', 'Ame\u0301lie'], ['100%', '100% Wolf']]) assert.deepEqual(await find(q), [name], q)
     const order = names(await api.movies()).filter(n => /^(Film|E(?!xtra)|É)/.test(n)); assert.deepEqual(order, ['Eagle', 'Élan Vital', 'Ezra', 'Film 2', 'Film 10'])
     const all = (await api.movies()).TotalRecordCount; assert.equal((await find('%')).length, differs({ jellyfin: all, peebee: 1 }))
     for (const n of odd) rmSync(join(dir, n), { recursive: true }); await scan(api, 'the odd names to go', async () => (await api.movies()).TotalRecordCount === all - odd.length)
@@ -2290,8 +2452,9 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     const said = { Name: 'The Long One', OriginalTitle: 'Marea', ProductionYear: 1999, Overview: 'Of water.', OfficialRating: 'TV-14-LV', CommunityRating: 7.5, Tags: ['wet'], Taglines: ['Splash'], ProviderIds: { Imdb: 'tt123' } }, look = async () => { const i = await api.item(id); return Object.fromEntries([...Object.keys(said), 'SortName'].map(n => [n, i[n]])) }
     // As Jellyfin's web client sends it.
     assert.equal(await change({ ...said, ForcedSortName: 'zzz', ProductionYear: '1999', CommunityRating: '7.5', CriticRating: '', PremiereDate: null, ProviderIds: { Imdb: 'tt123', Tmdb: '' } }), 204); const now = { ...said, SortName: 'zzz' }; assert.deepEqual(await look(), now); assert.equal(await sees(), false)
+    assert.equal(await change({ Genres: ['Sea', 'Drama'], Studios: [{ Name: 'Kelp' }], People: [{ Name: 'Ann Chovy', Role: 'Cook', Type: 'Actor' }] }), 204); const made = async () => { const i = await api.item(id); return [i.Genres, i.GenreItems.map(g => g.Name), i.Studios.map(x => x.Name), i.People.map(x => [x.Name, x.Role, x.Type])] }, cast = [['Sea', 'Drama'], ['Sea', 'Drama'], ['Kelp'], [['Ann Chovy', 'Cook', 'Actor']]]; assert.deepEqual(await made(), cast)
     assert.deepEqual([names(await api.items('recursive=true&searchTerm=long one')), names(await api.movies()).at(-1), (await api.items('recursive=true&includeItemTypes=Movie&years=1999')).Items.length], [['The Long One'], 'The Long One', 1])
-    await api.post('/Library/Refresh'); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active')); await server.restart(); assert.deepEqual(await look(), now)
+    await api.post('/Library/Refresh'); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus !== 'Active')); await server.restart(); assert.deepEqual([await look(), await made()], [now, cast])
     assert.equal((await api.post(`/Items/${id}`, { Name: 'Bare' })).status, 204); const bare = await look(); assert.deepEqual([bare.Name, bare.ProductionYear, bare.Overview, bare.OfficialRating, bare.Tags, bare.ProviderIds], ['Bare', undefined, undefined, undefined, ['wet'], { Imdb: 'tt123' }]); assert.equal(await sees(), true)
     assert.equal(await change({ Tags: ['Scary'] }), 204); assert.equal(await sees(), false)
     const [e] = await api.episodes(), show = e.SeriesId, [ep, sh] = [await api.item(e.Id), await api.item(show)]; assert.deepEqual([await change({ Name: 'Finny', OfficialRating: 'TV-MA' }, show), await change({ Name: 'Pilot', IndexNumber: 9 }, e.Id)], [204, 204])
@@ -2462,15 +2625,16 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     for (const p of ['320/1.jpg', '200/0.jpg', '200/tiles.m3u8', `320/0.jpg?mediaSourceId=${NOWHERE}`]) assert.equal((await api.get(`${at}/${p}`)).status, 404, p)
     assert.equal((await api.anon().get(`${at}/320/0.jpg`, { anonymous: true })).status, 401)
   })
-  test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
-    // 600 by 900, 900 by 500, and one with transparent parts.
+  test('IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for', async () => {
+    // 600 by 900, 900 by 500, one with transparent parts, and a photo of 600 by 400 that says it has to be turned.
     const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])
     const at = (n, f) => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, f) }
-    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)', 'Sized Web (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
+    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)', 'Sized Web (2001)', 'Sized Photo (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
     ff('testsrc=size=600x900', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); ff('testsrc=size=900x500', '-frames:v', '1', at('Sized Wide (2001)', 'poster.jpg')); ff('color=red@0.5:size=400x600,format=rgba', '-frames:v', '1', at('Sized Clear (2001)', 'poster.png')); ff('testsrc=size=400x600', '-frames:v', '1', at('Sized Web (2001)', 'poster.webp'))
+    const photo = at('Sized Photo (2001)', 'poster.jpg'), turn = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex'); ff('testsrc=size=600x400', '-frames:v', '1', photo); const dots = readFileSync(photo); writeFileSync(photo, Buffer.concat([dots.subarray(0, 2), turn, dots.subarray(2)]))
     assert.equal((await addLibrary(api, 'Sized', 'movies', root)).status, 204)
     const found = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=sized')).Items
-    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 4)
+    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 5)
     const all = await found(), get = async (n, q) => api.anon().get(`/Items/${all.find(i => i.Name.includes(n)).Id}/Images/Primary?${q}`, { anonymous: true })
     const seen = async (n, q) => { const r = await get(n, q); assert.equal(r.status, 200, q); const f = join(tmp, 'sized'); writeFileSync(f, r.buf); const s = probe(f).streams[0]; return { size: `${s.width}x${s.height}`, type: r.type, format: s.pix_fmt, bytes: r.buf.length } }
     for (const [n, q, want] of [
@@ -2481,6 +2645,7 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     for (const q of ['fillWidth=abc', 'maxWidth=99999999999']) assert.equal((await get('Tall', q)).status, 400, q)
     const [low, high] = [await seen('Tall', 'fillWidth=150&quality=20'), await seen('Tall', 'fillWidth=150&quality=90')]
     assert.ok(low.bytes < high.bytes / 1.5, `${low.bytes} and ${high.bytes}`); assert.match(low.type, /^image\/jpeg/)
+    const { buf } = await get('Photo', 'fillWidth=100'), told = buf.includes(turn.subarray(4)); assert.deepEqual([(await seen('Photo', 'fillWidth=100')).size, told], differs({ jellyfin: ['100x67', false], peebee: ['600x400', true] }))
     const clear = await seen('Clear', 'fillWidth=150'); assert.match(clear.type, /^image\/png/); assert.match(clear.format, /a/)
     // The same one again, and then another picture in its place.
     const one = await get('Tall', 'fillWidth=150'), two = await get('Tall', 'fillWidth=150'); assert.ok(one.buf.equals(two.buf))
@@ -2516,12 +2681,12 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     const { DatabaseSync } = await import('node:sqlite'), { pbkdf2Sync } = await import('node:crypto'), d = join(root, name); mkdirSync(join(d, 'data'), { recursive: true }); mkdirSync(join(d, 'root/default/Films'), { recursive: true })
     writeFileSync(join(d, 'data/device.txt'), `\ufeff${'e'.repeat(32)}`); writeFileSync(join(d, 'root/default/Films/movies.collection'), ''); writeFileSync(join(d, 'root/default/Films/films.mblink'), films); writeFileSync(join(d, 'root/default/Films/options.xml'), '<LibraryOptions><EnableRealtimeMonitor>false</EnableRealtimeMonitor></LibraryOptions>')
     const db = new DatabaseSync(join(d, 'data/jellyfin.db')), hash = p => `$PBKDF2-SHA512$iterations=210000$${'0A'.repeat(16)}$${pbkdf2Sync(p, Buffer.from('0a'.repeat(16), 'hex'), 210000, 64, 'sha512').toString('hex').toUpperCase()}`
-    db.exec(`CREATE TABLE "Users" ("Id" TEXT NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY, "InternalId" INTEGER, "Username" TEXT, "Password" TEXT NULL, "AudioLanguagePreference" TEXT NULL, "SubtitleLanguagePreference" TEXT NULL, "SubtitleMode" INTEGER, "CastReceiverId" TEXT NULL, "PlayDefaultAudioTrack" INTEGER, "RememberAudioSelections" INTEGER, "RememberSubtitleSelections" INTEGER, "HidePlayedInLatest" INTEGER, "EnableNextEpisodeAutoPlay" INTEGER, "DisplayMissingEpisodes" INTEGER, "DisplayCollectionsView" INTEGER, "MaxParentalRatingScore" INTEGER NULL, "MaxParentalRatingSubScore" INTEGER NULL, "MaxActiveSessions" INTEGER);
+    db.exec(`CREATE TABLE "Users" ("Id" TEXT NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY, "InternalId" INTEGER, "Username" TEXT, "Password" TEXT NULL, "AudioLanguagePreference" TEXT NULL, "SubtitleLanguagePreference" TEXT NULL, "SubtitleMode" INTEGER, "CastReceiverId" TEXT NULL, "PlayDefaultAudioTrack" INTEGER, "RememberAudioSelections" INTEGER, "RememberSubtitleSelections" INTEGER, "HidePlayedInLatest" INTEGER, "EnableNextEpisodeAutoPlay" INTEGER, "DisplayMissingEpisodes" INTEGER, "DisplayCollectionsView" INTEGER, "MaxParentalRatingScore" INTEGER NULL, "MaxParentalRatingSubScore" INTEGER NULL, "MaxActiveSessions" INTEGER, "SyncPlayAccess" INTEGER);
       CREATE TABLE "Permissions" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" INTEGER); CREATE TABLE "Preferences" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" TEXT); CREATE TABLE "AccessSchedules" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "DayOfWeek" INTEGER, "StartHour" REAL, "EndHour" REAL);
       CREATE TABLE "Devices" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "AccessToken" TEXT, "AppName" TEXT, "AppVersion" TEXT, "DeviceName" TEXT, "DeviceId" TEXT, "DateLastActivity" TEXT); CREATE TABLE "Peoples" ("Id" TEXT PRIMARY KEY, "Name" TEXT); CREATE INDEX "IX_Peoples_NameLower" ON "Peoples" (lower("Name"));
       CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT, "Name" TEXT NULL, "InheritedParentalRatingValue" INTEGER NULL, "InheritedParentalRatingSubValue" INTEGER NULL, "Tags" TEXT NULL); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
     const add = (t, ...v) => db.prepare(`INSERT INTO "${t}" VALUES (${v.map(() => '?').join()})`).run(...v); let n = 0
-    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
+    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0, name === 'dory' ? 1 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
     // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
     for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
     add('Permissions', null, 2, dashed(ids.hank), 1); add('Permissions', null, 11, dashed(ids.dory), 0); add('Preferences', null, 5, dashed(ids.dory), dashed('9'.repeat(32))); add('Preferences', null, 0, dashed(ids.dory), 'scary, sad'); add('Permissions', null, 14, dashed(ids.dory), 0); add('Preferences', null, 3, dashed(ids.dory), 'dory,tablet'); add('AccessSchedules', 1, dashed(ids.dory), 7, 0, 24)
@@ -2551,7 +2716,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     // Nemo may see up to 10. Two is 17, and One has no rating. Dory may see nothing sad.
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
-    const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.MaxActiveSessions, p.EnabledDevices, p.EnableAllDevices, (await new Api(tv.url, 'phone').signIn('dory', 'dory-Pass')).status, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, 3, ['dory', 'tablet'], false, 403, [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
+    const p = (await dory.get('/Users/Me')).json.Policy; assert.deepEqual([p.EnableAllFolders, p.EnabledFolders.length, p.BlockedTags, p.EnableContentDownloading, p.MaxActiveSessions, p.EnabledDevices, p.EnableAllDevices, (await new Api(tv.url, 'phone').signIn('dory', 'dory-Pass')).status, p.SyncPlayAccess, p.AccessSchedules], [false, 1, ['scary', 'sad'], false, 3, ['dory', 'tablet'], false, 403, 'JoinGroups', [{ DayOfWeek: 'Everyday', StartHour: 0, EndHour: 24 }]])
     assert.match(log, /1 playlists stay behind/); assert.deepEqual([(await tv.get('/Users/Me')).json.Policy.EnableRemoteAccess, (await dory.get('/Users/Me')).json.Policy.EnableRemoteAccess], [true, false]); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)

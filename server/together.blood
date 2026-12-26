@@ -1,0 +1,517 @@
+/// Watching together, which Jellyfin calls SyncPlay. A group is a few sign-ins that play the same list, and the
+/// server tells their sockets what to do and at which moment to do it. Groups live in memory, and end with their last member.
+namespace peebee.together
+
+/// Ticks in a second, nanoseconds in a tick, and nanoseconds in a millisecond.
+priv const SECOND: i64 = 10_000_000
+priv const TICK_NS: i64 = 100
+priv const MS: i64 = 1_000_000
+/// How long the slowest member's messages take, in ms, until it has said so.
+priv const PING: i64 = 500
+/// Everyone gets at least this much warning before the film goes on, in ms.
+priv const WARNING: i64 = 500
+/// How far from the others a member may be when it says that it is ready. One that went on playing while it loaded
+/// may be further off, because that is made up for by waiting.
+priv const NEAR: i64 = SECOND / 2
+priv const NEAR_PLAYING: i64 = 30 * SECOND
+priv const MOST_NAME: u64 = 200
+priv const MOST_FILMS: u64 = 10000
+priv const NOTHING: str = "00000000000000000000000000000000"
+
+@derive(Copy, Eq)
+priv enum Phase { Idle, Waiting, Paused, Playing }
+priv fn Phase.name(p: Phase) -> str { match p { .Idle => "Idle", .Waiting => "Waiting", .Paused => "Paused", .Playing => "Playing" } }
+
+/// A film in the list. The same one can be in it twice, so each place has an ID.
+@derive(Copy, Eq)
+priv struct Entry { item: peebee.Id, id: peebee.Id }
+
+/// `busy` is still loading. The others don't wait for one that is `careless`.
+priv struct Member { token: peebee.Id, name: str, busy: bool = false, careless: bool = false, ping: i64 = PING }
+
+pub struct Group {
+    priv id: peebee.Id, priv name: str, priv phase: Phase = .Idle, priv members: Vec<Member> = []
+    /// In the order they are played, and in the order they were put in. `at` is the one that plays.
+    priv list: Vec<Entry> = [], priv sorted: Vec<Entry> = [], priv at: Option<u64> = .None
+    /// The place in the film in ticks, and when it was or will be there, in ns since 1970.
+    priv position: i64 = 0, priv since: i64 = 0
+    /// What happens once nobody is busy, and whether they are because of someone who had to load while the film played.
+    priv resume: bool = false, priv loading: bool = false
+    priv shuffled: bool = false, priv repeat: str = "RepeatNone"
+    /// When the list last changed.
+    priv changed: i64 = 0
+}
+
+/// What the body of a request says, checked.
+priv struct Wish { id: Option<peebee.Id>, ids: Vec<peebee.Id>, position: i64, when: i64, index: i64, ping: i64, on: bool, playing: bool, clear: bool, mode: str, name: str }
+
+/// What changes something. Each is a wish of whoever sends it, and is about the group they are in.
+priv const CALLS: [str; 20] = ["POST syncplay/new", "POST syncplay/join", "POST syncplay/leave", "POST syncplay/ping", "POST syncplay/setnewqueue", "POST syncplay/queue", "POST syncplay/setplaylistitem", "POST syncplay/removefromplaylist", "POST syncplay/moveplaylistitem", "POST syncplay/nextitem", "POST syncplay/previousitem", "POST syncplay/setrepeatmode", "POST syncplay/setshufflemode", "POST syncplay/setignorewait", "POST syncplay/pause", "POST syncplay/unpause", "POST syncplay/stop", "POST syncplay/seek", "POST syncplay/buffering", "POST syncplay/ready"]
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock } fails { peebee.Refuse } {
+    if !a.route.contains(" syncplay/") { return .None }
+    let me = a.user()?
+    let what: str = a.route.split("/")[1].clone()
+    let mine = place(st, me.token)
+    if !me.admin {
+        let may = if st.user(me.id) is .Some(u) { u.rights.together.clone() } else { "None" }
+        let fine = match what { "new" => may == EVERYTHING, "list" | "join" | "*" => may != "None", "ping" => may != "None" || mine is .Some(_), _ => mine is .Some(_) }
+        if !fine { fail peebee.Refuse { status: 403 } }
+    }
+    let now = std.sys.Clock.wall().ns
+    match a.route {
+        "GET syncplay/list" => {
+            let j = peebee.J.new()
+            j.open("[")
+            for g in st.groups { if g.seen(me.id, st) { g.about(mut j, now) } }
+            j.close("]")
+            return .Some(j.reply())
+        }
+        "GET syncplay/*" => {
+            for g in st.groups {
+                if g.id != a.ids[0] || !g.seen(me.id, st) { continue }
+                let j = peebee.J.new()
+                g.about(mut j, now)
+                return .Some(j.reply())
+            }
+            fail peebee.Refuse { status: 404 }
+        }
+        _ => {}
+    }
+    if !peebee.listed(CALLS, a.route) { return .None }
+    let w = if peebee.listed(["leave", "pause", "unpause", "stop"], what) { wish(std.json.Value.Null, now)? } else { wish(peebee.body_of(req)?, now)? }
+    if what == "new" {
+        if w.name.len() > MOST_NAME { fail peebee.Refuse { status: 400 } }
+        leave(mut st, me.token, now)
+        let g = Group { id: st.secret.id("Group", "$now${me.token.hex()}"), name: w.name.clone(), since: now, changed: now }
+        g.join(mut st, me, now)
+        let j = peebee.J.new()
+        g.about(mut j, now)
+        st.groups.push(move g)
+        return .Some(j.reply())
+    }
+    if what == "join" {
+        let there = st.groups.find_index({ g => Option.Some(g.id) == w.id })
+        let .Some(n) = there else {
+            update(mut st, [me.token], NOTHING, "GroupDoesNotExist", "\"\"")
+            return .Some(peebee.status(204))
+        }
+        if !st.groups[n].seen(me.id, st) {
+            update(mut st, [me.token], st.groups[n].id.hex(), "LibraryAccessDenied", "\"\"")
+            return .Some(peebee.status(204))
+        }
+        if mine != there { leave(mut st, me.token, now) }
+        // Leaving may have ended a group, and moved this one.
+        if st.groups.find_index({ g => Option.Some(g.id) == w.id }) is .Some(at) {
+            let g = st.groups.remove(at) ?? fail peebee.Refuse { status: 500 }
+            g.join(mut st, me, now)
+            st.groups.push(move g)
+        }
+        return .Some(peebee.status(204))
+    }
+    let .Some(n) = mine else {
+        update(mut st, [me.token], NOTHING, "NotInGroup", "\"\"")
+        return .Some(peebee.status(204))
+    }
+    if what == "leave" { leave(mut st, me.token, now) } else {
+        // Nothing from here on fails, so it is always put back.
+        let g = st.groups.remove(n) ?? fail peebee.Refuse { status: 500 }
+        g.act(mut st, me.token, what, w, now)
+        st.groups.push(move g)
+    }
+    .Some(peebee.status(204))
+}
+
+/// Who may do all of this. The others are `JoinGroups` and `None`.
+pub const EVERYTHING: str = "CreateAndJoinGroups"
+
+priv fn place(st: peebee.State, token: peebee.Id) -> Option<u64> { st.groups.find_index({ g => g.members.any({ m => m.token == token }) }) }
+
+priv fn wish(v: std.json.Value, now: i64) -> Wish fails { peebee.Refuse } {
+    let id: Option<peebee.Id> = .None
+    for name in ["PlaylistItemId", "GroupId"] { if text(v, name)? is .Some(t) { id = .Some(peebee.Id.parse(t) ?? fail peebee.Refuse { status: 400 }) } }
+    let ids: Vec<peebee.Id> = []
+    for name in ["PlayingQueue", "ItemIds", "PlaylistItemIds"] {
+        let .Some(list) = v.get_view(name) else { continue }
+        if !list.is_array() || list.len() > MOST_FILMS { fail peebee.Refuse { status: 400 } }
+        for n in 0..list.len() { if list.at_view(n) is .Some(x) { ids.push(peebee.Id.parse(x.as_str() ?? "") ?? fail peebee.Refuse { status: 400 }) } }
+    }
+    let mode = text(v, "Mode")? ?? ""
+    if !peebee.listed(["", "Queue", "QueueNext", "RepeatOne", "RepeatAll", "RepeatNone", "Sorted", "Shuffle"], mode) { fail peebee.Refuse { status: 400 } }
+    Wish {
+        id, ids, mode, position: number(v, "PositionTicks")? ?? number(v, "StartPositionTicks")? ?? 0
+        when: if text(v, "When")? is .Some(t) { peebee.moment(t)? } else { now }
+        index: number(v, "NewIndex")? ?? number(v, "PlayingItemPosition")? ?? 0, ping: number(v, "Ping")? ?? 0
+        on: yes(v, "IgnoreWait")? || yes(v, "ClearPlayingItem")?, playing: yes(v, "IsPlaying")?, clear: yes(v, "ClearPlaylist")?
+        name: (text(v, "GroupName")? ?? "").trim()
+    }
+}
+priv fn text(v: std.json.Value, name: str) -> Option<str> fails { peebee.Refuse } { if v.get_view(name) is .Some(x) { .Some((x.as_str() ?? fail peebee.Refuse { status: 400 }).clone()) } else { .None } }
+priv fn number(v: std.json.Value, name: str) -> Option<i64> fails { peebee.Refuse } {
+    let .Some(x) = v.get_view(name) else { return .None }
+    let n = x.as_i64() ?? fail peebee.Refuse { status: 400 }
+    // Longer than any film, and small enough to reckon with.
+    .Some(std.num.min(std.num.max(n, -1_000_000_000_000_000), 1_000_000_000_000_000))
+}
+priv fn yes(v: std.json.Value, name: str) -> bool fails { peebee.Refuse } { if v.get_view(name) is .Some(x) { x.as_bool() ?? fail peebee.Refuse { status: 400 } } else { false } }
+
+/// Takes this sign-in out of its group, if it is in one. The others go on if they were waiting for it.
+pub fn leave(mut st: peebee.State, token: peebee.Id, now: i64) needs { std.sys.Clock } {
+    let .Some(n) = place(st, token) else { return }
+    let g = st.groups.remove(n) ?? return
+    let name: str = ""
+    for m in g.members { if m.token == token { name = m.name.clone() } }
+    g.members.retain { m => m.token != token }
+    let h = g.id.hex()
+    update(mut st, [token], h, "GroupLeft", "\"${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}\"")
+    if g.members.is_empty() { return }
+    g.tell(mut st, "UserLeft", std.json.encode<str>(name))
+    g.go_on(mut st, if g.resume { "Unpause" } else { "Pause" }, now)
+    st.groups.push(move g)
+}
+
+/// Takes out those whose sign-in is over.
+pub fn tidy(mut st: peebee.State) needs { std.sys.Clock } {
+    let gone: Vec<peebee.Id> = []
+    for g in st.groups { for m in g.members { if st.sessions.get_view(m.token) is .None { gone.push(m.token) } } }
+    for t in gone { leave(mut st, t, std.sys.Clock.wall().ns) }
+}
+
+/// Whether this user may see all that the group plays.
+priv fn Group.seen(g: Group, user: peebee.Id, st: peebee.State) -> bool { g.list.all({ e => st.sees(user, e.item) }) }
+
+priv fn Group.about(g: Group, mut j: peebee.J, now: i64) {
+    j.open("{")
+    j.id("GroupId", g.id)
+    j.s("GroupName", g.name)
+    j.s("State", g.phase.name())
+    let names: Vec<str> = []
+    for m in g.members { if !names.contains(m.name) { names.push(m.name.clone()) } }
+    j.raw("Participants", std.json.encode<Vec<str>>(names))
+    j.s("LastUpdatedAt", date(now))
+    j.close("}")
+}
+
+priv fn date(ns: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ns - ns % TICK_NS }) }
+
+pub fn Group.tokens(g: Group) -> Vec<peebee.Id> { g.members.map({ m => m.token }) }
+priv fn Group.others(g: Group, but: peebee.Id) -> Vec<peebee.Id> { g.members.map({ m => m.token }).filter({ t => t != but }) }
+
+/// Says something to the sockets of these sign-ins. `data` is JSON.
+priv fn update(mut st: peebee.State, to: Vec<peebee.Id>, group: str, kind: str, data: str) {
+    let j = peebee.J.new()
+    peebee.live.begin(mut j, "SyncPlayGroupUpdate", mut st)
+    j.open("{")
+    j.s("GroupId", group)
+    j.s("Type", kind)
+    j.raw("Data", data)
+    j.close("}")
+    j.close("}")
+    say(mut st, to, j.text_of())
+}
+priv fn say(mut st: peebee.State, to: Vec<peebee.Id>, text: str) { for t in to { if st.ears.contains(t) { st.to_say.push(.Say { token: t, text: text.clone() }) } } }
+
+priv fn Group.tell(g: Group, mut st: peebee.State, kind: str, data: str) { update(mut st, g.tokens(), g.id.hex(), kind, data) }
+priv fn Group.tell_phase(g: Group, mut st: peebee.State, why: str) { g.tell(mut st, "StateUpdate", "{\"State\":\"${g.phase.name()}\",\"Reason\":\"$why\"}") }
+
+/// Tells players what to do at `when`.
+priv fn Group.order(g: Group, mut st: peebee.State, to: Vec<peebee.Id>, command: str, when: i64) needs { std.sys.Clock } {
+    let j = peebee.J.new()
+    peebee.live.begin(mut j, "SyncPlayCommand", mut st)
+    j.open("{")
+    j.id("GroupId", g.id)
+    j.s("PlaylistItemId", if g.current() is .Some(e) { e.id.hex() } else { NOTHING })
+    j.s("When", date(when))
+    j.n("PositionTicks", g.position)
+    j.s("Command", command)
+    j.s("EmittedAt", date(std.sys.Clock.wall().ns))
+    j.close("}")
+    j.close("}")
+    say(mut st, to, j.text_of())
+}
+
+priv fn Group.current(g: Group) -> Option<Entry> { if g.at is .Some(n) { .Some(g.list[n]) } else { .None } }
+
+/// Where the film is now.
+priv fn Group.reached(g: Group, now: i64) -> i64 { if g.phase is .Playing { g.position + std.num.max(now - g.since, 0) / TICK_NS } else { g.position } }
+
+priv fn Group.show_list(g: Group, mut st: peebee.State, to: Vec<peebee.Id>, why: str, now: i64) {
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("Reason", why)
+    j.s("LastUpdate", date(g.changed))
+    j.key("Playlist")
+    j.open("[")
+    for e in g.list {
+        j.open("{")
+        j.id("ItemId", e.item)
+        j.id("PlaylistItemId", e.id)
+        j.close("}")
+    }
+    j.close("]")
+    j.n("PlayingItemIndex", if g.at is .Some(n) { n.to_i64() } else { -1 })
+    j.n("StartPositionTicks", g.reached(now))
+    j.b("IsPlaying", g.phase is .Playing)
+    j.s("ShuffleMode", if g.shuffled { "Shuffle" } else { "Sorted" })
+    j.s("RepeatMode", g.repeat)
+    j.close("}")
+    update(mut st, to, g.id.hex(), "PlayQueue", j.text_of())
+}
+priv fn Group.new_list(mut g: Group, mut st: peebee.State, why: str, now: i64) {
+    g.changed = now
+    g.show_list(mut st, g.tokens(), why, now)
+}
+
+/// Has everyone load the film that `at` names now, from `position`.
+priv fn Group.load(mut g: Group, mut st: peebee.State, why: str, position: i64, now: i64) {
+    g.wait_for_all(position, true, now)
+    g.new_list(mut st, why, now)
+}
+priv fn Group.wait_for_all(mut g: Group, position: i64, resume: bool, now: i64) {
+    g.position = std.num.max(position, 0)
+    g.since = now
+    g.phase = .Waiting
+    g.resume = resume
+    g.loading = false
+    for m in mut g.members { m.busy = true }
+}
+
+/// Plays on, once the slowest has heard of it.
+priv fn Group.play(mut g: Group, mut st: peebee.State, why: str, now: i64) needs { std.sys.Clock } {
+    let slowest: i64 = 0
+    for m in mut g.members {
+        slowest = std.num.max(slowest, m.ping)
+        m.busy = false
+    }
+    g.phase = .Playing
+    g.since = now + std.num.max(slowest * 2, WARNING) * MS
+    g.order(mut st, g.tokens(), "Unpause", g.since)
+    g.tell_phase(mut st, why)
+}
+
+/// Ends the waiting if there is nobody left to wait for.
+priv fn Group.go_on(mut g: Group, mut st: peebee.State, why: str, now: i64) needs { std.sys.Clock } {
+    if !(g.phase is .Waiting) || g.members.any({ m => m.busy && !m.careless }) { return }
+    if g.resume { return g.play(mut st, why, now) }
+    g.phase = .Paused
+    g.order(mut st, g.tokens(), "Pause", g.since)
+    g.tell_phase(mut st, why)
+}
+
+priv fn Group.join(mut g: Group, mut st: peebee.State, me: peebee.Me, now: i64) needs { std.sys.Clock } {
+    let name = if st.user(me.id) is .Some(u) { u.name.clone() } else { "" }
+    if !g.members.any({ m => m.token == me.token }) { g.members.push(Member { token: me.token, name: name.clone() }) }
+    let j = peebee.J.new()
+    g.about(mut j, now)
+    let id = g.id.hex()
+    update(mut st, [me.token], id, "GroupJoined", j.text_of())
+    update(mut st, g.others(me.token), id, "UserJoined", std.json.encode<str>(name))
+    if g.phase is .Idle { return g.order(mut st, [me.token], "Stop", g.since) }
+    for m in mut g.members { if m.token == me.token { m.busy = true } }
+    g.hold(mut st, me.token, now)
+    g.show_list(mut st, [me.token], "NewPlaylist", now)
+}
+
+/// Has the others wait for this one, if they play or are paused.
+priv fn Group.hold(mut g: Group, mut st: peebee.State, token: peebee.Id, now: i64) needs { std.sys.Clock } {
+    if g.phase is .Waiting { return }
+    g.resume = g.phase is .Playing
+    if g.resume {
+        g.position = g.reached(now)
+        g.since = now
+        g.loading = true
+        g.order(mut st, g.others(token), "Pause", now)
+    }
+    g.phase = .Waiting
+}
+
+/// Does what a member asks for. All that it says is a wish, and what comes of it is told to the sockets.
+priv fn Group.act(mut g: Group, mut st: peebee.State, token: peebee.Id, what: str, w: Wish, now: i64) needs { std.sys.Clock } {
+    let me = g.members.find_index({ m => m.token == token }) ?? return
+    let here = if g.current() is .Some(e) { w.id == .Some(e.id) } else { false }
+    match what {
+        "ping" => g.members[me].ping = std.num.min(std.num.max(w.ping, 0), 10000)
+        "setignorewait" => {
+            g.members[me].careless = w.on
+            g.go_on(mut st, if g.resume { "Unpause" } else { "Pause" }, now)
+        }
+        "setnewqueue" => {
+            if w.ids.is_empty() || w.index < 0 || w.index.to_u64() >= w.ids.len() || !g.all_may_see(w.ids, st) { return }
+            g.list = entries(mut st, w.ids)
+            g.sorted = g.list.clone()
+            g.shuffled = false
+            g.repeat = "RepeatNone"
+            g.at = .Some(w.index.to_u64())
+            g.load(mut st, "NewPlaylist", w.position, now)
+        }
+        "queue" => {
+            if w.ids.is_empty() || g.list.len() + w.ids.len() > MOST_FILMS || !g.all_may_see(w.ids, st) { return }
+            let more = entries(mut st, w.ids)
+            let next = w.mode == "QueueNext"
+            let playing = g.current()
+            if g.shuffled { put(mut g.sorted, more, playing, next) }
+            put(mut g.list, more, playing, next)
+            if !g.shuffled { g.sorted = g.list.clone() }
+            g.new_list(mut st, if next { "QueueNext" } else { "Queue" }, now)
+        }
+        "setplaylistitem" => if g.list.find_index({ e => Option.Some(e.id) == w.id }) is .Some(n) {
+            g.at = .Some(n)
+            g.load(mut st, "SetCurrentItem", 0, now)
+        }
+        "nextitem" | "previousitem" => {
+            // Several may say it when a film ends. Only the first is about the one that plays.
+            let .Some(n) = g.at else { return }
+            if !here { return }
+            let next = what == "nextitem"
+            if g.repeat != "RepeatOne" {
+                let edge = if next { n + 1 == g.list.len() } else { n == 0 }
+                if edge && g.repeat != "RepeatAll" { return }
+                g.at = .Some(if next { if edge { 0 } else { n + 1 } } else if edge { g.list.len() - 1 } else { n - 1 })
+            }
+            g.load(mut st, if next { "NextItem" } else { "PreviousItem" }, 0, now)
+        }
+        "moveplaylistitem" => {
+            let .Some(n) = g.list.find_index({ e => Option.Some(e.id) == w.id }) else { return }
+            let playing = g.current()
+            let one = g.list.remove(n) ?? return
+            g.list.insert(std.num.min(std.num.max(w.index, 0).to_u64(), g.list.len()), one) ?? ()
+            if !g.shuffled { g.sorted = g.list.clone() }
+            g.find(playing)
+            g.new_list(mut st, "MoveItem", now)
+        }
+        "removefromplaylist" => g.take_out(mut st, w, now)
+        "setrepeatmode" => {
+            g.repeat = if w.mode.is_empty() { "RepeatOne" } else { w.mode.clone() }
+            g.new_list(mut st, "RepeatMode", now)
+        }
+        "setshufflemode" => {
+            let playing = g.current()
+            g.shuffled = w.mode == "Shuffle"
+            g.list = g.sorted.clone()
+            if g.shuffled {
+                g.list.sort_by { x, y => x.id.shuffled(now.to_u64()).cmp(y.id.shuffled(now.to_u64())) }
+                // The one that plays comes first.
+                g.find(playing)
+                if g.at is .Some(n) { g.list.insert(0, g.list.remove(n) ?? return) ?? () }
+            }
+            g.find(playing)
+            g.new_list(mut st, "ShuffleMode", now)
+        }
+        "stop" => {
+            g.phase = .Idle
+            g.order(mut st, g.tokens(), "Stop", g.since)
+        }
+        "unpause" => match g.phase {
+            .Idle => if g.at is .Some(_) { g.load(mut st, "NewPlaylist", 0, now) } else { g.order(mut st, [token], "Stop", g.since) }
+            .Playing => g.order(mut st, [token], "Unpause", g.since)
+            .Paused => g.play(mut st, "Unpause", now)
+            // Asking twice means not to wait any longer.
+            .Waiting => if g.resume { g.play(mut st, "Unpause", now) } else {
+                g.resume = true
+                g.tell_phase(mut st, "Unpause")
+            }
+        }
+        _ if g.phase is .Idle => g.order(mut st, [token], "Stop", g.since)
+        "pause" => match g.phase {
+            .Playing => {
+                g.position = g.reached(now)
+                g.since = now
+                g.phase = .Paused
+                g.order(mut st, g.tokens(), "Pause", now)
+                g.tell_phase(mut st, "Pause")
+            }
+            .Waiting => {
+                g.resume = false
+                g.tell_phase(mut st, "Pause")
+            }
+            _ => g.order(mut st, [token], "Pause", g.since)
+        }
+        "seek" => {
+            let end = if g.current() is .Some(e) && st.item(e.item) is .Some(i) { i.media.ticks } else { 0 }
+            g.wait_for_all(if end > 0 { std.num.min(w.position, end) } else { w.position }, g.phase is .Playing || g.phase is .Waiting && g.resume, now)
+            g.order(mut st, g.tokens(), "Seek", now)
+            g.tell_phase(mut st, "Seek")
+        }
+        // It is about another film, so it gets the list again.
+        _ if !here => g.show_list(mut st, [token], "SetCurrentItem", now)
+        "buffering" => {
+            if g.members[me].careless { return }
+            g.members[me].busy = true
+            let paused = g.phase is .Paused
+            g.hold(mut st, token, now)
+            if paused { g.order(mut st, [token], "Pause", g.since) }
+            g.tell_phase(mut st, "Buffer")
+        }
+        _ => g.is_ready(mut st, me, w, now)
+    }
+}
+
+priv fn Group.is_ready(mut g: Group, mut st: peebee.State, me: u64, w: Wish, now: i64) needs { std.sys.Clock } {
+    let token = g.members[me].token
+    if !(g.phase is .Waiting) { return g.order(mut st, [token], if g.phase is .Playing { "Unpause" } else { "Pause" }, g.since) }
+    let plays = w.playing && g.loading && g.resume
+    let ahead = w.position + (if plays { std.num.max(now - w.when, 0) / TICK_NS } else { 0 }) - g.position
+    let near = if plays { NEAR_PLAYING } else { NEAR }
+    g.members[me].busy = ahead > near || ahead < -near
+    if g.members[me].busy {
+        g.order(mut st, [token], "Seek", g.since)
+        return g.tell_phase(mut st, "Ready")
+    }
+    if g.members.any({ m => m.busy && !m.careless }) {
+        // It stops where the others are.
+        if g.resume { g.order(mut st, [token], "Pause", now - ahead * TICK_NS) }
+        return
+    }
+    if plays && ahead < -NEAR {
+        // It plays already, and the others start when it gets to them.
+        g.phase = .Playing
+        g.since = now - ahead * TICK_NS
+        g.order(mut st, g.others(token), "Unpause", g.since)
+        return g.tell_phase(mut st, "Ready")
+    }
+    g.go_on(mut st, "Ready", now)
+}
+
+priv fn Wish.takes(w: Wish, e: Entry, playing: Option<Entry>) -> bool { if w.clear { Option.Some(e) != playing || w.on } else { w.ids.contains(e.id) } }
+
+/// Without the one that plays, the one before it does.
+priv fn Group.take_out(mut g: Group, mut st: peebee.State, w: Wish, now: i64) needs { std.sys.Clock } {
+    let playing = g.current()
+    let before: u64 = 0
+    for n in 0..(g.at ?? 0) { if !w.takes(g.list[n], playing) { before += 1 } }
+    let lost = if playing is .Some(e) { w.takes(e, playing) } else { false }
+    g.list.retain { e => !w.takes(e, playing) }
+    g.sorted.retain { e => !w.takes(e, playing) }
+    if lost {
+        g.position = 0
+        g.since = now
+        g.at = if g.list.is_empty() { .None } else { .Some(std.num.max(before, 1) - 1) }
+    } else { g.find(playing) }
+    g.new_list(mut st, "RemoveItems", now)
+    if lost && g.list.is_empty() {
+        g.phase = .Idle
+        g.order(mut st, g.tokens(), "Stop", now)
+    }
+}
+
+/// Points `at` to where this one is now.
+priv fn Group.find(mut g: Group, one: Option<Entry>) { g.at = g.list.find_index({ e => Option.Some(e) == one }) }
+
+priv fn put(mut list: Vec<Entry>, more: Vec<Entry>, playing: Option<Entry>, next: bool) {
+    let at = if next && list.find_index({ e => Option.Some(e) == playing }) is .Some(n) { n + 1 } else { list.len() }
+    for n in 0..more.len() { list.insert(at + n, more[n]) ?? () }
+}
+
+priv fn entries(mut st: peebee.State, ids: Vec<peebee.Id>) -> Vec<Entry> {
+    let out: Vec<Entry> = []
+    for item in ids {
+        st.told += 1
+        out.push(Entry { item, id: st.secret.id("Entry", "${st.told}") })
+    }
+    out
+}
+
+/// Whether these are films that every member may see.
+priv fn Group.all_may_see(g: Group, ids: Vec<peebee.Id>, st: peebee.State) -> bool {
+    ids.all({ id => st.item(id) is .Some(_) && g.members.all({ m => if st.sessions.get_view(m.token) is .Some(s) { st.sees(s.user, id) } else { true } }) })
+}

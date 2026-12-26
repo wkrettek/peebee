@@ -45,18 +45,11 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
         // everyone looks local behind a proxy. So it is told to measure, which is right in both places.
         "GET system/endpoint" => .Some(json(r#"{"IsLocal":false,"IsInNetwork":false}"#))
         "GET playback/bitratetest" => .Some(speed_test(a.q_int("size")? ?? 102400)?)
-        // What an app can be told to do by others. Nothing here does that yet.
-        "POST sessions/capabilities" | "POST sessions/capabilities/full" => .Some(peebee.status(204))
-        // A player that is paused says that it is still there. A stream that ended meanwhile starts again when it goes on.
-        "POST sessions/playing/ping" => .Some(peebee.status(204))
         "GET items/*/similar" | "GET items/*/intros" | "GET mediasegments/*" => .Some(nothing(a, true, st)?)
         "GET items/*/specialfeatures" | "GET items/*/localtrailers" => .Some(nothing(a, false, st)?)
         "GET items/*/thememedia" => .Some(theme(a, st)?)
         // Kinds of thing that Peebee doesn't have.
         "GET artists" | "GET persons" | "GET studios" | "GET genres" | "GET livetv/programs" => .Some(none(a)?)
-        // An app looking for others it could control. None can be, yet.
-        "GET sessions" => if a.q("controllableByUserId") is .Some(_) { .Some(json("[]")) } else { .None }
-        "GET syncplay/list" => .Some(json("[]"))
         "GET items/counts" => .Some(counts(a, st)?)
         "GET items/filters" => .Some(filters(a, true, st)?)
         "GET items/filters2" => .Some(filters(a, false, st)?)

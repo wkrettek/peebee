@@ -35,7 +35,7 @@ priv struct UserRow {
 @derive(sql.Row)
 priv struct RightRow { user: str, kind: i64, value: i64 }
 @derive(sql.Row)
-priv struct AgeRow { user: str, age: Option<i64>, finer: Option<i64>, most: Option<i64> }
+priv struct AgeRow { user: str, age: Option<i64>, finer: Option<i64>, most: Option<i64>, together: Option<i64> }
 @derive(sql.Row)
 priv struct FolderRow { id: str, name: str }
 @derive(sql.Row)
@@ -127,9 +127,9 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
     let admins: Vec<str> = []
     let whose: Vec<str> = []
     let limits: Vec<peebee.rights.Rights> = []
-    for r in move sql"SELECT Id AS user, MaxParentalRatingScore AS age, MaxParentalRatingSubScore AS finer, MaxActiveSessions AS most FROM Users".query_as<AgeRow>()? {
+    for r in move sql"SELECT Id AS user, MaxParentalRatingScore AS age, MaxParentalRatingSubScore AS finer, MaxActiveSessions AS most, SyncPlayAccess AS together FROM Users".query_as<AgeRow>()? {
         whose.push(r.user)
-        limits.push(peebee.rights.Rights { age: r.age, finer: r.finer, most: std.num.max(r.most ?? 0, 0) })
+        limits.push(peebee.rights.Rights { age: r.age, finer: r.finer, most: std.num.max(r.most ?? 0, 0), together: match r.together ?? 0 { 0 => peebee.together.EVERYTHING, 1 => "JoinGroups", _ => "None" } })
     }
     // Permission 0 is being an administrator, 2 is being switched off, 4 is coming from elsewhere, 7 is playing, 11 is downloading, 14 is using any device and 16 is seeing every library.
     for r in move sql"SELECT UserId AS user, Kind AS kind, Value AS value FROM Permissions".query_as<RightRow>()? {

@@ -100,6 +100,7 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
     // Before it is known whether the report has a position: changing tracks is news enough.
     if moment == .Progress { st.choose(user, id, source, track(body, "AudioStreamIndex"), track(body, "SubtitleStreamIndex"))? }
     if story is .Some(film) { peebee.activity.played(mut st, user, film, a.user()?.token, moment == .Start) }
+    peebee.devices.report(mut st, a.user()?.token, id, body, moment == .Stop)
     let old = st.watch(user, id)
     let w = peebee.Watch { last: std.sys.Clock.wall().ns, ..old }
     match moment {

@@ -65,6 +65,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-720 | A device that nobody knows is given a name | keeps it | 404 | It would stay for ever |
+| DIFF-730 | Someone whom the others needn't wait for (`SetIgnoreWait`) has to load | everyone stops, and only goes on when that device says so | the others go on | That is what they asked for |
+| DIFF-731 | A group is asked to go to something that isn't in its list | no film is the current one any more, and nobody hears of it | nothing changes | The list may just have changed |
+| DIFF-732 | A photo that says it has to be turned, as phones save them, in a smaller size | lies on its side | the whole photo, which says so still | It is seen the right way up |
 | DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
 | DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
 | DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
@@ -102,6 +106,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-777 | A version named with only a space, a line or an underscore, such as `Film (2010) Extended.mkv`, in a folder with a year | every file in the folder becomes a film of its own | a version | The folder says that it is one film |
 | DIFF-778 | A version called `4K` or `UHD` | comes after `1080p` | counts as `2160p` | It is the same thing |
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
+| DIFF-790 | A static song stream is requested without a token | sends it | 401 | Song files require a sign-in just like films |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
@@ -289,6 +294,10 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-10 | Behind a proxy on the same computer, the address is the last one in `X-Forwarded-For`, in the last such line if there are several. From anyone else that header means nothing. |
 | AUTH-11 | `e2e/access.mjs` says of every call who may make it: anyone, a user, or only an administrator. Everyone else gets 401 without a sign-in, or with one that has ended or never was, and 403 with one. A call that isn't in that table fails the checks. |
 | AUTH-12 | No password or sign-in is ever in the server's log, or in the arguments of the programs it starts, which everyone on the computer can read. |
+| AUTH-720 | An administrator sees every device that is signed in (`/Devices`): its app, who uses it, and when it was last here, also after a restart. The last one comes first. They can give it a name of their own. |
+| AUTH-721 | An administrator can end a device's sign-in. The next request from there is 401, and its open socket closes. If several people are signed in on it, all are signed out. |
+| AUTH-722 | `/Sessions` says who has been here since the server started, from which address, and what plays there: how far it is, whether it is paused, and on which tracks. Someone who isn't an administrator only sees their own devices. A player that says nothing for five minutes is taken for gone. |
+| AUTH-723 | What an app says that it can do (`/Sessions/Capabilities`) is in `/Sessions` too. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
@@ -349,7 +358,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-750 | An administrator can rename a library. Everything in it stays, with what was watched and who may see it. A name that is taken is 409, none is 400, and a library that isn't there is 404. |
 | LIB-751 | An administrator can give a library another folder, or take one away. With the next scan its films come, or go. The files are never touched. A folder that isn't there is 404. |
 | LIB-752 | An administrator can change what LIB-14 says of a library later, too. Others get 403 for all of these. |
-| LIB-753 | An administrator can change what is known about a film, a show, a season or an episode, and the name of a playlist or a collection (`POST /Items/ID`): its name, year, number, plot, rating, tags, and what it sorts by. Apps send the whole item back. What is missing is then empty, but lists that are missing stay. It outlasts scans and restarts, search finds the new name, and the films' folders are never touched. Others get 403. |
+| LIB-753 | An administrator can change what is known about a film, a show, a season or an episode, and the name of a playlist or a collection (`POST /Items/ID`): its name, year, number, plot, rating, tags, genres, studios and people, and what it sorts by. Apps send the whole item back. What is missing is then empty, but lists that are missing stay. It outlasts scans and restarts, search finds the new name, and the films' folders are never touched. Others get 403. |
 | LIB-754 | A changed rating or tag counts for everyone's limits at once (LIMIT-6). A show's goes for its episodes. |
 | LIB-755 | `POST /Items/ID/Refresh` looks at an item's files again, and with `replaceAllMetadata=true` what was changed is forgotten. |
 | LIB-756 | `/Localization/ParentalRatings` has every rating that Jellyfin knows in the United States, with its age, and `/Items/ID/MetadataEditor` has all that an app needs to change an item. |
@@ -443,6 +452,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | ID | Behaviour |
 |---|---|
 | MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
+| MUSIC-2 | PlaybackInfo describes the original MP3 or FLAC and reports direct play for a matching audio profile. A player can read the file or a byte range at the static audio address or at the universal audio address when it asks for the original format. |
 
 ### Images
 
@@ -476,6 +486,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | PLAY-5 | An unknown item is 404. |
 | PLAY-6 | Several viewers can read different parts of one file at the same time. |
 | PLAY-7 | If the file changed since the client saw it (`If-Range`), the whole file is sent. If it hasn't (`If-Modified-Since`), the answer is 304. |
+| PLAY-750 | `/Items/ID/Download` sends the same file for a browser to save under its own name, whatever is in that name, and `/Items/ID/File` sends it without that. Ranges work for both. What has no file, such as a show, is 400 and 404. A version of a film has an ID of its own, and gives its own file. |
 
 ### Choosing how to play
 
@@ -591,6 +602,22 @@ An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes mad
 | LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
 | LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
 | LIVE-6 | When films or episodes come, change or go, every open socket hears which ones, in `LibraryChanged`. |
+
+### Watching together
+
+Jellyfin calls it SyncPlay. A few devices form a group, and the server tells their sockets what to do and at which
+moment to do it, so they show the same picture without talking to each other.
+
+| ID | Behaviour |
+|---|---|
+| SYNC-1 | Anyone signed in can start a group, see which there are, join one and leave it. A device is in one group at a time. Everyone in it hears who comes and goes, and a group ends with its last member. Asking for something outside of a group, or for a group that is gone, is answered on the socket (`NotInGroup`, `GroupDoesNotExist`). |
+| SYNC-2 | A list of films goes to everyone, with the one to start and where. Once all have loaded it, they are told to start at one moment, half a second or more from then. Whoever is more than half a second off the place is sent to it first, and whoever loaded another film gets the list again. |
+| SYNC-3 | Anyone can pause, go on, jump and stop, for all. Going on gives twice the time that the slowest connection takes, by `Ping`, and at least half a second. After a jump everybody waits for all to be ready. A jump past the end goes to the end. |
+| SYNC-4 | When someone has to load, or joins, the others pause until that is done or they have left. Asking to go on twice doesn't wait any longer, and nobody waits for a device that said so (`SetIgnoreWait`). |
+| SYNC-5 | Everyone can add to the list, put the next film in, move, take out, shuffle, repeat, and go to another film. A request for the next one counts only if it names the one that plays, because every device sends it when a film ends. Without the one that plays, the one before it does. |
+| SYNC-6 | An administrator can say whether someone may start groups, only join them, or neither (`SyncPlayAccess`). A group with something that a user may not see is hidden from them, and a list with something that a member may not see isn't taken. |
+| SYNC-7 | Closing the app, with its last connection, or signing out leaves the group. |
+| SYNC-8 | `/GetUtcTime` gives the server's time to anyone, so that devices can set their clocks by it. |
 
 ## Speed
 
@@ -844,6 +871,6 @@ client, and never includes a password.
 
 Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
-HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
+HDR; hardware transcoding; how fast the clients are; remote control; Quick Connect;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and
 Windows clients.

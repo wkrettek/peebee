@@ -19,7 +19,7 @@ for (const { m, path, area } of ops) {
   if (r.status === 404 && !(await known(m, at))) a.missing.push(`${m.toUpperCase()} ${path}`)
 }
 /// Some real addresses answer 404 because the thing asked for isn't there. OPTIONS can't tell, so those are listed here.
-async function known(m, at) { return /Images\/Primary|\/Subtitles\//.test(at) && m === 'get' }
+async function known(m, at) { return /Images\/Primary|\/Subtitles\/|\/SyncPlay\//.test(at) && m === 'get' }
 let all = 0, have = 0
 for (const [name, a] of [...areas].sort()) { all += a.all; have += a.all - a.missing.length; if (only && !every && only !== name) continue; console.log(`${name.padEnd(22)} ${`${a.all - a.missing.length}`.padStart(3)} of ${a.all}`); if (only) console.log(a.missing.map(x => `  ${x}`).join('\n')) }
 console.log(`${'all'.padEnd(22)} ${`${have}`.padStart(3)} of ${all}`)
