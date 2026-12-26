@@ -4,7 +4,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -72,5 +72,11 @@ describe('the film\'s bytes', { concurrency: false }, () => {
       execFileSync('ffmpeg', ['-nostdin', '-v', 'quiet', '-y', '-i', mp4, '-f', 'lavfi', '-i', 'sine=300:r=48000', '-shortest', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', sound, ts]); timed(ts)
       const first = read('--jumps 1 --to 1'); assert.ok(first < 8, `${sound}: ${first} blocks before the first picture`); read('--jumps 60 --seed 3')
     }
+  })
+  test('APP-3517 a recording that is still going on', { timeout: 30000 }, async () => {
+    const all = readFileSync(film('all.ts', '3M')), at = join(dir, 'grows.ts'), piece = 188 * 200; let n = Math.floor(all.length / 376) * 188; writeFileSync(at, all.subarray(0, n)); timed(at)
+    // It gets another date with each piece, from the moment when the player knows how long it is.
+    let more; const grow = () => { appendFileSync(at, all.subarray(n, n + piece)); n += piece; const t = Date.now() / 1000 + n / 1e5; utimesSync(at, t, t) }
+    try { await through(at, async door => { door.always(() => { if (more) return { late: 60 }; more = setTimeout(() => { more = setInterval(grow, 50) }, 30); return {} }); const r = await jumps(at, `${door.url}/film`, '--jumps 30 --seed 4'); right(r); assert.doesNotMatch(r.said, /Another film/); assert.ok(n > all.length / 2 + 20 * piece && n < all.length, `it grew all the time: ${n} of ${all.length}`); assert.ok(door.log.length < 150, `${door.log.length} requests`) }) } finally { clearInterval(more) }
   })
 })
