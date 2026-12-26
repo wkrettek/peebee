@@ -1091,6 +1091,37 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
   })
 })
 
+describe('what a film says about itself', { concurrency: false }, () => {
+  before(filled)
+  after(async () => { await api.del('/Library/VirtualFolders?name=Local') })
+  test('LIB-780 LIB-781 film titles, years and plots from disk', async () => {
+    const root = join(tmp, 'local'), source = file('Red Tide (2019)'), tagged = join(tmp, 'tagged.mp4')
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', '-metadata', 'description=Inside the film', tagged])
+    const put = (name, from) => {
+      const dir = join(root, name); mkdirSync(dir, { recursive: true })
+      copyFileSync(from, join(dir, name + '.mp4'))
+      return join(dir, name + '.nfo')
+    }
+    writeFileSync(put('Bay (2004)', tagged), '<movie><title>Other</title></movie>')
+    writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year></movie>')
+    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><actor><name>Someone</name></actor></movie>')
+    put('Sea (2006)', source)
+    assert.equal((await addLibrary(api, 'Local', 'movies', root)).status, 204)
+    const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Local').ItemId
+    const list = async fields => (await api.movies(`parentId=${lib}&fields=${fields}`)).Items
+    await scan(api, 'the three local films', async () => { const all = await list(''); return all.length === 3 && all.every(i => i.RunTimeTicks > 0) })
+    const films = await list('Overview')
+    assert.deepEqual(films.map(i => [i.Name, i.ProductionYear, i.Overview]), [
+      ['Coral', 2005, 'Inside the film'], ['Rock & Roll', 1999, 'Waves & wind'], ['Sea (2006)', 2006, undefined]
+    ])
+    assert.equal((await api.item(films[1].Id)).Overview, 'Waves & wind')
+    assert.ok((await list('')).every(i => i.Overview === undefined))
+    for (const [has, expected] of [[true, ['Coral', 'Rock & Roll']], [false, ['Sea']]]) {
+      assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)
+    }
+  })
+})
+
 describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   const dir = join(tmp, 'versions'), long = file('Long Drift (2010)'), short = file('A Green Sea (2005)'); let all
   const put = (film, ...files) => { mkdirSync(join(dir, film), { recursive: true }); for (const [n, from] of files) copyFileSync(from, join(dir, film, `${n}.mp4`)) }
