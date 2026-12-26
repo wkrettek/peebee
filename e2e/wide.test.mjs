@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { cpus, homedir, tmpdir } from 'node:os'
@@ -545,7 +545,10 @@ describe('hard days', { concurrency: false }, () => {
     // A film, and as much after it as a player reads for a while.
     const make = () => Buffer.concat([readFileSync(clip), randomBytes(12e6)]); let film = make(); writeFileSync(f, film); let door
     try {
-      await addLibrary(api, 'Line', 'movies', tmp); const find = async () => (await api.movies()).Items.find(i => i.Name.startsWith('Long')); await scan(api, 'the film', find); const id = (await find()).Id; door = await openDoor(server.url)
+      await addLibrary(api, 'Line', 'movies', tmp)
+      // Long Drift is already there before the scan.
+      await scan(api, 'Long', () => api.movie('Long'))
+      const id = (await api.movie('Long')).Id; door = await openDoor(server.url)
       const held = () => readdirSync(`/proc/${server.proc.pid}/fd`).filter(n => { try { return readlinkSync(`/proc/${server.proc.pid}/fd/${n}`).startsWith(tmp) } catch { return false } }).length
       // It asks again from where it was, when the line ends or nothing has come for a second.
       const read = async (during = () => {}) => {
@@ -570,10 +573,15 @@ describe('hard days', { concurrency: false }, () => {
       for (const how of [{ after: 3e6, cut: true }, { after: 2e6, hang: Infinity }, { rate: 2e7 }, { late: 300 }, { refuse: 503 }]) { const n = door.log.length; door.next(how); assert.ok((await read()).equals(film), JSON.stringify(how)); assert.equal(door.log.length - n, how.cut || how.hang || how.refuse ? 2 : 1); if (how.cut) assert.deepEqual([door.log[n].given, door.log[n].ended, door.log[n + 1].from], [3e6, 'cut', 3e6]) }
       door.always(trouble(next)); for (let n = 0; n < 6; n++) assert.ok((await read()).equals(film), `seed ${seed}`); door.always({}); await quiet()
       let once = false; assert.ok((await read(async at => { if (at > 4e6 && !once) { once = true; await door.shut(); await server.stop(); await server.start(); await door.open() } })).equals(film)); assert.ok(once); await quiet()
-      // Another film takes its place, and the line is cut.
-      // sleep: dates in HTTP are whole seconds, so it has to be a later one.
-      await sleep(1100); const other = make(); once = false; door.next({ after: 5e6, cut: true })
-      const mixed = await read(at => { if (at > 1e6 && !once) { once = true; writeFileSync(`${f}.new`, other); renameSync(`${f}.new`, f) } }); assert.ok(once && mixed.equals(other), 'not the new film alone'); await quiet()
+      // If-Range compares whole seconds. Give the replacement a distinct date.
+      const other = make(), later = Math.floor(statSync(f).mtimeMs / 1000) + 1
+      writeFileSync(`${f}.new`, other); utimesSync(`${f}.new`, later, later)
+      const n = door.log.length; once = false; door.next({ after: 5e6, cut: true })
+      const mixed = await read(at => { if (at > 1e6 && !once) { once = true; renameSync(`${f}.new`, f) } })
+      assert.ok(once && mixed.equals(other), 'not the new film alone'); await quiet()
+      assert.deepEqual(door.log.slice(n).map(l => [l.range, l.status, l.ended]), [
+        ['bytes=0-', 206, 'cut'], ['bytes=5000000-', 200, 'whole']
+      ])
       assert.ok(door.log.every(l => !JSON.stringify(l).includes(api.token)))
     } finally { await door?.close(); rmSync(tmp, { recursive: true, force: true }) }
   }))

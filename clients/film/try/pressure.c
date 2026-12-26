@@ -150,6 +150,43 @@ static void release(FilmMessage m) {
     send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
 }
 
+static void snap_goal(uint64_t run, int64_t at, int64_t slack) {
+    send_message((FilmMessage){ .kind = FILM_GOAL, .run = run, .goal = {
+        .voice = run, .at_us = at, .slack_us = slack, .mode = FILM_SNAP,
+        .byte_hint = -1, .show = 1, .track = -1 } });
+}
+
+static void snap_keys(uint64_t *loan, const unsigned char *pixels) {
+    until(FILM_READY, loan);
+    snap_goal(1, 4800000, 5100000);
+    FilmMessage before = frame(loan, pixels, 1, 1, 0, FILM_FINAL);
+    assert(before.picture.flags == (FILM_FINAL | FILM_KEY));
+    release(before);
+
+    snap_goal(2, 5200000, 5100000);
+    FilmMessage after = frame(loan, pixels, 2, 2, 240, FILM_FINAL);
+    assert(after.picture.flags == (FILM_FINAL | FILM_KEY));
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 2 });
+    // Playback follows the snapped clock, even if the slider was earlier.
+    FilmMessage next = frame(loan, pixels, 2, 3, 241, FILM_FOLLOWING);
+
+    snap_goal(3, 5000000, 5000000);
+    release(next);
+    release(after);
+    release(frame(loan, pixels, 3, 4, 0, FILM_FINAL));
+
+    // Neither key is close enough. Show the earlier key only as a preview.
+    snap_goal(4, 6250000, 200000);
+    FilmMessage preview = frame(loan, pixels, 4, 5, 0, 0);
+    assert(preview.picture.flags == FILM_KEY);
+    release(preview);
+    release(frame(loan, pixels, 4, 6, 150, FILM_FINAL));
+
+    // MOV can seek one group too early at the last key's indexed DTS.
+    snap_goal(5, 80220476, 5200000);
+    release(frame(loan, pixels, 5, 7, 1920, FILM_FINAL));
+}
+
 static void early_key(uint64_t *loan, const unsigned char *pixels) {
     until(FILM_READY, loan);
     jump(1, 1250000);
@@ -228,7 +265,8 @@ int main(int argc, char **argv) {
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
     int playback = !strcmp(argv[3], "follow");
     int key = !strcmp(argv[3], "key");
-    unsigned slots = playback || key ? 2 : 1;
+    int snap = !strcmp(argv[3], "snap");
+    unsigned slots = playback || key || snap ? 2 : 1;
     size_t capacity = dynamic ? FILM_POOL_BYTES : slots * SLOT_BYTES;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
@@ -317,6 +355,8 @@ int main(int argc, char **argv) {
         assert(confined() == 3 + (decoders > 1 ? decoders : 0));
         jump(1, 1250000);
         release(frame(&loan, pixels, 1, 1, 30, FILM_FINAL));
+    } else if (snap) {
+        snap_keys(&loan, pixels);
     } else if (key) {
         early_key(&loan, pixels);
     } else if (playback) {

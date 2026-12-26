@@ -158,8 +158,17 @@ void *peebee_ear_card(int32_t bell) {
 #undef X
     e->lib_error_set_handler(quiet);
     if (e->pcm_open(&e->pcm, "default", 0, NONBLOCK) < 0) { dlclose(e->lib); free(e); return 0; }
-    // A tenth of a second of room. ALSA turns our sound into what the card takes.
-    if (e->pcm_set_params(e->pcm, FLOAT32LE, INTERLEAVED, 2, RATE, 1, 100000) < 0) { end(e); return 0; }
+    // A direct card may reject float samples. Ask ALSA to convert them
+    // only when the default PCM can't take our format as it is.
+    if (e->pcm_set_params(e->pcm, FLOAT32LE, INTERLEAVED, 2, RATE, 1, 100000) < 0) {
+        e->pcm_close(e->pcm);
+        if (e->pcm_open(&e->pcm, "plug:default", 0, NONBLOCK) < 0) {
+            dlclose(e->lib);
+            free(e);
+            return 0;
+        }
+        if (e->pcm_set_params(e->pcm, FLOAT32LE, INTERLEAVED, 2, RATE, 1, 100000) < 0) { end(e); return 0; }
+    }
     return e;
 }
 
