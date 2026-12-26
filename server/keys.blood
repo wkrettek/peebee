@@ -298,6 +298,201 @@ priv fn matroska(fd: std.os.Fd, size: u64) -> Vec<i64> needs { std.sys.Fs } fail
     out
 }
 
+// --- MPEG-TS -------------------------------------------------------------------------------------
+
+/// A recording has no index, so its keyframes are looked for when they are needed.
+@derive(Copy)
+pub struct Recording {
+    /// The picture's packets have this number. `step` is how far apart packets are, and `skip` what comes before each.
+    pid: u64, step: u64, skip: u64
+    /// Its first moment, by its own clock of 90,000 a second.
+    start: u64
+    /// The furthest apart two keyframes were, where it was looked at, in microseconds.
+    pub apart: i64
+}
+
+/// How much is read at once, and how far a keyframe is looked for.
+priv const STRETCH: u64 = 262144
+priv const FAR: u64 = 67108864
+/// As much of a picture as is looked at, to find out which kind it is.
+priv const FRONT: u64 = 4096
+
+@derive(Copy, Eq)
+priv enum Kind { Key, Other, Unsure }
+
+/// Finds out whether the film at `path` can be cut without encoding it: H.264 in MPEG-TS, where each picture that ffmpeg
+/// takes for a keyframe really stands on its own. Looks at five places, because all of it would take minutes.
+pub fn recording(path: str, end: i64) -> Option<Recording> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.stat_fd(fd)?.len
+        let r = tracks_in(piece(fd, 0, 2097152)?)?
+        let parts: [i64; 5] = [0, 1, 2, 3, 4]
+        for part in parts {
+            let at = end / 5 * part
+            // After the last one comes the end.
+            let one = r.after(fd, size, at)? ?? end
+            let two = r.after(fd, size, one + 1)? ?? std.num.max(end, one + 1)
+            // Its clock may have started anew somewhere.
+            if one < at || two <= one { return .None }
+            r.apart = std.num.max(r.apart, std.num.max(two - one, one - at))
+        }
+        .Some(r)
+    } catch { std.sys.IoError { .. } | Broken { .. } => .None }
+}
+
+/// The first keyframe at `at` or later, in microseconds from the start.
+pub fn Recording.next(r: Recording, path: str, at: i64) -> Option<i64> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        r.after(fd, std.sys.Fs.stat_fd(fd)?.len, at)?
+    } catch { std.sys.IoError { .. } | Broken { .. } => .None }
+}
+
+priv fn packet_id(b: [u8], at: u64) -> u64 { ((b[at + 1].to_u64() & 31) << 8) | b[at + 2].to_u64() }
+/// Where what a packet carries begins, or its end if it carries nothing.
+priv fn load_at(b: [u8], at: u64) -> u64 {
+    let from = if b[at + 3] & 32 != 0 { at + 5 + b[at + 4].to_u64() } else { at + 4 }
+    if b[at + 3] & 16 == 0 || from > at + 188 { at + 188 } else { from }
+}
+/// The time in the head of a picture or a piece of sound, if it says one.
+priv fn stamp(b: [u8]) -> Option<u64> {
+    if b.len() < 14 || b[0..3] != b"\x00\x00\x01" || b[7] & 128 == 0 { return .None }
+    .Some(((b[9].to_u64() >> 1 & 7) << 30) | (b[10].to_u64() << 22) | ((b[11].to_u64() >> 1) << 15) | (b[12].to_u64() << 7) | (b[13].to_u64() >> 1))
+}
+
+/// Reads the list of tracks at the start of the file, and when it begins.
+priv fn tracks_in(b: [u8]) -> Recording fails { Broken } {
+    // Cameras put four bytes before each packet.
+    let (step, skip): (u64, u64) = if b.len() > 4 * 192 && b[4] == 71 && b[196] == 71 && b[388] == 71 { (192, 4) } else { (188, 0) }
+    let list: Option<u64> = .None
+    let video: Option<u64> = .None
+    let start: Option<u64> = .None
+    let at = skip
+    while at + 188 <= b.len() {
+        if b[at] != 71 { fail Broken {} }
+        let pid = packet_id(b, at)
+        let from = load_at(b, at)
+        if b[at + 1] & 64 != 0 && from + 14 < at + 188 {
+            // A table begins after as many bytes as the first one says.
+            let t = from + 1 + b[from].to_u64()
+            if pid == 0 && t + 12 < at + 188 {
+                let len = number(b, t + 1, 2)? & 4095
+                // Several programmes at once: nobody knows here which one is played.
+                if len != 13 { fail Broken {} }
+                list = .Some(number(b, t + 10, 2)? & 8191)
+            } else if list == .Some(pid) && video is .None && t + 12 < at + 188 {
+                let stop = std.num.min(t + 3 + (number(b, t + 1, 2)? & 4095), at + 188)
+                let e = t + 12 + (number(b, t + 10, 2)? & 4095)
+                while e + 9 <= stop {
+                    if b[e] == 27 {
+                        video = .Some(number(b, e + 1, 2)? & 8191)
+                        break
+                    }
+                    e += 5 + (number(b, e + 3, 2)? & 4095)
+                }
+            } else if list != .Some(pid) && pid != 0 {
+                let id = b[from + 3]
+                // ffmpeg counts from the first moment of the picture or the sound, whichever is earlier.
+                if id >= 192 || id == 189 { if stamp(b[from..at + 188]) is .Some(t) { if start is .None || start is .Some(s) && ahead(t, s) < 0 { start = .Some(t) } } }
+            }
+        }
+        at += step
+    }
+    Recording { pid: video ?? fail Broken {}, step, skip, start: start ?? fail Broken {}, apart: 0 }
+}
+
+/// How far `t` is after `from`, below 0 if it is before it. The clock starts anew after 26 hours.
+priv fn ahead(t: u64, from: u64) -> i64 {
+    let round: u64 = 8589934592
+    let d = (t + round - from) % round
+    if d > round / 2 { d.to_i64() - round.to_i64() } else { d.to_i64() }
+}
+
+/// What kind of picture begins with `b`. ffmpeg also cuts at pictures that only say that a player may start there, and
+/// what follows those can still need what came before.
+priv fn kind(b: [u8]) -> Kind {
+    let at: u64 = 0
+    let may = false
+    while at + 5 < b.len() {
+        if b[at] != 0 || b[at + 1] != 0 || b[at + 2] != 1 {
+            at += 1
+            continue
+        }
+        match b[at + 3] & 31 {
+            5 => return .Key
+            1 | 2 => return if may { .Unsure } else { .Other }
+            6 if b[at + 4] == 6 => may = true
+            _ => {}
+        }
+        at += 3
+    }
+    .Unsure
+}
+
+/// Whether the picture that begins with `front` and is shown at `us` is a keyframe at `at` or later.
+priv fn serves(front: [u8], us: i64, at: i64) -> bool fails { Broken } {
+    match kind(front) {
+        .Unsure => fail Broken {}
+        .Key => us >= at
+        .Other => false
+    }
+}
+
+/// Goes through the file from byte `from` on. Gives when the first keyframe at `key` or later is shown, or without
+/// `key` the first picture at all. Nothing if there is none in the next [[FAR]] bytes.
+priv fn Recording.look(r: Recording, fd: std.os.Fd, size: u64, from: u64, key: Option<i64>) -> Option<i64> needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    let at = from / r.step * r.step
+    // The picture that is being read: when it is shown, and how it begins.
+    let now: Option<i64> = .None
+    let front = std.bytes.Bytes.with_capacity(FRONT + 188)
+    let most = std.num.min(size, at + FAR)
+    let whole = STRETCH / r.step * r.step
+    while at < most {
+        let read = piece(fd, at, whole)?
+        let b = read.view_of()
+        let p = r.skip
+        while p + 188 <= b.len() {
+            if b[p] != 71 { fail Broken {} }
+            if packet_id(b, p) == r.pid {
+                let data = load_at(b, p)
+                let begins = b[p + 1] & 64 != 0
+                if begins || front.len() >= FRONT {
+                    let found = now is .Some(us) && key is .Some(k) && serves(front, us, k)?
+                    if found { return now }
+                    now = .None
+                    front.clear()
+                }
+                if begins {
+                    if stamp(b[data..p + 188]) is .Some(t) {
+                        let us = ahead(t, r.start) * 100 / 9
+                        if key is .None { return .Some(us) }
+                        front.push_bytes(b[std.num.min(data + 9 + b[data + 8].to_u64(), p + 188)..p + 188])
+                        now = .Some(us)
+                    }
+                } else if now is .Some(_) { front.push_bytes(b[data..p + 188]) }
+            }
+            p += r.step
+        }
+        if b.len() < whole { break }
+        at += whole
+    }
+    if now is .Some(us) && key is .Some(k) && serves(front, us, k)? { .Some(us) } else { .None }
+}
+
+priv fn Recording.after(r: Recording, fd: std.os.Fd, size: u64, at: i64) -> Option<i64> needs { std.sys.Fs } fails { std.sys.IoError, Broken } {
+    // Halves the file until the place is near.
+    let low: u64 = 0
+    let high = size
+    while high - low > STRETCH * 4 {
+        let mid = low + (high - low) / 2
+        if r.look(fd, size, mid, .None)? is .Some(t) && t < at { low = mid } else { high = mid }
+    }
+    r.look(fd, size, low, .Some(at))?
+}
+
 /// A box with a name and contents.
 priv fn boxed(name: str, parts: [std.bytes.Bytes]) -> std.bytes.Bytes {
     let body = std.bytes.Bytes.new()

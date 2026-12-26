@@ -662,16 +662,28 @@ scenario('APP-1229 faster and slower', async () => {
 scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
   if (CLIENT === 'native') {
     const saver = await screenSaver(join(person.home, 'bus')), on = async want => until(`the screen to ${want ? 'stay on' : 'be left alone'}`, async () => saver.held.size === (want ? 1 : 0), 3000)
+    // sleep: nothing may be asked for before a film plays
     await home(); await film('Long Drift'); await sleep(300); assert.equal(saver.asked, 0); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await on(true); await moves(); assert.deepEqual([...saver.held.values()], ['Peebee'])
     await app.key('space'); await on(false); await app.key('space'); await on(true); await app.key('right'); await moves(); await on(true); assert.equal(saver.asked, 2)
     // Pressed twice so fast that the first answer is still on its way.
+    // sleep: three quick presses have to settle, and nothing says when
     await app.key('space'); await app.key('space'); await app.key('space'); await sleep(500); await on(false); await app.key('space'); await on(true); await app.click('Back', 'button'); await on(false); saver.close()
   } else {
     const pointer = () => app.page.evaluate(() => { return getComputedStyle(document.elementFromPoint(410, 305)).cursor })
+    // sleep: the pointer must still be there a moment later
     await home(); await play('Long Drift'); await app.page.mouse.move(400, 300); await sleep(200); assert.notEqual(await pointer(), 'none')
     await until('the pointer to go', async () => await pointer() === 'none', 6000); await app.page.mouse.move(420, 310); await until('the pointer to come back', async () => await pointer() !== 'none', 1000)
     await until('the pointer to go again', async () => await pointer() === 'none', 6000); await app.key('escape'); await app.see('Mark watched', { role: 'button' }); assert.notEqual(await pointer(), 'none')
   }
+})
+scenario('APP-12202 a window like any other', async () => {
+  if (CLIENT !== 'native') return // A browser's window is the browser's.
+  const size = async () => { const { width, height } = await app.size(); return `${width}x${height}` }, gone = () => until('the window to close', async () => app.proc.exitCode === 0, 5000)
+  await home(); await app.resize(1000, 640); app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
+  // A film that filled the screen doesn't make it larger.
+  await app.manage(); await play('Long Drift'); await app.key('f'); await until('a full screen', () => app.full()); await app.key('ctrl+w'); await gone()
+  app = await person.reopen(true); await app.see('Movies', { role: 'button' }); assert.equal(await size(), '1000x640')
+  await film('Long Drift'); await app.key('alt+Left'); await app.gone('Mark watched'); await app.see('Long Drift', { role: 'button' }); await app.key('ctrl+q'); await gone(); app = await person.reopen()
 })
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()

@@ -1,9 +1,9 @@
 /// The pictures that lie beside films, shows and episodes: which of the files are for what, by their names.
 namespace peebee.art
 
-/// The pictures in a folder, by their names in lower case without the ending. `apart` are those in the folder
+/// The pictures and NFO files in a folder, by their names in lower case without the ending. `apart` are those in the folder
 /// `extrafanart`.
-pub struct Folder { dir: str = "", files: Map<str, str> = Map.new(), apart: Vec<str> = [] }
+pub struct Folder { dir: str = "", files: Map<str, str> = Map.new(), pub notes: Map<str, str> = Map.new(), apart: Vec<str> = [] }
 
 /// When each picture was last changed, as far as an earlier scan knows it for one.
 pub struct Known { pub seen: Map<str, i64> }
@@ -14,7 +14,11 @@ pub fn folder(dir: str, files: Vec<std.sys.DirEntry>, extra: Vec<std.sys.DirEntr
     for n in 0..files.len() + metadata.len() {
         let own = n < files.len()
         let f = if own { files[n].clone() } else { metadata[n - files.len()].clone() }
-        let .Some(stem) = stem_of(f) else { continue }
+        if !(f.kind is .File) { continue }
+        let (base, ext) = peebee.names.split_ext(f.name)
+        if own && ext == "nfo" { out.notes.insert(std.text.ascii_lower_str(base), f.name.clone()) }
+        if !peebee.names.is_picture(ext) { continue }
+        let stem = std.text.ascii_lower_str(base)
         if !out.files.contains(stem) { out.files.insert(stem, if own { f.name.clone() } else { "metadata/${f.name}" }) }
     }
     for f in extra { if stem_of(f) is .Some(_) { out.apart.push("extrafanart/${f.name}") } }
