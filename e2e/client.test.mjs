@@ -393,6 +393,17 @@ scenario('APP-26 the end of a film marks it watched', async () => {
   await app.key('right')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
 })
+scenario('APP-1110 the next episode starts by itself', async () => {
+  const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
+  const playing = async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem)?.NowPlayingItem.Id, seen = async e => (await api.state(e.Id)).Played, open = async e => { await app.click(e.Name, 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
+  if (CLIENT === 'native') await app.manage()
+  await home(); await library('Shows'); await app.click('Fin Tales', 'button')
+  // The last one of a season, and then the last one of all.
+  await open(two); await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
+  await until('the next one', async () => await playing() === three.Id, 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
+  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); assert.equal(await seen(three), true); assert.equal(await app.full(), false)
+  await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
+})
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
   // As a download that stopped: the header says 400 s, and there are about 180. No client takes this kind of picture as it is in a browser.
   const dir = mkdtempSync(join(tmpdir(), 'broken-')), d = join(dir, 'Half Moon (2004)'), f = join(d, 'Half Moon (2004).mkv'); mkdirSync(d)

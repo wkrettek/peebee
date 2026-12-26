@@ -840,6 +840,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place. The film's page then offers to resume. |
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
