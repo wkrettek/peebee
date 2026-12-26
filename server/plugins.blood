@@ -117,12 +117,12 @@ priv fn read(id: peebee.Id, path: str, folder: str) -> Plugin needs { std.sys.Fs
     p
 }
 
-/// A text from a stranger, on one line and not longer than `most` bytes.
+/// A text from a stranger, on one line and not longer than `most` bytes, and without what turns text round or steers a terminal.
 priv fn line(text: str, most: u64) -> str {
     let out = ""
     for c in text.chars() {
         if out.len() + 4 > most { break }
-        if c < ' ' || c == '\u{7f}' { out.push(" ") } else { out.push_char(c) }
+        if c < ' ' || c >= '\u{7f}' && c < '\u{a0}' || c >= '\u{2028}' && c <= '\u{202e}' || c >= '\u{2066}' && c <= '\u{2069}' { out.push(" ") } else { out.push_char(c) }
     }
     out
 }
@@ -452,16 +452,21 @@ priv fn host_of(url: str) -> Option<str> {
     if authority(host) { .Some(host) } else { .None }
 }
 
+/// These headers are the server's own to write.
+priv const OURS: [str; 7] = ["host", "content-length", "transfer-encoding", "connection", "upgrade", "te", "expect"]
+
 priv fn why(e: http.ClientError) -> str {
     match e {
         .Request { kind: .Tls { .. }, .. } => "has no certificate that this system trusts, or the system's own list, ca-certificates, is missing"
         .Request { kind: .Timeout { .. }, .. } => "doesn't answer"
-        .Request { kind: .BodyRead { .. }, .. } => "answers with too much, or broke off"
+        .Request { kind: .BodyRead { .. }, .. } | .Request { kind: .Transport { .. }, .. } | .Response { .. } => "gave an answer that is too large, broken off or not right"
         _ => "can't be reached, or is at home, where only an administrator can allow it"
     }
 }
 
 priv fn ask(p: Plugin, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks } fails { lua.Error } {
+    // It can call `_web` itself, with anything.
+    if args.len() < 4 { fail lua.Error.host("that isn't a question") }
     let url = words(args[1])
     let host = host_of(url) ?? fail lua.Error.host("that isn't a website's address")
     if !p.hosts.contains(host) { fail lua.Error.host("it may not ask $host: needs = { web = [\"$host\"] }") }
@@ -470,7 +475,10 @@ priv fn ask(p: Plugin, args: [lua.Value]) -> lua.Value needs { std.sys.Clock, st
         match args[2] { .Table(_) => r.with_json_body(to_json(args[2])), .Nil => r, _ => r.with_text_body(words(args[2])) }
     } else { http.ClientRequest.get(url) }
     req = req.with_header("User-Agent", "Peebee plugin") ?? fail lua.Error.host("that isn't a header")
-    if args.len() > 3 && args[3] is .Table(headers) { for h in headers { req = (move req).with_header(words(h.key), words(h.value)) catch { _ => fail lua.Error.host("that isn't a header") } } }
+    if args[3] is .Table(headers) { for h in headers {
+        // With these it could mean another website than the one it names.
+        if OURS.any({ x => words(h.key).eq_ignore_ascii_case(x) }) { fail lua.Error.host("it can't set ${line(words(h.key), 40)}") }
+        req = (move req).with_header(words(h.key), words(h.value)) catch { _ => fail lua.Error.host("that isn't a header") } } }
     req = (move req).with_max_response_bytes(ANSWER).with_timeout(http.ClientTimeout { connect_ms: PATIENCE_MS, headers_ms: PATIENCE_MS, total_ms: PATIENCE_MS, idle_ms: PATIENCE_MS })
     // A redirect isn't followed: it could lead anywhere. The names' addresses are looked at too.
     let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: p.home.contains(host), max_idle_per_host: 0 }
