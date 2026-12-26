@@ -81,6 +81,11 @@ int main(int argc, char **argv) {
                 peebee_joint_free(host);
                 return 2;
             }
+            if (run == 1) {
+                fprintf(stderr, "trouble %u after %u of %u playback pictures\n", m.trouble.code, shown, frames);
+                peebee_joint_free(host);
+                return 1;
+            }
             assert(run > 1 && m.run == run && m.trouble.scope == FILM_THIS_RUN);
             printf("trouble %u\n", m.trouble.code);
             break;

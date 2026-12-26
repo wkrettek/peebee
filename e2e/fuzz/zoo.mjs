@@ -24,6 +24,7 @@ const films = {
   'vp8.webm': 'libvpx', 'vp9.webm': vp9, 'vp9.mkv': vp9, 'vp9.mp4': vp9,
   'mpeg2.ts': 'mpeg2video', 'mpeg2.mkv': 'mpeg2video', 'mpeg2.m2ts': 'mpeg2video',
   'xvid.avi': 'mpeg4 -vtag XVID', 'divx.avi': 'mpeg4 -vtag DIVX', 'mpeg4.mp4': 'mpeg4',
+  'xvid-b.avi': 'mpeg4 -vtag XVID -bf 2',
   'old.wmv': 'wmv2', 'camera.avi': 'mjpeg', 'camera.mov': 'mjpeg', 'theora.ogv': 'libtheora',
   'uneven.mkv': h + ' -vf setpts=PTS+floor(N/5)*3 -fps_mode passthrough',
   'wide.mp4': h + ' -vf setsar=4/3', 'turned.mov': h, 'late.ts': h + ' -output_ts_offset 7',
@@ -36,7 +37,7 @@ const films = {
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
-const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv'])
+const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv', 'xvid-b.avi'])
 const { values, positionals: names } = parseArgs({ allowPositionals: true, options: {
   quick: { type: 'boolean' }, keep: { type: 'boolean' }, seed: { type: 'string', default: '349' },
 } })
@@ -97,6 +98,10 @@ function trial(name) {
     return { us: +pts, bytes: +bytes, hash }
   })
   if (!ref.includes('#tb 0: 1/1000000') || frames.length !== 20 || pictures.length !== frames.length) throw Error('bad reference')
+  // AVI says the stream starts at zero, but the first decoded picture is
+  // one frame later. A goal at zero needs that picture with NEAREST.
+  if (name === 'xvid-b.avi' && (!video[0].has_b_frames || +video[0].start_time !== 0 || frames[0].us !== 40000))
+    throw Error('expected a delayed first AVI picture')
   const goals = frames.map(f => f.us)
   if (name === 'late-video.mp4') {
     const first = frames[0].us
