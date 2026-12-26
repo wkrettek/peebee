@@ -193,7 +193,7 @@ priv fn term(a: peebee.Ask) -> str { peebee.names.fold(a.q("searchTerm") ?? "") 
 
 /// The kinds asked for, or all of them, without those to leave out. A kind we don't have matches nothing.
 priv fn kinds(a: peebee.Ask) -> Vec<peebee.Kind> {
-    let all: Vec<peebee.Kind> = [.Movie, .Series, .Season, .Episode]
+    let all: Vec<peebee.Kind> = [.Movie, .Series, .Season, .Episode, .MusicArtist, .MusicAlbum, .Audio]
     let names = a.q_all("includeItemTypes")
     if !names.is_empty() { all.retain { k => names.any({ n => n.eq_ignore_ascii_case(k.name()) }) } }
     let but = a.q_all("excludeItemTypes")
@@ -210,7 +210,7 @@ priv struct Narrow {
     years: Vec<i64> = [], but: Vec<peebee.Id> = []
     starts: str = "", from: str = "", below: str = ""
     /// Whether files are wanted, and whether what holds them is.
-    files: bool = true, folders: bool = true
+    files: bool = true, audio: bool = true, folders: bool = true
     /// The least and the most dots that a picture has, across and down. 0 for what isn't a file.
     wide: i64 = 0, wide_most: i64 = MANY, high: i64 = 0, high_most: i64 = MANY
     hd: Option<bool> = .None, uhd: Option<bool> = .None
@@ -251,6 +251,7 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
                 // Kinds of media nobody has heard of say nothing.
                 asked.retain { m => ["Video", "Unknown", "Audio", "Photo", "Book"].any({ x => m.eq_ignore_ascii_case(x) }) }
                 if !asked.is_empty() {
+                    w.audio = w.audio && asked.any({ m => m.eq_ignore_ascii_case("Audio") })
                     w.files = w.files && asked.any({ m => m.eq_ignore_ascii_case("Video") })
                     w.folders = w.folders && asked.any({ m => m.eq_ignore_ascii_case("Unknown") })
                 }
@@ -258,7 +259,10 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
             // The others are about what the user has done: [[peebee.watch.Wanted]].
             "filters" => {
                 let asked = a.q_all(k)
-                if asked.any({ f => f.eq_ignore_ascii_case("IsFolder") }) { w.files = false }
+                if asked.any({ f => f.eq_ignore_ascii_case("IsFolder") }) {
+                    w.files = false
+                    w.audio = false
+                }
                 if asked.any({ f => f.eq_ignore_ascii_case("IsNotFolder") }) { w.folders = false }
                 known = !w.files || !w.folders
             }
@@ -291,7 +295,7 @@ priv fn Narrow.of(a: peebee.Ask) -> Narrow fails { peebee.Refuse } {
 }
 
 priv fn Narrow.has(w: Narrow, i: peebee.Item) -> bool {
-    if w.none || !(if i.kind.plays() { w.files } else { w.folders }) { return false }
+    if w.none || !(if i.kind is .Audio { w.audio } else if i.kind.plays() { w.files } else { w.folders }) { return false }
     if !w.years.is_empty() && !(i.year is .Some(y) && w.years.contains(y)) { return false }
     if w.wide > 0 || w.high > 0 || w.wide_most < MANY || w.high_most < MANY {
         let (across, down) = size(i)

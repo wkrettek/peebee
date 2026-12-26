@@ -1255,6 +1255,43 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
+describe('scanning music', { concurrency: false }, () => {
+  before(signedIn)
+  after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
+  test('MUSIC-1 artists, albums and tagged songs', async () => {
+    const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
+    const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
+      LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
+        TypeOptions: types.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
+    })
+    assert.equal(r.status, 204)
+    const list = async type => (await api.items(`recursive=true&includeItemTypes=${type}&fields=ParentId,Genres`)).Items
+    await scan(api, 'the four songs', async () => {
+      const songs = await list('Audio')
+      return songs.length === 4 && songs.every(i => i.RunTimeTicks > 0)
+    })
+    const artists = await list('MusicArtist'), albums = await list('MusicAlbum'), songs = await list('Audio')
+    assert.deepEqual(artists.map(i => i.Name).sort(), ['Copper Finch', 'Reed Trio'])
+    assert.deepEqual(albums.map(i => i.Name).sort(), ['Low Water', 'Night Train', 'Wind Map'])
+    assert.deepEqual(songs.map(i => i.Name).sort(), ['East Wind', 'Platform Six', 'Sand Flats', 'The Ferry'])
+    for (const song of songs) {
+      const album = albums.find(i => i.Id === song.ParentId)
+      assert.equal(song.MediaType, 'Audio')
+      assert.equal(song.AlbumId, album.Id)
+      assert.equal(song.Album, album.Name)
+      assert.equal(song.AlbumArtist, artists.find(i => i.Id === album.ParentId).Name)
+    }
+    const low = albums.find(i => i.Name === 'Low Water'), guest = songs.find(i => i.Name === 'The Ferry')
+    assert.equal(low.RunTimeTicks, 160000000)
+    assert.deepEqual(low.Artists.slice().sort(), ['Copper Finch', 'Reed Trio'])
+    assert.deepEqual(guest.Artists, ['Reed Trio'])
+    assert.equal(guest.AlbumArtist, 'Copper Finch')
+    assert.equal(guest.IndexNumber, 2)
+    assert.equal(guest.ProductionYear, 2017)
+    assert.deepEqual(guest.Genres, ['Folk'])
+  })
+})
+
 describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () => {
   const dir = join(tmp, 'tongues'), srt = '1\n00:00:01,000 --> 00:00:03,000\nx\n', id = {}; let usual
   // `*` is default and `!` forced. The last part are files beside the film.
