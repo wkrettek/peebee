@@ -57,6 +57,29 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
       const marks = room.marks(); assert.deepEqual(marks.map(m => m.second), [1, 21, 22, 23]); within([marks, p], 40)
     } finally { room.close() }
   })
+  test('APP-34946 ALSA can use an integer-only default PCM', () => {
+    const conf = file('card.conf'), out = file('card.raw'), probe = file('card')
+    writeFileSync(conf, `</usr/share/alsa/alsa.conf>
+pcm.capture {
+  type file
+  slave.pcm "null"
+  file "${out}"
+  format "raw"
+}
+pcm.!default {
+  type rate
+  slave { pcm "capture" rate 48000 format S16_LE }
+}
+`)
+    const source = join(import.meta.dirname, '../clients/sound')
+    execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', probe, join(source, 'alsa.c'), join(source, 'try/card.c')])
+    execFileSync(probe, { env: { ...process.env, ALSA_CONFIG_PATH: conf }, timeout: 5000 })
+    const heard = readFileSync(out)
+    assert.ok(heard.length >= 128, 'the device recorded no PCM')
+    for (let i = heard.length - 128; i < heard.length; i += 2) {
+      assert.ok(Math.abs(heard.readInt16LE(i) - 8192) < 4, 'the device got the wrong level after conversion')
+    }
+  })
   test('APP-34942 without any sound server the film goes on', async () => {
     const room = new Room()
     try { const p = play(room, file('chirps'), ['0:at=0', '1500:end']); await p.done; assert.ok(Math.abs(p.lines().at(-1)[1] / 1e6 - 1.5) < .1) } finally { room.close() }
