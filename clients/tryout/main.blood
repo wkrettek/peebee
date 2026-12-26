@@ -1,11 +1,12 @@
-/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--late N]`
+/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--late N] [--times FILE] [--to µs]`
 ///
-/// The film is the numbers of `film/try/numbers.c`. Each jump goes to a random place. --press N makes that many jumps right after
+/// The film is the numbers of `film/try/numbers.c`, or with --times a real one, whose picture N shows N in the same 32 cells, and
+/// FILE has the time of each in µs, one in a line. Each jump goes to a random place. --press N makes that many jumps right after
 /// each other, of which only the last counts. --hurry N jumps again on the way there, at one of N chances.
 /// --slow lets each block take up to that long, so they come in any order. --late N holds on to a picture until one of N chances. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
 namespace peebee.tryout
 
-struct Asked { film: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, late: u64 = 0 }
+struct Asked { film: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, late: u64 = 0, to: u64 = 0, times: str = "" }
 
 fn asked() -> Option<Asked> needs { std.sys.Env } {
     let a = std.os.args()
@@ -14,9 +15,9 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
     while i < a.len() {
         if !a[i].starts_with("--") { o.film = a[i].clone(); i += 1; continue }
         let v = a.get_cloned(i + 1) ?? return .None
-        if a[i] == "--helper" { o.helper = v.clone() } else {
+        if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else {
             let n = std.num.parse_u64(v) ?? return .None
-            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--late" => o.late = n, _ => return .None }
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--late" => o.late = n, "--to" => o.to = n + 1, _ => return .None }
         }
         i += 2
     }
@@ -28,6 +29,13 @@ struct Coming { block: u64, slot: u64, at: u64 }
 
 const PICTURE_BYTES: u64 = 16384
 const FPS: i64 = 24
+
+/// The number of the last picture at or before `to`. Before the first one it is the first.
+fn at_or_before(times: Vec<i64>, to: i64) -> i64 {
+    let (lo, hi): (u64, u64) = (0, times.len())
+    while lo < hi { let mid = (lo + hi) / 2; if times[mid] <= to { lo = mid + 1 } else { hi = mid } }
+    std.num.max(lo, 1).to_i64() - 1
+}
 
 /// The number that is drawn in the picture.
 fn drawn(joint: u64, p: peebee.film.Picture) -> u64 needs { peebee.film.JointHost } {
@@ -59,7 +67,11 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), shape.pictures, shape.picture_bytes, shape.sound_frames) != 0 { return fault("the helper doesn't start") }
     let core = peebee.film.Core.new(shape)
     let rng = std.rand.seeded(o.seed)
-    let last = (size / 64).to_i64() - 1
+    let times: Vec<i64> = []
+    for l in (std.sys.Fs.read_text(o.times) ?? "").lines() { times.push(std.num.parse_i64(l) ?? continue) }
+    if !o.times.is_empty() && times.is_empty() { return fault("no times in ${o.times}") }
+    let last = if times.is_empty() { (size / 64).to_i64() - 1 } else { times.len().to_i64() - 1 }
+    let most = if times.is_empty() { (last * 1000000 / FPS).to_u64() } else { (times[times.len() - 1] + 1).to_u64() }
     let (done, shown, starts): (u64, u64, u64) = (0, 0, 1)
     let began = std.sys.Clock.now()
     let since = began
@@ -83,13 +95,13 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             jumping = true
         }
         if jumping {
-            for _ in 0..o.press { to = rng.below((last * 1000000 / FPS).to_u64()).to_i64(); core.jump(to, .Exact) }
+            for _ in 0..o.press { to = if o.to > 0 { o.to.to_i64() - 1 } else { rng.below(most).to_i64() }; core.jump(to, .Exact) }
             since = std.sys.Clock.now()
             jumping = false
             if o.kill > 0 && done % o.kill == o.kill - 1 { peebee.film.JointHost.stop(joint) }
         }
         if o.hurry > 0 && rest == 0 && rng.below(o.hurry) == 0 {
-            to = rng.below((last * 1000000 / FPS).to_u64()).to_i64()
+            to = rng.below(most).to_i64()
             core.jump(to, .Exact)
             again += 1
         }
@@ -137,8 +149,9 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
                         shown += 1
                         let n = drawn(joint, picture).to_i64()
                         // The last picture at or before the place, by its number and not by what the helper says of it.
-                        let right = std.num.min(to * FPS / 1000000, last)
-                        let fine = if picture.last { n == right } else { n == right - right % 96 }
+                        let right = if times.is_empty() { std.num.min(to * FPS / 1000000, last) } else { at_or_before(times, to) }
+                        // One that is due within the next millisecond is right too, because containers round.
+                        let fine = if times.is_empty() { n == (if picture.last { right } else { right - right % 96 }) } else if !picture.last { n <= right } else { n == right || n == at_or_before(times, to + 1000) }
                         up = picture.number
                         if !fine { return fault("jump $done to $to µs (seed ${o.seed}): picture $n is shown, and $right was asked for") }
                     }
@@ -148,7 +161,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
                         jumping = true
                     }
                     .Over => return fault("the film ended")
-                    .Failed { code } => return fault("the helper gave up: $code")
+                    .Failed { code } => return fault("jump $done to $to µs (seed ${o.seed}): the helper gave up: $code")
                 }
             }
             if jumping { break }
