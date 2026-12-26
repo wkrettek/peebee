@@ -358,7 +358,7 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
                 out.seen.places.push(move real)
             }
             let texts = texts_in(inside)
-            let art = art_in(root, inside, false, mut out)
+            let art = art_in(root, inside, l.kind == "tvshows", mut out)
             let top: Vec<std.sys.Stat> = []
             if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))) is .Ok(st) { top.push(st) }
             for e in inside {
@@ -561,7 +561,6 @@ priv const DEEPEST: u64 = 16
 /// with several films side by side, is a box set, a letter or the like, so what is inside it counts too.
 /// `above` says which folders this one is in. Gives back whether it found anything.
 priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: Map<str, Vec<str>>, art: peebee.art.Folder, above: Vec<std.sys.Stat>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) -> bool needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    if lib.kind == "tvshows" && !(e.kind is .Dir) { return false }
     let library = lib.id
     let path = std.path.join(root, e.name)
     if job.stumble.passes(path) {
@@ -570,6 +569,10 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     }
     if !(e.kind is .Dir) {
         if !is_film(e) { return false }
+        if lib.kind == "tvshows" {
+            loose(library, move path, peebee.names.split_ext(e.name).0.clone(), texts, art, job, bell, state, mut out)
+            return true
+        }
         add_film(library, job.secret.id("Movie", path), peebee.names.split_ext(e.name).0, path, art, false, texts, job, bell, state, mut out)
         return true
     }
@@ -844,6 +847,16 @@ priv fn show(lib: peebee.Library, at: str, folder: str, inside: Vec<std.sys.DirE
         }
         out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: padded(n), search: peebee.names.fold(title), name: title, number: .Some(n), series: .Some(series), path: at.clone(), poster, poster_modified, images } })
     }
+}
+
+/// An episode beside the shows' folders. Its name may not say which show it is from, so it has none (DIFF-5080).
+priv fn loose(library: peebee.Id, move path: str, move name: str, texts: Map<str, Vec<str>>, art: peebee.art.Folder, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if peebee.names.is_extra(name) { return }
+    let (season_number, number) = peebee.names.episode_numbers(name, "")
+    let sort = ""
+    for n in [season_number, number] { if n is .Some(x) { sort = "$sort${padded(x)} " } }
+    let (poster, poster_modified) = peebee.art.poster(art, [std.text.ascii_lower_str(name)], false, true, job.pictures)
+    add(peebee.Item { id: job.secret.id("Episode", path), kind: .Episode, library, parent: library, sort: "$sort${peebee.names.sort_name(name)}", search: peebee.names.fold(name), name, number, season_number, path, poster, poster_modified }, texts, job, bell, state, mut out)
 }
 
 /// Goes through `dir`, a show's own folder or one inside it called `folder`. `season` is what the folders so

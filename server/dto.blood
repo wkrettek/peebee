@@ -323,7 +323,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if i.season is .Some(id) && st.item(id) is .Some(s) {
         j.id("SeasonId", id)
         j.s("SeasonName", s.name)
-    }
+    } else if i.kind is .Episode { j.s("SeasonName", "Season Unknown") }
     if i.kind.file() {
         if plays { j.s("VideoType", "VideoFile") }
         j.s("Container", peebee.tracks.container(i))
