@@ -612,6 +612,43 @@ describe('libraries and browsing', { concurrency: false }, () => {
   })
 })
 
+describe('mixed libraries', { concurrency: false }, () => {
+  before(signedIn)
+  test('LIB-1120 leaving out the kind also makes a mixed library', async () => {
+    const root = join(tmp, 'untyped')
+    mkdirSync(root)
+    assert.equal((await api.post(`/Library/VirtualFolders?name=Untyped&refreshLibrary=false&paths=${encodeURIComponent(root)}`, { LibraryOptions: { EnableRealtimeMonitor: false } })).status, 204)
+    try {
+      const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Untyped')
+      assert.equal(lib.CollectionType, undefined)
+      const view = (await api.get('/UserViews')).json.Items.find(v => v.Id === lib.ItemId)
+      assert.equal(view.CollectionType, undefined)
+    } finally { await api.del('/Library/VirtualFolders?name=Untyped&refreshLibrary=false') }
+  })
+  test('LIB-1120 films and shows share a mixed library', async () => {
+    const root = join(tmp, 'together')
+    for (const name of ['Shore (2001)/Shore (2001)', 'Solo S01E01', 'Islands (1971)/Season 1/Islands S01E02']) {
+      const path = join(root, name + '.mp4')
+      mkdirSync(dirname(path), { recursive: true }); copyFileSync(file('Red Tide (2019)'), path)
+    }
+    assert.equal((await addLibrary(api, 'Together', 'mixed', root)).status, 204)
+    try {
+      const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Together')
+      assert.equal(lib.CollectionType, 'mixed')
+      const view = (await api.get('/UserViews')).json.Items.find(v => v.Id === lib.ItemId)
+      assert.deepEqual([view.Name, view.Type, view.CollectionType], ['Together', 'CollectionFolder', undefined])
+      const list = async q => (await api.items(`parentId=${lib.ItemId}&${q}`)).Items
+      const files = () => list('recursive=true&includeItemTypes=Movie,Episode')
+      await scan(api, 'the films and episode', async () => (await files()).filter(i => i.RunTimeTicks > 0).length === 3)
+      const top = await list('')
+      assert.deepEqual(top.map(i => [i.Type, i.Name]).sort(), [['Movie', 'Shore (2001)'], ['Movie', 'Solo S01E01'], ['Series', 'Islands']])
+      const series = top.find(i => i.Type === 'Series'), episode = (await files()).find(i => i.Type === 'Episode')
+      assert.equal(series.ProductionYear, undefined)
+      assert.deepEqual([episode.SeriesId, episode.ParentIndexNumber, episode.IndexNumber], [series.Id, 1, 2])
+    } finally { await api.del('/Library/VirtualFolders?name=Together&refreshLibrary=true') }
+  })
+})
+
 describe('playing the original file', { concurrency: false }, () => {
   let red, url
   before(async () => { await filled(); red = await api.movie('Red Tide'); url = `/Videos/${red.Id}/stream.mp4?static=true` })

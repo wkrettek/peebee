@@ -83,7 +83,7 @@ pub fn view(mut j: peebee.J, l: peebee.Library, user: peebee.Id, st: peebee.Stat
     j.id("ServerId", st.server)
     j.id("Id", l.id)
     j.s("Type", "CollectionFolder")
-    j.s("CollectionType", l.kind)
+    if !l.mixed() { j.s("CollectionType", l.kind) }
     j.s("SortName", peebee.names.sort_name(l.name))
     j.b("IsFolder", true)
     j.s("MediaType", "Unknown")

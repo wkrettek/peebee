@@ -86,6 +86,8 @@ facf94b303cb4729 SHOW-1 seasons and episodes are in order
 f8e99af78dc7aacb DIFF-760 DIFF-761 the quality and the kind of a smaller picture
 fc53f83dba6413d5 DIFF-13 item IDs on another server with the same files
 fc60589c1b804dcf IMG-2 a missing image is 404
+fee49d0bdf865713 LIB-1120 leaving out the kind also makes a mixed library
+64382a19705950b2 LIB-1120 films and shows share a mixed library
 3804f2cee622d0f4 PLAY-1 the file arrives unchanged
 d9857e07f5fd96a6 PLAY-2 byte ranges are exact
 0480fdd6298f58e9 PLAY-3 a range past the end is 416
