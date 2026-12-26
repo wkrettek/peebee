@@ -3,5 +3,5 @@ Package {
     name: "peebee.tryout"
     entry: "peebee.tryout.main"
     ffi: .Some { value: Ffi {} }
-    deps: [Dep { name: "peebee.film", allow_ffi: true }]
+    deps: [Dep { name: "peebee.film", allow_ffi: true }, Dep { name: "peebee.source", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
 }

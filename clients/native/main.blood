@@ -109,9 +109,9 @@ priv fn run(asked: Options) -> u8
     defer std.sync.Channel.release(move voices)
     let shots: std.sync.Channel<Shot> = std.sync.Channel.new(AHEAD)
     defer std.sync.Channel.release(move shots)
-    let orders: std.sync.Channel<Order> = std.sync.Channel.unbounded()
+    let orders: std.sync.Channel<peebee.source.Order> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move orders)
-    let source: std.sync.Shared<std.sync.Mutex<Line>> = std.sync.Shared.new_mutex(Line {})
+    let source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>> = std.sync.Shared.new_mutex(peebee.source.Line {})
     defer std.sync.Shared.release_mutex(move source)
     // Our own player, while it can't do everything yet. It takes the old one's place when it can (#349).
     let ours = std.sys.Env.var("PEEBEE_OWN_PLAYER") == .Some("1")
@@ -131,12 +131,12 @@ priv fn run(asked: Options) -> u8
         for _ in 0..RELAYS { relays.push(fork { relay(listener, booth) }) }
         let pictures = fork { project(reels, shots, booth, ring) }
         let sound = fork { speak(voices, booth, ring) }
-        let bytes = fork { fetch_film(orders, source, ring) }
+        let bytes = fork { peebee.source.fetch_film(orders, source, ring) }
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
         show(mut window, mut app, o, keep, line, lists, desk, hear, reels, voices, shots, booth, signals, port, desktop, orders, source, ours)
         orders.close()
-        std.sync.Shared.with_mutex(source, { mut l => l.closing = true })
+        peebee.source.close(source)
         line.close()
         lists.close()
         reels.close()
@@ -173,7 +173,7 @@ priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
     reels: std.sync.Channel<Reel>, voices: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, signals: std.sys.SignalWatcher, port: u16, desktop: std.os.Fd,
-    orders: std.sync.Channel<Order>, source: std.sync.Shared<std.sync.Mutex<Line>>, ours: bool)
+    orders: std.sync.Channel<peebee.source.Order>, source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, ours: bool)
     needs { std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Stdio, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory }
 {
     let scene = ui.Scene.open<peebee.app.Msg>(256, o.width, o.height)

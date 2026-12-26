@@ -1,0 +1,9 @@
+/// Fetches a film's bytes from the server, for the player of `peebee.film`. The window uses it, and `peebee-try` tries it on a
+/// bad line.
+Package {
+    name: "peebee.source"
+    deps: [
+        Dep { name: "peebee.film", allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

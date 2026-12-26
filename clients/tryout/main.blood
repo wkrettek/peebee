@@ -1,13 +1,15 @@
-/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--damaged 1] [--times FILE] [--to µs]`
+/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--damaged 1] [--times FILE] [--to µs] [--url URL]`
 ///
 /// The film is the numbers of `film/try/numbers.c`, or with --times a real one, whose picture N shows N in the same 32 cells, and
 /// FILE has where its clock starts, and the time of each, in µs, one in a line. Each jump goes to a random place. --press N makes that many jumps right after
 /// each other, of which only the last counts. --hurry N jumps again on the way there, at one of N chances.
 /// --slow lets each block take up to that long, so they come in any order. --damaged 1 lets places be missed, but only
 /// those. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
+/// With --url the film's bytes come from there, by the code of the window (`peebee.source`), and FILE is only there to compare.
+/// --pause N rests N ms after each jump, and --away N goes somewhere else when a picture isn't there after N ms.
 namespace peebee.tryout
 
-struct Asked { film: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, to: u64 = 0, times: str = "" }
+struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "" }
 
 fn asked() -> Option<Asked> needs { std.sys.Env } {
     let a = std.os.args()
@@ -16,9 +18,9 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
     while i < a.len() {
         if !a[i].starts_with("--") { o.film = a[i].clone(); i += 1; continue }
         let v = a.get_cloned(i + 1) ?? return .None
-        if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else {
+        if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else if a[i] == "--url" { o.url = v.clone() } else {
             let n = std.num.parse_u64(v) ?? return .None
-            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--to" => o.to = n + 1, _ => return .None }
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, _ => return .None }
         }
         i += 2
     }
@@ -47,25 +49,71 @@ fn drawn(joint: u64, each: u64, p: peebee.film.Picture) -> u64 needs { peebee.fi
     n
 }
 
-pub fn main() -> u8 { provide { std.sys.Host, peebee.film.JointHost, peebee.film.JointMemory } { run() } }
+pub fn main() -> u8 { provide { std.sys.Host, std.tasks.PoolTasks, peebee.film.JointHost, peebee.film.JointMemory } { run() } }
 
 fn fault(what: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("✖ $what")
     1
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, peebee.film.JointHost, peebee.film.JointMemory } {
-    let o = asked() ?? return fault("usage: peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N]")
+fn run() -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Net, std.sys.Unix, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointHost, peebee.film.JointMemory }
+{
+    let o = asked() ?? return fault("usage: peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--url URL]")
+    let orders: std.sync.Channel<peebee.source.Order> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move orders)
+    let line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>> = std.sync.Shared.new_mutex(peebee.source.Line {})
+    defer std.sync.Shared.release_mutex(move line)
+    // The fetching thread writes to it until it has ended.
+    let joint = peebee.film.JointHost.new(o.blocks)
+    if joint == 0 { return fault("no memory") }
+    defer peebee.film.JointHost.free(joint)
+    if o.url.is_empty() { return play(o, joint, orders, line) }
+    let Ok(pair) = try std.sys.Unix.pair_nonblocking() else { return fault("no line") }
+    let (hear, ring) = move pair
+    defer std.sys.Net.close_quiet(move hear)
+    defer std.sys.Net.close_quiet(move ring)
+    scope {
+        let bytes = fork { peebee.source.fetch_film(orders, line, ring) }
+        let went = play(o, joint, orders, line)
+        let before = std.sys.Clock.now()
+        orders.close()
+        peebee.source.close(line)
+        std.tasks.Task.join_ok(move bytes)
+        // Whatever the server does, the window has to close at once.
+        if std.sys.Clock.now() - before > 500_000_000 { fault("the fetching didn't end") } else { went }
+    }
+}
+
+/// Opens the film at `o.url` and waits for its size.
+fn opened(o: Asked, joint: u64, mut supply: peebee.source.Supply, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> Option<u64> needs { std.sys.Clock, std.sys.Net } {
+    supply.open(o.url, joint, orders, line)
+    let until = std.sys.Clock.now() + 60_000_000_000
+    while std.sys.Clock.now() < until {
+        match supply.first(line) {
+            .First { size } => return .Some(size)
+            .Over { how: .Refused { status: _ } } => return .None
+            .Over { how: .Changed } => supply.open(o.url, joint, orders, line)
+            .Nothing => std.sys.Clock.sleep(std.time.Duration { ns: 100000 })
+        }
+    }
+    .None
+}
+
+/// With a URL the film's bytes come from there, by the same code as in the window. Without one they come from the file.
+fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Net, peebee.film.JointHost, peebee.film.JointMemory } {
     let film = try std.sys.Fs.open(o.film, .Read)
     let .Ok(file) = move film else { return fault("no such film") }
     defer std.sys.Fs.close_quiet(move file)
     let size = std.sys.Fs.size(file) ?? 0
+    let far = !o.url.is_empty()
+    let supply = peebee.source.Supply {}
+    if far { size = opened(o, joint, mut supply, orders, line) ?? return fault("the server doesn't give the film") }
     let shape = peebee.film.Shape { size, blocks: o.blocks }
-    let joint = peebee.film.JointHost.new(o.blocks)
-    if joint == 0 { return fault("no memory") }
-    defer peebee.film.JointHost.free(joint)
     if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), peebee.film.ROOM, shape.sound_frames) != 0 { return fault("the helper doesn't start") }
     let core = peebee.film.Core.new(shape)
+    if far { core.expect(0, 0) }
+    let exchanged: u64 = 0
     let rng = std.rand.seeded(o.seed)
     let times: Vec<i64> = []
     // The first line says where the film's own clock starts, by ffprobe.
@@ -93,6 +141,25 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     let buffer = std.bytes.Bytes.new()
     for _ in 0..128 { buffer.push_byte(0) }
     while done < o.jumps {
+        if far {
+            match supply.take(mut core, line) {
+                .Some(.Refused { status }) => return fault("jump $done to $to µs (seed ${o.seed}): the server said $status")
+                // Another file with the same pictures. The film goes on at the same place.
+                .Some(.Changed) => {
+                    exchanged += 1
+                    peebee.film.JointHost.stop(joint)
+                    shape = peebee.film.Shape { size: opened(o, joint, mut supply, orders, line) ?? return fault("the new film can't be had"), blocks: o.blocks }
+                    core = peebee.film.Core.new(shape)
+                    core.expect(0, 0)
+                    if peebee.film.JointHost.start(joint, std.bytes.of_str(o.helper), peebee.film.ROOM, shape.sound_frames) != 0 { return fault("the helper doesn't start for the new film") }
+                    broken = false
+                    core.jump(to, .Exact)
+                    since = std.sys.Clock.now()
+                }
+                .None => {}
+            }
+            supply.order(mut core, orders, line)
+        }
         // Now and then it comes to rest. Then no block may be out.
         if jumping && done % 100 == 99 && rest == 0 && rested != done { rest = std.sys.Clock.now(); jumping = false }
         if rest != 0 && std.sys.Clock.now() > rest + 20_000_000 {
@@ -126,6 +193,13 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             core.jump(to, .Exact)
             again += 1
         }
+        // Somebody who doesn't wait goes somewhere else.
+        if o.away > 0 && !jumping && rest == 0 && std.sys.Clock.now() - since > o.away * 1000000 {
+            since = std.sys.Clock.now()
+            to = rng.below(most).to_i64()
+            core.jump(to, .Exact)
+            again += 1
+        }
         let busy = false
         let gone = peebee.film.JointHost.pid(joint) == 0
         while !gone && !broken && core.speech() is .Some(words) {
@@ -137,7 +211,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             busy = true
         }
         // Noise first: a reader that still looks here sees it.
-        while !gone && core.want() is .Some((block, slot)) {
+        while !far && !gone && core.want() is .Some((block, slot)) {
             let noise: Vec<u8> = []
             for _ in 0..4096 { noise.push(165) }
             for i in 0..64 { let _ = peebee.film.JointMemory.put(joint, slot, i * 4096, noise) }
@@ -192,6 +266,7 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
                         took.push(std.sys.Clock.now() - since)
                         done += 1
                         jumping = true
+                        if o.pause > 0 { std.sys.Clock.sleep(std.time.millis(o.pause.to_i64())) }
                     }
                     .Missed { code: _ } if rest != 0 => {}
                     .Missed { code } => {
@@ -218,11 +293,11 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             continue
         }
         if !busy {
-            if rest == 0 && std.sys.Clock.now() - since > 5_000_000_000 { return fault("jump $done to $to µs (seed ${o.seed}) never comes. Out: ${std.text.show(core.owed())}") }
+            if rest == 0 && std.sys.Clock.now() - since > (if far { 60_000_000_000 } else { 5_000_000_000 }) { return fault("jump $done to $to µs (seed ${o.seed}) never comes. Out: ${std.text.show(core.owed())}") }
             std.sys.Clock.sleep(std.time.Duration { ns: 20000 })
         }
     }
     took.sort()
-    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong. $again jumps were overtaken, $starts helpers, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle ${took[std.num.min(took.len() / 2, took.len() - 1)] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
+    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong.${if exchanged > 0 { " Another film $exchanged times." } else { "" }} $again jumps were overtaken, $starts helpers, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle ${took[std.num.min(took.len() / 2, took.len() - 1)] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
     0
 }
