@@ -10,6 +10,8 @@ pub struct Item {
     /// Without the year.
     pub title: str
     pub kind: str, pub year: Option<i64> = .None
+    /// Only an item opened on its own has these. Keep whole libraries small.
+    credits: Option<std.Box<Credits>> = .None
     /// The running time, and where to go on from. A tick is a tenth of a microsecond.
     pub ticks: i64 = 0, pub position: i64 = 0
     pub played: bool = false, pub favourite: bool = false
@@ -145,7 +147,9 @@ fn items_in(v: std.json.Value) -> Vec<Item> {
     if v.get_view("Items") is .Some(list) {
         for n in 0..list.len() { if list.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     } else if !text(v, "Id").is_empty() {
-        out.push(item_in(v))
+        let i = item_in(v)
+        i.credits = .Some(std.Box.new(credits(v)))
+        out.push(i)
     } else {
         for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     }

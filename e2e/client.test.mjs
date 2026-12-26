@@ -500,7 +500,13 @@ scenario('APP-13 search as you type', async () => {
   await app.type('zzz'); await app.see('Nothing found')
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
-  const { Id } = await movie('Long Drift'); await home(); await film('Long Drift')
+  const { Id } = await movie('Long Drift'), original = await api.item(Id)
+  const plot = 'A lighthouse keeper sets out to find a lost boat.'
+  try {
+    assert.equal((await api.post(`/Items/${Id}`, { ...original, Overview: plot, People: [{ Name: 'Mira Lane', Type: 'Actor', Role: 'Keeper' }], Genres: ['Mystery'], GenreItems: [{ Name: 'Mystery' }] })).status, 204)
+    await home(); await film('Long Drift')
+    await until('the plot, genre and cast', async () => { const words = (await app.text()).join(' '); return words.includes(plot) && words.includes('Mystery') && words.includes('Mira Lane') }, 5000)
+  } finally { await api.post(`/Items/${Id}`, original) }
   for (const b of ['Play', 'Mark watched', 'Favourite', 'Back']) await app.see(b, { role: 'button' })
   assert.match((await app.text()).join('\n'), /\b2010\b[\s\S]*\b7 min\b/)
   assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
@@ -545,8 +551,12 @@ scenario('APP-17 a poster is shown when there is one', async () => {
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(poster.w / 2)}:${Math.floor(poster.h / 2)}:${Math.floor(poster.x + poster.w / 4)}:${Math.floor(poster.y + poster.h / 4)},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
   assert.ok(r > 150 && g < 90 && b < 90, `the poster is red, the screen has ${r},${g},${b}`)
   await app.click('Back', 'button'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' }); assert.equal(await app.find('Poster of Blue Reef'), undefined)
-  // This screen has one dot for each point.
-  const sizes = new Set(door.log.slice(before).filter(l => /Images.Primary/.test(l)).map(l => /fillWidth=\d+&fillHeight=\d+/.exec(l)?.[0])); assert.deepEqual([...sizes], [`fillWidth=${Math.round(poster.w)}&fillHeight=${Math.round(poster.h)}`])
+  // One dot per point. Only the poster that was opened needs a larger copy.
+  const pixels = c => `fillWidth=${Math.round(c.w)}&fillHeight=${Math.round(c.h)}`
+  const sizes = door.log.slice(before).filter(l => /Images.Primary/.test(l)).map(l => /fillWidth=\d+&fillHeight=\d+/.exec(l)?.[0])
+  assert.ok(poster.w > card.w && poster.h > card.h)
+  assert.deepEqual([...new Set(sizes)], [pixels(card), pixels(poster)])
+  assert.equal(sizes.filter(s => s === pixels(poster)).length, 1)
 })
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
