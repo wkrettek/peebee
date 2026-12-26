@@ -34,7 +34,7 @@ pub fn reply(text: str) -> Option<str> {
 }
 
 /// Whether there is anything for [[news]] to say.
-pub fn due(st: peebee.State) -> bool { !st.changed.is_empty() || !st.came.is_empty() || !st.altered.is_empty() || !st.went.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
+pub fn due(st: peebee.State) -> bool { !st.task.news.is_empty() && !st.ears.is_empty() || !st.changed.is_empty() || !st.came.is_empty() || !st.altered.is_empty() || !st.went.is_empty() || st.ears.any({ t => st.sessions.get_view(t) is .None }) }
 
 /// Everything that open sockets haven't heard yet.
 pub fn news(mut st: peebee.State, mut out: Vec<News>) {
@@ -42,6 +42,7 @@ pub fn news(mut st: peebee.State, mut out: Vec<News>) {
     let open = st.ears.filter({ t => st.sessions.get_view(t) is .Some(_) })
     st.ears = open
     library(mut st, mut out)
+    scan(mut st, mut out)
     let changed = std.mem.take(mut st.changed)
     let users: Vec<peebee.Id> = []
     for (user, _) in changed { if !users.contains(user) { users.push(user) } }
@@ -72,13 +73,33 @@ pub fn news(mut st: peebee.State, mut out: Vec<News>) {
 /// The start of a message, up to what is in its `Data`.
 priv fn message(kind: str, mut st: peebee.State) -> peebee.J {
     let j = peebee.J.new()
+    begin(mut j, kind, mut st)
+    j.open("{")
+    j
+}
+priv fn begin(mut j: peebee.J, kind: str, mut st: peebee.State) {
     j.open("{")
     j.s("MessageType", kind)
     st.told += 1
     j.id("MessageId", st.secret.id("Message", "${st.told}"))
     j.key("Data")
-    j.open("{")
-    j
+}
+
+/// The scan of everything has begun or ended. Only administrators hear of it.
+priv fn scan(mut st: peebee.State, mut out: Vec<News>) {
+    let news = std.mem.take(mut st.task.news)
+    if news.is_empty() { return }
+    let users: Vec<peebee.Id> = []
+    for t in st.ears { if st.sessions.get_view(t) is .Some(s) && !users.contains(s.user) && st.user(s.user) is .Some(u) && u.admin { users.push(s.user) } }
+    for user in users { for on in news {
+        let j = peebee.J.new()
+        begin(mut j, "ScheduledTasksInfo", mut st)
+        j.open("[")
+        st.task.write(on, mut j)
+        j.close("]")
+        j.close("}")
+        out.push(.Tell { user, text: j.text_of() })
+    } }
 }
 
 /// Films and episodes that came, changed or went. Everyone hears of those they may see. Of one that went only its

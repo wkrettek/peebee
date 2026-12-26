@@ -332,6 +332,8 @@ pub struct State {
     priv extras: Map<Id, Vec<Extra>> = Map.new()
     /// What an administrator has set.
     pub settings: settings.Settings = settings.Settings.usual()
+    /// The scan of everything, as people see it.
+    pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
     pub data: str = ""
     /// How many files the last scan of everything couldn't list for their names.
@@ -416,6 +418,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
     st.settings = settings.load()?
+    st.task = tasks.load()?
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
@@ -467,6 +470,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     if !st.libraries.is_empty() {
         st.scan_wanted = true
         st.everything = true
+        st.task.start()
     }
     st
 }
@@ -712,9 +716,11 @@ pub fn State.user_named(st: State, name: str) -> Option<view User> from { st } {
 pub fn State.settle_soon(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     let failed = Option<str>.None
     for l in move std.mem.take(mut st.late) {
-        if l is .Scanned { .. } {
+        if l is .Scanned { only, .. } {
+            let all = only.is_empty()
             if st.is_saving() { st.late.push(move l) } else {
                 st.save_scanned(move l)
+                if all && !st.is_saving() { st.task.over = "Completed" }
                 st.save_more()
             }
             continue
@@ -770,6 +776,7 @@ pub fn State.trouble(st: State) -> Option<u64> needs { std.sys.Clock } {
     let at: Option<u64> = if st.broken { Option.Some(st.next_try) } else { st.again_at }
     if st.broken && st.again_at is .Some(a) { at = .Some(std.num.min(a, st.next_try)) }
     if !st.broken && st.copy_at is .Some(c) { at = .Some(std.num.min(at ?? c, c)) }
+    if st.task.due is .Some(d) { at = .Some(std.num.min(at ?? d, d)) }
     let now = std.sys.Clock.now()
     let due = at?
     .Some(if due > now { due - now } else { 0 })
@@ -789,13 +796,22 @@ priv fn State.scan_again(mut st: State, only: Vec<str>) needs { std.sys.Clock } 
     st.again_times += 1
 }
 
-/// Whether it is time for that scan. If so, it is asked for.
+/// Whether it is time for that scan, or for the one that is planned. If so, it is asked for.
 pub fn State.takes_again(mut st: State) -> bool needs { std.sys.Clock } {
+    if (st.task.due ?? std.u64.MAX) <= std.sys.Clock.now() {
+        st.task.due = .None
+        st.task.start()
+        st.everything = true
+        return true
+    }
     let .Some(at) = st.again_at else { return false }
     if at > std.sys.Clock.now() { return false }
     st.again_at = .None
     let places = std.mem.take(mut st.again_in)
-    if places.is_empty() { st.everything = true } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
+    if places.is_empty() {
+        st.everything = true
+        st.task.start()
+    } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
     true
 }
 /// Whether it is time to copy the database.
@@ -847,11 +863,13 @@ pub fn State.save_more(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Std
     let .Some(s) = std.mem.take(mut st.saving) else { return }
     try { s.write(std.sys.Clock.now() + SAVE_NS)? } catch { e => {
         std.sys.Stdio.eprintln("peebee: could not save the scan: $e")
+        if s.only.is_empty() { st.task.over = "Failed" }
         st.scan_again(s.only)
         st.look_at_database()
         return
     } }
     if s.removed == s.gone.len() && s.written == s.changed.len() {
+        if s.only.is_empty() { st.task.over = "Completed" }
         st.take_in(move s)
         if st.went_well && st.again_at is .None { st.again_times = 0 }
         st.recall() catch { e => std.sys.Stdio.eprintln("peebee: could not save what was watched in Jellyfin: $e") }
@@ -1313,6 +1331,7 @@ pub fn State.scan_all(mut st: State) {
     st.scan_wanted = true
     st.everything = true
     st.asked = true
+    st.task.start()
 }
 
 /// Has `libraries` hold exactly what was found, and what was in the places that couldn't be read. With

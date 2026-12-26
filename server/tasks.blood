@@ -1,0 +1,178 @@
+/// The scan of all libraries, as the task that Jellyfin's dashboard shows: when it runs, whether it does, and how it went.
+namespace peebee.tasks
+
+/// Jellyfin has the same ID for it on every server, and apps look for its key.
+priv const ID: str = "7738148ffcd07979c7ceb148e06b3aed"
+priv const KEY: str = "RefreshLibrary"
+priv const NAME: str = "Scan Media Library"
+/// Every 12 hours, until somebody changes it.
+priv const USUAL: str = r#"[{"Type":"IntervalTrigger","IntervalTicks":432000000000}]"#
+priv const DAYS: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const DAY_NS: i64 = 86_400_000_000_000
+/// However often somebody wants it.
+priv const LEAST_NS: i64 = 60_000_000_000
+
+pub struct Task {
+    /// Whether it runs or waits to, and whether it has been told to stop.
+    pub on: bool = false, pub halted: bool = false
+    /// That it began or ended, which open apps haven't heard yet. A short scan does both at once.
+    pub news: Vec<bool> = []
+    /// How it went, once it has ended. The serving thread then writes it down.
+    pub over: str = ""
+    /// When it began, by the clock on the wall.
+    pub began: i64 = 0
+    /// When it is due by itself.
+    pub due: Option<u64> = .None
+    /// How it last went, and when it runs, as JSON.
+    priv last: str = "", priv when: str = USUAL
+}
+
+pub fn Task.new() -> Task { Task {} }
+
+pub fn load() -> Task needs { sql.Db } fails { sql.Error } {
+    let t = Task {}
+    if sql"SELECT value FROM settings WHERE name = 'scan/when'".scalar_opt<str>()? is .Some(when) { t.when = when }
+    t
+}
+
+/// How the last one went is in a file. In the database it would be a change at every start, and each change is worth
+/// a copy of the day, which drives an older one out.
+priv const RESULT: str = "last-scan"
+pub fn Task.recall(mut t: Task, data: str) needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text("$data/$RESULT") ?? ""
+    if (std.json.Value.parse(text) ?? std.json.Value.Null).is_object() { t.last = text }
+}
+
+/// Someone or something wants it to run.
+pub fn Task.start(mut t: Task) {
+    if !t.on { t.news.push(true) }
+    t.on = true
+}
+
+/// It has ended. Writes down how, and works out when the next one is. With `more`, somebody has asked for another already.
+pub fn Task.end(mut t: Task, data: str, more: bool) needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("StartTimeUtc", std.time.format_rfc3339(std.time.Timestamp { ns: t.began }))
+    j.s("EndTimeUtc", std.time.format_rfc3339(std.time.Timestamp { ns: now }))
+    j.s("Status", t.over)
+    j.s("Name", NAME)
+    j.s("Key", KEY)
+    j.s("Id", ID)
+    j.close("}")
+    t.last = j.text_of()
+    t.on = false
+    t.news.push(false)
+    if more { t.start() }
+    t.halted = false
+    t.over = ""
+    // The next one says it again.
+    // If the disk is full, the next one says it again.
+    std.sys.Fs.write_atomic("$data/$RESULT", t.last) ?? ()
+    t.plan()
+}
+
+/// Works out when it is due, from now.
+priv fn Task.plan(mut t: Task) needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall()
+    let first = next(t.when, wall.ns + (std.sys.Clock.zone_offset(wall) ?? 0) * 1_000_000_000)
+    t.due = if first is .Some(ns) { .Some(std.sys.Clock.now() + ns.to_u64()) } else { .None }
+}
+
+/// How long it is until the first of these, in nanoseconds. `home` is the time where the server is.
+priv fn next(when: str, home: i64) -> Option<i64> {
+    let out = Option<i64>.None
+    let v = std.json.Value.parse(when) ?? return .None
+    for n in 0..v.len() {
+        let .Some(one) = v.at_view(n) else { continue }
+        let at = ticks(one, "TimeOfDayTicks") ?? 0
+        // The first day of 1970 was a Thursday.
+        let today = (home / DAY_NS + 4) % 7
+        let wait = match peebee.field(one, "Type") {
+            "IntervalTrigger" => std.num.max(ticks(one, "IntervalTicks") ?? 0, LEAST_NS)
+            "DailyTrigger" => ahead(at - home % DAY_NS, DAY_NS)
+            "WeeklyTrigger" => ahead((day(peebee.field(one, "DayOfWeek")) ?? 0 - today) * DAY_NS + at - home % DAY_NS, 7 * DAY_NS)
+            // It always runs at the start.
+            _ => continue
+        }
+        out = .Some(std.num.min(out ?? wait, wait))
+    }
+    out
+}
+priv fn ahead(ns: i64, every: i64) -> i64 { if ns > 0 { ns } else { ns + every } }
+/// In nanoseconds, and no more than a year.
+priv fn ticks(v: std.json.Value, name: str) -> Option<i64> { if v.get_view(name) is .Some(n) { .Some(std.num.min(std.num.max(n.as_i64()?, 0), 365 * DAY_NS / 100) * 100) } else { .None } }
+priv fn day(name: str) -> Option<i64> {
+    for n in 0..DAYS.len() { if DAYS[n].eq_ignore_ascii_case(name) { return .Some(n.to_i64()) } }
+    .None
+}
+
+/// Whether an app has sent times that make sense.
+priv fn read(v: std.json.Value) -> str fails { peebee.Refuse } {
+    let bad = peebee.Refuse { status: 400 }
+    if !v.is_array() || v.len() > 100 { fail bad }
+    let j = peebee.J.new()
+    j.open("[")
+    for n in 0..v.len() {
+        let .Some(one) = v.at_view(n) else { continue }
+        let kind = peebee.field(one, "Type")
+        let needed: [str] = match kind { "IntervalTrigger" => ["IntervalTicks"], "DailyTrigger" => ["TimeOfDayTicks"], "WeeklyTrigger" => ["TimeOfDayTicks", "DayOfWeek"], "StartupTrigger" => [], _ => fail bad }
+        for name in needed { if one.get_view(name) is .None { fail bad } }
+        j.open("{")
+        j.s("Type", kind)
+        for name in ["TimeOfDayTicks", "IntervalTicks"] { if one.get_view(name) is .Some(x) && !x.is_null() { j.n(name, x.as_i64() ?? fail bad) } }
+        if one.get_view("DayOfWeek") is .Some(x) && !x.is_null() { j.s("DayOfWeek", DAYS[(day(x.as_str() ?? "") ?? fail bad).to_u64()]) }
+        if one.get_view("MaxRuntimeTicks") is .Some(x) && !x.is_null() { j.n("MaxRuntimeTicks", x.as_i64() ?? fail bad) }
+        j.close("}")
+    }
+    j.close("]")
+    j.text_of()
+}
+
+/// The task, as Jellyfin's `TaskInfo`.
+pub fn Task.write(t: Task, on: bool, mut j: peebee.J) {
+    j.open("{")
+    j.s("Name", NAME)
+    j.s("State", if on && t.halted { "Cancelling" } else if on { "Running" } else { "Idle" })
+    // How much there is to look at is only known at the end.
+    if on { j.n("CurrentProgressPercentage", 0) }
+    j.s("Id", ID)
+    if !t.last.is_empty() { j.raw("LastExecutionResult", t.last) }
+    j.raw("Triggers", t.when)
+    j.s("Description", "Scans your media library for new files and refreshes metadata.")
+    j.s("Category", "Library")
+    j.b("IsHidden", false)
+    j.s("Key", KEY)
+    j.close("}")
+}
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "GET scheduledtasks" | "GET scheduledtasks/*" | "POST scheduledtasks/*/triggers" | "POST scheduledtasks/running/*" | "DELETE scheduledtasks/running/*" => { let _ = a.admin()? }
+        _ => return .None
+    }
+    if !a.ids.is_empty() && a.ids[0].hex() != ID { fail peebee.Refuse { status: 404 } }
+    let j = peebee.J.new()
+    match a.route {
+        "GET scheduledtasks" => {
+            j.open("[")
+            if !a.q_is("isHidden", "true") { st.task.write(st.task.on, mut j) }
+            j.close("]")
+            return .Some(j.reply())
+        }
+        "GET scheduledtasks/*" => {
+            st.task.write(st.task.on, mut j)
+            return .Some(j.reply())
+        }
+        "POST scheduledtasks/*/triggers" => {
+            let when = read(peebee.body_of(req)?)?
+            let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('scan/when', $when)".exec()?
+            st.task.when = when
+            st.task.plan()
+        }
+        "POST scheduledtasks/running/*" => st.scan_all()
+        _ => if st.task.on { st.task.halted = true }
+    }
+    .Some(peebee.status(204))
+}
