@@ -24,6 +24,7 @@ sha256sum -c peebee-app-0.1.0-linux-x86-64.tar.gz.sha256
 tar xzf peebee-app-0.1.0-linux-x86-64.tar.gz
 cd peebee-app-0.1.0-linux-x86-64
 mkdir -p ~/.local
+mkdir -p ~/.local
 cp -r bin lib share ~/.local/
 ```
 

@@ -685,7 +685,7 @@ const WRONG = 'Something is wrong', wrong = async words => { await app.see('What
 scenario('APP-5300 a report in two presses and a sentence', async () => {
   door.desk = { on: false, got: [] }; await home(); await app.see('Recently added'); assert.equal(await app.find(WRONG), undefined, 'they are switched off')
   door.desk.on = true; app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await play('Long Drift'); await moves()
-  await app.click(WRONG, 'button'); await wrong('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
+  await app.click(WRONG, 'button'); await wrong('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); const pressed = Date.now(); await until('it is sent', () => door.desk.got.length, 5000); assert.ok(Date.now() - pressed < 1000, `it went out ${Date.now() - pressed} ms after the press`); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
   const [sent] = door.desk.got.map(b => JSON.parse(b)); assert.match(sent.Id, /^[0-9a-f]{32}$/); assert.deepEqual({ ...sent, Id: '' }, { Id: '', Text: 'The picture jumped', Details: false, App: { Build: '0.1.0' } }); assert.equal(door.desk.got.length, 1)
   await app.click('Close', 'button'); await app.see('Pause', { role: 'button' }); await moves(); assert.ok(door.log.slice(0, n).every(l => !/POST .*Report/.test(l)), 'nothing before the press')
   // Without the mouse, and with nothing to say.

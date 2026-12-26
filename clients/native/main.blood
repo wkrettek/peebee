@@ -206,6 +206,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         if app.follow(mut scene) { scene.invalidate() }
         // What the app wants done. Places to try go together.
         let places: Vec<peebee.app.Do> = []
+        // Whether the app was told something here that it may have an answer to.
+        let told = false
         for d in app.take() {
             match d {
                 .LookAround => places.push(d.clone())
@@ -243,6 +245,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                         .Gathered { id, name: "Linux", system: system_name(), screen, driver: std.text.from_utf8_slice(words.view_of()[0..n]) ?? "" }
                     } else { .Gathered { id, name: "", system: "", screen: "", driver: "" } })
                     scene.invalidate()
+                    told = true
                 }
                 .Browse { url } => browse(url)
                 .Copy { text } => { let _ = window.clipboard_write(text) }
@@ -259,7 +262,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         let (news, drawn) = film.step(mut window, orders, source)
         film.sing(ear, chime)
         if drawn || !news.is_empty() { scene.invalidate() }
-        let again = !news.is_empty()
+        let again = told || !news.is_empty()
         for e in move news { app.hear(move e) }
         // The desktop's media keys, and what it knows of the film.
         for press in keys.step(desktop, app.playing(), std.sys.Clock.now()) {
