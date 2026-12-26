@@ -34,6 +34,7 @@ server can make the first one, and that is the administrator.
 - **`network_mode: host`** lets apps at home find the server by themselves, and lets Peebee see who is at home and who
   isn't. With `ports: ["8096:8096"]` instead, apps need the address typed in. On some systems, such as Docker Desktop,
   everyone then seems to be at home, so people who may only watch from home can also watch from elsewhere.
+- **`:ro`** means that Peebee can only read your films. Without it, whoever you allow to can delete them from the apps, for good.
 - **If port 8096 is taken,** add `command: ["--port", "8097"]`. Other options go there too.
 
 `docker compose logs peebee` shows what it says.
