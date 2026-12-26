@@ -166,7 +166,8 @@ enum Want {
     About, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
     Drives, Folder { path: str }, Added, Scanned
-    /// The people, the libraries that they may see, and a change to a limit.
+    /// Whose account to remove, the people and their libraries, and changes to limits.
+    RemovedPerson(str)
     People, Folders, Limited, CreatedPerson
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
@@ -214,6 +215,7 @@ pub enum Msg {
     NewLibrary
     OpenPeople, OpenPerson(str)
     NewPerson, CancelPerson, CreatePerson
+    RemovePerson(str), CancelRemoval, ConfirmRemoval(str)
     PersonName(ui.FieldChange), PersonPass(ui.FieldChange), PersonAgain(ui.FieldChange)
     /// Turns a limit of someone over.
     Limit { id: str, what: Limit }
@@ -299,6 +301,7 @@ pub struct App {
     pub again: ui.TextField = ui.TextField {}
     pub adding: Adding = Adding {}
     invite: Invite = Invite {}
+    removing: str = ""
     pub people: Vec<Person> = [], folders: Vec<View> = []
     /// Whose limits were changed while others were being saved.
     unsaved: Vec<str> = []
@@ -551,6 +554,7 @@ fn App.leave(mut a: App, note: str) {
     a.fill_screen(false)
     a.player = Player {}
     a.me.token = ""
+    a.removing = ""
     a.people = []
     a.unsaved = []
     a.people_again = false
@@ -648,6 +652,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Scanned { a.looking = false }
     if w.want is .Added { a.adding.sent = false }
     if w.want is .CreatedPerson && status != 401 { return a.created_person(status, body) }
+    if w.want is .RemovedPerson(who) && status != 401 { return a.removed_person(who, status) }
     if w.want is .Limited && status != 401 { return a.limited(status) }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
         a.note = "Looking for the server…"
@@ -756,6 +761,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Found { term } => a.found(term, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .Returned => a.enter()
+            .RemovedPerson(_) => {}
             .Stream => a.got_stream(v)
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
@@ -833,6 +839,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .PersonPass(c) => { let _ = a.invite.pass.apply_change(unmask(a.invite.pass.value, c)) }
         .PersonAgain(c) => { let _ = a.invite.again.apply_change(unmask(a.invite.again.value, c)) }
         .CreatePerson => a.create_person()
+        .RemovePerson(id) => if a.may_remove(id) { a.note = ""; a.removing = id.clone() }
+        .CancelRemoval => a.removing = ""
+        .ConfirmRemoval(id) => a.remove_person(id)
         .Limit { id, what } => a.limit(id, what)
         .Holds(kind) => a.holds(kind)
         .Called(c) => {
@@ -884,6 +893,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.invite = Invite {}
+                a.removing = ""
                 a.note = ""
                 a.failed = []
                 a.lost = .None
