@@ -23,7 +23,21 @@ diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
      cfg.alphaMode = g->alpha_mode;
      cfg.presentMode = WGPUPresentMode_Fifo;
      wgpuSurfaceConfigure(g->surface, &cfg);
-@@ -759,6 +763,7 @@
+@@ -749,6 +753,13 @@
+     g->instance = acquire_instance();
+     if (!g->instance) { free(g); return NULL; }
+     if (!g->headless) {
++        // Peebee: without a driver, making a surface ends the program.
++        WGPUInstanceEnumerateAdapterOptions drivers = { .backends = WGPUInstanceBackend_Vulkan };
++        if (wgpuInstanceEnumerateAdapters(g->instance, &drivers, NULL) == 0) {
++            fprintf(stderr, "ui wgpu: there is no Vulkan driver\n");
++            ui_gpu_destroy(g);
++            return NULL;
++        }
+         WGPUSurfaceDescriptor sd = WGPU_SURFACE_DESCRIPTOR_INIT;
+         WGPUSurfaceSourceWaylandSurface wl = WGPU_SURFACE_SOURCE_WAYLAND_SURFACE_INIT;
+         WGPUSurfaceSourceXCBWindow xcb = WGPU_SURFACE_SOURCE_XCB_WINDOW_INIT;
+@@ -759,6 +770,7 @@
          } else if (surf->kind == UI_SURFACE_XCB && surf->display && surf->xcb_window != 0u) {
              xcb.connection = surf->display;
              xcb.window = surf->xcb_window;
@@ -31,7 +45,7 @@ diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
              sd.nextInChain = &xcb.chain;
          } else {
              fprintf(stderr, "ui wgpu: invalid surface descriptor (kind=%d)\n", (int)surf->kind);
-@@ -1244,6 +1249,8 @@
+@@ -1244,6 +1256,8 @@
      g->icon_run_prefix = 0u;
      if (ic_prefix > run_count) ic_prefix = run_count;
      if (!g->device || is_device_lost(g) || !configure_targets(g)) return 0;
@@ -40,7 +54,7 @@ diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
      bool sidebar = isfinite(sidebar_w_pt) && sidebar_w_pt > 0.0f;
      reserve_frame(g, (quads ? (uint64_t)quad_count : 0u) + sidebar, tris ? tri_count : 0u, strokes ? stroke_count : 0u);
      if (is_device_lost(g)) return 0;
-@@ -1458,24 +1465,27 @@
+@@ -1458,24 +1472,27 @@
          return 0;
      }
  
@@ -71,7 +85,7 @@ diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
      wgpuRenderPassEncoderSetBindGroup(rp, 0, g->frame_bg, 0, NULL);
      draw_layer(g, rp, 0u, base_q, 0u, base_t, 0u, base_i, s_src, 0u, base_s,
          base_g + ov_g, base_ig, 0u, base_g,
-@@ -1491,6 +1501,7 @@
+@@ -1491,6 +1508,7 @@
          ov_max_band ? ov_g_first : NULL, ov_max_band ? ov_g_count : NULL);
      wgpuRenderPassEncoderEnd(rp);
      wgpuRenderPassEncoderRelease(rp);
@@ -79,7 +93,7 @@ diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
      if (g->post_next && !is_device_lost(g)) {
          UiLinuxPostPass fn = g->post_next;
          void *ctx = g->post_ctx;
-@@ -1517,6 +1528,7 @@
+@@ -1517,6 +1535,7 @@
          } else {
              presented = wgpuSurfacePresent(g->surface) == WGPUStatus_Success;
              if (presented) {
@@ -87,7 +101,7 @@ diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
                  wgpuTextureViewRelease(view);
                  wgpuTextureRelease(frame_tex);
              } else {
-@@ -1937,6 +1949,8 @@
+@@ -1937,6 +1956,8 @@
      // The swapchain is the device's and the queue's: unconfigure it before either is released, or
      // wgpu destroys a surface that still points at them.
      if (g->surface && g->surface_configured) wgpuSurfaceUnconfigure(g->surface);

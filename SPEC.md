@@ -838,6 +838,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
+| APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
 | APP-760 | While the slider is dragged, a small picture above it shows the film at that place. The film itself stays where it is until the pointer lets go. |
 | APP-1690 | Pointing at the time line, without pressing, shows that place above it: the picture and the time. It follows the pointer and goes when the pointer does. Nothing else on the screen moves. |
