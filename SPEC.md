@@ -99,6 +99,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-756 | Sharing a private playlist | 500 | shares it | That is what sharing is for |
 | DIFF-757 | Someone who was taken off a playlist that they could edit | can still edit it | can't any more (403) | The owner took them off |
 | DIFF-758 | A collection, by its ID, for someone who may not see collections | sends it, though no list has it | 404 | As for films (DIFF-800) |
+| DIFF-759 | Putting a playlist into another | sorts its films by name | keeps their order | Somebody chose it |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
@@ -140,7 +141,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1163 | `S01E07-S01E08`, and `S01E09-x264` | one episode, and the episodes 9 to 264 | the episodes 7 and 8, and one episode | That is what they mean |
 | DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
 | DIFF-1166 | A short series of which the files are called nothing but `Name.Part.1` and `Name.Part.2` | one episode in two parts | two episodes | They have an evening each |
+| DIFF-5081 | A show with brackets in its name, and only a number after it in its files, such as `The [REC] Files 16` in `Season 1` | says neither season nor number | season 1, episode 16 | The brackets are part of the name |
 | DIFF-1165 | A folder inside a film's folder that has a year, when the inner one names no year or the same film, such as `Red Tide (2019)/Bonus Disc` or `Red Tide (2019)/Red.Tide.2019.1080p` | is a film called "Bonus Disc", or the same film once more | isn't listed | It goes with the film. A sequel in there says its own year |
+| DIFF-1167 | Two shows of the same name, `Remake (1980)` and `Remake (2010)` | one show, with the episodes of both | two shows | They are two shows |
+| DIFF-1168 | A title in a season's folder that starts with a longer number or with the show's own name, such as `100% Name`, `2001 A Name`, or `12 Birds` in the show `12 Birds` | is episode 100, episode 1 of season 20, and episode 12 | has no number, and comes after the others | The number is part of the title |
 | DIFF-5080 | Loose episodes of several shows have the same number, such as `A S01E01` and `B S01E01` | is one episode, and the others count as its versions | lists each | All but one could not be found |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
@@ -174,6 +178,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
+| DIFF-7606 | Something that isn't a JPEG, PNG or WebP is uploaded for the sign-in page | takes it | 400 | As for films (DIFF-762) |
+| DIFF-7607 | The sign-in page's picture is on, and nobody has uploaded one | shows posters from the library to anyone | 404 | Strangers need not see what films there are |
 | DIFF-7604 | Two backdrops from the film's folder change places | swaps what is in the two files. After a scan the order may be another again | leaves the files, and remembers the order | Peebee never changes the films' folders (DIFF-764), and an order that someone chose has to last |
 | DIFF-7605 | A backdrop is moved to the place where it is | 500 | 204 | There is nothing to do |
 
@@ -226,6 +232,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-1 | Film, show, music and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all, or tell other people's devices what to do. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-780 | Films, shows and episodes keep Jellyfin's descriptions, cast, genres and primary pictures from its standard metadata folder. They follow moved paths and apply when media appears in a later scan. Peebee keeps its own copy of the primary pictures. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
@@ -473,7 +480,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 
 | ID | Behaviour |
 |---|---|
-| LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. An ID that isn't there is 400 for a new one, and left out when it is added later. |
+| LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. Another playlist that is put in, or itself, gives each of its films once. At most 100,000 fit, and more is 400. An ID that isn't there is 400 for a new one, and left out when it is added later. |
 | LIST-2 | More can be put into a playlist at the end or at a position, moved, and taken out. Taking out a film takes it out everywhere. |
 | LIST-3 | Everyone sees a playlist, unless it is private: then it is 404 for all but its owner and those it is shared with, administrators too. Only the owner, and those who may edit it, can change it (403). Only the owner can share it. |
 | LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |
@@ -494,8 +501,9 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-14 | A show of every day may name its files by the day, such as `Name.2024.03.05`, `Name - 2024-03-05` or `Name.05.03.2024`. They have that year and no number. A folder called by a year, right in a show's own, is that season. |
 | SHOW-15 | A show whose files name neither a season, a number nor a day has all of them as episodes. |
 | SHOW-16 | A show's name leaves out the season and what follows it, and has spaces for dots, as in `Fin.Tales.S01.1080p.WEB`. |
+| SHOW-17 | A show may have a folder for each season beside each other in the library, such as `Name.S01.1080p` and `Name.S02.1080p`, also beside a folder of its own, `Name`. It is one show, and what was watched stays when one of the folders goes. Such a show can't be deleted at once. |
 | SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
-| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, `Name - 02`, `1of3`, `Part 2`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
+| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, `Name - 02`, `1of3`, `Part 2`, and the show's name with a number. In a season's folder, one or two digits in front are enough, as in `02 Name`, unless the show's name starts with them (DIFF-1168). In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
 | SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name`, `Series 4`, `5`, `6th Season`, `Show.S07.1080p.WEB`, or the word for it in another language, such as `Staffel 8` or `Säsong 9`. |
@@ -514,6 +522,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
 | MUSIC-2 | PlaybackInfo describes the original MP3 or FLAC and reports direct play for a matching audio profile. A player can read the file or a byte range at the static audio address or at the universal audio address when it asks for the original format. |
 | MUSIC-3 | Albums and songs link to the artists in their music library by name and ID. ArtistItems includes the performers, including guests. AlbumArtists names the album artist even on a guest's song. |
+| MUSIC-4 | `GET /Audio/ID/Lyrics` returns a song's local lyrics. A same-name `.lrc` file gives lines sorted by time, with start times in ticks. A same-name `.txt` file gives plain lines without start times. When both exist, timed lyrics come first. A song with no lyrics gives 404. |
 
 ### Images
 
@@ -535,6 +544,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-762 | An episode and a season say which pictures their show has, so that an app can show those where they have none. |
 | IMG-763 | An administrator can upload and delete every kind of picture. A backdrop is added to those there are, and one of another kind takes the place of the old one. Deleting a backdrop takes away the one of that number, or the first. Deleting one that isn't there is fine too. For anyone else it is 403. |
 | IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
+| IMG-766 | An administrator can give the sign-in page a picture: `POST` and `DELETE /Branding/Splashscreen`, as for other pictures (IMG-9). `GET` has it for anyone while `SplashscreenEnabled` is on in the settings, and is 404 otherwise. |
 | IMG-765 | `POST /Items/ID/Images/Backdrop/N/Index?newIndex=M` lets backdrops N and M change places, for an administrator. The order stays after a scan. A number that no backdrop has changes nothing, and a picture of another kind is 400. |
 | IMG-767 | Sizes and previews of films that are gone from the library go from the server's data folder too, after the copy of the day (UPDATE-1096). While a film's drive is away, its own stay. |
 
@@ -875,12 +885,16 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Password again" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
 | APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
+| APP-1240 | "Find a folder" takes a whole path too, for a folder that the server may read behind one that it may not. If a home folder is closed, the app says how to let Peebee through. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
 | APP-710 | In People an administrator can add someone with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
 | APP-800 | Administrators have "People" on the home screen, which lists everybody with their limits in a few words. Nobody else has it. |
 | APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |
+| APP-711 | Anyone signed in can change their password from Home with the current one. The new password must match its confirmation. Other devices are signed out, this one stays signed in. |
+| APP-712 | In People an administrator can set a new password for someone else without the old one. It signs that person out everywhere. |
 | APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
+| APP-1310 | Only administrators have "Plugins" on the home screen. They can see which plugins are installed, what each may do and whether it is on. They can enable or disable one. The app shows what the server saved, and says if the change failed. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
 | APP-1070 | "I already use Jellyfin" on that first screen says in three steps how to start Peebee with Jellyfin's data folder (see "Moving in from Jellyfin"), and what comes along. "I have done that" goes on to the sign-in screen, or says that nothing has moved in yet. Nobody can start the move from here, because until setup is finished anyone may be looking. |
 
@@ -891,15 +905,19 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. "Playlists" and "Collections" have a button as soon as there is one to see. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown, and an episode that was begun is only in the first. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
+| APP-1116 | "Play all" plays a playlist or a collection from its first film to its last, each from its beginning, and a full screen stays full. A show in it stands for all its episodes. After the last one, or after "Back", the list returns. |
+| APP-1117 | "Add to a list" on the page of a film or an episode shows the playlists that this person may change, and for administrators the collections, each with a tick if it is in there. Pressing one puts it in or takes it out at once, and a refusal brings the tick back and says so. A new playlist can be made there, with the film in it. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-790 | On the web a music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
+| APP-791 | Next song starts the following track at its beginning without leaving the player. It is offered only when another song remains in the album. Automatic advance keeps the same player open too. A film's saved quality limit does not apply to songs. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type. With none, it says "Nothing found". |
 | APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
 | APP-16 | A show's page lists its seasons and episodes in order. Choosing an episode opens its page. |
+| APP-12207 | Above them, "Play" goes on with the show: with the episode begun last ("Resume from 1:40"), or the one after the last that was watched, or else the first. Its name is beside it. |
 | APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
@@ -923,6 +941,11 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
+| APP-5300 | "Something is wrong" is on every screen after signing in, in the player too, and on F8. A film pauses, one box asks "What went wrong?" and has the focus, and "Send" or Enter sends it, also empty. Then it says "Sent, thank you" with the number, and the film goes on where it was. Where reports can't be sent, or are switched off, there is no button. |
+| APP-5301 | "Add anonymous technical details" isn't ticked until somebody ticks it, and stays as it was the last time. Without it only the sentence and the version go out, and nothing is gathered. With it: the system, the screen, what draws, which kind of screen it is on, and what the player does. Never a name of a film, a file, a person or a computer, nor an address or a token. Nothing is asked or sent before a press, and "Show what is sent" shows all of it. |
+| APP-5302 | Without a line a report is kept, and sent once with the next start, under the same number, so that it can't become two. If the server can't send it itself, GitHub's page opens in the browser with everything filled in. Nothing else is ever opened. |
+| APP-5303 | When the Linux app has ended by itself, it offers a report at the next start, once. |
+| APP-5304 | An administrator can give the server a GitHub token there, change it and take it away, so that it sends reports by itself. The box shows dots, the app forgets the token at once, and nobody else has that button. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
 | APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
@@ -963,6 +986,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 | APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. ALSA converts the sound if the default device only accepts integer PCM. |
 | APP-34955 | In recordings, and in films that the server converts, the sound follows the picture at once after a jump: at 4 Mbit/s it reads 1.5 MiB at most to find its place. |
+| APP-34956 | Our own Linux player plays a song, MP3 or FLAC, as it is: from the start, after a jump, to its last tone, and says when it is over. A song with a cover plays too, and so does an MP3 that doesn't say how long it is. |
 
 ### Habits
 

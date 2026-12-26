@@ -19,6 +19,8 @@ pub struct Adding {
     pub drives: Vec<Folder> = []
     /// Only folders with this in their names are shown.
     pub sift: ui.TextField = ui.TextField {}
+    /// A home folder that the server may not look into, once somebody tried.
+    pub closed: str = ""
     /// It was sent, so pressing the button again must not send another.
     pub sent: bool = false
 }
@@ -100,6 +102,7 @@ fn App.show_folders(mut a: App, path: str, move folders: Vec<Folder>) {
     a.adding.path = path.clone()
     a.adding.folders = move folders
     a.adding.sift.set("")
+    a.adding.closed = ""
 }
 
 fn folders_in(v: std.json.Value) -> Vec<Folder> {
@@ -114,6 +117,13 @@ fn App.open_folder(mut a: App, path: str) {
     let part = ""
     std.url.encode_component(mut part, path)
     a.ask(.Folder { path: path.clone() }, "GET", "/Environment/DirectoryContents?path=$part&includeDirectories=true", "")
+}
+
+/// The home folder on the way to `path`, or nothing. Those are closed to others on most systems, and the installer has Peebee
+/// run as a user of its own.
+fn home_in(path: str) -> str {
+    let parts = path.split("/")
+    if path.starts_with("/home/") && parts.len() > 2 && !parts[2].is_empty() { "/home/${parts[2]}" } else { "" }
 }
 
 /// Goes to the folder that this one is in, or to the drives from the top of one.
@@ -175,10 +185,21 @@ fn App.look_again(mut a: App) {
     a.ask(.Scanned, "GET", "/Library/VirtualFolders", "")
 }
 fn App.got_scanned(mut a: App, v: std.json.Value) {
-    let busy = false
-    for i in 0..v.len() { if v.at_view(i) is .Some(l) && text(l, "RefreshStatus") != "Idle" { busy = true } }
+    let (busy, tasks) = (false, false)
+    for i in 0..v.len() {
+        let .Some(l) = v.at_view(i) else { continue }
+        if text(l, "Key").is_empty() { busy = busy || text(l, "RefreshStatus") != "Idle" } else {
+            tasks = true
+            if text(l, "Key") == "RefreshLibrary" && text(l, "State") != "Idle" { busy = true }
+        }
+    }
+    // Jellyfin calls its libraries idle all the while, and only the task says that it is at work.
+    if !busy && !tasks {
+        a.looking = true
+        return a.ask(.Scanned, "GET", "/ScheduledTasks", "")
+    }
     if !busy { a.finding = false }
-    if a.screen() is .Home { a.enter() }
+    if a.screen() is .Home | .Library { .. } { a.enter() }
 }
 
 fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
@@ -232,6 +253,14 @@ fn lines(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, room: f32) {
     v.col(key, ui.Box { w: .Fill }) { mut v => for n in 0..all.len() { say(mut v, "line-$n", all[n], ui.Style { font }) } }
 }
 
+/// How to let the server through a home folder that is closed to it.
+fn let_through(home: str, room: f32, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    lines(mut v, "why", "Home folders are closed to others. To let Peebee through, run this on the server:", font, room)
+    lines(mut v, "command", "sudo setfacl -m u:peebee:x ${home}", ui.Font.sized(13.0, ui.FACE_SEMIBOLD), room)
+    lines(mut v, "then", "Then type the whole path under \"Find a folder\", such as ${home}/Videos", font, room)
+}
+
 fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let d = a.adding
     let room = v.width() - 2.0 * EDGE
@@ -260,7 +289,15 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             if !d.path.is_empty() { main_button(mut v, "add", "Add library", .AddLibrary) }
         }
         note(a, t, mut v)
+        if !d.closed.is_empty() { let_through(d.closed, room, mut v) }
         v.scroll("folders", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            // A whole path is taken as it is. The way there may be closed, and only the folder itself open.
+            let typed = d.sift.value.trim().clone()
+            if typed.starts_with("/") {
+                v.key(.Enter, ui.Mods {}, .Into(typed.clone()))
+                named_button(mut v, "typed", "Open $typed", room, t, .Into(typed))
+                return
+            }
             let shown = d.shown()
             for f in shown { named_button(mut v, f.path, f.name, room, t, .Into(f.path.clone())) }
             if shown.is_empty() { quiet(mut v, "none", if d.sift.value.trim().is_empty() { "No folders in here" } else { "No folder with that name" }, t) }

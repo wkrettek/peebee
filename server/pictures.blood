@@ -45,6 +45,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         "DELETE items/*/images/primary" | "DELETE items/*/images/primary/#" => false
         "POST items/*/images/backdrop" | "POST items/*/images/backdrop/#" | "POST items/*/images/logo" | "POST items/*/images/logo/#" | "POST items/*/images/thumb" | "POST items/*/images/thumb/#" | "POST items/*/images/banner" | "POST items/*/images/banner/#" | "POST items/*/images/art" | "POST items/*/images/art/#" | "POST items/*/images/disc" | "POST items/*/images/disc/#" => return .Some(other(a, req, true, mut st)?)
         "DELETE items/*/images/backdrop" | "DELETE items/*/images/backdrop/#" | "DELETE items/*/images/logo" | "DELETE items/*/images/logo/#" | "DELETE items/*/images/thumb" | "DELETE items/*/images/thumb/#" | "DELETE items/*/images/banner" | "DELETE items/*/images/banner/#" | "DELETE items/*/images/art" | "DELETE items/*/images/art/#" | "DELETE items/*/images/disc" | "DELETE items/*/images/disc/#" => return .Some(other(a, req, false, mut st)?)
+        "GET branding/splashscreen" | "POST branding/splashscreen" | "DELETE branding/splashscreen" => return .Some(splash(a, req, st)?)
         "POST items/*/images/backdrop/#/index" => return .Some(turn(a, true, mut st)?)
         "POST items/*/images/primary/#/index" | "POST items/*/images/logo/#/index" | "POST items/*/images/thumb/#/index" | "POST items/*/images/banner/#/index" | "POST items/*/images/art/#/index" | "POST items/*/images/disc/#/index" => return .Some(turn(a, false, mut st)?)
         _ => return of_user(a, req, mut st)?
@@ -80,6 +81,26 @@ priv fn other(a: peebee.Ask, req: http.Request, upload: bool, mut st: peebee.Sta
         if n < 0 { "" } else { st.remove_image(id, kind, n.to_u64())? }
     }
     if !gone.is_empty() { std.sys.Fs.remove(gone) ?? () }
+    peebee.status(204)
+}
+
+/// The picture for the sign-in page. Anyone may see it, but only once an administrator has turned it on.
+priv fn splash(a: peebee.Ask, req: http.Request, st: peebee.State) -> peebee.Answer needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } {
+    let dir = "${st.data}/uploads"
+    let kinds = ["jpg", "png", "webp"]
+    if a.route.starts_with("GET ") {
+        if st.settings.splash { for k in kinds { if std.sys.Fs.exists("$dir/splashscreen.$k")? { return send("$dir/splashscreen.$k", "Cache-Control: no-cache\r\n") } } }
+        fail peebee.Refuse { status: 404 }
+    }
+    let _ = a.admin()?
+    let new = ""
+    if a.route.starts_with("POST ") {
+        let bytes = sent(req)?
+        new = ending(bytes)
+        std.sys.Fs.make_dir_all(dir)?
+        keep("$dir/splashscreen.$new", bytes)?
+    }
+    for k in kinds { if k != new { std.sys.Fs.remove("$dir/splashscreen.$k") ?? () } }
     peebee.status(204)
 }
 

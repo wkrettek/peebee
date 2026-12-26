@@ -256,8 +256,9 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
             let copy = "${o.data}/jellyfin-copy.db"
             defer move_in.forget(copy)
             let old = move_in.read(o.jellyfin, copy, o.renamed, loaded.secret)?
-            try { provide { sql.sqlite.Open(copy, .{}) } { move_in.tables(mut old, o.renamed)? } } catch {
+            try { provide { sql.sqlite.Open(copy, .{}) } { move_in.tables(mut old, o.renamed, o.data)? } } catch {
                 move_in.Cannot { why } => fail move_in.Cannot { why }
+                std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
                 e => fail move_in.Cannot { why: "Jellyfin's database can't be read ($e). This works with Jellyfin 12.4. If yours is older, update it first, start it once and stop it" }
             }
             let (users, libraries, seen, notes) = (old.users.len(), old.libraries.len(), old.seen.len(), old.notes.clone())

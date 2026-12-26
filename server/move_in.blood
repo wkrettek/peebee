@@ -16,8 +16,16 @@ pub struct Renamed { pub was: str, pub is: str }
 /// What someone did with a file, which is matched by its path once a scan has found it.
 pub struct Seen { pub user: peebee.Id, pub path: str, pub watch: peebee.Watch }
 
+/// Saved by media path until the scanner finds the item. The poster is copied into Peebee's data folder.
+@derive(std.Json)
+pub struct Details {
+    pub plot: str = "", pub credits: peebee.nfo.Credits = peebee.nfo.Credits {}
+    pub poster: str = "", pub modified: i64 = 0
+}
+
 /// All that comes along.
 pub struct Old {
+    source: str = "", pub details: Map<str, Details> = Map.new()
     pub server: Option<peebee.Id> = .None
     pub users: Vec<peebee.User> = [], pub sessions: Vec<peebee.Session> = []
     pub libraries: Vec<peebee.Library> = [], pub seen: Vec<Seen> = []
@@ -66,7 +74,7 @@ pub fn read(dir: str, copy: str, renamed: Vec<Renamed>, secret: peebee.Secret) -
     let home = dir.clone()
     if !std.sys.Fs.exists("$home/data/jellyfin.db")? { home = "$dir/data" }
     if !std.sys.Fs.exists("$home/data/jellyfin.db")? { fail Cannot { why: "there is no data/jellyfin.db in $dir. Give the folder that Jellyfin calls its data path, such as /var/lib/jellyfin" } }
-    let old = Old {}
+    let old = Old { source: home.clone() }
     old.server = peebee.Id.parse((std.sys.Fs.read_text("$home/data/device.txt") ?? "").replace("\u{feff}", "").trim())
     old.libraries = libraries("$home/root/default", renamed, secret, mut old.notes)?
     let from = "$home/data/jellyfin.db"
@@ -133,8 +141,52 @@ priv fn easier(mut bytes: std.bytes.Bytes) {
 /// Deletes the copy. It has everybody's passwords and sign-ins in it, as the real one does.
 pub fn forget(copy: str) needs { std.sys.Fs } { for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$copy$end") ?? () } }
 
+@derive(sql.Row)
+priv struct CreditRow { item: str, name: str, role: str, kind: str }
+@derive(sql.Row)
+priv struct DetailRow { id: str, path: str, plot: str, genres: str, picture: str }
+
+/// Construct the source from the item ID and filename. Read only regular images in its metadata directory.
+priv fn poster(home: str, data: str, row: DetailRow, mut details: Details) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(key) = peebee.Id.parse(row.id) else { return }
+    let id = key.hex()
+    let name = std.path.file_name(row.picture) ?? return
+    let ext = peebee.names.split_ext(name).1
+    if !peebee.names.is_picture(ext) || !row.picture.ends_with("/library/${id[..2]}/$id/$name") { return }
+    let dir = home.clone()
+    for part in ["metadata", "library", id[..2].clone(), id.clone()] {
+        dir = std.path.join(dir, part)
+        let info = std.sys.Fs.stat(dir) ?? return
+        if !(info.kind is .Dir) { return }
+    }
+    let source = std.path.join(dir, name)
+    let info = std.sys.Fs.stat(source) ?? return
+    if !(info.kind is .File) || info.len > 16777216 { return }
+    let bytes = std.sys.Fs.read(source) ?? return
+    if !peebee.art.looks_like_picture(bytes) || (try image.inspect(bytes, image.Caps { max_pixels: 40000000 })).is_err() { return }
+    std.sys.Fs.make_dir_all("$data/posters")?
+    details.poster = "$id.$ext"
+    details.modified = info.modified.ns
+    peebee.pictures.keep("$data/posters/${details.poster}", bytes)?
+}
+
+priv fn descriptions(mut old: Old, renamed: Vec<Renamed>, data: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    let people: Map<str, Vec<peebee.nfo.Person>> = Map.new()
+    for r in move sql"SELECT m.ItemId AS item, p.Name AS name, m.Role AS role, coalesce(p.PersonType, 'Actor') AS kind FROM PeopleBaseItemMap m JOIN Peoples p ON p.Id = m.PeopleId ORDER BY m.ItemId, m.ListOrder, m.SortOrder".query_as<CreditRow>()? {
+        people.push_entry(r.item, peebee.nfo.Person { name: r.name, role: r.role, kind: r.kind })
+    }
+    for r in move sql"SELECT b.Id AS id, b.Path AS path, coalesce(b.Overview, '') AS plot, coalesce(b.Genres, '') AS genres, coalesce(p.Path, '') AS picture FROM BaseItems b LEFT JOIN BaseItemImageInfos p ON p.ItemId = b.Id AND p.ImageType = 0 WHERE b.Path IS NOT NULL AND (b.Type LIKE '%.Movie' OR b.Type LIKE '%.Series' OR b.Type LIKE '%.Episode')".query_as<DetailRow>()? {
+        let details = Details { plot: r.plot.clone() }
+        details.credits.people = people.remove(r.id) ?? []
+        for genre in r.genres.split("|") { if !genre.trim_view().is_empty() { details.credits.genres.push(genre.trim()) } }
+        if !r.picture.is_empty() { poster(old.source, data, r, mut details)? }
+        if details.plot.is_empty() && details.credits.people.is_empty() && details.credits.genres.is_empty() && details.poster.is_empty() { continue }
+        old.details.insert(std.path.normalize(here(r.path, renamed)), move details)
+    }
+}
+
 /// Reads the copy, which is the database here.
-pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.Error, Cannot } {
+pub fn tables(mut old: Old, renamed: Vec<Renamed>, data: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, Cannot, std.sys.IoError } {
     let admins: Vec<str> = []
     let whose: Vec<str> = []
     let limits: Vec<peebee.rights.Rights> = []
@@ -228,6 +280,7 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         old.lists.push(l)
     }
     if !old.users.any({ u => u.admin && !u.hash.is_empty() && !u.rights.off }) { fail Cannot { why: "none of Jellyfin's administrators has a password that can come along. Set one in Jellyfin first" } }
+    descriptions(mut old, renamed, data)?
 }
 
 /// Each library is a folder. A mixed library has `mixed.collection` or no `.collection` file.

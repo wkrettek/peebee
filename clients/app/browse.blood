@@ -14,6 +14,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
         top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v)
         note(a, t, mut v)
         if a.sorts(id) { choices(a, id, t, mut v) }
+        if a.lists.contains(id) { list_actions(a, id, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
                 if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
@@ -83,7 +84,9 @@ fn App.list(a: App) -> ui.Id {
         .Page { .. } => ui.key("page").child("episodes")
         .AddLibrary => ui.key("add-library").child("folders")
         .People => ui.key("people").child("list")
+        .Plugins => ui.key("plugins").child("list")
         .Person { .. } => ui.key("person").child("limits")
+        .InLists { .. } => ui.key("in-lists").child("lists")
         .SignIn | .Welcome | .Moving | .Player => ui.Id.none()
     }
 }
@@ -144,7 +147,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
     let add = ui.key("add-library")
-    a.focus == ui.key("home").child("search-box").child("search") || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
+    a.focus == ui.key("home").child("search-box").child("search") || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
 }
 
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
@@ -160,6 +163,8 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         .SignIn | .Welcome | .Moving | .Player => {}
         .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child(p.id).child("name").child("open")]) }
+        .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child(p.id).child("turn").child("open")]) } }
+        .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child(c.id).child("action")]) } }
         .Person { id } => if a.person(id) is .Some(n) {
             let list = ui.key("person").child("limits")
             for (key, _, _) in a.switches(a.people[n]) { out.push([list.child(key).child("action")]) }
@@ -276,7 +281,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary | .People | .Person { .. } | .Player => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {
@@ -443,11 +448,12 @@ fn face_of(a: App, i: Item, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
 /// The second line under a card.
 fn below(i: Item) -> str {
     if i.kind == "MusicAlbum" { return i.artist.clone() }
-    let parts: Vec<str> = []
-    // An episode's card shows its show's poster and name, so this has to say which episode it is.
-    if !i.series.is_empty() { parts.push(i.title.clone()) } else if i.year is .Some(y) { parts.push("$y") }
-    if i.played { parts.push("Watched") } else if i.position > 0 { parts.push(clock(i.position)) }
-    std.text.join(parts, " · ")
+    let at = if i.played { "Watched" } else if i.position > 0 { clock(i.position) } else { "" }
+    // An episode's card shows its show's poster and name, so this has to say which episode it is. That is often too long for
+    // the card, so it comes last.
+    let what = if !i.series.is_empty() { i.title.clone() } else if i.year is .Some(y) { "$y" } else { "" }
+    let (first, second) = if i.series.is_empty() { (what, at) } else { (at, what) }
+    if first.is_empty() || second.is_empty() { "$first$second" } else { "$first · $second" }
 }
 
 fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
@@ -528,7 +534,7 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
         keys.push("resume")
         labels.push("Resume from ${clock(i.position)}")
     }
-    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" })] {
+    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" }), ("lists", "Add to a list")] {
         keys.push(key.clone())
         labels.push(label.clone())
     }
@@ -544,6 +550,7 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
                         "resume" => .Play { id: i.id.clone(), from: i.position }
                         "play" => .Play { id: i.id.clone(), from: 0 }
                         "played" => .Flip { id: i.id.clone(), what: .Played }
+                        "lists" => .Lists(i.id.clone())
                         _ => .Flip { id: i.id.clone(), what: .Favourite }
                     })
                 }
@@ -568,9 +575,30 @@ fn album(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
+/// Which of a show's episodes comes next: the one begun last, or the one after the one watched last. For who hasn't
+/// begun, or has seen all of them, the first that isn't a special.
+fn next_of(all: Vec<Item>) -> Option<u64> {
+    let latest: Option<u64> = .None
+    for n in 0..all.len() { if (all[n].played || all[n].position > 0) && (latest is .None || latest is .Some(l) && all[n].last >= all[l].last) { latest = .Some(n) } }
+    if latest is .Some(l) {
+        if all[l].position > 0 { return latest }
+        for n in l + 1..all.len() { if !all[n].played { return .Some(n) } }
+    }
+    let first = all.find_index({ e => e.season != "Specials" })
+    if first is .Some(_) || all.is_empty() { first } else { .Some(0u64) }
+}
+
 /// A show's episodes, under their seasons. The server sends them in order.
 fn show(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("show/$id") else { return }
+    if next_of(s.items) is .Some(n) {
+        let e = s.items[n]
+        let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
+        v.row("next", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            main_button(mut v, "play", label, .Play { id: e.id.clone(), from: e.position })
+            quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), v.width() - 2.0 * EDGE - button_width(mut v, label) - 12.0, 1)[0], t)
+        }
+    }
     v.scroll("episodes", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         let season = ""
         for n in 0..s.items.len() {

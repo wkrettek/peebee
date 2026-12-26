@@ -1,0 +1,271 @@
+/// "Something is wrong": two presses and a sentence, from any screen. The server passes it on, as `/Peebee/Report` in SPEC.md
+/// says. Without the tick only the sentence and the version go out, and nothing else is even gathered.
+namespace peebee.app
+
+/// Where a report is.
+@derive(Eq)
+enum Stage {
+    Writing, Sending
+    Sent { number: i64 }
+    /// The server couldn't send it. `words` say why. The page in the browser has everything filled in.
+    Open { words: str, long: bool }
+    /// There is no line. It goes later.
+    Later
+    /// An administrator is asked for the server's token.
+    Token
+}
+
+/// What the answer of [[Do.Gather]] is for.
+@derive(Copy, Eq)
+enum After { Nothing, Show, Send }
+
+struct Complaint {
+    /// Where reports go, or empty if this server can't send any.
+    to: str = "", asked: bool = false
+    /// Whether the server can send by itself, the token as it is typed, and what became of it.
+    able: bool = false, token: ui.TextField = ui.TextField {}, said: str = ""
+    open: bool = false, stage: Stage = .Writing
+    words: ui.TextField = ui.TextField {}
+    /// Whether the film went on when the box opened.
+    was: bool = false
+    /// Whether the app ended by itself the last time.
+    crash: bool = false
+    id: str = "", url: str = "", copy: str = ""
+    /// What would go out, once somebody asked to see it.
+    preview: str = ""
+    after: After = .Nothing
+}
+
+/// What the server gets.
+@derive(std.Json)
+struct Short { @std.Json(rename: "Id") id: str, @std.Json(rename: "Text") text: str, @std.Json(rename: "Details") details: bool, @std.Json(rename: "App") app: Build }
+@derive(std.Json)
+struct Build { @std.Json(rename: "Build") build: str }
+@derive(std.Json)
+struct Long { @std.Json(rename: "Id") id: str, @std.Json(rename: "Text") text: str, @std.Json(rename: "Details") details: bool, @std.Json(rename: "ItemId") item: str, @std.Json(rename: "App") app: Facts }
+@derive(std.Json)
+struct Facts {
+    @std.Json(rename: "Name") name: str, @std.Json(rename: "Build") build: str, @std.Json(rename: "System") system: str
+    @std.Json(rename: "Screen") screen: str, @std.Json(rename: "Driver") driver: str, @std.Json(rename: "Page") page: str
+    @std.Json(rename: "Player") player: str, @std.Json(rename: "Method") method: str, @std.Json(rename: "Crash") crash: str
+}
+
+/// How many reports wait for a line at most.
+const MOST_WAIT: u64 = 5
+const BUTTON: str = "Something is wrong"
+
+/// Whether the button is there.
+fn App.reports(a: App) -> bool { !a.report.to.is_empty() && !a.report.open }
+
+fn App.ask_reports(mut a: App) {
+    if !a.host.reports || a.report.asked { return }
+    a.report.asked = true
+    a.ask(.Reports, "GET", "/Peebee/Report", "")
+}
+/// A server without this, such as Jellyfin, says 404. Then there is no button, and nobody is told.
+fn App.got_reports(mut a: App, status: u64, body: str) {
+    a.report.to = ""
+    if status == 0 { a.report.asked = false } else { a.ours = status == 200 }
+    if status != 200 { return }
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
+    if !truth(v, "On") { return }
+    a.report.to = text(v, "To")
+    a.report.able = truth(v, "Token")
+    for old in a.likes.unsent { a.ask(.Resent { body: old.clone() }, "POST", "/Peebee/Report", old) }
+    if a.host.crashed && !a.report.to.is_empty() && !a.player.open {
+        a.host.crashed = false
+        a.open_report()
+        a.report.crash = true
+    }
+}
+/// One that waited is out, or will never go. Anything else tries again with the next start.
+fn App.resent(mut a: App, body: str, status: u64, answer: str) {
+    let sent = false
+    let v = std.json.Value.parse(answer) ?? std.json.Value.Null
+    if status == 200 { sent = text(v, "State") == "Sent" }
+    if !sent && status != 400 { return }
+    a.likes.unsent.retain { b => b != body }
+    a.keep_likes()
+}
+
+fn App.open_report(mut a: App) {
+    if !a.reports() { return }
+    let r = Complaint { to: a.report.to.clone(), able: a.report.able, asked: true, open: true }
+    if a.player.open && a.player.going && !a.player.failed {
+        a.toggle()
+        r.was = true
+    }
+    a.report = r
+    a.aim = ui.key("report").child("form").child("words")
+}
+fn App.close_report(mut a: App) {
+    if !a.report.open { return }
+    a.report.open = false
+    a.report.words.set("")
+    a.report.token.set("")
+    if a.report.was && a.player.open && !a.player.going { a.toggle() }
+}
+
+fn App.set_up_reports(mut a: App) {
+    if !a.report.open || !a.me.admin { return }
+    a.report.stage = if a.report.stage is .Token { .Writing } else { .Token }
+    a.report.token.set("")
+    a.report.said = ""
+    a.aim = ui.key("report").child("form").child(if a.report.stage is .Token { "token" } else { "words" })
+}
+/// Gives the token to the server, which never shows it again. The app forgets it at once.
+fn App.keep_token(mut a: App, gone: bool) {
+    let token = a.report.token.value.trim().clone()
+    if a.report.stage != .Token || !gone && token.is_empty() { return }
+    a.report.token.set("")
+    a.ask(.Token { gone }, "POST", "/Peebee/Report/Settings", "{\"Token\":${std.json.encode<str>(if gone { "" } else { token })}}")
+}
+fn App.token_kept(mut a: App, gone: bool, status: u64) {
+    if status != 204 {
+        a.report.said = if status == 0 { "Can't reach the server" } else { "The server didn't take it. Is all of the token there?" }
+        return
+    }
+    a.report.able = !gone
+    a.report.said = if gone { "The server has no token any more." } else { "The server sends reports by itself now." }
+    if a.report.stage is .Token { a.report.stage = .Writing }
+}
+
+fn App.gather(mut a: App, after: After) {
+    if !a.report.open || a.report.stage != .Writing || a.report.after != .Nothing { return }
+    a.report.after = after
+    a.todo.push(.Gather { details: a.likes.details })
+}
+/// The host's part is here, and the rest is gathered now.
+fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move screen: str, move driver: str) {
+    let after = std.mem.replace(mut a.report.after, .Nothing)
+    if !a.report.open { return }
+    // The same one until it is sent, so that it can't become two.
+    if a.report.id.is_empty() { a.report.id = id }
+    let (id, words, build) = (a.report.id.clone(), a.report.words.value.trim().clone(), a.host.version.clone())
+    let body = if !a.likes.details { std.json.encode<Short>(Short { id, text: words, details: false, app: Build { build } }) } else {
+        let p = a.player
+        let page = match a.screen() { .Player => "player", .SignIn | .Welcome | .Moving => "sign-in", .Home => "home", .Library { .. } => "library", .Page { .. } | .InLists { .. } => "film", .People | .Person { .. } => "people", .AddLibrary | .Plugins => "settings" }
+        let item = match a.screen() { .Player => p.item.clone(), .Page { id: of } => of.clone(), _ => "" }
+        let doing = if !p.open { "" } else { "${if p.failed { "can't play" } else if p.waiting { "loading" } else if a.report.was { "playing" } else { "paused" }} at ${p.at.to_i64()} s of ${p.length.to_i64()}" }
+        let method = if !p.open || !p.started { "" } else if p.direct { "as it is" } else if p.repacked { "repacked" } else { "converted" }
+        std.json.encode<Long>(Long { id, text: words, details: true, item, app: Facts { name, build, system, screen, driver, page, player: doing, method, crash: if a.report.crash { "ended by itself" } else { "" } } })
+    }
+    match after {
+        .Show => a.ask(.Preview, "POST", "/Peebee/Report/Preview", body)
+        .Send => {
+            a.report.stage = .Sending
+            a.ask(.Reported { body: body.clone() }, "POST", "/Peebee/Report", body)
+        }
+        .Nothing => {}
+    }
+}
+fn App.got_preview(mut a: App, status: u64, body: str) {
+    if !a.report.open { return }
+    a.report.preview = "This can't be shown now."
+    if status != 200 { return }
+    let v = std.json.Value.parse(body) ?? std.json.Value.Null
+    a.report.preview = "${text(v, "Title")}\n\n${text(v, "Text")}"
+}
+fn App.keep_report(mut a: App, body: str) {
+    if a.likes.unsent.contains(body) { return }
+    a.likes.unsent.push(body.clone())
+    if a.likes.unsent.len() > MOST_WAIT { let _ = try a.likes.unsent.remove(0) }
+    a.keep_likes()
+}
+/// The server's answer about a report. It counts also if the box was closed in the meantime.
+fn App.reported(mut a: App, body: str, status: u64, answer: str) {
+    let v = std.json.Value.parse(if status == 200 { answer } else { "{}" }) ?? std.json.Value.Null
+    let state = text(v, "State")
+    if status == 0 || status >= 500 || state == "Later" { a.keep_report(body) }
+    if !a.report.open { return }
+    // Nothing else is ever opened in the browser.
+    let url = text(v, "Url")
+    a.report.url = if url.starts_with("https://github.com/") { url } else { "" }
+    a.report.copy = text(v, "Text")
+    a.report.stage = match state {
+        "Sent" => .Sent { number: number(v, "Number") }
+        "Open" => .Open { words: "The rest is in your browser: it opens with everything filled in, and you press the last button there.", long: truth(v, "Copy") }
+        "Token" => .Open { words: "GitHub doesn't take this server's token any more. An administrator can put in a new one. You can still send it in your browser.", long: truth(v, "Copy") }
+        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else if status == 429 { .Open { words: "That were many in one hour. Try again a little later.", long: false } } else { .Open { words: "The server didn't take it ($status).", long: false } }
+    }
+    if state == "Open" { a.open_page() }
+}
+/// To GitHub's own page, with everything filled in.
+fn App.open_page(mut a: App) {
+    if a.report.url.is_empty() { return }
+    if a.report.stage is .Open { long: true, .. } { a.todo.push(.Copy { text: a.report.copy.clone() }) }
+    a.todo.push(.Browse { url: a.report.url.clone() })
+}
+
+/// The box, in place of the screen that it is about.
+fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let r = a.report
+    let (font, small) = (ui.Font.sized(15.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_REGULAR))
+    let room = std.num.min(v.width() - 2.0 * EDGE, 560.0)
+    v.key(.Escape, ui.Mods {}, .CloseReport)
+    v.col("report", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
+        v.col("form", ui.Box { w: .Fill, max_w: 560.0, gap: 12.0 }) { mut v =>
+            match r.stage {
+                .Writing | .Sending => {
+                    v.key(.Enter, ui.Mods {}, .SendReport)
+                    heading(mut v, "title", BUTTON)
+                    if r.crash { lines(mut v, "crash", "Peebee ended by itself the last time. Do you want to tell us?", font, room) }
+                    caption(mut v, "words-are", "What went wrong?", t)
+                    v.text_field("words", "What went wrong?", r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
+                    tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
+                    lines(mut v, "goes", "It goes to github.com/${r.to}. Whoever can open that page can read it.", small, room)
+                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
+                        kind_button(mut v, "send", if r.stage is .Sending { "Sending…" } else { "Send" }, ui.kit.ButtonStyle { kind: .Primary, disabled: r.stage is .Sending }, "", .SendReport)
+                        button(mut v, "show", "Show what is sent", .ShowReport)
+                        button(mut v, "close", "Cancel", .CloseReport)
+                    }
+                    if a.me.admin { button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, .SetUpReports) }
+                    if !r.said.is_empty() {
+                        say(mut v, "kept", r.said, ui.Style { font: small })
+                        v.describe(0, STATUS)
+                    }
+                    if !r.preview.is_empty() { v.scroll("preview", ui.Box { h: .Fixed(std.num.min(v.height() * 0.4, 320.0)), gap: 2.0 }) { mut v =>
+                        let all = r.preview.split("\n")
+                        for n in 0..all.len() { lines(mut v, "said-$n", if all[n].is_empty() { " " } else { all[n] }, small, room) }
+                    } }
+                }
+                .Sent { number } => {
+                    heading(mut v, "title", "Sent, thank you")
+                    if number > 0 { lines(mut v, "number", "It is number $number.", font, room) }
+                    button(mut v, "close", "Close", .CloseReport)
+                }
+                .Token => {
+                    v.key(.Enter, ui.Mods {}, .KeepToken { gone: false })
+                    heading(mut v, "title", "Let the server send reports by itself")
+                    lines(mut v, "why", if r.able { "It has a token from GitHub, so everybody at home can send a report without an account there. A new one takes its place." } else { "With a token from GitHub, everybody at home can send a report without an account there. The guide \"When something goes wrong\" says how to make one that can do nothing else." }, font, room)
+                    caption(mut v, "token-is", "GitHub token", t)
+                    v.text_field("token", "GitHub token", mask(r.token), field(r.token, t, mut v), { move c => .ReportToken(move c) })
+                    lines(mut v, "safe", "Only the server keeps it, and nobody can read it back.", small, room)
+                    if !r.said.is_empty() {
+                        say(mut v, "kept", r.said, ui.Style { font: small })
+                        v.describe(0, ALERT)
+                    }
+                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
+                        kind_button(mut v, "keep", "Save", ui.kit.ButtonStyle { kind: .Primary }, "", .KeepToken { gone: false })
+                        if r.able { button(mut v, "gone", "Remove the token", .KeepToken { gone: true }) }
+                        button(mut v, "back", "Cancel", .SetUpReports)
+                    }
+                }
+                .Later => {
+                    heading(mut v, "title", "Kept, thank you")
+                    lines(mut v, "why", "There is no line to GitHub right now. It goes out by itself the next time that you open Peebee.", font, room)
+                    button(mut v, "close", "Close", .CloseReport)
+                }
+                .Open { words, long } => {
+                    heading(mut v, "title", "Almost there")
+                    lines(mut v, "why", words, font, room)
+                    if long { lines(mut v, "long", "The text is too long for the address. It is copied: paste it there.", font, room) }
+                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
+                        if !r.url.is_empty() { button(mut v, "open", "Open GitHub", .OpenReport) }
+                        button(mut v, "close", "Close", .CloseReport)
+                    }
+                }
+            }
+        }
+    }
+}

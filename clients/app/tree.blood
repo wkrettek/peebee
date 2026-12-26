@@ -8,6 +8,8 @@ namespace peebee.app
 pub struct Seen {
     pub role: str, pub name: str, pub value: str
     pub secret: bool, pub disabled: bool, pub focused: bool
+    /// Whether a switch is on.
+    pub checked: bool
     pub x: f32, pub y: f32, pub w: f32, pub h: f32
 }
 
@@ -34,11 +36,12 @@ pub fn seen<Msg>(scene: ui.Scene<Msg>) -> Vec<Seen> {
             else if n.role == ui.engine.Role.Embed.raw() { "img" }
             else { continue }
         if name.is_empty() { continue }
-        let secret = role == "textbox" && name.starts_with("Password")
+        let secret = role == "textbox" && (name.starts_with("Password") || name == "Current password" || name.starts_with("New password"))
         let said = if role == "heading" || role == "img" || role == "alert" || role == "status" { "" } else { value }
         out.push(Seen {
             role, name, value: said, secret
             disabled: (n.flags & ui.DISABLED) != 0, focused: scene.focused().bits == n.id
+            checked: (n.flags & ui.CHECKED) != 0
             x, y, w: n.w, h: n.h
         })
     }

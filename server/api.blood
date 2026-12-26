@@ -31,7 +31,7 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 32] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "POST quickconnect/initiate", "GET quickconnect/connect", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 33] = ["GET branding/splashscreen", "GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "POST quickconnect/initiate", "GET quickconnect/connect", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
     "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "GET getutctime", "POST users/authenticatebyname", "POST users/authenticatewithquickconnect", "GET users/public"]
 
@@ -267,6 +267,16 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
         let a = take_apart(req)?
         a.outside = outside
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
+        if a.route == LYRICS {
+            let id = a.ids.get(0) ?? fail Refuse { status: 404 }
+            let path = std.sync.Shared.with_mutex(state) { mut st =>
+                admit(mut a, st)?
+                let .Some(i) = st.item(id) else { fail Refuse { status: 404 } }
+                if !(i.kind is .Audio) || i.path.is_empty() { fail Refuse { status: 404 } }
+                i.path.clone()
+            }
+            return lyrics.answer(path)
+        }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
         if a.route.contains(" environment/") { return environment.route(a, req)? }
         if a.route == "GET system/info/storage" {
@@ -348,6 +358,7 @@ priv const NEW_FOLDERS: [str; 4] = ["POST library/virtualfolders", "POST library
 
 /// What reads the whole database.
 priv const COPIES: [str; 2] = ["POST backup/create", "POST backup/restore"]
+priv const LYRICS: str = "GET audio/*/lyrics"
 
 /// What waits for GitHub, or looks at the server as `--report` does.
 priv const REPORTS: [str; 2] = ["POST peebee/report", "POST peebee/report/preview"]
@@ -434,7 +445,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) }
                 std.sync.Shared.with_mutex(state) { mut st => devices.heard(mut st, token, address) }
             }
-            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || listed(REPORTS, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || listed(REPORTS, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" || a.route == LYRICS {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }
