@@ -72,7 +72,7 @@ fn read_lists(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.o
         let refused: Option<u64> = .None
         let text: Option<str> = .None
         let asked = http.ClientRequest.get(url)
-        if (try http.Client.open(patient(move asked))) is .Ok(answer) {
+        if (try http.Client.open(patient(move asked, SILENCE_MS))) is .Ok(answer) {
             let (status, _, body) = answer.into_parts()
             defer http.Client.close_body_quiet(move body)
             if status == 200 {
@@ -172,7 +172,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         }
         let whole = false
         let asked = http.ClientRequest.get(url)
-        if (try http.Client.open(patient(move asked))) is .Ok(answer) {
+        if (try http.Client.open(patient(move asked, SILENCE_MS))) is .Ok(answer) {
             let (status, headers, body) = answer.into_parts()
             defer http.Client.close_body_quiet(move body)
             if status != 200 && !later(status) {

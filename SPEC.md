@@ -707,6 +707,10 @@ met, tighten it.
 Numbers are from one 2-core 2.1 GHz virtual machine. They only compare with others from the same
 machine, and `e2e/run.sh perf` refuses to mix them.
 
+`perf/bench.mjs ab` and `noise` accept a Git reference or an absolute path to an already-built
+Peebee executable for each input. The executable runs from its installed directory. Each
+measurement in these commands writes its results to a fresh temporary file.
+
 ---
 
 ## Hard days
@@ -917,6 +921,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-34953 | In our own player another track is heard within half a second, with its picture as in APP-34950, and the pictures go on meanwhile. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
+| APP-3519 | When the server gives nothing at all while somebody waits for a film, the player asks again after 5 s, then after 10 and 20, so that a server that is only slow gets its turn too. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
 | APP-3512 | When another film takes the place of the one that plays, the player opens it anew at the same place, and never mixes the two. |
 | APP-3513 | When the server refuses the film (401, 403, 404), the player stops and doesn't ask again. |
@@ -939,11 +944,13 @@ For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture
 uses spare room and does not settle the jump or start its sound. A hidden goal
 keeps its pictures until SHOW. After the final picture the helper waits.
-On a software H.264 or single-layer HEVC jump in MP4 or Matroska,
+On a software H.264 or single-layer HEVC jump in MP4, Matroska, or MPEG-TS,
 decoding may leave out unreferenced pictures well before the goal.
 If one of those pictures could be the answer or follow it, the helper
 repeats the jump with every picture. HEVC with temporal layers or
-unverified layer information decodes every picture.
+unverified layer information decodes every picture. A repeated seek
+in a recording starts at the same byte in the file. A seek with a supplied
+byte hint decodes every picture in MPEG-TS.
 For slider snapping in indexed MP4 or Matroska, the closest verified key
 picture within half a slider dot is the final picture. An equally close key
 before the goal wins. Without a qualifying key the helper seeks exactly and
