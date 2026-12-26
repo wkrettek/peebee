@@ -44,6 +44,7 @@ others, on Ubuntu too. For films in `/home/anna/Videos`, let Peebee pass through
 sudo setfacl -m u:peebee:x /home/anna
 ```
 
+In the app, type the whole path under **Find a folder**, `/home/anna/Videos`: Peebee can't list the folders before it.
 `sudo -u peebee ls /home/anna/Videos` shows whether that is enough. If `setfacl` is missing, install the package `acl`. When a
 scan meets a folder that it may not read, `journalctl -u peebee` names it.
 
