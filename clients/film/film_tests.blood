@@ -1,0 +1,32 @@
+namespace peebee.film
+
+test "a goal has the fixed offsets and padding of film.h" {
+    let b = goal(259, 1000000, -1, EXACT, 0)
+    assert b.len() == 128
+    assert std.bytes.load_u32_le(b, 0) == 2
+    assert std.bytes.load_u32_le(b, 4) == 1
+    assert std.bytes.load_u64_le(b, 8) == 259
+    assert std.bytes.load_u64_le(b, 16) == 1000000
+    assert std.bytes.load_u64_le(b, 24) == std.u64.MAX
+    for n in 32..128 { assert b.view_of()[n] == 0 }
+}
+
+test "a late return does not give up a newer loan" {
+    let b = message(BACK, 42)
+    b.put_u64_le(16, 11)
+    b.put_u32_le(24, 3)
+    b.put_u32_le(28, INPUT)
+    assert reply(b) is .Some(h) && h.run == 42 && h.kind == BACK
+    assert returned(b, Loan { serial: 11, slot: 3, pool: INPUT })
+    assert !returned(b, Loan { serial: 12, slot: 3, pool: INPUT })
+    assert !returned(b, Loan { serial: 11, slot: 3, pool: VIDEO })
+    assert reply(b.view_of()[0..0]) is .None
+    assert reply(b.view_of()[0..127]) is .None
+    b.push_byte(0)
+    assert reply(b) is .None
+    let bad = message(PICTURE, 1)
+    bad.put_u32_le(4, 2)
+    assert reply(bad) is .None
+    assert reply(message(OPEN, 1)) is .None
+    assert reply(message(14, 1)) is .None
+}
