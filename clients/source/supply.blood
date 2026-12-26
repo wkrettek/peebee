@@ -47,6 +47,12 @@ pub fn Supply.aim(mut s: Supply, mut core: peebee.film.Core, at_us: i64, back: u
     core.none_from = .Some(s.stretches.len() * APART)
     .Some(begins(s.stretches.len() - 1) * peebee.film.BLOCK)
 }
+/// How long a film in pieces is, by its list.
+pub fn Supply.lasts(s: Supply) -> i64 {
+    if s.pieces.is_empty() { return 0 }
+    let last = s.pieces[s.pieces.len() - 1]
+    last.at_us + last.lasts_us
+}
 /// When the piece begins that the film was opened with, by the list.
 pub fn Supply.opened_at(s: Supply) -> i64 { if s.stretches.is_empty() { 0 } else { s.pieces[s.stretches[0]].at_us } }
 
