@@ -283,6 +283,7 @@ pub struct State {
     pub sessions: Map<Id, Session> = Map.new()
     /// Every item, always in name order, so a list by name needs no sorting.
     pub items: Vec<Item> = []
+    pub artists: Map<music.Artist, Id> = Map.new()
     pub albums: Map<Id, music.Album> = Map.new()
     priv places: Map<Id, u64> = Map.new()
     /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
@@ -549,6 +550,7 @@ priv fn snug<T>(move v: Vec<T>) -> Vec<T> {
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
+    st.artists = Map.new()
     st.albums = Map.new()
     st.children = Map.new()
     st.episodes = Map.new()
@@ -559,6 +561,7 @@ priv fn State.arrange(mut st: State) {
         st.places.insert(it.id, i)
         for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
         add_one(mut st.children, it.parent)
+        if it.kind is .MusicArtist { st.artists.insert(music.Artist.of(it.library, it.name), it.id) }
         if it.kind is .Audio { music.collect(mut st.albums, it) }
         if !(it.kind is .Episode) { continue }
         order.push(i)

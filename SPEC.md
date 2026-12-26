@@ -457,6 +457,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 |---|---|
 | MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
 | MUSIC-2 | PlaybackInfo describes the original MP3 or FLAC and reports direct play for a matching audio profile. A player can read the file or a byte range at the static audio address or at the universal audio address when it asks for the original format. |
+| MUSIC-3 | Albums and songs link to the artists in their music library by name and ID. ArtistItems includes the performers, including guests. AlbumArtists names the album artist even on a guest's song. |
 
 ### Images
 

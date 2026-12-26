@@ -1298,7 +1298,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
 describe('scanning music', { concurrency: false }, () => {
   before(signedIn)
   after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
-  test('MUSIC-1 MUSIC-2 DIFF-790 scanning and playing original songs', async () => {
+  test('MUSIC-1 MUSIC-2 MUSIC-3 DIFF-790 scanning, browsing and playing original songs', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
     const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
       LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -1324,6 +1324,11 @@ describe('scanning music', { concurrency: false }, () => {
     const low = albums.find(i => i.Name === 'Low Water'), guest = songs.find(i => i.Name === 'The Ferry')
     assert.equal(low.RunTimeTicks, 160000000)
     assert.deepEqual(low.Artists.slice().sort(), ['Copper Finch', 'Reed Trio'])
+    const link = Name => ({ Name, Id: artists.find(i => i.Name === Name).Id })
+    for (const item of [...albums, ...songs]) {
+      assert.deepEqual(item.AlbumArtists, [link(item.AlbumArtist)])
+      assert.deepEqual(item.ArtistItems.slice().sort((a, b) => a.Name.localeCompare(b.Name)), item.Artists.slice().sort().map(link))
+    }
     assert.deepEqual(guest.Artists, ['Reed Trio'])
     assert.equal(guest.AlbumArtist, 'Copper Finch')
     assert.equal(guest.IndexNumber, 2)
