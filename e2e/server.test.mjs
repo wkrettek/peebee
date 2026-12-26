@@ -795,7 +795,7 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
     }
     await api.del('/Library/VirtualFolders?name=Light')
   })
-  test('HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 the right picture without an index, one in halves, and one with wide dots', async () => {
+  test('HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the right picture without an index, one in halves, and one with wide dots', async () => {
     // Black, and white from the 14th second on, with a keyframe every 5 s. So the piece that starts at 12 s begins black,
     // unless it begins with the keyframe at 15 s. The AVI has pictures that lean on later ones.
     const root = join(tmp, 'no-index'), make = (name, ending, ...how) => { mkdirSync(join(root, name), { recursive: true }); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', "color=black:s=64x64:r=10:d=20,drawbox=color=white:t=fill:enable='gte(t,14)'", '-f', 'lavfi', '-i', 'sine=300:d=20', '-g', '50', ...how, '-shortest', join(root, name, `${name}.${ending}`)]) }
@@ -821,6 +821,14 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
         const f = join(tmp, 'first.ts'); writeFileSync(f, await segment(api, p.segments[i]))
         const light = [...execFileSync('ffmpeg', ['-v', 'quiet', '-i', f, '-fps_mode', 'passthrough', '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])]
         assert.equal(light.length >= p.lengths[i] * 10 - 2 && light.slice(0, 15).every(x => x < 40), right, `${name} from ${from} s: ${light}`)
+      }
+      // The film's own keyframes are 5 s apart. The last piece is asked for first, as after a jump, so two ffmpegs make them.
+      for (const [GoesByPieceTimes, apart] of [[true, [5, 5, 5]], [false, differs({ jellyfin: [5, 5, 5], peebee: Array(19).fill(1) })]]) {
+        const p = await open(api, (await pick(api, (await find('Recorded')).Id, { ...BROWSER, DirectPlayProfiles: [], GoesByPieceTimes }, { EnableDirectPlay: false, EnableDirectStream: false })).TranscodingUrl), keys = []; let count = 0
+        for (const s of [...p.segments].reverse()) { const f = join(tmp, 'keys.ts'); writeFileSync(f, await segment(api, s)); for (const l of execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', f]).toString().trim().split('\n')) { count++; if (l.includes('K')) keys.push(parseFloat(l)) } }
+        const once = [...new Set(keys)].sort((a, b) => a - b); assert.deepEqual(once.slice(1).map((k, i) => Math.round(k - once[i])), apart, `${GoesByPieceTimes}: ${once}`)
+        // Jellyfin's pieces have some pictures twice.
+        assert.ok(differs({ jellyfin: count >= 200, peebee: count === 200 }), `${count} pictures`)
       }
     } finally { await api.del('/Library/VirtualFolders?name=No%20index') }
   })
