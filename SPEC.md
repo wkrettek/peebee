@@ -65,6 +65,21 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
+| DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
+| DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
+| DIFF-743 | Which languages the server itself can speak (`/Localization/Options`) | 105 | English | Its messages are only in English |
+| DIFF-744 | The countries to choose from | 140, without Ghana and Cuba | every country in ISO 3166 | People live in the others too |
+| DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
+| DIFF-750 | A playlist with films that someone may not see | shows them | leaves them out | A limit that a playlist gets around is none |
+| DIFF-751 | Someone else's private playlist, in `/Items?ids=` | gives its name | leaves it out | It is private |
+| DIFF-752 | A new collection with the name of one there is | empties that one and puts the new films in | is a second one | Nobody asked for the first to go |
+| DIFF-753 | Moving something past the end of a playlist | 500 | puts it last | There is nothing else that it could mean |
+| DIFF-754 | Sharing a playlist with nobody that is known, and a collection without a name | 500 | 404 and 400 | It's a wrong request, not a server fault |
+| DIFF-755 | An owner asking what someone else may do with a playlist (`/Playlists/ID/Users/ID`) | says what the owner may do | says what the other may do | That is the question |
+| DIFF-756 | Sharing a private playlist | 500 | shares it | That is what sharing is for |
+| DIFF-757 | Someone who was taken off a playlist that they could edit | can still edit it | can't any more (403) | The owner took them off |
+| DIFF-758 | A collection, by its ID, for someone who may not see collections | sends it, though no list has it | 404 | As for films (DIFF-800) |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
@@ -219,6 +234,14 @@ names, users and what anyone watches are never sent.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 | SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
+| SYS-740 | An administrator can change the server's settings (`/System/Configuration`, and groups such as `/System/Configuration/encoding`), and they survive a restart. What is left out goes back to the usual, what nobody knows is dropped, and something of the wrong kind is 400. Everyone who is signed in can read them, as apps do. |
+| SYS-741 | `ServerName` is what the server calls itself. Apps that look for servers on the network hear the new name after the next start. |
+| SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |
+| SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
+| SYS-744 | The languages and countries to choose from come with their ISO codes. |
+| SYS-745 | There are no plugins, so those lists are empty. |
+
+The other settings are kept and shown again, but do nothing yet.
 
 ### What existing apps ask for
 
@@ -299,7 +322,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 
 | ID | Behaviour |
 |---|---|
-| LIB-1 | An administrator can add a library with a name, a kind (`movies` or `tvshows`) and folders. |
+| LIB-1 | An administrator can add a library with a name, a kind (`movies`, `tvshows` or `mixed`) and folders. |
+| LIB-1120 | A mixed library shows films and series together. Leaving out the kind also makes a mixed library. A folder with seasons holds a series. A year in parentheses at the end of its name is left out of both the title and the production year. A loose video is a film even with an episode number in its name. The home view leaves out `CollectionType`. |
 | LIB-2 | A folder that doesn't exist is 400, and the library is not added. |
 | LIB-3 | Starting a scan answers at once, and the scan runs in the background. |
 | LIB-4 | A scan adds new files and removes deleted ones. |
@@ -323,13 +347,13 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-19 | A file or folder may have any name. One that looks like a command, SQL, HTML, an option or an address is listed as it is written, plays, and does nothing else. |
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
 | LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
-| LIB-781 | Without a plot, the description inside an MP4 supplies it. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
+| LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
 
 ### Browsing
 
 | ID | Behaviour |
 |---|---|
-| BROWSE-1 | Each library is a view with a name and a kind. |
+| BROWSE-1 | Each library is a view with a name and, unless mixed, a kind. |
 | BROWSE-2 | A library's direct children are films or shows, not episodes. |
 | BROWSE-3 | Sorting by name ignores a leading "A", "An" or "The", and works in both directions. |
 | BROWSE-4 | Sorting by year works. |
@@ -358,6 +382,18 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-1132 | `seasonId` counts more than `season`, for an app that sends both. Seasons can be only the specials, or all but those. |
 | BROWSE-1133 | `filters` can ask for files only (`IsNotFolder`) or for shows and seasons only (`IsFolder`), and "Continue watching" can be searched. |
 
+### Playlists and collections
+
+| ID | Behaviour |
+|---|---|
+| LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. An ID that isn't there is 400 for a new one, and left out when it is added later. |
+| LIST-2 | More can be put into a playlist at the end or at a position, moved, and taken out. Taking out a film takes it out everywhere. |
+| LIST-3 | Everyone sees a playlist, unless it is private: then it is 404 for all but its owner and those it is shared with, administrators too. Only the owner, and those who may edit it, can change it (403). Only the owner can share it. |
+| LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |
+| LIST-5 | A playlist is deleted by its owner or an administrator, and a collection by an administrator. For others that is 401. The films stay. |
+| LIST-6 | Playlists and collections are on the home screen as soon as there is one to see, and lists of these kinds (`Playlist`, `BoxSet`) have them. A film names the collections that it is in (`/Items/ID/Collections`). |
+| LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, or in the order that was asked for. With an ID that isn't there it is 400. |
+
 ### Shows
 
 | ID | Behaviour |
@@ -376,6 +412,12 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-11 | Episodes are found in folders of their own, inside a season's or right in the show's. A video that is alone in such a folder may leave its number to the folder's name. In a folder that names no season, only files that name season and episode count. |
 | SHOW-12 | Episodes named as anime usually is, `[Group] Name - 05 [1080p]`, are numbered, also as `05v2` and with `_` for spaces. |
 | SHOW-13 | A file that holds several episodes, such as `S01E01-E02`, `S01E03E04` or `1x05-06`, says which is the last in `IndexNumberEnd`. |
+
+### Music
+
+The test library in `music/` has four tracks on three albums by two album artists.
+One track has a guest artist. The filenames leave out the titles so that a test can
+tell whether the scanner read the tags. Each track plays a different steady tone.
 
 ### Images
 
@@ -668,7 +710,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. Playlists and collections aren't libraries, and have no button yet. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type. With none, it says "Nothing found". |
@@ -773,7 +815,7 @@ client, and never includes a password.
 
 ## Not specified yet
 
-Each needs its own section here before any code: music, photos and live TV; collections and playlists;
+Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and

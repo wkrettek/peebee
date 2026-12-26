@@ -674,7 +674,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                     a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
                 }
                 for i in 0..items.len() {
-                    if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
+                    // There is no screen for playlists and collections yet.
+                    if items.at_view(i) is .Some(x) && text(x, "CollectionType") != "playlists" && text(x, "CollectionType") != "boxsets" { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }

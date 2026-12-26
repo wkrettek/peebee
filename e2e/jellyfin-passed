@@ -9,6 +9,7 @@ b0210ee9d78f7d70 SYS-2 ping is open, full info is not
 eaa779a8432facca SYS-4 an unknown path is 404
 c639a44f4979510b SYS-6 other origins may call the API
 ec7bb773ad699526 SYS-8 however a body arrives
+48887ac78ee3d2c8 SYS-744 SYS-745 DIFF-743 DIFF-744 what the dashboard offers to choose from
 44183d0fe8f4714e SYS-7 / leads to the web client
 47cf2ba1d8b68ff9 APPS-1 what is asked before signing in
 3ab49445f3f3e472 APPS-2 settings are kept for each user and app
@@ -86,6 +87,8 @@ facf94b303cb4729 SHOW-1 seasons and episodes are in order
 f8e99af78dc7aacb DIFF-760 DIFF-761 the quality and the kind of a smaller picture
 fc53f83dba6413d5 DIFF-13 item IDs on another server with the same files
 fc60589c1b804dcf IMG-2 a missing image is 404
+fee49d0bdf865713 LIB-1120 leaving out the kind also makes a mixed library
+64382a19705950b2 LIB-1120 films and shows share a mixed library
 3804f2cee622d0f4 PLAY-1 the file arrives unchanged
 d9857e07f5fd96a6 PLAY-2 byte ranges are exact
 0480fdd6298f58e9 PLAY-3 a range past the end is 416
@@ -141,7 +144,7 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
-449797205d202271 LIB-780 LIB-781 film titles, years and plots from disk
+28a8059b4a48e6c6 LIB-780 LIB-781 film titles, years and plots from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
 963fde07bfc0e59e VER-3 each version by its own ID
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
@@ -163,6 +166,7 @@ dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
 e850a130b0251502 WATCH-1220 DIFF-1220 setting what is kept about an item
 f058f73467b055a5 WATCH-2 favourites
 986536f6b06a2a96 WATCH-3 where a long film is stopped decides what is kept
+03475a60194a8ff1 SYS-740 SYS-741 SYS-742 SYS-743 DIFF-740 DIFF-741 DIFF-742 DIFF-745 the settings
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way
 9301579ba8390700 DIFF-14 progress from before the start
@@ -185,8 +189,8 @@ dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 1a249121eeebcbaa LIVE-2 keeping it open
-c3cff13cd662a231 LIVE-3 what is watched on one device is heard on the others
-05744f97c50c02b7 DIFF-25 a show hears that its episode was watched
+d85b11216fb7557c LIVE-3 what is watched on one device is heard on the others
+810652f9ee67b853 DIFF-25 a show hears that its episode was watched
 27336fd7fbf4113f LIVE-4 signing out closes the socket
 6d8674d80aa60483 LIVE-5 broken messages harm nobody else
 40c11f832a4ad613 USER-1 an administrator adds a user who is not one
@@ -215,6 +219,10 @@ ab0920d216f96179 DIFF-800 DIFF-803 a hidden film by its ID, and what is in a hid
 def55b34d38113a6 LIMIT-10 only certain devices
 0baa96e0767e231e DIFF-807 wrong passwords lock nobody out
 0394829bb02fb56e LIMIT-2 switching someone off
+ec45c67bd134707a LIST-1 LIST-2 making and changing a playlist
+e8ae30b5fc9874ba LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it
+dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
+505ec1869b20f484 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
 302bc3922cad3657 LIMIT-6 films without a rating
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
@@ -235,7 +243,7 @@ ebaa1943aa23ae2a SHOW-6 SHOW-7 DIFF-20 episodes named in other ways
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 182841d8cb373d66 SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
-50be9e7aef679f28 SYS-5 everything survives a restart
+6eed651af7003a27 SYS-5 everything survives a restart
 8b15a786e5bfb5e9 LIB-9 DIFF-18 a drive that is not there
 205f1359399557f3 LIB-10 films in folders within folders
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder

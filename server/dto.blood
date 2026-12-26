@@ -58,10 +58,11 @@ pub fn session(mut j: peebee.J, id: peebee.Id, u: peebee.User, s: peebee.Session
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-/// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false }
+/// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
+/// where apps name it by the item's own ID, as in Jellyfin.
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false }
 /// Two with the same name say the same about every item.
-pub fn Detail.name(d: Detail) -> str { "${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
+pub fn Detail.name(d: Detail) -> str { "${if d.entry { "entry " } else { "" }}${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -83,8 +84,8 @@ pub fn view(mut j: peebee.J, l: peebee.Library, user: peebee.Id, st: peebee.Stat
     j.s("Name", l.name)
     j.id("ServerId", st.server)
     j.id("Id", l.id)
-    j.s("Type", "CollectionFolder")
-    j.s("CollectionType", l.kind)
+    j.s("Type", if l.kind == "playlists" { "UserView" } else { "CollectionFolder" })
+    if !l.mixed() { j.s("CollectionType", l.kind) }
     j.s("SortName", peebee.names.sort_name(l.name))
     j.b("IsFolder", true)
     j.s("MediaType", "Unknown")
@@ -95,6 +96,34 @@ pub fn view(mut j: peebee.J, l: peebee.Library, user: peebee.Id, st: peebee.Stat
     nothing(mut j)
     j.all(["CanDelete", "CanDownload"], false)
     unknown(mut j, l.id)
+    j.close("}")
+}
+
+/// A playlist or a collection.
+pub fn list(mut j: peebee.J, l: peebee.lists.List, user: peebee.Id, st: peebee.State) {
+    let id = peebee.Id.parse(l.id) ?? user
+    let inside = st.inside(l, user)
+    let ticks: i64 = 0
+    for n in inside { ticks += st.items[n].media.ticks }
+    j.open("{")
+    j.s("Name", l.name)
+    j.id("ServerId", st.server)
+    j.id("Id", id)
+    j.s("Type", l.kind())
+    j.s("SortName", peebee.names.sort_name(l.name))
+    j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: l.added }))
+    j.b("IsFolder", true)
+    j.s("MediaType", if l.set { "Unknown" } else { "Video" })
+    j.s("LocationType", "FileSystem")
+    j.id("ParentId", st.shelf(l.set))
+    j.n("ChildCount", inside.len().to_i64())
+    if !l.set { for name in ["RunTimeTicks", "CumulativeRunTimeTicks"] { j.n(name, ticks) } }
+    user_data(mut j, id)
+    j.raw("ImageTags", "{}")
+    nothing(mut j)
+    j.b("CanDelete", if st.user(user) is .Some(u) { u.admin || l.owner == user.hex() } else { false })
+    j.b("CanDownload", false)
+    unknown(mut j, id)
     j.close("}")
 }
 
@@ -208,6 +237,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     j.id("ServerId", st.server)
     j.id("Id", i.id)
     j.s("Type", i.kind.name())
+    if d.entry { j.id("PlaylistItemId", i.id) }
     j.b("IsFolder", !plays)
     j.s("MediaType", if plays { "Video" } else { "Unknown" })
     j.s("LocationType", "FileSystem")
