@@ -46,7 +46,12 @@ static int send_part(Voice *v) {
     while (done < v->filled) {
         unsigned n = FFMIN(v->filled - done, size - v->place % size);
         pthread_mutex_lock(&lock);
-        while (!stale(&v->reader) && v->place + n - released > size) pthread_cond_wait(&changed, &lock);
+        while (!stale(&v->reader) && v->place + n - released > size) {
+            if (!sung.waits) pthread_cond_broadcast(&changed);
+            sung.waits = 1;
+            pthread_cond_wait(&changed, &lock);
+        }
+        sung.waits = 0;
         int is = stale(&v->reader);
         pthread_mutex_unlock(&lock);
         if (is) break;

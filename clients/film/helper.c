@@ -48,8 +48,9 @@ static int64_t wanted[2] = {-1, -1};
 typedef struct { uint64_t run, voice; int64_t at, hint; int32_t track; } Tune;
 static Tune tune;
 static uint64_t settled, released;
-/* How far the sound of a run was made, and whether that was all of it. */
-static struct { uint64_t run; int64_t to; int over; } sung;
+/* How far the sound of a run was made, whether that was all of it, and
+ * whether it waits for the app to take some. */
+static struct { uint64_t run; int64_t to; int over, waits; } sung;
 static unsigned sounds;
 static int64_t origin, picture_byte;
 /* Only the video decoder spends picture numbers, also across reopens. */

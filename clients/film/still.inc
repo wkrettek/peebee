@@ -47,11 +47,14 @@ static void black(unsigned slot, uint64_t number, uint64_t run, int64_t at, unsi
 
 /* With the lock held: whether a picture is due at `at`, 0 if only the sound
  * can say, or -1 if the song is over. What a song says of its length is
- * often a guess, so the sound itself has the last word. */
+ * often a guess, so the sound itself has the last word. Without speakers
+ * the app takes no sound. The room for it is longer than the app's pictures
+ * reach, so sound that waits and still lies behind them is not wanted. */
 static int song_goes_on(uint64_t run, int64_t at, int64_t duration) {
     if (!ring) return at < duration ? 1 : -1;
     if (sung.run == run && sung.over) return at < sung.to ? 1 : -1;
-    return at < duration || (sung.run == run && at < sung.to);
+    if (at < duration || (sung.run == run && at < sung.to)) return 1;
+    return sung.run == run && sung.waits ? -1 : 0;
 }
 
 /* Answers every goal, and never returns. */
