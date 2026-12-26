@@ -4,14 +4,13 @@
 
 A media server and clients in [Blood](https://github.com/anomalyco/blood) that speak Jellyfin's API.
 
-The server lists and plays films and shows, converts them for devices that need it, and can take over from Jellyfin.
-Watch in a browser or with the Linux app.
+**Status:** on the way to 0.1.0, and there is no release yet. The server lists and plays films and shows, converts them
+for devices that need it, and takes over from Jellyfin. There are a web client and a Linux client.
 [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 
 ## Try the server locally
 
-Get the Linux server archive from [Releases](https://github.com/wkrettek/peebee/releases) and install FFmpeg.
-[Installing](docs/installing.md) also explains how to build the archive if there is no release yet.
+Get the Linux server archive and install FFmpeg as described in [Installing](docs/installing.md).
 Unpack the archive and run this from the unpacked folder.
 
 ```sh

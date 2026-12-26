@@ -17,7 +17,11 @@ If you already use Jellyfin, start with [Moving from Jellyfin](moving-from-jelly
 Take the newest `peebee-0.1.0-linux-x86-64.tar.gz` from [Releases](https://github.com/wkrettek/peebee/releases). If there is
 none yet, run `tools/archive.sh` in the repository, then `cd build`.
 
+Keep the matching `.sha256` file beside the archive. Download both from the same release. The local build makes both.
+Check the archive before unpacking it. Stop if the check fails.
+
 ```sh
+sha256sum -c peebee-0.1.0-linux-x86-64.tar.gz.sha256
 tar xzf peebee-0.1.0-linux-x86-64.tar.gz
 cd peebee-0.1.0-linux-x86-64
 sudo ./install.sh

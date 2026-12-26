@@ -18,9 +18,7 @@ cd peebee-VERSION-linux-x86-64
 Open http://127.0.0.1:8099 on that computer and make the first account. Ctrl+C stops the server.
 
 **Already using Jellyfin?** [Try a copy first](https://github.com/wkrettek/peebee/blob/vVERSION/docs/moving-from-jellyfin.md#try-it-on-a-copy-first).
-You can go back, but Jellyfin won't know what you watched in Peebee. Before updating Peebee, read
-[Updating and going back](https://github.com/wkrettek/peebee/blob/vVERSION/docs/updating.md).
+You can go back, but Jellyfin won't know what you watched in Peebee.
 
-[Report a problem](https://github.com/wkrettek/peebee/issues/new) with the version, what you did and what happened.
-For playback, include the [technical details](https://github.com/wkrettek/peebee/blob/vVERSION/docs/desktop-app.md#report-a-playback-problem).
-Leave out names, paths and sign-in details.
+Before an update, read `docs/updating.md`. Peebee copies its database before it changes it.
+
