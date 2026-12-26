@@ -161,3 +161,15 @@ test('APP-34951 a film is heard in the language of the person, and as the file t
     await set({}); assert.deepEqual(await heard(), { says: false, loud: true, file: true }, 'the usual one, the second')
   } finally { await set({}) }
 })
+
+test('APP-1191 a film from a phone is upright', { timeout: 30000 }, async () => {
+  // Blue, with red in the corner where its first row begins. Three quarters clockwise bring that corner to the lower left.
+  const own = mkdtempSync(join(tmpdir(), 'phone-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', ...a], { maxBuffer: 1e8 }), api = await new Api(server.url).as('player')
+  mkdirSync(join(own, 'Phone')); ff('-f', 'lavfi', '-i', 'color=blue:s=640x360:r=25:d=5,drawbox=0:0:320:180:red:fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(own, 'flat.mp4')); ff('-display_rotation', '90', '-i', join(own, 'flat.mp4'), '-c', 'copy', join(own, 'Phone/Phone.mp4')); rmSync(join(own, 'flat.mp4'))
+  try {
+    await addLibrary(api, 'Phones', 'movies', own); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.Name === 'Phone' && i.RunTimeTicks))
+    await app.click('Back', 'button'); await app.see('Phones', { role: 'button' }); await app.click('Phones', 'button'); await app.click('Phone', 'button'); await app.click('Play', 'button')
+    const shot = join(own, 'shot.png'), corners = async () => { await app.screenshot(shot); const d = ff('-i', shot, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'); return [[540, 180], [740, 180], [540, 540], [740, 540], [200, 360]].map(([x, y]) => { const [r, , b] = d.subarray((y * 1280 + x) * 3); return r > 150 ? 'red' : b > 150 ? 'blue' : 'black' }).join(' ') }
+    await until('the film, upright', async () => { const c = await corners(); if (c !== 'blue blue red blue black') throw Error(c); return true }, 5000)
+  } finally { await api.del('/Library/VirtualFolders?name=Phones'); rmSync(own, { recursive: true, force: true }) }
+})
