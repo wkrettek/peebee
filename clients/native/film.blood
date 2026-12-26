@@ -15,6 +15,10 @@ struct Own {
     at: i64 = 0, ns: u64 = 0, rolling: bool = false
     /// Whether it should play, as soon as it can, and how many seconds of film go by in one.
     going: bool = false, fast: f64 = 1.0
+    /// How much faster the clock goes than it should, so that the pictures meet the sound.
+    bend: f64 = 0.0, bent: u64 = 0
+    /// What the sound has to hear of: a jump, or that the clock was set.
+    leapt: bool = false, tuned: bool = false
     /// The pictures that come next, where the film's last picture ends, and whether there are no more.
     next: Vec<peebee.film.Picture> = [], until: i64 = 0, over: bool = false
     /// The data is late, and the clock stands.
@@ -85,14 +89,17 @@ fn Own.settle(mut f: Own) {
     f.due = 0
     f.alert = -1.0
     f.pace.start()
+    f.leapt = true
 }
+/// Seconds of film in one.
+fn Own.rate(f: Own) -> f64 { f.fast * (1.0 + f.bend) }
 
 fn Own.place(f: Own, now: u64) -> i64 {
-    if f.rolling { f.at + ((now - std.num.min(f.ns, now)).to_f64() / 1000.0 * f.fast).to_i64() } else { f.at }
+    if f.rolling { f.at + ((now - std.num.min(f.ns, now)).to_f64() / 1000.0 * f.rate()).to_i64() } else { f.at }
 }
 /// When the film will be at `at`.
 fn Own.when(f: Own, at: i64) -> u64 {
-    let ahead = (at - f.at).to_f64() * 1000.0 / f.fast
+    let ahead = (at - f.at).to_f64() * 1000.0 / f.rate()
     if ahead >= 0.0 { f.ns + ahead.to_u64() } else { f.ns - std.num.min((-ahead).to_u64(), f.ns) }
 }
 
@@ -101,6 +108,8 @@ fn Own.roll(mut f: Own, at: i64) needs { std.sys.Clock } {
     f.at = at
     f.ns = std.sys.Clock.now()
     f.rolling = true
+    f.bend = 0.0
+    f.tuned = true
     f.starved = false
     f.told = 0
     f.pace.start()
@@ -110,6 +119,7 @@ fn Own.pause(mut f: Own) needs { std.sys.Clock } {
     f.at = f.place(std.sys.Clock.now())
     f.going = false
     f.rolling = false
+    f.tuned = true
     f.due = 0
 }
 fn Own.resume(mut f: Own) needs { std.sys.Clock } {
@@ -121,6 +131,7 @@ fn Own.hurry(mut f: Own, rate: f64) needs { std.sys.Clock } {
     f.at = f.place(now)
     f.ns = now
     f.fast = rate
+    f.tuned = true
 }
 
 /// Shows what is due of the pictures that follow, and says where the film is. Gives whether a picture went up.
@@ -157,6 +168,7 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
         if f.over {
             f.at = f.until
             f.rolling = false
+            f.tuned = true
             f.going = false
             news.push(.Media { now: .Ended, at: f.until.to_f64() / 1000000.0 })
             return drawn
@@ -164,6 +176,7 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
         if at - f.until >= (GAP_NS / 1000).to_i64() {
             f.at = f.until
             f.rolling = false
+            f.tuned = true
             f.starved = true
             news.push(.Media { now: .Waiting, at: f.at.to_f64() / 1000000.0 })
             return drawn

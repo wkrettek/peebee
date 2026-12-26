@@ -1,4 +1,4 @@
-/// The sound of a film from the helper to the speakers. The thread that plays it runs `peebee.sound.play`.
+/// The sound of a film from the helper to the speakers. `voice` is the thread that plays it.
 namespace peebee.native
 
 /// Hands over the sound that waits, as far as there is room. Anything that is too much is taken the next time.
@@ -8,5 +8,55 @@ fn pour(joint: u64, mut core: peebee.film.Core, ear: std.sync.Shared<std.sync.Mu
         let some: Vec<f32> = Vec.filled(h.frames * 2, 0.0f32)
         if peebee.film.JointHost.sound(joint, h.place, mut some.view_of_mut()) == 0 { std.sync.Shared.with_mutex(ear, { mut e => e.give(h.at_us, some.view_of()) }) }
         core.took_sound()
+    }
+}
+
+/// How often the pictures' clock is compared with the sound.
+priv const STEER_NS: u64 = 100_000_000
+
+/// Tells the sound where the film is, hands over what there is of it, and bends the pictures' clock towards it.
+fn Own.sing(mut f: Own, ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, ring: std.os.Fd) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost } {
+    let now = std.sys.Clock.now()
+    if f.leapt {
+        // `now` comes after a pause too, when the clock says nothing.
+        let at = f.at
+        let on = f.on
+        std.sync.Shared.with_mutex(ear) { mut e =>
+            e.jump(peebee.sound.Line { at, since: now.to_i64(), speed: 0.0 })
+            e.over = !on
+        }
+    }
+    if f.on && f.opened && !f.broken {
+        pour(f.joint, mut f.core, ear)
+        // It should know at once that there is room again.
+        while f.core.speech() is .Some(words) {
+            if peebee.film.JointHost.send(f.joint, words.view_of()) <= 0 { break }
+            f.core.heard()
+        }
+    }
+    let steers = f.rolling && now - f.bent >= STEER_NS
+    if steers {
+        f.bent = now
+        if std.sync.Shared.with_mutex(ear, { mut e => e.off() }) is .Some(off) {
+            let l = peebee.sound.Line { at: f.at, since: f.ns.to_i64(), speed: f.fast, bend: f.bend }.steer(off, now.to_i64())
+            f.at = l.at
+            f.ns = now
+            f.bend = l.bend
+        } else { steers = false }
+    }
+    if f.leapt || f.tuned || steers {
+        let line = peebee.sound.Line { at: f.at, since: if f.rolling { f.ns.to_i64() } else { now.to_i64() }, speed: if f.rolling { f.fast } else { 0.0 }, bend: f.bend }
+        std.sync.Shared.with_mutex(ear, { mut e => e.line = line })
+    }
+    // A bend is nothing to wake it for.
+    if f.leapt || f.tuned { let _ = try std.sys.Net.send(ring, b"!") }
+    f.leapt = false
+    f.tuned = false
+}
+
+/// Plays the sound of one film after the other. In between it sleeps, and no sound server hears of it.
+fn voice(ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, bell: std.os.Fd, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { peebee.sound.Pulse } {
+    while !std.sync.Shared.with_mutex(booth, { mut b => b.closing }) {
+        if std.sync.Shared.with_mutex(ear, { mut e => e.over }) { peebee.sound.Pulse.nap(bell.borrow().raw_fd(), -1) } else { peebee.sound.play(ear, bell.borrow()) }
     }
 }
