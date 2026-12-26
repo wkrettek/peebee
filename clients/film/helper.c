@@ -127,7 +127,7 @@ static void receive(FilmMessage m) {
             tune = (Tune){ m.run, m.goal.voice, 0, m.goal.byte_hint, m.goal.track };
             // A prepared goal is never previewed, even if SHOW arrives
             // before the decoder wakes up to process the goal.
-            preview_allowed = m.goal.show && (m.goal.mode == FILM_EXACT || m.goal.mode == FILM_GLANCE);
+            preview_allowed = m.goal.show && m.goal.mode <= FILM_GLANCE;
         }
         break;
     case FILM_TRACK:
@@ -452,7 +452,7 @@ static void preview_key(Film *f, int64_t target);
 
 /* Keep the last whole frame at or before the goal. If deciding which
  * one required reading another, that is the first picture of playback. */
-static int decode_to(Film *f, int64_t target, int before_first) {
+static int decode_to(Film *f, int64_t target, int before_first, int preview) {
     f->draining = 0;
     avcodec_flush_buffers(f->codec);
     if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
@@ -485,7 +485,7 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         av_frame_unref(f->best);
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
-        if (f->best->flags & AV_FRAME_FLAG_KEY) preview_key(f, target);
+        if (preview && (f->best->flags & AV_FRAME_FLAG_KEY)) preview_key(f, target);
         if (us >= target) {
             if (us > target) f->flags |= FILM_NEAREST;
             return FOUND;
@@ -546,7 +546,80 @@ static int64_t find_key(Film *f, int64_t ts, int64_t *time) {
     return FFMAX(key, 0);
 }
 
-static int jump(Film *f, int64_t target, int64_t hint) {
+typedef struct {
+    int64_t indexed, pos, at;
+    int flags;
+} SnapKey;
+enum { SNAP_UNUSED, SNAP_RESEEK, SNAPPED };
+
+static SnapKey index_key(AVStream *v, int64_t ts, int flags) {
+    const AVIndexEntry *e = avformat_index_get_entry_from_timestamp(v, ts, flags);
+    return e && (e->flags & AVINDEX_KEYFRAME) ?
+        (SnapKey){ .indexed = e->timestamp, .pos = e->pos, .flags = AVSEEK_FLAG_BACKWARD } :
+        (SnapKey){ .indexed = AV_NOPTS_VALUE };
+}
+
+/* MOV indexes decode times. Read just the indexed packet to get its
+ * presentation time, with the same stream clock as the decoded picture. */
+static int64_t key_pts(Film *f, SnapKey *key, int flags) {
+    if (replaced(f) || seek_to(f, key->indexed, flags) < 0) return AV_NOPTS_VALUE;
+    for (unsigned i = 0; i < 64 && !replaced(f); ++i) {
+        if (av_read_frame(f->format, f->packet) < 0) break;
+        int video = f->packet->stream_index == f->video->index;
+        int64_t pts = (f->packet->flags & AV_PKT_FLAG_KEY) && f->packet->pos == key->pos ?
+            f->packet->pts : AV_NOPTS_VALUE;
+        av_packet_unref(f->packet);
+        if (video) {
+            if (pts != AV_NOPTS_VALUE) key->flags = flags;
+            return pts;
+        }
+    }
+    return AV_NOPTS_VALUE;
+}
+
+static int snap_time(Film *f, SnapKey *key, int mov) {
+    int64_t pts = key->indexed;
+    // The seek API interprets its argument as presentation time, so a
+    // backwards seek at the indexed DTS can land a whole group earlier.
+    if (mov) {
+        pts = key_pts(f, key, 0);
+        if (pts == AV_NOPTS_VALUE) pts = key_pts(f, key, AVSEEK_FLAG_BACKWARD);
+    }
+    if (pts == AV_NOPTS_VALUE) return 0;
+    int64_t us = av_rescale_q(pts, f->video->time_base, AV_TIME_BASE_Q);
+    return !__builtin_sub_overflow(us, f->origin, &key->at) && key->at >= 0;
+}
+
+static int try_snap(Film *f, int64_t ts, int64_t target, int64_t slack, int mov) {
+    AVStream *v = f->video;
+    SnapKey keys[4] = {index_key(v, ts, AVSEEK_FLAG_BACKWARD), index_key(v, ts, 0)};
+    unsigned sides = keys[0].indexed == keys[1].indexed ? 1 : 2, count = sides;
+    int fallback = mov ? SNAP_RESEEK : SNAP_UNUSED;
+    // An entry exactly at ts might show on the other side of the goal.
+    // Also check the adjacent key on that side when MOV reorders a group.
+    int64_t distance = INT64_MAX;
+    SnapKey *best = NULL;
+    for (unsigned i = 0; i < count; ++i) {
+        SnapKey *k = &keys[i];
+        if (k->indexed == AV_NOPTS_VALUE) continue;
+        if (!snap_time(f, k, mov)) return fallback;
+        if (mov && i == 0 && k->at > target && k->indexed > INT64_MIN + 1)
+            keys[count++] = index_key(v, k->indexed - 1, AVSEEK_FLAG_BACKWARD);
+        if (mov && i == sides - 1 && k->at < target && k->indexed < INT64_MAX)
+            keys[count++] = index_key(v, k->indexed + 1, 0);
+        int64_t gap = k->at <= target ? target - k->at : k->at - target;
+        if (gap <= slack && (!best || gap < distance || (gap == distance && k->at < best->at))) {
+            best = k;
+            distance = gap;
+        }
+    }
+    if (!best) return fallback;
+    if (seek_to(f, best->indexed, best->flags) < 0) return SNAP_RESEEK;
+    return decode_to(f, best->at, 0, 0) == FOUND && f->time == best->at &&
+        (f->best->flags & AV_FRAME_FLAG_KEY) ? SNAPPED : SNAP_RESEEK;
+}
+
+static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     AVFormatContext *s = f->format;
     AVStream *v = f->video;
     int64_t when;
@@ -565,13 +638,13 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     if (!strcmp(s->iformat->name, "mpegts")) {
         int64_t shows = INT64_MIN, at = hint >= 0 ? hint : before_first ? 0 : find_key(f, ts, &shows);
         if (at >= limits.open.size || seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
-        int result = decode_to(f, target, before_first);
+        int result = decode_to(f, target, before_first, 1);
         // As below: what looks like damage may only be an open GOP.
         if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST) && f->time > target)) && at && hint < 0) {
             at = shows == INT64_MIN ? 0 : find_key(f, shows - 1, &shows);
             f->flags = FILM_FINAL;
             if (seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
-            result = decode_to(f, target, 0);
+            result = decode_to(f, target, 0, 1);
         }
         return result == FOUND;
     }
@@ -579,7 +652,8 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     /* MP4 indexes keyframes by decode time. With an open GOP a keyframe
      * chosen there can show after the goal. Retry from one keyframe back. */
     int64_t earlier = AV_NOPTS_VALUE;
-    if (!before_first && strstr(s->iformat->name, "mp4")) {
+    int mov = strstr(s->iformat->name, "mp4") != NULL;
+    if (!before_first && mov) {
         const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
         if (at && at->timestamp > INT64_MIN + 1) {
             const AVIndexEntry *prev = avformat_index_get_entry_from_timestamp(v, at->timestamp - 1,
@@ -588,13 +662,22 @@ static int jump(Film *f, int64_t target, int64_t hint) {
         }
     }
     if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
-    int result = decode_to(f, target, before_first);
+    if (slack > 0 && !before_first && (s->duration <= 0 || target < s->duration) &&
+        (mov || strstr(s->iformat->name, "matroska"))) {
+        int snapped = try_snap(f, ts, target, slack, mov);
+        if (snapped == SNAPPED) return 1;
+        // An uncertain key must not change the exact seek or its decoder.
+        f->flags = FILM_FINAL;
+        f->retry_serial = 0;
+        if (snapped == SNAP_RESEEK && (replaced(f) || seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0)) return 0;
+    }
+    int result = decode_to(f, target, before_first, 1);
     // Missing references on the leading B frames of an open GOP can
     // look like damage. Try the earlier key before settling for NEAREST.
     if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST))) &&
         earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
         f->flags = FILM_FINAL;
-        result = decode_to(f, target, 0);
+        result = decode_to(f, target, 0, 1);
     }
     return result == FOUND;
 }
@@ -687,7 +770,8 @@ static void reopen(Film *f) {
 }
 
 static int seek_picture(Film *f, FilmMessage next) {
-    if (jump(f, next.goal.at_us, next.goal.byte_hint)) return 1;
+    int64_t slack = next.goal.mode == FILM_SNAP ? next.goal.slack_us : 0;
+    if (jump(f, next.goal.at_us, next.goal.byte_hint, slack)) return 1;
     if (!f->retry_serial) return 0;
     // Strict H.264 frame workers can keep rejecting references after
     // entering an open GOP. Use one worker for this film, with the same
@@ -701,7 +785,7 @@ static int seek_picture(Film *f, FilmMessage next) {
     pthread_mutex_lock(&lock);
     int current = goal.run == next.run;
     pthread_mutex_unlock(&lock);
-    return current && jump(f, next.goal.at_us, next.goal.byte_hint);
+    return current && jump(f, next.goal.at_us, next.goal.byte_hint, slack);
 }
 
 static int fits(unsigned count, unsigned bytes) {
