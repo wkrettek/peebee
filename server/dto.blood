@@ -24,7 +24,7 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.b("IsAdministrator", u.admin)
     j.all(["EnableUserPreferenceAccess", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableAllChannels"], true)
     peebee.rights.write(mut j, u.rights, u.admin)
-    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
+    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
     j.lists(["EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
     j.n("InvalidLoginAttemptCount", 0)
     j.n("LoginAttemptsBeforeLockout", -1)

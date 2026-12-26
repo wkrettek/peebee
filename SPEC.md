@@ -73,6 +73,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-724 | A code is confirmed a second time | 500 | 409 | It isn't the server's fault |
 | DIFF-725 | A code was confirmed for someone who has been switched off since | signs them in | 403 | As with a password |
 | DIFF-726 | An administrator confirms a code for somebody else | signs the device in as them | 403 | As for all that belongs to a user (DIFF-16) |
+| DIFF-727 | An app is told to play something that its user may not see | tells it to play that | leaves it out | It couldn't play it, and its ID and tracks are nobody's business |
+| DIFF-728 | An app is told to play something that isn't there, or an empty list | tells it to play nothing | 404 | Whoever pressed the button should hear that nothing will come |
+| DIFF-729 | An app that hasn't opened its socket is told something | 204, and nobody hears it | 404 | The same |
 | DIFF-730 | Someone whom the others needn't wait for (`SetIgnoreWait`) has to load | everyone stops, and only goes on when that device says so | the others go on | That is what they asked for |
 | DIFF-731 | A group is asked to go to something that isn't in its list | no film is the current one any more, and nobody hears of it | nothing changes | The list may just have changed |
 | DIFF-732 | A photo that says it has to be turned, as phones save them, in a smaller size | lies on its side | the whole photo, which says so still | It is seen the right way up |
@@ -215,7 +218,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 |---|---|
 | MOVE-1 | Film, show and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
-| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
+| MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all, or tell other people's devices what to do. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
@@ -318,6 +321,10 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | AUTH-726 | Quick Connect signs a device in without typing a password there. The device shows a code of six digits. Somebody who is signed in elsewhere confirms it (`/QuickConnect/Authorize`), and the device is signed in as them. |
 | AUTH-727 | Until its code is confirmed, the device can't sign in. A wrong or used code, or one that is ten minutes old, does nothing. |
 | AUTH-728 | An administrator can switch Quick Connect off. Then no code is given out, confirmed or used. |
+| AUTH-729 | An app can be told what to do by another, for example a television by a telephone. It has to say that it wants that (`SupportsMediaControl`), and to have its socket open. `/Sessions` says which ones can, and `controllableByUserId` lists only those that somebody may tell. |
+| AUTH-7200 | It is told what to play (`/Sessions/ID/Playing`): films, a season, a show or a library, now, next or last, from which place and with which tracks. `PlayShuffle` mixes them first. A single episode brings those after it, unless its user has switched off that the next one plays by itself. |
+| AUTH-7201 | It is told to pause, go on, stop or jump (`/Sessions/ID/Playing/Pause`), to change the loudness, go home and so on (`/Sessions/ID/Command`), to show a message (`/Sessions/ID/Message`) or the page of a film (`/Sessions/ID/Viewing`). If it has several windows open, only one of them hears it. |
+| AUTH-7202 | Everybody may tell their own devices. An administrator may tell all, and so may those with the right to it (`EnableRemoteControlOfOtherUsers`). For others it is 403. |
 
 **Guessing.** Wrong passwords are counted for each address with each name (5 are free), for each address
 (20) and for each name (50). After that every wrong one doubles the wait, from 1 s to 5 minutes, or to 10 s
