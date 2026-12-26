@@ -411,6 +411,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-782 | A movie's NFO supplies its genres, studios, actors and their roles, directors and writers. Genres separated by slashes are listed separately. Repeated genres and studios keep the first spelling. Actors with an order number come first in numerical order. Other actors keep their file order. The movie page includes them. Movie lists include `Genres` and `GenreItems` when asked for `Genres`, `Studios` when asked for it, and `People` when asked for it. The same genre, studio or person has the same ID on different movies. |
 | LIB-783 | `GET /Persons`, `GET /Genres` and `GET /Studios` list the people, genres and studios of visible items. A list can be narrowed to a library or by name and paged. On `/Persons`, `appearsInItemId` restricts the list to one title. `personTypes` and `excludePersonTypes` apply to each credit on the visible titles, with the spelling shown in `Type`. A named entry opens by name or through `GET /Items/ID`, with its film count. Movie lists use `person`, `personIds`, `genres`, `genreIds`, `studios` and `studioIds` to find films with those credits. `personTypes` limits the kind of credit. Person names in the `person` filter match their spelling. Genre and studio IDs can be separated by commas or pipes. |
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
+| DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
 
 ### Browsing
 
@@ -545,6 +546,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | VER-3 | Each version has an ID, with its own tracks and subtitles. An app can ask for one by it, to play it directly or as a stream. An ID that the film doesn't have gives an empty list, and its file is 400. |
 | VER-4 | The version that a viewer played last comes first for them the next time. |
 | VER-5 | Each version has its own previews for seeking, because a longer cut has other pictures at the same time. |
+| VER-7 | A film in several files, `Film (2001) CD1.avi` and `Film (2001) CD2.avi`, or `part1`, `pt1`, `disc1` and `dvd1`, is listed once and starts with the first. `PartCount` says how many there are, and `/Videos/ID/AdditionalParts` gives the others, in order. Each of them plays by its own ID and has its own watch state. No list, search or count has them, and who may not see the film may not see them. |
 | VER-6 | Files in one folder with the same season and episode numbers are versions of that episode, called by what each name adds to the part that all of them share. Those with a resolution in it come first, the highest first, then the plain name, then the rest by name. The episode counts once, and is watched once. |
 
 ### Which tracks a film starts with

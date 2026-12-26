@@ -10,14 +10,14 @@ priv struct Known { path: str, size: i64, modified: i64 }
 /// What goes with an item. With a `folder` that is all of it, or else its `files` and what is named like them.
 priv struct Job { files: Vec<Known>, folder: str = "" }
 
-priv fn belongs(it: peebee.Item, id: peebee.Id) -> bool { it.id == id || it.series == .Some(id) || it.season == .Some(id) }
+priv fn belongs(it: peebee.Item, id: peebee.Id) -> bool { it.id == id || it.kind is .Video && it.parent == id || it.series == .Some(id) || it.season == .Some(id) }
 
 /// Nothing for what can't be deleted by itself, such as a season without a folder of its own.
 priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
     if !(i.kind is .Movie | .Episode | .Season | .Series) { return .None }
     let files: Vec<Known> = []
     for it in st.items {
-        if !it.kind.plays() || !belongs(it, i.id) { continue }
+        if !(it.kind is .Movie | .Episode) || !belongs(it, i.id) { continue }
         files.push(Known { path: it.path.clone(), size: it.size, modified: it.modified })
         for v in it.versions { files.push(Known { path: v.path.clone(), size: v.size, modified: v.modified }) }
     }
@@ -46,7 +46,7 @@ priv fn kept(st: peebee.State) -> Vec<str> {
 }
 
 /// Whether `i` can be deleted by itself.
-pub fn possible(i: peebee.Item, st: peebee.State) -> bool { i.kind.plays() || plan(i, st) is .Some(_) }
+pub fn possible(i: peebee.Item, st: peebee.State) -> bool { i.kind is .Movie | .Episode || plan(i, st) is .Some(_) }
 
 priv fn asked(a: peebee.Ask) -> Vec<peebee.Id> fails { peebee.Refuse } {
     if a.route == "DELETE items/*" { return [a.ids[0]] }
