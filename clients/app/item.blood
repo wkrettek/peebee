@@ -17,6 +17,8 @@ pub struct Item {
     plays: i64 = 0, last: str = ""
     /// The show and the season an episode is from.
     pub series: str = "", pub season: str = ""
+    /// The show's ID.
+    show: str = ""
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
 }
@@ -107,7 +109,8 @@ fn item_in(v: std.json.Value) -> Item {
     let of = i.id.clone()
     if i.kind == "Episode" {
         tag = text(v, "SeriesPrimaryImageTag")
-        of = text(v, "SeriesId")
+        i.show = text(v, "SeriesId")
+        of = i.show.clone()
     }
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
