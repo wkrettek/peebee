@@ -45,7 +45,7 @@ fn saved_in(kept: str) -> Option<Saved> {
 
 fn likes_in(kept: str) -> Likes {
     let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return Likes {} }
-    Likes { volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, speed: sound_speed(real(v, "speed")), subtitles: text(v, "subtitles") }
+    Likes { volume: if v.get_view("volume") is .Some(x) { x.as_f64() ?? 1.0 } else { 1.0 }, speed: sound_speed(real(v, "speed")), subtitles: text(v, "subtitles"), quality: std.num.max(number(v, "quality"), 0) }
 }
 
 /// The name of an enum's variant, which is `{"Name":{..}}`, or just `"Name"` when it carries nothing.

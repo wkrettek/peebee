@@ -258,6 +258,9 @@ pub enum Msg {
     /// The list of the film's sounds, there and gone again, and one of it by its number at the server.
     Sounds
     Sound(i64)
+    /// The list of qualities, and one of it by its bits a second, or 0 for the film as it is.
+    Qualities
+    Quality(i64)
     Mute
     /// Louder by this much, or quieter.
     Louder(f64)
@@ -762,7 +765,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
+    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
@@ -838,7 +841,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
-        .Back if a.player.choosing => a.player.choosing = false
+        .Back if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.note = ""
@@ -884,13 +887,15 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
         .Subtitles => a.next_subtitle()
-        .Sounds => a.player.choosing = !a.player.choosing
+        .Sounds => a.player.choose(.Sound)
+        .Qualities => a.player.choose(.Quality)
+        .Quality(rate) => a.choose_quality(rate)
         .Sound(n) => a.choose_sound(n)
         .Mute => a.mute(!a.muted)
         .Faster { up, around } => a.faster(up, around)
         .Louder(by) => a.set_volume(a.volume() + by, true)
         .Volume { to, done } => a.set_volume(to, done)
-        .Tap if a.player.choosing => a.player.choosing = false
+        .Tap if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Tap => if a.player.open {
             // Pressed twice, it goes on as it was.
             a.toggle()

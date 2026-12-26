@@ -413,7 +413,7 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   // The last one of a season, and then the last one of all.
   await open(two); await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
   await until('the next one', () => playing(three), 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
-  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); assert.equal(await seen(three), true); assert.equal(await app.full(), false)
+  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
 })
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
@@ -454,6 +454,23 @@ scenario('APP-34952 another sound track', async () => {
     // A browser, which can only play a file's first sound, gets a stream with the other.
     if (CLIENT === 'web') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
   } finally { await api.del('/Library/VirtualFolders?name=Tongues'); rmSync(dir, { recursive: true, force: true }) }
+})
+scenario('APP-1112 a smaller quality', async () => {
+  // Noise can't be made small, so it has the 3 Mbit/s that it is given.
+  const dir = mkdtempSync(join(tmpdir(), 'quality-')), d = join(dir, 'Much To See (2004)'); mkdirSync(d)
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=60,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=d=60', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-c:a', 'aac', join(d, 'Much To See (2004).mp4')])
+  try {
+    assert.equal((await addLibrary(api, 'Heavy', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Much To See')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Much To See')).Items[0]
+    const how = async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id)?.PlayState.PlayMethod, is = want => until(`the quality at ${want}`, async () => (await app.see('Quality', { role: 'button' })).value === want, 3000), plays = async way => { await until(way, async () => await how() === way, 15000); await moves() }
+    await home(); await play('Red Tide'); assert.equal(await app.find('Quality'), undefined, 'it is small already'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button')
+    await app.click('Heavy', 'button'); await app.see('Back', { role: 'button' }); await app.click('Much To See', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('DirectPlay'); await is('Original')
+    await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000); const n = door.log.length
+    await app.click('Quality', 'button'); await app.see('2 Mbps', { role: 'button' }); assert.equal(await app.find('4 Mbps'), undefined, 'larger than the film'); await app.click('420 kbps', 'button'); await app.gone('2 Mbps', 2000)
+    await plays('Transcode'); await is('420 kbps'); const at = await app.position(); assert.ok(at >= 11 && at < 30, `it is at ${at} s`); assert.ok(door.log.slice(n).some(l => /master\.m3u8\?.*VideoBitrate=\d{6}(?!\d)/i.test(l)), 'a small stream')
+    // The next time too, until it is taken back.
+    app = await person.reopen(); await app.click('Heavy', 'button'); await app.click('Much To See', 'button'); await app.see('Play', { role: 'button' }); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('Transcode'); await is('420 kbps')
+    await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
+  } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-1190 a film from television has its shape and clean edges', async () => {
   // 16 by 9 in 720 by 576 dots, 50 moments a second in 25 pictures, and white bars that move across.
