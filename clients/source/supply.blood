@@ -8,7 +8,8 @@ pub struct Supply {
     /// Which film this is, and which place it is fetched from. Both only grow.
     film: u64 = 0, turn: u64 = 0
     url: str = "", joint: u64 = 0
-    ordered: u64 = 0
+    /// How many blocks are asked for and aren't here yet.
+    pub ordered: u64 = 0
 }
 /// `first` is the film's size, which is told once, before anything else.
 @derive(Eq, Show)

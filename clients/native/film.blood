@@ -15,9 +15,15 @@ struct Own {
     /// Since when a picture is missing, or 0, and whether the app knows.
     since: u64 = 0, said: bool = false
     shown: bool = false
+    /// How many pictures were put on the screen.
+    pictures: u64 = 0
     broken: bool = false
+    /// With PEEBEE_TRACE=1 it says when each step happens, for finding out where the time goes. Never what film it is.
+    trace: bool = false
     wake: Option<ui.FdWake> = .None
 }
+
+fn Own.note(f: Own, what: str) needs { std.sys.Clock, std.sys.Stdio } { if f.trace { std.sys.Stdio.eprintln("trace ${std.sys.Clock.now() / 1000} $what") } }
 
 fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64() } else { 0 } }
 
@@ -47,8 +53,9 @@ fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
 
-fn Own.seek(mut f: Own, at: f64) needs { std.sys.Clock } {
+fn Own.seek(mut f: Own, at: f64) needs { std.sys.Clock, std.sys.Stdio } {
     if !f.on { return }
+    f.note("goal")
     f.at = micros(at)
     f.wait()
     if f.opened { f.core.jump(f.at, .Exact) }
@@ -75,7 +82,8 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
         stride: [p.y_step.to_u32(), p.u_step.to_u32(), p.v_step.to_u32()]
         w: w.to_u32(), h: h.to_u32()
         shape: if p.joined { 1 } else { match (p.across, p.down) { (2, 2) => 0, (2, 1) => 2, _ => 3 } }
-        bits: p.bits.to_u32()
+        // A chip gives more than 8 bits in the upper ones of 16.
+        bits: if p.joined && p.bits > 8 { 16 } else { p.bits.to_u32() }
         // Without a word about it, small pictures have the colours of old television.
         matrix: match p.matrix { 1 => 1, 9 | 10 => 2, 5 | 6 => 0, _ => if h < 720 { 0 } else { 1 } }
         full: if p.range == 2 { 1 } else { 0 }
@@ -84,12 +92,13 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
         shown_h: (if p.turn % 180 == 0 { h } else { w * p.dot_w / p.dot_h }).to_u32()
     }
     let bytes = f.core.shape.picture_bytes
-    ScreenMemory.put(peebee.film.JointHost.pictures(f.joint) + p.slot * bytes, bytes, [about]) == 1
+    f.pictures += 1
+    ScreenMemory.put(peebee.film.JointHost.pictures(f.joint) + p.slot * bytes, bytes, [about], f.pictures) == 1
 }
 
 /// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
 fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost, ScreenMemory }
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, ScreenMemory }
 {
     let news: Vec<peebee.app.Event> = []
     let drawn = false
@@ -116,7 +125,9 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         f.late(mut news)
         return (news, false)
     }
+    let before = f.supply.ordered
     let _ = f.supply.take(mut f.core, line)
+    if f.supply.ordered < before { f.note("block here") }
     let gone = false
     let buffer = std.bytes.Bytes.new()
     for _ in 0..peebee.film.MESSAGE { buffer.push_byte(0) }
@@ -129,6 +140,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             if sent < 0 { f.broken = true }
             if sent <= 0 { break }
             f.core.heard()
+            f.note("sent")
         }
         for _ in 0..64 {
             let n = peebee.film.JointHost.receive(f.joint, mut buffer.slice_mut(0, peebee.film.MESSAGE))
@@ -137,10 +149,18 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             let said = if n == peebee.film.MESSAGE.to_i64() { peebee.film.read(buffer.view_of(), f.core.shape) } else { Option<peebee.film.Said>.None }
             // A helper that breaks a rule isn't believed any more.
             let .Some(it) = said else { gone = true; break }
+            if f.trace {
+                match it {
+                    .Need { byte, .. } => f.note("need ${byte / peebee.film.BLOCK}")
+                    .Shot { picture } => f.note(if picture.last { "exact" } else { "picture" })
+                    _ => {}
+                }
+            }
             let .Some(acts) = f.core.hear(it) else { gone = true; break }
             for act in acts {
                 match act {
                     .Show { picture } => if f.show(picture) {
+                        f.note("put")
                         drawn = true
                         if !f.shown {
                             f.shown = true
@@ -168,7 +188,9 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             gone = false
             busy = true
         }
+        let asked = f.supply.ordered
         f.supply.order(mut f.core, orders, line)
+        if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
     }
     if f.wake is .Some(w) { let _ = w.rearm() }
@@ -196,5 +218,5 @@ fn Own.rest(f: Own) -> Option<u64> needs { std.sys.Clock } {
 
 /// `FilmScreen.put` with memory that isn't Blood's: where it starts, and how much of it there is.
 extern service ScreenMemory {
-    fn put(at: u64, bytes: u64, about: [ScreenPicture]) -> u64 = "peebee_screen_put"
+    fn put(at: u64, bytes: u64, about: [ScreenPicture], id: u64) -> u64 = "peebee_screen_put"
 }
