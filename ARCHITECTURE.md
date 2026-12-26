@@ -2,6 +2,7 @@
 
 **The core of the design: match Jellyfin, and keep it simple.** Jellyfin's behaviour decides what is built, and the
 simplest way that does it decides how. Where we differ on purpose, SPEC.md has a DIFF row that says why.
+Inside, whatever makes it faster is welcome if Jellyfin's apps notice nothing but the speed.
 
 ```
 build.sh           builds everything into build/: peebee, web/ and peebee-native
