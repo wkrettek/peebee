@@ -190,6 +190,8 @@ enum Want {
     Moved { list: str, to: bool }, MadeList
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
+    /// Whether the file of an item that can't be played is there.
+    There { item: str }
     /// The same, for the item whose page is open.
     Readied { id: str }
     /// Which previews there are of the film that is playing.
@@ -719,6 +721,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
     // Without previews the slider works all the same, so nobody is told.
+    if w.want is .There { item } { return a.looked_for_file(item, status) }
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
     // Then the film's page returns at the end.
     if w.want is .Next | .Follows { .. } && status != 200 && status != 401 { return }
@@ -867,7 +870,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .There { .. } | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
