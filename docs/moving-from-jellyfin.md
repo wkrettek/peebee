@@ -77,8 +77,8 @@ Libraries of films and shows, users, passwords, sign-ins, settings, what was wat
 favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, devices, and being
 switched off.
 
-**Films that come after the move** have no rating yet, because Peebee can't look ratings up. People with an age limit
-don't see them.
+**Films that come after the move** have no rating yet, because Peebee can't look ratings up. As in Jellyfin,
+people with an age limit see them, unless you block films without a rating for them.
 
 Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoever guesses wait instead, because
 otherwise a stranger could lock you out.

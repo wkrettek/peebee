@@ -1667,10 +1667,10 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
     const which = async q => (await api.get(`/Users?isDisabled=${q}`)).json.map(u => u.Id === kid.userId); assert.deepEqual([await which(true), (await which(false)).includes(true)], [[true], false])
     await limit(kid.userId, { IsDisabled: false }); assert.deepEqual([(await kid.get('/Users/Me')).status, await enter('kid')], [401, 200])
   })
-  test('DIFF-802 a film whose rating nobody knows', async () => {
+  test('LIMIT-6 films without a rating', async () => {
     const teen = await user('teen'); assert.equal((await limit(teen.userId, { MaxParentalRating: 13 })).status, 204); assert.equal((await teen.get('/Users/Me')).json.Policy.MaxParentalRating, 13)
-    assert.equal(await count(teen, 'includeItemTypes=Movie') > 0, differs({ jellyfin: true, peebee: false }))
-    await limit(teen.userId, { MaxParentalRating: null }); assert.ok(await count(teen, 'includeItemTypes=Movie') > 0)
+    const films = async more => { await limit(teen.userId, more); return count(teen, 'includeItemTypes=Movie') }, all = await count(api, 'includeItemTypes=Movie')
+    assert.deepEqual([await films({}), await films({ BlockUnratedItems: ['Movie'] }), await films({ BlockUnratedItems: [], BlockedTags: ['scary'] }), await films({ BlockedTags: [], AllowedTags: ['kids'] }), await films({ AllowedTags: [], MaxParentalRating: null })], [all, 0, all, 0, all])
     for (const u of [teen, kid]) assert.equal((await api.del(`/Users/${u.userId}`)).status, 204)
   })
 })
@@ -2230,8 +2230,8 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
     assert.match(log, /1 playlists stay behind/); assert.deepEqual([(await tv.get('/Users/Me')).json.Policy.EnableRemoteAccess, (await dory.get('/Users/Me')).json.Policy.EnableRemoteAccess], [true, false]); assert.match(log, /Late \(2003\)/)
     // It is a day later, and somebody has mounted the other drive.
     film(films, 'Late (2003)'); const fin = await new Api(tv.url, 'fin').as('fin', 'fin', 'fin-Pass'); await scan(fin, 'the late one', async () => (await state('Late'))?.Played === true)
-    // A film that Jellyfin never saw could be anything.
-    film(films, 'Newer (2024)'); await scan(fin, 'a newer one', async () => (await sees(tv)).includes('Newer')); assert.deepEqual([await sees(nemo), await sees(dory)], [['One', 'Late'].sort(), ['One']])
+    // A film that Jellyfin never saw has no rating, so it is shown.
+    film(films, 'Newer (2024)'); await scan(fin, 'a newer one', async () => (await sees(tv)).includes('Newer')); assert.deepEqual([await sees(nemo), await sees(dory)], [['Late', 'Newer', 'One'], ['Newer', 'One']])
     await tv.watched((await tv.movie('One')).Id, false); await stop(); assert.equal(await start('new', '--jellyfin', old), null); assert.match(log, /set up already/); assert.deepEqual([(await state('One')).Played, (await state('Late')).Played], [false, true]); await stop()
   })
   test('MOVE-5 the port that Jellyfin had', async () => {
