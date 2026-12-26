@@ -245,8 +245,15 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     }
     .None
 }
-/// Whether a reader waits for a block that isn't here and isn't on its way either.
-pub fn Core.starves(c: Core) -> bool { c.readers.any({ r => r is .Some(it) && it.due && !c.beyond(it.next) && !c.places.contains(it.next) }) }
+/// Whether the readers wait only for blocks that aren't here and aren't on their way either. One of an older place doesn't
+/// count, and while one gets what it waits for, the other has its turn after that. Or each would drop the other's, for ever.
+pub fn Core.starves(c: Core) -> bool {
+    let (missing, coming) = (false, false)
+    for i in 0..2 { if c.readers[i] is .Some(r) && r.due && (r.run == c.run || r.run == 0) && !c.beyond(r.next) {
+        if !c.places.contains(r.next) { missing = true } else if !c.has(r.next) { coming = true }
+    } }
+    missing && !coming
+}
 /// Block `block` is on its way to `slot` already, from before the film's size was known.
 pub fn Core.expect(mut c: Core, block: u64, slot: u64) {
     c.slots[slot] = Slot { block: .Some(block) }
