@@ -212,13 +212,13 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `main.blood` | the options, the window and its loop |
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in, and looking for servers |
 | `poster.blood` | fetching pictures and making them the right size |
-| `player.blood` | films: ffmpeg for the pictures, another for the sound, and keeping them together |
-| `relay.blood` | fetching films for ffmpeg, so that the sign-in token never leaves the program |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
-| `film.blood` | our own player in the window, only with `PEEBEE_OWN_PLAYER=1` so far: what the core decides, the helper decodes and the screen shows |
+| `film.blood` | the player in the window: what the core decides, the helper decodes and the screen shows, by the film's clock |
+| `sound.blood` | handing its sound to `clients/sound`, and keeping the pictures with it |
+| `pace.blood` | which refresh of the screen each picture goes to |
 | `source.blood` | fetching a film's bytes for it, in blocks, as they arrive |
 
-`clients/film/` is **our own player's core** (issue 349). The app fetches the film into shared memory, and a helper, `peebee-film`
+`clients/film/` is **the player's core**. The app fetches the film into shared memory, and a helper, `peebee-film`
 (`helper.c`, built with FFmpeg and dav1d by `build.sh`), only decodes: it has no network, no files and no sign-in token. They talk
 in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (which block goes where, which picture counts,
 when a helper has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
@@ -260,8 +260,7 @@ that from 1:40"). The hosts do them and send back what happened. It never touche
 clock or a file, so both clients behave the same and it can be tested without a window.
 
 Video goes in the `v.surface` slot `FILM`. The web host puts a `<video>` element there, under the
-canvas, and the native host draws frames from ffmpeg as an image it replaces each time
-(`Window.replace_image`).
+canvas, and the native host draws the pictures under the interface, as told below.
 
 **What a host does to play** is six `Do`s (`Play`, `Pause`, `Resume`, `Seek`, `Alert`, `Stop`) and one
 event, `Media`, sent when something changes and about four times a second while playing. The app needs no
@@ -274,11 +273,9 @@ YUV, and the interface over it. With a graphics chip a shader makes the colours.
 they are copied into the window's buffer, because painting in software takes three times as long. `clients/film/ui.patch`
 hooks it into Blood's `ui`, and `clients/build.sh` puts the patch in. `PEEBEE_SCREEN=draw` takes the shader anyway.
 
-In the native client, `player.blood` runs two ffmpegs. One sends pictures, which wait three deep in a
-queue until they are due. The other plays the sound itself and says ten times a second how far it is. The
-sound leads and the pictures follow, because a skipped picture is hardly seen but a gap in the sound is
-heard. A jump ends both and starts two new ones. A 1080p picture takes 4.6 ms to put in the window, so
-none larger is asked for.
+In the native client the film's clock leads, and starts when the picture of a jump is on the screen. The sound joins at the
+place where the clock is, and the clock bends towards it by at most a hundredth, because a picture shown a little sooner is
+hardly seen but a gap in the sound is heard. There is no ffmpeg program in it: `peebee-film` has the decoders built in.
 
 In the browser, `web/player.js` lets `<video>` play the playlist where it can (Chrome and Safari).
 `web/hls/hls.js` is fetched only where it can't, such as in Firefox.
@@ -297,15 +294,20 @@ the picture. The folder is emptied when it holds more than 10,000. `perf/native.
 ### The headless player night
 
 In a dedicated Linux checkout, set up the clients, source the tools environment and run
-`clients/film/build.sh`. Run `tools/night-player.sh` for the numbered-picture film tests, the full
-codec zoo against FFmpeg, the shared buffer model and source tests. The runner uses up to two
-available CPUs and keeps a log for each suite, including after a failure. The default film budget
-is 900 seconds. Set `NIGHT_FILM_SECONDS` to shorten the film leg and reuse the printed `SEED` for
-a replay.
+`clients/film/build.sh` and `clients/film/build.sh --ubsan`. Run `tools/night-player.sh` for two
+film passes, one with each helper, followed by the full codec zoo, the shared buffer model and
+source tests. The runner uses up to two available CPUs and keeps a log for each suite, including
+after a failure. Each film pass has a 900-second budget followed by top-ups to 5,000 random seeks
+per fixture. Set `NIGHT_FILM_SECONDS` and `NIGHT_FILM_MIN_JUMPS` for a short check, and reuse the
+printed `SEED` for a replay. An unexpected decoder restart fails the UBSan pass.
 
 For an UndefinedBehaviorSanitizer run, build with `clients/film/build.sh --ubsan` and set
 `PEEBEE_FILM=build/peebee-film-ubsan` for `e2e/run.sh film` or `e2e/run.sh zoo`. The separate binary
 instruments the helper's C code and links the usual pinned FFmpeg and dav1d libraries.
+
+Use `e2e/run.sh film --min-jumps-per-film 10000` for a coverage run. After the timed phase,
+the fuzzer tops up each film in the random fixture set to the requested seek count and reports
+successful and requested seeks per film. This mode requires a real helper.
 
 ## What we learned about Blood 0.0.22
 

@@ -13,9 +13,7 @@ import { Eye } from './eye.mjs'
 import { due, film, key, truth } from './films.mjs'
 import { Server } from './server.mjs'
 
-// As long as it has to be asked for.
-process.env.PEEBEE_OWN_PLAYER ??= '1'
-const LONG = 'line.mp4', FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
+const LONG = 'line.mp4', FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv', 'small.webm'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
 let server, api, door, person, app, eye, room
 before(async () => {
   for (const f of [...FILMS, LONG]) { mkdirSync(join(dir, named(f))); symlinkSync(film(f), join(dir, named(f), named(f) + extname(f))) }
@@ -45,9 +43,10 @@ const leave = async () => {
   await app.key('Escape'); await app.see('Play', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 }
 /// Opens a film, does something in it, and goes back to the list.
+let began = 0
 const watching = async (name, what) => {
   // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
-  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; began = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try { await what(truth(name)) } finally { await leave() }
 }
 /// Stops at the film's very start.
@@ -73,6 +72,7 @@ for (const name of FILMS) {
     await rest(); assert.equal(eye.seen.findLast(s => s.top >= 0).top, 0, 'the start')
     const jump = async (how, to, loose) => { eye.seen.length = 0; await eye.press(...how); await until('a picture', () => eye.seen.length, 5000); await eye.still(300); only(t, eye.seen, to, loose) }
     await jump(['key Right'], 10); await jump(['key Left'], 0)
+    assert.deepEqual(door.log.slice(began).map(l => l.path).filter(p => !/\/stream/.test(p)), [], 'nobody had to convert it')
     const { x, y, to, dot } = await slider(13.3); await jump([`move ${x} ${y}`, 'click'], to, dot); await jump(['key Left'], to - 10, dot)
   }))
 }
@@ -130,6 +130,24 @@ test('APP-3493 the jump begins when the slider is pressed', { timeout: 40000 }, 
       // Held in one place, and let go in another.
       await down(spots[1]); eye.tell(`move ${spots[2].x} ${spots[2].y}`); await up(); await comes(spots[2])
     })
+  } finally { door.always({}) }
+})
+
+test('APP-4730 a film is got ready while its page is open', { timeout: 60000 }, async () => {
+  const helpers = () => { try { return execFileSync('pgrep', ['-c', '-P', `${app.proc.pid}`, 'peebee-film'], { encoding: 'utf8' }).trim() } catch { return '0' } }
+  const id = Object.fromEntries((await api.movies()).Items.map(i => [i.Name, i.Id]))
+  const back = async () => { await app.click('Back', 'button'); await app.see('Films', { role: 'heading' }) }, films = n => door.log.slice(n).filter(l => l.path.toLowerCase().includes(id.Lips))
+  try {
+    // Each piece takes half a second to come. A film that begins only with Play needs more than one.
+    door.told.length = 0; door.always({ late: 500 }); eye.seen.length = 0; await room.listen(); let n = door.log.length; await app.click('Lips', 'button'); await until('it is asked for', () => films(n).length > 1, 5000); await sleep(2500) // sleep: long enough for the slow line
+    assert.deepEqual(eye.seen.filter(s => s.top >= 0), [], 'nothing is seen of it'); assert.deepEqual(door.told, [], 'the server isn\'t told'); assert.equal(helpers(), '1')
+    const { x, y, w, h } = await app.see('Play', { role: 'button' }), at = await eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+    const first = eye.seen.find(s => s.top >= 0); assert.ok(first.t - at < 400, `it came ${(first.t - at).toFixed(0)} ms after Play`); assert.ok(first.top < 3, `it begins with ${first.top}`)
+    door.always({}); await until('it is heard', () => room.marks().length > 1, 8000); assert.ok(room.marks()[0].at / 1e6 > at, 'not before Play'); await until('the server is told', () => door.told.length, 3000); await leave()
+    // The first piece of one film hangs. Another one is opened meanwhile, and then the late piece comes.
+    await until('it hears that the film is over', () => door.told.some(t => /stopped/i.test(t.path)), 3000); n = door.log.length; door.told.length = 0; door.next({ hang: 2500 }); await app.click('Lips', 'button'); await until('it is asked for', () => films(n).length, 5000); await back(); await until('its helper is gone', () => helpers() === '0', 2000)
+    await watching('h264.mp4', async t => { await sleep(3000); const tops = eye.seen.filter(s => s.top >= 0).map(s => s.top); assert.ok(tops.length > 48, 'it plays'); assert.ok(tops.every((v, i) => !i || v > tops[i - 1]), `${tops}`) }) // sleep: until the late piece has come
+    assert.ok(door.told.length); assert.equal(films(n).length, 1, 'nothing more was fetched of the first'); assert.deepEqual(door.told.filter(t => t.body.includes(id.Lips)), [], 'the server never hears that it plays')
   } finally { door.always({}) }
 })
 

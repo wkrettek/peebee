@@ -154,6 +154,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-3490 | Where to begin reading a recording in MPEG-TS, which has no index, to show a moment of it | says nothing: a player reads here and there until it finds it | `GET /Peebee/Videos/ID/Key?at=` says it at once (PLAY-3490) | A jump needs one request in place of several |
+| DIFF-3491 | Jumping away while a film is converted, and back to where that conversion broke off | the piece that was being written comes only when the new conversion has got that far, which can take minutes, and until then no other piece does either | every piece comes | The app shows "Loading" all that time |
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
 | DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
@@ -747,7 +748,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-34940 | A film goes on when the sound server is killed, or stops answering. Once it is back, so is the sound, in its place, within 3 s. |
 | HARD-34941 | While every core of the computer is busy, the sound of a film stays within 40 ms of its picture. |
 | HARD-34942 | A hundred pauses, jumps and changes of speed at random moments: no click, and the sound is in its place afterwards. On PipeWire too. |
-| HARD-34943 | A film in the app's own player, and somebody who jumps and pauses at random moments for a minute: whenever nothing was pressed for a second, the sound is within 60 ms of its picture, and no second is silent. |
+| HARD-34943 | A film in the app's own player, and somebody who jumps, pauses, mutes and changes the loudness at random moments for a minute: whenever nothing was pressed for a second, the sound is within 60 ms of its picture and no second is silent, or nothing is heard if it is mute. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 | HARD-34900 | However a recording is damaged, cut short or put together, asking where to begin reading it (PLAY-3490) answers within a second, with a place in the file or with 404. |
@@ -872,6 +873,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, and whatever else FFmpeg knows, such as the ADPCM of old cameras, in its place to within 6 ms of what ffmpeg makes of it. Low-rate PCM keeps the same waveform when resampled to 48 kHz. |
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 | APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. ALSA converts the sound if the default device only accepts integer PCM. |
+| APP-34955 | In recordings, and in films that the server converts, the sound follows the picture at once after a jump: at 4 Mbit/s it reads 1.5 MiB at most to find its place. |
 
 ### Habits
 
@@ -914,6 +916,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3493 | While the film is paused, our own player begins the jump as soon as the slider is pressed, and shows it when it is let go. Until then the picture stays. Let go somewhere else, it goes there. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
 | APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
+| APP-4730 | Once a film's page has been open for 300 ms, our own player gets the film ready, up to the first picture that Play will show. Nothing is seen or heard of it, the server isn't told that anything plays, and it needn't convert anything. Leaving the page ends it, also while the server keeps it waiting, and the next film plays as ever. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
@@ -960,7 +963,9 @@ seeking again. For a hidden goal the first SHOW reveals the prepared
 picture and another starts playback. Following pictures come in display
 order, only while a slot is free. A new goal stops them. After the last
 picture the helper sends END for that run. Full-range pictures keep
-their original samples and tell the screen to use the full range.
+their original samples and tell the screen to use the full range. The software
+helper passes 8-bit planar 4:2:2 and 4:4:4 pictures to the screen
+with their original luma and chroma samples.
 When an AVI's first picture is later than its reported start, a jump
 before that picture shows it at its actual time and marks it NEAREST.
 The last delayed picture of an AVI can lack a time. If it decodes cleanly,

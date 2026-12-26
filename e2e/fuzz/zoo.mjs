@@ -15,11 +15,12 @@ const hevcLayers = 'libx265 -pix_fmt yuv420p10le -x265-params pools=none:frame-t
 const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'
 const films = {
   'plain.mp4': h, 'plain.mkv': h, 'plain.mov': h, 'plain.ts': h, 'plain.m2ts': h, 'plain.flv': h,
-  'screen.mkv': h + ' -pix_fmt yuv444p', 'studio.mp4': h + ' -pix_fmt yuv422p',
+  'screen.mkv': h + ' -pix_fmt yuv444p -color_range pc', 'studio.mp4': h + ' -pix_fmt yuv422p',
   'open.mp4': h + ' -bf 3 -x264-params open-gop=1:b-adapt=0:scenecut=0',
   'ten.mkv': h + ' -pix_fmt yuv420p10le', 'ten.mp4': h + ' -pix_fmt yuv420p10le',
   'full.mp4': h + ' -color_range pc', 'full.mkv': hevc + ' -color_range pc',
   'hevc.mp4': hevc, 'hevc.mkv': hevc, 'hevc.ts': hevc,
+  'hevc-422.mkv': hevc + ' -pix_fmt yuv422p', 'hevc-444.mkv': hevc + ' -pix_fmt yuv444p',
   'hevc10.mkv': hevc + ' -pix_fmt yuv420p10le', 'hevc10.mp4': hevc + ' -pix_fmt yuv420p10le',
   'hevc-layers.mkv': hevcLayers, 'hevc-layers.ts': hevcLayers,
   'hevc12.mkv': hevc + ' -pix_fmt yuv420p12le',
@@ -40,9 +41,9 @@ const films = {
   'crop.mp4': h + ' -bsf:v h264_metadata=crop_right=4:crop_bottom=2',
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
-const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
+const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm', 'studio.mp4', 'screen.mkv']
 const required = new Set(['hevc-layers.mkv', 'hevc-layers.ts', ...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv',
-  'xvid-b.avi', 'turned.mov', 'fields.ts', 'bottom.ts'])
+  'xvid-b.avi', 'turned.mov', 'fields.ts', 'bottom.ts', 'hevc-422.mkv', 'hevc-444.mkv'])
 const sound = {
   'mono.mov': ['pcm_s16le', 1], 'stereo.mov': ['pcm_f32le', 2], 'six.mov': ['pcm_s24le', 6],
   'eight.mov': ['pcm_s24le', 8], 'eight.mp4': ['alac', 8], 'eight.mkv': ['flac', 8],
@@ -150,9 +151,11 @@ function trial(name) {
   if (name === 'open.mp4' && !pictures.some((p, i) => i && p.key_frame && +pictures[i - 1].pkt_pos > +p.pkt_pos))
     throw Error('expected an open GOP')
   const { width, height, pix_fmt, color_range, sample_aspect_ratio, field_order, side_data_list } = video[0]
-  if (name === 'screen.mkv' && pix_fmt !== 'yuv444p' || name === 'studio.mp4' && pix_fmt !== 'yuv422p')
+  const planar = pix_fmt.replace(/^yuvj/, 'yuv')
+  if ((name === 'screen.mkv' || name === 'hevc-444.mkv') && planar !== 'yuv444p' ||
+      (name === 'studio.mp4' || name === 'hevc-422.mkv') && planar !== 'yuv422p')
     throw Error('wrong chroma sampling')
-  if (name.startsWith('full.') && color_range !== 'pc') throw Error('expected full range')
+  if ((name.startsWith('full.') || name === 'screen.mkv') && color_range !== 'pc') throw Error('expected full range')
   const order = { progressive: 0, tt: 1, bb: 2 }[field_order]
   const angle = side_data_list?.find(x => x.rotation != null)?.rotation ?? 0
   if (name === 'wrap.ts' && !(+container.start_time < 0 && +container.duration > -container.start_time) ||
@@ -222,9 +225,9 @@ function trial(name) {
       want = frames.find((f, i) => f.us === us && pictures[i].key_frame)
       if (!want || us > final.us || nearest) throw Error(label + ', invalid preview at ' + us)
     }
-    // FFmpeg can name full-range 4:2:0 yuvj420p. The player sends range separately.
+    // The player reports color range separately from the plane layout.
     const format = ['', 'yuv420p', 'yuv422p', 'yuv444p'][layout] + (bits === 8 ? '' : bits + 'le')
-    if (w !== width || h !== height || format !== pix_fmt.replace(/^yuvj/, 'yuv')) throw Error('wrong size or pixel format')
+    if (w !== width || h !== height || format !== planar) throw Error('wrong size or pixel format')
     const pixels = r.stdout.subarray(at, at + want.bytes)
     const hash = createHash('sha256').update(pixels).digest('hex')
     if (us !== want.us || hash !== want.hash || (flags & 8) || Boolean(flags & 16) !== nearest)

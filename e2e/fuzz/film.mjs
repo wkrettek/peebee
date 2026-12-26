@@ -1,17 +1,20 @@
 // The core of the Linux player without a window: random jumps, blocks that come late and in any order, helpers that are killed.
-//   e2e/run.sh film [--for SECONDS] [--seed N]
+//   e2e/run.sh film [--for SECONDS] [--seed N] [--min-jumps-per-film N] [--strict-helper]
 // A stand-in helper draws the number that it finds in the film's own bytes, and every picture is looked at (clients/tryout).
 // If clients/film/build.sh was run, the real helper has to do the same with films of several kinds.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
 const root = join(import.meta.dirname, '../..'), program = join(root, 'build/peebee-try')
 const REAL = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
-if (process.env.PEEBEE_FILM !== undefined && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
-const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : process.argv[i + 1] }
+const minimumArg = option('min-jumps-per-film', '0'), minimum = +minimumArg
+const strictHelper = process.argv.includes('--strict-helper')
+if (!/^\d+$/.test(minimumArg) || !Number.isSafeInteger(minimum)) throw Error('--min-jumps-per-film needs a nonnegative integer')
+if ((minimum || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
+const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
 const seconds = +option('for', '60'); let seed = +option('seed', `${Date.now() % 1e9}`)
 if (!existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/setup.sh clients first'); process.exit(2) }
 // What went wrong once, and is tried every time.
@@ -59,11 +62,34 @@ const go = (args, n, f) => {
   last = said
   const every = Number(/--kill (\d+)/.exec(args)?.[1] ?? 0)
   const stops = Number(/Decoder recovery: (\d+) planned stops/.exec(said)?.[1])
-  if (r.status === 0 && (!every || stops === Math.floor(n / every))) jumps += n
-  else {
-    bad++
-    if (r.status === 0) console.log(`expected ${Math.floor(n / every)} planned stops`)
-    console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`)
+  const expectedStops = every ? Math.floor(n / every) : 0
+  const starts = Number(/, (\d+) helpers,/.exec(said)?.[1])
+  if (r.status === 0 && (!every || stops === expectedStops) && (!strictHelper || starts === expectedStops + 1)) {
+    jumps += n
+    return true
+  }
+  bad++
+  if (r.status === 0 && every && stops !== expectedStops) console.log(`expected ${expectedStops} planned stops`)
+  if (r.status === 0 && strictHelper && starts !== expectedStops + 1)
+    console.log(`expected ${expectedStops + 1} helper starts including the initial start`)
+  console.log(`${said}\n  build/peebee-try ${f ? basename(f) : 'FILM'} --helper HELPER --jumps ${n} ${args}`)
+  return false
+}
+const choices = seed => {
+  let r = seed * 2654435761 >>> 0
+  return (...of) => { r = Math.imul(r ^ r >>> 15, 0x2c1b3c6d) >>> 0; return of[r % of.length] }
+}
+// The tryout always seeks to the start, end and past the end before drawing random targets.
+const batchSize = 100, openingJumps = 3
+const coverage = new Map()
+const randomFilm = (seed, one, n, file) => {
+  const args = `--seed ${seed} --blocks ${one(2, 5, 16)} --hurry ${one(0, 4, 20)} --slow ${one(0, 1000, 3000)} --kill ${one(0, 0, 3)}`
+  const f = file ?? one(...films), passed = go(args, n, f)
+  if (minimum) {
+    const counts = coverage.get(f) ?? { requested: 0, passed: 0 }
+    counts.requested += n - openingJumps
+    if (passed) counts.passed += n - openingJumps
+    coverage.set(f, counts)
   }
 }
 try {
@@ -155,9 +181,19 @@ try {
   }
   // The seed gives the mix as well, so one number repeats all of it.
   for (; Date.now() < end; seed++) {
-    let r = seed * 2654435761 >>> 0; const one = (...of) => { r = Math.imul(r ^ r >>> 15, 0x2c1b3c6d) >>> 0; return of[r % of.length] }
+    const one = choices(seed)
     go(`--seed ${seed} --blocks ${one(1, 2, 3, 4, 5, 8, 16, 64)} --press ${one(1, 1, 2, 15)} --hurry ${one(0, 3, 10, 50, 300)} --slow ${one(0, 0, 200, 2000)} --kill ${one(0, 0, 0, 2, 7)}`, 500)
-    if (films.length) go(`--seed ${seed} --blocks ${one(2, 5, 16)} --hurry ${one(0, 4, 20)} --slow ${one(0, 1000, 3000)} --kill ${one(0, 0, 3)}`, 100, one(...films))
+    if (films.length) randomFilm(seed, one, batchSize)
+  }
+  if (minimum) for (const file of films) {
+    // Count every requested batch toward the quota. A failed batch still fails the run.
+    for (let requested = coverage.get(file)?.requested ?? 0; requested < minimum; seed++) {
+      const n = Math.min(batchSize - openingJumps, minimum - requested)
+      randomFilm(seed, choices(seed), n + openingJumps, file)
+      requested += n
+    }
+    const { requested, passed } = coverage.get(file)
+    console.log(`${basename(file)}: ${passed}/${requested} random jumps passed`)
   }
 } finally { rmSync(dir, { recursive: true, force: true }) }
 console.log(`${jumps} jumps without a wrong picture, up to seed ${seed - 1}${bad ? `, and ${bad} runs went wrong` : ''}`)

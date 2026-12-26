@@ -11,6 +11,10 @@ case "$seconds" in ''|*[!0-9]*|0?*) echo 'NIGHT_FILM_SECONDS must be a decimal n
 part=${1:-headless}
 case "$part" in headless|window) ;; *) echo 'usage: tools/night-player.sh [window]' >&2; exit 2 ;; esac
 [ -x build/peebee-film ] || { echo 'Run clients/film/build.sh first' >&2; exit 2; }
+if [ "$part" = headless ]; then
+    minimum=${NIGHT_FILM_MIN_JUMPS:-5000}
+    case "$minimum" in ''|*[!0-9]*) echo 'NIGHT_FILM_MIN_JUMPS must be an unsigned integer' >&2; exit 2 ;; esac
+fi
 
 exec 9>build/night-player.lock
 flock -n 9 || { echo 'The player night is already running in this checkout' >&2; exit 2; }
@@ -32,7 +36,7 @@ taskset -pc "$cpus" "$$" >/dev/null
 logs=$(mktemp -d "${TMPDIR:-/tmp}/peebee-night-player.XXXXXXXX")
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 printf 'Player night (%s): %s at %s, commit %s, CPUs %s\n' "$part" "$(hostname)" "$(date -Is)" "$commit" "$cpus"
-printf 'Seed %s, film budget %s seconds\nLogs: %s\n' "$seed" "$seconds" "$logs"
+printf 'Seed %s\nLogs: %s\n' "$seed" "$logs"
 
 failed=0
 run() {
@@ -54,8 +58,15 @@ if [ "$part" = window ]; then
     run sound 600 e2e/run.sh sound
     run keys 300 env CLIENT=native e2e/run.sh wide HARD-34943
 else
-    run film "$((seconds + 600))" e2e/run.sh film --for "$seconds" --seed "$seed"
-    run zoo 600 e2e/run.sh zoo --seed "$seed"
+    # A replay uses the same two distinct seeds.
+    ubsan_seed=$(awk -v seed="$seed" 'BEGIN { printf "%.0f\n", (seed + 2147483648) % 4294967296 }')
+    printf 'Each film pass: %s seconds and at least %s random seeks per fixture. UBSan seed %s\n' "$seconds" "$minimum" "$ubsan_seed"
+    film_limit=$((seconds + 1800))
+    run film "$film_limit" env PEEBEE_FILM=build/peebee-film e2e/run.sh film \
+        --for "$seconds" --seed "$seed" --min-jumps-per-film "$minimum"
+    run film-ubsan "$film_limit" env PEEBEE_FILM=build/peebee-film-ubsan e2e/run.sh film \
+        --for "$seconds" --seed "$ubsan_seed" --min-jumps-per-film "$minimum" --strict-helper
+    run zoo 600 env PEEBEE_FILM=build/peebee-film e2e/run.sh zoo --seed "$seed"
     run loans 600 e2e/run.sh loans
     run source 600 env SEED="$seed" PEEBEE_FILM="$PWD/build/peebee-film" e2e/run.sh source
 fi

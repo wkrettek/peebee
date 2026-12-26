@@ -1,7 +1,6 @@
 // Measures a jump in our own players: from the press on the slider to the right picture in the window.
 //   CLIENT=web|native|jellyfin node perf/jump.mjs [--jumps N] [--seed N] [KIND ...]
 // Keeps what it measures in perf/results, which `e2e/run.sh perf` compares with the targets, unless DRY is set.
-// With PEEBEE_OWN_PLAYER=1 it is the Linux app's own new player, which only stands still so far (#349).
 // With jellyfin it is real Jellyfin and its own web client, watched in the same way.
 // Kinds: near (what the player holds already), direct (the file as it is), repack (its picture, in a stream),
 // convert (encoded again), record (the same, from a file without an index).
@@ -96,7 +95,7 @@ try {
   for (const kind of kinds) {
     const { app, press: play, leave } = await open(kind === 'near' ? 'direct' : kind, api); let stop = () => {}
     try {
-      stop = await watch(app); await sleep(300); seen.length = 0; const press = performance.timeOrigin + performance.now(); await play(); await until('the first picture', () => seen.find(s => s.second === 0 || s.second === 1), 20000); const first = Math.round(seen.find(s => s.second === 0 || s.second === 1).at - press); if (!theirs) await app.see(process.env.PEEBEE_OWN_PLAYER ? 'Play' : 'Pause', { role: 'button', ms: 20000 }); await sleep(4000)
+      stop = await watch(app); await sleep(300); seen.length = 0; const press = performance.timeOrigin + performance.now(); await play(); await until('the first picture', () => seen.find(s => s.second === 0 || s.second === 1), 20000); const first = Math.round(seen.find(s => s.second === 0 || s.second === 1).at - press); if (!theirs) await app.see('Pause', { role: 'button', ms: 20000 }); await sleep(4000)
       const took = []; let now = seen.at(-1).second
       for (let n = 0; n < jumps; n++) {
         // Never to where it nearly is, because that couldn't be told apart.
