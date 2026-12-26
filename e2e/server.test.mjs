@@ -1599,6 +1599,24 @@ describe('watch state', { concurrency: false }, () => {
       assert.equal(await status(api.del('/Devices?id=ray tv')), 204); assert.deepEqual([await status(tv.get('/Users/Me')), await status(shared.get('/Users/Me'))], [401, 401]); assert.ok(!(await devices()).Items.some(d => d.Id.startsWith('ray ')))
     } finally { await api.del(`/Users/${made.Id}`) }
   })
+  test('AUTH-724 AUTH-725 DIFF-721 DIFF-722 keys for scripts', async () => {
+    const K = '/Auth/Keys', status = async p => (await p).status, list = async () => (await api.get(K)).json, mine = l => l.Items.filter(i => i.AppName.startsWith('Reef ')), film = await api.movie('Long Drift')
+    const devices = async () => [(await api.get('/Devices')).json.TotalRecordCount, (await api.get('/Users')).json.length], before = await devices()
+    assert.deepEqual([await status(api.post(`${K}?app=Reef%20script`)), await status(api.post(`${K}?app=Reef%20other`)), await status(api.post(K)), await status(api.post(`${K}?app=`))], [204, 204, 400, 400])
+    const all = await list(), [one, two] = mine(all); assert.equal(all.TotalRecordCount, all.Items.length); assert.deepEqual([one.AppName, two.AppName, one.UserId, one.DeviceId], ['Reef script', 'Reef other', '0'.repeat(32), '']); assert.match(one.AccessToken, /^[0-9a-f]{32}$/); assert.notEqual(one.AccessToken, two.AccessToken); assert.ok(Math.abs(Date.now() - Date.parse(one.DateCreated)) < 60000)
+    const by = async (method, path, body, headers = { Authorization: `MediaBrowser Token="${one.AccessToken}"` }) => { const r = await fetch(server.url + path, { method, headers: { ...headers, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }), text = await r.text(); return { status: r.status, json: text.startsWith('{') || text.startsWith('[') ? JSON.parse(text) : undefined } }
+    // The two ways to send it, and what it may do.
+    assert.ok((await by('GET', '/Users')).json.some(u => u.Name === USER)); assert.equal((await by('GET', `/Users?ApiKey=${one.AccessToken}`, undefined, {})).status, 200); assert.equal((await by('GET', '/Users', undefined, { 'X-Emby-Token': one.AccessToken })).status, 401)
+    for (const p of ['/System/Info', '/System/Configuration', K, '/Devices', '/Sessions', '/ScheduledTasks', '/System/ActivityLog/Entries', '/Library/VirtualFolders', '/Items/Counts', '/System/Info/Storage', `/Users/${api.userId}`, '/Items?recursive=true&includeItemTypes=Movie']) assert.equal((await by('GET', p)).status, 200, p)
+    if (TARGET === 'peebee') assert.ok((await by('GET', '/Items?recursive=true&includeItemTypes=Movie')).json.Items.some(i => i.Id === film.Id)); assert.equal((await by('GET', `/Videos/${film.Id}/stream?static=true`)).status, 200); assert.equal((await by('POST', '/Library/Refresh')).status, 204)
+    const made = (await by('POST', '/Users/New', { Name: 'ghost', Password: 'ghost-Pass' })).json; assert.equal((await by('POST', `/Users/Password?userId=${made.Id}`, { NewPw: 'other-Pass' })).status, 204); assert.equal((await api.anon('g').signIn('ghost', 'other-Pass')).status, 200); assert.equal((await by('DELETE', `/Users/${made.Id}`)).status, 204)
+    // What belongs to somebody.
+    const theirs = async p => (await by('GET', p)).status; for (const p of [`/Items?recursive=true&userId=${api.userId}`, `/UserViews?userId=${api.userId}`, `/Shows/NextUp?userId=${api.userId}`]) assert.equal(await theirs(p), differs({ jellyfin: 200, peebee: 403 }), p)
+    for (const p of ['/Users/Me', '/UserViews', '/Items/Latest', '/Shows/NextUp', '/UserItems/Resume']) assert.equal(await theirs(p), 400, p); assert.equal(await theirs('/DisplayPreferences/x?client=y'), differs({ jellyfin: 500, peebee: 400 })); assert.equal((await by('POST', `/UserPlayedItems/${film.Id}`)).status, 400)
+    assert.deepEqual(await devices(), before)
+    // Taking it away.
+    assert.equal(await status(api.del(`${K}/${one.AccessToken}`)), 204); assert.equal((await by('GET', '/Users')).status, 401); assert.equal(await status(api.del(`${K}/${one.AccessToken}`)), 204); assert.deepEqual(mine(await list()).map(i => i.AppName), ['Reef other']); await api.del(`${K}/${two.AccessToken}`)
+  })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
       await api.watched(red, false)
@@ -2366,9 +2384,10 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
   })
   test('SYS-5 everything survives a restart', async () => {
     await extraOne(); const usual = (await api.get('/System/Configuration')).json; await api.post('/System/Configuration', { ...usual, ServerName: 'Reef', MaxResumePct: 80 })
+    await api.post('/Auth/Keys?app=kept')
     await api.post('/ScheduledTasks/7738148ffcd07979c7ceb148e06b3aed/Triggers', [{ Type: 'DailyTrigger', TimeOfDayTicks: 0 }])
-    const look = async () => { const m = await has('Extra One'), kept = (await api.get('/System/Configuration')).json; return { server: (await api.get('/System/Info/Public')).json.Id, name: [kept.ServerName, kept.MaxResumePct], task: await until('the scan', async () => { const t = (await api.get('/ScheduledTasks/7738148ffcd07979c7ceb148e06b3aed')).json; return t.State === 'Idle' && [t.Triggers, t.LastExecutionResult.Status] }), films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
-    const earlier = await look(); assert.deepEqual(earlier.name, ['Reef', 80]); await server.restart(); assert.deepEqual(await look(), earlier); await api.post('/System/Configuration', usual)
+    const look = async () => { const m = await has('Extra One'), kept = (await api.get('/System/Configuration')).json; return { server: (await api.get('/System/Info/Public')).json.Id, name: [kept.ServerName, kept.MaxResumePct], keys: (await api.get('/Auth/Keys')).json.Items.map(i => [i.AppName, i.AccessToken]), task: await until('the scan', async () => { const t = (await api.get('/ScheduledTasks/7738148ffcd07979c7ceb148e06b3aed')).json; return t.State === 'Idle' && [t.Triggers, t.LastExecutionResult.Status] }), films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
+    const earlier = await look(); assert.deepEqual(earlier.name, ['Reef', 80]); assert.equal(earlier.keys.length, 1); await server.restart(); assert.deepEqual(await look(), earlier); await api.post('/System/Configuration', usual)
   })
   test('LIB-9 DIFF-18 a drive that is not there', async () => {
     const drive = join(tmp, 'drive'), other = join(tmp, 'other'), lib = join(tmp, 'linking'), film = 'Far Shore (2008)', linked = 'Near Shore (2009)'
