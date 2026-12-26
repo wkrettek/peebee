@@ -138,7 +138,9 @@ static void open_film(Player *p, const char *path) {
 }
 
 static void open_decoder(Player *p, AVBufferRef *device, int threads) {
-    const AVCodec *decoder = avcodec_find_decoder(p->video->codecpar->codec_id);
+    /* FFmpeg's own one for AV1 only works with a chip. */
+    int av1 = p->video->codecpar->codec_id == AV_CODEC_ID_AV1;
+    const AVCodec *decoder = av1 ? avcodec_find_decoder_by_name(device ? "av1" : "libdav1d") : avcodec_find_decoder(p->video->codecpar->codec_id);
     p->codec = decoder ? avcodec_alloc_context3(decoder) : NULL;
     if (!p->codec || avcodec_parameters_to_context(p->codec, p->video->codecpar) < 0) finish(FAILED, "no decoder");
     p->codec->pkt_timebase = p->video->time_base;
@@ -394,8 +396,7 @@ int main(int argc, char **argv) {
     int good[8] = {0}, bad[8] = {0}, stuck[8] = {0};
     for (int i = 0; i < count; ++i) {
         printf("\n%s\n", films[i].name);
-        /* FFmpeg only knows AV1 with a chip, or with another library that this isn't built with. */
-        if (strstr(films[i].name, "AV1")) printf("  processor not tried\n"); else row("processor", run(&films[i], argv[1], NULL, threads));
+        row("processor", run(&films[i], argv[1], NULL, threads));
         for (int c = 0; c < chips; ++c) {
             char way[16];
             snprintf(way, sizeof way, chips > 1 ? "chip %d" : "chip", c + 1);
