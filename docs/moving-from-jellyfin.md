@@ -73,7 +73,8 @@ If something is wrong, Peebee doesn't start, and nothing has been begun. Try aga
 
 ## What comes along, and what doesn't
 
-Libraries of films and shows, users, passwords, sign-ins, settings, what was watched and when, resume points,
+Film, show and mixed libraries come along, even if you left the library type blank in Jellyfin.
+So do users, passwords, sign-ins, settings, what was watched and when, resume points,
 favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, devices, and being
 switched off.
 

@@ -2,7 +2,7 @@
 /// compile that library as a download on Linux. `tools/setup.sh clients` puts it in `pkg/`.
 Workspace {
     members: [
-        "app", "web", "native", "ios", "odd", "film", "source", "tryout"
+        "app", "web", "native", "sound", "ios", "odd", "film", "source", "tryout"
         "pkg/abi", "pkg/verify", "pkg/ui", "pkg/ui/authority", "pkg/ui/doc", "pkg/ui/handoff", "pkg/ui/render_plan", "pkg/ui/tokens", "pkg/ui/web"
     ]
     toolchain: "0.0.22"

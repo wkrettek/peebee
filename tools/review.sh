@@ -1,6 +1,6 @@
 #!/bin/sh
-# For the maintainer: tries a pull request, or a branch, as it would be after merging into main.
-#   tools/review.sh 12     or     tools/review.sh some-branch
+# Tries a pull request, or a branch, as it would be after merging into main, or main itself with every suite.
+#   tools/review.sh 12     or     tools/review.sh some-branch     or     tools/review.sh main
 # Works in its own folder, so nothing here changes. It shows what to read, then builds and tests.
 set -eu
 what="${1:?usage: tools/review.sh PULL_REQUEST|BRANCH}"
@@ -35,7 +35,7 @@ suite() {
   grep -E '^ℹ (tests|pass|fail)' "$tools/review.log" || bad=1
 }
 [ -x build/peebee ] && suite peebee
-if git diff --name-only "origin/main...refs/review/$what" | grep -qE '^(clients/|e2e/client)'; then
+if [ "$what" = main ] || git diff --name-only "origin/main...refs/review/$what" | grep -qE '^(clients/|e2e/client)'; then
   [ ! -d build/web ] || suite web
   [ ! -x build/peebee-native ] || suite native
 fi

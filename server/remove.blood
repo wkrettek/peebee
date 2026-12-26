@@ -1,0 +1,159 @@
+/// Deletes films and shows, with their files. This is the only place that ever takes something out of a library's folder.
+///
+/// The thread that looks through folders does it, because a network drive may hang. Then the serving thread takes them off the
+/// lists. Whatever is not clearly what the user saw stays where it is.
+namespace peebee.remove
+
+/// A file as the last scan saw it.
+priv struct Known { path: str, size: i64, modified: i64 }
+
+/// What goes with an item. With a `folder` that is all of it, or else its `files` and what is named like them.
+priv struct Job { files: Vec<Known>, folder: str = "" }
+
+priv fn belongs(it: peebee.Item, id: peebee.Id) -> bool { it.id == id || it.series == .Some(id) || it.season == .Some(id) }
+
+/// Nothing for what can't be deleted by itself, such as a season without a folder of its own.
+priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
+    if !(i.kind is .Movie | .Episode | .Season | .Series) { return .None }
+    let files: Vec<Known> = []
+    for it in st.items {
+        if !it.kind.plays() || !belongs(it, i.id) { continue }
+        files.push(Known { path: it.path.clone(), size: it.size, modified: it.modified })
+        for v in it.versions { files.push(Known { path: v.path.clone(), size: v.size, modified: v.modified }) }
+    }
+    let folder = match i.kind {
+        .Series => i.path.clone()
+        .Movie => std.path.parent(i.path) ?? ""
+        .Season => {
+            let dir = if files.is_empty() { "" } else { std.path.parent(files[0].path) ?? "" }
+            if dir == i.path || files.any({ f => (std.path.parent(f.path) ?? "") != dir }) { "" } else { dir }
+        }
+        _ => ""
+    }
+    // Neither a library's own folder, nor one that holds something else that we know.
+    let shared = folder.is_empty() || kept(st).any({ k => peebee.notice.within(k, folder) }) || st.items.any({ it =>
+        !belongs(it, i.id) && (peebee.notice.within(it.path, folder) || it.versions.any({ v => peebee.notice.within(v.path, folder) }))
+    })
+    if !shared { return .Some(Job { files, folder }) }
+    if i.kind.plays() { .Some(Job { files }) } else { .None }
+}
+
+/// What must never go: the libraries' folders and our own.
+priv fn kept(st: peebee.State) -> Vec<str> {
+    let out: Vec<str> = [st.data.clone()]
+    for l in st.libraries { out.append_cloned(l.folders) }
+    out
+}
+
+/// Whether `i` can be deleted by itself.
+pub fn possible(i: peebee.Item, st: peebee.State) -> bool { i.kind.plays() || plan(i, st) is .Some(_) }
+
+priv fn asked(a: peebee.Ask) -> Vec<peebee.Id> fails { peebee.Refuse } {
+    if a.route == "DELETE items/*" { return [a.ids[0]] }
+    let out: Vec<peebee.Id> = []
+    for id in a.q_all("ids") { out.push(peebee.Id.parse(id) ?? fail peebee.Refuse { status: 400 }) }
+    out
+}
+
+/// Deletes the files. Says whether the serving thread has anything left to do, which is so for a playlist too.
+pub fn files(a: peebee.Ask, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { peebee.Refuse } {
+    let me = a.user()?
+    let ids = asked(a)?
+    let jobs: Vec<Job> = []
+    let keep: Vec<str> = []
+    // All of them are looked at before the first one goes.
+    std.sync.Shared.with_mutex(state) { mut st =>
+        keep = kept(st)
+        for id in ids {
+            if st.list(me.id, id) is .Some(l) {
+                if !me.admin && l.owner != me.id.hex() { fail peebee.Refuse { status: 401 } }
+                continue
+            }
+            if st.libraries.any({ l => l.id == id }) { fail peebee.Refuse { status: 401 } }
+            let i = st.item(id) ?? fail peebee.Refuse { status: 404 }
+            if !st.sees(me.id, i.id) { fail peebee.Refuse { status: 404 } }
+            let u = st.user(me.id) ?? fail peebee.Refuse { status: 401 }
+            if !u.rights.deletes(u.admin, i.library) { fail peebee.Refuse { status: 401 } }
+            jobs.push(plan(i, st) ?? fail peebee.Refuse { status: 401 })
+        }
+    }
+    try {
+        let there: Vec<bool> = []
+        for j in jobs { there.push(as_seen(j, keep)?) }
+        for n in 0..jobs.len() { if there[n] { carry_out(jobs[n])? } }
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("peebee: can't delete $path: $kind. If it is installed as a service, docs/installing.md says how to allow it")
+            fail peebee.Refuse { status: 500 }
+        }
+        _ => ?
+    }
+    true
+}
+
+/// Whether any of its files is still there. Refuses if one is another than the scan saw, or if a folder is, through links, one that must stay.
+priv fn as_seen(j: Job, keep: Vec<str>) -> bool needs { std.sys.Fs } fails { peebee.Refuse, std.sys.IoError } {
+    let any = false
+    for f in j.files {
+        let s = match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f.path)) {
+            .Ok(s) => s
+            .Err(e) if e.kind is .NotFound | .NotDir => continue
+            .Err(e) => fail e
+        }
+        if !(s.kind is .File) || s.len.to_i64() != f.size || s.modified.ns != f.modified { fail peebee.Refuse { status: 409 } }
+        any = true
+    }
+    if !any || j.folder.is_empty() || std.sys.Fs.lstat(j.folder)?.kind is .Symlink { return any }
+    let real = std.sys.Fs.resolve(j.folder)?
+    for k in keep { if (try std.sys.Fs.resolve(k)) is .Ok(place) { if peebee.notice.within(place, real) { fail peebee.Refuse { status: 401 } } } }
+    true
+}
+
+priv fn carry_out(j: Job) needs { std.sys.Fs } fails { std.sys.IoError } {
+    // A link goes by itself, and what it leads to stays.
+    if !j.folder.is_empty() { return std.sys.Fs.remove_tree(j.folder)? }
+    for f in j.files {
+        let dir = std.path.parent(f.path) ?? continue
+        let name = std.path.file_name(f.path) ?? continue
+        let listed = match try std.sys.Fs.list(dir) {
+            .Ok(l) => l
+            // It went with an earlier one, such as its show.
+            .Err(e) if e.kind is .NotFound | .NotDir => continue
+            .Err(e) => fail e
+        }
+        for e in listed { if e.name != name && goes_with(e.name, name, listed) { std.sys.Fs.remove_tree(std.path.join(dir, e.name))? } }
+        std.sys.Fs.remove_tree(f.path)?
+    }
+}
+
+/// Whether `name` is something beside the film `film`, and not beside another film in the folder whose name goes on.
+priv fn goes_with(name: str, film: str, listed: Vec<std.sys.DirEntry>) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    let ext = peebee.names.split_ext(low).1
+    if !peebee.listed(["nfo", "txt", "xml", "edl", "srt", "ass", "ssa", "vtt", "sub", "idx", "sup", "smi", "trickplay"], ext) && !peebee.names.is_picture(ext) { return false }
+    let stem = std.text.ascii_lower_str(peebee.names.split_ext(film).0)
+    if !begins(low, stem) { return false }
+    for e in listed {
+        let (other, kind) = peebee.names.split_ext(std.text.ascii_lower_str(e.name))
+        if other.len() > stem.len() && peebee.names.is_video(kind) && begins(low, other) { return false }
+    }
+    true
+}
+/// Whether `name` is `stem` with something after it, and not a longer word or number.
+priv fn begins(name: str, stem: str) -> bool { name.len() > stem.len() && name.starts_with(stem) && (name.byte(stem.len()) == '.' || name.byte(stem.len()) == '-' || name.byte(stem.len()) == '_' || name.byte(stem.len()) == ' ') }
+
+/// Takes them off the lists, once their files are gone.
+pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error } {
+    if a.route != "DELETE items/*" && a.route != "DELETE items" { return .None }
+    // Only what comes back from the other thread has been deleted.
+    if !a.has_folders { fail peebee.Refuse { status: 500 } }
+    for id in asked(a)? {
+        if st.list(a.user()?.id, id) is .Some(_) { st.drop_list(id)? } else if st.item(id) is .Some(i) {
+            let film = i.id
+            // What is left of the show is counted anew.
+            st.look_at(film)
+            st.forget({ it => belongs(it, film) })?
+        }
+    }
+    .Some(peebee.status(204))
+}

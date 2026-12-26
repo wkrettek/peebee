@@ -23,9 +23,9 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
     j.open("{")
     j.b("IsAdministrator", u.admin)
     j.all(["EnableUserPreferenceAccess", "EnableAudioPlaybackTranscoding", "EnableVideoPlaybackTranscoding", "EnablePlaybackRemuxing", "EnableAllChannels"], true)
-    peebee.rights.write(mut j, u.rights)
-    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableContentDeletion", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
-    j.lists(["EnableContentDeletionFromFolders", "EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
+    peebee.rights.write(mut j, u.rights, u.admin)
+    j.all(["IsHidden", "EnableCollectionManagement", "EnableSubtitleManagement", "EnableLyricManagement", "EnableRemoteControlOfOtherUsers", "EnableSharedDeviceControl", "EnableLiveTvManagement", "EnableLiveTvAccess", "ForceRemoteSourceTranscoding", "EnableSyncTranscoding", "EnableMediaConversion", "EnablePublicSharing"], false)
+    j.lists(["EnabledChannels", "BlockedMediaFolders", "BlockedChannels"])
     j.n("InvalidLoginAttemptCount", 0)
     j.n("LoginAttemptsBeforeLockout", -1)
     j.n("RemoteClientBitrateLimit", 0)
@@ -36,11 +36,11 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
 }
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
-/// `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
+/// `clears` names the libraries in which someone may delete, or is `all`. `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
 /// where apps name it by the item's own ID, as in Jellyfin.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false }
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false, pub clears: str = "" }
 /// Two with the same name say the same about every item.
-pub fn Detail.name(d: Detail) -> str { "${if d.entry { "entry " } else { "" }}${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
+pub fn Detail.name(d: Detail) -> str { "${if d.entry { "entry " } else { "" }}${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }} ${d.clears}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
 
 /// Changes whenever the file or its picture does.
@@ -370,7 +370,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("SortName") { j.s("SortName", i.sort) }
     if d.has("DateCreated") { j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.has("Etag") { j.s("Etag", etag(i)) }
-    if d.has("CanDelete") { j.b("CanDelete", false) }
+    if d.has("CanDelete") { j.b("CanDelete", (d.clears == "all" || d.clears.contains(i.library.hex())) && peebee.remove.possible(i, st)) }
     if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.full {
         unknown(mut j, i.id, i.told)

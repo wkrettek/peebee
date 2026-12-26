@@ -16,6 +16,7 @@ for devices that need it, and takes over from Jellyfin. There are a web client a
 [Installing](docs/installing.md) is for Linux, as a service, and [Running it in a container](docs/container.md) for Docker.
 [Moving from Jellyfin](docs/moving-from-jellyfin.md) is for people who use it already.
 [Updating](docs/updating.md) says how to go back to the version before.
+[Watching from outside your home](docs/https.md) is about HTTPS, with Caddy or nginx.
 
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 

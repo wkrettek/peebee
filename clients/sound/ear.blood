@@ -1,0 +1,314 @@
+/// The film's sound. The film never waits for it. A line says which moment of the film is when, and whoever shows the
+/// pictures draws that line. The sound looks up what will be heard at which moment, and joins there.
+///
+/// So a late start, a hole, a jump, headphones that need a second to wake and a sound server that starts again are all
+/// the same: where there is no sound for a moment there is silence, and where there is some it is in its place.
+namespace peebee.sound
+
+/// Frames in a second. Whatever the film has, it arrives like this, as two channels of 32 bit floats.
+pub const RATE: i64 = 48000
+/// How much is written at a time, at least and at most.
+priv const LEAST: i64 = 480
+priv const MOST: i64 = 4800
+/// Sound begins and ends within this many frames, 5 ms, because an edge can be heard as a click.
+priv const FADE: i64 = 240
+/// Sound that is this far off, in microseconds, and stays so, is put in its place. What is less is for [[Line.steer]].
+priv const FAR: i64 = 80000
+/// Nobody needs more ahead than this.
+priv const AHEAD: i64 = 48000
+
+/// `pulse.c` keeps everything in `ear`, which one thread has to itself.
+pub shareable extern service Pulse {
+    fn open(bell: i32) -> u64 = "peebee_ear_open"
+    fn step(ear: u64, wait_us: i64, least: i64, mut out: [i64]) -> i32 = "peebee_ear_step"
+    fn write(ear: u64, sound: [f32]) -> i32 = "peebee_ear_write"
+    fn back(ear: u64, mut old: [f32]) -> i64 = "peebee_ear_back"
+    fn heard(ear: u64) -> i64 = "peebee_ear_heard"
+    fn hold(ear: u64, on: i32) = "peebee_ear_hold"
+    fn close(ear: u64) = "peebee_ear_close"
+    fn nap(bell: i32, ms: i32) = "peebee_ear_nap"
+}
+
+/// Where the film is: at `at`, in microseconds, at the moment `since`. From there it goes `speed` times as fast as
+/// life, or stands still if that is 0.
+@derive(Copy)
+pub struct Line {
+    pub at: i64 = 0, pub since: i64 = 0, pub speed: f64 = 0.0
+    /// How much faster it goes than it should, so that it meets the sound.
+    pub bend: f64 = 0.0
+}
+/// Which moment of the film is at `now`.
+pub fn Line.film(l: Line, now: i64) -> i64 { l.at + ((now - l.since).to_f64() * l.speed * (1.0 + l.bend) / 1000.0).to_i64() }
+/// The same film from `now` on, bent so that it meets the sound, which is `off` ahead of it. Nobody sees a hundredth.
+pub fn Line.steer(l: Line, off: i64, now: i64) -> Line {
+    let bend = if off > 5000 || off < -5000 { std.num.clamp(off.to_f64() / 1000000.0, -0.01, 0.01) } else { 0.0 }
+    Line { at: l.film(now), since: now, speed: l.speed, bend }
+}
+
+/// Some of the film's sound, without a hole. `at` is when its first frame belongs, in microseconds, and `used` how many
+/// frames were played.
+priv struct Tape { at: i64, sound: Vec<f32>, used: i64 = 0 }
+priv fn Tape.frames(t: Tape) -> i64 { t.sound.len().to_i64() / 2 }
+priv fn Tape.time(t: Tape, frame: i64) -> i64 { t.at + frame * 1000000 / RATE }
+
+/// A block that was made faster or slower. Its first frame belongs at `at`, and the next one `speed` frames later.
+priv struct Block { at: i64 = 0, speed: f64 = 1.0, sound: Vec<f32> = [], used: i64 = 0 }
+
+/// What the film and the thread that plays its sound share.
+pub struct Ear {
+    pub line: Line = Line {}
+    /// How loud it should be, from 0 to 1, and how loud it is.
+    pub level: f64 = 1.0, priv now: f64 = 1.0
+    /// Nobody needs it any more.
+    pub over: bool = false
+    priv tapes: Vec<Tape> = []
+    priv block: Block = Block {}
+    /// Where on the tape the next block should come from, once it goes faster or slower.
+    priv place: Option<f64> = .None
+    /// It is too far off, and goes over to the right place in one block.
+    priv astray: bool = false
+    /// Grows with each jump, and with the first sound after one.
+    priv turn: u64 = 0
+    /// It has met the film, and how much of its beginning was played.
+    priv joined: bool = false, priv risen: i64 = 0
+    /// How far ahead of the film it was the last times.
+    priv offs: Vec<i64> = []
+}
+
+/// Forgets all sound, for a jump. What comes from now on belongs to the new place.
+pub fn Ear.jump(mut e: Ear, line: Line) {
+    e.tapes = []
+    e.turn += 1
+    e.offs = []
+    e.line = line
+    e.part()
+}
+
+/// The sound has to find its place again.
+priv fn Ear.part(mut e: Ear) {
+    e.joined = false
+    e.block = Block {}
+    e.place = .None
+    e.astray = false
+}
+
+/// How many frames it still takes.
+pub fn Ear.room(e: Ear) -> i64 {
+    let n: i64 = 0
+    for t in e.tapes { n += t.frames() - t.used }
+    std.num.max(AHEAD - n, 0)
+}
+
+/// Sound that belongs at `at`. It has to come in order.
+pub fn Ear.give(mut e: Ear, at: i64, sound: [f32]) {
+    if sound.len() < 2 { return }
+    let n = e.tapes.len()
+    if n > 0 {
+        let gap = at - e.tapes[n - 1].time(e.tapes[n - 1].frames())
+        // Many films round their times to a thousandth.
+        if gap > -5000 && gap < 5000 {
+            for x in sound { e.tapes[n - 1].sound.push(x) }
+            return
+        }
+    }
+    // The first sound after a jump goes over the silence that was written until it came.
+    if n == 0 { e.turn += 1 }
+    e.tapes.push(Tape { at, sound: sound.to_vec() })
+}
+
+/// How far ahead of the film the sound is, in microseconds, if there is any. The middle of the last five, because
+/// sound servers give wild numbers now and then.
+pub fn Ear.off(e: Ear) -> Option<i64> {
+    if e.offs.len() < 3 { return .None }
+    let all = e.offs.clone()
+    all.sort()
+    .Some(all[all.len() / 2])
+}
+
+/// The next frames, the first of which is heard at `heard`.
+priv fn Ear.fill(mut e: Ear, mut out: Vec<f32>, heard: i64) {
+    let n = out.len().to_i64() / 2
+    let speed = e.line.speed
+    let at: i64 = 0
+    let seen = false
+    while at < n {
+        if e.tapes.is_empty() {
+            e.part()
+            return
+        }
+        let made = e.block.used < e.block.sound.len().to_i64() / 2
+        if !made && e.joined && e.astray {
+            e.astray = false
+            let place = (e.line.film(heard + at * 1000000000 / RATE) - e.tapes[0].at).to_f64() * RATE.to_f64() / 1000000.0
+            e.place = .Some(place)
+            made = place >= 0.0 && e.make(speed)
+            if !made {
+                e.part()
+                continue
+            }
+        }
+        if !made && e.joined && speed != 1.0 { made = e.make(speed) }
+        if !made && (e.tapes[0].used >= e.tapes[0].frames() || e.joined && speed != 1.0) {
+            // The end of this tape. A new one starts afresh.
+            let _ = e.tapes.remove(0) ?? break
+            e.part()
+            continue
+        }
+        if !made { e.place = .None }
+        let next = if made { e.block.at + (e.block.used.to_f64() * e.block.speed * 1000000.0 / RATE.to_f64()).to_i64() } else { e.tapes[0].time(e.tapes[0].used) }
+        let off = next - e.line.film(heard + at * 1000000000 / RATE)
+        if e.joined && !seen {
+            seen = true
+            if e.offs.len() >= 5 { let _ = try e.offs.remove(0) }
+            e.offs.push(off)
+            if e.off() is .Some(o) && (o > FAR || o < -FAR) {
+                e.astray = true
+                e.offs = []
+            }
+        }
+        if !e.joined {
+            // It may be further back too, because what was written isn't always heard.
+            let place = e.tapes[0].used - off * RATE / 1000000
+            if place < 0 {
+                at += std.num.min(std.num.max((-place.to_f64() / speed).to_i64(), 1), n - at)
+                continue
+            }
+            e.tapes[0].used = std.num.min(place, e.tapes[0].frames())
+            if place >= e.tapes[0].frames() { continue }
+            e.joined = true
+            e.risen = 0
+            e.offs = []
+            seen = true
+            if speed != 1.0 { continue }
+        }
+        let left = if made { e.block.sound.len().to_i64() / 2 - e.block.used } else { e.tapes[0].frames() - e.tapes[0].used }
+        let from = if made { e.block.used } else { e.tapes[0].used }
+        let many = std.num.min(n - at, left)
+        // How much is left until silence.
+        let rest = if made { (e.tapes[0].frames() - e.tapes[0].used) + left } else { left }
+        for i in 0..many {
+            e.now += std.num.clamp(e.level - e.now, -1.0 / LEAST.to_f64(), 1.0 / LEAST.to_f64())
+            let loud = (e.now * (std.num.min(std.num.min(e.risen, rest - i), FADE).to_f64() / FADE.to_f64())).to_f32()
+            e.risen += 1
+            for c in 0..2i64 {
+                let x = if made { e.block.sound[((from + i) * 2 + c).to_u64()] } else { e.tapes[0].sound[((from + i) * 2 + c).to_u64()] }
+                out[((at + i) * 2 + c).to_u64()] = safe(x * loud)
+            }
+        }
+        if made { e.block.used += many } else { e.tapes[0].used += many }
+        at += many
+    }
+    e.trim()
+}
+
+/// Makes the next block at another speed.
+priv fn Ear.make(mut e: Ear, speed: f64) -> bool {
+    let place = e.place ?? e.tapes[0].used.to_f64()
+    let sound: Vec<f32> = Vec.filled((BLOCK * 2).to_u64(), 0.0f32)
+    let .Some(on) = lay(e.tapes[0].sound.view_of(), e.tapes[0].used, place.to_i64(), mut sound.view_of_mut()) else { return false }
+    e.block = Block { at: e.tapes[0].time(place.to_i64()), speed, sound: move sound }
+    e.tapes[0].used = on
+    e.place = .Some(place + BLOCK.to_f64() * speed)
+    true
+}
+
+/// Lets go of what was played, a second at a time. Half a second stays, for going back.
+priv fn Ear.trim(mut e: Ear) {
+    if e.tapes.is_empty() || e.tapes[0].used < RATE * 3 / 2 { return }
+    let gone = e.tapes[0].used - RATE / 2
+    // Whole thousandths, so that the times stay exact.
+    gone -= gone % (RATE / 1000)
+    e.tapes[0].sound = e.tapes[0].sound[(gone * 2).to_u64()..].to_vec()
+    e.tapes[0].at += gone / (RATE / 1000) * 1000
+    e.tapes[0].used -= gone
+    if e.place is .Some(p) { e.place = .Some(p - gone.to_f64()) }
+}
+
+/// A damaged film mustn't hurt anybody's ears.
+priv fn safe(x: f32) -> f32 { if x >= -1.0 && x <= 1.0 { x } else if x > 1.0 { 1.0 } else if x < -1.0 { -1.0 } else { 0.0 } }
+
+/// How long to wait before the next try, in milliseconds, when there is no sound. Asking costs next to nothing.
+priv const TRIES: [i32; 5] = [0, 100, 250, 500, 1000]
+
+/// Plays what `ear` has until it is over. `bell` wakes it: one byte whenever something in `ear` changed.
+pub fn play(ear: std.sync.Shared<std.sync.Mutex<Ear>>, bell: std.os.BorrowedFd) needs { Pulse } {
+    let tries: u64 = 0
+    while !std.sync.Shared.with_mutex(ear, { mut e => e.over }) {
+        let h = Pulse.open(bell.raw_fd())
+        let played = h != 0 && listen(h, ear)
+        if h != 0 { Pulse.close(h) }
+        tries = if played { 0 } else { tries + 1 }
+        // Nobody misses the sound of a film that stands still.
+        let resting = std.sync.Shared.with_mutex(ear, { mut e => e.line.speed == 0.0 && !e.over })
+        Pulse.nap(bell.raw_fd(), if resting { -1 } else { TRIES[std.num.min(tries, 4)] })
+    }
+}
+
+/// Until the sound server goes away or the film is over. Says whether there was any sound.
+priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs { Pulse } {
+    let any = false
+    let told: Vec<i64> = [0, 0, 0, 0, 0]
+    // What the last writing went by. When that changes, what is written and not heard yet is written anew.
+    let was: Option<(u64, f64)> = .None
+    // Frame number from which on there is silence, and whether the sound server rests.
+    let quiet: i64 = 0
+    let held = false
+    loop {
+        let (turn, over, speed) = std.sync.Shared.with_mutex(ear) { mut e => (e.turn, e.over, if e.over { 0.0 } else { e.line.speed }) }
+        let news = was != .Some((turn, speed))
+        if held && speed != 0.0 {
+            Pulse.hold(h, 0)
+            held = false
+        }
+        if over && (!any || held) { return any }
+        // Nothing wakes it while the film stands still, but the bell.
+        let s = Pulse.step(h, if held { -1 } else { 100000 }, if held { 9223372036854775807 } else if news { 0 } else { LEAST }, mut told.view_of_mut())
+        if s < 0 { return any }
+        if s == 0 || held { continue }
+        any = true
+        // Until it is known when this will be heard, there is silence. Usually that is a twentieth of a second.
+        if told[3] == 0 {
+            if told[0] >= LEAST && Pulse.write(h, Vec.filled((std.num.min(told[0], MOST) * 2).to_u64(), 0.0f32).view_of()) < 0 { return any }
+            continue
+        }
+        let old: Vec<f32> = Vec.filled((FADE * 2).to_u64(), 0.0f32)
+        let back: i64 = 0
+        // If the computer was too busy, the server is ahead of us. Then it begins anew too.
+        news = news || told[4] > told[1]
+        if news {
+            back = Pulse.back(h, mut old.view_of_mut())
+            if back < 0 {
+                if Pulse.write(h, Vec.filled((-back * 2).to_u64(), 0.0f32).view_of()) < 0 { return any }
+                told[1] -= back
+                back = 0
+            }
+            // PipeWire may say up to a block too early that something was heard. A tenth of a second is far more.
+            quiet = told[1] - back + FADE + RATE / 10
+        } else if speed == 0.0 && Pulse.heard(h) > quiet {
+            // The last of it has been heard.
+            Pulse.hold(h, 1)
+            held = true
+            continue
+        }
+        // At a change there may be hardly any room, because most of it is taken already. The server takes more than it asks for.
+        let n = std.num.clamp(told[0] + back, if news { LEAST * 2 } else { 0 }, MOST)
+        if n < FADE { continue }
+        let out: Vec<f32> = Vec.filled((n * 2).to_u64(), 0.0f32)
+        let heard = told[3] + (told[1] - back - told[2]) * 1000000000 / RATE
+        let same = std.sync.Shared.with_mutex(ear) { mut e =>
+            if news { e.part() }
+            let same = e.turn == turn && !e.over && e.line.speed == speed
+            if same && speed != 0.0 { e.fill(mut out, heard) }
+            same || over && speed == 0.0
+        }
+        // Something changed just now. Silence without a fade before it would click.
+        if !same && !news { continue }
+        if news {
+            // As much of the old sound as there is, which may be less than a whole fade.
+            let fade = std.num.clamp(back, 1, FADE)
+            for i in 0..(fade * 2).to_u64() { out[i] = safe(out[i] + old[i] * (1.0 - (i / 2).to_f32() / fade.to_f32())) }
+        }
+        if Pulse.write(h, out.view_of()) < 0 { return any }
+        was = .Some((turn, speed))
+    }
+}

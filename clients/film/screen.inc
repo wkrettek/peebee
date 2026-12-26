@@ -27,6 +27,7 @@ typedef struct {
     uint8_t *yuv;                  // the three planes, one after the other, without gaps
     size_t   yuv_cap;
     uint32_t w, h, cw, ch;         // of the brightness, and of the colours
+    float shift_x, shift_y;        // where to sample the colours, in their own grid
     uint32_t shown_w, shown_h;
     int32_t  mat[6];               // y, r-v, g-u, g-v, b-u in 1/8192, and what black is
     bool     here;                 // there is a film
@@ -45,6 +46,8 @@ typedef struct {
     uint32_t tex_w, tex_h, tex_cw, tex_ch, at;
     bool     sent;
     bool     no_chip, may_copy, asked;
+    uint64_t id;                   // the picture's number
+    uint64_t shown, shown_ns;      // the last one that went out, and when
 } Screen;
 
 // --- the copy -----------------------------------------------------------------------------------
@@ -105,6 +108,11 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
     bool side = p->turn & 1u;
     s->w = side ? p->h : p->w; s->h = side ? p->w : p->h;
     s->cw = side ? ch : cw; s->ch = side ? cw : ch;
+    // The colours sit on the left of each pair in the original picture. Turn that offset too.
+    float shift = cw < p->w ? 0.25f : 0.0f;
+    if (p->turn >= 2u) shift = -shift;
+    s->shift_x = side ? 0.0f : shift;
+    s->shift_y = side ? shift : 0.0f;
     s->shown_w = p->shown_w; s->shown_h = p->shown_h;
     static const double kr[3] = { 0.299, 0.2126, 0.2627 }, kb[3] = { 0.114, 0.0722, 0.0593 };
     double r = kr[p->matrix], b = kb[p->matrix], g = 1.0 - r - b, y = p->full ? 1.0 : 255.0 / 219.0, c = p->full ? 1.0 : 255.0 / 224.0;
@@ -152,7 +160,8 @@ static const uint8_t *screen_line(const uint8_t *plane, uint32_t w, ScreenStep v
         for (uint32_t i = 0; i < w; i++) mixed[i] = (uint8_t)((a[i] * q + b[i] * p + 32u) >> 6);
         row = mixed;
     }
-    if (n == w) return row;
+    // At half size a shift can be clamped at either end of the row.
+    if (n == w && across[0].part == 0u && across[n - 1u].part == 0u) return row;
     for (uint32_t i = 0; i < n; i++) to[i] = (uint8_t)((row[across[i].a] * (64u - across[i].part) + row[across[i].b] * across[i].part + 32u) >> 6);
     return to;
 }
@@ -193,12 +202,10 @@ static bool screen_make(Screen *s, uint32_t w, uint32_t h, bool rgb) {
     ScreenStep *across = (ScreenStep *)(void *)spare, *across_c = across + fw, *down = across_c + fw, *down_c = down + fh;
     uint8_t *row[6];
     for (int i = 0; i < 6; i++) row[i] = (uint8_t *)(down_c + fh) + (size_t)i * lines;
-    // Halved colours lie on every other point, and not between two.
-    double left = s->cw < s->w ? 0.25 : 0.0;
     screen_steps(across, fw, s->w, 0.0);
-    screen_steps(across_c, fw, s->cw, left);
+    screen_steps(across_c, fw, s->cw, s->shift_x);
     screen_steps(down, fh, s->h, 0.0);
-    screen_steps(down_c, fh, s->ch, 0.0);
+    screen_steps(down_c, fh, s->ch, s->shift_y);
     const uint8_t *yp = s->yuv, *up = yp + (size_t)s->w * s->h, *vp = up + (size_t)s->cw * s->ch;
     const uint32_t black = 0xff000000u;
     for (uint32_t y = 0; y < h; y++) {
@@ -232,9 +239,9 @@ static const char screen_wgsl[] =
     "  let p = u.place.xy + q * u.place.zw;\n"
     "  return O(vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), q);\n"
     "}\n"
-    // u.a: y, r-v, g-u, g-v. u.b: b-u, black, how far the colours lie to the left.
+    // u.a: y, r-v, g-u, g-v. u.b: b-u, black, colour shift in x and y.
     "@fragment fn fs(o: O) -> @location(0) vec4<f32> {\n"
-    "  let c = o.uv + vec2<f32>(u.b.z, 0.0);\n"
+    "  let c = o.uv + u.b.zw;\n"
     "  let y = (textureSampleLevel(ty, s, o.uv, 0.0).r - u.b.y) * u.a.x;\n"
     "  let cu = textureSampleLevel(tu, s, c, 0.0).r - 0.50196078;\n"
     "  let cv = textureSampleLevel(tv, s, c, 0.0).r - 0.50196078;\n"
@@ -389,6 +396,27 @@ static bool screen_send(UiGpu *g, Screen *s) {
     return s->sent = true;
 }
 
+/// Whether nothing of the interface can be seen over the film. Controls that are out of the way are still drawn, for
+/// screen readers, but so faint that it makes no difference, and drawing nothing at all is much faster.
+static bool screen_alone(const QuadInst *quads, uint32_t qn, const TextRun *runs, uint32_t rn, const StrokeInst *strokes, uint32_t sn, const ImageInst *images, uint32_t in, uint32_t tn) {
+    if (!the_screen.here || tn) return false;
+    const float faint = 0.005f;
+    for (uint32_t i = 0; i < qn; i++) {
+        const QuadInst *q = &quads[i];
+        if (q->kind != 0u || (float)q->fill.w > faint || (float)q->second_ink.w > faint || ((float)q->shadow.x > 0.01f && (float)q->shadow.w > faint)) return false;
+    }
+    for (uint32_t i = 0; i < rn; i++) if (runs[i].rgba[3] > 1u) return false;
+    for (uint32_t i = 0; i < sn; i++) if ((float)strokes[i].ink.w > faint) return false;
+    for (uint32_t i = 0; i < in; i++) if ((float)images[i].tint.w > faint) return false;
+    return true;
+}
+
+/// The frame went out. `ns` is the clock then: how long the screen takes after that, nobody tells us yet.
+static void screen_went(uint64_t ns) {
+    Screen *s = &the_screen;
+    if (s->here && s->shown != s->id) { s->shown = s->id; s->shown_ns = ns; }
+}
+
 /// Puts the film into the frame, with black around it. True if it did, and then nothing may clear the frame.
 static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     Screen *s = &the_screen;
@@ -409,7 +437,7 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     const float u[12] = {
         (float)at[0] / (float)g->px_w, (float)at[1] / (float)g->px_h, (float)at[2] / (float)g->px_w, (float)at[3] / (float)g->px_h,
         (float)s->mat[0] / 8192.0f, (float)s->mat[1] / 8192.0f, (float)s->mat[2] / 8192.0f, (float)s->mat[3] / 8192.0f,
-        (float)s->mat[4] / 8192.0f, (float)s->mat[5] / 255.0f, s->cw < s->w ? 0.25f / (float)s->cw : 0.0f, 0.0f,
+        (float)s->mat[4] / 8192.0f, (float)s->mat[5] / 255.0f, s->shift_x / (float)s->cw, s->shift_y / (float)s->ch,
     };
     wgpuQueueWriteBuffer(g->queue, s->uni, 0, u, sizeof u);
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
@@ -431,12 +459,22 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
 }
 
 // --- for screen.blood ---------------------------------------------------------------------------
-/// The next frame shows this picture. 1 if it was taken; the bytes aren't needed afterwards.
-uint64_t peebee_screen_put(const uint8_t *bytes, uint64_t len, const ScreenPicture *about, uint64_t count) {
-    return about && count == 1u && screen_put(&the_screen, bytes, len, about) ? 1u : 0u;
+/// The next frame shows this picture, whose number is `id`. 1 if it was taken; the bytes aren't needed afterwards.
+uint64_t peebee_screen_put(const uint8_t *bytes, uint64_t len, const ScreenPicture *about, uint64_t count, uint64_t id) {
+    if (!about || count != 1u || !screen_put(&the_screen, bytes, len, about)) return 0u;
+    the_screen.id = id;
+    return 1u;
+}
+
+/// The number of the last picture that went out, and what the clock said. Two numbers, or 0 if there is no room.
+uint64_t peebee_screen_shown(uint64_t *to, uint64_t room) {
+    if (!to || room < 2u) return 0u;
+    to[0] = the_screen.shown; to[1] = the_screen.shown_ns;
+    return 2u;
 }
 
 /// There is no film any more.
 void peebee_screen_clear(void) {
     the_screen.here = false;
+    the_screen.id = the_screen.shown = 0;
 }
