@@ -230,7 +230,8 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
                 c.free(picture)
                 return .Some(acts)
             }
-            if picture.last {
+            // Where there is no picture that fits, the helper says so, and the film goes on from the nearest.
+            if picture.last && !picture.nearest {
                 let fits = match g.mode {
                     .Exact => picture.at_us <= g.at_us + NEARLY_US
                     .Snap { slack_us } => picture.at_us <= g.at_us + slack_us + NEARLY_US && picture.at_us + slack_us + NEARLY_US >= g.at_us

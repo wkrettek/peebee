@@ -1,6 +1,7 @@
 // The core of the Linux player without a window: random jumps, blocks that come late and in any order, helpers that are killed.
 //   e2e/run.sh film [--for SECONDS] [--seed N]
 // A stand-in helper draws the number that it finds in the film's own bytes, and every picture is looked at (clients/tryout).
+// If clients/film/build.sh was run, the real helper has to do the same with films of several kinds.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -14,11 +15,30 @@ if (!existsSync(join(root, 'clients/pkg/.commit'))) { console.error('run tools/s
 const KEPT = [
   // Blocks for later kept out the one that was needed now, and the film stood still.
   '--seed 12 --blocks 1', '--seed 13 --blocks 2 --press 8', '--seed 14 --blocks 3 --press 15', '--seed 21 --blocks 2 --press 3 --kill 2',
+  // A rest was counted as a jump, and no helper was ever killed at the 100th.
+  '--seed 349 --blocks 4 --kill 100',
 ]
+const REAL = join(root, 'build/peebee-film'), h264 = ['-c:v', 'libx264', '-preset', 'fast', '-qp', '18', '-bf', '3']
+// Picture N shows N as 32 black and white cells. What is behind the name is what may go wrong.
+const FILMS = {
+  'plain.mkv': [...h264, '-g', '240'], 'old.avi': ['-c:v', 'mpeg4', '-q:v', '2', '-g', '96'], 'uneven.mkv': [...h264, '-g', '96', '-vf', "setpts='(N+floor(N/7)*3)/24/TB'", '-fps_mode', 'passthrough'],
+  // The keyframe is shown later than the pictures that follow it in the file.
+  'open.mp4': [...h264, '-g', '48', '-x264-params', 'open-gop=1'],
+  // The sound begins before the picture, so at the start there is no picture yet.
+  'late.mp4': [...h264, '-g', '96', '-vf', 'setpts=PTS+0.7/TB', '-fps_mode', 'passthrough', '-f', 'mp4'],
+}
+const films = []
+const make = (name, args) => {
+  const f = join(dir, name), n = 2000, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(n * one, 128)
+  for (let i = 0; i < n; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=d=80', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-map', '1:v', ...(name.startsWith('late') ? ['-map', '0:a', '-c:a', 'aac'] : []), ...args, f], { input: raw })
+  const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 }))
+  writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n')); films.push(f)
+}
 let bad = 0, jumps = 0
-const go = (args, n) => {
-  const r = spawnSync(program, [film, '--helper', helper, '--jumps', `${n}`, ...args.split(' ')], { encoding: 'utf8', timeout: 120000 }), said = r.error ? 'never ends' : r.stderr.trim()
-  if (r.status === 0) jumps += n; else { bad++; console.log(`${said}\n  build/peebee-try FILM --helper HELPER --jumps ${n} ${args}`) }
+const go = (args, n, f) => {
+  const r = spawnSync(program, [f ?? film, '--helper', f ? REAL : helper, ...(f ? ['--times', `${f}.times`] : []), '--jumps', `${n}`, ...args.split(' ')], { encoding: 'utf8', timeout: 120000 }), said = r.error ? 'never ends' : r.stderr.trim()
+  if (r.status === 0) jumps += n; else { bad++; console.log(`${said}\n  build/peebee-try ${f ? f.split('/').at(-1) : 'FILM'} --helper HELPER --jumps ${n} ${args}`) }
 }
 try {
   execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
@@ -26,10 +46,14 @@ try {
   const FRAMES = 345600, b = Buffer.alloc(FRAMES * 64); for (let i = 0; i < FRAMES; i++) { b.fill(i % 251, i * 64, i * 64 + 64); b.writeUInt32LE(i, i * 64) } writeFileSync(film, b)
   const end = Date.now() + seconds * 1000
   for (const k of KEPT) go(k, 2000)
+  if (existsSync(REAL)) for (const [name, args] of Object.entries(FILMS)) { make(name, args); go('--seed 1 --blocks 16', 300, films.at(-1)) }
+  else console.log('without the real helper: clients/film/build.sh makes it')
+  if (films.length) go('--to 0 --blocks 4', 1, films.at(-1))
   // The seed gives the mix as well, so one number repeats all of it.
   for (; Date.now() < end; seed++) {
     let r = seed * 2654435761 >>> 0; const one = (...of) => { r = Math.imul(r ^ r >>> 15, 0x2c1b3c6d) >>> 0; return of[r % of.length] }
     go(`--seed ${seed} --blocks ${one(1, 2, 3, 4, 5, 8, 16, 64)} --press ${one(1, 1, 2, 15)} --hurry ${one(0, 3, 10, 50, 300)} --slow ${one(0, 0, 200, 2000)} --late ${one(0, 0, 5, 30)} --kill ${one(0, 0, 0, 2, 7)}`, 500)
+    if (films.length) go(`--seed ${seed} --blocks ${one(2, 5, 16)} --hurry ${one(0, 4, 20)} --slow ${one(0, 1000, 3000)} --kill ${one(0, 0, 3)}`, 100, one(...films))
   }
 } finally { rmSync(dir, { recursive: true, force: true }) }
 console.log(`${jumps} jumps without a wrong picture, up to seed ${seed - 1}${bad ? `, and ${bad} runs went wrong` : ''}`)

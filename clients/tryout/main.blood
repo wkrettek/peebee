@@ -1,7 +1,7 @@
 /// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--late N] [--times FILE] [--to µs]`
 ///
 /// The film is the numbers of `film/try/numbers.c`, or with --times a real one, whose picture N shows N in the same 32 cells, and
-/// FILE has the time of each in µs, one in a line. Each jump goes to a random place. --press N makes that many jumps right after
+/// FILE has where its clock starts, and the time of each, in µs, one in a line. Each jump goes to a random place. --press N makes that many jumps right after
 /// each other, of which only the last counts. --hurry N jumps again on the way there, at one of N chances.
 /// --slow lets each block take up to that long, so they come in any order. --late N holds on to a picture until one of N chances. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
 namespace peebee.tryout
@@ -68,10 +68,13 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     let core = peebee.film.Core.new(shape)
     let rng = std.rand.seeded(o.seed)
     let times: Vec<i64> = []
+    // The first line says where the film's own clock starts, by ffprobe.
     for l in (std.sys.Fs.read_text(o.times) ?? "").lines() { times.push(std.num.parse_i64(l) ?? continue) }
     if !o.times.is_empty() && times.is_empty() { return fault("no times in ${o.times}") }
+    let start = if times.is_empty() { 0 } else { times[0] }
+    times = times.slice(std.num.min(times.len(), 1), times.len())
     let last = if times.is_empty() { (size / 64).to_i64() - 1 } else { times.len().to_i64() - 1 }
-    let most = if times.is_empty() { (last * 1000000 / FPS).to_u64() } else { (times[times.len() - 1] + 1).to_u64() }
+    let most = if times.is_empty() { (last * 1000000 / FPS).to_u64() } else { (times[times.len() - 1] - start + 1).to_u64() }
     let (done, shown, starts): (u64, u64, u64) = (0, 0, 1)
     let began = std.sys.Clock.now()
     let since = began
@@ -79,6 +82,8 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     let took: Vec<u64> = []
     let jumping = true
     let rest: u64 = 0
+    let rested: u64 = 0
+    let begins: i64 = 0
     let again: u64 = 0
     let coming: Vec<Coming> = []
     let up: u64 = 0
@@ -86,12 +91,12 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
     for _ in 0..128 { buffer.push_byte(0) }
     while done < o.jumps {
         // Now and then it comes to rest. Then no block may be out, and only the picture that is on the screen.
-        if jumping && done % 100 == 99 && rest == 0 { rest = std.sys.Clock.now(); jumping = false }
+        if jumping && done % 100 == 99 && rest == 0 && rested != done { rest = std.sys.Clock.now(); jumping = false }
         if rest != 0 && std.sys.Clock.now() - rest > 20_000_000 {
             let (blocks, pictures) = core.owed()
             if blocks > o.blocks || pictures != 1 { return fault("after jump $done (seed ${o.seed}) $blocks blocks and $pictures pictures are out") }
             rest = 0
-            done += 1
+            rested = done
             jumping = true
         }
         if jumping {
@@ -142,6 +147,11 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
             busy = true
             if n != 128 { return fault("a message of $n bytes") }
             let said = peebee.film.read(buffer.view_of(), shape) ?? return fault("a message that can't be: ${buffer.view_of()[0]}")
+            if said is .Kind { track } {
+                // FFmpeg's versions differ by some ms in where a film starts, but by no more.
+                if !times.is_empty() && (track.starts_us - start > 50000 || start - track.starts_us > 50000) { return fault("the film starts at ${track.starts_us}, and ffprobe says $start") }
+                begins = if times.is_empty() { 0 } else { track.starts_us }
+            }
             let acts = core.hear(said) ?? return fault("a message at the wrong time: ${std.text.show(said)}")
             for act in acts {
                 match act {
@@ -149,10 +159,11 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, st
                         shown += 1
                         let n = drawn(joint, picture).to_i64()
                         // The last picture at or before the place, by its number and not by what the helper says of it.
-                        let right = if times.is_empty() { std.num.min(to * FPS / 1000000, last) } else { at_or_before(times, to) }
+                        let right = if times.is_empty() { std.num.min(to * FPS / 1000000, last) } else { at_or_before(times, to + begins) }
                         // One that is due within the next millisecond is right too, because containers round.
-                        let fine = if times.is_empty() { n == (if picture.last { right } else { right - right % 96 }) } else if !picture.last { n <= right } else { n == right || n == at_or_before(times, to + 1000) }
+                        let fine = if times.is_empty() { n == (if picture.last { right } else { right - right % 96 }) } else if !picture.last { n <= right } else { n == right || n == at_or_before(times, to + begins + 1000) }
                         up = picture.number
+                        if picture.nearest && !times.is_empty() && to + begins >= times[0] && to + begins < times[times.len() - 1] { return fault("jump $done to $to µs (seed ${o.seed}): there is a picture, but the helper shows the nearest") }
                         if !fine { return fault("jump $done to $to µs (seed ${o.seed}): picture $n is shown, and $right was asked for") }
                     }
                     .Arrived { at_us: _ } => {

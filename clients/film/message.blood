@@ -35,7 +35,7 @@ pub struct Picture {
     /// How much wider and higher the light is than the colour: 2 and 2, 2 and 1, or 1 and 1.
     across: u64, down: u64
     bits: u64, matrix: u64, range: u64, primaries: u64, transfer: u64, field: u64
-    key: bool, last: bool, following: bool, damaged: bool
+    key: bool, last: bool, following: bool, damaged: bool, nearest: bool
 }
 
 @derive(Copy, Eq, Show)
@@ -179,7 +179,7 @@ fn read_picture(b: [u8], s: Shape, run: u64) -> Option<Said> {
     let (deep, flags, slot) = (b[103].to_u64(), b[109].to_u64(), le(b, 40, 4))
     if w < 1 || h < 1 || w > s.most_w || h > s.most_h || left > w || right > w || top > h || bottom > h || left + right >= w || top + bottom >= h { return .None }
     if dot_w < 1 || dot_h < 1 || dot_w > 65535 || dot_h > 65535 || !(turn == 0 || turn == 90 || turn == 180 || turn == 270) { return .None }
-    if !(deep == 8 || deep == 10 || deep == 12) || b[108] > 2 || flags > 15 || slot >= s.pictures { return .None }
+    if !(deep == 8 || deep == 10 || deep == 12) || b[108] > 2 || flags > 31 || slot >= s.pictures { return .None }
     let wide = if deep > 8 { 2 } else { 1 }
     let (cw, ch) = ((w + across - 1) / across, (h + down - 1) / down)
     let planes: Vec<(u64, u64)> = []
@@ -194,6 +194,6 @@ fn read_picture(b: [u8], s: Shape, run: u64) -> Option<Said> {
         y: planes[0].0, u: planes[1].0, v: planes[2].0, y_step: planes[0].1, u_step: planes[1].1, v_step: planes[2].1
         w, h, left, top, right, bottom, dot_w, dot_h, turn, across, down
         bits: deep, matrix: b[104].to_u64(), range: b[105].to_u64(), primaries: b[106].to_u64(), transfer: b[107].to_u64(), field: b[108].to_u64()
-        key: flags & 1 != 0, last: flags & 2 != 0, following: flags & 4 != 0, damaged: flags & 8 != 0
+        key: flags & 1 != 0, last: flags & 2 != 0, following: flags & 4 != 0, damaged: flags & 8 != 0, nearest: flags & 16 != 0
     } })
 }

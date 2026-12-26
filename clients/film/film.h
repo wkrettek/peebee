@@ -38,7 +38,10 @@ enum { FILM_VIDEO = 0, FILM_AUDIO = 1 };  /* cursor and stream type */
 enum { FILM_EXACT = 0, FILM_SNAP = 1, FILM_GLANCE = 2 };
 enum { FILM_PAST_END = 1, FILM_CHANGED = 2 };  /* NONE, never a network fault */
 enum { FILM_YUV420P = 1, FILM_YUV422P = 2, FILM_YUV444P = 3 };
-enum { FILM_KEY = 1, FILM_FINAL = 2, FILM_FOLLOWING = 4, FILM_DAMAGED = 8 };
+enum { FILM_KEY = 1, FILM_FINAL = 2, FILM_FOLLOWING = 4, FILM_DAMAGED = 8,
+       /* With FINAL: no picture is at or before the goal, or none that is whole.
+        * This is the nearest one, at its real time, which the film takes on. */
+       FILM_NEAREST = 16 };
 enum { FILM_PROGRESSIVE = 0, FILM_TOP_FIRST = 1, FILM_BOTTOM_FIRST = 2 };
 enum { FILM_THIS_RUN = 0, FILM_WHOLE = 1 };
 enum { FILM_IO = 1, FILM_CORRUPT = 2, FILM_UNSUPPORTED = 3, FILM_LIMIT = 4, FILM_PROTOCOL = 5 };
