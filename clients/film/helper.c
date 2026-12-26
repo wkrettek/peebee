@@ -312,7 +312,7 @@ static unsigned announce_sound(const AVFormatContext *s) {
         const AVStream *a = s->streams[i];
         if (a->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
         put((FilmMessage){ .kind = FILM_KIND, .track_info = {
-            .stream = i, .type = FILM_AUDIO, .codec = a->codecpar->codec_tag, .language = language(a),
+            .stream = i, .start_us = origin, .type = FILM_AUDIO, .codec = a->codecpar->codec_tag, .language = language(a),
             .duration_us = s->duration == AV_NOPTS_VALUE ? 0 : s->duration } });
         ++n;
     }
