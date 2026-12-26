@@ -54,6 +54,8 @@ pub struct Likes {
     pub speed: f64 = 1.0
     /// The language of the subtitles that were on last, or empty if they were turned off.
     pub subtitles: str = ""
+    /// How each library is sorted, if not by name.
+    pub orders: Vec<Order> = []
 }
 
 /// Only means something while `open`, which is while the screen is [[Screen.Player]].
