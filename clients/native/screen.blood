@@ -23,9 +23,13 @@ struct ScreenPicture {
 }
 
 extern service FilmScreen {
-    /// The next frame shows this picture, under everything that the app draws. 1 if it was taken; the bytes aren't
-    /// needed afterwards.
-    fn put(bytes: [u8], about: [ScreenPicture]) -> u64 = "peebee_screen_put"
+    /// The next frame shows this picture, under everything that the app draws. `id` is its number, from 1 on. 1 if it
+    /// was taken; the bytes aren't needed afterwards.
+    fn put(bytes: [u8], about: [ScreenPicture], id: u64) -> u64 = "peebee_screen_put"
+    /// The number of the last picture that went out to the screen, and what the clock said then.
+    fn shown(mut to: [u64]) -> u64 = "peebee_screen_shown"
+    /// A refresh of the screen and how long it is to the next, both in ns, for [[Pace.grid]]. 0 if nobody knows.
+    fn grid(mut to: [u64]) -> u64 = "peebee_screen_grid"
     /// There is no film any more.
     fn clear() = "peebee_screen_clear"
 }

@@ -139,6 +139,7 @@ export const CALLS = {
 
   // For a playlist or a collection. Nothing else can be deleted.
   'DELETE items/*': row('user', c => `/Items/${c.none}`),
+  'DELETE items': row('user', '/Items'),
   'POST playlists': row('user', '/Playlists'),
   'GET playlists/*': row('user', c => `/Playlists/${c.none}`),
   'POST playlists/*': row('user', c => `/Playlists/${c.none}`),

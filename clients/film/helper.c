@@ -1,4 +1,4 @@
-/* First paused jump (#349). See film.h for the inherited descriptors.
+/* Video seeks and playback (#349). See film.h for the inherited descriptors.
  * One reader keeps taking goals and returns while the decoder is busy. */
 #define _GNU_SOURCE
 #include "film.h"
@@ -28,7 +28,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static int worker_ready, confined;
 static FilmMessage goal, answer, allocation;
-static int expecting_room;
+static int expecting_room, playing;
 static uint64_t outstanding[MAX_SLOTS], wanted_run;
 static int64_t wanted = -1;
 
@@ -91,10 +91,18 @@ static void receive(FilmMessage m) {
         allocation = m;
         break;
     case FILM_GOAL:
-        if (m.run > goal.run) goal = m;
+        if (m.run > goal.run) {
+            goal = m;
+            playing = 0;
+        }
         break;
     case FILM_SHOW:
-        if (m.run == goal.run) goal.goal.show = 1;
+        if (m.run == goal.run) {
+            // A prepared jump needs its own reveal. An already visible
+            // goal can start playing without a new seek.
+            if (goal.goal.show) playing = 1;
+            goal.goal.show = 1;
+        }
         break;
     case FILM_FREE:
         for (unsigned i = 0; i < limits.open.pictures; ++i)
@@ -204,9 +212,17 @@ typedef struct {
     AVStream *video;
     AVPacket *packet;
     AVFrame *frame, *best;
-    int64_t origin, time;
-    int nearest;
+    int64_t origin, time, ahead;
+    unsigned flags;
+#ifdef FILM_CHIP
+    int64_t keys[2]; /* where the last two keyframes begin in the file, the older one first */
+#endif
 } Film;
+
+// FFmpeg also represents full-range 8-bit 4:2:0 as a separate format.
+static unsigned range(int format, enum AVColorRange color_range) {
+    return format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : color_range;
+}
 
 static int discover(Film *f, int announce) {
     f->format = avformat_alloc_context();
@@ -253,13 +269,13 @@ static int discover(Film *f, int announce) {
     pthread_mutex_unlock(&lock);
     put((FilmMessage){ .kind = FILM_KIND, .track_info = {
         .stream = index, .type = FILM_VIDEO, .width = p->width, .height = p->height,
-        .codec = p->codec_tag, .start_us = f->origin,
+        .codec = p->codec_tag, .start_us = f->origin, .range = range(p->format, p->color_range),
         .duration_us = f->format->duration == AV_NOPTS_VALUE ? 0 : f->format->duration } });
     put((FilmMessage){ .kind = FILM_READY, .ready = {1, 1} });
     return 1;
 }
 
-enum { NOT_FOUND, FOUND, OVERSHOT };
+enum { NOT_FOUND, FOUND, OVERSHOT, DRAINED, RECOVERED, BROKEN_TAIL };
 enum { RECOVERY_PACKETS = 300 };
 
 /* When a packet is lost, the last good picture may still cover the goal. */
@@ -270,22 +286,13 @@ static int covers(Film *f, int64_t target) {
     return f->time >= 0 && duration > target - f->time;
 }
 
-/* Presentation order matters: the preceding packet can be a later picture.
- * Keep the last whole frame at or before the goal and drain delayed frames. */
-static int decode_to(Film *f, int64_t target, int before_first) {
+/* Return one whole picture in display order, including delayed pictures
+ * after the last packet. Keep it in frame until the caller takes it. */
+static int next_frame(Film *f) {
     AVStream *v = f->video;
     AVFormatContext *s = f->format;
     unsigned missing = 0;
     int last_packet_key = 0;
-    avcodec_flush_buffers(f->codec);
-    if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
-        // FFmpeg 8.1.4 can leave pictures in HEVC's output queue after
-        // flushing, especially when the last seek drained near EOF.
-        // Discard those before feeding the first packet of the new seek.
-        while (avcodec_receive_frame(f->codec, f->frame) == 0)
-            av_frame_unref(f->frame);
-    }
-    av_frame_unref(f->best);
     for (;;) {
         pthread_mutex_lock(&lock);
         send_returns();
@@ -293,10 +300,7 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         pthread_mutex_unlock(&lock);
         if (cancelled) return NOT_FOUND;
         int rc = avcodec_receive_frame(f->codec, f->frame);
-        if (rc == AVERROR_EOF) {
-            if (missing && !covers(f, target)) f->nearest = 1;
-            return f->best->buf[0] ? FOUND : NOT_FOUND;
-        }
+        if (rc == AVERROR_EOF) return missing ? BROKEN_TAIL : DRAINED;
         if (rc == AVERROR_INVALIDDATA) {
             if (missing >= RECOVERY_PACKETS && last_packet_key) return NOT_FOUND;
             if (!missing) missing = 1;
@@ -313,6 +317,9 @@ static int decode_to(Film *f, int64_t target, int before_first) {
                     continue;
                 }
                 last_packet_key = !!(f->packet->flags & AV_PKT_FLAG_KEY);
+#ifdef FILM_CHIP
+                if (last_packet_key) f->keys[0] = f->keys[1], f->keys[1] = f->packet->pos;
+#endif
                 if (missing && missing < RECOVERY_PACKETS) ++missing;
                 rc = avcodec_send_packet(f->codec, f->packet);
                 av_packet_unref(f->packet);
@@ -331,26 +338,50 @@ static int decode_to(Film *f, int64_t target, int before_first) {
             continue;
         }
         /* Until a clean keyframe, a plausible-looking picture may depend
-         * on the broken packet. Leave it out of an exact paused seek. */
+         * on the broken packet. Wait for a clean one before resuming. */
         if (missing && !key) continue;
         int64_t pts = f->frame->best_effort_timestamp;
         if (pts == AV_NOPTS_VALUE) continue;
         int64_t us = av_rescale_q(pts, v->time_base, AV_TIME_BASE_Q);
         if (__builtin_sub_overflow(us, f->origin, &us)) return NOT_FOUND;
+        f->ahead = us;
+        return missing ? RECOVERED : FOUND;
+    }
+}
+
+/* Keep the last whole frame at or before the goal. If deciding which
+ * one required reading another, that is the first picture of playback. */
+static int decode_to(Film *f, int64_t target, int before_first) {
+    avcodec_flush_buffers(f->codec);
+    if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
+        // FFmpeg 8.1.4 can leave pictures in HEVC's output queue after
+        // flushing, especially when the last seek drained near EOF.
+        // Discard those before feeding the first packet of the new seek.
+        while (avcodec_receive_frame(f->codec, f->frame) == 0)
+            av_frame_unref(f->frame);
+    }
+    av_frame_unref(f->best);
+    for (;;) {
+        int result = next_frame(f);
+        if (result == NOT_FOUND) return NOT_FOUND;
+        if (result == BROKEN_TAIL && !covers(f, target)) f->flags |= FILM_NEAREST;
+        if (result == DRAINED || result == BROKEN_TAIL)
+            return f->best->buf[0] ? FOUND : NOT_FOUND;
+        int missing = result == RECOVERED;
+        int64_t us = f->ahead;
         if (us > target && missing) {
             if (covers(f, target)) return FOUND;
-            f->nearest = 1;
+            f->flags |= FILM_NEAREST;
             if (f->best->buf[0] && f->time >= 0 && target - f->time <= us - target)
                 return FOUND;
         } else if (us > target && !before_first) {
             return f->best->buf[0] ? FOUND : OVERSHOT;
         }
-        missing = 0;
         av_frame_unref(f->best);
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
         if (us >= target) {
-            if (us > target) f->nearest = 1;
+            if (us > target) f->flags |= FILM_NEAREST;
             return FOUND;
         }
     }
@@ -378,7 +409,10 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     int64_t ts = av_rescale_q_rnd(when, AV_TIME_BASE_Q, v->time_base, AV_ROUND_DOWN);
     int before_first = v->start_time != AV_NOPTS_VALUE &&
         when < av_rescale_q(v->start_time, v->time_base, AV_TIME_BASE_Q);
-    f->nearest = 0;
+    f->flags = FILM_FINAL;
+#ifdef FILM_CHIP
+    f->keys[0] = f->keys[1] = hint;
+#endif
     if (before_first) ts = v->start_time;
 
     /* A transport-stream byte hint names a safe point from the server.
@@ -404,16 +438,17 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     int result = decode_to(f, target, before_first);
     // Missing references on the leading B frames of an open GOP can
     // look like damage. Try the earlier key before settling for NEAREST.
-    if ((result == OVERSHOT || (result == FOUND && f->nearest && f->time > target)) &&
+    if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST) && f->time > target)) &&
         earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
-        f->nearest = 0;
+        f->flags = FILM_FINAL;
         result = decode_to(f, target, 0);
     }
     return result == FOUND;
 }
 
 /* Tells the app about the picture in `slot`. */
-static void announce(Film *f, unsigned slot, uint64_t number, int layout, int bits, const unsigned *offset, const unsigned *stride) {
+static void announce(Film *f, unsigned slot, uint64_t number, int layout, int bits,
+                     const unsigned *offset, const unsigned *stride) {
     AVFrame *p = f->best;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
@@ -423,8 +458,8 @@ static void announce(Film *f, unsigned slot, uint64_t number, int layout, int bi
         .width = p->width, .height = p->height, .layout = layout, .bits = bits,
         .offset = {offset[0], offset[1], offset[2]}, .stride = {stride[0], stride[1], stride[2]},
         .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
-        .range = p->color_range, .primaries = p->color_primaries, .transfer = p->color_trc,
-        .flags = FILM_FINAL | (f->nearest ? FILM_NEAREST : 0) | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
+        .range = range(p->format, p->color_range), .primaries = p->color_primaries, .transfer = p->color_trc,
+        .flags = f->flags | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
     } });
 }
 
@@ -442,7 +477,8 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
     }
 #endif
     unsigned sample = p->format == AV_PIX_FMT_YUV420P10LE ? 2 : 1;
-    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P) || p->width <= 0 || p->height <= 0 ||
+    if ((sample == 1 && p->format != AV_PIX_FMT_YUV420P && p->format != AV_PIX_FMT_YUVJ420P) ||
+        p->width <= 0 || p->height <= 0 ||
         (unsigned)p->width > limits.open.max_width || (unsigned)p->height > limits.open.max_height)
         return 0;
     int bytes = av_image_get_buffer_size(p->format, p->width, p->height, 1);
@@ -451,7 +487,8 @@ static int picture(Film *f, unsigned slot, uint64_t number) {
                                 p->linesize, p->format, p->width, p->height, 1) != bytes) return 0;
     unsigned w = p->width, h = p->height, cw = (w + 1) / 2;
     unsigned y = w * sample, uv = cw * sample;
-    announce(f, slot, number, FILM_YUV420P, sample == 2 ? 10 : 8, (unsigned[3]){0, y*h, y*h + uv*((h+1)/2)}, (unsigned[3]){y, uv, uv});
+    announce(f, slot, number, FILM_YUV420P, sample == 2 ? 10 : 8,
+             (unsigned[3]){0, y*h, y*h + uv*((h+1)/2)}, (unsigned[3]){y, uv, uv});
     return 1;
 }
 
@@ -463,8 +500,8 @@ static unsigned available(void) {
 
 /* Closing with unread input can hide TROUBLE behind a socket reset.
  * Keep taking messages and returning loans until the app ends the film. */
-static _Noreturn void unsupported(void) {
-    trouble(0, FILM_UNSUPPORTED);
+static _Noreturn void stop_film(unsigned code) {
+    trouble(0, code);
     pthread_mutex_lock(&lock);
     for (;;) wait_for_input();
 }
@@ -479,11 +516,95 @@ static void reopen(Film *f) {
     av_freep(&io->buffer);
     avio_context_free(&io);
     *f = (Film){0};
-    if (!discover(f, 0)) unsupported();
+    if (!discover(f, 0)) stop_film(FILM_UNSUPPORTED);
 }
 
 static int fits(unsigned count, unsigned bytes) {
     return count && count <= MAX_SLOTS && bytes && bytes <= FILM_POOL_BYTES / count;
+}
+
+#ifdef FILM_CHIP
+/* The chip failed while the film played. The processor goes on with the picture after the one at `shown`. */
+static int go_on(Film *f, uint64_t run, int64_t shown) {
+    int64_t from = f->keys[0];
+    chip_broken = 0;
+    reopen(f);
+    f->reader.run = run;
+    int found = jump(f, shown, from) || (from > 0 && jump(f, shown, -1));
+    f->flags = FILM_FOLLOWING;
+    return found;
+}
+#endif
+
+/* Gives 0 when the chip failed at the first picture, and the jump has to be done over.
+ * A paused app returns even pictures it does not draw. Wait for SHOW
+ * before decoding more or it could read the whole film at rest. Only
+ * this thread takes slots, so a free one stays free during decoding. */
+static int deliver(Film *f, uint64_t *number, int past_end) {
+    uint64_t run = f->reader.run;
+#ifdef FILM_CHIP
+    int64_t shown = f->time;
+#endif
+    if (past_end) f->flags |= FILM_NEAREST;
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        unsigned slot = MAX_SLOTS;
+        while (goal.run == run && (!goal.goal.show || (f->flags == FILM_FOLLOWING && !playing) ||
+                                   (slot = available()) == MAX_SLOTS))
+            wait_for_input();
+        pthread_mutex_unlock(&lock);
+        if (slot == MAX_SLOTS) return 1;
+
+        int following = f->flags == FILM_FOLLOWING;
+        int result = following && !f->frame->buf[0] ? next_frame(f) : FOUND;
+        pthread_mutex_lock(&lock);
+        int current = goal.run == run;
+        if (current && (result == FOUND || result == RECOVERED))
+            outstanding[slot] = ++*number;
+        pthread_mutex_unlock(&lock);
+        if (!current) return 1;
+        if (result == DRAINED || result == BROKEN_TAIL) break;
+#ifdef FILM_CHIP
+        if (chip_broken) {
+            if (go_on(f, run, shown)) continue;
+            pthread_mutex_lock(&lock);
+            current = goal.run == run;
+            pthread_mutex_unlock(&lock);
+            if (!current) return 1;
+        }
+#endif
+        if (result == NOT_FOUND) stop_film(FILM_CORRUPT);
+        if (following) {
+            av_frame_unref(f->best);
+            av_frame_move_ref(f->best, f->frame);
+            f->time = f->ahead;
+        }
+        if (!picture(f, slot, *number)) {
+            pthread_mutex_lock(&lock);
+            outstanding[slot] = 0;
+            pthread_mutex_unlock(&lock);
+#ifdef FILM_CHIP
+            if (chip_broken) {
+                if (!following) return 0;
+                if (go_on(f, run, shown)) continue;
+                pthread_mutex_lock(&lock);
+                current = goal.run == run;
+                pthread_mutex_unlock(&lock);
+                if (!current) return 1;
+            }
+#endif
+            if (following) stop_film(FILM_UNSUPPORTED);
+            trouble(run, FILM_UNSUPPORTED);
+            return 1;
+        }
+#ifdef FILM_CHIP
+        shown = f->time;
+#endif
+        if (past_end) break;
+        f->flags = FILM_FOLLOWING;
+    }
+    put((FilmMessage){ .kind = FILM_END, .run = run, .end.cursor = FILM_VIDEO });
+    return 1;
 }
 
 static void *decode(void *unused) {
@@ -495,7 +616,7 @@ static void *decode(void *unused) {
     while (!confined) pthread_cond_wait(&changed, &lock);
     pthread_mutex_unlock(&lock);
     Film f = {0};
-    if (!discover(&f, 1)) unsupported();
+    if (!discover(&f, 1)) stop_film(FILM_UNSUPPORTED);
     // KIND tells the app how much space each picture needs. A goal can
     // arrive first, but no slot is touched until the cut is known.
     pthread_mutex_lock(&lock);
@@ -503,7 +624,7 @@ static void *decode(void *unused) {
         while (!allocation.kind) wait_for_input();
         if (!fits(allocation.room.pictures, allocation.room.picture_bytes)) {
             pthread_mutex_unlock(&lock);
-            unsupported();
+            stop_film(FILM_UNSUPPORTED);
         }
         limits.open.pictures = allocation.room.pictures;
         limits.open.picture_bytes = allocation.room.picture_bytes;
@@ -523,6 +644,7 @@ again:
         found = jump(&f, next.goal.at_us, next.goal.byte_hint);
 #ifdef FILM_CHIP
         if (chip_broken) {
+broken:
             /* The processor takes over, with the same goal. */
             chip_broken = 0;
             reopen(&f);
@@ -546,34 +668,20 @@ again:
                 found = 0;
             }
         }
-        pthread_mutex_lock(&lock);
-        unsigned slot = MAX_SLOTS;
-        while (found && goal.run == next.run && (!goal.goal.show || (slot = available()) == MAX_SLOTS))
-            wait_for_input();
-        int current = goal.run == next.run;
-        if (found && current) outstanding[slot] = ++number;
-        pthread_mutex_unlock(&lock);
-        if (!current) continue;
-        int past_end = found && f.format->duration > 0 &&
-            next.goal.at_us >= f.format->duration && f.time < next.goal.at_us;
-        if (past_end) f.nearest = 1;
-        if (!found) {
-            trouble(next.run, FILM_CORRUPT);
-        } else if (!picture(&f, slot, number)) {
-            pthread_mutex_lock(&lock);
-            outstanding[slot] = 0;
-            pthread_mutex_unlock(&lock);
+        if (found) {
+            int past_end = f.format->duration > 0 && next.goal.at_us >= f.format->duration &&
+                f.time < next.goal.at_us;
+            int done = deliver(&f, &number, past_end);
 #ifdef FILM_CHIP
-            if (chip_broken) {
-                chip_broken = 0;
-                reopen(&f);
-                f.reader.run = next.run;
-                goto again;
-            }
+            if (!done) goto broken;
+#else
+            (void)done;
 #endif
-            trouble(next.run, FILM_UNSUPPORTED);
-        } else if (past_end) {
-            put((FilmMessage){ .kind = FILM_END, .run = next.run, .end.cursor = FILM_VIDEO });
+        } else {
+            pthread_mutex_lock(&lock);
+            int current = goal.run == next.run;
+            pthread_mutex_unlock(&lock);
+            if (current) trouble(next.run, FILM_CORRUPT);
         }
     }
     return NULL;

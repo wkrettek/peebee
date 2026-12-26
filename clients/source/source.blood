@@ -1,0 +1,249 @@
+/// Fetches a film's bytes in blocks, straight into the memory that the helper reads.
+///
+/// One request goes on from a place to the end, and is read as far as blocks are wanted. So blocks that follow each other
+/// cost no question of their own. Another place ends it and starts a new one, also while the server keeps us waiting. After a
+/// fault it goes on from the byte where it was. `If-Range` makes sure that all of it is from the same file.
+namespace peebee.source
+
+const PIECE: u64 = 65536
+/// After a fault it is tried again after so long, then twice as long, and so on.
+const AGAIN_MS: u64 = 250
+const LONGEST_MS: u64 = 5000
+/// When nothing comes for so long, another request is tried. A drive that has to wake up takes about ten seconds.
+const SILENCE_MS: u64 = 20000
+
+/// A block that is wanted, and the slot it goes to. `turn` as in `Line`.
+pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64 }
+
+/// Why no more of a film comes.
+@derive(Copy, Eq, Show)
+pub enum End {
+    /// The server won't give it, and this is its answer.
+    Refused { status: u64 }
+    /// It is another file now, or a longer one. What was fetched is no use, and it has to be opened anew.
+    Changed
+}
+
+/// What the window and the fetching thread share.
+pub struct Line {
+    /// Which film is on, and which place in it. Orders for others are given back at once.
+    film: u64 = 0, turn: u64 = 0
+    /// The blocks that came, or didn't: the film, the slot, and whether it is here.
+    done: Vec<(u64, u64, bool)> = []
+    /// The film and its size, once the server said it, and the date by which its file is known.
+    size: Option<(u64, u64)> = .None
+    stamp: str = ""
+    ended: Option<(u64, End)> = .None
+    closing: bool = false
+    /// Which film and place the thread asks the server for, or nothing.
+    busy: Option<(u64, u64)> = .None
+    /// A byte here wakes the thread, whatever it waits for. Below 0 before it runs.
+    bell: i32 = -1
+}
+
+fn Line.rings(l: Line) needs { std.sys.Net } {
+    if l.bell < 0 { return }
+    let fd = std.os.from_raw(l.bell)
+    let _ = try std.sys.Net.send(fd, b"!")
+    let _ = std.os.into_raw(move fd)
+}
+
+/// Another film. What came of the last one is forgotten.
+pub fn begin(line: std.sync.Shared<std.sync.Mutex<Line>>, film: u64) needs { std.sys.Net } {
+    std.sync.Shared.with_mutex(line) { mut l =>
+        l.film = film
+        l.turn = 0
+        l.size = .None
+        l.stamp = ""
+        l.ended = .None
+        l.done.clear()
+        l.rings()
+    }
+}
+/// Another place in the film. What is on its way is for the old one.
+pub fn turn_to(line: std.sync.Shared<std.sync.Mutex<Line>>, turn: u64) needs { std.sys.Net } {
+    std.sync.Shared.with_mutex(line) { mut l =>
+        l.turn = turn
+        l.rings()
+    }
+}
+/// The thread ends soon, also if the server keeps it waiting. Close `orders` first.
+pub fn close(line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
+    std.sync.Shared.with_mutex(line) { mut l =>
+        l.closing = true
+        l.rings()
+    }
+}
+/// The slots that are done since the last time, for `film`, and whether each is here. And how it ended, if it did.
+pub fn news(line: std.sync.Shared<std.sync.Mutex<Line>>, film: u64) -> (Vec<(u64, bool)>, Option<End>) {
+    std.sync.Shared.with_mutex(line) { mut l =>
+        let done: Vec<(u64, bool)> = []
+        for (f, slot, here) in std.mem.take(mut l.done) { if f == film { done.push((slot, here)) } }
+        let ended: Option<End> = if l.ended is .Some((f, e)) && f == film { .Some(e) } else { .None }
+        (done, ended)
+    }
+}
+
+fn wants(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order) -> bool { std.sync.Shared.with_mutex(line, { mut l => l.film == o.film && l.turn == o.turn && l.ended is .None && !l.closing }) }
+fn is_busy(line: std.sync.Shared<std.sync.Mutex<Line>>, with: Option<(u64, u64)>) { std.sync.Shared.with_mutex(line, { mut l => l.busy = with }) }
+
+/// Takes orders until `orders` closes. A byte goes to `ring` whenever there is news.
+pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd)
+    needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory }
+{
+    let Ok(pair) = try std.sys.Unix.pair_nonblocking() else { return }
+    let (inner, outer) = move pair
+    std.sys.Net.set_nonblocking(inner, false) ?? ()
+    let bell = std.os.into_raw(move outer)
+    std.sync.Shared.with_mutex(line, { mut l => l.bell = bell })
+    let nudges: std.sync.Channel<()> = std.sync.Channel.new(1)
+    // This one gives an answer as it arrives. `ClientFetch` would take in the whole film first.
+    provide { http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        scope {
+            let watching = fork { watch(inner, line, nudges) }
+            let next = try orders.recv()
+            while next is .Ok(first) {
+                let last = read_on(move first, orders, line, ring, nudges)
+                is_busy(line, .None)
+                next = if last is .Some(o) { .Ok(o) } else { try orders.recv() }
+            }
+            // Its line ends, and so does it.
+            std.sync.Shared.with_mutex(line, { mut l => l.bell = -1 })
+            std.sys.Net.close_quiet(std.os.from_raw(bell))
+            std.tasks.Task.join_ok(move watching)
+        }
+    }
+    std.sync.Channel.release(move nudges)
+    std.sys.Net.close_quiet(move inner)
+}
+
+/// Waits for the bell, and ends what the other thread asks the server for if nobody wants it any more.
+fn watch(inner: std.os.Fd, line: std.sync.Shared<std.sync.Mutex<Line>>, nudges: std.sync.Channel<()>) needs { std.sys.Net, http.ClientReactorCtrl } {
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        bytes.clear()
+        if (std.sys.Net.recv_upto(inner, mut bytes, 64) ?? 0) == 0 { return }
+        let stale = std.sync.Shared.with_mutex(line, { mut l => if l.busy is .Some((film, turn)) { l.closing || film != l.film || turn != l.turn } else { false } })
+        if stale { http.ClientReactorCtrl.cancel_all() }
+        let _ = nudges.try_send(())
+    }
+}
+
+fn say_done(line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Order, here: bool) needs { std.sys.Net } {
+    std.sync.Shared.with_mutex(line, { mut l => l.done.push((o.film, o.slot, here)) })
+    wake(ring)
+}
+fn wake(ring: std.os.Fd) needs { std.sys.Net } { let _ = try std.sys.Net.send(ring, b"!") }
+
+/// What an answer means for a film of which `known` bytes and the date `stamp` are known, if anything.
+enum Answer { Bytes { size: u64 }, Later, Over { how: End } }
+fn judge(status: u16, range: str, stamp: str, at: u64, known: Option<u64>, was: str) -> Answer {
+    if status == 206 {
+        let size = length_in(range, at) ?? return .Later
+        // Without a date nobody but the size tells.
+        if known is .Some(n) && (n != size || stamp != was) { return .Over { how: .Changed } }
+        return .Bytes { size }
+    }
+    // Asked for a part of the file as it was, the server gives all of the new one, or has less than that.
+    if known is .Some(_) && (status == 200 || status == 416) { return .Over { how: .Changed } }
+    // The rest won't become better by asking again, unless the server only has no time now.
+    if status >= 500 || status == 408 || status == 429 { .Later } else { .Over { how: .Refused { status: status.to_u64() } } }
+}
+
+/// The whole length in `Content-Range: bytes 500-999/1234`, if the answer begins at `at`.
+fn length_in(range: str, at: u64) -> Option<u64> {
+    let slash = range.find("/") ?? return .None
+    if !range.starts_with("bytes $at-") { return .None }
+    let n = std.num.parse_u64(range[slash + 1..range.len()].trim()) ?? return .None
+    if n <= at { .None } else { .Some(n) }
+}
+
+/// Fetches `first` and what follows it. Gives the order that needs another request, if there is one.
+fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) -> Option<Order>
+    needs { http.Client, std.sys.Net, std.sys.Clock, peebee.film.JointMemory }
+{
+    let o = move first
+    let wait = AGAIN_MS
+    // How much of the block is here. After a fault it goes on from there.
+    let got: u64 = 0
+    loop {
+        is_busy(line, .Some((o.film, o.turn)))
+        if !wants(line, o) {
+            say_done(line, ring, o, false)
+            return .None
+        }
+        let known: Option<u64> = .None
+        let was = ""
+        std.sync.Shared.with_mutex(line) { mut l => if l.size is .Some((f, n)) && f == o.film {
+            known = .Some(n)
+            was = l.stamp.clone()
+        } }
+        let at = o.block * peebee.film.BLOCK + got
+        let asked = http.ClientRequest.get(o.url).with_header("Range", "bytes=$at-") ?? return .None
+        if !was.is_empty() { asked = asked.with_header("If-Range", was) ?? return .None }
+        asked = asked.with_max_response_bytes(1 << 50).with_timeout(http.ClientTimeout { connect_ms: 10000, headers_ms: SILENCE_MS, total_ms: 0, idle_ms: SILENCE_MS })
+        if (try http.Client.open(asked)) is .Ok(answer) {
+            let (status, headers, body) = answer.into_parts()
+            defer http.Client.close_body_quiet(move body)
+            let stamp = (headers.get("Last-Modified") ?? "").clone()
+            match judge(status, headers.get("Content-Range") ?? "", stamp, at, known, was) {
+                .Later => {}
+                .Over { how } => {
+                    std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, how)) } })
+                    say_done(line, ring, o, false)
+                    return .None
+                }
+                .Bytes { size } => {
+                    if known is .None {
+                        std.sync.Shared.with_mutex(line) { mut l =>
+                            if l.film == o.film {
+                                l.size = .Some((o.film, size))
+                                l.stamp = stamp
+                            }
+                        }
+                        wake(ring)
+                    }
+                    loop {
+                        let whole = std.num.min(size - std.num.min(size, o.block * peebee.film.BLOCK), peebee.film.BLOCK)
+                        while got < whole && wants(line, o) {
+                            let piece = http.Client.read_body(mut body, std.num.min(PIECE, whole - got)) catch { _ => break }
+                            if piece.data.is_empty() { break }
+                            let _ = peebee.film.JointMemory.put(o.joint, o.slot, got, piece.data)
+                            got += piece.data.len()
+                            wait = AGAIN_MS
+                        }
+                        let fine = got == whole
+                        if !fine && wants(line, o) { break }
+                        say_done(line, ring, o, fine)
+                        if !fine { return .None }
+                        got = 0
+                        // Nothing is asked for while the film rests, so there is nothing to interrupt.
+                        is_busy(line, .None)
+                        let next = (try orders.recv()).ok() ?? return .None
+                        if next.film != o.film || next.block != o.block + 1 { return .Some(next) }
+                        o = next
+                        is_busy(line, .Some((o.film, o.turn)))
+                    }
+                }
+            }
+        }
+        // The line broke, or nobody answers. The same again, a little later, or at once if the place isn't wanted any more.
+        let until = std.sys.Clock.now() + wait * 1000000
+        while wants(line, o) {
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            let _ = nudges.recv_timeout(until - now)
+        }
+        wait = std.num.min(wait * 2, LONGEST_MS)
+    }
+}
+
+test "what an answer means" {
+    let (day, night) = ("Mon, 01 Jan 2001 00:00:00 GMT", "Tue, 02 Jan 2001 00:00:00 GMT")
+    assert judge(206, "bytes 0-9/10", day, 0, .None, "") is .Bytes { size: 10 } && judge(206, "bytes 5-9/10", day, 5, .Some(10), day) is .Bytes { size: 10 }
+    // Another file, by its date, by its size where there is no date, or because it is too short now.
+    assert judge(200, "", night, 5, .Some(10), day) is .Over { how: .Changed } && judge(206, "bytes 5-19/20", "", 5, .Some(10), "") is .Over { how: .Changed } && judge(416, "bytes */3", night, 5, .Some(10), "") is .Over { how: .Changed }
+    // The first time, a server that knows no parts is no use. Another place than the one asked for isn't believed.
+    assert judge(200, "", day, 0, .None, "") is .Over { how: .Refused { status: 200 } } && judge(206, "bytes 0-9/10", day, 5, .Some(10), day) is .Later
+    for (status, later) in [(401u16, false), (403, false), (404, false), (429, true), (500, true), (503, true)] { assert (judge(status, "", day, 0, .Some(10), day) is .Later) == later }
+}
