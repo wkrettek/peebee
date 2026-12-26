@@ -183,7 +183,7 @@ priv fn named_folders(a: peebee.Ask, req: http.Request) -> Vec<str> fails { peeb
 priv fn add_library(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Fs } fails { peebee.Refuse, sql.Error } {
     let name = (a.q("name") ?? "").trim()
     let kind = std.text.ascii_lower_str(a.q("collectionType") ?? "")
-    if name.is_empty() || (!kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" && kind != "music") { fail peebee.Refuse { status: 400 } }
+    if name.is_empty() || !peebee.Library.supports(kind) { fail peebee.Refuse { status: 400 } }
     if st.libraries.any({ l => std.text.lower(l.name) == std.text.lower(name) }) { fail peebee.Refuse { status: 400 } }
     let folders = named_folders(a, req)?
     let watched = true

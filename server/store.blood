@@ -100,9 +100,14 @@ pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str, pub seen: i64 = 0 }
 
-/// `kind` is `movies`, `tvshows`, `mixed` or empty. `watched` says whether changes are noticed without a scan, and `stills`
+/// `watched` says whether changes are noticed without a scan, and `stills`
 /// whether a film without a picture gets one from its own file.
 pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str>, pub watched: bool = true, pub stills: bool = true }
+
+/// Moving a library over and adding one by hand support the same kinds.
+pub fn Library.supports(kind: str) -> bool {
+    kind.is_empty() || kind == "movies" || kind == "tvshows" || kind == "mixed" || kind == "music"
+}
 
 /// Jellyfin also accepts a mixed library without an explicit kind.
 pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
