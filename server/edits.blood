@@ -1,0 +1,157 @@
+/// What an administrator changed about an item. It is laid over what a scan finds, and never written to the films' folders.
+namespace peebee.edits
+
+/// One more thing that apps can say about an item, which the server only keeps: its JSON as it came.
+@derive(std.Json, Eq)
+pub struct Kept { pub key: str, pub json: str }
+
+@derive(std.Json, Eq)
+pub struct Edit {
+    pub name: str = "", pub sort: str = "", pub year: Option<i64> = .None, pub number: Option<i64> = .None
+    pub plot: str = "", pub rating: str = "", pub tags: Vec<str> = [], pub more: Vec<Kept> = []
+}
+
+priv enum Shape { Text, Number, Texts, Named }
+/// What is only kept, and what it has to look like.
+priv const KEPT: [(str, Shape); 9] = [("OriginalTitle", .Text), ("PremiereDate", .Text), ("CustomRating", .Text), ("Status", .Text), ("CommunityRating", .Number), ("CriticRating", .Number), ("Taglines", .Texts), ("ProductionLocations", .Texts), ("ProviderIds", .Named)]
+
+/// Jellyfin's names for ratings: from which age, and which is the stricter of two for the same age.
+priv const RATINGS: [(str, i64, i64); 19] = [("Unrated", -1, 0), ("Approved", 0, 0), ("G", 0, 0), ("TV-G", 0, 0), ("TV-Y", 0, 0), ("TV-Y7", 7, 0), ("TV-Y7-FV", 7, 1), ("PG", 10, 0), ("TV-PG", 10, 0), ("PG-13", 13, 0), ("TV-14", 14, 0), ("R", 17, 0), ("NC-17", 17, 1), ("TV-MA", 17, 1), ("TV-X", 18, 0), ("TV-AO", 18, 0), ("21", 21, 0), ("XXX", 1000, 0), ("Banned", 1001, 0)]
+/// These can say why, as in `TV-14-LV`, and then they are a little stricter.
+priv const REASONS: [(str, str); 3] = [("TV-PG", "D L S V DL DS DV LS LV SV DLS DLV DSV LSV DLSV"), ("TV-14", "D L S V DL DS DV LS LV SV DLS DLV DSV LSV DLSV"), ("TV-MA", "L S V LS LV SV LSV")]
+
+/// Every rating by name, with its age and which is stricter.
+priv fn ratings() -> Vec<(str, i64, i64)> {
+    let out: Vec<(str, i64, i64)> = []
+    for (name, age, finer) in RATINGS {
+        out.push((name.clone(), age, finer))
+        for (base, why) in REASONS { if base == name { for w in why.split(" ") { out.push(("$name-$w", age, 1)) } } }
+    }
+    out
+}
+
+/// What a limit goes by. `known` is what came along from Jellyfin: apps aren't shown that, so an edit can't mean to undo it.
+pub fn Edit.fact(e: Edit, known: Option<peebee.rights.Fact>) -> peebee.rights.Fact {
+    let f = (known ?? peebee.rights.Fact {}).clone()
+    f.tags.append_cloned(e.tags)
+    for (name, age, finer) in ratings() {
+        if !name.eq_ignore_ascii_case(e.rating) { continue }
+        f.age = if age < 0 { .None } else { .Some(age) }
+        f.finer = finer
+    }
+    f
+}
+
+/// What was said of `key`, as JSON.
+pub fn Edit.said(e: Edit, key: str) -> Option<str> {
+    if key == "Tags" { return .Some(std.json.encode<Vec<str>>(e.tags)) }
+    for k in e.more { if k.key == key { return .Some(k.json.clone()) } }
+    .None
+}
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "POST items/*" => {
+            let me = a.admin()?
+            let v = peebee.body_of(req)?
+            if !v.is_object() { fail peebee.Refuse { status: 400 } }
+            if st.list(me.id, a.ids[0]) is .Some(found) {
+                let l = found.to_owned()
+                l.name = text(v, "Name")?
+                st.save_list(l)?
+                return .Some(peebee.status(204))
+            }
+            let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+            let id = i.id
+            st.edit(id, .Some(read(v, i.told ?? Edit {})?))?
+            .Some(peebee.status(204))
+        }
+        "POST items/*/refresh" => {
+            let me = a.admin()?
+            if st.item(a.ids[0]) is .Some(i) {
+                let id = i.id
+                if a.q_is("replaceAllMetadata", "true") { st.edit(id, .None)? }
+                st.look_at(id)
+            } else if st.libraries.any({ l => l.id == a.ids[0] }) { st.scan_all() } else if st.list(me.id, a.ids[0]) is .None { fail peebee.Refuse { status: 404 } }
+            .Some(peebee.status(204))
+        }
+        "GET items/*/metadataeditor" => {
+            let me = a.admin()?
+            if st.item(a.ids[0]) is .None && st.list(me.id, a.ids[0]) is .None && !st.libraries.any({ l => l.id == a.ids[0] }) { fail peebee.Refuse { status: 404 } }
+            let j = peebee.J.new()
+            j.open("{")
+            j.key("ParentalRatingOptions")
+            write_ratings(mut j)
+            j.key("Countries")
+            peebee.languages.countries(mut j)
+            j.key("Cultures")
+            peebee.languages.cultures(mut j)
+            j.raw("ExternalIdInfos", r#"[{"Name":"IMDb","Key":"Imdb"},{"Name":"TheMovieDb","Key":"Tmdb"}]"#)
+            j.lists(["ContentTypeOptions"])
+            j.close("}")
+            .Some(j.reply())
+        }
+        "GET localization/parentalratings" => {
+            let _ = a.user()?
+            let j = peebee.J.new()
+            write_ratings(mut j)
+            .Some(j.reply())
+        }
+        _ => .None
+    }
+}
+
+priv fn write_ratings(mut j: peebee.J) {
+    j.open("[")
+    for (name, age, finer) in ratings() {
+        j.open("{")
+        j.s("Name", name)
+        if age >= 0 {
+            j.n("Value", age)
+            j.key("RatingScore")
+            j.open("{")
+            j.n("score", age)
+            j.n("subScore", finer)
+            j.close("}")
+        }
+        j.close("}")
+    }
+    j.close("]")
+}
+
+/// Reads an item as an app sends it back: Jellyfin's web client writes numbers as text, and nothing as empty text. What is missing is gone, but for lists, which then stay as they were.
+priv fn read(v: std.json.Value, old: Edit) -> Edit fails { peebee.Refuse } {
+    let e = Edit { name: text(v, "Name")?.trim(), sort: text(v, "ForcedSortName")?.trim(), plot: text(v, "Overview")?.trim(), rating: text(v, "OfficialRating")?.trim(), year: number(v, "ProductionYear")?, number: number(v, "IndexNumber")?, tags: old.tags.clone() }
+    if there(v, "Tags") is .Some(x) { e.tags = std.json.decode<Vec<str>>(std.json.encode<std.json.Value>(x)) ?? fail peebee.Refuse { status: 400 } }
+    for (key, shape) in KEPT {
+        let .Some(x) = there(v, key) else {
+            if shape is .Texts | .Named && old.said(key) is .Some(json) { e.more.push(Kept { key: key.clone(), json }) }
+            continue
+        }
+        let json = std.json.encode<std.json.Value>(x)
+        let right = match shape {
+            .Text => x.as_str() is .Some(_)
+            .Number => {
+                if x.as_str() is .Some(t) { json = t.trim() }
+                (try std.json.decode<f64>(json)).is_ok()
+            }
+            .Texts => (try std.json.decode<Vec<str>>(json)).is_ok()
+            .Named => {
+                let all = std.json.decode<Map<str, str>>(json) ?? fail peebee.Refuse { status: 400 }
+                all.retain { _, id => !id.is_empty() }
+                json = std.json.encode<Map<str, str>>(all)
+                true
+            }
+        }
+        if !right { fail peebee.Refuse { status: 400 } }
+        e.more.push(Kept { key: key.clone(), json })
+    }
+    e
+}
+priv fn there(v: std.json.Value, key: str) -> Option<std.json.Value> { if v.get_view(key) is .Some(x) && !x.is_null() && x.as_str() != .Some("") { .Some(x.to_owned()) } else { .None } }
+priv fn text(v: std.json.Value, key: str) -> str fails { peebee.Refuse } { if there(v, key) is .Some(x) { x.as_str() ?? fail peebee.Refuse { status: 400 } } else { "" } }
+priv fn number(v: std.json.Value, key: str) -> Option<i64> fails { peebee.Refuse } {
+    let .Some(x) = there(v, key) else { return .None }
+    if x.as_str() is .Some(t) { return .Some(std.num.parse_i64(t.trim()) catch { _ => fail peebee.Refuse { status: 400 } }) }
+    .Some(x.as_i64() ?? fail peebee.Refuse { status: 400 })
+}
