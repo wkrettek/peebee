@@ -107,7 +107,35 @@ pub fn moment(text: str) -> i64 fails { Refuse } {
 
 /// The body as JSON, or 400.
 pub fn body_of(req: http.Request) -> std.json.Value fails { Refuse } {
-    std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail Refuse { status: 400 } }
+    std.json.Value.parse_bytes(capitals(req.body_bytes())) catch { _ => fail Refuse { status: 400 } }
+}
+/// Fields are called `UserName` here. Jellyfin doesn't mind the case, and some apps send `userName`.
+priv fn capitals(body: [u8]) -> Vec<u8> {
+    let b = body.to_vec()
+    let (at, depth): (u64, u64) = (0, 0)
+    // The names in `CustomPrefs` are an app's own.
+    let own: Option<u64> = .None
+    while at < b.len() {
+        match b[at] {
+            '{' | '[' => depth += 1
+            '}' | ']' => depth -= std.num.min(depth, 1)
+            '"' => {
+                let from = at + 1
+                at = from
+                while at < b.len() && b[at] != '"' { at += if b[at] == '\\' { 2 } else { 1 } }
+                let next = at + 1
+                while next < b.len() && (b[next] == ' ' || b[next] == '\n' || b[next] == '\r' || b[next] == '\t') { next += 1 }
+                if next < b.len() && b[next] == ':' && own is .None {
+                    if b[from] >= 'a' && b[from] <= 'z' { b[from] -= 32 }
+                    if b[from..at] == b"CustomPrefs" { own = .Some(depth) }
+                }
+            }
+            _ => {}
+        }
+        if own is .Some(d) && (depth < d || depth == d && b.len() > at && b[at] == ',') { own = .None }
+        at += 1
+    }
+    b
 }
 /// A text field of `v`, or nothing.
 pub fn field(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }

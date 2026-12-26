@@ -128,6 +128,26 @@ priv fn nothing(mut j: peebee.J) {
     j.lists(["BackdropImageTags"])
 }
 
+/// An item as a search shows it while someone types.
+pub fn hint(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
+    let plays = i.kind.plays()
+    j.open("{")
+    for name in ["ItemId", "Id"] { j.id(name, i.id) }
+    j.s("Name", i.name)
+    j.s("Type", i.kind.name())
+    j.s("MediaType", if i.kind is .Audio { "Audio" } else if plays { "Video" } else { "Unknown" })
+    j.n_opt("ProductionYear", i.year)
+    j.n_opt("IndexNumber", i.number)
+    j.n_opt("ParentIndexNumber", i.season_number)
+    if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
+    if !plays && !(i.kind is .Audio) { j.b("IsFolder", true) }
+    if !i.poster.is_empty() || i.still { j.s("PrimaryImageTag", picture_tag(i)) }
+    if i.series is .Some(s) && st.item(s) is .Some(show) { j.s("Series", show.name) }
+    j.raw("ChannelId", "null")
+    j.lists(["Artists"])
+    j.close("}")
+}
+
 /// Which pictures an item has. An episode and a season name their show's as well, for where they have none.
 priv fn pictures(mut j: peebee.J, i: peebee.Item, st: peebee.State) {
     j.raw("ChannelId", "null")

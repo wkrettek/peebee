@@ -250,4 +250,4 @@ priv fn plays(p: std.json.Value, container: str, v: peebee.Track, audio: Option<
     false
 }
 /// Apps know Matroska by two names.
-priv fn fits_container(list: str, container: str) -> bool { has(list, container) || (container == "mkv" && !list.trim().starts_with("-") && has(list, "matroska")) }
+pub fn fits_container(list: str, container: str) -> bool { has(list, container) || (container == "mkv" && !list.trim().starts_with("-") && has(list, "matroska")) }
