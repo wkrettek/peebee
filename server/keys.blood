@@ -577,8 +577,8 @@ pub struct Place {
     pub us: i64, pub at: u64
     /// When the one after it is shown.
     pub next: Option<i64>
-    /// Which file that was, because another may take its place.
-    pub inode: u64
+    /// When the file was last changed.
+    pub changed: std.time.Timestamp
 }
 
 /// The last keyframe that is shown at `at` or before, or the first one. Nothing if the film isn't a recording, or if that
@@ -629,7 +629,7 @@ pub fn before(path: str, at: i64) -> Option<Place> needs { std.sys.Fs, std.sys.C
             }
         }
         let b = best ?? return .None
-        .Some(Place { us: b.us, at: b.at, next: if next is .Some(n) { .Some(n.us) } else { .None }, inode: stat.inode })
+        .Some(Place { us: b.us, at: b.at, next: if next is .Some(n) { .Some(n.us) } else { .None }, changed: stat.modified })
     } catch { std.sys.IoError { .. } | Broken { .. } => .None }
 }
 

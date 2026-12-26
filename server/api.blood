@@ -85,7 +85,7 @@ pub enum Answer {
     Later(media.Order)
     /// `pictures.blood` will.
     Picture(pictures.Order)
-    /// `far.blood` finds the place from which this film is sent, to show the moment `at`, in microseconds.
+    /// `far.blood` will: where to begin reading this film to show the moment `at`, in microseconds.
     Key { path: str, at: i64 }
     /// The connection becomes a WebSocket. `accept` proves to the other side that we understood.
     Live { user: Id, token: Id, accept: str }

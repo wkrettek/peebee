@@ -31,8 +31,8 @@ pub enum Work {
     /// `into` is only there to be used again.
     Read { fd: i32, at: u64, left: u64, into: std.bytes.Bytes }
     Close(i32)
-    /// Finds where to begin sending a film to show the moment `at`, in microseconds.
-    Key { path: str, at: i64, req: http.Request }
+    /// Where to begin reading a film to show the moment `at`, in microseconds.
+    Key { path: str, at: i64 }
 }
 /// `piece` is how much to read, from [[piece_for]].
 pub struct Order { pub line: u64, pub slot: u64, pub piece: u64 = 0, pub work: Work }
@@ -179,9 +179,9 @@ priv fn help(slot: u64, crews: std.sync.Shared<std.sync.Mutex<Crews>>, queues: V
         match move queues[slot].recv_timeout(LINGER) {
             .Ok(o) => {
                 let line = o.line
-                if o.work is .Key { path, at, req } {
+                if o.work is .Key { path, at } {
                     let a = key(path, at)
-                    std.sync.Shared.with_mutex(desk) { mut d => d.done.push(peebee.serve.Done { line, answer: std.mem.replace(mut a, peebee.status(500)), req: .Some(req.clone()) }) }
+                    std.sync.Shared.with_mutex(desk) { mut d => d.done.push(peebee.serve.Done { line, answer: std.mem.replace(mut a, peebee.status(500)) }) }
                     waker.wake()
                 } else if work(move o) is .Some(p) {
                     std.sync.Shared.with_mutex(desk) { mut d => d.pieces.push(move p) }
@@ -205,8 +205,16 @@ priv fn help(slot: u64, crews: std.sync.Shared<std.sync.Mutex<Crews>>, queues: V
 
 priv fn key(path: str, at: i64) -> peebee.Answer needs { std.sys.Fs, std.sys.Clock } {
     let .Some(p) = peebee.keys.before(path, at) else { return peebee.status(404) }
-    let next = if p.next is .Some(n) { "Peebee-Next: $n\r\n" } else { "" }
-    .File(peebee.files.Sending { path: path.clone(), mime: peebee.files.kind_of(path), more: "Peebee-Time: ${p.us}\r\n$next", from: .Some((p.at, p.inode)) })
+    let j = peebee.J.new()
+    j.open("{")
+    j.n("Time", p.us)
+    j.n("Byte", p.at.to_i64())
+    if p.next is .Some(n) { j.n("Next", n) }
+    j.close("}")
+    match j.reply() {
+        .Reply(r) => .Reply((move r).with_header("Last-Modified", http.format_date(p.changed)))
+        a => move a
+    }
 }
 
 priv fn work(move o: Order) -> Option<Piece> needs { std.sys.Fs } {

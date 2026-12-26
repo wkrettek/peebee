@@ -66,7 +66,7 @@ e2e/  perf/        tests and measurements
 | `media.blood` | running ffmpeg: pieces, pausing, clearing up, taking subtitles out |
 | `look.blood` | not part of the server: says what we read from a film, a picture or a subtitle, for `e2e/run.sh files` |
 | `light.blood` | the colours of HDR films on ordinary screens |
-| `keys.blood` | where a film can be cut, from the index in MP4 and Matroska, and where to begin sending a recording after a jump |
+| `keys.blood` | where a film can be cut, from the index in MP4 and Matroska, and where to begin reading a recording |
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
 | `live.blood` | telling open apps what changed, over their WebSockets |
