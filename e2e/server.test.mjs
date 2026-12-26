@@ -1245,6 +1245,13 @@ describe('what a film says about itself', { concurrency: false }, () => {
     assert.deepEqual(names((await api.get(`/Items?${movieQuery}&person=${encodeURIComponent(bay.People[0].Name)}&personTypes=Actor`)).json), ['Rock & Roll'])
     assert.deepEqual(names((await api.get(`/Items?${movieQuery}&person=ann%20actor`)).json), [])
     assert.deepEqual(names((await api.get(`/Items?${movieQuery}&personIds=${bay.People[0].Id}&personTypes=Actor`)).json), ['Rock & Roll'])
+    // Ann acts in one film and directs the other. The credit must match on the same film.
+    const persons = async query => namesOf((await api.get(`/Persons?parentId=${lib}&${query}`)).json.Items).sort()
+    assert.deepEqual(await persons('personTypes=Director'), ['Ann Actor', 'Dee Dir'])
+    assert.deepEqual(await persons('personTypes=actor'), [])
+    assert.deepEqual(await persons(`appearsInItemId=${coral.Id}&personTypes=Actor`), ['Bea Actor'])
+    assert.deepEqual(await persons(`appearsInItemId=${bay.Id}&excludePersonTypes=Actor,Writer`), ['Dee Dir'])
+    assert.deepEqual(await persons(`appearsInItemId=${sea.Id}`), [])
     const twoGenres = bay.GenreItems.slice(0, 2).map(i => i.Id).join('%7C')
     const localQuery = `${movieQuery}&parentId=${lib}`
     assert.deepEqual(names((await api.get(`/Items?${localQuery}&genreIds=${twoGenres}`)).json),

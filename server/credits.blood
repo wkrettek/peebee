@@ -97,19 +97,48 @@ pub fn item(id: peebee.Id, user: peebee.Id, st: peebee.State) -> Option<peebee.A
     .Some(j.reply())
 }
 
+priv fn under(i: peebee.Item, parent: Option<peebee.Id>) -> bool {
+    parent is .None || parent == .Some(i.parent) || parent == .Some(i.library) || parent == i.series
+}
+
+/// Match the role on the visible title itself. Someone may have directed one film and acted in another.
+priv fn people_on(mut ids: Set<peebee.Id>, i: peebee.Item, parent: Option<peebee.Id>, want: Vec<str>, skip: Vec<str>, user: peebee.Id, st: peebee.State) {
+    let .Some(people) = i.people() else { return }
+    if !under(i, parent) || !st.sees(user, i.id) { return }
+    for person in people.view_of() {
+        if (want.is_empty() || want.contains(person.kind)) && !skip.contains(person.kind) {
+            let _ = ids.insert(Kind.Person.id(person.name, st.secret))
+        }
+    }
+}
+
 priv fn listed(a: peebee.Ask, kind: Kind, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
     let user = a.user()?.id
     let parent = a.q_id("parentId")?
     let search = peebee.names.fold(a.q("searchTerm") ?? "")
     let want = a.q_all("includeItemTypes")
     let skip = a.q_all("excludeItemTypes")
+    let people: Set<peebee.Id> = Set.new()
+    let filtered = false
+    if kind is .Person {
+        let roles = a.q_all("personTypes")
+        let except = a.q_all("excludePersonTypes")
+        if a.q_id("appearsInItemId")? is .Some(id) {
+            filtered = true
+            if st.item(id) is .Some(i) { people_on(mut people, i, parent, roles, except, user, st) }
+        } else if !roles.is_empty() || !except.is_empty() {
+            filtered = true
+            for i in st.items { people_on(mut people, i, parent, roles, except, user, st) }
+        }
+    }
     let found: Vec<(str, peebee.Id)> = []
-    for id in st.made.credits.entries.keys_view() {
+    let ids = if filtered { people.items_view() } else { st.made.credits.entries.keys_view() }
+    for id in ids {
         let e = st.made.credits.entries.get_view(id) ?? continue
         if e.kind != kind || !peebee.names.fold(e.name).contains(search) { continue }
-        if e.places.any({ n =>
+        if filtered || e.places.any({ n =>
             let i = st.items[n]
-            (parent is .None || parent == .Some(i.parent) || parent == .Some(i.library) || parent == i.series) &&
+            under(i, parent) &&
                 (want.is_empty() || want.any({ k => k.eq_ignore_ascii_case(i.kind.name()) })) &&
                 !skip.any({ k => k.eq_ignore_ascii_case(i.kind.name()) }) && st.sees(user, i.id)
         }) { found.push((peebee.names.sort_name(e.name), id)) }
