@@ -1,8 +1,17 @@
 #!/bin/sh
 # Run clients/film/build.sh with a C compiler, make, nasm, curl, xz,
 # pkg-config, meson and ninja. No system FFmpeg or dav1d needed.
+# Pass --ubsan to build an instrumented helper beside the regular one.
 set -eu
 cd "$(dirname "$0")/../.."
+case "$#:${1:-}" in
+    0:) output=build/peebee-film; set -- -O2 ;;
+    1:--ubsan)
+        output=build/peebee-film-ubsan
+        set -- -O1 -g -fno-omit-frame-pointer -fsanitize=undefined -fno-sanitize-recover=all
+        ;;
+    *) echo 'usage: clients/film/build.sh [--ubsan]' >&2; exit 2 ;;
+esac
 tools=${PEEBEE_TOOLS:-"$HOME/.peebee"}
 v=8.1.4
 sha=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
@@ -62,8 +71,8 @@ if [ ! -d "$prefix" ]; then
     cp "$work/sources" clients/film/build.sh "$dest/notices/"
     mv -T "$dest" "$prefix"
 fi
-cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O2 -pthread -I"$prefix/include" \
+cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra "$@" -pthread -I"$prefix/include" \
     clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
-    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o build/peebee-film
+    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o "$output"
 mkdir -p build/film-notices
 cp "$prefix/notices/"* build/film-notices/
