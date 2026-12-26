@@ -3073,6 +3073,20 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     await sleep(20); pic(106, 'backdrop.jpg', join(root, name)); await again(); await until('the new backdrop', async () => (await widths()).filter(w => /^B/.test(w)).length === 2)
     await api.del(`/Users/${plainUser.userId}`)
   })
+  test('IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page', async () => {
+    const at = '/Branding/Splashscreen', conf = '/System/Configuration/branding', pic = (c, f) => { const p = join(tmp, f); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=${c}:size=160x90`, '-frames:v', '1', p]); return readFileSync(p) }, a = pic('red', 'splash.jpg'), b = pic('blue', 'splash.png')
+    const call = (method, { body, type, who = api } = {}) => fetch(api.url + at, { method, headers: { ...(who ? { Authorization: `MediaBrowser Token="${who.token}"` } : {}), ...(type ? { 'Content-Type': type } : {}) }, body: body?.toString('base64') }), see = async () => { const r = await call('GET', { who: null }); return [r.status, r.status === 200 && Buffer.from(await r.arrayBuffer()), r.headers.get('content-type')] }
+    const send = async (body, type, who) => (await call('POST', { body, type, who })).status, on = async v => assert.equal((await api.post(conf, { SplashscreenEnabled: v })).status, 204)
+    assert.equal((await api.post('/Users/New', { Name: 'Splash', Password: PASS })).status, 200); const other = await new Api(api.url).as('splash', 'Splash', PASS)
+    try {
+      assert.equal((await see())[0], 404); assert.equal((await call('DELETE')).status, 204); assert.deepEqual([await send(a, 'image/jpeg', other), await send(a, 'image/jpeg', null), await send(a, 'text/plain'), await send(a)], [403, 401, 400, 400])
+      if (TARGET === 'peebee') { await on(true); assert.equal((await see())[0], 404); await on(false) }
+      assert.equal(await send(Buffer.from('hello there'), 'image/jpeg'), differs({ jellyfin: 204, peebee: 400 }))
+      assert.equal(await send(a, 'image/jpeg'), 204); assert.equal((await see())[0], 404, 'it is off'); await on(true); assert.deepEqual(await see(), [200, a, 'image/jpeg'])
+      assert.equal(await send(b, 'image/png'), 204); assert.deepEqual(await see(), [200, b, 'image/png']); await on(false); assert.equal((await see())[0], 404); await on(true)
+      assert.equal((await call('DELETE', { who: other })).status, 403); assert.equal((await call('DELETE')).status, 204); const [status, left] = await see(); assert.ok(TARGET === 'jellyfin' ? !b.equals(left) : status === 404)
+    } finally { await call('DELETE'); await api.post(conf, {}); await api.del(`/Users/${other.userId}`) }
+  })
   test('IMG-10 DIFF-765 previews for seeking', async () => {
     // Red, then green from 5 s and blue from 15 s, so that what belongs to 0, 10 and 20 s is told apart.
     const root = mkdtempSync(join(tmp, 'seek-')), name = 'Seek Me (2001)', path = join(root, name, `${name}.mp4`), clip = (c, t) => ['-f', 'lavfi', '-t', `${t}`, '-i', `color=${c}:size=480x200:rate=5`]; mkdirSync(join(root, name))

@@ -175,6 +175,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
 | DIFF-7603 | The order of backdrops that were uploaded | is one in `/Items/ID/Images` and may be another in the item | is the same everywhere | An app that deletes the second one means the one it shows as the second |
+| DIFF-7606 | Something that isn't a JPEG, PNG or WebP is uploaded for the sign-in page | takes it | 400 | As for films (DIFF-762) |
+| DIFF-7607 | The sign-in page's picture is on, and nobody has uploaded one | shows posters from the library to anyone | 404 | Strangers need not see what films there are |
 
 DIFF-12 and DIFF-20 are down to timing, so their tests only insist on Peebee's answer.
 
@@ -535,6 +537,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-762 | An episode and a season say which pictures their show has, so that an app can show those where they have none. |
 | IMG-763 | An administrator can upload and delete every kind of picture. A backdrop is added to those there are, and one of another kind takes the place of the old one. Deleting a backdrop takes away the one of that number, or the first. Deleting one that isn't there is fine too. For anyone else it is 403. |
 | IMG-764 | `/Items/ID/Images` lists an item's pictures for whoever may see the item: which kind, the number of a backdrop, the tag, the file, and how large it is. |
+| IMG-766 | An administrator can give the sign-in page a picture: `POST` and `DELETE /Branding/Splashscreen`, as for other pictures (IMG-9). `GET` has it for anyone while `SplashscreenEnabled` is on in the settings, and is 404 otherwise. |
 
 ### Playing the original file
 
