@@ -1,8 +1,11 @@
 // Exercise the real helper when the app replaces or stalls a seek, stops
 // reading, supplies bad input or sizes picture slots after discovery.
 #define _GNU_SOURCE
-#include "../film.h"
+#include "../sandbox.h"
 #include <assert.h>
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -17,7 +20,8 @@
 
 enum { LATE = 128, SLOT_BYTES = 24576 };
 static int conn;
-static int film, interrupt, stall;
+static int film, interrupt, stall, check_sandbox;
+static pid_t helper_pid;
 static unsigned char *input;
 
 static void send_message(FilmMessage m) {
@@ -37,11 +41,61 @@ static void jump(uint64_t run, int64_t to) {
         .voice = run, .at_us = to, .byte_hint = -1, .show = 1, .track = -1 } });
 }
 
+static void sandbox_rules(void) {
+    pid_t child = fork();
+    assert(child >= 0);
+    if (child == 0) {
+        assert(confine_film() == 0);
+        assert(open("/dev/null", O_RDONLY) == -1 && errno == EPERM);
+        assert(socket(AF_UNIX, SOCK_SEQPACKET, 0) == -1 && errno == EPERM);
+        void *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        assert(page != MAP_FAILED);
+        assert(mprotect(page, 4096, PROT_READ | PROT_EXEC) == -1 && errno == EPERM);
+        assert(mmap(NULL, 4096, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED && errno == EPERM);
+        assert(munmap(page, 4096) == 0);
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+static unsigned filters(pid_t pid, pid_t thread) {
+    char path[96], line[256];
+    snprintf(path, sizeof path, "/proc/%ld/task/%ld/status", (long)pid, (long)thread);
+    FILE *status = fopen(path, "r");
+    assert(status);
+    unsigned count = 0;
+    while (fgets(line, sizeof line, status))
+        if (sscanf(line, "Seccomp_filters: %u", &count) == 1) break;
+    fclose(status);
+    return count;
+}
+
+static void confined(void) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%ld/task", (long)helper_pid);
+    DIR *tasks = opendir(path);
+    assert(tasks);
+    unsigned inherited = filters(getpid(), getpid()), threads = 0;
+    for (struct dirent *d; (d = readdir(tasks)); ) {
+        if (d->d_name[0] == '.') continue;
+        ++threads;
+        // The launcher can already be under a container seccomp filter.
+        assert(filters(helper_pid, (pid_t)strtol(d->d_name, NULL, 10)) > inherited);
+    }
+    closedir(tasks);
+    assert(threads >= 2);
+}
+
 static FilmMessage until(unsigned kind, uint64_t *loan) {
     for (;;) {
         FilmMessage m = read_message();
         if (m.kind == kind) return m;
         if (m.kind == FILM_NEED) {
+            if (check_sandbox) {
+                confined();
+                check_sandbox = 0;
+            }
             if (stall && m.run == 1) {
                 // Withhold the index. The helper has to reopen from byte 0.
                 stall = 0;
@@ -75,6 +129,8 @@ static int memory(const char *name, size_t bytes) {
 
 int main(int argc, char **argv) {
     assert(argc == 4);
+    check_sandbox = !strcmp(argv[3], "late");
+    if (check_sandbox) sandbox_rules();
     interrupt = !strcmp(argv[3], "index");
     stall = !strcmp(argv[3], "stall");
     int room = !strcmp(argv[3], "room"), large_room = !strcmp(argv[3], "large-room");
@@ -117,6 +173,7 @@ int main(int argc, char **argv) {
         execve(argv[1], args, empty);
         _exit(1);
     }
+    helper_pid = pid;
     close(both[1]);
     uint64_t loan = 0;
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
@@ -207,6 +264,7 @@ int main(int argc, char **argv) {
             assert(luma[row + 16 * cell + 8] < 125);
         send_message((FilmMessage){ .kind = FILM_FREE, .run = 1, .release.picture = m.picture.picture });
     }
+    assert(!check_sandbox);
     close(conn);
     int status;
     assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);

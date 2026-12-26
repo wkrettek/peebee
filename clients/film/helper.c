@@ -2,6 +2,7 @@
  * One reader keeps taking goals and returns while the decoder is busy. */
 #define _GNU_SOURCE
 #include "film.h"
+#include "sandbox.h"
 #include <pthread.h>
 #include <errno.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@ static uint8_t *blocks, *pixels;
 /* Never hold the lock across socket I/O. A zero picture number means free. */
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
+static int worker_ready, confined;
 static FilmMessage goal, answer, allocation;
 static int expecting_room;
 static uint64_t outstanding[MAX_SLOTS], wanted_run;
@@ -454,6 +456,12 @@ static int fits(unsigned count, unsigned bytes) {
 
 static void *decode(void *unused) {
     (void)unused;
+    // Finish pthread startup before the socket reader restricts both threads.
+    pthread_mutex_lock(&lock);
+    worker_ready = 1;
+    pthread_cond_signal(&changed);
+    while (!confined) pthread_cond_wait(&changed, &lock);
+    pthread_mutex_unlock(&lock);
     Film f = {0};
     if (!discover(&f, 1)) unsupported();
     // KIND tells the app how much space each picture needs. A goal can
@@ -572,7 +580,16 @@ int main(int argc, char **argv) {
     size_t capacity = limits.open.pictures ?
         (size_t)limits.open.picture_bytes * limits.open.pictures : FILM_POOL_BYTES;
     pixels = pool(FILM_PICTURES_FD, capacity, PROT_WRITE);
+    close(FILM_BLOCKS_FD);
+    close(FILM_PICTURES_FD);
+    close(FILM_SOUND_FD);
     pthread_t worker;
-    if (pthread_create(&worker, NULL, decode, NULL)) return 1;
+    pthread_mutex_lock(&lock);
+    if (pthread_create(&worker, NULL, decode, NULL)) _exit(1);
+    while (!worker_ready) pthread_cond_wait(&changed, &lock);
+    if (confine_film()) _exit(1);
+    confined = 1;
+    pthread_cond_signal(&changed);
+    pthread_mutex_unlock(&lock);
     for (;;) receive(take());
 }
