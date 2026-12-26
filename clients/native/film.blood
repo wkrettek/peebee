@@ -4,6 +4,8 @@ namespace peebee.native
 
 /// 128 MB of film. It takes memory only as far as it is used.
 const BLOCKS: u64 = 512
+/// How long a jump may take to show something before a newer one ends it.
+const GLIMPSE_NS: u64 = 300_000_000
 
 struct Own {
     /// The memory and the helper. 0 before the first film.
@@ -27,6 +29,9 @@ struct Own {
     /// When the next picture goes up, or 0.
     due: u64 = 0
     told: u64 = 0, alert: f64 = -1.0
+    /// A newer place, which waits until the jump under way has shown something. Else nothing would move while a key is
+    /// held, because each press would end the jump before it. Since when that jump is under way, and whether it has.
+    later: Option<peebee.film.Mode> = .None, aimed: u64 = 0, glimpsed: bool = false
     /// Since when a picture is missing, or 0, and whether the app knows.
     since: u64 = 0, said: bool = false
     shown: bool = false
@@ -76,13 +81,26 @@ fn Own.seek(mut f: Own, at: f64, loose: f64) needs { std.sys.Clock, std.sys.Stdi
     for p in std.mem.take(mut f.next) { f.core.give(p) }
     f.settle()
     f.at = micros(at)
+    let busy = f.since != 0 && !f.glimpsed
     f.wait()
-    if f.opened { f.core.jump(f.at, if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact }) }
+    if !f.opened { return }
+    f.later = .Some(if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact })
+    if !busy || f.since - f.aimed >= GLIMPSE_NS { f.aim() }
+}
+/// The newest place gets its turn.
+fn Own.aim(mut f: Own) needs { std.sys.Clock } {
+    let how = std.mem.take(mut f.later) ?? return
+    f.core.jump(f.at, how)
+    f.aimed = std.sys.Clock.now()
+    f.glimpsed = false
+    // Sound of the place before may have come in the meantime.
+    f.leapt = true
 }
 
 /// Nothing of the place before counts any more.
 fn Own.settle(mut f: Own) {
     f.next.clear()
+    f.later = .None
     f.rolling = false
     f.over = false
     f.starved = false
@@ -294,6 +312,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             for act in acts {
                 match act {
                     .Show { picture } => if f.show(picture) {
+                        f.glimpsed = true
                         f.note("put")
                         drawn = true
                         if !f.shown {
@@ -301,6 +320,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                             news.push(.Film { id: 1, w: picture.w.to_f32() * picture.dot_w.to_f32() / picture.dot_h.to_f32(), h: picture.h.to_f32() })
                         }
                     }
+                    .Arrived { at_us: _ } if f.later is .Some(_) => {}
                     .Arrived { at_us } => {
                         f.at = at_us
                         f.until = at_us
@@ -308,6 +328,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                         if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
                     }
                     .Follow { picture } => f.next.push(picture)
+                    .Missed { code: _ } if f.later is .Some(_) => f.glimpsed = true
                     .Missed { code: _ } => {
                         f.since = 0
                         news.push(.Media { now: .Paused, at: f.at.to_f64() / 1000000.0 })
@@ -317,7 +338,9 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                 }
             }
         }
+        if f.glimpsed || std.sys.Clock.now() - f.aimed >= GLIMPSE_NS { f.aim() }
         if gone {
+            f.aim()
             if !f.core.died() { return (f.fail(mut news, line), true) }
             // Where the film is now, and not where the last jump went.
             if f.rolling { f.core.jump(f.place(std.sys.Clock.now()), .Exact) }
@@ -361,6 +384,7 @@ fn Own.rest(f: Own) -> Option<u64> needs { std.sys.Clock } {
     let never: u64 = 18446744073709551615
     let until = never
     if f.since != 0 && !f.said { until = f.since + GAP_NS }
+    if f.later is .Some(_) { until = std.num.min(until, f.aimed + GLIMPSE_NS) }
     if f.rolling {
         until = std.num.min(until, f.told + TELL_NS)
         // One was shown just now, and nobody has looked yet when the one after it is due.
