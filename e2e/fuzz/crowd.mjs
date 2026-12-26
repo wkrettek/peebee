@@ -1,6 +1,7 @@
 // A crowd that does everything at the same moment, while films come and go.
 //   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]
-// Steady: it is never restarted. Verbose: how each call was answered.
+// Steady: it is never restarted. Long steady runs also check for slow leaks in the second half.
+// Verbose: how each call was answered.
 // Nobody may get a 500, wait for ever or bring the server down. After each rush everybody goes home, and then
 // open files, threads, ffmpegs and memory have to be what they were after the first, and the server has to sleep.
 // Whether each answer is right is for other tests: here nobody knows what the others are doing.
@@ -12,9 +13,12 @@ import { cpSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, rea
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Api, MEDIA, deviceHeader, finishSetup, sleep, until } from '../lib.mjs'
 import { Server } from '../server.mjs'
 
+// ThreadSanitizer has a thread of its own.
+const THREADS = process.env.PEEBEE?.includes('san') ? 13 : 12
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : +process.argv[i + 1] }
 const seed = option('seed', Date.now() % 1e9), seconds = option('for', 60), many = option('people', 12), RUSH = 20
 // ONLY=play,mark leaves out all other plans, and CALM=1 what comes and goes on the disk, to see which of them does it.
@@ -29,7 +33,8 @@ cpSync(`${MEDIA}/movies`, films, { recursive: true }); cpSync(`${MEDIA}/shows`, 
 const seed_clip = join(dir, 'clip.mkv'), words = join(dir, 'words.srt'); writeFileSync(words, Array.from({ length: 60 }, (_, i) => `${i + 1}\n00:0${i / 30 | 0}:${String(i * 2 % 60).padStart(2, '0')},000 --> 00:0${i / 30 | 0}:${String(i * 2 % 60 + 1).padStart(2, '0')},500\nLine ${i}\n`).join('\n'))
 execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=24:d=120', '-f', 'lavfi', '-i', 'sine=440:d=120', '-f', 'lavfi', '-i', 'sine=660:d=120', '-i', words, '-map', '0', '-map', '1', '-map', '2', '-map', '3', '-map', '3',
   '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '72', '-c:a', 'aac', '-c:s:0', 'srt', '-c:s:1', 'ass', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=fin', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=fin', seed_clip])
-execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=600x900', '-frames:v', '1', join(dir, 'poster.png')]); const poster = readFileSync(join(dir, 'poster.png'))
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=600x900', '-frames:v', '1', join(dir, 'poster.png')]); const poster = readFileSync(join(dir, 'poster.png')).toString('base64')
+execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'mandelbrot=s=900x900', '-frames:v', '1', join(dir, 'face.png')]); const faces = [poster, readFileSync(join(dir, 'face.png')).toString('base64')]
 for (let i = 0; i < 40; i++) { const n = `Extra ${i} (${1980 + i})`; mkdirSync(join(films, n)); linkSync(seed_clip, join(films, n, `${n}.mkv`)); if (i % 4 === 0) for (const p of ['poster', 'backdrop', 'logo', 'thumb']) copyFileSync(join(dir, 'poster.png'), join(films, n, `${p}.png`)) }
 linkSync(seed_clip, join(more, 'Another (2001).mkv'))
 // Films in two versions, and one with subtitles inside. The second version comes and goes.
@@ -87,6 +92,10 @@ async function person(n) {
       const from = d.pick(all), tracks = (from.MediaStreams ?? []).filter(t => t.Type === 'Subtitle').map(t => t.Index), one = () => d.one_in(8) ? d.below(9) : d.pick(tracks) ?? 0
       await Promise.all(Array.from({ length: 1 + d.below(3) }, () => call(a, 'GET', `/Videos/${id}/${from.Id}/Subtitles/${one()}/${d.pick([0, 0, 20000000])}/Stream.${d.pick(['vtt', 'srt', 'ass', 'js'])}`, undefined, { leave: d.one_in(5) ? 1 + d.below(50) : 0 })))
     },
+    async face() {
+      const mine = '/UserImage', others = `/UserImage?userId=${d.pick(ids)}`
+      await d.pick([() => call(a, 'POST', mine, d.pick(faces), { raw: true, headers: { 'Content-Type': 'image/png' } }), () => call(a, 'DELETE', mine), () => Promise.all([mine, others, `${others}&fillWidth=${40 + d.below(400)}&quality=90`].map(p => call(a, 'GET', p)))])()
+    },
     async mark() { await call(a, d.pick(['POST', 'DELETE']), `/${d.pick(['UserPlayedItems', 'UserFavoriteItems'])}/${film()}?userId=${a.userId}`) },
     async download() { const from = d.below(300000); await call(a, 'GET', `/Videos/${film()}/stream.mp4?static=true`, undefined, { headers: { Range: `bytes=${from}-${d.pick(['', from + d.below(200000)])}` }, leave: d.one_in(2) ? 1 + d.below(30) : 0 }) },
     async settings() { const r = await call(a, 'GET', '/Users/Me'); if (r.json?.Configuration) await call(a, 'POST', '/Users/Configuration', { ...r.json.Configuration, HidePlayedInLatest: d.one_in(2), SubtitleMode: d.pick(['Default', 'Always', 'None', 'Smart', 'OnlyForced']) }) },
@@ -112,7 +121,7 @@ async function person(n) {
     async password() { const next = `${d.pick(['second', 'third'])}-Pass`, r = await call(a, 'POST', '/Users/Password', { CurrentPw: pass, NewPw: next }); if (r.status === 204) pass = next },
     async leave() { await call(a, 'POST', '/Sessions/Logout'); a = null },
   }
-  const often = ['list', 'list', 'look', 'look', 'posters', 'posters', 'previews', 'words', 'words', 'mark', 'mark', 'download', 'settings', 'socket', 'play', 'play', 'play'].filter(p => !only || only.includes(p))
+  const often = ['list', 'list', 'look', 'look', 'posters', 'posters', 'previews', 'words', 'words', 'mark', 'mark', 'face', 'download', 'settings', 'socket', 'play', 'play', 'play'].filter(p => !only || only.includes(p))
   return {
     async rush() {
       while (open) {
@@ -123,6 +132,13 @@ async function person(n) {
       for (const w of sockets.splice(0)) w.close()
     },
   }
+}
+
+const copies = join(server.dir, 'copies'), kept = () => existsSync(copies) ? readdirSync(copies).filter(f => f.endsWith('.db')) : []; let due = 0, read = 0
+/// Every copy of the database is one that a server could start with, and there is a new one if it was time for it.
+function whole() {
+  for (const f of kept()) { read++; const db = new DatabaseSync(join(copies, f)); try { const [r] = db.prepare('PRAGMA integrity_check').all(), n = db.prepare('SELECT count(*) AS n FROM users').get().n; if (r.integrity_check !== 'ok' || n < many) find('a copy of the database is damaged', `${f}: ${r.integrity_check}, ${n} users`) } catch (e) { find('a copy of the database is damaged', `${f}: ${e.message}`) } finally { db.close() } }
+  if (due && Date.now() > due + 10000 && !kept().some(f => statSync(join(copies, f)).mtimeMs > due - 1000)) find('no copy of the day', kept().join())
 }
 
 /// What comes, goes and changes on the disk, and what the owner does meanwhile.
@@ -139,13 +155,13 @@ async function weather(d) {
         case 4: if (one) writeFileSync(join(one, `${one.split('/').pop()}.en.srt`), `1\n00:00:01,000 --> 00:00:02,000\nHello ${n++}\n`); break
         case 5: await call(owner, 'POST', '/Library/Refresh'); break
         case 6: await call(owner, 'POST', `/Library/VirtualFolders?name=More&collectionType=movies&refreshLibrary=true&paths=${encodeURIComponent(more)}`, {}); await sleep(d.below(500)); await call(owner, 'DELETE', '/Library/VirtualFolders?name=More'); break
-        case 7: { const all = (await call(owner, 'GET', `/Items?userId=${owner.userId}&recursive=true&includeItemTypes=Movie&sortBy=Random&limit=1`)).json?.Items; if (all?.length) await call(owner, d.pick(['POST', 'DELETE']), `/Items/${all[0].Id}/Images/Primary`, poster.toString('base64'), { raw: true, headers: { 'Content-Type': 'image/png' } }); break }
+        case 7: { const n = d.pick(TWINS); if (existsSync(second(n))) utimesSync(second(n), n.length, Date.now() / 1000 - d.below(1e6)); break }
         case 9: { const n = d.pick(TWINS); if (existsSync(second(n))) rmSync(second(n)); else copyFileSync(`${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`, second(n)); break }
         case 10: if (one) { const at = join(one, d.pick(['backdrop.png', 'logo.png', 'fanart.png'])); if (existsSync(at)) rmSync(at); else copyFileSync(join(dir, 'poster.png'), at) } break
         case 11: {
           // What somebody may see changes while they look at it, and back again.
           const who = d.pick(ids), u = (await call(owner, 'GET', `/Users/${who}`)).json, folders = (await call(owner, 'GET', '/Library/VirtualFolders')).json; if (!u?.Policy || !folders?.length) break
-          await call(owner, 'POST', `/Users/${who}/Policy`, { ...u.Policy, EnableAllFolders: false, EnabledFolders: d.pick([[], [d.pick(folders).ItemId]]), EnableMediaPlayback: d.one_in(2) }); await sleep(d.below(1500)); await call(owner, 'POST', `/Users/${who}/Policy`, u.Policy); break
+          await call(owner, 'POST', `/Users/${who}/Policy`, { ...u.Policy, EnableAllFolders: false, EnabledFolders: d.pick([[], [d.pick(folders).ItemId]]), EnableMediaPlayback: d.one_in(2), ...d.pick([{}, { MaxActiveSessions: 1 }, { EnableAllDevices: false, EnabledDevices: d.pick([[], ['device0']]) }]) }); await sleep(d.below(1500)); await call(owner, 'POST', `/Users/${who}/Policy`, u.Policy); break
         }
         case 8: { const r = await call(owner, 'POST', '/Users/New', { Name: `guest${n++}`, Password: 'guest-Pass' }); if (r.json?.Id) { await call({ device: 'guest' }, 'POST', '/Users/AuthenticateByName', { Username: r.json.Name, Pw: 'guest-Pass' }); await call(owner, 'DELETE', `/Users/${r.json.Id}`) } break }
       }
@@ -154,44 +170,96 @@ async function weather(d) {
   }
 }
 
+/// Somebody who tidies up the pictures of all films and shows, a few at a time.
+async function editor(d) {
+  while (open) {
+    const all = (await call(owner, 'GET', `/Items?userId=${owner.userId}&recursive=true&includeItemTypes=Movie,Series,Season,Episode&sortBy=Random&limit=4`)).json?.Items ?? []
+    await Promise.all(all.map(async ({ Id }) => {
+      const at = `/Items/${Id}/Images`, kind = d.pick(['Primary', 'Primary', 'Backdrop', 'Backdrop', 'Logo', 'Thumb', 'Banner', 'Art', 'Disc']), size = `${kind}?fillWidth=${60 + d.below(500)}&quality=90`
+      await Promise.all([call(owner, 'POST', `${at}/${kind}`, d.pick(faces), { raw: true, headers: { 'Content-Type': 'image/png' } }), call(owner, 'GET', `${at}/${size}`), call(owner, 'GET', at)])
+      await Promise.all([call(owner, 'GET', `${at}/${size}`), call(owner, 'GET', at), ...(d.one_in(2) ? [call(owner, 'DELETE', `${at}/${kind}${kind === 'Backdrop' ? `/${d.below(3)}` : ''}`)] : [])])
+    }))
+    await sleep(d.below(600))
+  }
+}
+
 const ticks = () => { const f = readFileSync(`/proc/${server.proc.pid}/stat`, 'utf8').split(') ')[1].split(' '); return +f[11] + +f[12] }
 const children = () => { try { return execFileSync('pgrep', ['-P', `${server.proc.pid}`], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
-const used = () => { const at = `/proc/${server.proc.pid}`; return { files: readdirSync(`${at}/fd`).length, threads: readdirSync(`${at}/task`).length, ffmpegs: children(), mb: Math.round(+readFileSync(`${at}/smaps_rollup`, 'utf8').match(/^Pss:\s+(\d+)/m)[1] / 1024) } }
+const used = () => {
+  const at = `/proc/${server.proc.pid}`, kb = +readFileSync(`${at}/smaps_rollup`, 'utf8').match(/^Pss:\s+(\d+)/m)[1]
+  return { files: readdirSync(`${at}/fd`).length, threads: readdirSync(`${at}/task`).length, ffmpegs: children(), mb: Math.round(kb / 1024), kb }
+}
+
+// Fit a line through the second half of a steady run. Give equal time equal
+// weight even if some rushes took longer. Medians keep single spikes out.
+function checkGrowth(samples, duration, report) {
+  const bins = Array.from({ length: 8 }, () => []), width = duration / 2 / bins.length
+  for (const sample of samples) {
+    const i = Math.floor((sample.elapsed - duration / 2) / width)
+    if (i >= 0) bins[Math.min(i, bins.length - 1)].push(sample)
+  }
+  if (bins.some(bin => bin.length < 3)) {
+    console.log('Too few quiet measurements to check for slow leaks')
+    return
+  }
+  const x = bins.map((_, i) => i - (bins.length - 1) / 2)
+  const xx = x.reduce((sum, t) => sum + t * t, 0)
+  for (const [key, unit] of [['kb', 'KiB'], ['files', 'files'], ['threads', 'threads']]) {
+    const y = bins.map(bin => bin.map(s => s[key]).sort((a, b) => a - b)[bin.length >> 1])
+    // Require a rise in both halves. A one-off step to a new level isn't a leak.
+    if (y[3] <= y[0] || y[7] <= y[4]) continue
+    const mean = y.reduce((a, b) => a + b) / y.length
+    const slope = y.reduce((sum, v, i) => sum + x[i] * (v - mean), 0) / xx
+    const variation = y.reduce((sum, v) => sum + (v - mean) ** 2, 0)
+    // A trend must explain at least 80% of the variation (R²).
+    if (slope > 0 && slope * slope * xx >= 0.8 * variation) {
+      report(`steady growth in ${key === 'kb' ? 'memory' : key}`,
+        `${(slope * 3600000 / width).toPrecision(3)} ${unit}/h, second-half medians: ${y.join(', ')}`)
+    }
+  }
+}
 
 for (let n = 0; n < many; n++) { const r = await owner.post('/Users/New', { Name: `person${n}`, Password: 'first-Pass' }); if (r.status !== 200) throw Error(`adding a person: ${r.status}`) }
-const ids = (await owner.get('/Users')).json.filter(u => u.Name.startsWith('person')).map(u => u.Id), people = await Promise.all(Array.from({ length: many }, (_, n) => person(n))), d = dice(seed), end = Date.now() + seconds * 1000
+const ids = (await owner.get('/Users')).json.filter(u => u.Name.startsWith('person')).map(u => u.Id), people = await Promise.all(Array.from({ length: many }, (_, n) => person(n))), d = dice(seed)
+const steady = process.argv.includes('--steady'), samples = [], start = performance.now(), end = start + seconds * 1000
 let first, last, rushes = 0
 try {
-  while (Date.now() < end && server.running) {
-    open = true; const rush = [...people.map(p => p.rush()), ...(process.env.CALM ? [] : [weather(d)])]
-    await sleep(Math.min(RUSH * 1000, Math.max(3000, end - Date.now()))); rushes++
-    if (!process.argv.includes('--steady') && d.one_in(3)) {
+  while (performance.now() < end && server.running) {
+    open = true; const rush = [...people.map(p => p.rush()), ...(process.env.CALM ? [] : [weather(d), editor(dice(seed + 1))])]
+    await sleep(Math.min(RUSH * 1000, Math.max(3000, end - performance.now()))); rushes++
+    if (!steady && d.one_in(3)) {
       // It is stopped in the middle of everything. It has to end by itself, and come back with everyone still signed in.
       away = true; server.proc.kill('SIGTERM'); const code = await Promise.race([server.exited, sleep(PATIENCE).then(() => 'never')])
       if (code !== 0) find(`asked to stop, it ended with ${code}`, said.slice(-3000)); open = false; await Promise.all(rush); reports()
       if (code === 'never') { server.proc.kill('SIGKILL'); await server.exited }
-      await server.start(); listen(); away = false; first = undefined
+      whole()
+      // The copy of the day is due a second after the start, when everybody is back.
+      if (d.one_in(2)) rmSync(copies, { recursive: true, force: true }); else for (const f of kept()) utimesSync(join(copies, f), Date.now() / 1000 - 90000, Date.now() / 1000 - 90000)
+      await server.start(); listen(); away = false; first = undefined; due = Date.now() + 1000
       if ((await owner.get('/Users/Me')).status !== 200) find('the owner was signed out by a restart')
       continue
     }
-    open = false; await Promise.all(rush); reports(); if (!server.running) break
+    open = false; await Promise.all(rush); reports(); if (!server.running) break; whole()
     // Home time. ffmpegs of those who vanished are given a minute and a half, as in `media.blood`.
-    let now; for (let i = 0; i < 100; i++) { now = used(); if (!now.ffmpegs && now.threads <= 12 && now.files <= (first?.files ?? 1e9)) break; await sleep(1000) }
+    let now; for (let i = 0; i < 100; i++) { now = used(); if (!now.ffmpegs && now.threads <= THREADS && now.files <= (first?.files ?? 1e9)) break; await sleep(1000) }
     const t = ticks(); await sleep(3000); const busy = ticks() - t; now = used(); console.log(`rush ${rushes}: ${JSON.stringify(now)}, ${busy} ticks in 3 s`)
     if (busy > 3) find('it does not sleep when everyone has gone', `${busy} ticks in 3 s`)
     if (now.ffmpegs) find('an ffmpeg is left behind')
     if (first && now.files > first.files + 2) find('files stay open', `${JSON.stringify(first)} and then ${JSON.stringify(now)}\n${readdirSync(`/proc/${server.proc.pid}/fd`).length}`)
     // Blood keeps a few for the next time.
-    if (now.threads > 12) find('threads stay', JSON.stringify(now))
+    if (now.threads > THREADS) find('threads stay', JSON.stringify(now))
     if (first && now.mb > first.mb + 20) find('memory does not come back', `${JSON.stringify(first)} and then ${JSON.stringify(now)}`)
+    if (steady) samples.push({ elapsed: performance.now() - start, ...now })
     first ??= now; last = now
   }
+  if (steady && server.running) checkGrowth(samples, end - start, find)
   if (!server.running) find('the server stopped', said.slice(-6000) || server.log)
   // The helpers leave half a minute after their last work, and the server gives back what they used.
   else if (first) { await sleep(45000); last = used(); console.log(`after a rest: ${JSON.stringify(last)}`); if (last.mb > 30 && !process.env.PEEBEE?.includes('san')) find('it holds more than PERF-3 allows after everyone has gone', JSON.stringify(last)) }
 } finally { open = false; reports(); await server.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }) }
 // What each call was answered, because one that is always refused tests nothing.
 if (process.argv.includes('--verbose')) for (const [what, t] of Object.entries(count).sort()) console.log(`${what.padEnd(48)} ${Object.entries(t).map(([k, n]) => `${k}: ${n}`).join(', ')}`)
+console.log(`${read} copies of the database read`)
 console.log(`${Object.values(count).flatMap(t => Object.values(t)).reduce((a, b) => a + b, 0)} requests in ${rushes} rushes; ${JSON.stringify(first)} at first, ${JSON.stringify(last)} at the end`)
 for (const [what, { n }] of found) console.log(`${String(n).padStart(5)}  ${what}`)
 console.log(found.size ? `${found.size} finds with --seed ${seed}` : 'nothing found'); process.exit(found.size ? 1 : 0)

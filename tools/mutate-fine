@@ -7,3 +7,10 @@ server/users.blood | if !st.set_password(whose, hash.clone(), if own { .Some(me.
 server/rights.blood | let day = -1 | let day = -2 | anything below 0 is no day
 server/rights.blood | j.s("DayOfWeek", DAYS[std.num.min(std.num.max(h.day, 0), 9).to_u64()]) | j.s("DayOfWeek", DAYS[std.num.min(std.num.max(h.day, 0), 10).to_u64()]) | only keeps a damaged database from ending the server
 server/rights.blood | let ahead = std.sys.Clock.zone_offset(wall) ?? 0 | let ahead = std.sys.Clock.zone_offset(wall) ?? 1 | one second, if the system doesn't know its zone
+server/api.blood | let path = std.bytes.to_str(req.path()) ?? fail Refuse { status: 400 } | let path = std.bytes.to_str(req.path()) ?? fail Refuse { status: 401 } | the parser refuses bytes that aren't UTF-8 before this
+server/api.blood | let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? fail Refuse { status: 400 }) catch { _ => fail Refuse { status: 400 } } | let query = http.parse_query_pairs(std.bytes.to_str(req.query()) ?? fail Refuse { status: 401 }) catch { _ => fail Refuse { status: 400 } } | the parser refuses bytes that aren't UTF-8 before this
+server/api.blood | let .Some(u) = st.user(me.id) else { fail Refuse { status: 401 } } | let .Some(u) = st.user(me.id) else { fail Refuse { status: 402 } } | whoever has a `me` was just found
+server/cues.blood | if n < 0 || n > 99999 || sum > 99999999 { return .None } | if n < 0 || n > 99999 || sum > 100000000 { return .None } | no film is that long
+server/cues.blood | if n < 0 || n > 99999 || sum > 99999999 { return .None } | if n < 0 || n > 99999 || sum >= 99999999 { return .None } | no film is that long
+server/cues.blood | let from: i64 = 0 | let from: i64 = 1 | always set before it is used
+server/cues.blood | let to: i64 = 0 | let to: i64 = 1 | always set before it is used

@@ -87,7 +87,6 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
-| DIFF-802 | A film whose rating nobody has looked up, and someone with an age limit, or with tags that they may or may not see | shows it | hides it. A film that Jellyfin knew and had no rating for is still shown, unless its kind is blocked | It could be anything, and Peebee looks up no ratings yet |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
 | DIFF-804 | Films, for someone who may only use the server from home and isn't there | sends the file and the stream | 403 | That is what the limit is for |
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
@@ -289,7 +288,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
 | LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
-| LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
+| LIMIT-6 | Someone with an age limit sees nothing with a higher rating. Something without a rating is shown, unless its kind is blocked (`BlockUnratedItems`). With tags they see nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
 | LIMIT-7 | Open apps hear only of new films that their user may see. |
 | LIMIT-8 | Someone who may only use the server from home gets 403 for every call from anywhere else, and for signing in. Home is this computer and the private addresses of a home network. Behind a proxy, every address in `X-Forwarded-For` has to be one of those. |
 | LIMIT-9 | Someone who may only be signed in on so many devices at once gets 403 on one more, until they sign out on another. |
@@ -554,6 +553,17 @@ CPU and memory are for all of Chrome's processes, so most of the floor is Chrome
 | PERF-14 | Memory after scrolling, and while playing | 784 and 610 MB | 597 and 593 MB | 100 MB more than the floor |
 | PERF-15 | CPU when nobody touches it | 1,530 ms a minute | 270 ms | 60 ms more than the floor |
 | PERF-16 | From "Play" to the first picture, and CPU while playing | 705 ms, 16.3% | 88 ms, 13.5% | one frame more, 1.2 times the floor |
+
+`perf/jump.mjs` measures a jump in our web and Linux clients, and in Jellyfin's own web client: from the press
+on the slider to the frame that shows the right second. The films are 4 minutes in 1080p and show which second
+it is. Each time is the middle one of 20 jumps, and then what 1 in 20 is slower than. A jump that hasn't come
+after 20 s counts as 20 s. The files are on the same machine, which has two cores and no graphics chip.
+
+| ID | Behaviour | Jellyfin | First target |
+|---|---|---|---|
+| PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
+| PERF-18 | A jump in a film that needs no encoding: the file as it is, repacked, and a recording without an index | 201 and 405 ms; 187 and 509 ms; 196 and 368 ms | 200 and 400 ms |
+| PERF-19 | A jump in a film whose picture has to be encoded | 1,812 ms, and 1 in 20 never comes | 500 ms and 1 s |
 
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
