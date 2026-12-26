@@ -141,6 +141,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
 | DIFF-1166 | A short series of which the files are called nothing but `Name.Part.1` and `Name.Part.2` | one episode in two parts | two episodes | They have an evening each |
 | DIFF-1165 | A folder inside a film's folder that has a year, when the inner one names no year or the same film, such as `Red Tide (2019)/Bonus Disc` or `Red Tide (2019)/Red.Tide.2019.1080p` | is a film called "Bonus Disc", or the same film once more | isn't listed | It goes with the film. A sequel in there says its own year |
+| DIFF-1167 | Two shows of the same name, `Remake (1980)` and `Remake (2010)` | one show, with the episodes of both | two shows | They are two shows |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
 | DIFF-1182 | Before setup is finished, a web page from elsewhere names the first user, in the browser of someone who can reach the server | can, and is an administrator from then on | 403 | Any web site they have open could take over the new server. Our own page still can: it comes from the server's own name |
@@ -478,6 +479,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-14 | A show of every day may name its files by the day, such as `Name.2024.03.05`, `Name - 2024-03-05` or `Name.05.03.2024`. They have that year and no number. A folder called by a year, right in a show's own, is that season. |
 | SHOW-15 | A show whose files name neither a season, a number nor a day has all of them as episodes. |
 | SHOW-16 | A show's name leaves out the season and what follows it, and has spaces for dots, as in `Fin.Tales.S01.1080p.WEB`. |
+| SHOW-17 | A show may have a folder for each season beside each other in the library, such as `Name.S01.1080p` and `Name.S02.1080p`, also beside a folder of its own, `Name`. It is one show. Such a show can't be deleted at once. |
 | SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
 | SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, `Name - 02`, `1of3`, `Part 2`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |

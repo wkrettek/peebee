@@ -232,6 +232,8 @@ struct Job {
     subtitles: Map<str, peebee.Beside>
     /// The other files of films that have several, by where they are.
     versions: Map<str, peebee.Version>
+    /// The shows that are there already.
+    shows: Set<peebee.Id>
     notes: Map<str, peebee.nfo.File>
     pictures: peebee.art.Known
     /// The films, shows and letters to look at, or nothing for everything. Whether someone asked for this.
@@ -295,6 +297,16 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
     let asked = std.mem.take(mut st.asked)
     let only = std.mem.take(mut st.look)
     if all { only = [] } else if only.is_empty() { return .None }
+    // A show may be in several folders. When one of them changes, all of them are looked at.
+    for o in only.clone() {
+        let shows: Vec<peebee.Id> = []
+        for i in st.items { if i.kind is .Episode && peebee.notice.within(i.path, o) && i.series is .Some(s) && !shows.contains(s) { shows.push(s) } }
+        for i in st.items {
+            if !(i.kind is .Episode && i.series is .Some(s) && shows.contains(s)) { continue }
+            let top = top_of(i.path, st.libraries)
+            if !top.is_empty() && !peebee.notice.within(top, o) && !peebee.notice.within(o, top) && !only.contains(top) { only.push(top) }
+        }
+    }
     // A subtitle or NFO file that lies loose in a library is about the film next to it.
     for o in only.clone() {
         let (dir, name) = (std.path.parent(o) ?? "", std.path.file_name(o) ?? "")
@@ -330,10 +342,22 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
         if !i.poster.is_empty() { pictures.insert(i.poster.clone(), i.poster_modified) }
         for p in i.images { pictures.insert(p.path.clone(), p.modified) }
     }
-    .Some(Job { secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, notes, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
+    let shows: Set<peebee.Id> = Set.new()
+    for i in st.items { if i.kind is .Series { let _ = shows.insert(i.id) } }
+    .Some(Job { shows, secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, notes, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
 }
 
 /// Whether `path` is in what is to be looked at.
+/// The folder, right in a library's own, that `path` is in.
+priv fn top_of(path: str, libraries: Vec<peebee.Library>) -> str {
+    for l in libraries { for f in l.folders {
+        if !peebee.notice.within(path, f) || path.len() <= f.len() + 1 { continue }
+        let rest = path[f.len()..].clone()
+        for part in rest.split("/") { if !part.is_empty() { return std.path.join(f, part) } }
+    } }
+    ""
+}
+
 priv fn wanted(path: str, only: Vec<str>) -> bool { only.is_empty() || only.any({ o => peebee.notice.within(path, o) }) }
 
 priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -361,8 +385,15 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
             let art = art_in(root, inside, false, mut out)
             let top: Vec<std.sys.Stat> = []
             if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(root))) is .Ok(st) { top.push(st) }
+            let joined: Set<str> = Set.new()
+            if l.kind == "tvshows" { for all in by_season(inside) {
+                if ends(job, bell, state) { return }
+                for f in all { let _ = joined.insert(f.name.clone()) }
+                if all.any({ f => wanted(std.path.join(root, f.name), job.only) }) { in_seasons(l, root, all, job, bell, state, mut out) }
+            } }
             for e in inside {
                 if ends(job, bell, state) { return }
+                if joined.contains(e.name) { continue }
                 if !wanted(std.path.join(root, e.name), job.only) { continue }
                 if l.kind == "music" {
                     artist(l.id, root, e, job, bell, state, mut out)
@@ -576,7 +607,7 @@ priv fn scan_entry(lib: peebee.Library, root: str, e: std.sys.DirEntry, texts: M
     let inside = listing(path, mut out)
     // In a mixed library a season folder marks a show. An episode number in a file name alone does not.
     if lib.kind == "tvshows" || (lib.mixed() && inside.any({ f => f.kind is .Dir && peebee.names.season_number(f.name).is_some() })) {
-        show(lib, path, e.name, inside, job, bell, state, mut out)
+        show(lib, path, [Folder { path: path.clone(), name: e.name.clone(), inside }], job, bell, state, mut out)
         return true
     }
     if inside.is_empty() {
@@ -821,18 +852,56 @@ priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
 /// A show while its folders are gone through.
 priv struct Show { library: peebee.Id, at: str, title: str, series: peebee.Id, seasons: Vec<i64> = [], art: Map<i64, peebee.art.Folder> = Map.new(), taken: Set<peebee.Id> = Set.new() }
 
-/// A show is a folder with episodes, in folders for its seasons or not.
-priv fn show(lib: peebee.Library, at: str, folder: str, inside: Vec<std.sys.DirEntry>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+/// The shows that have a folder for each season beside each other, such as `Name.S01.1080p` and `Name.S02.1080p`. If there
+/// is one other folder of the same name, it is the show's too, and the first.
+priv fn by_season(inside: Vec<std.sys.DirEntry>) -> Vec<Vec<std.sys.DirEntry>> {
+    let seasons: Map<str, Vec<std.sys.DirEntry>> = Map.new()
+    let others: Map<str, Vec<std.sys.DirEntry>> = Map.new()
+    for e in inside {
+        if !(e.kind is .Dir) { continue }
+        if peebee.names.season_of_show(e.name) is .Some((name, _)) { seasons.push_entry(peebee.names.show_key(name), e.clone()) } else { others.push_entry(peebee.names.show_key(peebee.names.show_name(e.name)), e.clone()) }
+    }
+    let out: Vec<Vec<std.sys.DirEntry>> = []
+    for (key, all) in move seasons.into_entries() {
+        all.sort_by { x, y => season_in(x.name).cmp(season_in(y.name)).then_with({ => x.name.cmp(y.name) }) }
+        let one: Vec<std.sys.DirEntry> = if others.get_view(key) is .Some(o) && o.len() == 1 { [o[0].clone()] } else { [] }
+        one.append_move(move all)
+        out.push(one)
+    }
+    out.sort_by { x, y => x[0].name.cmp(y[0].name) }
+    out
+}
+priv fn season_in(folder: str) -> i64 { if peebee.names.season_of_show(folder) is .Some((_, n)) { n } else { -1 } }
+
+/// Goes through a show's folders. It is known by the one that it was known by before, or else by the first.
+priv fn in_seasons(lib: peebee.Library, root: str, all: Vec<std.sys.DirEntry>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let paths = all.map({ e => std.path.join(root, e.name) })
+    if paths.any({ p => job.stumble.passes(p) }) {
+        for p in paths { out.unread.push(p.clone()) }
+        return
+    }
+    let at = paths[paths.find_index({ p => job.shows.contains(job.secret.id("Series", p)) }) ?? 0].clone()
+    let folders: Vec<Folder> = []
+    for n in 0..all.len() { folders.push(Folder { path: paths[n].clone(), name: all[n].name.clone(), season: if season_in(all[n].name) >= 0 { .Some(season_in(all[n].name)) } else { .None }, inside: listing(paths[n], mut out) }) }
+    show(lib, at, folders, job, bell, state, mut out)
+}
+
+/// One of a show's own folders. Most have only one, and it says no season.
+priv struct Folder { path: str, name: str, season: Option<i64> = .None, inside: Vec<std.sys.DirEntry> }
+
+/// A show is a folder with episodes, in folders for its seasons or not. `at` is the one that it is known by.
+priv fn show(lib: peebee.Library, at: str, folders: Vec<Folder>, job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, mut out: Haul) needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let library = lib.id
-    let name = peebee.names.show_name(folder)
-    let year: Option<i64> = if lib.mixed() { .None } else { peebee.names.year_in(folder) }
+    let first = folders[0].path.clone()
+    let name = peebee.names.show_name(folders[0].name)
+    let year: Option<i64> = if lib.mixed() { .None } else { peebee.names.year_in(folders[0].name) }
     let series = job.secret.id("Series", at)
     let s = Show { library, at: at.clone(), title: peebee.names.show_key(name), series }
-    let art = art_in(at, inside, false, mut out)
+    let art = art_in(first, folders[0].inside, false, mut out)
     let (poster, poster_modified) = peebee.art.poster(art, [], true, false, job.pictures)
-    show_part(mut s, at, inside, "", .None, [], job, bell, state, mut out)
+    for f in folders { show_part(mut s, f.path, f.inside, if f.season is .Some(_) { f.name.clone() } else { "" }, f.season, [], job, bell, state, mut out) }
     if s.seasons.is_empty() { return }
-    out.found.push(peebee.Found { item: peebee.Item { id: series, kind: .Series, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), name, year, path: at.clone(), poster, poster_modified, images: peebee.art.others(art, [], true, job.pictures) } })
+    out.found.push(peebee.Found { item: peebee.Item { id: series, kind: .Series, library, parent: library, sort: peebee.names.sort_name(name), search: peebee.names.fold(name), name, year, path: first.clone(), poster, poster_modified, images: peebee.art.others(art, [], true, job.pictures) } })
     for n in s.seasons {
         let title = if n == 0 { "Specials" } else { "Season $n" }
         // In the show's folder first, and what isn't there in its own.
@@ -848,7 +917,7 @@ priv fn show(lib: peebee.Library, at: str, folder: str, inside: Vec<std.sys.DirE
             }
             for i in peebee.art.others(own, [], true, job.pictures) { if !images.any({ x => x.kind == i.kind && !(i.kind is .Backdrop) }) { images.push(i.clone()) } }
         }
-        out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: padded(n), search: peebee.names.fold(title), name: title, number: .Some(n), series: .Some(series), path: at.clone(), poster, poster_modified, images } })
+        out.found.push(peebee.Found { item: peebee.Item { id: job.secret.id("Season", "$at#$n"), kind: .Season, library, parent: series, sort: padded(n), search: peebee.names.fold(title), name: title, number: .Some(n), series: .Some(series), path: first.clone(), poster, poster_modified, images } })
     }
 }
 

@@ -1,6 +1,7 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
 import { test as runTest, before as runBefore, after as runAfter, describe as suite } from 'node:test'
 import assert from 'node:assert/strict'
+import { isDeepStrictEqual } from 'node:util'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
@@ -2624,6 +2625,22 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber, e.IndexNumberEnd, e.ProductionYear]])), plain(listed.map(([f, n]) => [f, [n[0], n[1], n[2], n[3]]])))
       const called = (await api.items('recursive=true&includeItemTypes=Series&fields=Path')).Items.filter(s => s.Path.startsWith(shows)).map(s => s.Name); for (const n of ['Hotel Bravo', 'Hotel Charlie', 'Hotel D.E.L.T.A']) assert.ok(called.includes(n), `${n} in ${called}`)
     } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
+  })
+  test('SHOW-17 DIFF-1167 a show with a folder for each season', async () => {
+    const root = join(tmp, 'season-folders'), clip = file('A Green Sea (2005)'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(clip, join(root, `${f}.mp4`)) }
+    for (const f of ['Lynx.S02.720p/Lynx.S02E01', 'Lynx.S01.720p/Lynx.S01E01', 'Lynx.S01.720p/Lynx.S01E02', 'Otter/Season 1/Otter S01E01', 'Otter Season 2/02', 'Remade (1980)/Season 1/Remade S01E01', 'Remade (2010)/Season 1/Remade S01E02']) put(f)
+    assert.equal((await addLibrary(api, 'Season folders', 'tvshows', root)).status, 204)
+    try {
+      const here = async () => { const out = {}, l = (await api.items('recursive=true&includeItemTypes=Series&fields=Path&sortBy=SortName')).Items.filter(s => s.Path.startsWith(root)); for (const s of l) { const of = async what => (await api.get(`/Shows/${s.Id}/${what}?userId=${api.userId}`)).json.Items; (out[s.Name] ??= []).push([(await of('Seasons')).map(x => x.IndexNumber), (await of('Episodes')).map(e => [e.ParentIndexNumber, e.IndexNumber])]) } return out }
+      const is = async (what, want) => { let now; try { await scan(api, what, async () => isDeepStrictEqual(now = await here(), want)) } catch { assert.deepEqual(now, want) } }
+      const rest = { Otter: [[[1, 2], [[1, 1], [2, 2]]]], Remade: differs({ jellyfin: [[[1], [[1, 1], [1, 2]]]], peebee: [[[1], [[1, 1]]], [[1], [[1, 2]]]] }) }
+      await is('the shows', { Lynx: [[[1, 2], [[1, 1], [1, 2], [2, 1]]]], ...rest })
+      const lynx = async () => (await api.items('recursive=true&includeItemTypes=Series')).Items.find(s => s.Name === 'Lynx'), seen = (await api.get(`/Shows/${(await lynx()).Id}/Episodes?userId=${api.userId}`)).json.Items[0]; await api.watched(seen.Id)
+      if (TARGET === 'peebee') { const s = await api.item((await lynx()).Id); assert.equal(s.CanDelete, false); assert.equal((await api.del(`/Items/${s.Id}`)).status, 401) }
+      put('Lynx.S03.720p/Lynx.S03E01'); await is('another season', { Lynx: [[[1, 2, 3], [[1, 1], [1, 2], [2, 1], [3, 1]]]], ...rest }); assert.equal((await api.state(seen.Id)).Played, true)
+      rmSync(join(root, 'Lynx.S02.720p'), { recursive: true }); await is('one season to go', { Lynx: [[[1, 3], [[1, 1], [1, 2], [3, 1]]]], ...rest })
+      rmSync(join(root, 'Lynx.S01.720p'), { recursive: true }); await is('the first season to go', { Lynx: [[[3], [[3, 1]]]], ...rest })
+    } finally { await api.del('/Library/VirtualFolders?name=Season%20folders&refreshLibrary=true') }
   })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {
     await extraOne(); const n = 'Repainted (2009)', film = join(dir, n, `${n}.mp4`), poster = join(dir, n, 'poster.jpg'), red = `${MEDIA}/movies/Red Tide (2019)/poster.jpg`
