@@ -177,6 +177,7 @@ export const CALLS = {
   'POST items/*/playbackinfo': row('user', film('/PlaybackInfo')),
   'GET audio/*/': row('user', c => `/Audio/${c.none}/stream?static=true`, FOR_ALL),
   'GET audio/*/universal': row('user', c => `/Audio/${c.none}/universal?container=mp3,flac`),
+  'GET audio/*/lyrics': row('user', c => `/Audio/${c.none}/Lyrics`),
   'GET videos/*/': row('user', video('/stream?static=true'), FOR_ALL),
   'GET videos/*/additionalparts': row('user', video('/AdditionalParts')),
   'GET videos/*/master.m3u8': row('user', video(`/master.m3u8${NO_TRACK}`)),

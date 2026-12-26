@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { bars, bright, lights, sup } from './boxes.mjs'
-import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
+import { appendFileSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, symlinkSync, utimesSync, writeFileSync, writeSync } from 'node:fs'
 import { createServer as createHttp, request } from 'node:http'
 import { connect, createServer } from 'node:net'
 import { randomBytes } from 'node:crypto'
@@ -1427,10 +1427,15 @@ describe('versions of a film', 60000, ({ test, before, after }) => {
 describe('scanning music', 60000, ({ test, before, after }) => {
   before(signedIn)
   after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
-  test('MUSIC-1 MUSIC-2 MUSIC-3 DIFF-790 scanning, browsing and playing original songs', async () => {
+  test('MUSIC-1 MUSIC-2 MUSIC-3 MUSIC-4 DIFF-790 scanning, playing and reading lyrics from original songs', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
+    const dir = join(tmp, 'music'), album = join(dir, 'Copper Finch', 'Low Water')
+    cpSync(join(MEDIA, 'music'), dir, { recursive: true })
+    writeFileSync(join(album, '01.lrc'), '[ti:Sand Flats]\n[00:02.00][00:03.50]Harbor light\n[00:00.00]Waterline\n[00:02.50]\n[00:05.01]A small boat\n')
+    writeFileSync(join(album, '01.txt'), 'Plain fallback')
+    writeFileSync(join(dir, 'Reed Trio', 'Night Train', '01.txt'), 'Small echoes\r\n\r\nUnder a bridge \r\n')
     const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
-      LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
+      LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: dir }],
         TypeOptions: types.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
     })
     assert.equal(r.status, 204)
@@ -1495,6 +1500,19 @@ describe('scanning music', 60000, ({ test, before, after }) => {
       const anon = await api.anon().get(root + '/stream?static=true', { ...options, anonymous: true })
       assert.equal(anon.status, differs({ jellyfin: 206, peebee: 401 }))
     }
+    const lyrics = item => '/Audio/' + item.Id + '/Lyrics'
+    const timed = await api.get(lyrics(songs.find(i => i.Name === 'Sand Flats')))
+    assert.equal(timed.status, 200)
+    assert.deepEqual(timed.json.Lyrics, [
+      ['Waterline', 0], ['Harbor light', 20000000], ['', 25000000],
+      ['Harbor light', 35000000], ['A small boat', 50100000]
+    ].map(([Text, Start]) => ({ Text, Start, Cues: [] })))
+    const plainSong = songs.find(i => i.Name === 'Platform Six')
+    const plain = await api.get(lyrics(plainSong))
+    assert.equal(plain.status, 200)
+    assert.deepEqual(plain.json.Lyrics, ['Small echoes', '', 'Under a bridge', ''].map(Text => ({ Text })))
+    assert.equal((await api.get(lyrics(songs.find(i => i.Name === 'East Wind')))).status, 404)
+    assert.equal((await api.anon().get(lyrics(plainSong), { anonymous: true })).status, 401)
   })
 })
 
