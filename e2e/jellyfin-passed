@@ -113,6 +113,7 @@ d1ba27df3bd21792 HLS-3 a late segment can be asked for first
 a5df0bba40027377 DIFF-5 seeking straight to the last segment
 72fca8e6d9904be5 HLS-4 two viewers do not disturb each other
 88ffceb592854e82 DIFF-1970 a jump waits for a short piece only
+b545749302469ef2 DIFF-3491 back to where a conversion broke off
 f0b75811a092d2a2 DIFF-1971 a playlist comes compressed to those who take it
 b1d429bdf275864e HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
