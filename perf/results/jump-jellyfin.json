@@ -1,0 +1,16 @@
+{
+  "target": "jellyfin",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "results": {
+    "near_ms": 187,
+    "near_slow_ms": 435,
+    "direct_ms": 201,
+    "direct_slow_ms": 405,
+    "repack_ms": 187,
+    "repack_slow_ms": 509,
+    "convert_ms": 1812,
+    "convert_slow_ms": 20000,
+    "record_ms": 196,
+    "record_slow_ms": 368
+  }
+}

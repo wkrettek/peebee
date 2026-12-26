@@ -1,14 +1,15 @@
 #!/bin/sh
 # Installs build/peebee-*.tar.gz on clean systems with systemd, in containers, as someone at home would: install, set up,
 # play, update, a program that doesn't start, remove.    tools/try-install.sh [debian12 debian13 ubuntu fedora arch]
-# Needs docker, and the films that tools/setup.sh makes. With the reference too (tools/setup.sh reference), a real
+# Needs docker. The films are those of the tests. With the reference too (tools/setup.sh reference), a real
 # Jellyfin is used a little, and then moves in.
 set -eu
 cd "$(dirname "$0")/.."
-archive="$(ls -t build/peebee-*-linux-x86-64.tar.gz | head -1)"; [ -n "${MEDIA:-}" ] || { echo 'try-install: run . ~/.peebee/env first' >&2; exit 1; }
+archive="build/peebee-$(cat VERSION)-linux-x86-64.tar.gz"; [ -n "${MEDIA:-}" ] || { echo 'try-install: run . ~/.peebee/env first' >&2; exit 1; }
 [ $# -gt 0 ] || set -- debian12 debian13 ubuntu fedora arch
+e2e/fixtures.sh "$MEDIA"
 bad=0 left=""
-if [ -n "${JELLYFIN:-}" ]; then left="$(mktemp -d)"; trap 'rm -rf "$left"' EXIT; e2e/run.sh leave "$left/jellyfin" | tail -1 >"$left/token"; echo "$MEDIA" >"$left/media"; fi
+if [ -x "${JELLYFIN:-}" ]; then left="$(mktemp -d)"; trap 'rm -rf "$left"' EXIT; e2e/run.sh leave "$left/jellyfin" | tail -1 >"$left/token"; echo "$MEDIA" >"$left/media"; fi
 for what in "$@"; do
   apt='apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd ffmpeg curl >/dev/null'
   case "$what" in

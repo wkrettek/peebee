@@ -1,4 +1,5 @@
-/// Tells the desktop what plays, and hears its media keys: MPRIS, over the session's D-Bus.
+/// Tells the desktop what plays, hears its media keys, and keeps the screen on: MPRIS and the desktop's
+/// screen saver, over the session's D-Bus.
 ///
 /// It is the small part of D-Bus that this takes: one connection, plain messages, and a name that is only
 /// held while a film is open, so that a desktop shows no player without one. Nothing here waits. What comes
@@ -10,6 +11,8 @@ const NAME: str = "org.mpris.MediaPlayer2.peebee"
 const PATH: str = "/org/mpris/MediaPlayer2"
 const ROOT: str = "org.mpris.MediaPlayer2"
 const PLAYER: str = "org.mpris.MediaPlayer2.Player"
+/// Who lets the screen go dark. GNOME, KDE and the others all answer to this.
+const SAVER: str = "org.freedesktop.ScreenSaver"
 const PROPERTIES: str = "org.freedesktop.DBus.Properties"
 /// What the film is called there. There is only ever one.
 const FILM: str = "/org/peebee/film"
@@ -33,6 +36,11 @@ struct Bus {
     name: str = "", asked: u32 = 0, ours: bool = false
     /// The film as it was last seen here, and when.
     film: Option<peebee.app.Playing> = .None, seen_ns: u64 = 0
+    /// By which message the screen was asked to stay on, until that is answered, and the number that ends it.
+    /// It ends by itself when this program does.
+    pleaded: u32 = 0, vigil: Option<u32> = .None
+    /// Nobody here does that.
+    no_saver: bool = false
 }
 
 /// A value and what it is.
@@ -331,6 +339,22 @@ fn Bus.tell(mut b: Bus, film: Option<peebee.app.Playing>, now: u64) {
     }
 }
 
+/// Keeps the screen on, or lets it go dark again. A change of mind waits for the answer to what was asked last.
+fn Bus.watch_over(mut b: Bus, on: bool) {
+    if b.dead || b.number.is_empty() || b.no_saver || b.pleaded != 0 || b.vigil is .Some(_) == on { return }
+    let to: Vec<(u8, str, str)> = [(1, "o", "/org/freedesktop/ScreenSaver"), (2, "s", SAVER.clone()), (3, "s", if on { "Inhibit" } else { "UnInhibit" }), (6, "s", SAVER.clone())]
+    let body = std.bytes.Bytes.new()
+    if b.vigil is .Some(n) {
+        body.push_u32_le(n)
+        b.vigil = .None
+        let _ = b.send(CALL, 0, to, "u", body)
+    } else {
+        put_text(mut body, "Peebee")
+        put_text(mut body, "A film is playing")
+        b.pleaded = b.send(CALL, 0, to, "ss", body)
+    }
+}
+
 /// Reads what is whole of what came in. Gives what was pressed.
 fn Bus.read(mut b: Bus, now: u64) -> Vec<peebee.app.Remote> {
     let out: Vec<peebee.app.Remote> = []
@@ -348,6 +372,13 @@ fn Bus.read(mut b: Bus, now: u64) -> Vec<peebee.app.Remote> {
         } } ?? break
         let letter = open_letter(b.inbox.view_of()[0..n]) catch { Odd {} => Letter {} }
         b.inbox.consume(n)
+        if letter.about != 0 && letter.about == b.pleaded {
+            b.pleaded = 0
+            let at: u64 = 0
+            if letter.kind == RETURN { b.vigil = (try get_u32(letter.body.view_of(), mut at)).ok() }
+            b.no_saver = b.vigil is .None
+            continue
+        }
         if letter.kind == RETURN { b.heard(letter) }
         if letter.kind == CALL { if b.called(letter, now) is .Some(press) { out.push(press) } }
     }
@@ -459,6 +490,7 @@ fn Bus.step(mut b: Bus, line: std.os.Fd, film: Option<peebee.app.Playing>, now: 
     }
     out = b.read(now)
     b.tell(film, now)
+    b.watch_over(film is .Some(p) && p.going)
     while !b.outbox.is_empty() {
         let n = std.sys.Net.send_from(line, b.outbox, 0) ?? 0
         if n == 0 { break }
