@@ -66,7 +66,8 @@ fn say(mut v: ui.View<Msg>, key: str, words: str, look: ui.Style) {
 
 /// A button of `ui.kit` in another colour, or one that can't be pressed. `says` is for a screen reader.
 fn kind_button(mut v: ui.View<Msg>, key: str, label: str, look: ui.kit.ButtonStyle, says: str, move msg: Msg) {
-    let wide = button_width(mut v, label)
+    // A name from a film can be longer than a phone is wide.
+    let wide = std.num.min(button_width(mut v, label), v.width() - 48.0)
     v.row(key, ui.Box { w: .Fixed(wide) }) { mut v =>
         ui.kit.button(mut v, "it", label, ui.kit.ButtonStyle { fill: true, ..look }, .Dark, move msg)
         if !says.is_empty() { v.describe(0, says) }

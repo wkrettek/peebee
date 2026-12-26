@@ -92,7 +92,7 @@ priv fn run(asked: Options) -> u8
     }
     let _ = window.set_min_size(480.0, 480.0)
     let ours = std.sys.Env.var("PEEBEE_OWN_PLAYER") == .Some("1")
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: if ours { CAN.replace(FIRST_SOUND, "") } else { CAN }, windowed: true, kept: keep.kept(), loud: true, quick: true, scout: true, under: true })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: if ours { CAN.replace(FIRST_SOUND, "") } else { CAN }, windowed: true, kept: keep.kept(), loud: true, quick: true, voices: ours, scout: true, under: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -245,6 +245,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Pause => film.pause(booth)
                 .Resume if own.on => own.resume()
                 .Resume => film.resume(voices, booth)
+                .Sound { stream } => own.voice(stream)
                 .Seek { at, loose } if own.on => {
                     own.seek(at, loose)
                     hold.jumped(std.sys.Clock.now())

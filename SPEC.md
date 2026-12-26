@@ -828,6 +828,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
+| APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
@@ -910,6 +911,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
 | APP-34951 | Our own player plays the sound track that the server names (TRACK-2, TRACK-5), whichever it is in the file, and the server needn't convert the film for that. |
+| APP-34953 | In our own player another track is heard within half a second, with its picture as in APP-34950, and the pictures go on meanwhile. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |

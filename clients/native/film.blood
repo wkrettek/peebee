@@ -78,6 +78,18 @@ fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
 
+/// Another of the file's sounds. The pictures go on.
+fn Own.voice(mut f: Own, stream: i64) needs { std.sys.Clock } {
+    f.sound = stream
+    if !f.on || !f.opened || stream < 0 { return }
+    let now = std.sys.Clock.now()
+    f.at = f.place(now)
+    f.ns = now
+    f.core.choose(.Some(stream.to_u64()), f.at)
+    // What was heard of the other goes, as after a jump.
+    f.leapt = true
+}
+
 fn Own.seek(mut f: Own, at: f64, loose: f64) needs { std.sys.Clock, std.sys.Stdio } {
     if !f.on { return }
     f.note("goal")

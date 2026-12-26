@@ -161,3 +161,15 @@ test('APP-34951 a film is heard in the language of the person, and as the file t
     await set({}); assert.deepEqual(await heard(), { says: false, loud: true, file: true }, 'the usual one, the second')
   } finally { await set({}) }
 })
+test('APP-34953 another sound track while the film plays', { timeout: 30000 }, async () => {
+  const [german, english] = (await api.items('recursive=true&searchTerm=Tongues&fields=MediaStreams')).Items[0].MediaStreams.filter(m => m.Type === 'Audio').map(m => m.DisplayTitle), at = () => Number(process.hrtime.bigint())
+  await app.click('Tongues', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  try {
+    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button'); const tone = at(); await room.further(1700)
+    // The number that the change cut off can't be understood.
+    const seen = eye.seen.filter(s => s.top >= 0), marks = room.marks().filter(m => m.at < tone - 6e8 || m.at > tone + 5e8), off = marks.map(m => { const s = seen.find(s => s.top === m.second * 24); return s ? Math.round(m.at / 1e6 - s.t) : NaN })
+    assert.ok(files > 0 && marks.length >= 3 && marks[0].at < says + 1.6e9 && marks.at(-1).at < tone + 5e8, JSON.stringify(marks.map(m => [m.second, (m.at - says) / 1e6]))); assert.deepEqual(off.filter(o => !(Math.abs(o) < 60)), [], `${off}`)
+    const x = room.heard(), quiet = t => { const i = Math.round((t - room.zero) / 1e9 * 48000); return !x.slice(i, i + 4800).some(v => Math.abs(v) > .02) }; assert.ok(!quiet(says + 5e8), 'German is late'); assert.ok(!quiet(tone + 5e8), 'English is late')
+    const from = seen.findIndex(s => s.t > says / 1e6 - 500), gaps = seen.slice(from + 1).map((s, i) => s.t - seen[from + i].t); assert.ok(Math.max(...gaps) < 150, `the picture stood still for ${Math.max(...gaps).toFixed(0)} ms`)
+  } finally { await leave() }
+})
