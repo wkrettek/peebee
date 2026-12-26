@@ -124,7 +124,7 @@ static int convert(Voice *v, int64_t at, int rest) {
         if (n && !give(v, out, n, at)) return 0;
         if (n < 4096) return 1;
         at += av_rescale(n, 1000000, SOUND_RATE);
-        in = NULL;
+        // A zero count drains buffered samples. A null input ends the stream.
         left = 0;
     }
 }
