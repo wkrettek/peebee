@@ -1159,7 +1159,7 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
 describe('what a film says about itself', { concurrency: false }, () => {
   before(filled)
   after(async () => { await api.del('/Library/VirtualFolders?name=Local') })
-  test('LIB-780 LIB-781 film titles, years and plots from disk', async () => {
+  test('LIB-780 LIB-781 LIB-782 film metadata from disk', async () => {
     const root = join(tmp, 'local'), source = file('Red Tide (2019)'), tagged = join(tmp, 'tagged.mp4')
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', '-metadata', 'description=Inside the film', tagged])
     const put = (name, from) => {
@@ -1168,8 +1168,11 @@ describe('what a film says about itself', { concurrency: false }, () => {
       return join(dir, name + '.nfo')
     }
     writeFileSync(put('Bay (2004)', tagged), '<movie><title>Other</title></movie>')
-    writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year></movie>')
-    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><actor><name>Someone</name></actor></movie>')
+    writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year>' +
+      '<genre>Drama</genre><genre>Action / Adventure</genre><genre>DRAMA</genre><studio>First &amp; Co.</studio><studio>FIRST &amp; CO.</studio>' +
+      '<actor><name>Bea Actor</name><role>Captain</role><order>3</order></actor><actor><name>Ann Actor</name><role>Pilot</role><order>1</order></actor>' +
+      '<director>Dee Dir</director><writer>Wes Writer</writer></movie>')
+    writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><genre>drama</genre><studio>First &amp; Co.</studio><actor><name>Bea Actor</name><role>Guest</role></actor></movie>')
     put('Sea (2006)', source)
     const embed = (name, ext, ...tags) => {
       const dir = join(root, name); mkdirSync(dir)
@@ -1190,8 +1193,27 @@ describe('what a film says about itself', { concurrency: false }, () => {
       ['Shore (2007)', 2007, 'The full story'], ['Squall (2008)', 2008, 'Wind and rain'], ['Tide (2009)', 2009, 'High water'],
       ['Wave (2010)', 2010, 'Rising seas']
     ])
-    assert.equal((await api.item(films[1].Id)).Overview, 'Waves & wind')
-    assert.ok((await list('')).every(i => i.Overview === undefined))
+    const namesOf = items => items.map(i => i.Name)
+    const people = items => items.map(i => [i.Name, i.Role, i.Type])
+    const bay = await api.item(films[1].Id)
+    assert.equal(bay.Overview, 'Waves & wind')
+    assert.deepEqual(bay.Genres, ['Drama', 'Action', 'Adventure'])
+    assert.deepEqual(namesOf(bay.GenreItems), bay.Genres)
+    assert.deepEqual(namesOf(bay.Studios), ['First & Co.'])
+    assert.deepEqual(people(bay.People), [
+      ['Ann Actor', 'Pilot', 'Actor'], ['Bea Actor', 'Captain', 'Actor'], ['Dee Dir', '', 'Director'], ['Wes Writer', '', 'Writer']
+    ])
+    const [coral, listedBay, sea] = await list('Genres,Studios,People')
+    for (const field of ['Genres', 'GenreItems', 'Studios', 'People']) {
+      assert.deepEqual(listedBay[field], bay[field])
+      assert.deepEqual(sea[field], [])
+    }
+    assert.deepEqual(people(coral.People), [['Bea Actor', 'Guest', 'Actor']])
+    for (const [first, second] of [[coral.GenreItems[0], bay.GenreItems[0]], [coral.Studios[0], bay.Studios[0]], [coral.People[0], bay.People[1]]]) {
+      assert.match(first.Id, /^[a-f0-9]{32}$/)
+      assert.equal(first.Id, second.Id)
+    }
+    assert.ok((await list('')).every(i => ['Overview', 'Genres', 'GenreItems', 'Studios', 'People'].every(field => i[field] === undefined)))
     for (const [has, expected] of [[true, ['Coral', 'Rock & Roll', 'Shore', 'Squall', 'Tide', 'Wave']], [false, ['Sea']]]) {
       assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)
     }
