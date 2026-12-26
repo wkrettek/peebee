@@ -259,6 +259,11 @@ timer: it counts in the film's own time. It reads the subtitles itself and asks 
 when the line changes. `Host.can` says what the device decodes. If a file fails that the host said it
 could play, the app asks the server once for a converted one.
 
+In the native client the film has a way of its own to the screen, `clients/film/screen.inc`: the film first, from its
+YUV, and the interface over it. With a graphics chip a shader makes the colours. Without one the processor does, and
+they are copied into the window's buffer, because painting in software takes three times as long. `clients/film/ui.patch`
+hooks it into Blood's `ui`, and `clients/build.sh` puts the patch in. `PEEBEE_SCREEN=draw` takes the shader anyway.
+
 In the native client, `player.blood` runs two ffmpegs. One sends pictures, which wait three deep in a
 queue until they are due. The other plays the sound itself and says ten times a second how far it is. The
 sound leads and the pictures follow, because a skipped picture is hardly seen but a gap in the sound is

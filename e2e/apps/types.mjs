@@ -24,8 +24,8 @@ function check(value, schema, where, trail) {
   if (is !== 'object') return
   for (const [k, s] of Object.entries(schema.properties ?? {})) {
     if (k in value) { check(value[k], s, where, `${trail}.${k}`); continue }
-    // A reference to another object is only marked as optional by being wrapped.
-    if (!s.nullable && !s.deprecated) wrong(`no ${k}`)
+    // A reference to another object is only marked as optional by being wrapped. Jellyfin's Kotlin library needs the outdated ones too.
+    if (!s.nullable) wrong(`no ${k}`)
   }
   if (schema.properties && schema.additionalProperties === false) for (const k of Object.keys(value)) if (!(k in schema.properties)) wrong(`${k} is not in the description`)
   if (typeof schema.additionalProperties === 'object') for (const [k, v] of Object.entries(value)) if (!schema.properties?.[k]) check(v, schema.additionalProperties, where, `${trail}{}`)
