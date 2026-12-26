@@ -288,7 +288,7 @@ fn about_film(film: Option<peebee.app.Playing>) -> Vec<(str, Val)> {
 
 fn Bus.place(b: Bus, now: u64) -> f64 {
     let .Some(p) = b.film else { return 0.0 }
-    let at = if p.going { p.at + seconds(now - std.num.min(b.seen_ns, now)) * p.speed } else { p.at }
+    let at = if p.going { p.at + (now - std.num.min(b.seen_ns, now)).to_f64() / 1000000000.0 * p.speed } else { p.at }
     if p.length > 0.0 { std.num.min(at, p.length) } else { at }
 }
 

@@ -401,6 +401,9 @@ static int open_film(AVFormatContext **format, Reader *reader) {
      * behind what comes later, and FFmpeg would take that for a clock that has
      * begun anew, as a recording's does. */
     if (limits.open.start_known) s->correct_ts_overflow = 0;
+    /* Nor does the end of such a film say how long it is, and the sound never
+     * asks. */
+    s->skip_estimate_duration_from_pts = limits.open.start_known || reader->cursor == FILM_AUDIO;
     s->pb = avio_alloc_context(buffer, FILM_BLOCK_BYTES, 0, reader, read_block, NULL, seek_byte);
     return s->pb && avformat_open_input(format, NULL, NULL, NULL) >= 0 &&
         avformat_find_stream_info(*format, NULL) >= 0;

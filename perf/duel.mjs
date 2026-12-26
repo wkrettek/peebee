@@ -36,7 +36,6 @@ class App {
     const a = new App(), own = who === 'ours', bar = { best: 'exact', first: 'quick' }[who], env = { PEEBEE_BAR: process.env.BAR, PEEBEE_BAR_WAY: bar, PEEBEE_NATIVE: process.env.BAR_APP }; a.want = bar ? 'libmpv.so' : own ? 'peebee-film' : ''; a.own = own
     if (bar && !(env.PEEBEE_BAR && env.PEEBEE_NATIVE)) throw Error(`${who} needs BAR=…/libmpv.so.2 and BAR_APP=…/peebee-native`)
     for (const [k, v] of Object.entries(env)) if (bar) process.env[k] = v; else if (k !== 'PEEBEE_NATIVE') delete process.env[k]
-    if (own) process.env.PEEBEE_OWN_PLAYER = '1'; else delete process.env.PEEBEE_OWN_PLAYER
     a.person = new Person(url); const usual = NATIVE; try { a.app = await a.person.open() } finally { if (usual) process.env.PEEBEE_NATIVE = usual; else delete process.env.PEEBEE_NATIVE }
     const { app } = a
     await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Films', { role: 'button' }); await app.click('Films', 'button'); await app.see('Films', { role: 'heading' }); a.eye = await Eye.open(app.display); return a

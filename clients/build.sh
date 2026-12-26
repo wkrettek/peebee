@@ -24,7 +24,9 @@ for what in "$@"; do
     native)
       [ -d native ] || continue
       blood build peebee.native.main -o "$out/peebee-native"
-      # Only for the tests, until the app plays its sound with this.
+      # It decodes the films, and the app looks for it beside itself.
+      (cd .. && clients/film/build.sh)
+      # Only for the tests: the app's sound without the app.
       blood build peebee.sound.main -o "$out/peebee-sound"
       # A Linux window has no icon of its own. The desktop finds it through these.
       rm -rf "$out/share"; mkdir -p "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"

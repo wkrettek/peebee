@@ -91,9 +91,7 @@ priv fn run(asked: Options) -> u8
         return 1
     }
     let _ = window.set_min_size(480.0, 480.0)
-    // Our own player, while it can't do everything yet. It takes the old one's place when it can (#349).
-    let ours = std.sys.Env.var("PEEBEE_OWN_PLAYER") == .Some("1")
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: if ours { CAN.replace(FIRST_SOUND, FULL_COLOURS) } else { CAN }, windowed: true, kept: keep.kept(), loud: true, peeks: ours, quick: true, voices: ours, scout: true, under: true })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true, peeks: true, quick: true, voices: true, scout: true, under: true })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
@@ -103,28 +101,19 @@ priv fn run(asked: Options) -> u8
     let (hear, ring) = std.sys.Unix.pair_nonblocking()?
     defer std.sys.Net.close_quiet(move hear)
     defer std.sys.Net.close_quiet(move ring)
-    let booth: std.sync.Shared<std.sync.Mutex<Booth>> = std.sync.Shared.new_mutex(Booth {})
-    defer std.sync.Shared.release_mutex(move booth)
     let ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>> = std.sync.Shared.new_mutex(peebee.sound.Ear.new())
     // Until there is a film.
     std.sync.Shared.with_mutex(ear, { mut e => e.over = true })
     defer std.sync.Shared.release_mutex(move ear)
+    let ending: std.sync.Shared<std.sync.Mutex<bool>> = std.sync.Shared.new_mutex(false)
+    defer std.sync.Shared.release_mutex(move ending)
     let (rung, chime) = std.sys.Unix.pair_nonblocking()?
     defer std.sys.Net.close_quiet(move rung)
     defer std.sys.Net.close_quiet(move chime)
-    let reels: std.sync.Channel<Reel> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move reels)
-    let voices: std.sync.Channel<Reel> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move voices)
-    let shots: std.sync.Channel<Shot> = std.sync.Channel.new(AHEAD)
-    defer std.sync.Channel.release(move shots)
     let orders: std.sync.Channel<peebee.source.Order> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move orders)
     let source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>> = std.sync.Shared.new_mutex(peebee.source.Line {})
     defer std.sync.Shared.release_mutex(move source)
-    let listener = http.listen_on(http.LOOPBACK, 0)?
-    defer std.sys.Net.close_quiet(move listener)
-    let port = std.sys.Net.local_port(listener)?
     // Without a desktop's bus this is a line that has ended.
     let desktop = std.sys.Unix.connect(bus_path()) catch { _ => {
         let (near, far) = std.sys.Unix.pair_nonblocking()?
@@ -134,34 +123,22 @@ priv fn run(asked: Options) -> u8
     defer std.sys.Net.close_quiet(move desktop)
     std.sys.Net.set_nonblocking(desktop, true)?
     scope {
-        let relays: Vec<std.tasks.Task<(), std.tasks.NoError>> = []
-        for _ in 0..RELAYS { relays.push(fork { relay(listener, booth) }) }
-        let pictures = fork { project(reels, shots, booth, ring) }
-        let sound = fork { speak(voices, booth, ring) }
-        let tones = fork { voice(ear, rung, booth) }
+        let tones = fork { voice(ear, rung, ending) }
         let bytes = fork { peebee.source.fetch_film(orders, source, ring) }
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
-        show(mut window, mut app, o, keep, line, lists, desk, hear, reels, voices, shots, booth, signals, port, desktop, orders, source, ours, ear, chime)
+        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, ear, chime)
         orders.close()
         peebee.source.close(source)
         line.close()
         lists.close()
-        reels.close()
-        voices.close()
-        shots.close()
-        std.sync.Shared.with_mutex(booth, { mut b => b.closing = true })
+        std.sync.Shared.with_mutex(ending, { mut e => e = true })
         std.sync.Shared.with_mutex(ear, { mut e => e.over = true })
         let _ = try std.sys.Net.send(chime, b"!")
-        // Those that wait for ffmpeg are let go by a visit each.
-        for _ in 0..RELAYS { if (try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)) is .Ok(fd) { std.sys.Net.close_quiet(move fd) } }
-        for r in move relays { std.tasks.Task.cancel(move r) }
         // Nobody is left to hear an answer that is still on its way.
         std.tasks.Task.cancel(move requests)
         std.tasks.Task.cancel(move places)
         std.tasks.Task.cancel(move bytes)
-        pictures.join()
-        sound.join()
         tones.join()
     }
     window.close()
@@ -177,18 +154,13 @@ priv const LAST_WORD_NS: u64 = 1_500_000_000
 /// How long a closing window waits for answers that something else has to come after.
 priv const ORDER_NS: u64 = 500_000_000
 
-/// What the app says this device can play: everything, because ffmpeg can. If it can't after all, the
-/// app asks the server to convert.
-priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
-/// This part is not true of our own player: it plays any sound of a file, so the server needn't make a stream for it.
-priv const FIRST_SOUND: str = r#""CodecProfiles":[{"Type":"VideoAudio","Conditions":[{"Condition":"Equals","Property":"IsSecondaryAudio","Value":"false","IsRequired":false}]}],"#
-/// And this one is true only of it: H.264 with colours for every dot, as in a screen recording, has to be converted.
-priv const FULL_COLOURS: str = r#""CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main|baseline|constrained baseline|high 10|high 10 intra","IsRequired":false}]}],"#
-
+/// What the app says this device can play: everything but H.264 with colours for every dot, as in a screen recording.
+/// If the player can't after all, the app asks the server to convert.
+priv const CAN: str = r#"{"Name":"Peebee","DirectPlayProfiles":[{"Type":"Video"}],"TranscodingProfiles":[{"Container":"ts","Type":"Video","Protocol":"hls","Context":"Streaming","VideoCodec":"h264","AudioCodec":"aac","MaxAudioChannels":"2"}],"CodecProfiles":[{"Type":"Video","Codec":"h264","Conditions":[{"Condition":"EqualsAny","Property":"VideoProfile","Value":"high|main|baseline|constrained baseline|high 10|high 10 intra","IsRequired":false}]}],"SubtitleProfiles":[{"Format":"vtt","Method":"External"}]}"#
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
-    reels: std.sync.Channel<Reel>, voices: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, signals: std.sys.SignalWatcher, port: u16, desktop: std.os.Fd,
-    orders: std.sync.Channel<peebee.source.Order>, source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, ours: bool,
+    signals: std.sys.SignalWatcher, desktop: std.os.Fd,
+    orders: std.sync.Channel<peebee.source.Order>, source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>,
     ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, chime: std.os.Fd)
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Stdio, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory }
 {
@@ -198,8 +170,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     let bell = window.watch_fd(hear.borrow().raw_fd())
     // The system asks a window to close with a signal, when the person logs out for example.
     let last_call = if std.sys.Signals.poll_fd(signals) is .Some(f) { window.watch_fd(f.raw_fd()) } else { Option<ui.FdWake>.None }
-    let film = Film {}
-    let own = Own { trace: std.sys.Env.var("PEEBEE_TRACE") == .Some("1") }
+    let film = Own { trace: std.sys.Env.var("PEEBEE_TRACE") == .Some("1") }
     let hold = Hold {}
     let keys = Bus {}
     keys.greet()
@@ -223,56 +194,30 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
                 .Forget => keep.forget()
                 .Keep { text: kept } => keep.keep(kept) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the volume and subtitles: ${e.kind}") }
-                .Speed { rate } => {
-                    own.hurry(rate)
-                    film.hurry(rate, voices, booth)
-                }
-                .Volume { level } => {
-                    std.sync.Shared.with_mutex(booth) { mut b => b.level = level }
-                    std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
-                }
-                .Play { url, hls, at, going, sound, .. } if ours => own.play(url, hls, at, going, sound, orders, source)
-                .Play { url, hls, at, going, width, height, rate, guessed, .. } => {
-                    own.stop(source)
-                    let (w, h) = size_for(width, height)
-                    film.url = admit(url, hls, port, booth) ?? ""
-                    film.w = w
-                    film.h = h
-                    film.rate = if rate >= 1.0 && rate <= 60.0 { rate } else if rate > 60.0 { 60.0 } else { 25.0 }
-                    film.going = going
-                    film.guessed = guessed
-                    film.cut(.Some(at), reels, shots, booth)
-                }
-                .Pause if own.on => own.pause()
-                .Pause => film.pause(booth)
-                .Resume if own.on => own.resume()
-                .Resume => film.resume(voices, booth)
-                .Peek { at, loose } => own.peek(at, loose)
-                .Unpeek => own.unpeek()
-                .Sound { stream } => own.voice(stream)
-                .Seek { at, loose } if own.on => {
-                    own.seek(at, loose, source)
+                .Speed { rate } => film.hurry(rate)
+                .Volume { level } => std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
+                .Play { url, hls, at, going, sound, .. } => film.play(url, hls, at, going, sound, orders, source)
+                .Pause => film.pause()
+                .Resume => film.resume()
+                .Peek { at, loose } => film.peek(at, loose)
+                .Unpeek => film.unpeek()
+                .Sound { stream } => film.voice(stream)
+                .Seek { at, loose } => {
+                    film.seek(at, loose, source)
                     hold.jumped(std.sys.Clock.now())
                 }
-                .Seek { at, .. } => film.cut(.Some(at), reels, shots, booth)
-                .Alert { at } => {
-                    own.alert = at
-                    film.alert = at
-                }
+                .Alert { at } => film.alert = at
                 .FullScreen { on: _ } => ui.engine.Backend.fullscreen(mut window)
                 .Stop => {
-                    own.stop(source)
-                    film.cut(.None, reels, shots, booth)
-                    std.sync.Shared.with_mutex(booth, { mut b => b.pass = Pass {} })
+                    film.stop(source)
                     FilmScreen.clear()
-                    film.shown = false
                     app.hear(.Film { id: 0, w: 0.0, h: 0.0 })
                 }
             }
         }
         if !places.is_empty() { let _ = lists.try_send(places.clone()) }
-        let (news, drawn) = if own.on { own.step(mut window, orders, source) } else { film.step(shots, voices, booth) }
-        own.sing(ear, chime)
+        let (news, drawn) = film.step(mut window, orders, source)
+        film.sing(ear, chime)
         if drawn || !news.is_empty() { scene.invalidate() }
         let again = !news.is_empty()
         for e in move news { app.hear(move e) }
@@ -289,7 +234,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             let kind = scene.step_host_with(app, mut window, peebee.app.draw)
             if !(kind is .Idle) {
                 let _ = window.present(mut scene, kind, scene.wants_frame())
-                own.note("presented")
+                film.note("presented")
             }
         }
         if !o.tree.is_empty() {
@@ -304,7 +249,6 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             if at > t { (at - t) / 1000000 + 1 } else { 0 }
         } else { 60000 }
         if film.rest() is .Some(ms) { wait = std.num.min(wait, ms) }
-        if own.rest() is .Some(ms) { wait = std.num.min(wait, ms) }
         if hold.rest(std.sys.Clock.now()) is .Some(ms) { wait = ms }
         // What the app just heard may have given it something to ask for.
         if again { wait = 0 }
@@ -320,7 +264,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             if e.a == ui.engine.HOST_KEY_LEFT && e.mods == ALT { scene.input_with(mut app, .Key { key: .Escape, mods: ui.Mods {} }, peebee.app.draw, peebee.app.on) }
         }
         if quit { break }
-        if film.stage != .Off || own.on {
+        if film.on {
             // Moving the pointer brings the controls back, but not a hundred times a second.
             let t = std.sys.Clock.now()
             for i in 0..16 {
@@ -362,8 +306,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     app.hear(.Closing)
     let last: u64 = 0
     for d in app.take() { if d is .Fetch { id, .. } && line.try_send(d.clone()).is_ok() { last = id } }
-    film.cut(.None, reels, shots, booth)
-    own.stop(source)
+    film.stop(source)
     let give_up = std.sys.Clock.now() + LAST_WORD_NS
     while last != 0 && std.sys.Clock.now() < give_up {
         let heard = std.sync.Shared.with_mutex(desk, { mut d => d.answers.any({ e => e is .Reply { id, .. } && id == last }) })

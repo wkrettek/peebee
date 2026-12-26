@@ -705,7 +705,7 @@ describe('the sound of our own player', { concurrency: false }, () => {
     let seed = Math.floor(Date.now() / 86400000); t.diagnostic(`seed ${seed}`); const any = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 2147483648 * n))
     const films = join(dir, 'films'), { times, numbers } = truth('long.mp4'), room = await new Room().open(); let server, person, eye
     mkdirSync(join(films, 'Lips'), { recursive: true }); chirps(f, 240); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', numbered('long.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', join(films, 'Lips/Lips.mp4')])
-    process.env.PEEBEE_OWN_PLAYER = '1'; process.env.PULSE_SERVER = room.env.PULSE_SERVER
+    process.env.PULSE_SERVER = room.env.PULSE_SERVER
     try {
       server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('keys'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
       person = new Person(server.url); const app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.click('Lips', 'button')
@@ -722,6 +722,6 @@ describe('the sound of our own player', { concurrency: false }, () => {
       // One at the edge of being disturbed counts for one side only.
       const edge = x => eye.presses.some(p => Math.abs(p - (x.t - 1000)) < 60 || Math.abs(p - (x.t + 560)) < 60)
       assert.deepEqual({ heard: alone(marks, seen).filter(x => !edge(x)), shown: alone(seen, marks).filter(x => !edge(x)) }, { heard: [], shown: [] }, 'the sound is not with its picture')
-    } finally { delete process.env.PEEBEE_OWN_PLAYER; delete process.env.PULSE_SERVER; eye?.close(); await person?.leave(); if (server?.running) await server.close(); room.close() }
+    } finally { delete process.env.PULSE_SERVER; eye?.close(); await person?.leave(); if (server?.running) await server.close(); room.close() }
   })
 })
