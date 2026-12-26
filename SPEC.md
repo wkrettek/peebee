@@ -944,11 +944,13 @@ For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture
 uses spare room and does not settle the jump or start its sound. A hidden goal
 keeps its pictures until SHOW. After the final picture the helper waits.
-On a software H.264 or single-layer HEVC jump in MP4 or Matroska,
+On a software H.264 or single-layer HEVC jump in MP4, Matroska, or MPEG-TS,
 decoding may leave out unreferenced pictures well before the goal.
 If one of those pictures could be the answer or follow it, the helper
 repeats the jump with every picture. HEVC with temporal layers or
-unverified layer information decodes every picture.
+unverified layer information decodes every picture. A repeated seek
+in a recording starts at the same byte in the file. A seek with a supplied
+byte hint decodes every picture in MPEG-TS.
 For slider snapping in indexed MP4 or Matroska, the closest verified key
 picture within half a slider dot is the final picture. An equally close key
 before the goal wins. Without a qualifying key the helper seeks exactly and
