@@ -370,7 +370,7 @@ fn Film.fetch(mut f: Film, shots: std.sync.Channel<Shot>, booth: std.sync.Shared
 /// Puts `next` on the screen.
 fn Film.show(mut f: Film, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> bool needs { FilmScreen } {
     let .Some(pixels) = std.mem.take(mut f.next) else { return false }
-    let taken = FilmScreen.put(pixels.view_of(), [i420(f.w, f.h)]) == 1
+    let taken = FilmScreen.put(pixels.view_of(), [i420(f.w, f.h)], f.taken) == 1
     std.sync.Shared.with_mutex(booth) { mut b => if b.spare.len() < AHEAD { b.spare.push(std.mem.take(mut pixels)) } }
     let new = taken && !f.shown
     f.shown = f.shown || taken
