@@ -23,11 +23,24 @@ const withServer = async f => { const s = await readyServer(); try { await f(s.a
 const ticks = pid => { const f = readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1].split(' '); return +f[11] + +f[12] }
 const memory = pid => +readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
 const ms = async f => { const t = performance.now(); await f(); return performance.now() - t }
+// faults.c tells us when a call actually reaches the hanging drive. The
+// server collects stderr from startup, even before Refresh has answered.
+const blocked = server => (server.log.match(/faults: drive blocked/g) ?? []).length
+async function waitForDrive(server, count) {
+  const signal = AbortSignal.timeout(5000)
+  while (blocked(server) < count) await once(server.proc.stderr, 'data', { signal })
+}
 // Clear the timer when the request settles so it cannot keep Node alive after the last test.
 async function within(ms, request) {
   let timer
   const limit = new Promise(resolve => { timer = setTimeout(() => resolve({ status: `nothing in ${ms} ms` }), ms) })
   try { return await Promise.race([request, limit]) } finally { clearTimeout(timer) }
+}
+async function stopWithStuckDrive(server, grace) {
+  server.proc.kill('SIGTERM')
+  await within(grace, server.exited)
+  if (server.running) server.proc.kill('SIGKILL')
+  await server.exited
 }
 /// The same "random" numbers for the same seed, so that a failure can be repeated: SEED=123 e2e/run.sh wide HARD-1
 const random = seed => () => { seed = seed + 0x6d2b79f5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
@@ -107,7 +120,10 @@ describe('hard days', { concurrency: false }, () => {
         assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); await scan(api, 'the film', async () => (await kinds()) === 1)
         copyFileSync(clip, join(folder, 'Far (2001) - 720p.mp4')); disk('hanging')
         // It can't stop by itself, so whoever told it to loses patience.
-        for (let i = 0; i < 2; i++) { await api.post('/Library/Refresh'); await sleep(700); server.proc.kill('SIGTERM'); await sleep(1500); server.proc.kill('SIGKILL'); await server.exited; await server.start() }
+        for (let i = 0; i < 2; i++) {
+          await api.post('/Library/Refresh'); await waitForDrive(server, 1)
+          await stopWithStuckDrive(server, 1500); await server.start()
+        }
         disk(); server.proc.kill('SIGTERM'); await server.exited; await server.start(); assert.doesNotMatch(server.log, /left out/); await until('what is new in it', async () => (await kinds()) === 2)
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
@@ -342,12 +358,14 @@ describe('hard days', { concurrency: false }, () => {
         assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204)
         // Someone looks through the drive, and a scan does.
         disk('hanging'); await api.post('/Library/Refresh'); const looks = api.get(`/Environment/DirectoryContents?path=${encodeURIComponent(far)}&includeFiles=true`)
-        await sleep(200)
+        await waitForDrive(server, 2)
         assert.equal((await within(3000, api.anon('tv').signIn())).status, 200); assert.equal((await within(3000, api.get(`/Videos/${film.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206)
         disk(); assert.equal((await within(3000, looks)).status, 200); await until('the scan', async () => (await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
         // It is told to stop while a scan is stuck, and killed when it doesn't.
-        disk('hanging'); await api.post('/Library/Refresh'); await sleep(500); assert.equal((await api.report('/Progress', film.Id, 123)).status, 204)
-        server.proc.kill('SIGTERM'); await sleep(3000); server.proc.kill('SIGKILL'); await server.exited; disk(); await server.start()
+        const previous = blocked(server)
+        disk('hanging'); await api.post('/Library/Refresh'); await waitForDrive(server, previous + 1)
+        assert.equal((await api.report('/Progress', film.Id, 123)).status, 204)
+        await stopWithStuckDrive(server, 3000); disk(); await server.start()
         assert.equal((await api.state(film.Id)).PlaybackPositionTicks, 123e7)
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }

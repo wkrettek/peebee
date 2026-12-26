@@ -123,8 +123,10 @@ fn watch(inner: std.os.Fd, line: std.sync.Shared<std.sync.Mutex<Line>>, nudges: 
     loop {
         bytes.clear()
         if (std.sys.Net.recv_upto(inner, mut bytes, 64) ?? 0) == 0 { return }
-        let stale = std.sync.Shared.with_mutex(line, { mut l => if l.busy is .Some((film, turn)) { l.closing || film != l.film || turn != l.turn } else { false } })
-        if stale { http.ClientReactorCtrl.cancel_all() }
+        // Under the lock, or it could hit the next request, which begins only once `busy` says so.
+        std.sync.Shared.with_mutex(line) { mut l =>
+            if l.busy is .Some((film, turn)) && (l.closing || film != l.film || turn != l.turn) { http.ClientReactorCtrl.cancel_all() }
+        }
         let _ = nudges.try_send(())
     }
 }

@@ -901,6 +901,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
 | APP-3512 | When another film takes the place of the one that plays, the player opens it anew at the same place, and never mixes the two. |
 | APP-3513 | When the server refuses the film (401, 403, 404), the player stops and doesn't ask again. |
+| APP-3514 | A jump in a long recording (MPEG-TS), which has no index, reads only a little of the file around the place, on any server, and shows exactly the right picture. |
 | APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
 | APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |
