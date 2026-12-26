@@ -864,7 +864,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34941 | Nothing clicks when the sound starts, stops, pauses, jumps, or changes its speed or loudness. After a pause or a jump the old sound is gone within 60 ms. |
 | APP-34942 | Without speakers the film goes on. When the speakers or headphones are unplugged, the sound goes on from the others within 2 s, in its place. |
 | APP-34943 | Damaged sound respects the selected volume once it has settled, at normal and changed speeds. What isn't a number is silent. |
-| APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, in its place to within 6 ms of what ffmpeg makes of it. Low-rate PCM keeps the same waveform when resampled to 48 kHz. |
+| APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, and whatever else FFmpeg knows, such as the ADPCM of old cameras, in its place to within 6 ms of what ffmpeg makes of it. Low-rate PCM keeps the same waveform when resampled to 48 kHz. |
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 | APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. ALSA converts the sound if the default device only accepts integer PCM. |
 

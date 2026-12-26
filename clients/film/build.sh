@@ -29,6 +29,10 @@ source_tar() {
 source_tar "https://ffmpeg.org/releases/ffmpeg-$v.tar.xz" "$sha"
 source_tar "https://download.videolan.org/pub/videolan/dav1d/$dav/dav1d-$dav.tar.xz" "$dav_sha"
 
+# Every sound that FFmpeg knows by itself, or an old camera's film would play in silence. They are small. FFmpeg lists
+# these two among the pictures.
+sounds() { sed -n '/^\/\* audio codecs/,/^\/\* subtitles/s/^extern const FFCodec ff_\(.*\)_decoder;.*/\1/p' libavcodec/allcodecs.c | paste -sd, -; }
+
 # A new configuration must not pick up an older library.
 recipe=$(sha256sum clients/film/build.sh | cut -c1-16)
 prefix="$tools/film-$v-$(uname -m)-$recipe"
@@ -49,9 +53,7 @@ if [ ! -d "$prefix" ]; then
             --disable-everything --enable-demuxer=mov,matroska,mpegts,avi,aac,loas,ac3,eac3,dts,mp3 \
             --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d --enable-bsf=extract_extradata \
             --enable-parser=aac_latm,ac3,dca,flac,mlp,mpegaudio,opus,vorbis \
-            --enable-decoder=aac_latm,ac3,eac3,dca,truehd,mlp,opus,vorbis,flac,alac,mp2,mp3,wmav2,wmapro \
-            --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_u8,pcm_bluray,pcm_dvd \
-            --enable-decoder=h264,hevc,libdav1d,aac,mpeg4,mpeg2video
+            --enable-decoder="$(sounds),speex,s302m" --enable-decoder=h264,hevc,libdav1d,mpeg4,mpeg2video
         make -j"$jobs" DESTDIR="$dest" install
     )
     mkdir -p "$dest/notices"
