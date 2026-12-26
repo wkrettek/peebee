@@ -101,6 +101,8 @@ pub fn say_goal(g: Goal) -> std.bytes.Bytes {
     b.push_u32_le(match g.track { .Some(n) => small(n), .None => 4294967295 })
     finish(move b)
 }
+/// The film plays on from the picture of this run: the ones after it may come, in their order.
+pub fn say_show(run: u64) -> std.bytes.Bytes { finish(begin(3, run)) }
 pub fn say_have(run: u64, loan: u64, cursor: Cursor, file: u64, block: u64, slot: u64, valid: u64, ends: bool) -> std.bytes.Bytes {
     let b = begin(5, run)
     b.push_u64_le(loan)

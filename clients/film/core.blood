@@ -37,6 +37,8 @@ pub enum State { Opening, Seeking, Ready, Failed { code: u64 } }
 pub enum Act {
     /// Copies this picture to the screen, before the next `Core.speech`: that gives its memory back.
     Show { picture: Picture }
+    /// One of the pictures that follow, in their order. It stays where it lies until `Core.give`.
+    Follow { picture: Picture }
     /// The place is reached, and the film is here now.
     Arrived { at_us: i64 }
     /// There is nothing to show at this place. The film stays where it was, and other places may be fine.
@@ -63,6 +65,9 @@ pub struct Core {
     loan: u64 = 0, clock: u64 = 0
     readers: Vec<Option<Reader>> = [.None, .None]
     newest: u64 = 0
+    /// Whether the pictures after the place were asked for, and the numbers of those that the window still holds.
+    following: bool = false
+    kept: Set<u64> = Set.new()
     /// Where the film was when helpers ended.
     deaths: Vec<i64> = []
 }
@@ -85,6 +90,7 @@ pub fn Core.renew(mut c: Core) {
     c.readers = [.None, .None]
     c.tracks = []
     c.newest = 0
+    c.kept.clear()
     if c.goal is .Some(g) { c.jump(g.at_us, g.mode) }
 }
 
@@ -105,12 +111,22 @@ pub fn Core.died(mut c: Core) -> bool {
 /// Goes to `at_us`. Whatever was on its way to another place is forgotten.
 pub fn Core.jump(mut c: Core, at_us: i64, mode: Mode) {
     c.run += 1
+    c.following = false
     c.voice += 1
     let g = Goal { run: c.run, voice: c.voice, at_us: std.num.clamp(at_us, 0, LONGEST_US), mode }
     c.goal = .Some(g)
     c.unsaid = .Some(g)
     if c.state == .Ready { c.state = .Seeking }
 }
+
+/// The film plays on from here: asks for the pictures that follow, once for each place.
+pub fn Core.follow(mut c: Core) {
+    if c.state != .Ready || c.following { return }
+    c.following = true
+    c.out.push(say_show(c.run))
+}
+/// The window is done with a picture that followed.
+pub fn Core.give(mut c: Core, p: Picture) { if c.kept.remove(p.number) { c.out.push(say_free(p.run, p.number)) } }
 
 /// What the helper should hear next. `heard` takes it away.
 pub fn Core.speech(c: Core) -> Option<std.bytes.Bytes> {
@@ -242,6 +258,14 @@ pub fn Core.hear(mut c: Core, said: Said) -> Option<Vec<Act>> {
             // Numbers only grow.
             if picture.run == 0 || picture.run > c.run || picture.number <= c.newest { return .None }
             c.newest = picture.number
+            if picture.following && !picture.last {
+                // Those of an older place go back at once.
+                if picture.run == c.run && c.following && c.state == .Ready {
+                    let _ = c.kept.insert(picture.number)
+                    acts.push(.Follow { picture })
+                } else { c.out.push(say_free(picture.run, picture.number)) }
+                return .Some(acts)
+            }
             // Whatever becomes of it, the helper gets the room back.
             c.out.push(say_free(picture.run, picture.number))
             let g = c.goal ?? return .None
