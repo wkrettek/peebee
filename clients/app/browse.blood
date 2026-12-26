@@ -568,7 +568,7 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
 fn album(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("tracks/$id") else { return }
     if s.items.is_empty() { quiet(mut v, "empty", "No songs", t); return }
-    button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
+    main_button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
     v.scroll("episodes", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for n in 0..s.items.len() {
             let song = s.items[n]
