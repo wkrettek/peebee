@@ -17,9 +17,10 @@ priv const FAR: i64 = 80000
 /// Nobody needs more ahead than this.
 priv const AHEAD: i64 = 48000
 
-/// `pulse.c` keeps everything in `ear`, which one thread has to itself.
+/// `pulse.c` or `alsa.c` keeps everything in `ear`, which one thread has to itself.
 pub shareable extern service Pulse {
     fn open(bell: i32) -> u64 = "peebee_ear_open"
+    fn card(bell: i32) -> u64 = "peebee_ear_card"
     fn step(ear: u64, wait_us: i64, least: i64, mut out: [i64]) -> i32 = "peebee_ear_step"
     fn write(ear: u64, sound: [f32]) -> i32 = "peebee_ear_write"
     fn back(ear: u64, mut old: [f32]) -> i64 = "peebee_ear_back"
@@ -236,15 +237,24 @@ priv const TRIES: [i32; 5] = [0, 100, 250, 500, 1000]
 /// Plays what `ear` has until it is over. `bell` wakes it: one byte whenever something in `ear` changed.
 pub fn play(ear: std.sync.Shared<std.sync.Mutex<Ear>>, bell: std.os.BorrowedFd) needs { Pulse } {
     let tries: u64 = 0
+    // Where there was a sound server it comes back. Then the card is the server's, and nobody else may take it.
+    let served = false
     while !std.sync.Shared.with_mutex(ear, { mut e => e.over }) {
-        let h = Pulse.open(bell.raw_fd())
-        let played = h != 0 && listen(h, ear)
-        if h != 0 { Pulse.close(h) }
+        let played = hear(Pulse.open(bell.raw_fd()), ear)
+        served = served || played
+        if !served { played = hear(Pulse.card(bell.raw_fd()), ear) }
         tries = if played { 0 } else { tries + 1 }
         // Nobody misses the sound of a film that stands still.
         let resting = std.sync.Shared.with_mutex(ear, { mut e => e.line.speed == 0.0 && !e.over })
         Pulse.nap(bell.raw_fd(), if resting { -1 } else { TRIES[std.num.min(tries, 4)] })
     }
+}
+
+priv fn hear(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs { Pulse } {
+    if h == 0 { return false }
+    let played = listen(h, ear)
+    Pulse.close(h)
+    played
 }
 
 /// Until the sound server goes away or the film is over. Says whether there was any sound.

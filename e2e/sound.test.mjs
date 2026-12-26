@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { RATE, Room, apart, clicks, film, hum, loud, play } from './ear.mjs'
+import { RATE, Room, apart, clicks, film, hum, loud, play, sleep } from './ear.mjs'
 
 const dir = mkdtempSync(join(tmpdir(), 'sound-')), file = n => join(dir, n)
 const within = (all, ms, from = 0) => { const late = apart(...all).filter(m => m.after > from); assert.ok(late.length, 'no sound at all'); assert.deepEqual(late.filter(m => !(Math.abs(m.off) < ms)).map(m => `second ${m.second}: ${m.off.toFixed(0)} ms off, ${m.after.toFixed(0)} ms after the start`), []) }
@@ -46,6 +46,16 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     let other
     const { p } = await heard(['0:at=0.5', '4000:end'], 'chirps', async (room, p) => { await p.at(1000); room.unplug('a') }, async room => { room.speakers('b'); other = room.beside(); await other.listen('b') })
     const marks = other.marks(); assert.ok(marks[0] && (marks[0].at - p.began()) / 1e6 < 3100, 'it did not go on from the others'); within([marks, p], 40)
+  })
+  test('APP-34946 without a sound server it goes to the sound card', async () => {
+    // ALSA's card is the room, so that it can be recorded. The app itself finds no sound server.
+    const room = await new Room().open()
+    try {
+      await room.listen(); const p = play(room.card(), file('chirps'), ['0:at=0.5', '1200:at=20.9', '1900:hold', '2200:go', '4300:end'])
+      // sleep: how long the app stands still.
+      await p.at(3200); p.p.kill('SIGSTOP'); await sleep(200); p.p.kill('SIGCONT'); await p.done; await room.further(200)
+      const marks = room.marks(); assert.deepEqual(marks.map(m => m.second), [1, 21, 22, 23]); within([marks, p], 40)
+    } finally { room.close() }
   })
   test('APP-34942 without any sound server the film goes on', async () => {
     const room = new Room()
