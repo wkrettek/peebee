@@ -65,6 +65,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-170 | How many things a search found, in `/Search/Hints` with a `limit` | the limit | how many there are | An app can say that there is more |
 | DIFF-720 | A device that nobody knows is given a name | keeps it | 404 | It would stay for ever |
 | DIFF-721 | A script with an API key asks for a user's films, or what they watched | acts for that user, whoever it is | 403 | As for an administrator (DIFF-16). It can list all films without a user |
 | DIFF-722 | A script with an API key asks for something that needs a user, and names none | 400, 500, or nothing at all happens | 400 | It isn't the server's fault, and somebody should notice |
@@ -279,6 +280,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
 | APPS-170 | A date in a request may leave out the time, the seconds or the zone: `2025-12-25`, `2025-12-25T10:00`. Without a zone it is UTC. Anything that isn't a date is 400. |
+| APPS-171 | An app may leave out the quotes in its `Authorization` header, and may write a field's name in a request with a small first letter: `userName` for `UserName`. Kodi's does both. |
 
 ### Signing in
 
@@ -392,7 +394,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-3 | Sorting by name ignores a leading "A", "An" or "The", and works in both directions. |
 | BROWSE-4 | Sorting by year works. |
 | BROWSE-5 | `startIndex` and `limit` return a window, with the full total. A window past the end is empty, not an error. |
-| BROWSE-6 | Search finds part of a name in any case. |
+| BROWSE-6 | Search finds part of a name in any case, in lists and in the short answers for someone who is typing (`/Search/Hints`). |
 | BROWSE-7 | Text in a search is never treated as a database query. |
 | BROWSE-8 | One item gives its file, container, running time, and each video, audio and subtitle track. |
 | BROWSE-9 | An unknown item is 404. |
@@ -560,7 +562,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | ID | Behaviour |
 |---|---|
 | SUB-2 | A device that can load WebVTT is given the address of each text subtitle, and that address works as it is. |
-| SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. |
+| SUB-3 | The same subtitle can be had as SRT, and as the list in JSON that Jellyfin's web client draws. A device that can only load SRT is given that address. One that reads the subtitle in the film itself is told so (`Embed`), if it gets the film as it is. |
 | SUB-1 | A text subtitle inside a video is served as WebVTT, with its original text and times within 0.1 s. |
 | SUB-4 | An SRT, WebVTT or ASS file next to a video is one of its subtitles if its name starts with the video's, up to a dot: `Film (2020).en.srt` for `Film (2020).mkv`. Files with nothing to show in them are left out. |
 | SUB-5 | The rest of the file's name says the language (`en`, `eng` or `english`), and whether it is `default`, `forced` (or `foreign`), or for the hearing impaired (`sdh`, `cc` or `hi`). Other words are its title. |

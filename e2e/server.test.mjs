@@ -180,7 +180,7 @@ describe('existing apps', { concurrency: false }, () => {
   })
   test('APPS-8 fields that strict apps need', async () => {
     const [{ LibraryOptions: o }] = (await api.get('/Library/VirtualFolders')).json
-    for (const [k, type] of [['Enabled', 'boolean'], ['EnableRealtimeMonitor', 'boolean'], ['AutomaticRefreshIntervalDays', 'number'], ['SeasonZeroDisplayName', 'string'], ['AllowEmbeddedSubtitles', 'string'], ['SubtitleFetcherOrder', 'object']]) assert.equal(typeof o[k], type, k)
+    for (const [k, type] of [['Enabled', 'boolean'], ['EnableRealtimeMonitor', 'boolean'], ['EnableInternetProviders', 'boolean'], ['AutomaticRefreshIntervalDays', 'number'], ['SeasonZeroDisplayName', 'string'], ['AllowEmbeddedSubtitles', 'string'], ['SubtitleFetcherOrder', 'object']]) assert.equal(typeof o[k], type, k)
     assert.equal((await api.get('/System/Info')).json.WebSocketPortNumber, +new URL(server.url).port)
     const s = await api.get(`/UserItems/${film}/UserData`); assert.deepEqual([s.status, s.json.Played, s.json.ItemId], [200, false, film])
   })
@@ -369,10 +369,14 @@ describe('signing in', { concurrency: false }, () => {
     const q = request({ host: u.hostname, port: u.port, method, path, localAddress, headers: { Authorization: deviceHeader(device), 'Content-Type': 'application/json', 'Content-Length': body.length, ...headers } }, r => { r.resume(); r.on('end', () => done({ status: r.statusCode, wait: +r.headers['retry-after'] })) })
     q.on('error', fail); q.end(body)
   })
-  test('AUTH-1 a sign-in returns a token, the user and a session', async () => {
+  test('AUTH-1 APPS-171 a sign-in returns a token, the user and a session', async () => {
     const r = await new Api(server.url, 'auth-1').signIn()
     assert.equal(r.status, 200); assert.match(r.json.AccessToken, /^[0-9a-f]{32}$/)
     assert.equal(r.json.User.Name, USER); assert.equal(r.json.SessionInfo.DeviceId, 'auth-1')
+    // The one for Kodi leaves out the quotes, and writes the fields' names in its own way.
+    const k = await api.post('/Users/AuthenticateByName', { username: USER, pw: PASS }, { headers: { Authorization: 'MediaBrowser Client=Kodi, Device=Living%20room%20%282%29, DeviceId=auth-1k, Version=2.2.0%2Bpy3' } }); assert.equal(k.status, 200)
+    assert.deepEqual([k.json.SessionInfo.Client, k.json.SessionInfo.DeviceName, k.json.SessionInfo.DeviceId, k.json.SessionInfo.ApplicationVersion], ['Kodi', 'Living room (2)', 'auth-1k', '2.2.0+py3'])
+    assert.equal((await api.get('/Users/Me', { headers: { Authorization: `MediaBrowser Client=Kodi, Token=${k.json.AccessToken}` } })).status, 200)
   })
   test('AUTH-2 names ignore case and passwords do not', async () => {
     const a = new Api(server.url, 'auth-2')
@@ -506,10 +510,14 @@ describe('libraries and browsing', { concurrency: false }, () => {
     assert.deepEqual([past.Items, past.TotalRecordCount], [[], 5])
     assert.deepEqual((await api.movies('limit=0')).Items, [])
   })
-  test('BROWSE-6 search finds part of a name', async () => {
+  test('BROWSE-6 DIFF-170 search finds part of a name', async () => {
     assert.deepEqual(names(await api.movies('searchTerm=TRENCH')), ['Deep Trench'])
     assert.deepEqual(names(await api.movies('searchTerm=zzz')), [])
     assert.deepEqual((await api.items('recursive=true&searchTerm=s01e02')).Items.map(i => i.Type), ['Episode'])
+    // Some apps ask here while someone types.
+    const hints = async q => { const { status, json: j } = await api.get(`/Search/Hints?userId=${api.userId}&${q}`); return status === 200 ? [j.TotalRecordCount, ...j.SearchHints.map(h => [h.Type, plain(h.Name), h.Series ?? ''].join(' ').trim())] : status }
+    assert.deepEqual([await hints('searchTerm=TIDE'), await hints('searchTerm=s01e02'), await hints('searchTerm=fin&includeItemTypes=Series'), await hints('searchTerm=zzz'), await hints('searchTerm=')], [[1, 'Movie Red Tide'], [1, 'Episode Fin Tales S01E02 Fin Tales'], [1, 'Series Fin Tales'], [0], 400])
+    assert.deepEqual(await hints('searchTerm=re&limit=1'), [differs({ jellyfin: 1, peebee: 4 }), 'Movie Red Tide'])
   })
   test('BROWSE-7 a search is never run as a query', async () => {
     for (const q of [`' OR 1=1 --`, `'; DROP TABLE items; --`]) assert.deepEqual(names(await api.movies(`searchTerm=${encodeURIComponent(q)}`)), [], q)
@@ -594,7 +602,8 @@ describe('libraries and browsing', { concurrency: false }, () => {
   test('BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts', async () => {
     const page = async q => { const { Items, TotalRecordCount: n, StartIndex: s } = await api.items(q); return [Items.map(i => i.Name).filter(x => x !== 'Playlists').length, s] }
     assert.deepEqual(await page('limit=1'), differs({ jellyfin: [2, 0], peebee: [1, 0] })); assert.equal((await page('startIndex=100'))[1], 100); assert.equal((await api.items('recursive=true&startIndex=100')).StartIndex, 100)
-    const { Id } = await api.movie('Blue Reef'); await api.favourite(Id); const n = (await api.get(`/Items/Counts?userId=${api.userId}&isFavorite=true`)).json; assert.deepEqual([n.MovieCount, n.SeriesCount, n.EpisodeCount], [1, 0, 0]); await api.favourite(Id, false)
+    const { Id } = await api.movie('Blue Reef'); await api.favourite(Id); const n = (await api.get(`/Items/Counts?userId=${api.userId}&isFavorite=true`)).json; assert.deepEqual([n.MovieCount, n.SeriesCount, n.EpisodeCount], [1, 0, 0])
+    assert.deepEqual([names(await api.movies('filters=IsFavoriteOrLikes')), names(await api.movies('filters=Likes'))], [['Blue Reef'], []]); await api.favourite(Id, false)
   })
   test('SHOW-1 seasons and episodes are in order', async () => {
     const seasons = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items
@@ -1034,6 +1043,9 @@ describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
     assert.deepEqual(list.json.TrackEvents.map(e => [e.Id, e.Text, Math.round(e.StartPositionTicks / 1e7), Math.round(e.EndPositionTicks / 1e7)]), [['1', 'Hello from the trench', 1, 3], ['2', 'Still going down', 5, 7]])
     const only = (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: { DirectPlayProfiles: [{ Container: 'mkv', Type: 'Video' }], TranscodingProfiles: [], SubtitleProfiles: [{ Format: 'srt', Method: 'External' }] } })).json
     const t = only.MediaSources[0].MediaStreams.find(x => x.Type === 'Subtitle'); assert.equal(t.DeliveryMethod, 'External'); assert.match((await api.get(t.DeliveryUrl, { anonymous: true })).text, /00:00:01,0\d\d --> /)
+    // A device that reads them in the film itself needs no second copy, as long as it gets the film as it is.
+    const way = async (Container, ...more) => (await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile: { DirectPlayProfiles: [{ Container, Type: 'Video' }], TranscodingProfiles: [{ Type: 'Video', Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls' }], SubtitleProfiles: [{ Format: 'srt', Method: 'External' }, { Format: 'srt', Method: 'Embed', ...more[0] }] } })).json.MediaSources[0].MediaStreams.find(x => x.Type === 'Subtitle').DeliveryMethod
+    assert.deepEqual([await way('mkv'), await way('mkv', { Container: 'mkv' }), await way('mkv', { Container: 'mp4' }), await way('mp4')], ['Embed', 'Embed', 'External', 'External'])
   })
   test('DIFF-3 a subtitle track that does not exist', async () => {
     assert.equal((await vtt((await api.movie('Deep Trench')).Id, 9)).status, differs({ jellyfin: 500, peebee: 404 }))

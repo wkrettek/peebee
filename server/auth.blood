@@ -4,7 +4,7 @@ namespace peebee.auth
 /// Who a request says it is from. Nothing here is trusted until its token is found.
 pub struct Caller { pub token: Option<peebee.Id> = .None, pub device_id: str = "", pub device: str = "", pub client: str = "", pub version: str = "" }
 
-/// Reads `MediaBrowser Client="...", Device="...", ...`, and the token from there or from `ApiKey`.
+/// Reads `MediaBrowser Client="...", Device=..., ...`, and the token from there or from `ApiKey`.
 pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
     let c = Caller {}
     let rest: view str = header
@@ -12,11 +12,14 @@ pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
     let scheme = rest.find(" ") catch { std.NotFound { .. } => rest.len() - std.num.min(rest.len(), 1) }
     if !rest.is_empty() { rest = rest[scheme + 1..] }
     loop {
-        let eq = rest.find("=\"") catch { std.NotFound { .. } => break }
+        let eq = rest.find("=") catch { std.NotFound { .. } => break }
         let name = rest[..eq].trim()
-        let from = eq + 2
-        let end = rest.find_from("\"", from) catch { std.NotFound { .. } => break }
-        let raw = rest[from..end].clone()
+        rest = rest[eq + 1..]
+        // Most apps put quotes around it. The one for Kodi doesn't.
+        let quoted = rest.starts_with("\"")
+        if quoted { rest = rest[1..] }
+        let end = rest.find(if quoted { "\"" } else { "," }) catch { std.NotFound { .. } => rest.len() }
+        let raw = rest[..end].clone()
         let value = ""
         std.url.decode_component(raw, mut value) catch { std.Malformed { .. } => value = raw }
         match std.text.ascii_lower_str(name) {
@@ -27,8 +30,8 @@ pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
             "version" => c.version = value
             _ => {}
         }
-        rest = rest[end + 1..]
-        if rest.starts_with(",") { rest = rest[1..] }
+        rest = rest[std.num.min(end + 1, rest.len())..]
+        if quoted && rest.starts_with(",") { rest = rest[1..] }
     }
     if c.token is .None && peebee.param(query, "ApiKey") is .Some(t) { c.token = peebee.Id.parse(t) }
     c

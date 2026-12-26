@@ -4,6 +4,9 @@ Our tests cover what we thought of. These find the rest. The first two need `too
 
 - `node e2e/apps/web.mjs` uses Jellyfin's own web client as a person would, and lists every call that
   failed. `TARGET=jellyfin` does the same on real Jellyfin, to tell a gap from a slip in the script.
+- `node e2e/apps/together.mjs` has two people watch together in it, and says how far apart their films are.
+- `node e2e/apps/kotlin.mjs` goes through everyday tasks with the library that Jellyfin's Android apps and Findroid use
+  to talk to the server.
 - `node e2e/apps/types.mjs` checks answers against Jellyfin's description of its API, as an app with
   strict types would. Jellyfin breaks its own description in 39 ways,
   so what counts is what only Peebee gets wrong.

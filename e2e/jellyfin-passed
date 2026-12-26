@@ -20,7 +20,7 @@ ec7bb773ad699526 SYS-8 however a body arrives
 1038aa2449a74602 APPS-5 what a film does not have is an empty list
 8a42233c78764e30 APPS-6 what an app can do, and where it is
 b078f911a9dcbe53 APPS-7 counts, years, and what an item is in
-fb513bc372cb210e APPS-8 fields that strict apps need
+26b844c1a47e2f9a APPS-8 fields that strict apps need
 cc365231c562b823 DIFF-1540 the usual port is taken
 d8524628925d01e7 PORT-1 PORT-2 a port that is picked is said and kept
 bc4f0366910f07ef PORT-1 whatever is there
@@ -42,7 +42,7 @@ eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
 596daa02cc9f3af7 LIMIT-7 nobody hears of films that they may not see
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
 e94e496ca9a6d006 DIFF-26 films that came while it was off
-647c293689cd88eb AUTH-1 a sign-in returns a token, the user and a session
+95afe63106903424 AUTH-1 APPS-171 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
 e4302518798f4149 AUTH-3 a wrong password looks the same as an unknown name
 a9884b8c76407664 DIFF-6 how long a refused sign-in takes
@@ -66,7 +66,7 @@ d078c29301828c83 SYS-3 paths ignore case and IDs may have dashes
 73f165e4c5cf3879 BROWSE-3 sorting by name skips the leading article
 2e1a77bd28ab80b6 BROWSE-4 sorting by year
 350a7ac8ebfc66ae BROWSE-5 a window of a list keeps the full total
-9eb5ac23b5d7cdd7 BROWSE-6 search finds part of a name
+1c4987e4693c9815 BROWSE-6 DIFF-170 search finds part of a name
 52e885b884513985 BROWSE-7 a search is never run as a query
 ac81e8202116e4e8 BROWSE-8 an item describes its file and tracks
 cd3e051fec6a4ca6 BROWSE-9 an unknown item is 404
@@ -82,7 +82,7 @@ fa796bf2c4bac290 BROWSE-17 lists narrowed by year, letter and kind
 b0fb7f6f0e9d2986 BROWSE-19 parameters left empty
 d558d5cda9e7ff1e BROWSE-20 what nothing here has
 a3b30a98aa936184 BROWSE-21 DIFF-1130 lists narrowed by what is in the files
-9da9ca28b8961000 BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts
+13d4f6b0c31490d4 BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts
 facf94b303cb4729 SHOW-1 seasons and episodes are in order
 4809f364b800b631 SHOW-2 episodes of one season
 6124478920e27e59 IMG-1 a poster beside the film is its image, with no sign-in
@@ -132,7 +132,7 @@ ea46b97c738ff483 DIFF-1500 what the list calls AV1
 a70c77fa4e68e0a3 HLS-11 DIFF-1501 on a slow line the picture is made smaller
 19f6ba90fdbd485c SUB-1 embedded subtitles come as WebVTT
 3f13606cc7987654 SUB-2 a subtitle comes with its address
-851918bb448897a1 SUB-3 subtitles as SRT and as a list
+3877039eaa19b270 SUB-3 subtitles as SRT and as a list
 17ca7cc3f2472212 DIFF-3 a subtitle track that does not exist
 249d2735dc8797b5 SUB-4 SUB-5 files beside a film are its subtitles
 b1dccdee8d9c2567 SUB-6 subtitle files come before what is in the film

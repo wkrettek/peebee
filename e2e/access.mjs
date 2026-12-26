@@ -106,6 +106,7 @@ export const CALLS = {
   'GET userviews': row('user', '/UserViews'),
   'GET items': row('user', '/Items?recursive=true'),
   'GET items/latest': row('user', '/Items/Latest'),
+  'GET search/hints': row('user', '/Search/Hints?searchTerm=re'),
   'GET items/suggestions': row('user', '/Items/Suggestions'),
   'GET shows/upcoming': row('user', '/Shows/Upcoming'),
   'GET items/counts': row('user', '/Items/Counts'),
