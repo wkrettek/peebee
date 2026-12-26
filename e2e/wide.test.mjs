@@ -128,7 +128,7 @@ describe('hard days', { concurrency: false }, () => {
     assert.ok(server.running)
   }))
 
-  test('HARD-5 a library of 5,000 films', () => withServer(async (api, server) => {
+  test('HARD-5 SYS-746 a library of 5,000 films', () => withServer(async (api, server) => {
     const dir = mkdtempSync(join(tmpdir(), 'wide-')), words = ['Amber', 'Basalt', 'Cobalt', 'Delta', 'Ember', 'Fjord', 'Garnet', 'Harbor', 'Indigo', 'Jasper']
     try {
       const seed = join(dir, 'clip.mp4'), lib = join(dir, 'films'); copyFileSync(clip, seed); mkdirSync(lib)
@@ -138,6 +138,10 @@ describe('hard days', { concurrency: false }, () => {
       const seen = new Set()
       for (let at = 0; at < 5100; at += 100) for (const i of (await api.items(`recursive=true&includeItemTypes=Movie&sortBy=SortName&startIndex=${at}&limit=100`)).Items) { assert.ok(!seen.has(i.Id), 'listed twice'); seen.add(i.Id) }
       assert.ok(seen.size >= 5000)
+      // Nobody loses anything when a scan is stopped halfway.
+      const task = '/ScheduledTasks/Running/7738148ffcd07979c7ceb148e06b3aed', scan = async () => (await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary')
+      await until('the end of it', async () => (await scan()).State === 'Idle', 20000); await api.post(task); await api.del(task); await until('the end of the next', async () => (await scan()).State === 'Idle', 20000)
+      assert.equal((await scan()).LastExecutionResult.Status, 'Cancelled'); assert.equal((await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Amber&limit=0')).TotalRecordCount, 950)
       assert.ok(await ms(() => server.restart()) < 5000, 'slow to start')
       assert.ok(memory(server.proc.pid) < 80, `${memory(server.proc.pid)} MB`)
     } finally { rmSync(dir, { recursive: true, force: true }) }

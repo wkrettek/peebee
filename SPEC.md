@@ -71,6 +71,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-743 | Which languages the server itself can speak (`/Localization/Options`) | 105 | English | Its messages are only in English |
 | DIFF-744 | The countries to choose from | 140, without Ghana and Cuba | every country in ISO 3166 | People live in the others too |
 | DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
+| DIFF-746 | Stopping a task that isn't running | 500 | 204, nothing happens | It may just have finished |
+| DIFF-747 | The tasks there are | twenty, most of them for what Peebee does by itself or doesn't have | the scan of the libraries | A button that does nothing helps nobody |
 | DIFF-750 | A playlist with films that someone may not see | shows them | leaves them out | A limit that a playlist gets around is none |
 | DIFF-751 | Someone else's private playlist, in `/Items?ids=` | gives its name | leaves it out | It is private |
 | DIFF-752 | A new collection with the name of one there is | empties that one and puts the new films in | is a second one | Nobody asked for the first to go |
@@ -242,6 +244,10 @@ names, users and what anyone watches are never sent.
 | SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
 | SYS-744 | The languages and countries to choose from come with their ISO codes. |
 | SYS-745 | There are no plugins, so those lists are empty. |
+| SYS-746 | An administrator sees the scan of all libraries as a task (`/ScheduledTasks`): whether it runs, when it last began and ended, and how that went, also after a restart. They can start it and stop it. What a stopped scan found is left for the next one. |
+| SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
+| SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
+| SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
 
 One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 

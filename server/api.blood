@@ -190,6 +190,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
     if settings.route(a, req, mut st)? is .Some(o) { return o }
+    if tasks.route(a, req, mut st)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
@@ -207,13 +208,18 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
-priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     try {
         let a = take_apart(req)?
         a.outside = outside
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
         if a.route.contains(" environment/") { return environment.route(a, req)? }
+        if a.route == "GET system/info/storage" {
+            let _ = a.admin()?
+            let (data, web, libraries) = std.sync.Shared.with_mutex(state) { mut st => (st.data.clone(), st.web.clone(), st.libraries.clone()) }
+            return environment.storage(data, web, libraries)
+        }
         if listed(NEW_FOLDERS, a.route) {
             checked = .Some(scan.has_folders(a, req)?)
             return status(500)
@@ -250,7 +256,7 @@ priv fn visitor(a: Ask, req: http.Request, st: State) -> guard.Visitor {
 
 /// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
 pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (try jobs.recv()) is .Ok(_) {
         let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }
@@ -278,7 +284,7 @@ pub const FOLDERS: u64 = 16
 /// The thread that looks through the server's folders. A network drive that is gone may keep it waiting for minutes,
 /// and nobody else should wait with it. It is seldom asked for anything, so it reads the copy of the day through too.
 pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Errand>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (move try folders.recv()) is .Ok(e) {
         let j = match e {
@@ -349,7 +355,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
             a.has_folders = checked ?? false
-            if a.route.contains(" environment/") || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }
@@ -427,6 +433,8 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         let more = std.sync.Shared.with_mutex(state) { mut st =>
             if st.is_saving() { st.save_more() }
             st.settle_soon()
+            if !st.task.over.is_empty() { st.task.end(st.data, st.everything) }
+            if st.ears.is_empty() { st.task.news = [] }
             if live.due(st) { live.news(mut st, mut news) }
             let more = st.is_saving()
             // It counts as something to do, so that memory is only tidied up once it is done.
