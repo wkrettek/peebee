@@ -556,22 +556,34 @@ scenario('APP-1692 a film without pictures shows the time', () => striped(async 
 /// Tabs until `name` has the focus. Without a window, Firefox has nothing of its own after the last
 /// control, so the Tab key stays there. Then this goes back the other way.
 const tabTo = async name => {
+  const current = async () => (await app.controls()).find(c => c.focused)
   let key = 'tab', was
   for (let i = 0; i < 60; i++) {
-    const c = (await app.controls()).find(c => c.focused), at = JSON.stringify(c)
+    const c = await current(), at = JSON.stringify(c)
     if (c?.name === name) return c
     if (at && at === was) key = 'shift+tab'
-    was = at; await app.key(key); await sleep(60)
+    was = at; await app.key(key)
+    // The browser moves focus with the key. The native app publishes its tree later.
+    if (CLIENT === 'native') await until('Tab to move the focus', async () => {
+      const next = await current()
+      return next && (next.name !== c?.name || next.role !== c?.role)
+    }, 3000)
   }
   assert.fail(`60 presses of Tab never reached "${name}"`)
 }
 scenario('APP-30 the keyboard is enough', async () => {
   await tabTo('Name'); await app.type(USER); await tabTo('Password'); await app.type(PASS); await app.key('enter')
   await app.see('Movies', { role: 'button' }); const c = await tabTo('Movies'), a = join(person.home, 'focus.png'), b = join(person.home, 'moved.png')
-  await app.screenshot(a); await app.key('tab'); await sleep(300); await app.screenshot(b)
+  await app.screenshot(a); await app.key('tab')
   const { execFileSync } = await import('node:child_process'), pad = 6
   const crop = f => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(c.w + 2 * pad)}:${Math.floor(c.h + 2 * pad)}:${Math.max(0, Math.floor(c.x - pad))}:${Math.max(0, Math.floor(c.y - pad))},format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
-  assert.ok(!crop(a).equals(crop(b)), 'a focused button looks the same as any other')
+  const selected = crop(a)
+  await until('Movies to look different after losing focus', async () => {
+    const button = await app.find('Movies', 'button')
+    if (!button || button.focused) return false
+    await app.screenshot(b)
+    return !selected.equals(crop(b))
+  }, 3000)
   await tabTo('Movies'); await app.key('enter'); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
   await app.see('Play', { role: 'button' }); await tabTo('Play'); await app.key('enter'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
 })
@@ -706,15 +718,20 @@ scenario('APP-1228 words in any writing', async () => {
 })
 scenario('APP-1229 faster and slower', async () => {
   const is = want => until(`the speed at ${want}`, async () => (await app.see('Speed', { role: 'button' })).value === want, 3000)
-  // How many seconds of film go by in one.
-  const pace = async () => { const from = await app.position(), t = Date.now(); await sleep(3000); return (await app.position() - from) / ((Date.now() - t) / 1000) }
+  const pace = async () => {
+    await moves()
+    const from = await app.position(), t = performance.now()
+    // sleep: the position shows whole seconds. Measure three seconds even at half speed.
+    await sleep(3000)
+    return (await app.position() - from) / ((performance.now() - t) / 1000)
+  }
   await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
-  await is('2×'); await app.key(']'); await is('2×'); await moves(); await sleep(500); near(await pace(), 2, 0.4, 'twice as fast is')
+  await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
   // Round to the slowest, also while it is paused.
-  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); await moves(); await sleep(500); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
-  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); await moves(); near(await pace(), 0.75, 0.3, 'the next film is')
+  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
   if (CLIENT === 'native') {
