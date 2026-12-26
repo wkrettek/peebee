@@ -196,12 +196,42 @@ describe('hard days', { concurrency: false }, () => {
   }))
 
   test('HARD-7 long bodies in tiny chunks that never end', () => withServer(async (api, server) => {
-    const start = `POST /System/Ping HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n${'1\r\na\r\n'.repeat(330000)}`
-    const all = await Promise.all(Array.from({ length: 8 }, () => new Promise((ok, no) => { const s = net.connect({ port: server.port, host: '127.0.0.1', noDelay: true }, () => s.write(start, () => ok(s))); s.on('error', no) })))
-    await sleep(1000); const before = ticks(server.proc.pid), end = Date.now() + 3000; let worst = 0
-    await Promise.all([...all.map(async s => { while (Date.now() < end) { s.write('1\r\na\r\n'); await sleep(1) } }), (async () => { while (Date.now() < end) { worst = Math.max(worst, await ms(() => api.get('/System/Ping'))); await sleep(10) } })()])
-    const spent = ticks(server.proc.pid) - before; for (const s of all) s.destroy()
-    assert.ok(spent < 90, `${spent} of 300 ticks`); assert.ok(worst < 100, `someone else waited ${worst} ms`)
+    const chunk = '1\r\na\r\n'
+    const start = Buffer.from(`POST /System/Ping HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n${chunk.repeat(330000)}`)
+    const all = Array.from({ length: 8 }, () => net.connect({ port: server.port, host: '127.0.0.1', noDelay: true }))
+    try {
+      await Promise.all(all.map(s => new Promise((ok, no) => {
+        s.on('error', no)
+        s.write(start, err => err ? no(err) : ok())
+      })))
+      // A write callback can leave megabytes queued. Check the senders first:
+      // the server's receive queue can be empty while bytes are still in flight.
+      const empty = side => {
+        const drained = new Set()
+        for (const row of readFileSync('/proc/net/tcp', 'utf8').trim().split('\n').slice(1)) {
+          const [, local, remote, state, queues] = row.trim().split(/\s+/)
+          const [here, from] = local.split(':'), [there, to] = remote.split(':')
+          if (state !== '01' || here !== there) continue // established loopback connections
+          const [tx, rx] = queues.split(':')
+          if (side === 'send' && parseInt(to, 16) === server.port && parseInt(tx, 16) === 0) drained.add(parseInt(from, 16))
+          if (side === 'receive' && parseInt(from, 16) === server.port && parseInt(rx, 16) === 0) drained.add(parseInt(to, 16))
+        }
+        return all.every(s => drained.has(s.localPort))
+      }
+      await until('the initial chunks to arrive', () => empty('send'), 5000)
+      await until('the server to read them', () => empty('receive'), 5000)
+      const before = ticks(server.proc.pid), end = Date.now() + 3000; let worst = 0
+      await Promise.all([...all.map(async s => {
+        // sleep: each slow sender adds one tiny chunk per millisecond.
+        while (Date.now() < end) { s.write(chunk); await sleep(1) }
+      }), (async () => {
+        // sleep: sample another caller's latency every ten milliseconds.
+        while (Date.now() < end) { worst = Math.max(worst, await ms(() => api.get('/System/Ping'))); await sleep(10) }
+      })()])
+      const spent = ticks(server.proc.pid) - before
+      assert.ok(all.every(s => !s.destroyed), 'a slow sender disconnected')
+      assert.ok(spent < 90, `${spent} of 300 ticks`); assert.ok(worst < 100, `someone else waited ${worst} ms`)
+    } finally { for (const s of all) s.destroy() }
   }))
 
   test('HARD-8 a crowd of silent strangers', () => withServer(async (api, server) => {

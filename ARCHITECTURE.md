@@ -300,6 +300,10 @@ available CPUs and keeps a log for each suite, including after a failure. The de
 is 900 seconds. Set `NIGHT_FILM_SECONDS` to shorten the film leg and reuse the printed `SEED` for
 a replay.
 
+For an UndefinedBehaviorSanitizer run, build with `clients/film/build.sh --ubsan` and set
+`PEEBEE_FILM=build/peebee-film-ubsan` for `e2e/run.sh film` or `e2e/run.sh zoo`. The separate binary
+instruments the helper's C code and links the usual pinned FFmpeg and dav1d libraries.
+
 ## What we learned about Blood 0.0.22
 
 - A trap, such as an overflow or an index out of range, ends the whole server. Check every number that
