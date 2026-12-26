@@ -19,6 +19,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != schedule ] || [ -n "$(git log -1 --since='25 hours ago' --format=%h)" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo 'Nothing changed today.'; fi
       - if: steps.new.outputs.run
         run: tools/setup.sh reference clients ${{ steps.new.outputs.client == 'firefox' && 'firefox' || '' }}
+      # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
+      - if: steps.new.outputs.run
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
       - if: steps.new.outputs.run
         name: Build as people get it
         run: . ~/.peebee/env && ./build.sh
