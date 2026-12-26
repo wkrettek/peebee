@@ -1,0 +1,58 @@
+diff -ru a/linux/wgpu_linux.c b/linux/wgpu_linux.c
+--- a/linux/wgpu_linux.c	2026-12-25 19:28:41.555023155 -0800
++++ b/linux/wgpu_linux.c	2026-12-25 19:28:41.597567139 -0800
+@@ -438,6 +438,9 @@
+     return is_device_lost(g);
+ }
+ 
++// Peebee: the film's own way to the screen.
++#include "../../../film/screen.inc"
++
+ // Sizes the swapchain (windowed) or the offscreen target (headless) to the window in pixels.
+ static bool configure_targets(UiGpu *g) {
+     if (is_device_lost(g)) return false;
+@@ -473,8 +476,8 @@
+     cfg.usage = WGPUTextureUsage_RenderAttachment;
+     cfg.width = pw;
+     cfg.height = ph;
+-    cfg.viewFormatCount = g->view_fmt != g->surface_fmt ? 1 : 0;
+-    cfg.viewFormats = &g->view_fmt;
++    WGPUTextureFormat views[2];
++    screen_configure(g, &cfg, views);
+     cfg.alphaMode = g->alpha_mode;
+     cfg.presentMode = WGPUPresentMode_Fifo;
+     wgpuSurfaceConfigure(g->surface, &cfg);
+@@ -1458,11 +1461,12 @@
+         return 0;
+     }
+ 
++    bool film = screen_draw(g, enc, frame_tex);
+     bool transparent = g->alpha_mode == WGPUCompositeAlphaMode_Premultiplied ||
+                        g->alpha_mode == WGPUCompositeAlphaMode_Inherit;
+     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+     ca.view = view;
+-    ca.loadOp = WGPULoadOp_Clear;
++    ca.loadOp = film ? WGPULoadOp_Load : WGPULoadOp_Clear;
+     ca.storeOp = WGPUStoreOp_Store;
+     ca.clearValue = (transparent || g->post_next) ? (WGPUColor){0}
+         : (WGPUColor){ srgb_to_lin(22), srgb_to_lin(22), srgb_to_lin(24), 1.0 };
+@@ -1937,6 +1941,7 @@
+     // The swapchain is the device's and the queue's: unconfigure it before either is released, or
+     // wgpu destroys a surface that still points at them.
+     if (g->surface && g->surface_configured) wgpuSurfaceUnconfigure(g->surface);
++    screen_forget();
+     for (uint32_t i = 0; i < MAX_IMAGES + UI_MAX_EXTERNAL; i++) drop_image(&g->images[i]);
+ #if UI_LINUX_MEASURE_DIRECT_HB
+     ui_measure_forget_text(g->text);
+diff -ru a/package.blood b/package.blood
+--- a/package.blood	2026-12-25 19:28:41.559512689 -0800
++++ b/package.blood	2026-12-25 19:28:41.603394008 -0800
+@@ -30,7 +30,7 @@
+         linux: Link {
+             c_sources: ["linux/wayland_stubs.c", "linux/shell_linux.c", "linux/wgpu_linux.c", "linux/text_linux.c", "linux/a11y_linux.c", "linux/protocols_linux.c"]
+             include_dirs: ["linux", "linux/third_party", "mac"]
+-            c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include"]
++            c_flags: ["-std=c23", "-O2", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz", "-I/usr/local/include"]
+             libs: [
+                 "m",
+                 "optional=wayland-client",
