@@ -1,0 +1,50 @@
+#!/bin/sh
+# Run the headless part of the player's night after setting up the clients.
+set -eu
+cd "$(dirname "$0")/.."
+
+seed=${SEED:-$(date +%s)}
+seconds=${NIGHT_FILM_SECONDS:-900}
+case "$seed" in ''|*[!0-9]*) echo 'SEED must be an unsigned integer' >&2; exit 2 ;; esac
+case "$seconds" in ''|*[!0-9]*|0?*) echo 'NIGHT_FILM_SECONDS must be a decimal number of seconds' >&2; exit 2 ;; esac
+[ -x build/peebee-film ] || { echo 'Run clients/film/build.sh first' >&2; exit 2; }
+
+exec 9>build/night-player.lock
+flock -n 9 || { echo 'The player night is already running in this checkout' >&2; exit 2; }
+
+# Take the first two CPUs already available to this process, including in a cpuset.
+affinity=$(taskset -pc "$$")
+cpus=$(printf '%s\n' "${affinity##*: }" | awk -F, '{
+    for (i = 1; i <= NF && count < 2; i++) {
+        n = split($i, range, "-")
+        last = n == 2 ? range[2] : range[1]
+        for (cpu = range[1] + 0; cpu <= last && count < 2; cpu++) {
+            printf "%s%d", count ? "," : "", cpu
+            count++
+        }
+    }
+}')
+taskset -pc "$cpus" "$$" >/dev/null
+
+logs=$(mktemp -d "${TMPDIR:-/tmp}/peebee-night-player.XXXXXXXX")
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+printf 'Player night (headless): %s at %s, commit %s, CPUs %s\n' "$(hostname)" "$(date -Is)" "$commit" "$cpus"
+printf 'Film and source seed %s, film budget %s seconds\nLogs: %s\n' "$seed" "$seconds" "$logs"
+
+failed=0
+run() {
+    name=$1; limit=$2; shift 2
+    if timeout --kill-after=15s "$limit" "$@" >"$logs/$name.log" 2>&1; then
+        printf '%s: clean\n' "$name"
+    else
+        status=$?
+        printf '%s: failed (%s), see %s/%s.log\n' "$name" "$status" "$logs" "$name"
+        failed=1
+    fi
+}
+
+run film "$((seconds + 600))" e2e/run.sh film --for "$seconds" --seed "$seed"
+run loans 600 e2e/run.sh loans
+run source 600 env SEED="$seed" PEEBEE_FILM="$PWD/build/peebee-film" e2e/run.sh source
+if [ "$failed" -eq 0 ]; then echo clean; else echo 'not clean'; fi
+exit "$failed"

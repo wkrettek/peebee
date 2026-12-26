@@ -55,6 +55,9 @@ export const FILMS = {
   'plain.mkv': (out, need) => ff('-i', need('plain.mp4'), '-c:v', 'copy', '-c:a', 'ac3', out),
   'plain.ts': (out, need) => ff('-i', need('plain.mp4'), '-c:v', 'copy', '-c:a', 'mp2', out),
   'plain-long.mkv': (out, need) => joined(out, need('plain.mkv'), 4),
+  // As films in 4K are, though not as large.
+  'hevc10.mkv': out => encode(out, { size: '1920x1080', seconds: 240, audio: ['-c:a', 'ac3'], video: ['-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le', '-b:v', '8M', '-x265-params', 'keyint=240:min-keyint=240:scenecut=0:bframes=3:open-gop=0:log-level=error'] }),
+  'hevc10-long.mkv': (out, need) => joined(out, need('hevc10.mkv'), 4),
   'real-short.mkv': out => encode(out, real(false)),
   'real.mkv': (out, need) => joined(out, need('real-short.mkv'), 30),
   'real-open.ts': out => encode(out, real(true)),

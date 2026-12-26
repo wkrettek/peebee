@@ -294,6 +294,15 @@ native one: `TARGET=jellyfin e2e/run.sh web APP-1`.
 A poster stays in `~/.cache/peebee/posters` under the SHA-256 of its address, which has a tag that changes with
 the picture. The folder is emptied when it holds more than 10,000. `perf/native.mjs` measures the native client.
 
+### The headless player night
+
+In a dedicated Linux checkout, set up the clients, source the tools environment and run
+`clients/film/build.sh`. Run `tools/night-player.sh` for the numbered-picture film tests, shared
+buffer model and source tests. The runner uses up to two available CPUs and keeps a log for each
+suite, including after a failure. The default film budget is 900 seconds. Set `NIGHT_FILM_SECONDS`
+for a short check and reuse the printed `SEED` for a replay. The summary covers the three headless suites
+run by this command.
+
 ## What we learned about Blood 0.0.22
 
 - A trap, such as an overflow or an index out of range, ends the whole server. Check every number that
