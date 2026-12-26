@@ -1452,12 +1452,17 @@ describe('live updates', { concurrency: false, timeout: 60000 }, () => {
     await phone.watchTo(film, 100); await hears('the resume point', film, d => d.PlaybackPositionTicks === 1e9); await phone.watched(film, false)
     const [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
     await phone.watched(e.Id, true); await hears('the season', e.SeasonId, d => d.UnplayedItemCount === 1); await phone.watched(e.Id, false)
-    await sleep(800); assert.equal(theirs.heard.filter(m => m.MessageType === 'UserDataChanged').length, 0)
+    await hears('the season after undoing the watch', e.SeasonId, d => d.UnplayedItemCount === 2)
+    // After both of the phone user's sockets have heard the last change, check that the guest's is still listening.
+    theirs.send('{"MessageType":"KeepAlive"}')
+    await until('the guest socket to answer', () => theirs.heard.some(m => m.MessageType === 'KeepAlive'))
+    assert.equal(theirs.heard.filter(m => m.MessageType === 'UserDataChanged').length, 0)
   })
   test('DIFF-25 a show hears that its episode was watched', async () => {
     const w = await listen(api), [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
-    await api.watched(e.Id, true); await until('the season', () => news(w, e.SeasonId).length); await sleep(300)
-    assert.deepEqual(news(w, e.SeriesId).map(d => d.UnplayedItemCount), differs({ jellyfin: [], peebee: [2] })); await api.watched(e.Id, false)
+    await api.watched(e.Id, true); await until('the season', () => news(w, e.SeasonId).some(d => d.UnplayedItemCount === 1))
+    await api.watched(e.Id, false); await until('the season again', () => news(w, e.SeasonId).some(d => d.UnplayedItemCount === 2))
+    assert.deepEqual(news(w, e.SeriesId).map(d => d.UnplayedItemCount), differs({ jellyfin: [], peebee: [2, 3] }))
   })
   test('LIVE-4 signing out closes the socket', async () => {
     const tablet = await api.as('tablet'), w = await listen(tablet), other = await listen(api)

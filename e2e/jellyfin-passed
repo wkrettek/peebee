@@ -184,8 +184,8 @@ dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 1a249121eeebcbaa LIVE-2 keeping it open
-c3cff13cd662a231 LIVE-3 what is watched on one device is heard on the others
-05744f97c50c02b7 DIFF-25 a show hears that its episode was watched
+d85b11216fb7557c LIVE-3 what is watched on one device is heard on the others
+810652f9ee67b853 DIFF-25 a show hears that its episode was watched
 27336fd7fbf4113f LIVE-4 signing out closes the socket
 6d8674d80aa60483 LIVE-5 broken messages harm nobody else
 40c11f832a4ad613 USER-1 an administrator adds a user who is not one
