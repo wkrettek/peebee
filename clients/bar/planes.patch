@@ -1,0 +1,38 @@
+--- a/video/out/libmpv_sw.c
++++ b/video/out/libmpv_sw.c
+@@ -115,6 +115,35 @@
+     if (!sz || !fmt || !stride || !ptr)
+         return MPV_ERROR_INVALID_PARAMETER;
+ 
++    // For Peebee's yardstick: the picture as it was decoded, without a detour through RGB.
++    if (strcmp(fmt, "planes") == 0) {
++        struct { uint8_t *to; size_t room; int w, h, planes, bits, across, down, matrix, full; size_t offset[3], step[3]; } *o = ptr;
++        struct mp_image *is = frame->current;
++        o->w = 0;
++        if (!is || is->hwctx || is->num_planes > 3)
++            return 0;
++        size_t at = 0;
++        for (int n = 0; n < is->num_planes; n++) {
++            size_t row = mp_image_plane_bytes(is, n, 0, is->w), h = mp_image_plane_h(is, n);
++            if (at + row * h > o->room)
++                return MPV_ERROR_NOMEM;
++            o->offset[n] = at;
++            o->step[n] = row;
++            for (size_t y = 0; y < h; y++)
++                memcpy(o->to + at + y * row, is->planes[n] + (ptrdiff_t)y * is->stride[n], row);
++            at += row * h;
++        }
++        o->w = is->w;
++        o->h = is->h;
++        o->planes = is->num_planes;
++        o->bits = is->fmt.comps[0].size;
++        o->across = 1 << is->fmt.chroma_xs;
++        o->down = 1 << is->fmt.chroma_ys;
++        o->matrix = is->params.repr.sys == PL_COLOR_SYSTEM_BT_601 ? 0 : is->params.repr.sys == PL_COLOR_SYSTEM_BT_2020_NC ? 2 : 1;
++        o->full = is->params.repr.levels == PL_COLOR_LEVELS_FULL;
++        return 0;
++    }
++
+     char *prev_fmt = mp_imgfmt_to_name(p->dst_params.imgfmt);
+     if (strcmp(prev_fmt, fmt) != 0)
+         p->anything_changed = true;

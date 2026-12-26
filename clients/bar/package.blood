@@ -1,0 +1,8 @@
+/// The bar for our own player (#349), only for measuring: libmpv inside the app. `bar.c` finds it through PEEBEE_BAR.
+Package {
+    name: "peebee.bar"
+    ffi: .Some { value: Ffi {
+        symbols: ["peebee_bar_*"]
+        linux: Link { c_sources: ["bar.c"], c_flags: ["-std=gnu17", "-Wall", "-Wextra"] }
+    } }
+}

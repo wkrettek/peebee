@@ -28,16 +28,20 @@ const random = randomFrom(seed), resample = randomFrom(seed ^ 0x4a1c7f5d)
 
 // --- the two players ---
 class App {
-  static async open(url, api, own) {
+  static async open(url, api, own, _, bar) {
     // The new player only stands still so far.
     const a = new App(); a.stands = own; if (own) process.env.PEEBEE_OWN_PLAYER = '1'; else delete process.env.PEEBEE_OWN_PLAYER
+    // `best` and `first` are libmpv in the same window (clients/bar), straight to the picture, or to the keyframe first.
+    delete process.env.PEEBEE_BAR; if (bar) { process.env.PEEBEE_BAR = process.env.BAR; process.env.PEEBEE_BAR_WAY = bar; a.stands = true; a.bar = true }
     a.person = new Person(url); a.app = await a.person.open(); const { app } = a
     await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Films', { role: 'button' }); await app.click('Films', 'button'); await app.see('Films', { role: 'heading' }); a.eye = await Eye.open(app.display); return a
   }
   async start(film) {
     const { app, eye } = this; this.film = film; await app.click(film.name, 'button'); const b = await app.see('Play', { role: 'button' }); await sleep(800)
     eye.tell('watch 0 0 1280 720', `move ${Math.round(b.x + b.w / 2)} ${Math.round(b.y + b.h / 2)}`); await sleep(500); eye.seen.length = 0; const at = await eye.press('click')
-    const first = await until('the first picture', () => eye.seen.find(s => s.top >= 0), 20000); await sleep(1500); if (!this.stands) await eye.press('key space'); await eye.still(); return first.t - at
+    const first = await until('the first picture', () => eye.seen.find(s => s.top >= 0), 20000); await sleep(1500); if (!this.stands) await eye.press('key space'); await eye.still()
+    // Without its player the app quietly has the film converted. That would measure something else.
+    const maps = readFileSync(`/proc/${app.proc.pid}/maps`, 'utf8'); if (this.bar && !maps.includes('libmpv.so')) throw Error('libmpv is not in the app'); return first.t - at
   }
   async end() { this.eye.tell('key Escape'); await sleep(500); if (!(await this.app.find('Play', 'button'))) { this.eye.tell('key Escape'); await sleep(500) } if (await this.app.find('Back', 'button')) await this.app.click('Back', 'button'); await this.app.see('Films', { role: 'heading' }) }
   /// Goes to about `to`. Gives the press, and the place that it asked for.
@@ -75,7 +79,7 @@ async function one(p, to, warm) {
   const { at, to: asked, loose } = await p.jump(to, warm), near = (a, b) => ((a - b) % 5760 + 5760) % 5760, n = due(times, asked), from = key(keys, n), wide = Math.ceil(loose * 24) + 1
   // Whoever is there already has nothing new to show.
   const there = had !== undefined && Math.min(near(had, numbers[n]), near(numbers[n], had)) <= wide
-  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {}); await eye.still()
+  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {}); await eye.still(1800) // The exact picture may come long after the first.
   const new_ = eye.seen.filter(s => s.t > at && s.top >= 0)
   const first = new_.find(s => s.top !== had && near(s.top, numbers[from]) <= n - from + wide), end = new_.at(-1), last = end && new_.find(s => s.top === end.top && (s.bottom === s.top || s.bottom < 0)), off = last ? near(last.top, numbers[n]) : NaN, shift = off > 2880 ? off - 5760 : off
   if (there && !last) return { right: true, torn: 0, asked }
@@ -96,10 +100,10 @@ try {
   await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
   await scan(api, 'the films', async () => { const i = (await api.movies()).Items; return i.length === films.length && i.every(i => i.RunTimeTicks) })
   for (const i of (await api.movies()).Items) shelf.find(f => f.name === i.Name).long = i.RunTimeTicks / 1e7
-  for (const w of who) players[w] = await (w === 'mpv' || w === 'quick' ? Mpv : App).open(server.url, api, w === 'ours', w === 'quick')
+  for (const w of who) players[w] = await (['mpv', 'quick'].includes(w) ? Mpv : App).open(server.url, api, w === 'ours', w === 'quick', { best: 'exact', first: 'quick' }[w])
   const said = []
   const report = (f, kept) => {
-    for (const what of whats) for (const mine of who.filter(w => w === 'app' || w === 'ours')) for (const q of ['first', 'exact']) {
+    for (const what of whats) for (const mine of who.filter(w => !['mpv', 'quick'].includes(w))) for (const q of ['first', 'exact']) {
       const [a, b] = [mine, 'mpv'].map(w => kept[`${w} ${what}`] ?? [])
       const range = apart(a, b, q, resample)
       if (!range) continue
@@ -115,7 +119,7 @@ try {
   }
   for (const f of shelf) {
     const kept = {}, keep = (k, x) => (kept[k] ??= []).push(x)
-    for (const w of who) { const ms = await players[w].start(f); if (w === 'app' || w === 'ours') keep(`${w} play`, { first: ms, exact: ms, right: true, torn: 0 }) }
+    for (const w of who) { const ms = await players[w].start(f); if (!['mpv', 'quick'].includes(w)) keep(`${w} play`, { first: ms, exact: ms, right: true, torn: 0 }) }
     report(f, kept)
     for (const what of whats.filter(w => w !== 'held' && w !== 'play')) {
       // 3 s have to be more than a few dots of the slider.

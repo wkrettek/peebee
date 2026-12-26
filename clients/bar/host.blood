@@ -1,0 +1,11 @@
+/// `bar.c`.
+namespace peebee.bar
+
+pub extern service BarHost {
+    fn open(url: [u8], at: f64, going: u64) -> i64 = "peebee_bar_open"
+    fn seek(to: f64) = "peebee_bar_seek"
+    fn pause(on: u64) = "peebee_bar_pause"
+    fn close() = "peebee_bar_close"
+    fn place() -> f64 = "peebee_bar_place"
+    fn step(mut to: [u64]) -> u64 = "peebee_bar_step"
+}
