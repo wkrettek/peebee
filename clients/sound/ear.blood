@@ -22,8 +22,9 @@ pub shareable extern service Pulse {
     fn open(bell: i32) -> u64 = "peebee_ear_open"
     fn step(ear: u64, wait_us: i64, least: i64, mut out: [i64]) -> i32 = "peebee_ear_step"
     fn write(ear: u64, sound: [f32]) -> i32 = "peebee_ear_write"
+    fn back(ear: u64, mut old: [f32]) -> i64 = "peebee_ear_back"
+    fn heard(ear: u64) -> i64 = "peebee_ear_heard"
     fn hold(ear: u64, on: i32) = "peebee_ear_hold"
-    fn flush(ear: u64) = "peebee_ear_flush"
     fn close(ear: u64) = "peebee_ear_close"
     fn nap(bell: i32, ms: i32) = "peebee_ear_nap"
 }
@@ -64,9 +65,9 @@ pub struct Ear {
     priv block: Block = Block {}
     /// Where on the tape the next block should come from, once it goes faster or slower.
     priv place: Option<f64> = .None
-    /// How fast it went last. At a change, what was written already goes the old way, so the sound has to catch up.
-    priv went: f64 = 1.0, priv astray: bool = false
-    /// Grows with each jump.
+    /// It is too far off, and goes over to the right place in one block.
+    priv astray: bool = false
+    /// Grows with each jump, and with the first sound after one.
     priv turn: u64 = 0
     /// It has met the film, and how much of its beginning was played.
     priv joined: bool = false, priv risen: i64 = 0
@@ -110,6 +111,8 @@ pub fn Ear.give(mut e: Ear, at: i64, sound: [f32]) {
             return
         }
     }
+    // The first sound after a jump goes over the silence that was written until it came.
+    if n == 0 { e.turn += 1 }
     e.tapes.push(Tape { at, sound: sound.to_vec() })
 }
 
@@ -128,11 +131,6 @@ priv fn Ear.fill(mut e: Ear, mut out: Vec<f32>, heard: i64) {
     let speed = e.line.speed
     let at: i64 = 0
     let seen = false
-    if speed != e.went {
-        e.went = speed
-        e.astray = true
-        e.offs = []
-    }
     while at < n {
         if e.tapes.is_empty() {
             e.part()
@@ -140,7 +138,6 @@ priv fn Ear.fill(mut e: Ear, mut out: Vec<f32>, heard: i64) {
         }
         let made = e.block.used < e.block.sound.len().to_i64() / 2
         if !made && e.joined && e.astray {
-            // Over to the right place in one block, without a gap.
             e.astray = false
             let place = (e.line.film(heard + at * 1000000000 / RATE) - e.tapes[0].at).to_f64() * RATE.to_f64() / 1000000.0
             e.place = .Some(place)
@@ -170,14 +167,14 @@ priv fn Ear.fill(mut e: Ear, mut out: Vec<f32>, heard: i64) {
             }
         }
         if !e.joined {
-            if off * RATE / 1000000 > 0 {
-                at += std.num.min(std.num.max((off.to_f64() * RATE.to_f64() / 1000000.0 / speed).to_i64(), 1), n - at)
+            // It may be further back too, because what was written isn't always heard.
+            let place = e.tapes[0].used - off * RATE / 1000000
+            if place < 0 {
+                at += std.num.min(std.num.max((-place.to_f64() / speed).to_i64(), 1), n - at)
                 continue
             }
-            if off * RATE / 1000000 < 0 {
-                e.tapes[0].used += std.num.min(-off * RATE / 1000000, e.tapes[0].frames() - e.tapes[0].used)
-                continue
-            }
+            e.tapes[0].used = std.num.min(place, e.tapes[0].frames())
+            if place >= e.tapes[0].frames() { continue }
             e.joined = true
             e.risen = 0
             e.offs = []
@@ -215,10 +212,10 @@ priv fn Ear.make(mut e: Ear, speed: f64) -> bool {
     true
 }
 
-/// Lets go of what was played, a second at a time. A little stays, because a block may come from before.
+/// Lets go of what was played, a second at a time. Half a second stays, for going back.
 priv fn Ear.trim(mut e: Ear) {
-    if e.tapes.is_empty() || e.tapes[0].used < RATE + 4 * REACH { return }
-    let gone = e.tapes[0].used - 4 * REACH
+    if e.tapes.is_empty() || e.tapes[0].used < RATE * 3 / 2 { return }
+    let gone = e.tapes[0].used - RATE / 2
     // Whole thousandths, so that the times stay exact.
     gone -= gone % (RATE / 1000)
     e.tapes[0].sound = e.tapes[0].sound[(gone * 2).to_u64()..].to_vec()
@@ -231,7 +228,7 @@ priv fn Ear.trim(mut e: Ear) {
 priv fn safe(x: f32) -> f32 { if x >= -1.0 && x <= 1.0 { x } else if x > 1.0 { 1.0 } else if x < -1.0 { -1.0 } else { 0.0 } }
 
 /// How long to wait before the next try, in milliseconds, when there is no sound. Asking costs next to nothing.
-priv const TRIES: [i32; 5] = [0, 250, 500, 1000, 2000]
+priv const TRIES: [i32; 5] = [0, 100, 250, 500, 1000]
 
 /// Plays what `ear` has until it is over. `bell` wakes it: one byte whenever something in `ear` changed.
 pub fn play(ear: std.sync.Shared<std.sync.Mutex<Ear>>, bell: std.os.BorrowedFd) needs { Pulse } {
@@ -250,31 +247,62 @@ pub fn play(ear: std.sync.Shared<std.sync.Mutex<Ear>>, bell: std.os.BorrowedFd) 
 /// Until the sound server goes away or the film is over. Says whether there was any sound.
 priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs { Pulse } {
     let any = false
-    let seen: Option<u64> = .None
-    let told: Vec<i64> = [0, 0, 0, 0]
-    let still = false
+    let told: Vec<i64> = [0, 0, 0, 0, 0]
+    // What the last writing went by. When that changes, what is written and not heard yet is written anew.
+    let was: Option<(u64, f64)> = .None
+    // Frame number from which on there is silence, and whether the sound server rests.
+    let quiet: i64 = 0
+    let held = false
     loop {
-        let (turn, over, stands) = std.sync.Shared.with_mutex(ear) { mut e => (e.turn, e.over, e.line.speed == 0.0) }
-        if over { return any }
-        if seen is .Some(t) && t != turn { Pulse.flush(h) }
-        seen = .Some(turn)
-        if any && still != stands {
-            Pulse.hold(h, if stands { 1 } else { 0 })
-            still = stands
+        let (turn, over, speed) = std.sync.Shared.with_mutex(ear) { mut e => (e.turn, e.over, if e.over { 0.0 } else { e.line.speed }) }
+        let news = was != .Some((turn, speed))
+        if held && speed != 0.0 {
+            Pulse.hold(h, 0)
+            held = false
         }
+        if over && (!any || held) { return any }
         // Nothing wakes it while the film stands still, but the bell.
-        let s = Pulse.step(h, if still { -1 } else { 100000 }, if still { 9223372036854775807 } else { LEAST }, mut told.view_of_mut())
+        let s = Pulse.step(h, if held { -1 } else { 100000 }, if held { 9223372036854775807 } else if news { 0 } else { LEAST }, mut told.view_of_mut())
         if s < 0 { return any }
-        if s == 0 { continue }
+        if s == 0 || held { continue }
         any = true
         // The first word on when it is heard comes within a millisecond or so.
-        if stands || told[3] == 0 || told[0] < LEAST { continue }
-        let out: Vec<f32> = Vec.filled((std.num.min(told[0], MOST) * 2).to_u64(), 0.0f32)
-        let heard = told[3] + (told[1] - told[2]) * 1000000000 / RATE
-        let same = std.sync.Shared.with_mutex(ear) { mut e =>
-            if e.turn == turn { e.fill(mut out, heard) }
-            e.turn == turn
+        if told[3] == 0 { continue }
+        let old: Vec<f32> = Vec.filled((FADE * 2).to_u64(), 0.0f32)
+        let back: i64 = 0
+        // If the computer was too busy, the server is ahead of us. Then it begins anew too.
+        news = news || told[4] > told[1]
+        if news {
+            back = Pulse.back(h, mut old.view_of_mut())
+            if back < 0 {
+                if Pulse.write(h, Vec.filled((-back * 2).to_u64(), 0.0f32).view_of()) < 0 { return any }
+                told[1] -= back
+                back = 0
+            }
+            // PipeWire may say up to a block too early that something was heard. A tenth of a second is far more.
+            quiet = told[1] - back + FADE + RATE / 10
+        } else if speed == 0.0 && Pulse.heard(h) > quiet {
+            // The last of it has been heard.
+            Pulse.hold(h, 1)
+            held = true
+            continue
         }
-        if same && Pulse.write(h, out.view_of()) < 0 { return any }
+        // At a change there may be hardly any room, because most of it is taken already. The server takes more than it asks for.
+        let n = std.num.clamp(told[0] + back, if news { LEAST * 2 } else { 0 }, MOST)
+        if n < FADE { continue }
+        let out: Vec<f32> = Vec.filled((n * 2).to_u64(), 0.0f32)
+        let heard = told[3] + (told[1] - back - told[2]) * 1000000000 / RATE
+        std.sync.Shared.with_mutex(ear) { mut e =>
+            if news { e.part() }
+            // Whatever came in between is seen at the next turn.
+            if e.turn == turn && speed != 0.0 && e.line.speed == speed { e.fill(mut out, heard) }
+        }
+        if news {
+            // As much of the old sound as there is, which may be less than a whole fade.
+            let fade = std.num.clamp(back, 1, FADE)
+            for i in 0..(fade * 2).to_u64() { out[i] = safe(out[i] + old[i] * (1.0 - (i / 2).to_f32() / fade.to_f32())) }
+        }
+        if Pulse.write(h, out.view_of()) < 0 { return any }
+        was = .Some((turn, speed))
     }
 }

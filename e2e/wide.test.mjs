@@ -1,19 +1,21 @@
 // Hard days: what is too slow or too rough for every change. Runs nightly, and with e2e/run.sh wide.
 // Only against Peebee: these say how it should hold up, not how Jellyfin does.
-import { test as runTest, describe } from 'node:test'
+import { after, test as runTest, describe } from 'node:test'
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
-import { homedir, tmpdir } from 'node:os'
+import { cpus, homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { failingDisk } from './fuzz/disk.mjs'
 import { Api, MEDIA, PASS, USER, addLibrary, finishSetup, readyServer, scan, sleep, until } from './lib.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
+import { Room, apart, clicks, film as chirps, hum, play } from './ear.mjs'
 
 const clip = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`
 const withServer = async f => { const s = await readyServer(); try { await f(s.admin, s.server) } finally { if (s.server.running) await s.server.close() } }
@@ -477,5 +479,42 @@ describe('hard days', { concurrency: false }, () => {
         assert.equal(await piece('tv'), 200); await api.post('/Library/Refresh'); await until('its length', async () => (await old()).RunTimeTicks > 7e7, 5000)
       })
     } finally { process.env.PATH = path; rmSync(tmp, { recursive: true, force: true }) }
+  })
+})
+
+// The player isn't in the app yet, so its sound is tested by itself: see sound.test.mjs.
+describe('the sound of our own player', { concurrency: false }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sound-')), f = join(dir, 'film')
+  after(() => rmSync(dir, { recursive: true, force: true }))
+  const near = (marks, p, from) => { const late = apart(marks, p).filter(m => m.after > from); assert.ok(late.length > 2, `only ${late.length} seconds were heard`); assert.deepEqual(late.filter(m => !(Math.abs(m.off) < 40)), []) }
+  const back = (room, p, since) => { const next = apart(room.marks(), p).find(m => m.after > since); assert.ok(next && next.after < since + 3000 + 1000, `heard again ${next?.after} ms after the start`) }
+
+  test('HARD-34940 the sound server is killed, and later stops answering', async () => {
+    chirps(f, 60); const room = await new Room().open()
+    try {
+      const p = play(room, f, ['0:at=0.5', '22000:end']); await p.at(2000); room.server.kill('SIGKILL'); await once(room.server, 'exit'); rmSync(join(room.dir, 'pulse/native'), { force: true }); await p.at(4000)
+      await room.open(); const again = (Number(process.hrtime.bigint()) - p.began()) / 1e6; await room.listen(); await p.at(again + 6000)
+      room.server.kill('SIGSTOP'); await p.at(again + 10000); room.server.kill('SIGCONT'); const third = (Number(process.hrtime.bigint()) - p.began()) / 1e6; await p.done; await room.further(200)
+      back(room, p, again); back(room, p, third); near(room.marks().filter(m => (m.at - p.began()) / 1e6 < again + 6000 || (m.at - p.began()) / 1e6 > third + 3000), p, again)
+    } finally { room.close() }
+  })
+  test('HARD-34941 the sound of a film on a busy computer', async () => {
+    chirps(f, 60); const room = await new Room().open(), busy = Array.from({ length: 2 * cpus().length }, () => spawn('sh', ['-c', 'while :; do :; done']))
+    try { await room.listen(); const p = play(room, f, ['0:at=0.5', '5000:at=30.5', '10000:end']); await p.done; await room.further(200); near(room.marks(), p, 0) } finally { for (const b of busy) b.kill('SIGKILL'); room.close() }
+  })
+  for (const kind of ['pulse', 'pipewire'])
+    test(`HARD-34942 a hundred changes at random moments (${kind})`, async t => {
+    let seed = Math.floor(Date.now() / 86400000); t.diagnostic(`seed ${seed}`); const any = n => (seed = (seed * 1103515245 + 12345) % 2147483648, Math.floor(seed / 2147483648 * n))
+    const what = ['0:at=0']; let at = 0, held = false
+    for (let i = 0; i < 100; i++) {
+      at += 1 + any(400); const k = any(4)
+      if (k === 0 || held) { what.push(`${at}:${held ? 'go' : 'hold'}`); held = !held } else if (k === 1) what.push(`${at}:speed=${[.5, .75, 1, 1.5, 2][any(5)]}`); else what.push(`${at}:at=${1 + any(20)}`)
+    }
+    // PipeWire works in blocks of 21 ms if nobody listens closely, and faults only showed then. PulseAudio's recording
+    // has clicks of its own that way, which the speakers don't have.
+    hum(f, 60); let room = await new Room(kind).open()
+    try { await room.listen('a', kind === 'pipewire' ? 100 : 10); await room.further(200); const p = play(room, f, [...what, `${at + 500}:end`]); await p.done; await room.further(200); assert.deepEqual(clicks(room, p), [], what.join(' ')) } finally { room.close() }
+    chirps(f, 60); room = await new Room(kind).open()
+    try { await room.listen(); await room.further(200); const p = play(room, f, [...what, `${at + 100}:go`, `${at + 200}:at=30.5`, `${at + 5200}:end`]); await p.done; await room.further(200); near(room.marks(), p, at + 200) } finally { room.close() }
   })
 })

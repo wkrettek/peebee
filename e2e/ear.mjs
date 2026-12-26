@@ -1,8 +1,10 @@
-// What is really heard: a sound server of its own, without a sound card, and a recording of it.
-import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+// What is really heard: a sound server of its own, without a sound card, and a recording of it. The player says which
+// moment of the film is when. What it says of its sound counts for nothing.
+import { execFileSync, spawn } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 export const RATE = 48000, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => Number(process.hrtime.bigint())
 // Each second begins with a chirp of 60 ms, and then says its number: 16 tones of 25 ms. A quiet steady tone lies below.
 const chirp = t => Math.sin(Math.PI * t / .06) ** 2 * Math.sin(2 * Math.PI * (600 * t + 3400 / .12 * t * t))
@@ -15,19 +17,41 @@ export function film(file, seconds, tone) {
   }
   writeFileSync(file, Buffer.from(b.buffer))
 }
+/// A film of one steady tone.
+export function hum(file, seconds, hz = 220, loud = .5) {
+  const b = new Float32Array(seconds * RATE * 2); for (let i = 0; i < b.length / 2; i++) b[2 * i] = b[2 * i + 1] = loud * Math.sin(2 * Math.PI * hz * i / RATE)
+  writeFileSync(file, Buffer.from(b.buffer))
+}
 export class Room {
-  constructor() { this.dir = mkdtempSync(join(tmpdir(), 'ear-')); mkdirSync(join(this.dir, 'run'), { mode: 0o700 }); this.env = { ...process.env, HOME: this.dir, XDG_RUNTIME_DIR: this.dir, PULSE_RUNTIME_PATH: join(this.dir, 'run'), PULSE_SERVER: `unix:${this.dir}/native` } }
-  async open() {
-    const env = { ...this.env }; delete env.PULSE_SERVER
-    this.server = spawn('pulseaudio', ['-n', '--daemonize=no', '--exit-idle-time=-1', '--use-pid-file=no', '--log-target=stderr', '-L', 'module-null-sink sink_name=a rate=48000', '-L', `module-native-protocol-unix auth-anonymous=1 socket=${this.dir}/native`], { env, stdio: ['ignore', 'ignore', process.env.LOUD ? 'inherit' : 'ignore'] })
-    while (!existsSync(join(this.dir, 'native'))) await sleep(20)
-    return this
+  /// `kind` is `pulse` or `pipewire`. Before `open` there is no sound server.
+  constructor(kind = 'pulse') {
+    this.dir = mkdtempSync(join(tmpdir(), 'ear-')); this.kind = kind; mkdirSync(join(this.dir, 'pulse'), { mode: 0o700 }); this.all = []
+    this.env = { ...process.env, HOME: this.dir, XDG_RUNTIME_DIR: this.dir, PULSE_SERVER: `unix:${this.dir}/pulse/native`, DBUS_SESSION_BUS_ADDRESS: `unix:path=${this.dir}/bus` }; delete this.env.PULSE_RUNTIME_PATH
   }
+  run(name, ...args) { const { PULSE_SERVER, ...env } = this.env, p = spawn(name, args, { env, stdio: ['ignore', 'ignore', process.env.LOUD ? 'inherit' : 'ignore'] }); this.all.push(p); return p }
+  tell(...args) { return execFileSync('pactl', args, { env: this.env, stdio: ['ignore', 'pipe', 'ignore'] }).toString() }
+  async there(file) { for (let i = 0; !existsSync(join(this.dir, file)); i++) { if (i > 400) throw Error(`no ${file}: is ${this.kind} installed?`); await sleep(20) } }
+  async open() {
+    if (this.kind === 'pulse') {
+      this.server = this.run('pulseaudio', '-n', '--daemonize=no', '--exit-idle-time=-1', '--use-pid-file=no', '--log-target=stderr', '-L', `module-native-protocol-unix auth-anonymous=1 socket=${this.dir}/pulse/native`); await this.there('pulse/native')
+    } else {
+      // Without Bluetooth, which wants somebody to be logged in.
+      const wp = join(this.dir, 'wp'), conf = join(wp, 'wireplumber.conf'); cpSync('/usr/share/wireplumber', wp, { recursive: true }); writeFileSync(conf, readFileSync(conf, 'utf8').split('\n').filter(l => !l.includes('bluetooth.lua')).join('\n')); this.env.WIREPLUMBER_CONFIG_DIR = wp
+      this.run('dbus-daemon', '--session', '--nofork', `--address=unix:path=${this.dir}/bus`); await this.there('bus'); this.run('pipewire'); await this.there('pipewire-0'); this.run('wireplumber'); this.server = this.run('pipewire-pulse'); await this.there('pulse/native')
+    }
+    for (let i = 0; ; i++) { try { this.speakers('a'); return this } catch (e) { if (i > 50) throw e; await sleep(50) } }
+  }
+  /// Speakers that nobody hears, and taking them away.
+  speakers(name) { this[name] = this.tell('load-module', 'module-null-sink', `sink_name=${name}`, 'rate=48000').trim() }
+  unplug(name) { this.tell('unload-module', this[name]) }
+  /// To record other speakers at the same time.
+  beside() { return Object.assign(Object.create(Room.prototype), { dir: this.dir, env: this.env, all: this.all }) }
   /// Records from now on. A piece can only come late, never early, so the earliest one says when the first frame was.
-  async listen(sink = 'a') {
-    this.parts = []; let bytes = 0; this.zero = Infinity
-    this.rec = spawn('parec', ['--latency-msec=10', '--format=float32le', '--rate=48000', '--channels=1', '-d', sink + '.monitor'], { env: this.env })
-    await new Promise(ok => this.rec.stdout.on('data', d => { const t = now(); this.parts.push(d); bytes += d.length; this.zero = Math.min(this.zero, t - bytes / 4 / RATE * 1e9); ok() }))
+  /// Whoever listens closely makes the sound server work in small blocks of `ms`. With 100 it does as it likes.
+  async listen(sink = 'a', ms = 10) {
+    this.parts = []; this.bytes = 0; this.zero = Infinity
+    this.rec = spawn('parec', [`--latency-msec=${ms}`, '--format=float32le', '--rate=48000', '--channels=1', '-d', sink + '.monitor'], { env: this.env })
+    this.all.push(this.rec); await new Promise(ok => this.rec.stdout.on('data', d => { const t = now(); this.parts.push(d); this.bytes += d.length; this.zero = Math.min(this.zero, t - this.bytes / 4 / RATE * 1e9); ok() }))
   }
   heard() { const b = Buffer.concat(this.parts); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~3))) }
   /// Every chirp: when it was heard, and the number of its second.
@@ -47,7 +71,7 @@ export class Room {
   tones(fast) {
     const x = this.heard(), W = 480, f = [3000, 1200, 2400], e = (i, hz, w = W) => { let a = 0, b = 0; for (let k = 0; k < w; k++) { a += x[i + k] * Math.cos(2 * Math.PI * hz * k / RATE); b += x[i + k] * Math.sin(2 * Math.PI * hz * k / RATE) } return (a * a + b * b) / w / w }
     const found = []
-    for (let i = 0; i + .6 * RATE / .5 < x.length; i += 48) {
+    for (let i = 0; i + .2 * RATE < x.length; i += 48) {
       if (e(i, 3000) < .002) continue
       let sum = 0, by = 0, j = i; for (; j < i + .16 * RATE; j += 48) { const v = e(j, 3000); if (v > .0005) { sum += v; by += v * (j + W / 2) } }
       const mid = by / sum, t = this.zero + mid / RATE * 1e9, sp = fast(t); let s = 0
@@ -56,12 +80,32 @@ export class Room {
     }
     return found
   }
-  close() { this.rec?.kill(); this.server?.kill(); rmSync(this.dir, { recursive: true, force: true }) }
+  /// Waits until the recording has come this many milliseconds further than now.
+  async further(ms) { const to = now() + ms * 1e6; while (this.zero + this.bytes / 4 / RATE * 1e9 < to) await sleep(10) }
+  after(film, i) { return (this.zero + i / RATE * 1e9 - film.began()) / 1e6 }
+  close() { for (const p of this.all.reverse()) p.kill('SIGKILL'); rmSync(this.dir, { recursive: true, force: true }) }
 }
-/// Runs the trial program and gives back what it said about the film.
-export function play(bin, room, file, what) {
-  const p = spawn(bin, [file, ...what], { env: room.env, stdio: ['ignore', 'pipe', 'inherit'] }); let out = ''; p.stdout.on('data', d => { out += d })
-  return { p, done: new Promise(ok => p.on('exit', (code, sig) => ok({ code, sig, lines: out.trim().split('\n').map(l => l.split(' ').map(Number)) }))) }
+/// Plays a file with `clients/sound`. It says where the film is, whenever that changes. `what` is a list like `3000:hold`.
+export function play(room, file, what) {
+  const p = spawn(process.env.PEEBEE_SOUND ?? join(dirname(fileURLToPath(import.meta.url)), '../build/peebee-sound'), [file, ...what], { env: room.env, stdio: ['ignore', 'pipe', 'inherit'] }); let out = ''; p.stdout.on('data', d => { out += d })
+  const lines = () => out.trim().split('\n').filter(Boolean).map(l => l.split(' ').map(Number)), at = t => lines().findLast(l => l[0] <= t)
+  return { p, lines, began: () => lines()[0][0],
+    /// Waits until this many milliseconds after the film began.
+    async at(ms) { while (!lines().length) await sleep(5); await sleep(Math.max(0, (lines()[0][0] - now()) / 1e6 + ms)) }, done: new Promise((ok, no) => p.on('exit', (code, sig) => code === 0 ? ok() : no(Error(`the player ended with ${sig ?? code}`)))),
+    /// How fast the film went at `t`, and which moment of it the picture showed, in seconds.
+    fast: t => at(t)?.[2] ?? 1, shown: t => { const l = at(t); return l && l[1] / 1e6 + (t - l[0]) / 1e9 * l[2] } }
 }
-/// Which moment of the film the picture showed at `t`, in seconds.
-export const shown = (lines, t) => { const l = lines.findLast(l => l[0] <= t); return l && (l[1] / 1e6 + (t - l[0]) / 1e9 * l[2]) }
+/// How far the sound was ahead of the picture at each mark, in milliseconds of the film. Which second it is has to be right too.
+export const apart = (marks, film) => marks.map(m => ({ ...m, off: (m.second + (m.mid ? .03 : 0) - film.shown(m.at)) * 1000, after: (m.at - film.began()) / 1e6 }))
+/// Where a steady tone of `hz` bends more sharply than it can, in milliseconds after the film began.
+export function clicks(room, film, { hz = 220, loud = .5 } = {}) {
+  const x = room.heard(), w = 2 * Math.PI * hz / RATE, most = loud * w * w + 2 * loud / 240, found = []
+  for (let i = 2; i < x.length; i++) if (Math.abs(x[i] - 2 * x[i - 1] + x[i - 2]) > most) { const t = room.after(film, i); if (!found.length || t - found.at(-1) > 3) found.push(Math.round(t)) }
+  return found
+}
+/// From when to when there was sound, in milliseconds after the film began.
+export function loud(room, film) {
+  const x = room.heard(), out = []; let on = false
+  for (let i = 0; i + 240 < x.length; i += 48) { let p = 0; for (let k = 0; k < 240; k++) p = Math.max(p, Math.abs(x[i + k])); if (p > .02 !== on) { on = !on; if (on) out.push([room.after(film, i + 240)]); else out.at(-1).push(room.after(film, i)) } }
+  return out
+}
