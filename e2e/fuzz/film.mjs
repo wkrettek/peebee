@@ -82,6 +82,11 @@ try {
     // Clear the length of the first NAL unit in frame 30, leaving the file index intact.
     bytes.writeUInt32BE(0, +packets[30].pos)
     writeFileSync(broken, bytes)
+    execFileSync(pressure, [REAL, broken, 'hole'], { timeout: 15000 })
+    // Frame 315 in the first damaged group used to show 303 without NEAREST.
+    go('--to 13125000 --blocks 4', 1, join(dir, 'damaged.mp4'))
+    // A broken H.264 reference made frame 912 look like 908 (seed 1).
+    go('--to 38021482 --blocks 16', 1, join(dir, 'damaged.mp4'))
     go('--to 1240000 --blocks 4', 1, broken)
     go('--to 2500000 --blocks 4', 1, broken)
   }

@@ -223,6 +223,9 @@ static int discover(Film *f, int announce) {
      * and exact slot capacity are checked separately before copying out. */
     f->codec->max_pixels = (int64_t)(limits.open.max_width + 128) * (limits.open.max_height + 128);
     f->codec->thread_count = 1;
+    // H.264 can otherwise conceal broken references and return an
+    // unmarked duplicate. Let decode_to recover at a clean keyframe.
+    if (p->codec_id == AV_CODEC_ID_H264) f->codec->err_recognition |= AV_EF_EXPLODE;
     f->codec->pkt_timebase = f->video->time_base;
     if (avcodec_open2(f->codec, decoder, NULL) < 0) return 0;
     f->packet = av_packet_alloc();
@@ -350,15 +353,14 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     AVStream *v = f->video;
     int64_t when;
     if (target < 0 || __builtin_add_overflow(target, f->origin, &when)) return 0;
-    int past_end = s->duration > 0 && target >= s->duration;
-    if (past_end) {
-        target = s->duration - 1;
-        if (__builtin_add_overflow(target, f->origin, &when)) return 0;
-    }
+    // A Matroska duration can equal the last frame's timestamp. Seek
+    // inside the file, but decode up to the original goal, including it.
+    if (s->duration > 0 && target >= s->duration &&
+        __builtin_add_overflow(s->duration - 1, f->origin, &when)) return 0;
     int64_t ts = av_rescale_q_rnd(when, AV_TIME_BASE_Q, v->time_base, AV_ROUND_DOWN);
     int before_first = v->start_time != AV_NOPTS_VALUE &&
         when < av_rescale_q(v->start_time, v->time_base, AV_TIME_BASE_Q);
-    f->nearest = past_end;
+    f->nearest = 0;
     if (before_first) ts = v->start_time;
 
     /* A transport-stream byte hint names a safe point from the server.
@@ -382,8 +384,13 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     }
     if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
     int result = decode_to(f, target, before_first);
-    if (result == OVERSHOT && earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0)
+    // Missing references on the leading B frames of an open GOP can
+    // look like damage. Try the earlier key before settling for NEAREST.
+    if ((result == OVERSHOT || (result == FOUND && f->nearest && f->time > target)) &&
+        earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
+        f->nearest = 0;
         result = decode_to(f, target, 0);
+    }
     return result == FOUND;
 }
 
@@ -492,6 +499,9 @@ static void *decode(void *unused) {
         if (found && current) outstanding[slot] = ++number;
         pthread_mutex_unlock(&lock);
         if (!current) continue;
+        int past_end = found && f.format->duration > 0 &&
+            next.goal.at_us >= f.format->duration && f.time < next.goal.at_us;
+        if (past_end) f.nearest = 1;
         if (!found) {
             trouble(next.run, FILM_CORRUPT);
         } else if (!picture(&f, slot, number)) {
@@ -499,7 +509,7 @@ static void *decode(void *unused) {
             outstanding[slot] = 0;
             pthread_mutex_unlock(&lock);
             trouble(next.run, FILM_UNSUPPORTED);
-        } else if (f.format->duration > 0 && next.goal.at_us >= f.format->duration) {
+        } else if (past_end) {
             put((FilmMessage){ .kind = FILM_END, .run = next.run, .end.cursor = FILM_VIDEO });
         }
     }

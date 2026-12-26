@@ -140,6 +140,20 @@ int main(int argc, char **argv) {
         send_message((FilmMessage){ .kind = FILM_HAVE, .have = { .loan = ++loan } });
         m = read_message();
         assert(m.kind == FILM_BACK && m.back.loan == loan);
+    } else if (!strcmp(argv[3], "hole")) {
+        // Frame 30 cannot be decoded. Frame 29 is exact just before the
+        // hole and only a substitute at the hole. Later, frame 48 is closer.
+        until(FILM_READY, &loan);
+        const int64_t goals[] = { 1240000, 1250000, 1708333, 2000000 };
+        const int64_t times[] = { 1208333, 1208333, 2000000, 2000000 };
+        for (unsigned i = 0; i < 4; ++i) {
+            jump(i + 1, goals[i]);
+            FilmMessage m = until(FILM_PICTURE, &loan);
+            assert(m.run == i + 1 && (m.picture.flags & FILM_FINAL));
+            assert(m.picture.at_us == times[i]);
+            assert(!!(m.picture.flags & FILM_NEAREST) == (i == 1 || i == 2));
+            send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
+        }
     } else if (interrupt || stall) {
         until(FILM_READY, &loan);
         uint64_t before = loan;
