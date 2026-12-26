@@ -117,6 +117,7 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
             w = moved(w, at ?? length, length, st.settings)
         }
     }
+    if w.played && !old.played && moment != .Start { peebee.plugins.tell(mut st, "film.finished", .Some(user), [id]) }
     if moment == .Progress && w.played == old.played {
         st.move_position(user, id, w)
         return peebee.status(204)

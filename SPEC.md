@@ -227,6 +227,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |
+| MOVE-5310 | A signed-in app can open a film, episode or show from a card it kept from Jellyfin. Its old ID gives the details and ancestors of the same item by path, with Peebee's ID and the viewer's current limits. It gives no public picture. This survives a restart. |
 
 ### Updating
 
@@ -272,7 +273,7 @@ names, users and what anyone watches are never sent.
 | SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |
 | SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
 | SYS-744 | The languages and countries to choose from come with their ISO codes. |
-| SYS-745 | There are no plugins, so those lists are empty. |
+| SYS-745 | Without plugins their list is empty, and so are the lists of packages and repositories. |
 | SYS-746 | An administrator sees the scan of all libraries as a task (`/ScheduledTasks`): whether it runs, when it last began and ended, and how that went, also after a restart. They can start it and stop it. What a stopped scan found is left for the next one. |
 | SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
 | SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
@@ -308,7 +309,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-5 | Requests for things the library lacks return an empty list. This includes extras, trailers, theme songs and live TV. |
 | APPS-1130 | A player that is paused may say that it is still there (`/Sessions/Playing/Ping`). |
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
-| APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
+| APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from and which genres they have (`/Items/Filters`, `/Items/Filters2`), and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
 | APPS-170 | A date in a request may leave out the time, the seconds or the zone: `2025-12-25`, `2025-12-25T10:00`. Without a zone it is UTC. Anything that isn't a date is 400. |
 | APPS-171 | An app may leave out the quotes in its `Authorization` header, and may write a field's name in a request with a small first letter: `userName` for `UserName`. Kodi's does both. |
@@ -431,6 +432,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 | DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
 | DIFF-5170 | A DVD with a short film and something else on it, such as a trailer | plays the first file of each title, one after the other | the largest title, to its end | The film is what one wants to see |
+| DIFF-1290 | Plugins | .NET programs, which may do anything on the machine | small programs in Lua, which may do only what they say and an administrator agreed to | .NET programs can't run here. A plugin comes from a stranger |
 
 ### Browsing
 
@@ -650,6 +652,20 @@ running time.
 
 ---
 
+### Plugins
+
+A plugin is a folder in `plugins` in the data folder, with `plugin.toml`, which says what it is and what it needs, and `main.lua`. The guide is [docs/plugins.md](docs/plugins.md).
+
+| ID | Behaviour |
+|---|---|
+| PLUG-1 | `/Plugins` lists the plugins as Jellyfin does its own, with what each may do in plain words. A new one is disabled until an administrator enables it, and only administrators may do any of this. What it brings along itself can't enable it. |
+| PLUG-2 | An enabled plugin hears of what it wants to hear: a film started, stopped or finished, something new in the library, someone signed in, a user added, the server started. Each event says who and what. |
+| PLUG-3 | It reads the library, and hears who watches what, only if it says so and an administrator agreed. If a new version wants more, it is disabled until an administrator agrees again, also if the settings were written by hand. |
+| PLUG-4 | It reaches only the websites it names, also after a redirect, and never this computer or the home network, unless the administrator allows that address. |
+| PLUG-5 | Its settings can be read and changed. A secret one is never shown again, and an empty one in its place changes nothing. |
+| PLUG-6 | One that hangs, takes too much memory or fails is ended, and nobody else notices. After five failures in a row it is stopped, `/Plugins` says so, and the log says why. |
+| PLUG-7 | What it logs is in the server's log, with its name. A changed file counts from the next event on. Deleting one takes its folder and its settings away, and nothing else. |
+
 ### Live updates
 
 An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes made elsewhere.
@@ -857,6 +873,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films or shows, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" on the home screen. Nobody else does. |
+| APP-710 | In People an administrator can add someone with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
 | APP-800 | Administrators have "People" on the home screen, which lists everybody with their limits in a few words. Nobody else has it. |
 | APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |
 | APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
@@ -870,8 +887,10 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. Playlists and collections aren't libraries, and have no button yet. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. "Playlists" and "Collections" have a button as soon as there is one to see. |
+| APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
+| APP-790 | On the web a music library lists albums. An album shows its songs in track order. Play the album or start with a song. When a song ends the next one plays, and after the last the album is back. Back during a song stops it. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type. With none, it says "Nothing found". |
 | APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
@@ -974,6 +993,8 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
 | APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
+| APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
+| APP-12206 | What most people want on a screen is its one bright button: "Sign in", "Create account", "Add library" once a folder is chosen, and on a film's page "Play", or "Resume" if it was begun. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
