@@ -25,6 +25,11 @@ fn App.ask_list(mut a: App, id: str, kind: ListKind) {
     a.ask_for("page/$id", "/Items/$id?$user")
 }
 
+/// Whether `id` is a library, which can be sorted. A list has its own order.
+fn App.sorts(a: App, id: str) -> bool {
+    !a.lists.contains(id) && !a.views.any({ v => v.id == id && (v.kind == "playlists" || v.kind == "boxsets") })
+}
+
 /// Tells the copies of a film in a playlist apart, which may have one several times.
 fn number_copies(mut items: Vec<Item>) {
     let seen: Map<str, u64> = Map.new()

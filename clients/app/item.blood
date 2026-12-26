@@ -209,7 +209,7 @@ fn App.enter(mut a: App) {
                 a.look()
             }
         }
-        .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_for("library/$id", "/Items?$user&parentId=$id&sortBy=SortName") }
+        .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_for("library/$id", a.library_path(id)) }
         .Page { id } => {
             a.ask_for("page/$id", "/Items/$id?$user")
             let show = a.item(id) is .Some(i) && i.kind == "Series" || a.shelf("show/$id") is .Some(_) || a.expects(.Shelf { key: "show/$id" })
