@@ -342,6 +342,30 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await app.key('escape'); await app.see('Shows', { role: 'button' })
 })
 
+if (CLIENT === 'web') {
+  scenario('APP-790 play an album, then start with a song', async () => {
+    const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
+    assert.equal((await api.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
+      LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
+        TypeOptions: types.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
+    })).status, 204)
+    try {
+      const songs = async () => (await api.items('recursive=true&includeItemTypes=Audio')).Items
+      await scan(api, 'four songs', async () => (await songs()).filter(i => i.RunTimeTicks > 0).length === 4)
+      await home(); await library('Records')
+      await app.click('Low Water', 'button')
+      await app.click('Play album', 'button')
+      await app.see('Sand Flats', { role: 'heading' }); await moves()
+      await app.see('The Ferry', { role: 'heading', ms: 15000 }); await moves()
+      await app.see('Play album', { role: 'button', ms: 15000 })
+      await app.click('Back', 'button'); await app.click('Wind Map', 'button')
+      await app.click('East Wind', 'button')
+      await app.see('East Wind', { role: 'heading' }); await moves()
+      await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+    } finally { await api.del('/Library/VirtualFolders?name=Records') }
+  })
+}
+
 // --- playing ----------------------------------------------------------------------------------
 scenario('APP-20 Play shows the film and the time moves', async () => {
   await home(); await play('Red Tide'); await shows('Red Tide'); await moves()

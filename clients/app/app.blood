@@ -274,6 +274,7 @@ pub enum Msg {
 
 pub struct App {
     pub host: Host
+    music: bool = false
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
     pub server: ui.TextField = ui.TextField {}
@@ -360,6 +361,7 @@ pub struct App {
 
 pub fn App.start(move host: Host) -> App {
     let a = App { host }
+    a.music = plays_songs(a.host.can)
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
@@ -713,6 +715,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                     // There is no screen for playlists and collections yet.
                     if items.at_view(i) is .Some(x) && text(x, "CollectionType") != "playlists" && text(x, "CollectionType") != "boxsets" { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
+                if a.music && a.screen() is .Library { name, .. } && name.is_empty() { a.enter() }
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }

@@ -10,6 +10,9 @@ export function abilities() {
   const boxes = { 'mp4,m4v,mov': 'video/mp4', webm: 'video/webm', mkv: 'video/x-matroska' }
   const can = (type, codecs) => Object.keys(codecs).filter(c => sure(`${type}; codecs="${codecs[c]}"`))
   const direct = Object.entries(boxes).map(([Container, type]) => ({ Container, Type: 'Video', VideoCodec: can(type, video).join(), AudioCodec: can(type, audio).join() })).filter(p => p.VideoCodec)
+  for (const [Container, type] of [['mp3', 'audio/mpeg'], ['flac', 'audio/flac']]) {
+    if (v.canPlayType(type)) direct.push({ Type: 'Audio', Container, AudioCodec: Container })
+  }
   // More than 8 bits a colour is a different decoder.
   const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
   const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
