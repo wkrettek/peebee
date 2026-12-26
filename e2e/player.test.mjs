@@ -176,9 +176,11 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   await app.click('Other', 'button'); eye.seen.length = 0; await room.listen(); await app.click('Resume from 3:23', 'button')
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
-    const n = Math.round(to % 20 * 24), right = s => Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
+    const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
     const from = shown().findIndex(right), tops = shown().slice(from).map(s => s.top); assert.ok(shown().slice(0, from).every(s => s.top <= n && s.top > n - 145 || s.t < at + 100), `${what}: ${shown().slice(0, from).map(s => s.top)} before ${n}`)
     assert.ok(tops.slice(1).every((t, i) => t > tops[i] && t < tops[i] + 4), `${what}: ${tops}`); all.push(...shown()); eye.seen.length = 0
+    // FFmpeg takes a time that lies over a minute before the first one for a clock that has begun anew.
+    const says = await app.position(); assert.ok(says > to - 1 && says < to + 6, `${what}: the app says ${says}`)
   }
   let at = 0; const go = async (to, what) => { const b = await app.see('Position').catch(async () => { eye.tell('move 640 300', 'move 660 310'); return await app.see('Position') }), x = Math.round(b.x + 7 + (b.w - 14) * to / 320); eye.seen.length = 0; at = await eye.press(`move ${x} ${Math.round(b.y + b.h / 2)}`, 'click'); await here(what, (x - b.x - 7) / (b.w - 14) * 320) }
   await here('where it was left', 203.3)

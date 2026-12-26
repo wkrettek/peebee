@@ -378,6 +378,10 @@ static int open_film(AVFormatContext **format, Reader *reader) {
     uint8_t *buffer = av_malloc(FILM_BLOCK_BYTES);
     if (!s || !buffer) return 0;
     s->max_streams = FILM_MAX_TRACKS;
+    /* Only a film in pieces says its start. What comes first there can lie far
+     * behind what comes later, and FFmpeg would take that for a clock that has
+     * begun anew, as a recording's does. */
+    if (limits.open.start_known) s->correct_ts_overflow = 0;
     s->pb = avio_alloc_context(buffer, FILM_BLOCK_BYTES, 0, reader, read_block, NULL, seek_byte);
     return s->pb && avformat_open_input(format, NULL, NULL, NULL) >= 0 &&
         avformat_find_stream_info(*format, NULL) >= 0;
