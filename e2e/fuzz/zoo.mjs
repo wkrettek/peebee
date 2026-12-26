@@ -1,0 +1,129 @@
+// APP-60, APP-1691. Each picture in order and then 200 jumps, against
+// FFmpeg's own presentation times and hashes. No downloaded films.
+// e2e/run.sh zoo [--seed N] [--keep] [film ...]    e.g. e2e/run.sh zoo --keep hevc.mkv
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { parseArgs } from 'node:util'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const root = join(import.meta.dirname, '../..'), helper = join(root, 'build/peebee-film')
+if (!existsSync(helper)) throw Error('build the helper with clients/film/build.sh first')
+const h = 'libx264', hevc = 'libx265 -preset ultrafast -x265-params pools=none:frame-threads=1:log-level=error'
+const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'
+const films = {
+  'plain.mp4': h, 'plain.mkv': h, 'plain.mov': h, 'plain.ts': h, 'plain.m2ts': h, 'plain.flv': h,
+  'ten.mkv': h + ' -pix_fmt yuv420p10le', 'ten.mp4': h + ' -pix_fmt yuv420p10le',
+  'hevc.mp4': hevc, 'hevc.mkv': hevc, 'hevc.ts': hevc,
+  'hevc10.mkv': hevc + ' -pix_fmt yuv420p10le', 'hevc10.mp4': hevc + ' -pix_fmt yuv420p10le',
+  'hevc12.mkv': hevc + ' -pix_fmt yuv420p12le',
+  'av1.mp4': av1, 'av1-10.mkv': av1 + ' -pix_fmt yuv420p10le', 'av1.mkv': av1, 'av1.webm': av1,
+  'vp8.webm': 'libvpx', 'vp9.webm': vp9, 'vp9.mkv': vp9, 'vp9.mp4': vp9,
+  'mpeg2.ts': 'mpeg2video', 'mpeg2.mkv': 'mpeg2video', 'mpeg2.m2ts': 'mpeg2video',
+  'xvid.avi': 'mpeg4 -vtag XVID', 'divx.avi': 'mpeg4 -vtag DIVX', 'mpeg4.mp4': 'mpeg4',
+  'old.wmv': 'wmv2', 'camera.avi': 'mjpeg', 'camera.mov': 'mjpeg', 'theora.ogv': 'libtheora',
+  'uneven.mkv': h + ' -vf setpts=PTS+floor(N/5)*3 -fps_mode passthrough',
+  'wide.mp4': h + ' -vf setsar=4/3', 'turned.mov': h, 'late.ts': h + ' -output_ts_offset 7',
+  'fields.ts': 'mpeg2video -flags +ilme+ildct -top 1',
+  'odd.avi': 'mpeg4 -vf crop=95:63:0:0:exact=1', 'odd.webm': vp9 + ' -vf crop=95:63:0:0:exact=1',
+  'crop.mp4': h + ' -bsf:v h264_metadata=crop_right=4:crop_bottom=2',
+  'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
+}
+const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
+const { values, positionals: names } = parseArgs({ allowPositionals: true, options: {
+  quick: { type: 'boolean' }, keep: { type: 'boolean' }, seed: { type: 'string', default: '349' },
+} })
+if (!Number.isSafeInteger(+values.seed)) throw Error('expected a seed number')
+const dir = mkdtempSync(join(tmpdir(), 'zoo-')), driver = join(dir, 'read')
+const ff = (...args) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-threads', '1', ...args], { timeout: 15000 })
+function make(name, file) {
+  if (!Object.hasOwn(films, name)) throw Error('unknown film')
+  const src = ['-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=0.8']
+  const opts = ['-threads:v', '1', '-g', '8', '-c:v', ...films[name].split(' ')]
+  if (name === 'tracks.mkv') {
+    src.push('-f', 'lavfi', '-i', 'color=blue:s=64x48:d=0.8', '-f', 'lavfi', '-i', 'sine=d=0.8',
+      '-map', '0:v', '-map', '1:v', '-map', '2:a', '-map', '2:a', '-c:a', 'aac', '-disposition:v:0', 'default')
+  }
+  if (name === 'cover.mp4') {
+    src.push('-f', 'lavfi', '-i', 'color=red:s=64x64:d=0.04', '-map', '0:v', '-map', '1:v')
+    opts.push('-c:v:1', 'mjpeg', '-disposition:v:1', 'attached_pic')
+  }
+  if (name === 'unindexed.avi') writeFileSync(file, ff(...src, ...opts, '-f', 'avi', 'pipe:1'))
+  else if (name === 'turned.mov') {
+    ff(...src, ...opts, file + '.mov')
+    ff('-display_rotation:v:0', '90', '-i', file + '.mov', '-c', 'copy', file)
+  } else ff(...src, ...opts, file)
+}
+
+// Keep the original pixel layout, including high bit depth, and use the
+// same clock as the player. V excludes a cover picture.
+function trial(name) {
+  const file = join(dir, name)
+  make(name, file)
+  const { streams } = JSON.parse(execFileSync('ffprobe', ['-v', 'error',
+    '-show_streams', '-of', 'json', file], { timeout: 10000 }))
+  const video = streams.filter(s => s.codec_type === 'video' && !s.disposition.attached_pic)
+  const { width, height, pix_fmt, sample_aspect_ratio, field_order, side_data_list } = video[0]
+  const angle = side_data_list?.find(x => x.rotation != null)?.rotation ?? 0
+  if (name === 'cover.mp4' && !streams.some(s => s.disposition.attached_pic) ||
+      name === 'tracks.mkv' && (video.length !== 2 || streams.filter(s => s.codec_type === 'audio').length !== 2) ||
+      name === 'turned.mov' && angle !== 90 || name === 'fields.ts' && field_order !== 'tt' ||
+      name === 'wide.mp4' && sample_aspect_ratio !== '4:3' || name.startsWith('odd.') && (width !== 95 || height !== 63) ||
+      name === 'crop.mp4' && (width !== 92 || height !== 62)) throw Error('missing fixture metadata')
+  const ref = ff('-copyts', '-start_at_zero', '-noautorotate', '-i', file, '-map', '0:V:0',
+    '-threads', '1', '-fps_mode', 'passthrough', '-enc_time_base', '1:1000000', '-f', 'framehash', '-').toString()
+  const frames = ref.split('\n').filter(l => l.startsWith('0,')).map(l => {
+    const [, , pts, , bytes, hash] = l.split(/,\s*/)
+    return { us: +pts, bytes: +bytes, hash }
+  })
+  if (!ref.includes('#tb 0: 1/1000000') || frames.length !== 20) throw Error('bad reference')
+  const goals = frames.map(f => f.us)
+  let seed = +values.seed
+  for (let i = 0; i < (values.quick ? 8 : 200); i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+    goals.push(Math.floor(seed / 2 ** 32 * frames.at(-1).us))
+  }
+  const r = spawnSync(driver, [helper, file, ...goals.map(String)], { timeout: 15000, maxBuffer: 16 << 20 })
+  if (r.error) throw r.error
+  if (r.status === 2 && !r.stdout.length) {
+    if (smoke.includes(name)) throw Error('required decoder refused')
+    return 'says no'
+  }
+  if (r.status !== 0) throw Error(r.stderr.toString().trim() || r.signal || 'helper refused')
+  let at = 0, bad = 0, first
+  const wrong = why => { bad++; first ??= why }
+  for (const [i, goal] of goals.entries()) {
+    const end = r.stdout.indexOf(10, at)
+    if (end < 0) throw Error('missing picture')
+    const line = r.stdout.toString('ascii', at, end)
+    at = end + 1
+    if (line.startsWith('trouble ')) { wrong(line + ' at ' + goal + ' us after ' + goals[i - 1]); continue }
+    const [us, flags, w, h, bits, layout, rotation, field, num, den] = line.split(' ').map(Number)
+    const format = ['', 'yuv420p', 'yuv422p', 'yuv444p'][layout] + (bits === 8 ? '' : bits + 'le')
+    if (w !== width || h !== height || format !== pix_fmt) throw Error('wrong size or pixel format')
+    const want = frames.findLast(f => f.us <= goal) ?? frames[0]
+    const pixels = r.stdout.subarray(at, at + want.bytes)
+    const hash = createHash('sha256').update(pixels).digest('hex')
+    if (us !== want.us || hash !== want.hash || (flags & 8) || Boolean(flags & 16) !== (goal < frames[0].us))
+      wrong('goal ' + i + ' at ' + goal + ' us, got ' + us + '/' + hash.slice(0, 12) + ', wanted ' + want.us + '/' + want.hash.slice(0, 12) + ', flags ' + flags)
+    else if (rotation !== (360 - angle) % 360) wrong('lost rotation')
+    else if (name === 'wide.mp4' && (!den || num * 3 !== den * 4)) wrong('lost sample aspect ratio')
+    else if (field_order === 'tt' && field !== 1) wrong('lost field order')
+    at += want.bytes
+  }
+  if (at !== r.stdout.length) throw Error('extra or missing bytes')
+  if (bad) throw Error(bad + '/' + goals.length + ' wrong, first ' + first)
+  return 'works'
+}
+
+try {
+  execFileSync(process.env.CC ?? 'cc', ['-std=gnu17', '-Wall', '-Wextra', '-O2', join(import.meta.dirname, 'zoo.c'), '-o', driver])
+  for (const name of values.quick ? smoke : names.length ? names : Object.keys(films)) {
+    try { console.log(name, trial(name)) }
+    catch (e) { console.log(name, 'broken', e.message); process.exitCode = 1 }
+  }
+} finally {
+  if (values.keep) console.log('Films in', dir)
+  else rmSync(dir, { recursive: true, force: true })
+}

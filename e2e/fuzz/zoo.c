@@ -1,0 +1,90 @@
+// Drive the real helper through the player's own socket and shared memory.
+// The small films fit in one block. Send the visible rows (without padding)
+// and the picture header to zoo.mjs before returning the picture.
+#include "../../clients/film/joint.c"
+#include <assert.h>
+#include <inttypes.h>
+#include <poll.h>
+#include <stdio.h>
+#include <sys/stat.h>
+
+enum { SLOT = 256 * 1024, SIDE = 192 };
+static uint64_t host;
+
+static void tell(FilmMessage m) {
+    m.version = FILM_VERSION;
+    assert(peebee_joint_send(host, (uint8_t *)&m, sizeof m) == 1);
+}
+
+static void copy(FilmMessage m) {
+    const typeof(m.picture) p = m.picture;
+    assert(p.width && p.width <= SIDE && p.height && p.height <= SIDE && !p.slot);
+    assert(p.bits == 8 || p.bits == 10 || p.bits == 12);
+    assert(p.layout >= FILM_YUV420P && p.layout <= FILM_YUV444P);
+    printf("%" PRId64 " %u %u %u %u %u %u %u %u %u\n", p.at_us, p.flags, p.width, p.height,
+           p.bits, p.layout, p.rotation, p.field, p.sar_num, p.sar_den);
+    for (unsigned i = 0; i < 3; i++) {
+        unsigned w = i && p.layout != FILM_YUV444P ? (p.width + 1) / 2 : p.width;
+        unsigned h = i && p.layout == FILM_YUV420P ? (p.height + 1) / 2 : p.height;
+        unsigned bytes = w * (p.bits > 8 ? 2 : 1);
+        assert(p.stride[i] >= bytes);
+        for (unsigned y = 0; y < h; y++) {
+            uint8_t row[SIDE * 2];
+            uint64_t at = p.offset[i] + (uint64_t)y * p.stride[i];
+            assert(!peebee_joint_look(host, at, row, bytes));
+            assert(fwrite(row, 1, bytes, stdout) == bytes);
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    assert(argc > 3);
+    struct stat file;
+    int fd = open(argv[2], O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0 && !fstat(fd, &file) && file.st_size > 0 && file.st_size <= FILM_BLOCK_BYTES);
+    uint8_t film[FILM_BLOCK_BYTES];
+    assert(read(fd, film, file.st_size) == file.st_size);
+    close(fd);
+    host = peebee_joint_new(1);
+    assert(host && !peebee_joint_put(host, 0, 0, film, file.st_size));
+    assert(!peebee_joint_start(host, (uint8_t *)argv[1], strlen(argv[1]), SLOT, 1));
+    tell((FilmMessage){ .kind = FILM_OPEN, .open = { .size = file.st_size, .blocks = 1,
+        .pictures = 1, .picture_bytes = SLOT, .sound_frames = 1, .max_width = SIDE, .max_height = SIDE } });
+    struct pollfd sock = { .fd = peebee_joint_socket(host), .events = POLLIN };
+    uint64_t run = 0, loan = 0;
+    for (;;) {
+        FilmMessage m;
+        assert(poll(&sock, 1, 3000) == 1);
+        assert(peebee_joint_receive(host, (uint8_t *)&m, sizeof m) == sizeof m && m.version == FILM_VERSION);
+        switch (m.kind) {
+        case FILM_NEED:
+            assert(m.need.byte < (uint64_t)file.st_size && !m.need.file);
+            tell((FilmMessage){ .kind = FILM_HAVE, .run = m.run,
+                .have = { .loan = ++loan, .valid = file.st_size, .cursor = m.need.cursor } });
+            continue;
+        case FILM_BACK: case FILM_KIND: case FILM_END: continue;
+        case FILM_READY: assert(!run); break;
+        case FILM_TROUBLE:
+            if (run <= 1 && m.trouble.code == FILM_UNSUPPORTED) {
+                peebee_joint_free(host);
+                return 2;
+            }
+            assert(run && m.run == run && m.trouble.scope == FILM_THIS_RUN);
+            printf("trouble %u\n", m.trouble.code);
+            break;
+        case FILM_PICTURE:
+            assert(run && m.run == run && (m.picture.flags & FILM_FINAL));
+            copy(m);
+            tell((FilmMessage){ .kind = FILM_FREE, .run = run, .release.picture = m.picture.picture });
+            break;
+        default: assert(0);
+        }
+        if (run == (uint64_t)argc - 3) break;
+        int64_t to = strtoll(argv[run + 3], NULL, 10);
+        run++;
+        tell((FilmMessage){ .kind = FILM_GOAL, .run = run, .goal = {
+            .voice = run, .at_us = to, .byte_hint = -1, .show = 1, .track = -1 } });
+    }
+    peebee_joint_free(host);
+    return 0;
+}

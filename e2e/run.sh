@@ -22,6 +22,7 @@
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh loans                     check shared film blocks across jumps in the Linux player model
+#   e2e/run.sh zoo [--seed N] [--keep] [film ...]   frames and jumps against FFmpeg
 #   e2e/run.sh play [--order ordered|seek|random] [NAME ...]   films of every kind, played as several devices
 #   e2e/run.sh perf                      the saved measurements against their targets
 # An ID is an area (AUTH) or one behaviour (AUTH-3). e2e/jellyfin-passed records what Jellyfin passed.
@@ -33,6 +34,11 @@ for id in "$@"; do case "$id" in --*) continue ;; *-*) one="$id" ;; *) one="$id-
 run() { # FILE
   if [ -n "$pattern" ]; then node --test --test-reporter=spec --test-name-pattern="\\b($pattern)\\b" "$1"; else node --test --test-reporter=spec "$1"; fi
 }
+# Keep the stand-in trial usable without the real decoder.
+if [ "$what" = film ] && [ -x ../build/peebee-film ]; then
+  # Still run the core tests if a film goes wrong.
+  if [ -n "${FILM_NIGHT:-}" ]; then node fuzz/zoo.mjs --seed "$FILM_NIGHT"; else node fuzz/zoo.mjs --quick; fi || trap 'exit 1' EXIT
+fi
 case "$what" in
   spec) node check-spec.mjs && ../tools/version.sh >/dev/null ;;
   compare) node fuzz/compare.mjs "$@" ;;
@@ -49,10 +55,12 @@ case "$what" in
     day="${1:-$(($(date +%s) / 86400))}"
     turns=$(grep -c '^[a-z]' fuzz/nightly); turn=$(grep '^[a-z]' fuzz/nightly | sed -n "$((day % turns + 1))p")
     echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
+    if [ "$turn" = film ]; then export FILM_NIGHT="$day"; fi
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
   crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
   loans) node fuzz/loans.mjs ;;
+  zoo) node fuzz/zoo.mjs "$@" ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   move) TARGET=jellyfin node move.mjs ;;
