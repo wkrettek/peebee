@@ -101,6 +101,8 @@ pub fn say_goal(g: Goal) -> std.bytes.Bytes {
     b.push_u32_le(match g.track { .Some(n) => small(n), .None => 4294967295 })
     finish(move b)
 }
+/// The film plays on from the picture of this run: the ones after it may come, in their order.
+pub fn say_show(run: u64) -> std.bytes.Bytes { finish(begin(3, run)) }
 pub fn say_have(run: u64, loan: u64, cursor: Cursor, file: u64, block: u64, slot: u64, valid: u64, ends: bool) -> std.bytes.Bytes {
     let b = begin(5, run)
     b.push_u64_le(loan)
@@ -118,6 +120,21 @@ pub fn say_past_end(run: u64, cursor: Cursor, file: u64, block: u64) -> std.byte
 pub fn say_free(run: u64, picture: u64) -> std.bytes.Bytes {
     let b = begin(8, run)
     b.push_u64_le(picture)
+    finish(move b)
+}
+
+/// The sound before `place` was taken out of the ring, or isn't wanted any more.
+pub fn say_heard(run: u64, place: u64) -> std.bytes.Bytes {
+    let b = begin(9, run)
+    b.push_u64_le(place)
+    finish(move b)
+}
+/// Another sound track, or the usual one, from `at_us` on. The pictures go on.
+pub fn say_track(run: u64, voice: u64, at_us: i64, track: Option<u64>) -> std.bytes.Bytes {
+    let b = begin(4, run)
+    b.push_u64_le(voice)
+    b.push_u64_le(bits(at_us))
+    b.push_u32_le(match track { .Some(n) => small(n), .None => 4294967295 })
     finish(move b)
 }
 

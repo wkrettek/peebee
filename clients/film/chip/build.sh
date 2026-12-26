@@ -12,6 +12,8 @@ tools=$(cd "$tools" && pwd)
 # The same sources, which that script has checked, and its dav1d.
 v=$(sed -n 's/^v=//p' clients/film/build.sh)
 plain="$tools/film-$v-$(uname -m)-$(sha256sum clients/film/build.sh | cut -c1-16)"
+# What the plain helper can read, this one can too.
+same=$(sed -n '/--disable-everything/,/[^\\]$/p' clients/film/build.sh | tr -d '\\\n')
 prefix="$tools/film-chip-$v-$(uname -m)-$(cat clients/film/build.sh clients/film/chip/build.sh | sha256sum | cut -c1-16)"
 if [ ! -d "$prefix" ]; then
     work=$(mktemp -d "$tools/film.XXXXXXXX")
@@ -19,19 +21,18 @@ if [ ! -d "$prefix" ]; then
     tar -xf "$tools/dl/ffmpeg-$v.tar.xz" -C "$work"
     (
         cd "$work/ffmpeg-$v"
+        # shellcheck disable=SC2086
         PKG_CONFIG_PATH="$plain/lib/pkgconfig" ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
-            --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
+            --disable-avdevice --disable-avfilter --disable-swscale \
             --extra-cflags="-I$plain/include" --extra-ldflags="-L$plain/lib" \
-            --disable-everything --enable-demuxer=mov,matroska,mpegts,avi \
-            --enable-parser=h264,hevc,av1,vp9,aac,mpeg4video,mpegvideo --enable-libdav1d \
-            --enable-decoder=h264,hevc,libdav1d,av1,vp9,aac,mpeg4,mpeg2video --enable-libdrm --enable-vaapi \
+            $same --enable-parser=vp9 --enable-decoder=av1,vp9 --enable-libdrm --enable-vaapi \
             --enable-hwaccel=h264_vaapi,hevc_vaapi,vp9_vaapi,av1_vaapi,mpeg2_vaapi
         make -j"${JOBS:-2}" DESTDIR="$work/install" install
     )
     mv -T "$work/install" "$prefix"
 fi
-libs="$prefix/lib/libavformat.a $prefix/lib/libavcodec.a $prefix/lib/libavutil.a $plain/lib/libdav1d.a -lva -lva-drm -ldrm -lm -latomic"
+libs="$prefix/lib/libavformat.a $prefix/lib/libavcodec.a $prefix/lib/libswresample.a $prefix/lib/libavutil.a $plain/lib/libdav1d.a -lva -lva-drm -ldrm -lm -latomic"
 # shellcheck disable=SC2086
 cc -std=gnu11 -Wall -Wextra -O2 -pthread -I"$prefix/include" clients/film/chip/check.c $libs -o build/peebee-chip
 # shellcheck disable=SC2086

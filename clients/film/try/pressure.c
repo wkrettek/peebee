@@ -150,6 +150,28 @@ static void release(FilmMessage m) {
     send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
 }
 
+static void early_key(uint64_t *loan, const unsigned char *pixels) {
+    until(FILM_READY, loan);
+    jump(1, 1250000);
+    FilmMessage key = frame(loan, pixels, 1, 1, 0, 0);
+    assert(key.picture.flags == FILM_KEY);
+    FilmMessage exact = frame(loan, pixels, 1, 2, 30, FILM_FINAL);
+    assert(key.picture.slot != exact.picture.slot);
+    assert(pixels[key.picture.slot * SLOT_BYTES + 8 * 512 + 504] < 125);
+
+    // Keep the first slot on loan. The next goal has room for its final only.
+    jump(2, 2000000);
+    release(exact);
+    FilmMessage second = frame(loan, pixels, 2, 3, 48, FILM_FINAL);
+    assert(second.picture.slot == exact.picture.slot);
+    release(second);
+    release(key);
+
+    // One frame from the keyframe does not need a separate preview.
+    jump(3, 42000);
+    release(frame(loan, pixels, 3, 4, 1, FILM_FINAL));
+}
+
 static void follow(uint64_t *loan, const unsigned char *pixels) {
     until(FILM_READY, loan);
     // Between frames: the decoder has already seen 31 to settle on 30.
@@ -169,10 +191,12 @@ static void follow(uint64_t *loan, const unsigned char *pixels) {
     assert(c.picture.slot == b.picture.slot);
 
     // Replace the run while it is out of room. A stale SHOW has no effect.
-    jump(2, 83208000);
+    send_message((FilmMessage){ .kind = FILM_GOAL, .run = 2, .goal = {
+        .voice = 2, .at_us = 83208000, .byte_hint = -1, .show = 0, .track = -1 } });
     send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
     release(c);
     release(a);
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 2 });
     release(frame(loan, pixels, 2, 4, 1997, FILM_FINAL));
     // While paused with both slots free we still get only the loan back.
     send_message((FilmMessage){ .kind = FILM_HAVE, .have.loan = ++*loan });
@@ -188,19 +212,37 @@ static void follow(uint64_t *loan, const unsigned char *pixels) {
 }
 
 // Play a film of 240 numbered pictures to its end. Each has to be the next, whoever decodes it.
+// The sound reads too, so the block goes to one reader after the other.
 static void through(uint64_t *loan, const unsigned char *pixels) {
     until(FILM_READY, loan);
     jump(1, 0);
-    for (unsigned n = 0; n < 240; ++n) {
-        FilmMessage m = until(FILM_PICTURE, loan);
+    int64_t needs[2] = {-1, -1};
+    uint64_t runs[2] = {0};
+    int lent = 0;
+    for (unsigned n = 0;;) {
+        FilmMessage m = read_message();
+        if (m.kind == FILM_END && m.end.cursor == FILM_VIDEO) { assert(n == 240); return; }
+        if (m.kind == FILM_BACK) lent = 0;
+        if (m.kind == FILM_SOUND) send_message((FilmMessage){ .kind = FILM_HEARD, .run = 1, .heard.place = m.sound.place + m.sound.frames });
+        if (m.kind == FILM_NEED) needs[m.need.cursor] = m.need.byte, runs[m.need.cursor] = m.run;
+        for (unsigned c = 0; c < 2; ++c) {
+            if (lent || needs[c] < 0) continue;
+            const uint64_t block = needs[c] / FILM_BLOCK_BYTES;
+            ssize_t bytes = pread(film, input, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
+            assert(bytes > 0);
+            send_message((FilmMessage){ .kind = FILM_HAVE, .run = runs[c],
+                .have = { .loan = ++*loan, .block = block, .cursor = c, .valid = bytes } });
+            lent = 1;
+            needs[c] = -1;
+        }
+        if (m.kind != FILM_PICTURE) { assert(m.kind != FILM_TROUBLE); continue; }
         const unsigned char *row = pixels + m.picture.slot * TALL_BYTES + m.picture.offset[0] + 8 * m.picture.stride[0];
         unsigned drawn = 0;
         for (unsigned i = 0; i < 32; ++i) drawn = drawn * 2 + (row[16 * i + 8] > 125);
         assert(drawn == n && (m.picture.flags & (n ? FILM_FOLLOWING : FILM_FINAL)));
-        if (!n) send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
+        if (!n++) send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
         release(m);
     }
-    assert(until(FILM_END, loan).run == 1);
 }
 
 static int memory(const char *name, size_t bytes) {
@@ -219,15 +261,15 @@ int main(int argc, char **argv) {
     int dynamic = room || large_room;
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
     int playback = !strcmp(argv[3], "follow");
-    int tall = !strcmp(argv[3], "through");
-    unsigned slots = playback || tall ? 2 : 1, slot_bytes = tall ? TALL_BYTES : SLOT_BYTES;
+    int key = !strcmp(argv[3], "key"), tall = !strcmp(argv[3], "through");
+    unsigned slots = playback || key || tall ? 2 : 1, slot_bytes = tall ? TALL_BYTES : SLOT_BYTES, sound_frames = tall ? 48000 : 1;
     size_t capacity = dynamic ? FILM_POOL_BYTES : slots * slot_bytes;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
     assert(film >= 0 && fstat(film, &file) == 0 && file.st_size > 0);
     int blocks = memory("blocks", FILM_BLOCK_BYTES);
     int pictures = memory("pictures", capacity);
-    int sound = memory("sound", 8);
+    int sound = memory("sound", 8 * sound_frames);
     input = mmap(NULL, FILM_BLOCK_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, blocks, 0);
     void *pixels = mmap(NULL, capacity, PROT_READ, MAP_SHARED, pictures, 0);
     assert(input != MAP_FAILED && pixels != MAP_FAILED);
@@ -265,7 +307,7 @@ int main(int argc, char **argv) {
     send_message((FilmMessage){ .kind = FILM_OPEN, .open = {
         .size = file.st_size, .blocks = 1, .pictures = dynamic ? 0 : slots,
         .picture_bytes = dynamic ? 0 : slot_bytes,
-        .sound_frames = 1, .max_width = hevc ? 96 : 512, .max_height = hevc || tall ? 64 : 16 } });
+        .sound_frames = sound_frames, .max_width = hevc ? 96 : 512, .max_height = hevc || tall ? 64 : 16 } });
     if (dynamic) {
         FilmMessage track = until(FILM_KIND, &loan);
         assert(track.track_info.width == 512 && track.track_info.height == 16);
@@ -307,9 +349,12 @@ int main(int argc, char **argv) {
         int cpus = CPU_COUNT(&affinity);
         unsigned decoders = cpus > 4 ? 4 : cpus;
         until(FILM_READY, &loan);
-        assert(confined() == 2 + (decoders > 1 ? decoders : 0));
+        // One that reads messages, one for the pictures, one for the sound, and the decoder's own.
+        assert(confined() == 3 + (decoders > 1 ? decoders : 0));
         jump(1, 1250000);
         release(frame(&loan, pixels, 1, 1, 30, FILM_FINAL));
+    } else if (key) {
+        early_key(&loan, pixels);
     } else if (playback) {
         follow(&loan, pixels);
     } else if (hevc) {

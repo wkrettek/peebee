@@ -137,6 +137,15 @@ int64_t peebee_joint_put(uint64_t h, uint64_t slot, uint64_t at, const uint8_t *
   memcpy(J->film.at + slot * FILM_BLOCK_BYTES + at, what, n);
   return 0;
 }
+// Copies sound out of the ring, which goes round. 0, or -1 if it is more than there is.
+int64_t peebee_joint_sound(uint64_t h, uint64_t place, float *into, size_t n) {
+  const size_t all = J->sound.size / 8;
+  if (!J->sound.at || n / 2 > all) return -1;
+  const size_t at = place % all, first = n / 2 < all - at ? n / 2 : all - at;
+  memcpy(into, J->sound.at + at * 8, first * 8);
+  memcpy(into + first * 2, J->sound.at, (n / 2 - first) * 8);
+  return 0;
+}
 uint64_t peebee_joint_pictures(uint64_t h) { return (uint64_t)(uintptr_t)J->pictures.at; }
 // Copies out of the pictures. 0, or -1 if that isn't inside.
 int64_t peebee_joint_look(uint64_t h, uint64_t at, uint8_t *into, size_t n) {

@@ -78,6 +78,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   before(() => {
     execFileSync('cc', ['-std=gnu11', '-O1', '-pthread', join(root, 'clients/film/try/pressure.c'), '-o', join(dir, 'pressure')])
     execFileSync('ffmpeg', ['-v', 'error', '-i', join(dir, 'h264.mp4'), '-c', 'copy', join(dir, 'record.ts')])
+    execFileSync('ffmpeg', ['-v', 'error', '-i', join(dir, 'h264.mp4'), '-f', 'lavfi', '-i', 'sine=300:r=48000:d=10', '-c:v', 'copy', '-c:a', 'aac', '-bsf:a', 'noise=amount=2', join(dir, 'noise.mp4')])
   })
   after(() => process.env.KEEP ? console.log(dir) : rmSync(dir, { recursive: true, force: true }))
   /// Random jumps with the driver in this mood. `fetched` is how many pictures the driver gave, which it writes down itself.
@@ -93,15 +94,17 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
   }
   /// Plays it from the first picture to the last. Each has to be the next one. Gives how many the chip gave.
   const through = (name, mood) => {
-    const fetched = start(name === 'record.ts' ? 'h264.mp4' : name, mood), r = spawnSync(join(dir, 'pressure'), [helper, join(dir, name), 'through'], { encoding: 'utf8', timeout: 30000 })
+    const fetched = start(['record.ts', 'noise.mp4'].includes(name) ? 'h264.mp4' : name, mood), r = spawnSync(join(dir, 'pressure'), [helper, join(dir, name), 'through'], { encoding: 'utf8', timeout: 30000 })
     assert.equal(r.status, 0, `${name}, ${mood}: ${r.stderr}`); return fetched().length
   }
   test('APP-3505 jumps with pictures from the chip', () => {
     for (const name of Object.keys(kinds)) { const r = jumps(name, 'right', '--press 2 --hurry 30'); assert.equal(r.code, 0, `${name}: ${r.said}`); assert.ok(r.fetched.length >= 100, `${name}: only ${r.fetched.length} pictures came from the chip`) }
-    for (const name of [...Object.keys(kinds), 'record.ts']) assert.equal(through(name, 'right'), N)
+    // In noise.mp4 the sound is damaged, which is no reason to give up the chip.
+    for (const name of [...Object.keys(kinds), 'record.ts', 'noise.mp4']) assert.equal(through(name, 'right'), N, name)
   })
   test('APP-3506 the processor takes over when the chip fails, and nobody notices', () => {
-    for (const name of Object.keys(kinds)) for (const mood of ['nostart', 'nothing', 'notake', 'fail:0', 'fail:300', 'unfetched:0', 'unfetched:20']) { const r = jumps(name, mood); assert.equal(r.code, 0, `${name}, ${mood}: ${r.said}`); assert.ok(r.fetched.length <= 20, `${name}, ${mood}: ${r.fetched.length} from the chip`); assert.match(r.said, /, 1 helpers,/) }
+    for (const name of Object.keys(kinds)) for (const mood of ['nostart', 'nothing', 'notake', 'fail:0', 'fail:300', 'unfetched:0', 'unfetched:20']) { const r = jumps(name, mood); assert.equal(r.code, 0, `${name}, ${mood}: ${r.said}`); assert.ok(r.fetched.length <= 40, `${name}, ${mood}: ${r.fetched.length} from the chip`); assert.match(r.said, /, 1 helpers,/) }
+    // (Each jump may fetch two pictures, the nearest keyframe first, and there are 40 jumps.)
     // While it plays, in the middle of a group of pictures too.
     for (const name of [...Object.keys(kinds), 'record.ts']) for (const mood of ['fail:0', 'fail:77', 'fail:150', 'unfetched:0', 'unfetched:1', 'unfetched:140']) { const n = through(name, mood); assert.ok(n <= +mood.split(':')[1], `${name}, ${mood}: ${n}`) }
   })

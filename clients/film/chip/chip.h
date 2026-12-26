@@ -75,6 +75,8 @@ static int chip_use(AVCodecContext *c) {
 
 /* A chip's errors aren't told apart from a damaged film's. The processor finds out what it is. */
 static int chip_send_packet(AVCodecContext *c, const AVPacket *p) {
+    /* The sound has nothing to do with it. */
+    if (!c->hw_device_ctx) return avcodec_send_packet(c, p);
     /* Half a packet, because the next press came while it was read. That says nothing about the chip, and it needn't see it. */
     if (chip && p && (p->flags & AV_PKT_FLAG_CORRUPT)) return AVERROR_INVALIDDATA;
     chip_watch(1);
@@ -84,6 +86,7 @@ static int chip_send_packet(AVCodecContext *c, const AVPacket *p) {
     return rc;
 }
 static int chip_receive_frame(AVCodecContext *c, AVFrame *f) {
+    if (!c->hw_device_ctx) return avcodec_receive_frame(c, f);
     chip_watch(1);
     int rc = avcodec_receive_frame(c, f);
     chip_watch(0);
