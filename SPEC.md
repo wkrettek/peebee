@@ -690,6 +690,11 @@ same point and get the same requested times and waits in the same order. The com
 resamples matching blocks of ten seeks, using only pairs where both players showed the right
 picture and recorded the measured event. Wrong and missing pictures are counted separately.
 
+For decoder recovery, `e2e/run.sh film` checks that every planned stop happens, even if a picture arrives first.
+`peebee-try --kill N` stops the helper on every Nth jump and reports the time from issuing the stop to accepting
+the final picture after restart. It also counts stops and recovered pictures separately. This measures the
+headless decoder and client core.
+
 | ID | Behaviour | Jellyfin | First target |
 |---|---|---|---|
 | PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
