@@ -119,6 +119,7 @@ b1d429bdf275864e HLS-5 stopping clears the temporary files
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
 032175a42aa06385 HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
+45230b24f39dca11 PLAY-3490 DIFF-3490 where to begin reading a recording
 a6ac2cdc13ebab71 HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the right picture without an index, one in halves, and one with wide dots
 0541917369811624 DIFF-4 a segment past the end
 44018c4dc8c0f94c DIFF-2020 a clock that starts late
@@ -147,14 +148,14 @@ ef1dcb4484b69aa1 DIFF-32 a language with a country
 de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 9db24cccb7fa4913 SUB-11 subtitles with their styles
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
-46a8f8dd0a4d8c16 LIB-780 LIB-781 LIB-782 film metadata from disk
+760722b62b084130 LIB-780 LIB-781 LIB-782 LIB-783 DIFF-780 film metadata from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
 6da3e023ee506491 VER-3 each version by its own ID
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
 c972472d49903035 VER-5 previews of each version
 b94e67b3134a01cc VER-6 DIFF-7700 versions of an episode
 4936ca8e48b45536 DIFF-777 DIFF-778 versions named in other ways
-fe51492d88bcb5f4 MUSIC-1 MUSIC-2 DIFF-790 scanning and playing original songs
+f5e3055332b16298 MUSIC-1 MUSIC-2 MUSIC-3 DIFF-790 scanning, browsing and playing original songs
 844dd92bf73a291a TRACK-1 DIFF-772 settings are kept
 6526541d8fff070e TRACK-2 the sound
 53edf34e7efbe8ca TRACK-3 TRACK-4 the subtitle
@@ -175,6 +176,7 @@ f058f73467b055a5 WATCH-2 favourites
 fe4eea67924cf733 SYS-7400 SYS-7401 SYS-7402 what happened, and the log
 16bd162633c1d0b9 AUTH-720 AUTH-721 AUTH-722 AUTH-723 DIFF-720 devices, who is here and what they play
 8ae2d0bb89d79ebf AUTH-724 AUTH-725 DIFF-721 DIFF-722 keys for scripts
+3a51ff78f2452790 AUTH-726 AUTH-727 AUTH-728 DIFF-723 DIFF-724 DIFF-725 DIFF-726 signing in with a code
 982278beab30c0a5 WATCH-4 short videos have no resume point
 99d9449827742356 DIFF-10 stopping a short video part-way
 9301579ba8390700 DIFF-14 progress from before the start
@@ -229,7 +231,7 @@ cd63e3a7b8be6c91 DIFF-17 a user with no password
 8f4bc59b119453c4 LIMIT-1 nothing of a library that someone may not see
 ab0920d216f96179 DIFF-800 DIFF-803 a hidden film by its ID, and what is in a hidden library
 5ab8060b02c085e0 LIMIT-5 someone who may not download
-9fb8725642fd1817 DIFF-801 someone who may not play
+202c216bedc530e5 DIFF-801 someone who may not play
 6b2a34d3e2648fec LIMIT-4 who may change limits
 49ec698717949f6a LIMIT-3 hours
 88122aa1c276d451 LIMIT-9 DIFF-806 only so many devices at once
@@ -280,7 +282,7 @@ ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a pictu
 8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
-170d3b92953b6662 MOVE-1 MOVE-2 MOVE-3 LIMIT-6 users, limits, sign-ins, passwords and what was watched
+0f979e431e3d5c9a MOVE-1 MOVE-2 MOVE-3 MOVE-1070 LIMIT-6 users, limits, sign-ins, passwords and what was watched
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
 38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version

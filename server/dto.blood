@@ -172,51 +172,48 @@ priv fn backdrops(i: peebee.Item) -> str {
 pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.path} ${p.modified}")) }
 
 /// IDs name a genre, studio or person independently of any one movie.
-priv fn named(mut j: peebee.J, name: str, kind: str, secret: peebee.Secret) {
+priv fn named(mut j: peebee.J, name: str, kind: peebee.credits.Kind, secret: peebee.Secret) {
     j.s("Name", name)
-    j.id("Id", secret.id(kind, std.text.lower(name)))
+    j.id("Id", kind.id(name, secret))
 }
 
 priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
-    if !d.has("Genres") && !d.has("Studios") && !d.has("People") { return }
-    let empty = peebee.nfo.Credits {}
-    let found = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
-    let c = found.clone()
-    if i.told is .Some(e) {
-        if e.genres is .Some(x) { c.genres = x.clone() }
-        if e.studios is .Some(x) { c.studios = x.clone() }
-        if e.people is .Some(x) { c.people = x.clone() }
-    }
     if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
-        j.raw("Genres", std.json.encode<Vec<str>>(c.genres))
+        j.raw("Genres", if i.genres() is .Some(names) { std.json.encode<Vec<str>>(names) } else { "[]" })
         j.key("GenreItems")
         j.open("[")
-        for name in c.genres {
-            j.open("{")
-            named(mut j, name, "genre", st.secret)
-            j.close("}")
+        if i.genres() is .Some(names) {
+            for name in names.view_of() {
+                j.open("{")
+                named(mut j, name, .Genre, st.secret)
+                j.close("}")
+            }
         }
         j.close("]")
     }
     if d.has("Studios") {
         j.key("Studios")
         j.open("[")
-        for name in c.studios {
-            j.open("{")
-            named(mut j, name, "studio", st.secret)
-            j.close("}")
+        if i.studios() is .Some(names) {
+            for name in names.view_of() {
+                j.open("{")
+                named(mut j, name, .Studio, st.secret)
+                j.close("}")
+            }
         }
         j.close("]")
     }
     if d.has("People") {
         j.key("People")
         j.open("[")
-        for person in c.people {
-            j.open("{")
-            named(mut j, person.name, "person", st.secret)
-            j.s("Role", person.role)
-            j.s("Type", person.kind)
-            j.close("}")
+        if i.people() is .Some(names) {
+            for person in names.view_of() {
+                j.open("{")
+                named(mut j, person.name, .Person, st.secret)
+                j.s("Role", person.role)
+                j.s("Type", person.kind)
+                j.close("}")
+            }
         }
         j.close("]")
     }

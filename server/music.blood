@@ -48,6 +48,25 @@ pub fn collect(mut albums: Map<peebee.Id, Album>, i: peebee.Item) {
     albums.insert(i.parent, move a)
 }
 
+/// Resolve a tag only to an artist scanned in this library. A guest can have a folder of their own.
+@derive(Eq, Hash)
+pub struct Artist { library: peebee.Id, name: str }
+
+pub fn Artist.of(library: peebee.Id, name: str) -> Artist { Artist { library, name: std.text.lower(name) } }
+
+priv fn links(mut j: peebee.J, key: str, names: [str], library: peebee.Id, st: peebee.State) {
+    j.key(key)
+    j.open("[")
+    for name in names {
+        let .Some(id) = st.artists.get_cloned(Artist.of(library, name)) else { continue }
+        j.open("{")
+        j.s("Name", name)
+        j.id("Id", id)
+        j.close("}")
+    }
+    j.close("]")
+}
+
 pub fn details(mut j: peebee.J, i: peebee.Item, st: peebee.State, genres: bool) {
     if i.kind is .MusicAlbum {
         let .Some(a) = st.albums.get_view(i.id) else { return }
@@ -55,6 +74,8 @@ pub fn details(mut j: peebee.J, i: peebee.Item, st: peebee.State, genres: bool) 
         j.n_opt("ProductionYear", a.year)
         j.raw("Artists", std.json.encode<Vec<str>>(a.artists))
         j.s("AlbumArtist", a.artist)
+        links(mut j, "ArtistItems", a.artists, i.library, st)
+        links(mut j, "AlbumArtists", [a.artist.clone()], i.library, st)
         if genres { j.raw("Genres", std.json.encode<Vec<str>>(a.genres)) }
     } else {
         j.n_opt("ProductionYear", i.year)
@@ -64,6 +85,8 @@ pub fn details(mut j: peebee.J, i: peebee.Item, st: peebee.State, genres: bool) 
             j.s("Album", s.album)
             j.s("AlbumArtist", s.album_artist)
             one(mut j, "Artists", s.artist)
+            links(mut j, "ArtistItems", [s.artist.clone()], i.library, st)
+            links(mut j, "AlbumArtists", [s.album_artist.clone()], i.library, st)
             if genres { one(mut j, "Genres", s.genre) }
         }
     }

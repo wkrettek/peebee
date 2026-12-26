@@ -1,0 +1,81 @@
+/// Quick Connect: a TV shows a short code, somebody who is signed in confirms it on their phone, and the TV is signed
+/// in as them. The code only says which TV is meant. What signs in is a secret that never leaves the TV.
+namespace peebee.quick
+
+/// A device that waits for somebody to confirm its code. `by` is who did, and the hash of their password then.
+pub struct Request { priv secret: peebee.Id, priv code: str, priv caller: peebee.auth.Caller, priv at: i64, priv by: Option<(peebee.Id, str)> = .None }
+
+/// For how long a code can be used.
+priv const LASTS_NS: i64 = 600_000_000_000
+/// How many may wait. Anyone can ask for a code, so the oldest makes room.
+priv const MOST: u64 = 200
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock, std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
+    if a.route == "GET quickconnect/enabled" { return .Some(peebee.apps.json(if st.settings.quick { "true" } else { "false" })) }
+    if !["POST quickconnect/initiate", "GET quickconnect/connect", "POST quickconnect/authorize", "POST users/authenticatewithquickconnect"].any({ r => a.route == r }) { return .None }
+    if !st.settings.quick { fail peebee.Refuse { status: 401 } }
+    let now = std.sys.Clock.wall().ns
+    st.quick.retain { r => now - r.at < LASTS_NS }
+    match a.route {
+        "POST quickconnect/initiate" => {
+            if a.caller.device_id.is_empty() || a.caller.client.is_empty() { fail peebee.Refuse { status: 400 } }
+            let code = fresh()?
+            while st.quick.any({ r => r.code == code }) { code = fresh()? }
+            if st.quick.len() >= MOST { let _ = try st.quick.remove(0) }
+            let r = Request { secret: peebee.Id.random()?, code, caller: a.caller.clone(), at: now }
+            let out = told(r)
+            st.quick.push(move r)
+            .Some(out)
+        }
+        "GET quickconnect/connect" => .Some(told(st.quick[find(st, a.q("secret") ?? "")?]))
+        "POST quickconnect/authorize" => {
+            let me = a.me ?? fail peebee.Refuse { status: 401 }
+            let code = a.q("code") ?? ""
+            if code.is_empty() { fail peebee.Refuse { status: 400 } }
+            let n = st.quick.find_index({ r => r.code == code }) ?? fail peebee.Refuse { status: 404 }
+            if st.quick[n].by is .Some(_) { fail peebee.Refuse { status: 409 } }
+            let .Some(u) = st.user(me.id) else { fail peebee.Refuse { status: 401 } }
+            st.quick[n].by = .Some((u.id, u.hash.clone()))
+            // From here on it has its full time again, so that it can't run out before the device looks.
+            st.quick[n].at = now
+            .Some(peebee.apps.json("true"))
+        }
+        _ => {
+            let n = find(st, peebee.field(peebee.body_of(req)?, "Secret"))?
+            let .Some((user, hash)) = st.quick[n].by.clone() else { fail peebee.Refuse { status: 404 } }
+            let c = st.quick[n].caller.clone()
+            let out = peebee.auth.enter(mut st, user, hash, c, a.outside, peebee.Id.random()?)?
+            // It works once. Otherwise it could sign in a device again whose sign-in was ended (DIFF-723).
+            let _ = try st.quick.remove(n)
+            if st.user(user) is .Some(u) {
+                let name = u.name.clone()
+                peebee.activity.signed(mut st, name, true, c.device, a.address)
+                peebee.devices.came(mut st, name, c.device_id, a.address)
+            }
+            .Some(out)
+        }
+    }
+}
+
+priv fn fresh() -> str needs { std.sys.Random } fails { std.os.Errno } { "${100000 + std.rand.below(900000)?}" }
+
+priv fn find(st: peebee.State, secret: str) -> u64 fails { peebee.Refuse } {
+    if secret.is_empty() { fail peebee.Refuse { status: 400 } }
+    let id = peebee.Id.parse(secret) ?? fail peebee.Refuse { status: 404 }
+    st.quick.find_index({ r => r.secret == id }) ?? fail peebee.Refuse { status: 404 }
+}
+
+priv fn told(r: Request) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    j.b("Authenticated", r.by is .Some(_))
+    j.id("Secret", r.secret)
+    j.s("Code", r.code)
+    j.s("DeviceId", r.caller.device_id)
+    j.s("DeviceName", r.caller.device)
+    j.s("AppName", r.caller.client)
+    j.s("AppVersion", r.caller.version)
+    j.s("DateAdded", std.time.format_rfc3339(std.time.Timestamp { ns: r.at }))
+    j.close("}")
+    j.reply()
+}

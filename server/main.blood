@@ -383,7 +383,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
         let calls: std.sync.Channel<u64> = std.sync.Channel.unbounded()
         defer std.sync.Channel.release(move calls)
         let queues = Vec.new_linear<std.sync.Channel<far.Order>>()
-        for _ in 0..far.SLOTS { queues.push_linear(std.sync.Channel.unbounded()) }
+        for _ in 0..far.HERE + 1 { queues.push_linear(std.sync.Channel.unbounded()) }
         defer Vec.drain_with(move queues) { move q => std.sync.Channel.release(move q) }
         let launches: std.sync.Channel<media.Launch> = std.sync.Channel.unbounded()
         defer std.sync.Channel.close_drain(move launches) { move l => media.drop_launch(move l) }
