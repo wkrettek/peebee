@@ -14,6 +14,7 @@ const h = 'libx264', hevc = 'libx265 -preset ultrafast -x265-params pools=none:f
 const av1 = 'libaom-av1 -cpu-used 8', vp9 = 'libvpx-vp9 -deadline realtime'
 const films = {
   'plain.mp4': h, 'plain.mkv': h, 'plain.mov': h, 'plain.ts': h, 'plain.m2ts': h, 'plain.flv': h,
+  'open.mp4': h + ' -bf 3 -x264-params open-gop=1:b-adapt=0:scenecut=0',
   'ten.mkv': h + ' -pix_fmt yuv420p10le', 'ten.mp4': h + ' -pix_fmt yuv420p10le',
   'full.mp4': h + ' -color_range pc', 'full.mkv': hevc + ' -color_range pc',
   'hevc.mp4': hevc, 'hevc.mkv': hevc, 'hevc.ts': hevc,
@@ -35,7 +36,7 @@ const films = {
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
-const required = new Set([...smoke, 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv'])
+const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv'])
 const { values, positionals: names } = parseArgs({ allowPositionals: true, options: {
   quick: { type: 'boolean' }, keep: { type: 'boolean' }, seed: { type: 'string', default: '349' },
 } })
@@ -71,9 +72,13 @@ function make(name, file) {
 function trial(name) {
   const file = join(dir, name)
   make(name, file)
-  const { streams, format: container } = JSON.parse(execFileSync('ffprobe', ['-v', 'error',
-    '-show_streams', '-show_format', '-of', 'json', file], { timeout: 10000 }))
+  const { streams, format: container, frames: decoded } = JSON.parse(execFileSync('ffprobe', ['-v', 'error',
+    '-show_streams', '-show_format', '-show_entries', 'frame=stream_index,key_frame,pkt_pos', '-of', 'json', file], { timeout: 10000 }))
   const video = streams.filter(s => s.codec_type === 'video' && !s.disposition.attached_pic)
+  const pictures = decoded.filter(f => f.stream_index === video[0].index)
+  // A picture displayed before the keyframe needs a packet stored after it.
+  if (name === 'open.mp4' && !pictures.some((p, i) => i && p.key_frame && +pictures[i - 1].pkt_pos > +p.pkt_pos))
+    throw Error('expected an open GOP')
   const { width, height, pix_fmt, color_range, sample_aspect_ratio, field_order, side_data_list } = video[0]
   if (name.startsWith('full.') && color_range !== 'pc') throw Error('expected full range')
   const angle = side_data_list?.find(x => x.rotation != null)?.rotation ?? 0
@@ -91,7 +96,7 @@ function trial(name) {
     const [, , pts, , bytes, hash] = l.split(/,\s*/)
     return { us: +pts, bytes: +bytes, hash }
   })
-  if (!ref.includes('#tb 0: 1/1000000') || frames.length !== 20) throw Error('bad reference')
+  if (!ref.includes('#tb 0: 1/1000000') || frames.length !== 20 || pictures.length !== frames.length) throw Error('bad reference')
   const goals = frames.map(f => f.us)
   if (name === 'late-video.mp4') {
     const first = frames[0].us
@@ -117,7 +122,7 @@ function trial(name) {
     return 'says no'
   }
   if (r.status !== 0) throw Error(r.stderr.toString().trim() || r.signal || 'helper refused')
-  let at = 0, bad = 0, first
+  let at = 0, bad = 0, previews = 0, first
   const wrong = why => { bad++; first ??= why }
   function check(want, nearest, label) {
     const end = r.stdout.indexOf(10, at)
@@ -126,6 +131,14 @@ function trial(name) {
     at = end + 1
     if (line.startsWith('trouble ')) return wrong(label + ' ' + line)
     const [us, flags, w, h, bits, layout, rotation, field, num, den, range] = line.split(' ').map(Number)
+    // KEY alone can precede FINAL. Verify both against their own reference pictures.
+    const early = flags === 1
+    const final = want
+    if (early) {
+      previews++
+      want = frames.find((f, i) => f.us === us && pictures[i].key_frame)
+      if (!want || us > final.us || nearest) throw Error(label + ', invalid preview at ' + us)
+    }
     // FFmpeg can name full-range 4:2:0 yuvj420p. The player sends range separately.
     const format = ['', 'yuv420p', 'yuv422p', 'yuv444p'][layout] + (bits === 8 ? '' : bits + 'le')
     if (w !== width || h !== height || format !== pix_fmt.replace(/^yuvj/, 'yuv')) throw Error('wrong size or pixel format')
@@ -138,6 +151,7 @@ function trial(name) {
     else if (name === 'wide.mp4' && (!den || num * 3 !== den * 4)) wrong('lost sample aspect ratio')
     else if (field_order === 'tt' && field !== 1) wrong('lost field order')
     at += want.bytes
+    if (early) check(final, nearest, label)
   }
   for (const [i, frame] of frames.entries()) check(frame, i === 0 && frame.us > 0, 'frame ' + i)
   for (const [i, goal] of goals.entries()) {
@@ -145,8 +159,8 @@ function trial(name) {
     check(want, goal < frames[0].us, 'goal ' + i + ' at ' + goal + ' us after ' + (goals[i - 1] ?? 'playback'))
   }
   if (at !== r.stdout.length) throw Error('extra or missing bytes')
-  if (bad) throw Error(bad + '/' + (frames.length + goals.length) + ' wrong, first ' + first)
-  return 'works'
+  if (bad) throw Error(bad + '/' + (frames.length + goals.length + previews) + ' wrong, first ' + first)
+  return previews ? 'works, previews checked: ' + previews : 'works'
 }
 
 try {

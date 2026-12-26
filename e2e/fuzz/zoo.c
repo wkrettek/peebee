@@ -55,7 +55,7 @@ int main(int argc, char **argv) {
         .start_known = known, .start_us = known ? strtoll(argv[4], NULL, 10) : 0,
         .pictures = 1, .picture_bytes = SLOT, .sound_frames = 1, .max_width = SIDE, .max_height = SIDE } });
     struct pollfd sock = { .fd = peebee_joint_socket(host), .events = POLLIN };
-    uint64_t run = 0, loan = 0;
+    uint64_t run = 0, loan = 0, picture = 0, preview = 0;
     for (;;) {
         FilmMessage m;
         assert(poll(&sock, 1, 3000) == 1);
@@ -80,11 +80,17 @@ int main(int argc, char **argv) {
             printf("trouble %u\n", m.trouble.code);
             break;
         case FILM_PICTURE:
-            assert(run && m.run == run);
+            assert(run && m.run == run && m.picture.picture > picture);
+            picture = m.picture.picture;
             unsigned expected = run == 1 && shown ? FILM_FOLLOWING : FILM_FINAL;
-            assert((m.picture.flags & (FILM_FINAL | FILM_FOLLOWING)) == expected);
+            int early = m.picture.flags == FILM_KEY;
+            if (early) {
+                assert(run > 1 && preview != run);
+                preview = run;
+            } else assert((m.picture.flags & (FILM_FINAL | FILM_FOLLOWING)) == expected);
             copy(m);
             tell((FilmMessage){ .kind = FILM_FREE, .run = run, .release.picture = m.picture.picture });
+            if (early) continue; // Still owed the exact picture on this run.
             // Play from zero through END, reusing just one slot. The rest
             // of the goals are paused seeks on the same open film.
             if (run == 1) {
