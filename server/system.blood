@@ -39,7 +39,7 @@ pub fn route(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { p
 priv fn about(mut j: peebee.J, st: peebee.State) {
     j.open("{")
     j.s("LocalAddress", "")
-    j.s("ServerName", NAME)
+    j.s("ServerName", st.settings.name)
     j.s("Version", VERSION)
     j.s("ProductName", PRODUCT)
     j.s("OperatingSystem", "")

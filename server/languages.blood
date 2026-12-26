@@ -1,0 +1,239 @@
+/// The languages and countries that an app can choose from, from ISO 639-2 and ISO 3166-1 (Debian's iso-codes 4.16).
+namespace peebee.languages
+
+/// The code for it, the older one, the short one and the name, in the order of the names.
+priv const LANGUAGES: [str; 487] = [
+    "abk||ab|Abkhazian", "ace|||Achinese", "ach|||Acoli", "ada|||Adangme",
+    "ady|||Adyghe; Adygei", "aar||aa|Afar", "afh|||Afrihili", "afr||af|Afrikaans",
+    "afa|||Afro-Asiatic languages", "ain|||Ainu", "aka||ak|Akan", "akk|||Akkadian",
+    "sqi|alb|sq|Albanian", "ale|||Aleut", "alg|||Algonquian languages", "tut|||Altaic languages",
+    "amh||am|Amharic", "anp|||Angika", "apa|||Apache languages", "ara||ar|Arabic",
+    "arg||an|Aragonese", "arp|||Arapaho", "arw|||Arawak", "hye|arm|hy|Armenian",
+    "rup|||Aromanian; Arumanian; Macedo-Romanian", "art|||Artificial languages", "asm||as|Assamese", "ast|||Asturian; Bable; Leonese; Asturleonese",
+    "ath|||Athapascan languages", "aus|||Australian languages", "map|||Austronesian languages", "ava||av|Avaric",
+    "ave||ae|Avestan", "awa|||Awadhi", "aym||ay|Aymara", "aze||az|Azerbaijani",
+    "ban|||Balinese", "bat|||Baltic languages", "bal|||Baluchi", "bam||bm|Bambara",
+    "bai|||Bamileke languages", "bad|||Banda languages", "bnt|||Bantu (Other)", "bas|||Basa",
+    "bak||ba|Bashkir", "eus|baq|eu|Basque", "btk|||Batak languages", "bej|||Beja; Bedawiyet",
+    "bel||be|Belarusian", "bem|||Bemba", "ben||bn|Bangla", "ber|||Berber languages",
+    "bho|||Bhojpuri", "bih||bh|Bihari languages", "bik|||Bikol", "bin|||Bini; Edo",
+    "bis||bi|Bislama", "byn|||Blin; Bilin", "zbl|||Blissymbols; Blissymbolics; Bliss", "nob||nb|Bokmål, Norwegian; Norwegian Bokmål",
+    "bos||bs|Bosnian", "bra|||Braj", "bre||br|Breton", "bug|||Buginese",
+    "bul||bg|Bulgarian", "bua|||Buriat", "mya|bur|my|Burmese", "cad|||Caddo",
+    "cat||ca|Catalan; Valencian", "cau|||Caucasian languages", "ceb|||Cebuano", "cel|||Celtic languages",
+    "cai|||Central American Indian languages", "khm||km|Central Khmer", "chg|||Chagatai", "cmc|||Chamic languages",
+    "cha||ch|Chamorro", "che||ce|Chechen", "chr|||Cherokee", "chy|||Cheyenne",
+    "chb|||Chibcha", "nya||ny|Chichewa; Chewa; Nyanja", "zho|chi|zh|Chinese", "chn|||Chinook jargon",
+    "chp|||Chipewyan; Dene Suline", "cho|||Choctaw", "chu||cu|Church Slavic; Old Slavonic; Church Slavonic; Old Bulgarian; Old Church Slavonic", "chk|||Chuukese",
+    "chv||cv|Chuvash", "nwc|||Classical Newari; Old Newari; Classical Nepal Bhasa", "syc|||Classical Syriac", "cop|||Coptic",
+    "cor||kw|Cornish", "cos||co|Corsican", "cre||cr|Cree", "mus|||Creek",
+    "crp|||Creoles and pidgins", "cpe|||Creoles and pidgins, English based", "cpf|||Creoles and pidgins, French-based", "cpp|||Creoles and pidgins, Portuguese-based",
+    "crh|||Crimean Tatar; Crimean Turkish", "hrv||hr|Croatian", "cus|||Cushitic languages", "ces|cze|cs|Czech",
+    "dak|||Dakota", "dan||da|Danish", "dar|||Dargwa", "del|||Delaware",
+    "din|||Dinka", "div||dv|Divehi; Dhivehi; Maldivian", "doi|||Dogri", "dgr|||Dogrib",
+    "dra|||Dravidian languages", "dua|||Duala", "dum|||Dutch, Middle (ca. 1050-1350)", "nld|dut|nl|Dutch; Flemish",
+    "dyu|||Dyula", "dzo||dz|Dzongkha", "frs|||Eastern Frisian", "efi|||Efik",
+    "egy|||Egyptian (Ancient)", "eka|||Ekajuk", "elx|||Elamite", "eng||en|English",
+    "enm|||English, Middle (1100-1500)", "ang|||English, Old (ca. 450-1100)", "myv|||Erzya", "epo||eo|Esperanto",
+    "est||et|Estonian", "ewe||ee|Ewe", "ewo|||Ewondo", "fan|||Fang",
+    "fat|||Fanti", "fao||fo|Faroese", "fij||fj|Fijian", "fil|||Filipino; Pilipino",
+    "fin||fi|Finnish", "fiu|||Finno-Ugrian languages", "fon|||Fon", "fra|fre|fr|French",
+    "frm|||French, Middle (ca. 1400-1600)", "fro|||French, Old (842-ca. 1400)", "fur|||Friulian", "ful||ff|Fulah",
+    "gaa|||Ga", "gla||gd|Gaelic; Scottish Gaelic", "car|||Galibi Carib", "glg||gl|Galician",
+    "lug||lg|Ganda", "gay|||Gayo", "gba|||Gbaya", "gez|||Geez",
+    "kat|geo|ka|Georgian", "deu|ger|de|German", "gmh|||German, Middle High (ca. 1050-1500)", "goh|||German, Old High (ca. 750-1050)",
+    "gem|||Germanic languages", "gil|||Gilbertese", "gon|||Gondi", "gor|||Gorontalo",
+    "got|||Gothic", "grb|||Grebo", "grc|||Greek, Ancient (to 1453)", "ell|gre|el|Greek, Modern (1453-)",
+    "grn||gn|Guarani", "guj||gu|Gujarati", "gwi|||Gwich'in", "hai|||Haida",
+    "hat||ht|Haitian; Haitian Creole", "hau||ha|Hausa", "haw|||Hawaiian", "heb||he|Hebrew",
+    "her||hz|Herero", "hil|||Hiligaynon", "him|||Himachali languages; Western Pahari languages", "hin||hi|Hindi",
+    "hmo||ho|Hiri Motu", "hit|||Hittite", "hmn|||Hmong; Mong", "hun||hu|Hungarian",
+    "hup|||Hupa", "iba|||Iban", "isl|ice|is|Icelandic", "ido||io|Ido",
+    "ibo||ig|Igbo", "ijo|||Ijo languages", "ilo|||Iloko", "smn|||Inari Sami",
+    "inc|||Indic languages", "ine|||Indo-European languages", "ind||id|Indonesian", "inh|||Ingush",
+    "ina||ia|Interlingua (International Auxiliary Language Association)", "ile||ie|Interlingue; Occidental", "iku||iu|Inuktitut", "ipk||ik|Inupiaq",
+    "ira|||Iranian languages", "gle||ga|Irish", "mga|||Irish, Middle (900-1200)", "sga|||Irish, Old (to 900)",
+    "iro|||Iroquoian languages", "ita||it|Italian", "jpn||ja|Japanese", "jav||jv|Javanese",
+    "jrb|||Judeo-Arabic", "jpr|||Judeo-Persian", "kbd|||Kabardian", "kab|||Kabyle",
+    "kac|||Kachin; Jingpho", "kal||kl|Kalaallisut; Greenlandic", "xal|||Kalmyk; Oirat", "kam|||Kamba",
+    "kan||kn|Kannada", "kau||kr|Kanuri", "kaa|||Kara-Kalpak", "krc|||Karachay-Balkar",
+    "krl|||Karelian", "kar|||Karen languages", "kas||ks|Kashmiri", "csb|||Kashubian",
+    "kaw|||Kawi", "kaz||kk|Kazakh", "kha|||Khasi", "khi|||Khoisan languages",
+    "kho|||Khotanese; Sakan", "kik||ki|Kikuyu; Gikuyu", "kmb|||Kimbundu", "kin||rw|Kinyarwanda",
+    "kir||ky|Kirghiz; Kyrgyz", "tlh|||Klingon; tlhIngan-Hol", "kom||kv|Komi", "kon||kg|Kongo",
+    "kok|||Konkani", "kor||ko|Korean", "kos|||Kosraean", "kpe|||Kpelle",
+    "kro|||Kru languages", "kua||kj|Kuanyama; Kwanyama", "kum|||Kumyk", "kur||ku|Kurdish",
+    "kru|||Kurukh", "kut|||Kutenai", "lad|||Ladino", "lah|||Lahnda",
+    "lam|||Lamba", "day|||Land Dayak languages", "lao||lo|Lao", "lat||la|Latin",
+    "lav||lv|Latvian", "lez|||Lezghian", "lim||li|Limburgan; Limburger; Limburgish", "lin||ln|Lingala",
+    "lit||lt|Lithuanian", "jbo|||Lojban", "nds|||Low German; Low Saxon; German, Low; Saxon, Low", "dsb|||Lower Sorbian",
+    "loz|||Lozi", "lub||lu|Luba-Katanga", "lua|||Luba-Lulua", "lui|||Luiseno",
+    "smj|||Lule Sami", "lun|||Lunda", "luo|||Luo (Kenya and Tanzania)", "lus|||Lushai",
+    "ltz||lb|Luxembourgish; Letzeburgesch", "mkd|mac|mk|Macedonian", "mad|||Madurese", "mag|||Magahi",
+    "mai|||Maithili", "mak|||Makasar", "mlg||mg|Malagasy", "msa|may|ms|Malay",
+    "mal||ml|Malayalam", "mlt||mt|Maltese", "mnc|||Manchu", "mdr|||Mandar",
+    "man|||Mandingo", "mni|||Manipuri", "mno|||Manobo languages", "glv||gv|Manx",
+    "mri|mao|mi|Maori", "arn|||Mapudungun; Mapuche", "mar||mr|Marathi", "chm|||Mari",
+    "mah||mh|Marshallese", "mwr|||Marwari", "mas|||Masai", "myn|||Mayan languages",
+    "men|||Mende", "mic|||Mi'kmaq; Micmac", "min|||Minangkabau", "mwl|||Mirandese",
+    "moh|||Mohawk", "mdf|||Moksha", "mkh|||Mon-Khmer languages", "lol|||Mongo",
+    "mon||mn|Mongolian", "cnr|||Montenegrin", "mos|||Mossi", "mul|||Multiple languages",
+    "mun|||Munda languages", "nqo|||N'Ko", "nah|||Nahuatl languages", "nau||na|Nauru",
+    "nav||nv|Navajo; Navaho", "nde||nd|Ndebele, North; North Ndebele", "nbl||nr|Ndebele, South; South Ndebele", "ndo||ng|Ndonga",
+    "nap|||Neapolitan", "new|||Nepal Bhasa; Newari", "nep||ne|Nepali", "nia|||Nias",
+    "nic|||Niger-Kordofanian languages", "ssa|||Nilo-Saharan languages", "niu|||Niuean", "zxx|||No linguistic content; Not applicable",
+    "nog|||Nogai", "non|||Norse, Old", "nai|||North American Indian languages", "frr|||Northern Frisian",
+    "sme||se|Northern Sami", "nor||no|Norwegian", "nno||nn|Norwegian Nynorsk; Nynorsk, Norwegian", "nub|||Nubian languages",
+    "nym|||Nyamwezi", "nyn|||Nyankole", "nyo|||Nyoro", "nzi|||Nzima",
+    "oci||oc|Occitan (post 1500); Provençal", "arc|||Official Aramaic (700-300 BCE); Imperial Aramaic (700-300 BCE)", "oji||oj|Ojibwa", "ori||or|Oriya",
+    "orm||om|Oromo", "osa|||Osage", "oss||os|Ossetian; Ossetic", "oto|||Otomian languages",
+    "pal|||Pahlavi", "pau|||Palauan", "pli||pi|Pali", "pam|||Pampanga; Kapampangan",
+    "pag|||Pangasinan", "pan||pa|Panjabi; Punjabi", "pap|||Papiamento", "paa|||Papuan languages",
+    "nso|||Pedi; Sepedi; Northern Sotho", "fas|per|fa|Persian", "peo|||Persian, Old (ca. 600-400 B.C.)", "phi|||Philippine languages",
+    "phn|||Phoenician", "pon|||Pohnpeian", "pol||pl|Polish", "por||pt|Portuguese",
+    "pra|||Prakrit languages", "pro|||Provençal, Old (to 1500)", "pus||ps|Pushto; Pashto", "que||qu|Quechua",
+    "raj|||Rajasthani", "rap|||Rapanui", "rar|||Rarotongan; Cook Islands Maori", "qaa-qtz|||Reserved for local use",
+    "roa|||Romance languages", "ron|rum|ro|Romanian; Moldavian; Moldovan", "roh||rm|Romansh", "rom|||Romany",
+    "run||rn|Rundi", "rus||ru|Russian", "sal|||Salishan languages", "sam|||Samaritan Aramaic",
+    "smi|||Sami languages", "smo||sm|Samoan", "sad|||Sandawe", "sag||sg|Sango",
+    "san||sa|Sanskrit", "sat|||Santali", "srd||sc|Sardinian", "sas|||Sasak",
+    "sco|||Scots", "sel|||Selkup", "sem|||Semitic languages", "srp||sr|Serbian",
+    "srr|||Serer", "shn|||Shan", "sna||sn|Shona", "iii||ii|Sichuan Yi; Nuosu",
+    "scn|||Sicilian", "sid|||Sidamo", "sgn|||Sign Languages", "bla|||Siksika",
+    "snd||sd|Sindhi", "sin||si|Sinhala; Sinhalese", "sit|||Sino-Tibetan languages", "sio|||Siouan languages",
+    "sms|||Skolt Sami", "den|||Slave (Athapascan)", "sla|||Slavic languages", "slk|slo|sk|Slovak",
+    "slv||sl|Slovenian", "sog|||Sogdian", "som||so|Somali", "son|||Songhai languages",
+    "snk|||Soninke", "wen|||Sorbian languages", "sot||st|Sotho, Southern", "sai|||South American Indian (Other)",
+    "alt|||Southern Altai", "sma|||Southern Sami", "spa||es|Spanish; Castilian", "srn|||Sranan Tongo",
+    "zgh|||Standard Moroccan Tamazight", "suk|||Sukuma", "sux|||Sumerian", "sun||su|Sundanese",
+    "sus|||Susu", "swa||sw|Swahili", "ssw||ss|Swati", "swe||sv|Swedish",
+    "gsw|||Swiss German; Alemannic; Alsatian", "syr|||Syriac", "tgl||tl|Tagalog", "tah||ty|Tahitian",
+    "tai|||Tai languages", "tgk||tg|Tajik", "tmh|||Tamashek", "tam||ta|Tamil",
+    "tat||tt|Tatar", "tel||te|Telugu", "ter|||Tereno", "tet|||Tetum",
+    "tha||th|Thai", "bod|tib|bo|Tibetan", "tig|||Tigre", "tir||ti|Tigrinya",
+    "tem|||Timne", "tiv|||Tiv", "tli|||Tlingit", "tpi|||Tok Pisin",
+    "tkl|||Tokelau", "tog|||Tonga (Nyasa)", "ton||to|Tonga (Tonga Islands)", "tsi|||Tsimshian",
+    "tso||ts|Tsonga", "tsn||tn|Tswana", "tum|||Tumbuka", "tup|||Tupi languages",
+    "tur||tr|Turkish", "ota|||Turkish, Ottoman (1500-1928)", "tuk||tk|Turkmen", "tvl|||Tuvalu",
+    "tyv|||Tuvinian", "twi||tw|Twi", "udm|||Udmurt", "uga|||Ugaritic",
+    "uig||ug|Uighur; Uyghur", "ukr||uk|Ukrainian", "umb|||Umbundu", "mis|||Uncoded languages",
+    "und|||Undetermined", "hsb|||Upper Sorbian", "urd||ur|Urdu", "uzb||uz|Uzbek",
+    "vai|||Vai", "ven||ve|Venda", "vie||vi|Vietnamese", "vol||vo|Volapük",
+    "vot|||Votic", "wak|||Wakashan languages", "wal|||Walamo", "wln||wa|Walloon",
+    "war|||Waray", "was|||Washo", "cym|wel|cy|Welsh", "fry||fy|Western Frisian",
+    "wol||wo|Wolof", "xho||xh|Xhosa", "sah|||Yakut", "yao|||Yao",
+    "yap|||Yapese", "yid||yi|Yiddish", "yor||yo|Yoruba", "ypk|||Yupik languages",
+    "znd|||Zande languages", "zap|||Zapotec", "zza|||Zaza; Dimili; Dimli; Kirdki; Kirmanjki; Zazaki", "zen|||Zenaga",
+    "zha||za|Zhuang; Chuang", "zul||zu|Zulu", "zun|||Zuni",
+]
+
+/// The short code, the long one and the name.
+priv const COUNTRIES: [str; 249] = [
+    "AF|AFG|Afghanistan", "AL|ALB|Albania", "DZ|DZA|Algeria", "AS|ASM|American Samoa",
+    "AD|AND|Andorra", "AO|AGO|Angola", "AI|AIA|Anguilla", "AQ|ATA|Antarctica",
+    "AG|ATG|Antigua and Barbuda", "AR|ARG|Argentina", "AM|ARM|Armenia", "AW|ABW|Aruba",
+    "AU|AUS|Australia", "AT|AUT|Austria", "AZ|AZE|Azerbaijan", "BS|BHS|Bahamas",
+    "BH|BHR|Bahrain", "BD|BGD|Bangladesh", "BB|BRB|Barbados", "BY|BLR|Belarus",
+    "BE|BEL|Belgium", "BZ|BLZ|Belize", "BJ|BEN|Benin", "BM|BMU|Bermuda",
+    "BT|BTN|Bhutan", "BO|BOL|Bolivia", "BQ|BES|Bonaire, Sint Eustatius and Saba", "BA|BIH|Bosnia and Herzegovina",
+    "BW|BWA|Botswana", "BV|BVT|Bouvet Island", "BR|BRA|Brazil", "IO|IOT|British Indian Ocean Territory",
+    "BN|BRN|Brunei Darussalam", "BG|BGR|Bulgaria", "BF|BFA|Burkina Faso", "BI|BDI|Burundi",
+    "CV|CPV|Cabo Verde", "KH|KHM|Cambodia", "CM|CMR|Cameroon", "CA|CAN|Canada",
+    "KY|CYM|Cayman Islands", "CF|CAF|Central African Republic", "TD|TCD|Chad", "CL|CHL|Chile",
+    "CN|CHN|China", "CX|CXR|Christmas Island", "CC|CCK|Cocos (Keeling) Islands", "CO|COL|Colombia",
+    "KM|COM|Comoros", "CG|COG|Congo", "CD|COD|Congo, The Democratic Republic of the", "CK|COK|Cook Islands",
+    "CR|CRI|Costa Rica", "HR|HRV|Croatia", "CU|CUB|Cuba", "CW|CUW|Curaçao",
+    "CY|CYP|Cyprus", "CZ|CZE|Czechia", "CI|CIV|Côte d'Ivoire", "DK|DNK|Denmark",
+    "DJ|DJI|Djibouti", "DM|DMA|Dominica", "DO|DOM|Dominican Republic", "EC|ECU|Ecuador",
+    "EG|EGY|Egypt", "SV|SLV|El Salvador", "GQ|GNQ|Equatorial Guinea", "ER|ERI|Eritrea",
+    "EE|EST|Estonia", "SZ|SWZ|Eswatini", "ET|ETH|Ethiopia", "FK|FLK|Falkland Islands (Malvinas)",
+    "FO|FRO|Faroe Islands", "FJ|FJI|Fiji", "FI|FIN|Finland", "FR|FRA|France",
+    "GF|GUF|French Guiana", "PF|PYF|French Polynesia", "TF|ATF|French Southern Territories", "GA|GAB|Gabon",
+    "GM|GMB|Gambia", "GE|GEO|Georgia", "DE|DEU|Germany", "GH|GHA|Ghana",
+    "GI|GIB|Gibraltar", "GR|GRC|Greece", "GL|GRL|Greenland", "GD|GRD|Grenada",
+    "GP|GLP|Guadeloupe", "GU|GUM|Guam", "GT|GTM|Guatemala", "GG|GGY|Guernsey",
+    "GN|GIN|Guinea", "GW|GNB|Guinea-Bissau", "GY|GUY|Guyana", "HT|HTI|Haiti",
+    "HM|HMD|Heard Island and McDonald Islands", "VA|VAT|Holy See (Vatican City State)", "HN|HND|Honduras", "HK|HKG|Hong Kong",
+    "HU|HUN|Hungary", "IS|ISL|Iceland", "IN|IND|India", "ID|IDN|Indonesia",
+    "IR|IRN|Iran", "IQ|IRQ|Iraq", "IE|IRL|Ireland", "IM|IMN|Isle of Man",
+    "IL|ISR|Israel", "IT|ITA|Italy", "JM|JAM|Jamaica", "JP|JPN|Japan",
+    "JE|JEY|Jersey", "JO|JOR|Jordan", "KZ|KAZ|Kazakhstan", "KE|KEN|Kenya",
+    "KI|KIR|Kiribati", "KW|KWT|Kuwait", "KG|KGZ|Kyrgyzstan", "LA|LAO|Laos",
+    "LV|LVA|Latvia", "LB|LBN|Lebanon", "LS|LSO|Lesotho", "LR|LBR|Liberia",
+    "LY|LBY|Libya", "LI|LIE|Liechtenstein", "LT|LTU|Lithuania", "LU|LUX|Luxembourg",
+    "MO|MAC|Macao", "MG|MDG|Madagascar", "MW|MWI|Malawi", "MY|MYS|Malaysia",
+    "MV|MDV|Maldives", "ML|MLI|Mali", "MT|MLT|Malta", "MH|MHL|Marshall Islands",
+    "MQ|MTQ|Martinique", "MR|MRT|Mauritania", "MU|MUS|Mauritius", "YT|MYT|Mayotte",
+    "MX|MEX|Mexico", "FM|FSM|Micronesia, Federated States of", "MD|MDA|Moldova", "MC|MCO|Monaco",
+    "MN|MNG|Mongolia", "ME|MNE|Montenegro", "MS|MSR|Montserrat", "MA|MAR|Morocco",
+    "MZ|MOZ|Mozambique", "MM|MMR|Myanmar", "NA|NAM|Namibia", "NR|NRU|Nauru",
+    "NP|NPL|Nepal", "NL|NLD|Netherlands", "NC|NCL|New Caledonia", "NZ|NZL|New Zealand",
+    "NI|NIC|Nicaragua", "NE|NER|Niger", "NG|NGA|Nigeria", "NU|NIU|Niue",
+    "NF|NFK|Norfolk Island", "KP|PRK|North Korea", "MK|MKD|North Macedonia", "MP|MNP|Northern Mariana Islands",
+    "NO|NOR|Norway", "OM|OMN|Oman", "PK|PAK|Pakistan", "PW|PLW|Palau",
+    "PS|PSE|Palestine, State of", "PA|PAN|Panama", "PG|PNG|Papua New Guinea", "PY|PRY|Paraguay",
+    "PE|PER|Peru", "PH|PHL|Philippines", "PN|PCN|Pitcairn", "PL|POL|Poland",
+    "PT|PRT|Portugal", "PR|PRI|Puerto Rico", "QA|QAT|Qatar", "RO|ROU|Romania",
+    "RU|RUS|Russian Federation", "RW|RWA|Rwanda", "RE|REU|Réunion", "BL|BLM|Saint Barthélemy",
+    "SH|SHN|Saint Helena, Ascension and Tristan da Cunha", "KN|KNA|Saint Kitts and Nevis", "LC|LCA|Saint Lucia", "MF|MAF|Saint Martin (French part)",
+    "PM|SPM|Saint Pierre and Miquelon", "VC|VCT|Saint Vincent and the Grenadines", "WS|WSM|Samoa", "SM|SMR|San Marino",
+    "ST|STP|Sao Tome and Principe", "SA|SAU|Saudi Arabia", "SN|SEN|Senegal", "RS|SRB|Serbia",
+    "SC|SYC|Seychelles", "SL|SLE|Sierra Leone", "SG|SGP|Singapore", "SX|SXM|Sint Maarten (Dutch part)",
+    "SK|SVK|Slovakia", "SI|SVN|Slovenia", "SB|SLB|Solomon Islands", "SO|SOM|Somalia",
+    "ZA|ZAF|South Africa", "GS|SGS|South Georgia and the South Sandwich Islands", "KR|KOR|South Korea", "SS|SSD|South Sudan",
+    "ES|ESP|Spain", "LK|LKA|Sri Lanka", "SD|SDN|Sudan", "SR|SUR|Suriname",
+    "SJ|SJM|Svalbard and Jan Mayen", "SE|SWE|Sweden", "CH|CHE|Switzerland", "SY|SYR|Syria",
+    "TW|TWN|Taiwan", "TJ|TJK|Tajikistan", "TZ|TZA|Tanzania", "TH|THA|Thailand",
+    "TL|TLS|Timor-Leste", "TG|TGO|Togo", "TK|TKL|Tokelau", "TO|TON|Tonga",
+    "TT|TTO|Trinidad and Tobago", "TN|TUN|Tunisia", "TM|TKM|Turkmenistan", "TC|TCA|Turks and Caicos Islands",
+    "TV|TUV|Tuvalu", "TR|TUR|Türkiye", "UG|UGA|Uganda", "UA|UKR|Ukraine",
+    "AE|ARE|United Arab Emirates", "GB|GBR|United Kingdom", "US|USA|United States", "UM|UMI|United States Minor Outlying Islands",
+    "UY|URY|Uruguay", "UZ|UZB|Uzbekistan", "VU|VUT|Vanuatu", "VE|VEN|Venezuela",
+    "VN|VNM|Vietnam", "VG|VGB|Virgin Islands, British", "VI|VIR|Virgin Islands, U.S.", "WF|WLF|Wallis and Futuna",
+    "EH|ESH|Western Sahara", "YE|YEM|Yemen", "ZM|ZMB|Zambia", "ZW|ZWE|Zimbabwe",
+    "AX|ALA|Åland Islands",
+]
+
+pub fn route(a: peebee.Ask) -> Option<peebee.Answer> fails { peebee.Refuse } {
+    match a.route {
+        "GET localization/cultures" => {
+            let _ = a.user()?
+            let j = peebee.J.new()
+            j.open("[")
+            for line in LANGUAGES {
+                let part = line.split("|")
+                j.open("{")
+                j.s("Name", part[3])
+                j.s("DisplayName", part[3])
+                j.s("TwoLetterISOLanguageName", part[2])
+                j.s("ThreeLetterISOLanguageName", part[0])
+                j.raw("ThreeLetterISOLanguageNames", std.json.encode<Vec<str>>(if part[1].is_empty() { [part[0].clone()] } else { [part[0].clone(), part[1].clone()] }))
+                j.close("}")
+            }
+            j.close("]")
+            .Some(j.reply())
+        }
+        "GET localization/countries" => {
+            let _ = a.user()?
+            let j = peebee.J.new()
+            j.open("[")
+            for line in COUNTRIES {
+                let part = line.split("|")
+                j.open("{")
+                j.s("Name", part[0])
+                j.s("DisplayName", part[2])
+                j.s("TwoLetterISORegionName", part[0])
+                j.s("ThreeLetterISORegionName", part[1])
+                j.close("}")
+            }
+            j.close("]")
+            .Some(j.reply())
+        }
+        // What the server itself says is only in English.
+        "GET localization/options" => {
+            let _ = a.user()?
+            .Some(peebee.apps.json(r#"[{"Name":"English","Value":"en-US"}]"#))
+        }
+        _ => .None
+    }
+}

@@ -16,7 +16,7 @@ priv const TOGETHER: u64 = 32
 
 /// What the server says about itself, and since when it does.
 pub struct Sign {
-    priv port: u16, priv server: peebee.Id
+    priv port: u16, priv server: peebee.Id, priv name: str
     /// How long to wait before [[Sign.put_up]], in milliseconds.
     pub wait: u64
     /// The socket, or -1.
@@ -24,7 +24,7 @@ pub struct Sign {
 }
 
 /// On 8096 there can't be a Jellyfin at its usual place, so nobody has to be let through.
-pub fn Sign.new(port: u16, server: peebee.Id) -> Sign { Sign { port, server, wait: if port == peebee.port.USUAL { 0 } else { COURTESY } } }
+pub fn Sign.new(port: u16, server: peebee.Id, name: str) -> Sign { Sign { port, server, name: name.clone(), wait: if port == peebee.port.USUAL { 0 } else { COURTESY } } }
 
 /// Starts to listen. Says so if another program does already, and leaves it at that.
 pub fn Sign.put_up(mut s: Sign) needs { std.sys.Net, std.sys.Stdio } {
@@ -56,7 +56,7 @@ pub fn Sign.answer(s: Sign) needs { std.os.Libc, std.sys.Net } {
         j.open("{")
         j.s("Address", "http://${own.text()}:${s.port}")
         j.id("Id", s.server)
-        j.s("Name", peebee.system.NAME)
+        j.s("Name", s.name)
         j.raw("EndpointAddress", "null")
         j.close("}")
         // Whoever has gone since doesn't matter.

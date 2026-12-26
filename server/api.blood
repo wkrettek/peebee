@@ -29,7 +29,7 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 26] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 28] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
     "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
@@ -189,9 +189,12 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
+    if settings.route(a, req, mut st)? is .Some(o) { return o }
+    if languages.route(a)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
+    if lists.route(a, req, mut st)? is .Some(o) { return o }
     if pictures.route(a, req, mut st)? is .Some(o) { return o }
     if previews.route(a, st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }

@@ -33,7 +33,7 @@ pub fn version(a: peebee.Ask, st: peebee.State) -> peebee.Item fails { peebee.Re
 
 /// The web client's own files, which anyone may have.
 pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answer> needs { std.sys.Fs } {
-    if folder.is_empty() || !(a.route.starts_with("GET web")) || !a.parts[0].eq_ignore_ascii_case("web") { return .None }
+    if folder.is_empty() || !(a.route.starts_with("GET web")) || a.route == "GET web/configurationpages" || !a.parts[0].eq_ignore_ascii_case("web") { return .None }
     let name = if a.parts.len() == 1 && std.bytes.ends_with(req.path(), b"/") { "index.html" } else if a.parts.len() == 2 { a.parts[1].clone() } else { return .None }
     // One plain name, so nothing outside the folder can be asked for.
     if name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains("\0") { return .Some(peebee.status(404)) }
