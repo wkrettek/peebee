@@ -16,6 +16,8 @@ let group = ''
 const now = new Map(readFileSync(join(here, 'server.test.mjs'), 'utf8').split(/^(?=  (?:test|T)\(|\}\)|describe\()/m).flatMap(s => {
   group = s.match(/^describe\('([^']*)'/)?.[1] ?? group
   const title = s.match(/^  (?:test|T)\((['"`])((?:\\.|(?!\1).)*)\1/)?.[2].replace(/\\(.)/g, '$1')
+  // Jellyfin has nothing like it, and the test says so.
+  if (/^.*\{ skip: TARGET !== 'peebee' \}/.test(s)) return []
   if (title) groups.set(title, group)
   return title ? [[title, createHash('sha256').update(s.trimEnd()).digest('hex').slice(0, 16)]] : []
 }))
