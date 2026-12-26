@@ -333,6 +333,7 @@ describe('hard days', { concurrency: false }, () => {
         if (!possible) { rmSync(at, { recursive: true, force: true }); writeFileSync(at, '') }
         // A server without a copy makes one a second after it starts.
         await server.restart(); disk('full'); assert.equal((await save('lost')).status, 500); assert.equal(copies(), 0); await sleep(2000); disk()
+        // sleep: it has to answer all through two seconds
         for (let i = 0; i < 20; i++) { assert.equal((await within(3000, api.get('/Users/Me'))).status, 200); await sleep(100) }
         await until('saving again', async () => (await within(3000, save('kept'))).status === 204, 5000)
         await until('the copy, or why there is none', () => possible ? copies() === 1 : /there is no copy of the database for today/.test(server.log), 5000)
