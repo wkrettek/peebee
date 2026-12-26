@@ -309,7 +309,7 @@ Found by running real apps against Peebee: `e2e/apps/`.
 | APPS-5 | Requests for things the library lacks return an empty list. This includes extras, trailers, theme songs and live TV. |
 | APPS-1130 | A player that is paused may say that it is still there (`/Sessions/Playing/Ping`). |
 | APPS-6 | An app that says what it can do, or asks whether it is at home, gets an answer. |
-| APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from, and which season, show and library an item is in. |
+| APPS-7 | An app can ask how many films, shows and episodes there are, which years a library's films are from and which genres they have (`/Items/Filters`, `/Items/Filters2`), and which season, show and library an item is in. |
 | APPS-8 | Every field that Jellyfin's API description says is always there is there, because apps with strict types stop without it. `e2e/apps/types.mjs` checks them all. |
 | APPS-170 | A date in a request may leave out the time, the seconds or the zone: `2025-12-25`, `2025-12-25T10:00`. Without a zone it is UTC. Anything that isn't a date is 400. |
 | APPS-171 | An app may leave out the quotes in its `Authorization` header, and may write a field's name in a request with a small first letter: `userName` for `UserName`. Kodi's does both. |
