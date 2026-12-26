@@ -10,10 +10,51 @@ pub struct Supply {
     url: str = "", joint: u64 = 0
     /// How many blocks are asked for and aren't here yet.
     pub ordered: u64 = 0
+    /// A film in pieces: whether it is one, all of them, and with which each stretch of the recording begins.
+    pub parted: bool = false
+    pieces: Vec<Piece> = [], stretches: Vec<u64> = []
 }
 /// `first` is the film's size, which is told once, before anything else.
 @derive(Eq, Show)
 pub enum News { Nothing, First { size: u64 }, Over { how: End } }
+
+/// Opens the film that the list at `url` names the pieces of. Once its size is known, `aim` has to come before anything else.
+pub fn Supply.open_list(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
+    s.stop(line)
+    s.url = url.clone()
+    s.joint = joint
+    s.parted = true
+    let _ = orders.send(Order { film: s.film, turn: s.turn, url: url.clone(), joint, block: 0, slot: 0, from: .List })
+}
+/// At which byte the piece begins that has the place `at_us`, or with `back` one so many before it. Without one it's a film
+/// that isn't in pieces. If it isn't here, a new stretch begins with it.
+pub fn Supply.aim(mut s: Supply, mut core: peebee.film.Core, at_us: i64, back: u64, line: std.sync.Shared<std.sync.Mutex<Line>>) -> Option<u64> {
+    if !s.parted { return .None }
+    if s.pieces.is_empty() { s.pieces = std.sync.Shared.with_mutex(line, { mut l => l.pieces.clone() }) }
+    let n: u64 = 0
+    for i in 0..s.pieces.len() { if s.pieces[i].at_us <= at_us { n = i } }
+    n -= std.num.min(n, back)
+    if !s.stretches.is_empty() {
+        let from = begins(s.stretches.len() - 1) * peebee.film.BLOCK
+        let lies = std.sync.Shared.with_mutex(line) { mut l =>
+            let byte: Option<u64> = .None
+            for m in l.marks { if m.piece == n && m.byte >= from { byte = .Some(m.byte) } }
+            byte
+        }
+        if lies is .Some(byte) && core.has(byte / peebee.film.BLOCK) { return .Some(byte) }
+    }
+    s.stretches.push(n)
+    core.none_from = .Some(s.stretches.len() * APART)
+    .Some(begins(s.stretches.len() - 1) * peebee.film.BLOCK)
+}
+/// How long a film in pieces is, by its list.
+pub fn Supply.lasts(s: Supply) -> i64 {
+    if s.pieces.is_empty() { return 0 }
+    let last = s.pieces[s.pieces.len() - 1]
+    last.at_us + last.lasts_us
+}
+/// When the piece begins that the film was opened with, by the list.
+pub fn Supply.opened_at(s: Supply) -> i64 { if s.stretches.is_empty() { 0 } else { s.pieces[s.stretches[0]].at_us } }
 
 /// Opens the film at `url`. Its first block says how large it is, and the helper needs that one anyway.
 pub fn Supply.open(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
@@ -27,6 +68,9 @@ pub fn Supply.stop(mut s: Supply, line: std.sync.Shared<std.sync.Mutex<Line>>) n
     s.film += 1
     s.turn = 0
     s.ordered = 0
+    s.parted = false
+    s.pieces.clear()
+    s.stretches.clear()
     begin(line, s.film)
 }
 
@@ -40,12 +84,39 @@ pub fn Supply.first(s: Supply, line: std.sync.Shared<std.sync.Mutex<Line>>) -> N
 /// Gives `core` the blocks that came. Says how it ended, if it did.
 pub fn Supply.take(mut s: Supply, mut core: peebee.film.Core, line: std.sync.Shared<std.sync.Mutex<Line>>) -> Option<End> {
     let (done, ended) = news(line, s.film)
+    if s.parted { s.learn(mut core, line) }
     for (slot, here) in done {
         core.fetched(slot, here)
         s.ordered -= 1
     }
     ended
 }
+/// Where the film ends, and how much of it are ten seconds.
+fn Supply.learn(s: Supply, mut core: peebee.film.Core, line: std.sync.Shared<std.sync.Mutex<Line>>) {
+    std.sync.Shared.with_mutex(line) { mut l =>
+        if l.film == s.film {
+            core.none_between = l.over
+            let n = l.marks.len()
+            if n > 1 && l.marks[n - 1].piece == l.marks[n - 2].piece + 1 && l.marks[n - 1].byte > l.marks[n - 2].byte {
+                let bytes = l.marks[n - 1].byte - l.marks[n - 2].byte
+                let ms = std.num.max(s.pieces[l.marks[n - 2].piece].lasts_us / 1000, 1).to_u64()
+                core.shape.ahead = .Some(std.num.clamp(bytes * 10000 / ms / peebee.film.BLOCK + 1, 4, 160))
+            }
+        }
+    }
+}
+fn Supply.source(s: Supply, block: u64) -> From {
+    if !s.parted { return .File }
+    let stretch = block / APART
+    // Nothing is wanted from behind the last one, because the core knows that there isn't any.
+    .Pieces { stretch, piece: s.stretches[std.num.min(stretch, s.stretches.len() - 1)] }
+}
+/// Has the first block fetched, which the helper needs before anything else. It goes to slot 0.
+pub fn Supply.start(mut s: Supply, orders: std.sync.Channel<Order>) {
+    s.ordered += 1
+    let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block: 0, slot: 0, from: s.source(0) })
+}
+
 /// Orders what `core` wants next.
 pub fn Supply.order(mut s: Supply, mut core: peebee.film.Core, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
     // The helper waits for something else than what is on its way: another place. What was ordered for the last one may never
@@ -56,6 +127,6 @@ pub fn Supply.order(mut s: Supply, mut core: peebee.film.Core, orders: std.sync.
     }
     while s.ordered < ORDERED && core.want() is .Some((block, slot)) {
         s.ordered += 1
-        let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot })
+        let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot, from: s.source(block) })
     }
 }
