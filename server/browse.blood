@@ -6,6 +6,11 @@ namespace peebee.browse
 pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Clock } fails { peebee.Refuse } {
     match a.route {
         "GET userviews" => .Some(views(a.user()?.id, st))
+        // What an administrator chooses from when someone may only see some.
+        "GET library/mediafolders" => {
+            let _ = a.admin()?
+            .Some(views(a.user()?.id, st))
+        }
         "GET items" => {
             if shelf(a, st)? is .Some(o) { return .Some(o) }
             // The top of everything is the libraries themselves.
