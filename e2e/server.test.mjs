@@ -1291,7 +1291,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
 describe('scanning music', { concurrency: false }, () => {
   before(signedIn)
   after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
-  test('MUSIC-1 artists, albums and tagged songs', async () => {
+  test('MUSIC-1 MUSIC-2 DIFF-790 scanning and playing original songs', async () => {
     const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
     const r = await api.post('/Library/VirtualFolders?name=Music&collectionType=music&refreshLibrary=false', {
       LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
@@ -1322,6 +1322,38 @@ describe('scanning music', { concurrency: false }, () => {
     assert.equal(guest.IndexNumber, 2)
     assert.equal(guest.ProductionYear, 2017)
     assert.deepEqual(guest.Genres, ['Folk'])
+    for (const [song, format, type, path] of [
+      [guest, 'flac', 'audio/flac', ['Copper Finch', 'Low Water', '02.flac']],
+      [songs.find(i => i.Name === 'East Wind'), 'mp3', 'audio/mpeg', ['Copper Finch', 'Wind Map', '01.mp3']]
+    ]) {
+      const info = '/Items/' + song.Id + '/PlaybackInfo?userId=' + api.userId
+      const ask = (codecs, extra = {}) => api.post(info, {
+        DeviceProfile: { DirectPlayProfiles: [{ Type: 'Audio', Container: codecs, AudioCodec: codecs }] }, ...extra
+      })
+      const r = await ask('mp3,flac')
+      assert.equal(r.status, 200)
+      const [src] = r.json.MediaSources
+      assert.deepEqual([src.Id, src.Container, src.SupportsDirectPlay, src.SupportsDirectStream, src.SupportsTranscoding],
+        [song.Id, format, true, true, false])
+      assert.deepEqual(src.MediaStreams.map(t => [t.Type, t.Codec]), [['Audio', format]])
+      assert.equal((await ask('aac')).json.MediaSources[0].SupportsDirectPlay, false)
+      assert.equal((await ask('mp3,flac', { EnableDirectPlay: false })).json.MediaSources[0].SupportsDirectPlay, false)
+
+      const root = '/Audio/' + song.Id
+      const bytes = readFileSync(join(MEDIA, 'music', ...path))
+      const full = await api.get(root + '/stream.' + format + '?static=true')
+      assert.equal(full.status, 200)
+      assert.equal(full.type, type)
+      assert.deepEqual(full.buf, bytes)
+      const options = { headers: { Range: 'bytes=5-36' } }
+      const part = await api.get(root + '/universal?container=mp3%7Cmp3,flac%7Cflac', options)
+      assert.equal(part.status, 206)
+      assert.equal(part.type, type)
+      assert.equal(part.headers.get('content-range'), `bytes 5-36/${bytes.length}`)
+      assert.deepEqual(part.buf, bytes.subarray(5, 37))
+      const anon = await api.anon().get(root + '/stream?static=true', { ...options, anonymous: true })
+      assert.equal(anon.status, differs({ jellyfin: 206, peebee: 401 }))
+    }
   })
 })
 

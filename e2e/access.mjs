@@ -132,6 +132,8 @@ export const CALLS = {
 
   'GET items/*/playbackinfo': row('user', film('/PlaybackInfo')),
   'POST items/*/playbackinfo': row('user', film('/PlaybackInfo')),
+  'GET audio/*/': row('user', c => `/Audio/${c.none}/stream?static=true`, FOR_ALL),
+  'GET audio/*/universal': row('user', c => `/Audio/${c.none}/universal?container=mp3,flac`),
   'GET videos/*/': row('user', video('/stream?static=true'), FOR_ALL),
   'GET videos/*/master.m3u8': row('user', video(`/master.m3u8${NO_TRACK}`)),
   'GET videos/*/main.m3u8': row('user', video(`/main.m3u8${NO_TRACK}`)),

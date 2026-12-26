@@ -76,3 +76,43 @@ priv fn one(mut j: peebee.J, key: str, name: str) {
     if !name.is_empty() { j.text(name) }
     j.close("]")
 }
+
+/// Universal audio clients can name only a container, or a container with its audio codec after a bar.
+pub fn accepts(i: peebee.Item, formats: Vec<str>) -> bool {
+    let kind = peebee.tracks.container(i)
+    for f in formats {
+        let words = f.split("|")
+        if !words[0].trim().eq_ignore_ascii_case(kind) { continue }
+        if words.len() == 1 { return true }
+        if words.len() == 2 && i.media.tracks.any({ t => t.kind == "Audio" && words[1].trim().eq_ignore_ascii_case(t.codec) }) { return true }
+    }
+    false
+}
+
+priv fn lists(list: str, name: str) -> bool {
+    list.is_empty() || list.split(",").any({ n => n.trim().eq_ignore_ascii_case(name) })
+}
+
+priv fn direct_play(i: peebee.Item, profile: std.json.Value) -> bool {
+    let .Some(profiles) = profile.get_view("DirectPlayProfiles") else { return false }
+    let container = peebee.tracks.container(i)
+    for n in 0..profiles.len() {
+        let .Some(p) = profiles.at_view(n) else { continue }
+        if !peebee.field(p, "Type").eq_ignore_ascii_case("Audio") || !lists(peebee.field(p, "Container"), container) { continue }
+        let codecs = peebee.field(p, "AudioCodec")
+        if i.media.tracks.any({ t => t.kind == "Audio" && lists(codecs, t.codec) }) { return true }
+    }
+    false
+}
+
+/// PlaybackInfo describes the original audio file. There is no conversion plan for a song yet.
+pub fn source(mut j: peebee.J, i: peebee.Item, profile: Option<view std.json.Value>, direct: bool) {
+    let plays = direct && i.media.tracks.any({ t => t.kind == "Audio" })
+    if profile is .Some(p) { plays = plays && direct_play(i, p) }
+    peebee.tracks.begin_source(mut j, i)
+    j.all(["SupportsDirectPlay", "SupportsDirectStream"], plays)
+    j.b("SupportsTranscoding", false)
+    j.key("MediaStreams")
+    peebee.tracks.list(mut j, i)
+    j.close("}")
+}

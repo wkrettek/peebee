@@ -53,7 +53,7 @@ priv fn asked_flag(a: peebee.Ask, body: std.json.Value, name: str) -> bool {
 /// Says how to play a film, and has a stream started if it needs one.
 priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { std.sys.Random } fails { peebee.Refuse, std.os.Errno } {
     let .Some(asked) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
-    if !asked.kind.plays() { fail peebee.Refuse { status: 400 } }
+    if !asked.kind.file() { fail peebee.Refuse { status: 400 } }
     let me = a.user()?
     // An app may leave the body out. An empty object says the same.
     let body = if req.body_bytes().len() > 0 { peebee.body_of(req)? } else { std.json.Value.parse("{}") ?? fail peebee.Refuse { status: 500 } }
@@ -87,6 +87,12 @@ priv fn info(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.A
 
 /// How to play one of a film's files. The `likely` one's stream is started at once, if it needs one.
 priv fn file_info(mut j: peebee.J, a: peebee.Ask, body: std.json.Value, profile: Option<view std.json.Value>, rate: Option<i64>, i: peebee.Item, likely: bool, session: str, mut st: peebee.State) fails { peebee.Refuse } {
+    if i.kind is .Audio {
+        let limit = rate ?? 0
+        let direct = asked_flag(a, body, "EnableDirectPlay") && (limit <= 0 || i.media.bitrate <= limit)
+        peebee.music.source(mut j, i, profile, direct)
+        return
+    }
     let me = a.user()?
     // What the app asks for, if there is such a track, or else what the viewer's settings say.
     let start = st.first(me.id, i)
