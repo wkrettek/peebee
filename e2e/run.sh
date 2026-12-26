@@ -24,6 +24,7 @@
 #   e2e/run.sh film [--for SECONDS] [--seed N]   the Linux player's core: random jumps, late blocks, helpers that die
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
+#   e2e/run.sh hasty [--for SECONDS] [--seed N]   impatient hands on our own Linux player, films that carry their numbers
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh loans                     check shared film blocks across jumps in the Linux player model
@@ -59,6 +60,7 @@ case "$what" in
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
   crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
   loans) node fuzz/loans.mjs ;;
+  hasty) node fuzz/hasty.mjs "$@" ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   sound) run sound.test.mjs ;;

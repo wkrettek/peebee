@@ -1,0 +1,83 @@
+// Impatient hands on our own Linux player: arrows, the slider, pause, full screen, another size of the window, out and in
+// again, another film, all in a hurry. The pictures carry their number (films.mjs). Whenever the hands rest, the picture
+// has to be the one of the time that the app shows, and whoever comes back finds the film where it was left.
+//   e2e/run.sh hasty [--for SECONDS] [--seed N]
+// Needs build/peebee-film (clients/film/build.sh). Without it the app would quietly play with the old player.
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+Object.assign(process.env, { CLIENT: 'native', TARGET: 'peebee', PEEBEE_OWN_PLAYER: '1' })
+const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../lib.mjs')
+const { Person } = await import('../clients.mjs'), { Server } = await import('../server.mjs'), { film } = await import('../films.mjs')
+
+const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : +process.argv[i + 1] }
+const seed = option('seed', Date.now() % 1e9), seconds = option('for', 60); let state = seed
+const next = () => { state = state + 0x6d2b79f5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
+const below = n => Math.floor(next() * n), pick = a => a[below(a.length)]
+if (!existsSync(join(import.meta.dirname, '../../build/peebee-film'))) { console.log('hasty: run clients/film/build.sh first'); process.exit(2) }
+
+// Eight minutes each: a film under five isn't offered to be resumed. The numbers begin anew after four.
+const TITLES = { Swift: 'mp4', Heron: 'mkv', Tern: 'ts' }, LONG = 480, ROUND = 240, dir = mkdtempSync(join(tmpdir(), 'hasty-'))
+for (const [t, kind] of Object.entries(TITLES)) { mkdirSync(join(dir, t)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-stream_loop', '1', '-i', film('long.mp4'), '-map', '0', '-c', 'copy', join(dir, t, `${t}.${kind}`)]) }
+const server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('hands'); await addLibrary(api, 'Films', 'movies', dir)
+await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === 3)
+const person = new Person(server.url), app = await person.open(); await app.manage()
+await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see('Swift', { role: 'button' })
+
+/// Which second the picture on the screen belongs to, in its round, or -1 if there is no whole one.
+const picture = async () => {
+  const { width: W, height: H } = await app.size(), gray = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'x11grab', '-draw_mouse', '0', '-video_size', `${W}x${H}`, '-i', `${app.display}.0+0,0`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { env: app.env, maxBuffer: 1 << 26 })
+  const w = Math.min(W, H * 16 / 9), h = w * 9 / 16, read = at => {
+    const y = Math.round((H - h) / 2 + h * at), dots = Array.from({ length: 20 }, (_, i) => gray[y * W + Math.round((W - w) / 2 + (i + .5) * w / 20)])
+    if (dots.some(d => d > 70 && d < 185) || dots[0] < 128 || dots[1] > 128) return -1
+    const bits = dots.slice(2, 18).map(d => +(d > 128)); let n = 0, last = 0, check = 0; bits.forEach((b, i) => { last ^= b; n = n * 2 + last; check ^= b << (i & 1) })
+    return (check & 1) === +(dots[18] > 128) && check >> 1 === +(dots[19] > 128) ? n : -1
+  }
+  // The controls may lie over the lower band.
+  const n = read(.18); return n < 0 ? -1 : n / 24
+}
+const apart = (a, b) => { const d = Math.abs(a - b) % ROUND; return Math.min(d, ROUND - d) }
+const helpers = () => { try { return execFileSync('pgrep', ['-P', `${app.proc.pid}`, '-f', 'peebee-film'], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
+const did = []; let faults = 0, presses = 0, looks = 0, returns = 0, slowest = 0
+const fault = (what, more = {}) => { faults++; console.log(`✖ ${what} ${JSON.stringify(more)}\n  after ${did.slice(-20).join(', ')}`) }
+const stir = () => app.x11('mousemove', '--window', app.win, 300, 200 + below(50))
+const window_ = async () => { if (await app.full()) { await app.key('Escape'); await until('a window', async () => !await app.full(), 4000) } }
+const start = async () => { const b = await app.buttons(), r = b.find(x => x.startsWith('Resume')); await app.click(r ?? 'Play', 'button'); await app.see('Position', { ms: 15000 }); return r }
+const leave = async () => { await window_(); await app.key('Escape'); await app.gone('Position', 5000); await until('the helper to end', () => helpers() === 0, 1500) }
+const slider = async drag => {
+  stir(); const c = await app.find('Position'); if (!c) return
+  const at = () => ({ x: c.x + 8 + (c.w - 16) * next(), y: c.y + c.h / 2 })
+  if (!drag) { const { x, y } = at(); return app.clickAt(x, y) }
+  await app.hold(at(), at(), at()); await app.release()
+}
+const HANDS = {
+  Right: () => app.key('Right'), Left: () => app.key('Left'), pause: () => app.key('space'), start: () => app.key('Home'), end: () => app.key('End'), 'full screen': () => app.key('f'),
+  slider: () => slider(false), drag: () => slider(true), size: async () => { if (!await app.full()) await app.resize(pick([900, 1100, 1280]), pick([600, 720, 800])) },
+  'out and in': async () => { await leave(); await start() },
+  'another film': async () => { await leave(); await app.click('Back', 'button'); await app.click(pick(Object.keys(TITLES)), 'button'); await app.see('Play', { role: 'button' }); await start() },
+  /// Looks up something else for a moment, and comes back.
+  'come back': async () => {
+    await window_(); stir(); await sleep(900); const was = await app.position(); await leave(); await sleep(300); const resumed = await start(); returns++ // sleep: the last jump arrives
+    // Jellyfin's rule: from 5 to 90 percent.
+    if (!resumed) { if (was > LONG * .06 && was < LONG * .88) fault('no Resume', { was }); return }
+    let now = -1; await until('a picture', async () => (now = await picture()) >= 0, 3000); if (apart(now, was + 1) > 4) fault('it resumes elsewhere', { was, now })
+  }
+}
+const OFTEN = ['Right', 'Left', 'Right', 'Left', 'slider', 'slider', 'drag', 'pause', ...Object.keys(HANDS)]
+console.log(`hasty: seed ${seed}`)
+try {
+  await app.click('Swift', 'button'); await app.see('Play', { role: 'button' }); await start(); const until_ = Date.now() + seconds * 1000
+  while (Date.now() < until_ && faults < 5) {
+    for (let n = 1 + below(7); n > 0; n--) { const what = pick(OFTEN); did.push(what); presses++; await HANDS[what](); if (below(3)) await sleep(below(140)) } // sleep: hands
+    await app.check(); let at = -1, shown = -1; const from = Date.now()
+    stir(); await sleep(100) // sleep: the controls come
+    // At its end a film gives its page back.
+    if (!await app.find('Position')) { did.push('(it ended)'); await app.see('Play', { role: 'button' }); await start() }
+    const right = await until('the right picture', async () => { at = await app.position(); shown = await picture(); return shown >= 0 && apart(shown, at + .5) < 1.6 }, 5000).then(() => true, () => false)
+    looks++; slowest = Math.max(slowest, Date.now() - from); if (!right) fault('the picture is not the place', { at, shown }); if (helpers() !== 1) fault(`${helpers()} helpers`, { page: (await app.buttons()).slice(0, 6) })
+  }
+} catch (e) { fault(e.message.split('\n')[0]) }
+const kept = pid => ({ memory: Math.round(+/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1] / 1024), files: readdirSync(`/proc/${pid}/fd`).length })
+try { const { memory, files } = kept(app.proc.pid); console.log(`hasty: ${presses} presses, ${looks} looks, ${returns} returns, settled within ${slowest} ms, ${memory} MB, ${files} open files: ${faults ? `${faults} faults, seed ${seed}` : 'no fault'}`) } catch { console.log(`hasty: the app is gone, seed ${seed}`); faults++ }
+await person.leave().catch(e => { faults++; console.log(e.message.split('\n')[0]) }); await server.close(); rmSync(dir, { recursive: true, force: true }); process.exit(faults ? 1 : 0)
