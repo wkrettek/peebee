@@ -1,10 +1,34 @@
-/// A movie's local description. Only text directly under the movie counts.
+/// A movie's local metadata.
 namespace peebee.nfo
 
 @derive(std.Json, Eq)
 pub struct File {
     pub path: str, pub size: u64, pub modified: i64
     pub title: str = "", pub year: Option<i64> = .None, pub plot: str = ""
+    // Older saved notes lack credits. Read those files again on the next scan.
+    pub credits: Option<Credits> = .None
+}
+
+@derive(std.Json, Eq)
+pub struct Credits {
+    pub genres: Vec<str> = [], pub studios: Vec<str> = [], pub people: Vec<Person> = []
+}
+
+@derive(std.Json, Eq)
+pub struct Person {
+    pub name: str = "", pub role: str = "", pub kind: str = "Actor", order: i64 = std.i64.MAX
+}
+
+priv fn add_name(mut names: Vec<str>, mut seen: Set<str>, value: str) {
+    let name = value.trim()
+    if !name.is_empty() && seen.insert(std.text.lower(name)) { names.push(move name) }
+}
+
+priv fn add_people(mut people: Vec<Person>, value: str, kind: str) {
+    for part in value.split("|") {
+        let name = part.trim()
+        if !name.is_empty() { people.push(Person { name, kind: kind.clone() }) }
+    }
 }
 
 /// Like subtitles, reuse a file until its size or date changes. Never read an unbounded file.
@@ -12,7 +36,7 @@ pub fn read(path: str, known: Map<str, File>) -> Option<File> needs { std.sys.Fs
     try {
         let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
         if !(st.kind is .File) || st.len > 1048576 { return .None }
-        if known.get_view(path) is .Some(old) && old.size == st.len && old.modified == st.modified.ns { return .Some(old.to_owned()) }
+        if known.get_view(path) is .Some(old) && old.size == st.len && old.modified == st.modified.ns && old.credits.is_some() { return .Some(old.to_owned()) }
         let fd = std.sys.Fs.open(path, .ReadNonBlock)?
         defer std.sys.Fs.close_quiet(move fd)
         let b = std.bytes.Bytes.new()
@@ -31,6 +55,12 @@ priv fn parse(b: [u8], mut f: File) -> bool {
     let depth: u64 = 0
     let field = ""
     let value = ""
+    let part = ""
+    let actor = Person {}
+    let cast: Vec<Person> = []
+    let credits = Credits {}
+    let genres: Set<str> = Set.new()
+    let studios: Set<str> = Set.new()
     loop {
         let .Token { token } = s.next() ?? return false else { return false }
         match token.kind {
@@ -40,16 +70,43 @@ priv fn parse(b: [u8], mut f: File) -> bool {
                 if depth == 2 {
                     field = std.text.from_utf8_slice(token.local(b)) ?? return false
                     value = ""
+                    if field == "actor" { actor = Person {} }
+                } else if depth == 3 && field == "actor" {
+                    part = std.text.from_utf8_slice(token.local(b)) ?? return false
+                    value = ""
                 }
             },
             .EndTag => {
                 if depth == 0 { return false }
-                if depth == 1 { return token.named(b, "movie") }
+                if depth == 1 {
+                    if !token.named(b, "movie") { return false }
+                    cast.sort_by_key({ person => person.order })
+                    for person in credits.people { cast.push(person.clone()) }
+                    credits.people = move cast
+                    f.credits = .Some(move credits)
+                    return true
+                }
+                if depth == 3 && field == "actor" {
+                    if !token.named(b, part) { return false }
+                    match part {
+                        "name" => actor.name = value.trim(),
+                        "role" => actor.role = value.trim(),
+                        "order" => actor.order = std.num.parse_i64(value.trim()) ?? std.i64.MAX,
+                        _ => (),
+                    }
+                }
                 if depth == 2 {
                     if !token.named(b, field) { return false }
                     match field {
                         "title" => f.title = value.trim(),
                         "plot" => f.plot = value.trim(),
+                        "genre" => {
+                            for name in value.split("/") { add_name(mut credits.genres, mut genres, name) }
+                        },
+                        "studio" => add_name(mut credits.studios, mut studios, value),
+                        "actor" => { if !actor.name.is_empty() { cast.push(actor.clone()) } },
+                        "director" => add_people(mut credits.people, value, "Director"),
+                        "writer" | "credits" => add_people(mut credits.people, value, "Writer"),
                         "year" => {
                             let year = std.num.parse_i64(value.trim()) ?? 0
                             if year > 0 && year <= 9999 { f.year = .Some(year) }
@@ -59,8 +116,8 @@ priv fn parse(b: [u8], mut f: File) -> bool {
                 }
                 depth -= 1
             },
-            .Text if depth == 2 => value.push(xml.decode(token.content(b))),
-            .Cdata if depth == 2 => value.push(std.text.from_utf8_slice(token.content(b)) ?? return false),
+            .Text if depth == 2 || (depth == 3 && field == "actor") => value.push(xml.decode(token.content(b))),
+            .Cdata if depth == 2 || (depth == 3 && field == "actor") => value.push(std.text.from_utf8_slice(token.content(b)) ?? return false),
             _ => (),
         }
     }
