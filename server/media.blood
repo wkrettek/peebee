@@ -27,6 +27,8 @@ pub struct Plan {
     pub stretched: Option<(i64, i64)>
     /// Whether the file has no index, like MPEG-TS, so that ffmpeg can only guess where a moment is.
     pub guessed: bool
+    /// The graphics chip that may convert it, or empty.
+    pub chip: str = ""
     /// What the addresses in a playlist end with.
     pub query: str
 }
@@ -143,7 +145,7 @@ priv struct Later { order: Order, waiter: Waiter, since: u64 }
 priv enum Help { Now, Later, Never }
 
 priv struct Media {
-    data: str, chip: str = "", now: u64 = 0, last_run: u64 = 0
+    data: str, now: u64 = 0, last_run: u64 = 0
     streams: Vec<Stream> = [], extracts: Vec<Extract> = [], later: Vec<Later> = []
     /// ffmpegs that haven't ended, wanted or not.
     running: u64 = 0
@@ -155,10 +157,10 @@ priv struct Media {
 /// Deletes what a server that was killed left behind.
 pub fn tidy_up(data: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree("$data/transcodes") ?? () }
 
-pub fn run(data: str, chip: str, events: std.sync.Channel<Event>, launches: std.sync.Channel<Launch>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+pub fn run(data: str, events: std.sync.Channel<Event>, launches: std.sync.Channel<Launch>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
 {
-    let m = Media { data: data.clone(), chip: chip.clone() }
+    let m = Media { data: data.clone() }
     loop {
         let due = m.next_due()
         let got: Option<Event> = if due == std.u64.MAX {
@@ -445,7 +447,7 @@ priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Fs } 
     let dir = "${m.data}/transcodes/${plan.key.hex()}"
     let s = Stream.open(move plan, dir, m.now)
     // Subtitles that are drawn in and the colours of HDR are still done in software.
-    if !s.copy && s.plan.recipe.draw is .None && peebee.light.table(s.plan.range) is .None { s.chip = m.chip.clone() }
+    if !s.copy && s.plan.recipe.draw is .None && peebee.light.table(s.plan.range) is .None { s.chip = s.plan.chip.clone() }
     m.streams.push(move s)
     m.streams.len() - 1
 }

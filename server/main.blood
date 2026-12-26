@@ -1,7 +1,7 @@
 /// Peebee: a media server that speaks Jellyfin's API.
 namespace peebee
 
-priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, version: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", restore: str = "", vaapi: str = "", renamed: Vec<move_in.Renamed> = [] }
+priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16> = .None, public: bool = false, help: bool = false, version: bool = false, check_video: bool = false, proxies: Vec<u32> = [], jellyfin: str = "", restore: str = "", renamed: Vec<move_in.Renamed> = [] }
 priv struct BadOption { text: str }
 
 /// The same as in the file `VERSION`: `tools/version.sh` writes it everywhere.
@@ -21,9 +21,6 @@ usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [
                /var/lib/jellyfin. Stop Jellyfin first. Nothing in the folder is changed
   --folder OLD=NEW
                with --jellyfin: a folder has another name here, such as /media=/mnt/films
-  --vaapi DEVICE
-               convert films on this graphics chip, such as /dev/dri/renderD128. If it fails, a film goes on
-               in software. Not tried on a real chip yet: see what --check-video says first
 
 peebee --data DIR --restore FILE
                put a copy of the database, such as one from DIR/copies, in its place. The one that was there is
@@ -58,7 +55,7 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
                 o.help = true
                 return o
             }
-            "--data" | "--web" | "--port" | "--proxy" | "--jellyfin" | "--folder" | "--restore" | "--vaapi" => {}
+            "--data" | "--web" | "--port" | "--proxy" | "--jellyfin" | "--folder" | "--restore" => {}
             _ => fail BadOption { text: "unknown option $name" }
         }
         let value = if i < args.len() { args[i].clone() } else { "" }
@@ -69,7 +66,6 @@ priv fn read_options(args: Vec<str>) -> Options fails { BadOption } {
             "--web" => o.web = value
             "--jellyfin" => o.jellyfin = value
             "--restore" => o.restore = value
-            "--vaapi" => o.vaapi = value
             "--folder" => {
                 let at = value.find("=") catch { std.NotFound { .. } => fail BadOption { text: "--folder needs both names, like /media=/mnt/films" } }
                 o.renamed.push(move_in.Renamed { was: bare(value[..at].clone()), is: bare(value[at + 1..].clone()) })
@@ -284,7 +280,7 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     media.tidy_up(o.data)
     let lines = serve.Loop.open(listener, move poll, signals, changes, sign)?
     std.sys.Stdio.eprintln("peebee: http://localhost:$at")
-    let served = try { serve_all(mut lines, signals, o.data, o.vaapi, state, guard, desk, errands, waker)? }
+    let served = try { serve_all(mut lines, signals, o.data, state, guard, desk, errands, waker)? }
     lines.end()
     // Something may have finished after the last request.
     save_all(state)
@@ -360,7 +356,7 @@ priv fn reopen(database: str, state: std.sync.Shared<std.sync.Mutex<State>>) nee
 ///
 /// Blood ends every wait inside a scope after a second, to see whether the scope was cancelled. An idle
 /// server should sleep until someone needs it, so the scope is only there while the helpers are.
-priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: str, chip: str, state: std.sync.Shared<std.sync.Mutex<State>>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
     needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError }
 {
     while !lines.over() {
@@ -394,7 +390,7 @@ priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: s
                 let looking = fork { answer_folders(state, folders, desk, errands, waker) }
                 let reading = fork { far.run(crews, queues, calls, desk, errands, waker) }
                 let scanning = fork { scan.run(state, bell, errands, waker) }
-                let transcoding = fork { media.run(data, chip, events, launches, desk, errands, waker) }
+                let transcoding = fork { media.run(data, events, launches, desk, errands, waker) }
                 let drawing = fork { pictures.run(data, state, sizes, desk, errands, waker) }
                 let previewing = fork { pictures.run(data, state, sheets, desk, errands, waker) }
                 let listening = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()

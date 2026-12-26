@@ -270,17 +270,19 @@ describe('hard days', { concurrency: false }, () => {
     const chip = mkdtempSync(join(tmpdir(), 'chip-')), films = join(chip, 'films'), says = mode => writeFileSync(join(chip, 'mode'), mode); mkdirSync(join(films, 'Stairs (2001)'), { recursive: true }); mkdirSync(join(chip, 'bin'))
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', "color=black:s=320x180:r=25:d=12,geq=lum='30+15*floor(N/25)':cb=128:cr=128", '-f', 'lavfi', '-i', 'sine=300:d=12', '-c:v', 'libx264', '-preset', 'ultrafast', '-flags', '+ildct+ilme', '-x264opts', 'tff=1', '-pix_fmt', 'yuv420p', join(films, 'Stairs (2001)/Stairs (2001).mkv')])
     symlinkSync(fileURLToPath(new URL('chip.sh', import.meta.url)), join(chip, 'bin/ffmpeg')); says('works')
-    const s = await Server.fresh({ extra: ['--vaapi', join(chip, 'renderD128')], env: { CHIP: chip, PATH: `${join(chip, 'bin')}:${process.env.PATH}` } })
+    const s = await Server.fresh({ env: { CHIP: chip, PATH: `${join(chip, 'bin')}:${process.env.PATH}` } })
     try {
       await finishSetup(s.url); const api = await new Api(s.url).as('chip'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks > 0)); const { Id } = (await api.movies()).Items[0]
-      for (const [mode, used] of [['works', ['chip']], ['refuses', ['chip', 'software']], ['stops', ['chip', 'software']], ['hangs', ['chip', 'software']]]) {
+      for (const [mode, used] of [['off', ['software']], ['works', ['chip']], ['refuses', ['chip', 'software']], ['stops', ['chip', 'software']], ['hangs', ['chip', 'software']]]) {
+        // It is off until somebody turns it on.
+        if (mode === 'works') { const at = '/System/Configuration/encoding', now = (await api.get(at)).json; assert.equal((await api.post(at, { ...now, HardwareAccelerationType: 'vaapi', VaapiDevice: join(chip, 'renderD128') })).status, 204) }
         says(mode); writeFileSync(join(chip, 'log'), ''); s.log = ''
         const { json } = await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { MaxStreamingBitrate: 3000000, AllowVideoStreamCopy: false, DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }] } })
         const list = new URL(json.MediaSources[0].TranscodingUrl.replace('master', 'main'), s.url), pieces = (await (await fetch(list)).text()).split('\n').filter(l => l && !l.startsWith('#')), film = join(chip, 'out.ts'); writeFileSync(film, '')
         for (const p of pieces) { const r = await fetch(new URL(p, list)); assert.equal(r.status, 200, `${mode}: ${p.split('?')[0]}`); appendFileSync(film, Buffer.from(await r.arrayBuffer())) }
         const light = [...execFileSync('ffmpeg', ['-v', 'quiet', '-i', film, '-vf', 'scale=1:1,format=yuv420p,extractplanes=y', '-f', 'rawvideo', '-'])], seconds = light.map(v => Math.round((v - 30) / 15))
         assert.ok(light.length >= 298 && light.length <= 302, `${mode}: ${light.length} pictures`); assert.ok(seconds.every((v, i) => Math.abs(v - Math.floor(i / 25)) <= (i % 25 < 2 || i % 25 > 22 ? 1 : 0)), `${mode}: ${seconds}`)
-        assert.deepEqual(readFileSync(join(chip, 'log'), 'utf8').trim().split('\n'), used, mode); assert.equal(/graphics chip .* failed/.test(s.log), mode !== 'works', `${mode}: ${s.log}`)
+        assert.deepEqual(readFileSync(join(chip, 'log'), 'utf8').trim().split('\n'), used, mode); assert.equal(/graphics chip .* failed/.test(s.log), !['off', 'works'].includes(mode), `${mode}: ${s.log}`)
       }
     } finally { await s.close(); rmSync(chip, { recursive: true, force: true }) }
   })

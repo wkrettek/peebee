@@ -70,10 +70,10 @@ port the installer printed, for example `http://192.168.1.20:8096`. Sign in with
 ## Convert films on the graphics chip
 
 This is new, and **nobody has tried it on a real chip yet**. It is meant for AMD and Intel (VA-API). Run
-`/opt/peebee/peebee --check-video` first. If it says "right pictures" for "all on the chip", add
-`--vaapi /dev/dri/renderD128` to `PEEBEE_OPTIONS` in `/etc/peebee.conf`, and run `sudo systemctl restart peebee`. If the
-chip fails, the film goes on in software, and `journalctl -u peebee` says so. HDR and drawn-in subtitles are still done in
-software. To stop using it, take the option out again.
+`/opt/peebee/peebee --check-video` first. If it says "right pictures" for "all on the chip", choose VA-API as hardware
+acceleration in the dashboard of Jellyfin's web client, under Playback, Transcoding, with the device
+`/dev/dri/renderD128`. If the chip fails, the film goes on in software, and `journalctl -u peebee` says so. HDR and drawn-in
+subtitles are still done in software. To stop using it, choose "None" there.
 
 ## Update
 
