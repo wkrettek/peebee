@@ -396,6 +396,8 @@ pub struct State {
     pub came: Vec<Id> = [], pub altered: Vec<Id> = [], pub went: Vec<Id> = []
     /// Set to have the scanner started. What it should do: look at these places, or at everything, and whether
     /// a person asked. The scanner clears those three when it starts.
+    /// What waits to be told to plugins, and how they are doing.
+    pub plugs: plugins.Plugs = plugins.Plugs.new()
     pub scan_wanted: bool = false, pub look: Vec<str> = [], pub everything: bool = false, pub asked: bool = false
     pub scanning: bool = false
     /// A scan of everything has left memory behind that nobody needs.
@@ -1236,6 +1238,7 @@ pub fn State.add_user(mut st: State, move u: User) -> bool {
     st.users.push(u.clone())
     let (id, name) = (u.id, u.name.clone())
     st.late.push(.UserAdded(move u))
+    plugins.tell(mut st, "user.added", .Some(id), [])
     st.happened("UserCreated", "User $name has been created", .Some(id))
     st.happened("UserPasswordChanged", "Password has been changed for user $name", .Some(id))
     true
@@ -1586,12 +1589,14 @@ priv fn State.take_in(mut st: State, move s: Saving) {
         for i in changed { if st.item(i.id) is .Some(_) { st.altered.push(i.id) } else { st.came.push(i.id) } }
         for id in gone { st.went.push(id) }
     }
+    let new: Vec<Id> = if st.plugs.some { changed.filter({ i => st.item(i.id) is .None }).map({ i => i.id }) } else { [] }
     let old: Set<Id> = Set.new()
     for id in gone { let _ = old.insert(id) }
     for i in changed { let _ = old.insert(i.id) }
     st.items.retain { i => !old.contains(i.id) }
     st.items.append_move(move changed)
     st.arrange()
+    if !new.is_empty() { plugins.tell(mut st, "library.changed", .None, new) }
     if st.saving_counted { st.untidy = true }
 }
 

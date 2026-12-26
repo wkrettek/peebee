@@ -23,7 +23,7 @@ pub fn save(e: Event, days: i64) needs { sql.Db, std.sys.Clock } fails { sql.Err
 pub fn signed(mut st: peebee.State, name: str, right: bool, device: str, address: str) {
     // A name that nobody has isn't written down. People type their password there by mistake.
     let .Some(u) = st.user_named(name) else { return }
-    let (user, called) = (u.id.hex(), u.name.clone())
+    let (id, user, called) = (u.id, u.id.hex(), u.name.clone())
     let from = "IP address: $address"
     if !right {
         st.late.push(.Happened(Event { kind: "AuthenticationFailed", name: "Failed login attempt from $called", from }))
@@ -31,6 +31,7 @@ pub fn signed(mut st: peebee.State, name: str, right: bool, device: str, address
     }
     st.late.push(.Happened(Event { kind: "SessionStarted", name: "$called is online from $device", user: user.clone(), from: from.clone() }))
     st.late.push(.Happened(Event { kind: "AuthenticationSucceeded", name: "$called successfully authenticated", user, from }))
+    peebee.plugins.tell(mut st, "user.signed_in", .Some(id), [], device)
 }
 
 /// Someone began to watch something, or stopped.
@@ -38,7 +39,9 @@ pub fn played(mut st: peebee.State, user: peebee.Id, i: peebee.Item, token: peeb
     let .Some(u) = st.user(user) else { return }
     let device = if st.sessions.get_view(token) is .Some(s) { s.device.clone() } else { "" }
     let what = if i.series is .Some(show) && st.item(show) is .Some(s) { "${s.name} - ${i.name}" } else { i.name.clone() }
-    let name = if begins { "${u.name} is playing $what on $device" } else { "${u.name} has finished playing $what on $device" }
+    let called = u.name.clone()
+    peebee.plugins.tell(mut st, if begins { "film.started" } else { "film.stopped" }, .Some(user), [i.id], device)
+    let name = if begins { "$called is playing $what on $device" } else { "$called has finished playing $what on $device" }
     st.late.push(.Happened(Event { kind: if begins { "VideoPlayback" } else { "VideoPlaybackStopped" }, name, user: user.hex(), item: i.id.hex() }))
 }
 

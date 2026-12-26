@@ -273,7 +273,7 @@ names, users and what anyone watches are never sent.
 | SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |
 | SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
 | SYS-744 | The languages and countries to choose from come with their ISO codes. |
-| SYS-745 | There are no plugins, so those lists are empty. |
+| SYS-745 | Without plugins their list is empty, and so are the lists of packages and repositories. |
 | SYS-746 | An administrator sees the scan of all libraries as a task (`/ScheduledTasks`): whether it runs, when it last began and ended, and how that went, also after a restart. They can start it and stop it. What a stopped scan found is left for the next one. |
 | SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
 | SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
@@ -432,6 +432,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | DIFF-7700 | An episode in two files, `part1` and `part2` | shows the first, and the second can't be found | shows both | Otherwise nobody learns how it ends |
 | DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
 | DIFF-5170 | A DVD with a short film and something else on it, such as a trailer | plays the first file of each title, one after the other | the largest title, to its end | The film is what one wants to see |
+| DIFF-1290 | Plugins | .NET programs, which may do anything on the machine | small programs in Lua, which may do only what they say and an administrator agreed to | .NET programs can't run here. A plugin comes from a stranger |
 
 ### Browsing
 
@@ -650,6 +651,20 @@ running time.
 | WATCH-1220 | `POST /UserItems/ID/UserData` sets what is kept about an item for this user: `Played`, `PlaybackPositionTicks`, `PlayCount`, `LastPlayedDate` and `IsFavorite`. Only what is sent changes, and a place is kept as it is, without the rules of WATCH-3. Of a show or a season it only takes `IsFavorite`. A value of the wrong kind is 400. |
 
 ---
+
+### Plugins
+
+A plugin is a folder in `plugins` in the data folder, with `plugin.toml`, which says what it is and what it needs, and `main.lua`. The guide is [docs/plugins.md](docs/plugins.md).
+
+| ID | Behaviour |
+|---|---|
+| PLUG-1 | `/Plugins` lists the plugins as Jellyfin does its own, with what each may do in plain words. A new one is disabled until an administrator enables it, and only administrators may do any of this. What it brings along itself can't enable it. |
+| PLUG-2 | An enabled plugin hears of what it wants to hear: a film started, stopped or finished, something new in the library, someone signed in, a user added, the server started. Each event says who and what. |
+| PLUG-3 | It reads the library, and hears who watches what, only if it says so and an administrator agreed. If a new version wants more, it is disabled until an administrator agrees again, also if the settings were written by hand. |
+| PLUG-4 | It reaches only the websites it names, also after a redirect, and never this computer or the home network, unless the administrator allows that address. |
+| PLUG-5 | Its settings can be read and changed. A secret one is never shown again, and an empty one in its place changes nothing. |
+| PLUG-6 | One that hangs, takes too much memory or fails is ended, and nobody else notices. After five failures in a row it is stopped, `/Plugins` says so, and the log says why. |
+| PLUG-7 | What it logs is in the server's log, with its name. A changed file counts from the next event on. Deleting one takes its folder and its settings away, and nothing else. |
 
 ### Live updates
 

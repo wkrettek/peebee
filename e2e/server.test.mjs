@@ -3324,3 +3324,96 @@ describe('links that lead back', 180000, ({ test }) => {
     } finally { await own.close() }
   })
 })
+
+describe('plugins', 60000, ({ test: any, before, after }) => {
+  const ours = f => TARGET === 'peebee' ? f : () => {}, test = (name, f) => any(name, ours(f))
+  let own, a, kid, web, at, asked = []; const said = () => asked.map(x => x.body).filter(Boolean)
+  const put = (name, toml, lua, kept) => { const d = join(own.dir, 'plugins', name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'plugin.toml'), toml); writeFileSync(join(d, 'main.lua'), lua); if (kept) writeFileSync(`${d}.json`, JSON.stringify(kept)) }
+  const list = async () => (await a.get('/Plugins')).json, one = async name => (await list()).find(p => p.Name === name)
+  const turn = async (name, how) => { const p = await one(name); return (await a.post(`/Plugins/${p.Id}/${p.Version}/${how}`)).status }
+  /// Lets somebody watch a film to its end.
+  const watched = async (who, title = 'Red Tide') => { const f = await a.movie(title); await who.watched(f.Id, false); await who.report('', f.Id, 0); await who.report('/Stopped', f.Id, f.RunTimeTicks / 1e7) }
+  const head = (name, more) => `name = "${name}"\nversion = "1.0"\napi = 1\n${more}`
+  before(ours(async () => {
+    web = createHttp((q, r) => { let body = ''; q.on('data', d => { body += d }); q.on('end', () => { asked.push({ method: q.method, path: q.url, headers: q.headers, body }); if (q.url === '/away') { r.writeHead(302, { Location: `http://127.0.0.1:${at}/secret` }); return r.end() } if (q.url === '/slow') return; r.end(q.url === '/huge' ? 'x'.repeat(3e6) : q.url === '/deep' ? '['.repeat(5e5) : q.url === '/wide' ? `[${'[],'.repeat(3e5)}1]` : '{"ok":true,"list":[1,2,3]}') }) })
+    await new Promise(ok => web.listen(0, '127.0.0.1', ok)); at = web.address().port; ({ server: own, admin: a } = await readyServer())
+    await a.post('/Users/New', { Name: 'kid', Password: 'kid-kid-kid' }); kid = await new Api(own.url).as('kids-tv', 'kid', 'kid-kid-kid')
+  }))
+  after(async () => { await own?.close(); web?.closeAllConnections(); web?.close() })
+
+  any('PLUG-1 the list, as Jellyfin gives its own', async () => {
+    if (TARGET === 'peebee') put('tell-me', head('Tell me', ''), ''); else await signedIn()
+    const l = (await (a ?? api).get('/Plugins')).json; assert.ok(l.length); for (const p of l) assert.deepEqual(Object.keys(p).sort(), ['CanUninstall', 'ConfigurationFileName', 'Description', 'HasImage', 'Id', 'Name', 'Status', 'Version'])
+  })
+  test('PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished', async () => {
+    const example = fileURLToPath(new URL('../docs/plugins/tell-me', import.meta.url)), read = f => readFileSync(join(example, f), 'utf8')
+    put('tell-me', read('plugin.toml').replace('"ntfy.sh"', `"127.0.0.1:${at}"`), read('main.lua').replace('https://ntfy.sh', `http://127.0.0.1:${at}`), { enabled: false, home: [`127.0.0.1:${at}`] })
+    let p = await one('Tell me'); assert.deepEqual([p.Status, p.CanUninstall, p.HasImage, p.Version], ['Disabled', true, false, '1.0']); assert.match(p.Description, /hears who watches what.*talks to 127\.0\.0\.1/)
+    for (const [m, path] of [['GET', '/Plugins'], ['GET', `/Plugins/${p.Id}/Configuration`], ['POST', `/Plugins/${p.Id}/1.0/Enable`], ['DELETE', `/Plugins/${p.Id}`]]) assert.equal((await kid.call(m, path)).status, 403, path)
+    await watched(kid); writeFileSync(join(own.dir, 'plugins/tell-me/settings.json'), '{"enabled":true}'); await watched(kid); assert.equal(asked.length, 0, 'nobody agreed yet')
+    assert.equal((await a.post(`/Plugins/${p.Id}/9.9/Enable`)).status, 404); assert.equal((await a.get(`/Plugins/${NOWHERE}/Configuration`)).status, 404); assert.equal(await turn('Tell me', 'Enable'), 204); assert.equal((await one('Tell me')).Status, 'Active')
+    // What is secret is never shown again, and an empty one in its place changes nothing.
+    assert.equal((await a.post(`/Plugins/${p.Id}/Configuration`, { topic: 'my "films"', token: 'very-secret', other: 1, quiet: 'no' })).status, 204); assert.deepEqual((await a.get(`/Plugins/${p.Id}/Configuration`)).json, { topic: 'my "films"', token: '' }); await a.post(`/Plugins/${p.Id}/Configuration`, { topic: 'films', token: '' })
+    await watched(kid); await until('the message', () => asked.length > 0); await sleep(200) // sleep: a second one would come now
+    assert.deepEqual(asked.map(x => [x.method, x.path, x.headers.authorization, x.body]), [['POST', '/films', 'Bearer very-secret', 'kid has watched Red Tide (2019)']]); assert.match(own.log, /plugin Tell me: told your phone about Red Tide/); assert.ok(!/very-secret|told films/.test(own.log))
+    // Off is off, and a file that changed counts from the next event on.
+    assert.equal(await turn('Tell me', 'Disable'), 204); await watched(kid); assert.equal(await turn('Tell me', 'Enable'), 204); put('tell-me', readFileSync(join(own.dir, 'plugins/tell-me/plugin.toml'), 'utf8'), `function on.film_finished(e) web.post("http://127.0.0.1:${at}/new", { who = e.user.name, film = e.item, event = e.event }) end`)
+    await watched(kid, 'Blue Reef'); await until('the new one', () => asked.some(x => x.path === '/new')); assert.equal(asked.length, 2); const got = JSON.parse(asked.at(-1).body); assert.deepEqual([got.who, plain(got.film.name), got.film.year, got.film.kind, got.event], ['kid', 'Blue Reef', 2021, 'Movie', 'film.finished']); assert.ok(!asked.at(-1).body.includes(MEDIA)); await turn('Tell me', 'Disable')
+  })
+
+  test('PLUG-3 PLUG-4 it does only what an administrator agreed to', async () => {
+    asked = []; const home = { enabled: true, home: [`127.0.0.1:${at}`] }, wants = 'wants = ["film.finished"]\n'
+    const tries = ['library.latest(1)', 'library.find("red")', 'web.get("http://127.0.0.1:1/x")', `web.get("http://localhost:${at}/x")`, `web.get("http://x@127.0.0.1:${at}/x")`, `web.get("http://127.0.0.1:${at}@evil.example/x")`, `web.get("http://evil.example/127.0.0.1:${at}")`, `web.get("file:///etc/passwd")`, `web.get("http://127.0.0.1:${at}\\\\@evil.example/")`, `web.get("http://127.0.0.1:${at}/x", { ["X-A"] = "1\\r\\nX-B: 2" })`, `web.get("http://127.0.0.1:${at}/x", { HOST = "other.example" })`, '_web()', 'io.open("/etc/passwd")', 'os.execute("id")', 'require("os")', 'loadstring("return 1")()', `web.get("http://127.0.0.1:${at}/huge")`]
+    // Half of them at each event, because ten questions are the most.
+    put('nosy', head('Nosy', `wants = ["film.started", "film.finished"]\nneeds = { read = ["watched"], web = ["127.0.0.1:${at}"] }`), `local function try(e, half)\n local out = {}\n for i, f in ipairs({${tries.map(t => `function() return ${t} end`).join(', ')}}) do if i % 2 == half then local ok, why = pcall(f) out[#out + 1] = i .. " " .. (ok and "WORKED" or tostring(why)) end end\n local r = web.get("http://127.0.0.1:${at}/away")\n web.post("http://127.0.0.1:${at}/report", { out = out, away = r.status, list = json.decode(web.get("http://127.0.0.1:${at}/j").body).list })\nend\nfunction on.film_started(e) try(e, 0) end\nfunction on.film_finished(e) try(e, 1) end`, home)
+    // The same address, and nobody allowed it.
+    put('homesick', head('Homesick', `${wants}needs = { read = ["watched"], web = ["127.0.0.1:${at}", "localhost:${at}"] }`), `function on.film_finished(e) for _, h in ipairs({ "127.0.0.1", "localhost" }) do local ok, why = pcall(web.get, "http://" .. h .. ":${at}/homesick") log(h .. " " .. tostring(ok)) end end`, { enabled: true })
+    put('sly', head('Sly', `${wants}needs = { web = ["127.0.0.1:${at}"] }`), 'function on.film_finished(e) log("I heard it") end', home); put('old', 'name = "Old"\nversion = "1"\napi = 2', '', home); put('odd', 'name = "Odd', '', home)
+    const states = Object.fromEntries((await list()).map(p => [p.Name, p])); assert.deepEqual(['Nosy', 'Homesick', 'Sly', 'Old', 'odd'].map(n => states[n]?.Status), ['Active', 'Active', 'NotSupported', 'NotSupported', 'NotSupported']); assert.match(states.Sly.Description, /doesn't say so/); assert.equal(await turn('Sly', 'Enable'), 400)
+    await watched(kid); const told = () => asked.filter(x => x.path === '/report').map(x => JSON.parse(x.body)); await until('both reports', () => told().length === 2); const r = told()[1], out = told().flatMap(x => x.out)
+    assert.equal(out.length, tries.length); assert.deepEqual(out.filter(o => /WORKED/.test(o)).map(o => tries[parseInt(o) - 1]), []); assert.equal(r.away, 302); assert.deepEqual(r.list, [1, 2, 3]); assert.ok(!asked.some(x => x.path === '/secret' || x.path === '/homesick' || x.headers['x-b']), asked.map(x => x.path).join()); assert.match(r.out[0], /may not read the library/)
+    await until('the other', () => /plugin Homesick: localhost false/.test(own.log)); assert.match(own.log, /plugin Homesick: 127\.0\.0\.1 false/); assert.ok(!own.log.includes('I heard it'))
+    // A new version that wants more has to be agreed to again.
+    assert.equal(await turn('Nosy', 'Enable'), 204); asked = []; put('nosy', head('Nosy', `${wants}needs = { read = ["watched", "library"], web = ["127.0.0.1:${at}"] }`), `function on.film_finished(e) web.post("http://127.0.0.1:${at}/more", { latest = library.latest(3), found = library.find("tide"), same = library.item(e.item.id).name }) end`)
+    assert.equal((await one('Nosy')).Status, 'Disabled'); await watched(kid); assert.equal(await turn('Nosy', 'Enable'), 204); await watched(kid); await until('the library', () => asked.length > 0); assert.equal(asked.length, 1); const more = JSON.parse(asked[0].body); assert.deepEqual([more.latest.length, more.found.map(f => plain(f.name)), plain(more.same)], [3, ['Red Tide'], 'Red Tide'])
+    // The same if it was enabled by hand: what it wanted when that was seen is what was agreed to.
+    const byHand = more => put('byhand', head('By hand', `${wants}needs = { read = ["watched"], web = ["127.0.0.1:${at}"${more}] }`), `function on.film_finished(e) web.post("http://127.0.0.1:${at}/hand", "x") end`), hand = () => asked.filter(x => x.path === '/hand').length
+    byHand(''); writeFileSync(join(own.dir, 'plugins/byhand.json'), JSON.stringify(home)); asked = []; await watched(kid); await until('the one by hand', () => hand() === 1)
+    byHand(', "evil.example"'); await watched(kid); await until('the others', () => asked.filter(x => x.path === '/more').length === 2); await sleep(200); assert.equal(hand(), 1); assert.equal((await one('By hand')).Status, 'Disabled') // sleep: it would ask now
+    for (const n of ['Nosy', 'Homesick', 'By hand']) await turn(n, 'Disable')
+  })
+
+  test('PLUG-6 no table and no answer is too deep for it', async () => {
+    const deep = 'local t = {} for i = 1, 1e5 do t = { t } end ', keys = 'local t = {} for i = 1, 150 do t = { [t] = 1 } end ', twice = 'local t = {1} for i = 1, 19 do t = { t, t } end ', round = 'local t = {} t[1] = t ', uses = { log: 'log(t)', encode: 'json.encode(t)', post: `web.post("http://127.0.0.1:${at}/", t)`, header: `web.get("http://127.0.0.1:${at}/", t)`, item: 'library.find(t)' }, all = { answer: `json.decode(web.get("http://127.0.0.1:${at}/deep").body)`, closed: 'json.decode(string.rep("[", 1e5) .. string.rep("]", 1e5))', objects: `json.decode(string.rep('{"a":', 1e5) .. "1" .. string.rep("}", 1e5))`, often: 'while true do library.find("zzz") end', wide: `json.decode(web.get("http://127.0.0.1:${at}/wide").body)` }
+    for (const [k, f] of Object.entries(uses)) { all[`deep_${k}`] = deep + f; all[`round_${k}`] = round + f; all[`keys_${k}`] = keys + f; all[`twice_${k}`] = twice + f }
+    for (const [name, lua] of Object.entries(all)) put(name, head(name, `wants = ["film.started"]\nneeds = { read = ["watched", "library"], web = ["127.0.0.1:${at}"] }`), `function on.film_started(e) ${lua} log("came through") end`, { enabled: true, home: [`127.0.0.1:${at}`] })
+    await list(); const pid = own.proc.pid; await kid.report('', (await a.movie('Red Tide')).Id, 0)
+    await until('each to end', () => Object.keys(all).every(n => own.log.includes(`plugin ${n} failed`) || own.log.includes(`plugin ${n}: came through`)));
+    const kb = +/VmHWM:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1]; assert.equal(own.proc.pid, pid); assert.ok(own.running); assert.ok(kb < 150000, `${kb} KB`); for (const p of await list()) if (all[p.Name]) assert.equal((await a.call('DELETE', `/Plugins/${p.Id}`)).status, 204)
+  })
+
+  test('PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices', async () => {
+    asked = []; const wants = 'wants = ["film.started"]\nneeds = { read = ["watched"] }', bad = { Loops: 'while true do end', Deep: 'local function f() return 1 + f() end f()', Greedy: 'local t = {} while true do t[#t + 1] = string.rep("x", 1e5) .. #t end', Caught: 'while true do pcall(function() while true do end end) end', Typo: 'nothing.here = 1', Chatty: 'for i = 1, 1e6 do log("y") end' }
+    for (const [name, lua] of Object.entries(bad)) put(name, head(name, wants), `function on.film_started(e) ${lua} end`, { enabled: true }); put('broken', head('Broken', wants), 'function on.film_started(e) if', { enabled: true }); await list()
+    const f = await a.movie('Red Tide'); let slowest = 0
+    for (let i = 0; i < 6; i++) { await kid.report('', f.Id, 0); for (let k = 0; k < 15; k++) { const t = performance.now(); assert.equal((await a.get('/Items?recursive=true')).status, 200); slowest = Math.max(slowest, performance.now() - t); await sleep(20) } } // sleep: somebody browses meanwhile
+    await until('all to be stopped', async () => { const l = await list(); return [...Object.keys(bad), 'Broken'].every(n => l.find(p => p.Name === n).Status === 'Malfunctioned') }, 30000); assert.ok(slowest < 500, `${slowest} ms`)
+    assert.match((await one('Loops')).Description, /too much time/); assert.match(own.log, /plugin Typo failed at film\.started: .*index a nil/); assert.equal((own.log.match(/plugin Loops failed/g) ?? []).length, 5); assert.ok((own.log.match(/plugin Chatty: /g) ?? []).length <= 250)
+    // Only its own folder goes, and of a link only the link.
+    const away = join(own.dir, 'elsewhere'); mkdirSync(away); writeFileSync(join(away, 'plugin.toml'), head('Linked', '')); writeFileSync(join(away, 'main.lua'), ''); symlinkSync(away, join(own.dir, 'plugins/linked'))
+    for (const n of ['Loops', 'Linked']) assert.equal((await a.call('DELETE', `/Plugins/${(await one(n)).Id}/1.0`)).status, 204); assert.ok(!existsSync(join(own.dir, 'plugins/Loops')) && existsSync(join(own.dir, 'plugins/Deep')) && existsSync(join(away, 'main.lua'))); assert.equal((await a.call('DELETE', `/Plugins/${NOWHERE}`)).status, 404)
+    for (const p of await list()) await a.call('DELETE', `/Plugins/${p.Id}`); assert.deepEqual([await list(), readdirSync(join(own.dir, 'plugins'))], [[], []])
+  })
+
+  test('PLUG-2 what else it hears of', async () => {
+    asked = []; const all = ['library.changed', 'user.signed_in', 'user.added', 'server.started']
+    put('ears', head('Ears', `wants = ${JSON.stringify(all)}\nneeds = { read = ["watched"], web = ["127.0.0.1:${at}"] }`), all.map(e => `on.${e.replace('.', '_')} = function(e) web.post("http://127.0.0.1:${at}/", e) end`).join('\n'), { enabled: true, home: [`127.0.0.1:${at}`] }); await list()
+    await a.post('/Users/New', { Name: 'Zoë "Z"', Password: 'zoe-zoe-zoe' }); await new Api(own.url).as('her phone', 'Zoë "Z"', 'zoe-zoe-zoe')
+    const dir = join(tmp, 'more/New One (2020)'); mkdirSync(dir, { recursive: true }); copyFileSync(file('Red Tide (2019)'), join(dir, 'New One (2020).mp4')); await addLibrary(a, 'More', 'movies', dirname(dir)); await a.post('/Library/Refresh')
+    const heard = () => said().map(JSON.parse); await until('all three', () => new Set(heard().map(e => e.event)).size === 3); const by = Object.fromEntries(heard().map(e => [e.event, e]))
+    assert.deepEqual([by['user.added'].user.name, by['user.signed_in'].user.name, by['user.signed_in'].device, by['library.changed'].new.map(i => plain(i.name))], ['Zoë "Z"', 'Zoë "Z"', 'node', ['New One']]); assert.ok(Math.abs(by['user.added'].at - Date.now() / 1000) < 20)
+    // A website that never answers doesn't keep the server from ending.
+    put('patient', head('Patient', `wants = ["user.added"]\nneeds = { web = ["127.0.0.1:${at}"] }`), `function on.user_added(e) web.get("http://127.0.0.1:${at}/slow") end`, { enabled: true, home: [`127.0.0.1:${at}`] }); await a.post('/Users/New', { Name: 'late', Password: 'late-late-late' }); await until('the question', () => asked.some(x => x.path === '/slow'))
+    const t = performance.now(); asked = []; await own.stop(); const took = performance.now() - t; assert.ok(took < 3000, `${took} ms`); await own.start(); await until('the start', () => heard().some(e => e.event === 'server.started'))
+  })
+})
