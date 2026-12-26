@@ -1,7 +1,7 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
 import { test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
@@ -133,6 +133,10 @@ if (CLIENT === 'native') {
   // They need the ports for themselves.
   const alone = f => async () => { if (!await free()) return console.log('# left out: a server is running here'); try { await f() } finally { for (const d of open.splice(0)) await d.close() } }
 
+  scenario('APP-4790 no Vulkan driver', async () => {
+    const none = { VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }, r = spawnSync(process.env.PEEBEE_NATIVE ?? new URL('../build/peebee-native', import.meta.url).pathname, [], { env: { ...app.env, ...none }, encoding: 'utf8', timeout: 10000 })
+    assert.deepEqual([r.status, r.signal], [1, null], r.stderr); assert.match(r.stderr, /^ui wgpu: there is no Vulkan driver$/m); assert.match(r.stderr, /It needs a display and a Vulkan driver/)
+  })
   scenario('APP-1540 a server is found without its port', alone(async () => {
     // One that takes connections and never says a word keeps nobody waiting.
     const mute = createTcp(c => { c.on('error', () => {}); c.resume() }), ends = new Set(); mute.on('connection', c => ends.add(c)); await new Promise(r => mute.listen(8097, '127.0.0.1', r))
