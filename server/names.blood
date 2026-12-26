@@ -241,6 +241,14 @@ pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
     (season, word_number(bs, "part"))
 }
 
+/// The number in front of a title, as in `02 Name` in a season's folder, unless the show's own name starts with it.
+pub fn leading_number(stem: str, show: str) -> Option<i64> {
+    let bs: [u8] = stem
+    let .Some((n, end)) = number_at(bs, 0) else { return .None }
+    if end > 2 || end >= bs.len || bs[end] != ' ' || !show.is_empty() && spaced(fold(stem)).starts_with(show) { return .None }
+    .Some(n)
+}
+
 /// The last episode in a file that starts with `number` and holds more than one, as in `S01E01-E02`,
 /// `S01E01E02`, `1x01-02` or `S01E01-S01E02`. What stands after a dash may be something else, such as `1080p`.
 pub fn last_episode(stem: str, number: i64) -> Option<i64> {
