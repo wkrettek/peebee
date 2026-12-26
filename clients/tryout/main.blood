@@ -1,15 +1,16 @@
-/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--damaged 1] [--times FILE] [--to µs] [--url URL]`
+/// `peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--slow µs] [--damaged 1] [--times FILE] [--to µs] [--url URL] [--follow N]`
 ///
 /// The film is the numbers of `film/try/numbers.c`, or with --times a real one, whose picture N shows N in the same 32 cells, and
 /// FILE has where its clock starts, and the time of each, in µs, one in a line. Each jump goes to a random place. --press N makes that many jumps right after
 /// each other, of which only the last counts. --hurry N jumps again on the way there, at one of N chances.
-/// --slow lets each block take up to that long, so they come in any order. --damaged 1 lets places be missed, but only
+/// --slow lets each block take up to that long, so they come in any order. --follow N plays on for N pictures after each
+/// jump, and each has to be the next one. --damaged 1 lets places be missed, but only
 /// those. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
 /// With --url the film's bytes come from there, by the code of the window (`peebee.source`), and FILE is only there to compare.
 /// --pause N rests N ms after each jump, and --away N goes somewhere else when a picture isn't there after N ms.
 namespace peebee.tryout
 
-struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "" }
+struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0 }
 
 fn asked() -> Option<Asked> needs { std.sys.Env } {
     let a = std.os.args()
@@ -20,7 +21,7 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
         let v = a.get_cloned(i + 1) ?? return .None
         if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else if a[i] == "--url" { o.url = v.clone() } else {
             let n = std.num.parse_u64(v) ?? return .None
-            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, _ => return .None }
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, _ => return .None }
         }
         i += 2
     }
@@ -138,6 +139,7 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
     let (reads, heard, missed, strike): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let (planned, broken) = (false, false)
     let spoilt: u64 = 0
+    let (awaited, left, followed): (i64, u64, u64) = (0, 0, 0)
     let buffer = std.bytes.Bytes.new()
     for _ in 0..128 { buffer.push_byte(0) }
     while done < o.jumps {
@@ -177,6 +179,7 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
             since = std.sys.Clock.now()
             jumping = false
             hurried = 0
+            left = 0
             // At any moment of the way there, and not only at its start.
             if o.kill > 0 && done % o.kill == o.kill - 1 { strike = since + rng.below(4_000_000) }
         }
@@ -249,6 +252,7 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
                 match act {
                     .Show { picture } => {
                         shown += 1
+                        awaited = drawn(joint, core.shape.picture_bytes, picture).to_i64() + 1
                         let n = drawn(joint, core.shape.picture_bytes, picture).to_i64()
                         // The last picture at or before the place, by its number and not by what the helper says of it.
                         let right = if times.is_empty() { std.num.min(to * FPS / 1000000, last) } else { at_or_before(times, to + begins) }
@@ -262,6 +266,26 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
                     }
                     // A new helper goes to the last place again, also while the film rests. That was counted already.
                     .Arrived { at_us: _ } if rest != 0 => {}
+                    .Arrived { at_us: _ } if o.follow > 0 && awaited <= last => {
+                        took.push(std.sys.Clock.now() - since)
+                        left = o.follow
+                        core.follow()
+                    }
+                    .Follow { picture } => {
+                        // Copied, and then given back, as the window does.
+                        let n = drawn(joint, core.shape.picture_bytes, picture).to_i64()
+                        core.give(picture)
+                        if left == 0 { continue }
+                        if awaited == -1 || n != awaited { return fault("after jump $done to $to µs (seed ${o.seed}): picture $n follows, and $awaited should") }
+                        followed += 1
+                        awaited += 1
+                        left -= 1
+                        if left == 0 || awaited > last {
+                            left = 0
+                            done += 1
+                            jumping = true
+                        }
+                    }
                     .Arrived { at_us: _ } => {
                         took.push(std.sys.Clock.now() - since)
                         done += 1
@@ -298,6 +322,6 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
         }
     }
     took.sort()
-    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong.${if exchanged > 0 { " Another film $exchanged times." } else { "" }} $again jumps were overtaken, $starts helpers, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle ${took[std.num.min(took.len() / 2, took.len() - 1)] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
+    std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong.${if exchanged > 0 { " Another film $exchanged times." } else { "" }} $again jumps were overtaken, $starts helpers, $followed followed, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle ${took[std.num.min(took.len() / 2, took.len() - 1)] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
     0
 }

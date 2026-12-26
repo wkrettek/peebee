@@ -471,7 +471,9 @@ fn App.toggle(mut a: App) {
     a.tell_now()
 }
 
-fn App.jump(mut a: App, to: f64) {
+fn App.jump(mut a: App, to: f64) { a.jump_near(to, 0.0) }
+/// Goes to `to`, or up to `loose` seconds beside it if the player gets there sooner.
+fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     if a.player.failed { return }
     // Jumping to the very end would close the player at once.
@@ -482,7 +484,7 @@ fn App.jump(mut a: App, to: f64) {
     a.player.over = .None
     a.player.hop = 0.0
     a.player.alert = -1.0
-    if a.player.started { a.todo.push(.Seek { at: a.player.at }) }
+    if a.player.started { a.todo.push(.Seek { at: a.player.at, loose }) }
     a.show_line()
     a.tell_now()
 }
@@ -919,7 +921,7 @@ fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
         v.describe(0, clock(ticks(at)))
         v.on_drag({ e: ui.DragEvent =>
             let to = length * along(e)
-            match e.kind { .Start | .Move => .Some(Msg.Drag(to)), .End => .Some(Msg.Jump(to)), .Cancel => .Some(Msg.Undrag) }
+            match e.kind { .Start | .Move => .Some(Msg.Drag(to)), .End => .Some(Msg.Slide { to, dot: length / std.num.max(e.rect.w - THUMB, 1.0).to_f64() }), .Cancel => .Some(Msg.Undrag) }
         })
         // On the button too, because whatever hears the pointer is a stop for the Tab key.
         v.on_input({ move e =>

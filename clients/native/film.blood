@@ -1,5 +1,5 @@
 /// A film in the window, by our own player: `peebee.film` decides, `peebee-film` decodes, `source.blood` fetches, and
-/// `screen.blood` shows. So far it only shows the picture at a place, and stands still.
+/// `screen.blood` shows. The pictures go by the film's clock, each at the refresh that `pace.blood` gives it.
 namespace peebee.native
 
 /// 128 MB of film. It takes memory only as far as it is used.
@@ -11,7 +11,18 @@ struct Own {
     core: peebee.film.Core = peebee.film.Core.new(peebee.film.Shape { size: 0, blocks: BLOCKS }), opened: bool = false
     supply: peebee.source.Supply = peebee.source.Supply {}, url: str = ""
     on: bool = false
-    at: i64 = 0
+    /// The film was at `at` when the clock said `ns`, and moves on from there if it is `rolling`.
+    at: i64 = 0, ns: u64 = 0, rolling: bool = false
+    /// Whether it should play, as soon as it can, and how many seconds of film go by in one.
+    going: bool = false, fast: f64 = 1.0
+    /// The pictures that come next, where the film's last picture ends, and whether there are no more.
+    next: Vec<peebee.film.Picture> = [], until: i64 = 0, over: bool = false
+    /// The data is late, and the clock stands.
+    starved: bool = false
+    pace: Pace = Pace {}
+    /// When the next picture goes up, or 0.
+    due: u64 = 0
+    told: u64 = 0, alert: f64 = -1.0
     /// Since when a picture is missing, or 0, and whether the app knows.
     since: u64 = 0, said: bool = false
     shown: bool = false
@@ -30,10 +41,11 @@ fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64(
 /// The helper lies beside this program.
 fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film" }
 
-fn Own.play(mut f: Own, url: str, at: f64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+fn Own.play(mut f: Own, url: str, at: f64, going: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.stop(line)
     if f.joint == 0 { f.joint = peebee.film.JointHost.new(BLOCKS) }
     f.on = true
+    f.going = going
     f.url = url.clone()
     f.at = micros(at)
     f.wait()
@@ -50,21 +62,124 @@ fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>
     f.opened = false
     f.on = false
     f.shown = false
+    f.settle()
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
 
-fn Own.seek(mut f: Own, at: f64) needs { std.sys.Clock, std.sys.Stdio } {
+fn Own.seek(mut f: Own, at: f64, loose: f64) needs { std.sys.Clock, std.sys.Stdio } {
     if !f.on { return }
     f.note("goal")
+    for p in std.mem.take(mut f.next) { f.core.give(p) }
+    f.settle()
     f.at = micros(at)
     f.wait()
-    if f.opened { f.core.jump(f.at, .Exact) }
+    if f.opened { f.core.jump(f.at, if loose > 0.0 { .Snap { slack_us: micros(loose) } } else { .Exact }) }
+}
+
+/// Nothing of the place before counts any more.
+fn Own.settle(mut f: Own) {
+    f.next.clear()
+    f.rolling = false
+    f.over = false
+    f.starved = false
+    f.due = 0
+    f.alert = -1.0
+    f.pace.start()
+}
+
+fn Own.place(f: Own, now: u64) -> i64 {
+    if f.rolling { f.at + ((now - std.num.min(f.ns, now)).to_f64() / 1000.0 * f.fast).to_i64() } else { f.at }
+}
+/// When the film will be at `at`.
+fn Own.when(f: Own, at: i64) -> u64 {
+    let ahead = (at - f.at).to_f64() * 1000.0 / f.fast
+    if ahead >= 0.0 { f.ns + ahead.to_u64() } else { f.ns - std.num.min((-ahead).to_u64(), f.ns) }
+}
+
+/// The film moves on from `at`.
+fn Own.roll(mut f: Own, at: i64) needs { std.sys.Clock } {
+    f.at = at
+    f.ns = std.sys.Clock.now()
+    f.rolling = true
+    f.starved = false
+    f.told = 0
+    f.pace.start()
+    f.core.follow()
+}
+fn Own.pause(mut f: Own) needs { std.sys.Clock } {
+    f.at = f.place(std.sys.Clock.now())
+    f.going = false
+    f.rolling = false
+    f.due = 0
+}
+fn Own.resume(mut f: Own) needs { std.sys.Clock } {
+    f.going = true
+    if f.opened && f.since == 0 && !f.rolling && !f.starved { f.roll(f.at) }
+}
+fn Own.hurry(mut f: Own, rate: f64) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    f.at = f.place(now)
+    f.ns = now
+    f.fast = rate
+}
+
+/// Shows what is due of the pictures that follow, and says where the film is. Gives whether a picture went up.
+fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, FilmScreen, ScreenMemory } {
+    let now = std.sys.Clock.now()
+    if f.starved && f.going && !f.next.is_empty() { f.roll(f.next[0].at_us) }
+    if !f.rolling { return false }
+    let grid: [u64; 2] = [0, 0]
+    if FilmScreen.grid(mut grid) != 0 { f.pace.grid(grid[0], grid[1]) }
+    let drawn = false
+    f.due = 0
+    while !drawn && !f.next.is_empty() {
+        let p = f.next[0]
+        let after = if f.next.len() > 1 { Option<u64>.Some(f.when(f.next[1].at_us)) } else { Option<u64>.None }
+        let turn = f.pace.turn(now, f.when(p.at_us), after)
+        if turn is .At(t) { f.due = t; break }
+        if turn == .Now {
+            drawn = f.show(p)
+            f.note("next")
+        }
+        f.until = p.at_us + p.lasts_us
+        f.core.give(p)
+        let _ = try f.next.remove(0)
+        if turn == .Now { break }
+    }
+    let at = f.place(now)
+    if f.next.is_empty() && at >= f.until {
+        if f.over {
+            f.at = f.until
+            f.rolling = false
+            f.going = false
+            news.push(.Media { now: .Ended, at: f.until.to_f64() / 1000000.0 })
+            return drawn
+        }
+        if at - f.until >= (GAP_NS / 1000).to_i64() {
+            f.at = f.until
+            f.rolling = false
+            f.starved = true
+            news.push(.Media { now: .Waiting, at: f.at.to_f64() / 1000000.0 })
+            return drawn
+        }
+    }
+    let t = at.to_f64() / 1000000.0
+    let rings = f.alert >= 0.0 && t >= f.alert
+    if rings { f.alert = -1.0 }
+    if rings || now - f.told >= TELL_NS {
+        f.told = now
+        news.push(.Media { now: .Playing, at: t })
+    }
+    drawn
 }
 
 /// Starts a helper, and listens to it.
-fn Own.begin(mut f: Own, mut window: ui.Window) -> bool needs { std.sys.Fs, peebee.film.JointHost, ui.WindowHost } {
+fn Own.begin(mut f: Own, mut window: ui.Window) -> bool needs { std.sys.Fs, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.drop_wake()
     f.broken = false
+    // What the old one had made is gone with it.
+    f.at = f.place(std.sys.Clock.now())
+    f.settle()
     if peebee.film.JointHost.start(f.joint, std.bytes.of_str(helper_path()), peebee.film.ROOM, f.core.shape.sound_frames) != 0 { return false }
     f.wake = window.watch_fd(peebee.film.JointHost.socket(f.joint).to_i32())
     true
@@ -98,7 +213,7 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
 
 /// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
 fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, ScreenMemory }
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost, FilmScreen, ScreenMemory }
 {
     let news: Vec<peebee.app.Event> = []
     let drawn = false
@@ -108,8 +223,8 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         .Over { how: .Refused { status: _ } } => return (f.fail(mut news, line), true)
         // Another file is there now. It is opened anew, at the same place.
         .Over { how: .Changed } => {
-            let (url, at) = (f.url.clone(), f.at)
-            f.play(url, at.to_f64() / 1000000.0, orders, line)
+            let (url, at) = (f.url.clone(), f.place(std.sys.Clock.now()))
+            f.play(url, at.to_f64() / 1000000.0, f.going, orders, line)
             return (news, false)
         }
         _ => {}
@@ -169,21 +284,26 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                     }
                     .Arrived { at_us } => {
                         f.at = at_us
+                        f.until = at_us
                         f.since = 0
-                        news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 })
+                        if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
                     }
+                    .Follow { picture } => f.next.push(picture)
                     .Missed { code: _ } => {
                         f.since = 0
                         news.push(.Media { now: .Paused, at: f.at.to_f64() / 1000000.0 })
                     }
-                    .Over => {}
+                    .Over => f.over = true
                     .Failed { code: _ } => return (f.fail(mut news, line), true)
                 }
             }
         }
         if gone {
             if !f.core.died() { return (f.fail(mut news, line), true) }
+            // Where the film is now, and not where the last jump went.
+            if f.rolling { f.core.jump(f.place(std.sys.Clock.now()), .Exact) }
             f.core.renew()
+            f.wait()
             if !f.begin(mut window) { return (f.fail(mut news, line), true) }
             gone = false
             busy = true
@@ -192,6 +312,12 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         f.supply.order(mut f.core, orders, line)
         if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
+    }
+    if f.go_on(mut news) { drawn = true }
+    // Pictures given back have to be heard of before the window sleeps.
+    while !f.broken && f.core.speech() is .Some(words) {
+        if peebee.film.JointHost.send(f.joint, words.view_of()) <= 0 { break }
+        f.core.heard()
     }
     if f.wake is .Some(w) { let _ = w.rearm() }
     f.late(mut news)
@@ -211,8 +337,18 @@ fn Own.fail(mut f: Own, mut news: Vec<peebee.app.Event>, line: std.sync.Shared<s
 
 /// How long the window may sleep, in milliseconds, or nothing if only something else can wake it.
 fn Own.rest(f: Own) -> Option<u64> needs { std.sys.Clock } {
-    if !f.on || f.since == 0 || f.said { return .None }
-    let (now, until) = (std.sys.Clock.now(), f.since + GAP_NS)
+    if !f.on { return .None }
+    let now = std.sys.Clock.now()
+    let never: u64 = 18446744073709551615
+    let until = never
+    if f.since != 0 && !f.said { until = f.since + GAP_NS }
+    if f.rolling {
+        until = std.num.min(until, f.told + TELL_NS)
+        if f.due != 0 { until = std.num.min(until, f.due) }
+        if f.next.is_empty() { until = std.num.min(until, f.when(f.until) + (if f.over { 0 } else { GAP_NS })) }
+        if f.alert >= 0.0 { until = std.num.min(until, f.when(micros(f.alert))) }
+    }
+    if until == never { return .None }
     .Some((until - std.num.min(until, now) + 999999) / 1000000)
 }
 
