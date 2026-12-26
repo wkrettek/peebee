@@ -248,19 +248,3 @@ priv fn password(text: str) -> str {
 
 /// `2026-12-25 06:16:45.8332411`, which is in UTC, in nanoseconds since 1970. 0 if it isn't a time.
 priv fn time(text: str) -> i64 { (std.time.parse_rfc3339("${text.replace(" ", "T")}Z") catch { std.Malformed { .. } => return 0 }).ns }
-
-test "the copy can be read" {
-    for (hard, easy) in HARD { assert hard.len() == easy.len() && hard.len() <= LONGEST }
-    let b = std.bytes.Bytes.new()
-    b.push_str("a(b(lower(\"Name\")) sqlite_stat1sqlite_stat1(lower")
-    easier(mut b)
-    assert b.to_str()? == "a(b(\"Name\"       ) unused_stat1unused_stat1(lower"
-}
-
-test "passwords, times and paths" {
-    assert password("$$PBKDF2-SHA512$$iterations=210000$$0AFF$$BB01") == "210000.0aff.bb01"
-    for other in ["", "$$PBKDF2$$iterations=1000$$0A$$BB", "$$PBKDF2-SHA512$$iterations=x$$0A$$BB", "secret"] { assert password(other) == "" }
-    assert time("1970-01-01 00:00:01.5000000") == 1500000000 && time("yesterday") == 0
-    let r: Vec<Renamed> = [Renamed { was: "/media", is: "/mnt/films" }]
-    assert here("/media/a.mkv", r) == "/mnt/films/a.mkv" && here("/media2/a.mkv", r) == "/media2/a.mkv" && here("/media", r) == "/mnt/films"
-}

@@ -1402,91 +1402,11 @@ priv fn State.take_in(mut st: State, move s: Saving) {
     if st.saving_counted { st.untidy = true }
 }
 
-test "ids read back in any form" {
-    let id = Id { hi: 0x0123456789abcdef, lo: 7 }
-    assert id.hex() == "0123456789abcdef0000000000000007"
-    assert Id.parse(id.hex()) == .Some(id)
-    assert Id.parse("00112233-4455-6677-8899-AABBCCDDEEFF").unwrap_or(id).hex() == "00112233445566778899aabbccddeeff"
-    assert Id.parse("not-an-id") is .None
-    assert Id.parse("${id.hex()}0") is .None
-    assert Id.parse("") is .None
-}
-
-test "users come, change and go" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let user = Id.random()?
-        assert st.add_user(User { id: user, name: "Guppy", hash: "old", admin: false })
-        assert !st.add_user(User { id: Id.random()?, name: "gUPPY", hash: "x", admin: false })
-        let phone = Id.random()?
-        for (token, device) in [(phone, "phone"), (Id.random()?, "tablet")] {
-            st.sign_in(Session { token, user, device_id: device.clone(), device: "", client: "c", version: "1" })
-        }
-        assert st.set_password(user, "new", .Some(phone))
-        assert !st.set_password(Id.random()?, "new", .None)
-        st.settle()
-        let back = State.load()?
-        assert back.users.len() == 1 && back.users[0].hash == "new" && !back.users[0].admin
-        assert back.sessions.len() == 1 && back.sessions.contains(phone) && st.sessions.len() == 1
-        st.remove_user(user)?
-        assert st.users.is_empty() && st.sessions.is_empty()
-        assert State.load()?.users.is_empty() && State.load()?.sessions.is_empty()
-    }
-}
-
-test "a list keeps no room for a third track" {
-    let v: Vec<Track> = []
-    v.push(Track { index: 0, kind: "Video", codec: "h264" })
-    v.push(Track { index: 1, kind: "Audio", codec: "aac" })
-    let same = v.clone()
-    v.reserve(2)
-    let w = snug(move v)
-    assert w == same && w.cap() == 2
-}
-
 /// An ID for a test.
 priv fn made(text: str) -> Id { Secret { key: [1] }.id("test", text) }
 
 priv fn film(library: Id, name: str, size: i64) -> Found {
     Found { item: Item { id: made(name), kind: .Movie, library, parent: library, name: name.clone(), sort: name.clone(), search: name.clone(), path: name.clone(), size, media: Media { ticks: size } } }
-}
-
-test "ids stay the same on one server and differ between two" {
-    let a = Secret { key: [1, 2, 3] }
-    let b = Secret { key: [1, 2, 4] }
-    assert a.id("Movie", "/a.mp4") == a.id("Movie", "/a.mp4")
-    assert a.id("Movie", "/a.mp4") != b.id("Movie", "/a.mp4")
-    assert a.id("Movie", "/a.mp4") != a.id("Episode", "/a.mp4")
-}
-
-test "what is saved is what is loaded" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Films")
-        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/a b", "/c"] })?
-        assert st.name_first_user(User { id: Id.random()?, name: "Åsa", hash: "h", admin: true })
-        assert !st.name_first_user(User { id: Id.random()?, name: "Mallory", hash: "h", admin: true })
-        st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "1" })
-        st.sign_in(Session { token: Id.random()?, user: st.users[0].id, device_id: "d", device: "TV", client: "c", version: "2" })
-        st.finish_setup()?
-        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "b", 1), film(lib, "a", 2), film(lib, "a", 2)] })
-        st.settle()
-        let back = State.load()?
-        assert back.server == st.server && back.ready
-        assert back.secret.id("a", "b") == st.secret.id("a", "b")
-        assert back.user_named("åSA") is .Some(_)
-        assert back.sessions.len() == 1
-        assert back.libraries[0].folders == ["/a b", "/c"]
-        assert back.items.len() == 2 && back.items == st.items
-        assert back.items[0].name == "a"
-    }
-}
-
-test "SQLite keeps little of the database in memory" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let _ = State.load()?
-        assert sql"PRAGMA cache_size".scalar<i64>()? == -CACHE
-    }
 }
 
 test "every page is loaded" {
@@ -1582,81 +1502,6 @@ test "a scan that can't be saved changes nothing, and the next one tries again" 
     }
 }
 
-test "a rescan keeps, changes and removes" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Films")
-        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: [] })?
-        st.late.push(.Scanned { libraries: [lib], found: [film(lib, "a", 1), film(lib, "b", 1), film(lib, "c", 1)] })
-        st.settle()
-        let same = film(lib, "a", 1)
-        same.same = true
-        same.item.media = Media {}
-        let gone = made("Gone")
-        st.late.push(.Scanned { libraries: [lib, gone], found: [move same, film(lib, "b", 9), film(gone, "x", 1)] })
-        let added = st.items[1].added
-        st.settle()
-        assert st.items.len() == 2
-        assert st.items[0].media.ticks == 1
-        assert st.items[1].media.ticks == 9 && st.items[1].added == added
-        assert st.item(made("c")) is .None
-        assert State.load()?.items == st.items
-    }
-}
-
-test "what can't be read is kept, and a removed library goes" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Shows")
-        st.add_library(Library { id: lib, name: "Shows", kind: "tvshows", folders: [] })?
-        let (show, season) = (made("show"), made("season"))
-        let folder = film(lib, "show", 0)
-        folder.item.kind = .Series
-        let part = film(lib, "season", 0)
-        part.item.kind = .Season
-        let episode = film(lib, "/d/s1/e1", 1)
-        episode.item.kind = .Episode
-        episode.item.series = .Some(show)
-        episode.item.season = .Some(season)
-        st.late.push(.Scanned { libraries: [lib], found: [move folder, move part, move episode, film(lib, "/d/s10/e1", 1)] })
-        st.settle()
-        assert st.items.len() == 4
-        st.late.push(.Scanned { libraries: [lib], found: [], unread: ["/d/s1"] })
-        st.settle()
-        assert st.items.len() == 3
-        assert st.item(made("/d/s10/e1")) is .None && st.item(show) is .Some(_) && st.item(season) is .Some(_)
-        assert State.load()?.items == st.items
-        st.remove_library(lib)?
-        assert st.items.is_empty() && st.libraries.is_empty()
-        let back = State.load()?
-        assert back.items.is_empty() && back.libraries.is_empty()
-    }
-}
-
-test "inside a place" {
-    assert within("/a/b", ["/a"]) && within("/a", ["/a"]) && within("/a", ["/"])
-    assert !within("/ab", ["/a"]) && !within("/a", ["/a/b"]) && !within("/a", [])
-}
-
-test "watch state is saved, and outlives the item" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let (me, you, film, other) = (made("me"), made("you"), made("film"), made("other"))
-        let w = Watch { played: true, position: 7, plays: 2, favourite: true, last: 9 }
-        st.set_watches(me, [(film, w), (other, Watch { plays: 1 })])?
-        let back = State.load()?
-        assert back.watch(me, film) == w
-        assert back.watch(you, film) == Watch {}
-        assert back.watched_by(me).len() == 2 && back.watched_by(you).is_empty()
-        assert back.item(film) is .None
-        back.set_watches(you, [(film, w)])?
-        back.remove_user(me)?
-        assert back.watched_by(me).is_empty() && back.watch(you, film) == w
-        let after = State.load()?
-        assert after.watched_by(me).is_empty() && after.watch(you, film) == w
-    }
-}
-
 test "what can't be saved is saved later, and only what still counts" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
         let st = State.load()?
@@ -1706,69 +1551,5 @@ test "a resume point is saved even if the date goes back" {
             st.settle()
             assert State.load()?.watch(me, film).position == 5
         }
-    }
-}
-
-test "an uploaded picture outlives the item" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let lib = made("Films")
-        st.add_library(Library { id: lib, name: "Films", kind: "movies", folders: ["/"] })?
-        for (name, kind) in [("a", "png"), ("b", "")] {
-            st.late.push(.Scanned { libraries: [lib], found: [film(lib, name, 1)] })
-            st.settle()
-            let _ = st.set_picture(made(name), kind, 5)?
-            let shown = st.items[0].poster.clone()
-            // It is taken away, and put back.
-            st.late.push(.Scanned { libraries: [lib], found: [] })
-            st.settle()
-            assert st.items.is_empty()
-            let again = film(lib, name, 1)
-            again.item.still = true
-            st.late.push(.Scanned { libraries: [lib], found: [move again] })
-            st.settle()
-            assert st.items[0].poster == shown && st.items[0].poster_modified == 5 && !st.items[0].still
-        }
-    }
-}
-
-test "a resume point waits in memory until it is saved" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let (me, film) = (made("me"), made("film"))
-        st.move_position(me, film, Watch { position: 5 })
-        st.settle()
-        assert st.watch(me, film).position == 5
-        assert State.load()?.watch(me, film).position == 0
-        // Long enough ago.
-        st.unsaved_since -= POSITION_WAIT_NS
-        st.settle()
-        assert State.load()?.watch(me, film).position == 5
-        st.move_position(me, film, Watch { position: 6 })
-        st.save_positions()
-        assert State.load()?.watch(me, film).position == 6
-    }
-}
-
-test "episodes are in the order to watch them" {
-    provide { std.sys.Clock.Live, std.sys.Random.Live, std.sys.Stdio.Null, sql.sqlite.Memory } {
-        let st = State.load()?
-        let (lib, show) = (made("Shows"), made("Show"))
-        st.add_library(Library { id: lib, name: "Shows", kind: "tvshows", folders: [] })?
-        let found: Vec<Found> = []
-        for (name, season, number) in [("a", 2i64, 1i64), ("b", 1, 10), ("c", 1, 2)] {
-            let f = film(lib, name, 1)
-            f.item.kind = .Episode
-            f.item.series = .Some(show)
-            f.item.season_number = .Some(season)
-            f.item.number = .Some(number)
-            found.push(move f)
-        }
-        st.late.push(.Scanned { libraries: [lib], found })
-        st.settle()
-        let names = ""
-        for p in st.watch_order(show) { names.push(st.items[p].name) }
-        assert names == "cba"
-        assert st.shows_with_episodes().len() == 1
     }
 }

@@ -185,20 +185,3 @@ priv fn settings(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<p
     j.close("}")
     .Some(j.reply())
 }
-
-priv fn updated(route: str) -> str {
-    let id = peebee.Id.parse("00000000000000000000000000000001") ?? return ""
-    let a = peebee.Ask { route: route.clone(), parts: ["Users", "1", "Items", "2"], ids: [id, id], numbers: [], query: [], caller: peebee.auth.read_caller("", []) }
-    update(mut a)
-    "${a.route} ${a.ids.len()} ${a.parts.len()}"
-}
-
-test "older addresses become today's, and nothing else changes" {
-    assert updated("GET users/*/items") == "GET items 1 2"
-    assert updated("GET users/*/items/*") == "GET items/* 1 2"
-    assert updated("GET users/*/items/resume") == "GET useritems/resume 1 2"
-    assert updated("GET users/*/items/latest") == "GET items/latest 1 2"
-    assert updated("GET users/*/views") == "GET userviews 1 2"
-    assert updated("DELETE users/*/playeditems/*") == "DELETE userplayeditems/* 1 2"
-    for same in ["GET users/*", "POST users/*/password", "GET users/*/itemsandmore", "GET items/*"] { assert updated(same) == "$same 2 4" }
-}

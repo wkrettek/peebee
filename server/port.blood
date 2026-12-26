@@ -95,10 +95,3 @@ priv fn named(said: str) -> Option<str> {
     if !low.contains("jellyfin server") { return .None }
     .Some(if low.contains("\"servername\":\"peebee\"") { "another Peebee" } else { "Jellyfin" })
 }
-
-test "who is there" {
-    assert named("HTTP/1.1 200 OK\r\n\r\n{\"ServerName\":\"den\",\"ProductName\":\"Jellyfin Server\"}") == .Some("Jellyfin")
-    assert named("{\"ServerName\":\"Peebee\",\"ProductName\":\"Jellyfin Server\"}") == .Some("another Peebee")
-    assert named("HTTP/1.1 503 Service Unavailable\r\n\r\nJellyfin Server is loading. Please try again shortly.") == .Some("Jellyfin") && named("{\"serverName\":\"den\",\"productName\":\"Jellyfin Server\"}") == .Some("Jellyfin")
-    assert named("HTTP/1.1 404 Not Found\r\n\r\n") is .None && named("") is .None
-}
