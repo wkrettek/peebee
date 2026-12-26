@@ -1,10 +1,10 @@
-/// The film's sound on Linux: what is heard at which moment, and the way to the sound server.
+/// The film's sound on Linux: what is heard at which moment, and the way to the sound server or the sound card.
 Package {
     name: "peebee.sound"
     version: "0.1.0"
     entry: "peebee.sound.main"
     ffi: .Some { value: Ffi {
         symbols: ["peebee_ear_*"]
-        linux: Link { c_sources: ["pulse.c"], c_flags: ["-std=c17"] }
+        linux: Link { c_sources: ["pulse.c", "alsa.c"], c_flags: ["-std=c17"] }
     } }
 }

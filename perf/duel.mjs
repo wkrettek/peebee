@@ -9,6 +9,7 @@
 //   exact   the last one, after which nothing changes. It has to be the picture of that place, or the jump is WRONG
 // It says so when another machine took time from this one meanwhile. Nothing is saved: put what you find into the pull
 // request, with both films, because an easy one hides what films cost.
+import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { connect } from 'node:net'
@@ -29,15 +30,14 @@ const random = randomFrom(seed), resample = randomFrom(seed ^ 0x4a1c7f5d)
 // --- the two players ---
 class App {
   static async open(url, api, own) {
-    // The new player only stands still so far.
-    const a = new App(); a.stands = own; if (own) process.env.PEEBEE_OWN_PLAYER = '1'; else delete process.env.PEEBEE_OWN_PLAYER
+    const a = new App(); if (own) process.env.PEEBEE_OWN_PLAYER = '1'; else delete process.env.PEEBEE_OWN_PLAYER
     a.person = new Person(url); a.app = await a.person.open(); const { app } = a
     await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Films', { role: 'button' }); await app.click('Films', 'button'); await app.see('Films', { role: 'heading' }); a.eye = await Eye.open(app.display); return a
   }
   async start(film) {
     const { app, eye } = this; this.film = film; await app.click(film.name, 'button'); const b = await app.see('Play', { role: 'button' }); await sleep(800)
     eye.tell('watch 0 0 1280 720', `move ${Math.round(b.x + b.w / 2)} ${Math.round(b.y + b.h / 2)}`); await sleep(500); eye.seen.length = 0; const at = await eye.press('click')
-    const first = await until('the first picture', () => eye.seen.find(s => s.top >= 0), 20000); await sleep(1500); if (!this.stands) await eye.press('key space'); await eye.still(); return first.t - at
+    const first = await until('the first picture', () => eye.seen.find(s => s.top >= 0), 20000); await sleep(1500); const n = eye.seen.length; await sleep(300); if (eye.seen.length > n + 2) await eye.press('key space'); await eye.still(); return first.t - at
   }
   async end() { this.eye.tell('key Escape'); await sleep(500); if (!(await this.app.find('Play', 'button'))) { this.eye.tell('key Escape'); await sleep(500) } if (await this.app.find('Back', 'button')) await this.app.click('Back', 'button'); await this.app.see('Films', { role: 'heading' }) }
   /// The dot of the slider for a time, and the time of that dot, which is all that a hand can ask for: in two hours a
@@ -80,7 +80,10 @@ async function one(p, to, warm) {
   const { at, to: asked, loose } = await p.jump(to, warm), near = (a, b) => ((a - b) % 5760 + 5760) % 5760, n = due(times, asked), from = key(keys, n), wide = Math.ceil(loose * 24) + 1
   // Whoever is there already has nothing new to show.
   const there = had !== undefined && Math.min(near(had, numbers[n]), near(numbers[n], had)) <= wide
-  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {}); await eye.still()
+  await until('another picture', () => eye.seen.some(s => s.t > at && s.top >= 0 && s.top !== had), there ? 1000 : 20000).catch(() => {})
+  // The keyframe may show long before the exact one, so standing still doesn't mean that it is over.
+  const fits = x => x?.top >= 0 && x.t > at && Math.min(near(x.top, numbers[n]), near(numbers[n], x.top)) <= wide
+  if (!p.quick) await until('the exact picture', () => fits(eye.seen.at(-1)), 5000).catch(() => {}); await eye.still()
   const new_ = eye.seen.filter(s => s.t > at && s.top >= 0)
   const first = new_.find(s => s.top !== had && near(s.top, numbers[from]) <= n - from + wide), end = new_.at(-1), last = end && new_.find(s => s.top === end.top && (s.bottom === s.top || s.bottom < 0)), off = last ? near(last.top, numbers[n]) : NaN, shift = off > 2880 ? off - 5760 : off
   if (there && !last) return { right: true, torn: 0, asked }
@@ -106,7 +109,9 @@ try {
   for (const f of shelf) { mkdirSync(join(dir, f.name)); symlinkSync(film(f.file), join(dir, f.name, f.name + extname(f.file))) }
   await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
   await scan(api, 'the films', async () => { const i = (await api.movies()).Items; return i.length === films.length && i.every(i => i.RunTimeTicks) })
-  for (const i of (await api.movies()).Items) shelf.find(f => f.name === i.Name).long = i.RunTimeTicks / 1e7
+  for (const i of (await api.movies()).Items) Object.assign(shelf.find(f => f.name === i.Name), { id: i.Id, long: i.RunTimeTicks / 1e7 })
+  // Else the server makes them while we measure, and takes a core of this machine from whoever has a slider.
+  for (const f of shelf) for (let n = 0; n < f.long / 1000; n++) assert.equal((await api.get(`/Videos/${f.id}/Trickplay/320/${n}.jpg`)).status, 200, 'a preview')
   for (const w of who) players[w] = await (w === 'mpv' || w === 'quick' ? Mpv : App).open(server.url, api, w === 'ours', w === 'quick')
   const said = []
   const report = (f, kept) => {
