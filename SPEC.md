@@ -828,6 +828,8 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" turns them on and off. The right line shows at the right time. |
+| APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
+| APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-29 | The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
@@ -904,12 +906,14 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
 | APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
 | APP-3492 | While an arrow key is held, the picture of our own player moves along, also when each jump takes longer than the key needs to come again. Once it is let go, the picture of the last place comes. |
+| APP-3493 | While the film is paused, our own player begins the jump as soon as the slider is pressed, and shows it when it is let go. Until then the picture stays. Let go somewhere else, it goes there. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
 | APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
 | APP-34951 | Our own player plays the sound track that the server names (TRACK-2, TRACK-5), whichever it is in the file, and the server needn't convert the film for that. |
+| APP-34953 | In our own player another track is heard within half a second, with its picture as in APP-34950, and the pictures go on meanwhile. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
@@ -933,9 +937,11 @@ For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture
 uses spare room and does not settle the jump or start its sound. A hidden goal
 keeps its pictures until SHOW. After the final picture the helper waits.
-On a software H.264 jump in MP4 or Matroska, decoding may leave out
-unreferenced pictures well before the goal. If one of those pictures could
-be the answer or follow it, the helper repeats the jump with every picture.
+On a software H.264 or single-layer HEVC jump in MP4 or Matroska,
+decoding may leave out unreferenced pictures well before the goal.
+If one of those pictures could be the answer or follow it, the helper
+repeats the jump with every picture. HEVC with temporal layers or
+unverified layer information decodes every picture.
 For slider snapping in indexed MP4 or Matroska, the closest verified key
 picture within half a slider dot is the final picture. An equally close key
 before the goal wins. Without a qualifying key the helper seeks exactly and
@@ -950,6 +956,8 @@ When an AVI's first picture is later than its reported start, a jump
 before that picture shows it at its actual time and marks it NEAREST.
 The last delayed picture of an AVI can lack a time. If it decodes cleanly,
 its duration gives it the next place after the preceding picture.
+If an AVI reports a shorter duration than its decoded pictures cover,
+a jump in that remaining time stays exact, and playback can continue.
 The helper sends a film's quarter-turn to the screen and preserves each
 decoded picture's field order, including top-first and bottom-first.
 

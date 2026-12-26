@@ -18,6 +18,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/intreadwrite.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
 #ifdef FILM_CHIP
@@ -274,12 +275,68 @@ typedef struct {
     int draining;
     int retry_serial;
     int avi;
+    unsigned hevc_nal_width;
     unsigned flags, rotation;
 } Film;
 
 // FFmpeg also represents full-range 8-bit 4:2:0 as a separate format.
 static unsigned range(int format, enum AVColorRange color_range) {
     return format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : color_range;
+}
+
+enum { HEVC_SPS_NAL = 33, HEVC_CONFIG_BYTES = 23 };
+
+/* A higher temporal layer can reference a picture marked non-reference
+ * in a lower layer. Require layer zero and temporal ID zero, also in SPS. */
+static int single_hevc_nal(const uint8_t *data, size_t size) {
+    return size >= 2 && !(data[0] & 0x81) && data[1] == 1 &&
+        (data[0] >> 1 != HEVC_SPS_NAL || (size >= 3 && !(data[2] & 0x0e)));
+}
+
+/* MP4 and Matroska can describe length-prefixed samples with hvcC. In
+ * addition to its layer count, check the parameter sets it actually carries. */
+static unsigned hevc_nal_width(const AVCodecParameters *p) {
+    if (p->codec_id != AV_CODEC_ID_HEVC || p->extradata_size < HEVC_CONFIG_BYTES) return 0;
+    const uint8_t *data = p->extradata;
+    if (data[0] != 1 || ((data[21] >> 3) & 7) != 1) return 0;
+    unsigned width = (data[21] & 3) + 1, arrays = data[22];
+    size_t size = p->extradata_size - HEVC_CONFIG_BYTES;
+    data += HEVC_CONFIG_BYTES;
+    int sps = 0;
+    for (unsigned i = 0; i < arrays; ++i) {
+        if (size < 3) return 0;
+        unsigned type = data[0] & 0x3f, count = AV_RB16(data + 1);
+        data += 3;
+        size -= 3;
+        for (unsigned j = 0; j < count; ++j) {
+            if (size < 2) return 0;
+            unsigned length = AV_RB16(data);
+            data += 2;
+            size -= 2;
+            if (length > size || !single_hevc_nal(data, length) || data[0] >> 1 != type) return 0;
+            if (type == HEVC_SPS_NAL) sps = 1;
+            data += length;
+            size -= length;
+        }
+    }
+    return sps && !size ? width : 0;
+}
+
+static int single_hevc_packet(const AVPacket *p, unsigned width) {
+    if (p->size <= 0 || av_packet_get_side_data(p, AV_PKT_DATA_NEW_EXTRADATA, NULL)) return 0;
+    const uint8_t *data = p->data;
+    size_t size = p->size;
+    while (size) {
+        if (size < width) return 0;
+        uint32_t length = 0;
+        for (unsigned i = 0; i < width; ++i) length = (length << 8) | data[i];
+        data += width;
+        size -= width;
+        if (length > size || !single_hevc_nal(data, length)) return 0;
+        data += length;
+        size -= length;
+    }
+    return 1;
 }
 
 /* The wire carries clockwise quarter turns. Leave other transforms alone. */
@@ -364,6 +421,7 @@ static int discover(Film *f, int announce, int threads) {
     if (index < 0) return 0;
     f->video = f->format->streams[index];
     AVCodecParameters *p = f->video->codecpar;
+    f->hevc_nal_width = hevc_nal_width(p);
     const AVPacketSideData *transform =
         av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
     f->rotation = transform ? rotation(transform->data, transform->size, 0) : 0;
@@ -457,6 +515,10 @@ static int next_frame(Film *f, int seeking, SeekDiscard *discard) {
                 if (f->packet->pos >= 0) picture_byte = f->packet->pos;
                 pthread_mutex_unlock(&lock);
                 if (missing && missing < RECOVERY_PACKETS) ++missing;
+                if (f->hevc_nal_width && !single_hevc_packet(f->packet, f->hevc_nal_width)) {
+                    f->hevc_nal_width = 0;
+                    if (discard) discard->uncertain = 1;
+                }
                 if (discard) {
                     AVPacket *p = f->packet;
                     if (p->pts == AV_NOPTS_VALUE || (p->flags & AV_PKT_FLAG_CORRUPT))
@@ -755,7 +817,8 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
         f->retry_serial = 0;
         if (snapped == SNAP_RESEEK && (replaced(f) || seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0)) return 0;
     }
-    int can_discard = indexed && !before_first && f->codec->codec_id == AV_CODEC_ID_H264 && f->codec->has_b_frames;
+    int can_discard = indexed && !before_first && f->codec->has_b_frames &&
+        (f->codec->codec_id == AV_CODEC_ID_H264 || f->hevc_nal_width);
 #ifdef FILM_CHIP
     if (chip) can_discard = 0;
 #endif
@@ -1061,6 +1124,8 @@ broken:
         if (found) {
             int past_end = f.format->duration > 0 && next.goal.at_us >= f.format->duration &&
                 f.time < next.goal.at_us;
+            // Reordered AVI pictures can outlast the duration in the header.
+            if (past_end && f.avi && (f.frame->buf[0] || covers(&f, next.goal.at_us))) past_end = 0;
             int done = deliver(&f, &picture_number, past_end);
 #ifdef FILM_CHIP
             if (!done) goto broken;

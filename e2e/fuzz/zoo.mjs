@@ -20,12 +20,14 @@ const films = {
   'full.mp4': h + ' -color_range pc', 'full.mkv': hevc + ' -color_range pc',
   'hevc.mp4': hevc, 'hevc.mkv': hevc, 'hevc.ts': hevc,
   'hevc10.mkv': hevc + ' -pix_fmt yuv420p10le', 'hevc10.mp4': hevc + ' -pix_fmt yuv420p10le',
+  'hevc-layers.mkv': 'libx265 -pix_fmt yuv420p10le -x265-params pools=none:frame-threads=1:log-level=error:temporal-layers=2:keyint=25:b-adapt=0:bframes=4:open-gop=0',
   'hevc12.mkv': hevc + ' -pix_fmt yuv420p12le',
   'av1.mp4': av1, 'av1-10.mkv': av1 + ' -pix_fmt yuv420p10le', 'av1.mkv': av1, 'av1.webm': av1,
   'vp8.webm': 'libvpx', 'vp9.webm': vp9, 'vp9.mkv': vp9, 'vp9.mp4': vp9,
   'mpeg2.ts': 'mpeg2video', 'mpeg2.mkv': 'mpeg2video', 'mpeg2.m2ts': 'mpeg2video',
   'xvid.avi': 'mpeg4 -vtag XVID', 'divx.avi': 'mpeg4 -vtag DIVX', 'mpeg4.mp4': 'mpeg4',
   'xvid-b.avi': 'mpeg4 -vtag XVID -bf 2',
+  'h264-b.avi': h + ' -bf 2 -x264-params scenecut=0:b-adapt=0',
   'old.wmv': 'wmv2', 'camera.avi': 'mjpeg', 'camera.mov': 'mjpeg', 'theora.ogv': 'libtheora',
   'uneven.mkv': h + ' -vf setpts=PTS+floor(N/5)*3 -fps_mode passthrough',
   'wide.mp4': h + ' -vf setsar=4/3', 'turned.mov': h, 'late.ts': h + ' -output_ts_offset 7',
@@ -38,7 +40,7 @@ const films = {
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
-const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv',
+const required = new Set(['hevc-layers.mkv', ...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv',
   'xvid-b.avi', 'turned.mov', 'fields.ts', 'bottom.ts'])
 const sound = {
   'mono.mov': ['pcm_s16le', 1], 'stereo.mov': ['pcm_f32le', 2], 'six.mov': ['pcm_s24le', 6],
@@ -46,6 +48,7 @@ const sound = {
 }
 const source = join(root, 'clients/film/try/hear.c')
 const all = Object.keys(films)
+required.add('h264-b.avi')
 // A checkout before #418 has neither sound output nor its test driver.
 if (existsSync(source) || JSON.parse(execFileSync(helper, ['--kinds'])).audio?.length) {
   smoke.push('stereo.mov')
@@ -119,6 +122,17 @@ function make(name, file) {
   else if (name === 'turned.mov') {
     ff(...src, ...opts, file + '.mov')
     ff('-display_rotation:v:0', '90', '-i', file + '.mov', '-c', 'copy', file)
+  } else if (name === 'hevc-layers.mkv') {
+    // Older x265 used a boolean. Current x265 takes a layer count.
+    for (const layers of [2, 1]) {
+      const params = opts.at(-1).replace('temporal-layers=2', 'temporal-layers=' + layers)
+      ff('-y', ...src, ...opts.slice(0, -1), params, file)
+      const trace = spawnSync('ffmpeg', ['-nostdin', '-v', 'info', '-i', file, '-map', '0:v:0',
+        '-c', 'copy', '-bsf:v', 'trace_headers', '-f', 'null', '-'], { encoding: 'utf8', timeout: 10000 })
+      if (trace.status === 0 && /sps_max_sub_layers_minus1 .* = [1-6]/.test(trace.stderr) &&
+          /nuh_temporal_id_plus1 .* = [2-7]/.test(trace.stderr)) return
+    }
+    throw Error('expected temporal layers in the SPS and pictures')
   } else ff(...src, ...opts, file)
 }
 
@@ -161,6 +175,13 @@ function trial(name) {
   if (name === 'xvid-b.avi' && (!video[0].has_b_frames || +video[0].start_time !== 0 || frames[0].us !== 40000))
     throw Error('expected a delayed first AVI picture')
   const goals = frames.map(f => f.us)
+  if (name === 'h264-b.avi') {
+    const end = Math.round(+container.duration * 1e6)
+    const last = frames.at(-1).us
+    if (frames[0].us <= 0 || end !== frames.at(-2).us || last <= end)
+      throw Error('expected an AVI with a delayed start and a short container duration')
+    goals.push(0, frames[0].us - 1, end + Math.floor((last - end) / 2), last)
+  }
   if (name === 'late-video.mp4') {
     const first = frames[0].us
     if (first !== 240000) throw Error('unexpected first picture time')
