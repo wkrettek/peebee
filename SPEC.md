@@ -892,11 +892,14 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
+| APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
+| APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
 | APP-3512 | When another film takes the place of the one that plays, the player opens it anew at the same place, and never mixes the two. |
 | APP-3513 | When the server refuses the film (401, 403, 404), the player stops and doesn't ask again. |
+| APP-3514 | A jump in a long recording (MPEG-TS), which has no index, reads only a little of the file around the place, on any server, and shows exactly the right picture. |
 | APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
 | APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |
@@ -921,6 +924,11 @@ shared memory. The film socket trial checks that both threads are confined
 before the first read. Once confined, the helper cannot open files, create
 sockets, control other processes or create executable memory. If the kernel
 cannot apply the restrictions, the helper stops without decoding.
+The software video decoder uses the CPUs available to the helper, up to four
+threads, which inherit the same restrictions. It goes back to one decoder
+thread for a film when H.264 frame workers report damaged references on a seek.
+Exact jumps still give the same whole picture and presentation time, including
+around open groups and at the end of the film.
 
 ---
 

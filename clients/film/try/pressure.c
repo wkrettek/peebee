@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <sched.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -48,6 +50,10 @@ static void sandbox_rules(void) {
         assert(confine_film() == 0);
         assert(open("/dev/null", O_RDONLY) == -1 && errno == EPERM);
         assert(socket(AF_UNIX, SOCK_SEQPACKET, 0) == -1 && errno == EPERM);
+        assert(syscall(SYS_clone, (unsigned long)CLONE_THREAD, 0, 0, 0, 0) == -1 && errno == EPERM);
+#ifdef SYS_clone3
+        assert(syscall(SYS_clone3, NULL, 0) == -1 && errno == ENOSYS);
+#endif
         void *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         assert(page != MAP_FAILED);
         assert(mprotect(page, 4096, PROT_READ | PROT_EXEC) == -1 && errno == EPERM);
@@ -71,7 +77,7 @@ static unsigned filters(pid_t pid, pid_t thread) {
     return count;
 }
 
-static void confined(void) {
+static unsigned confined(void) {
     char path[64];
     snprintf(path, sizeof path, "/proc/%ld/task", (long)helper_pid);
     DIR *tasks = opendir(path);
@@ -85,6 +91,7 @@ static void confined(void) {
     }
     closedir(tasks);
     assert(threads >= 2);
+    return threads;
 }
 
 static FilmMessage until(unsigned kind, uint64_t *loan) {
@@ -97,11 +104,16 @@ static FilmMessage until(unsigned kind, uint64_t *loan) {
                 check_sandbox = 0;
             }
             if (stall && m.run == 1) {
-                // Withhold the index. The helper has to reopen from byte 0.
+                // Withhold the index. As long as this place is wanted the
+                // helper waits, because the line may only be slow. A new
+                // goal gets through at once: it reopens from byte 0.
                 stall = 0;
+                struct pollfd quiet = { .fd = conn, .events = POLLIN };
+                assert(poll(&quiet, 1, 700) == 0);
+                jump(2, 61000000);
+                assert(poll(&quiet, 1, 200) == 1);
                 m = read_message();
                 assert(m.kind == FILM_NEED && m.need.byte == 0);
-                jump(2, 61000000);
             }
             // Replace the very first seek while FFmpeg is reading the index.
             if (m.run == 1 && kind == FILM_PICTURE && m.need.byte > 0 && interrupt) {
@@ -289,6 +301,15 @@ int main(int argc, char **argv) {
         release(next);
     } else if (tall) {
         through(&loan, pixels);
+    } else if (!strcmp(argv[3], "threads")) {
+        cpu_set_t affinity;
+        assert(sched_getaffinity(0, sizeof affinity, &affinity) == 0);
+        int cpus = CPU_COUNT(&affinity);
+        unsigned decoders = cpus > 4 ? 4 : cpus;
+        until(FILM_READY, &loan);
+        assert(confined() == 2 + (decoders > 1 ? decoders : 0));
+        jump(1, 1250000);
+        release(frame(&loan, pixels, 1, 1, 30, FILM_FINAL));
     } else if (playback) {
         follow(&loan, pixels);
     } else if (hevc) {

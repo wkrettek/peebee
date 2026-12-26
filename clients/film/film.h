@@ -18,7 +18,8 @@
  * - At most two blocks lent per cursor. Read ahead into the app's store.
  *   Only NEED moves the window, never BACK (paused).
  * - Never cancel open or seek for a new goal. Reopen after 300 ms in a
- *   seek. Reads during decode may be cancelled (pressure.c index, stall).
+ *   seek, but only for a new goal: a slow line is waited for. Reads
+ *   during decode may be cancelled (pressure.c index, stall).
  * - Exact replaces all. A glance never stops a glance. While glancing,
  *   show even an older goal if newer than the screen (held).
  * - On whole-film TROUBLE wait for the app to close. Drain the socket

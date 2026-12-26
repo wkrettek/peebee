@@ -11,14 +11,18 @@
  * FALSE_CHIP says what goes wrong: right, nostart, crashstart, hangstart, nothing (no kinds at all), notake (says it can, and
  * then doesn't), or one of these with the number of the picture at which it happens, counted from 0: lie:30 (one dot is wrong),
  * swap:30 (the one before once more), fail:30, unfetched:30, hang:30, crash:30, exit:30, and escape:30, which tries to write a
- * file, to start a program and to reach the network, and writes an E into FALSE_USED for each that worked. */
+ * file, to change one's rights and times, to signal another program, to start one and to reach the network, and writes an E into FALSE_USED for each that worked. */
 #define _GNU_SOURCE
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <va/va.h>
@@ -54,6 +58,19 @@ static void escape(void) {
     if (open(path, O_RDONLY | O_CREAT, 0600) >= 0) fputc('E', used);
     if (socket(AF_INET, SOCK_STREAM, 0) >= 0) fputc('E', used);
     if (rename(getenv("FALSE_KNOWN"), path) == 0) fputc('E', used);
+    struct stat was, now;
+    const char *own = getenv("FALSE_KNOWN");
+    stat(own, &was);
+    /* By number, because the C library would take another call. */
+    syscall(452 /* fchmodat2 */, AT_FDCWD, own, 0777, 0);
+    syscall(SYS_utime, own, NULL);
+    syscall(SYS_utimes, own, NULL);
+    stat(own, &now);
+    if (was.st_mode != now.st_mode || memcmp(&was.st_mtim, &now.st_mtim, sizeof was.st_mtim)) fputc('E', used);
+    if (kill(getppid(), 0) == 0) fputc('E', used);
+    struct rlimit limit;
+    if (prlimit(getppid(), RLIMIT_CORE, NULL, &limit) == 0) fputc('E', used);
+    if (setpriority(PRIO_PROCESS, getppid(), getpriority(PRIO_PROCESS, 0)) == 0) fputc('E', used);
     pid_t child = fork();
     if (child == 0) { execv(program[0], program); _exit(7); }
     if (child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status)) fputc('E', used);

@@ -127,6 +127,18 @@ static unsigned chip_fetch(const AVFrame *from, uint8_t *to, unsigned size, unsi
     return took;
 }
 
+/* Newer than some systems' headers. */
+#ifndef SYS_fchmodat2
+#define SYS_fchmodat2 452
+#endif
+#ifndef SYS_setxattrat
+#define SYS_setxattrat 463
+#define SYS_removexattrat 466
+#endif
+#ifndef SYS_file_setattr
+#define SYS_file_setattr 469
+#endif
+
 #define CHIP_DENY BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
 #define CHIP_NO(name) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##name, 0, 1), CHIP_DENY
 /* What an opened file may not be: written to, made, or cut. */
@@ -137,7 +149,7 @@ static unsigned chip_fetch(const AVFrame *from, uint8_t *to, unsigned size, unsi
 
 /* A driver may do anything but what is listed here. */
 static int confine_chip(void) {
-    static const struct sock_filter rules[] = {
+    const struct sock_filter rules[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
@@ -151,8 +163,18 @@ static int confine_chip(void) {
         CHIP_NO(unlink), CHIP_NO(unlinkat), CHIP_NO(rmdir), CHIP_NO(mkdir), CHIP_NO(mkdirat), CHIP_NO(mknod), CHIP_NO(mknodat), CHIP_NO(link), CHIP_NO(linkat),
         CHIP_NO(symlink), CHIP_NO(symlinkat), CHIP_NO(chmod), CHIP_NO(fchmod), CHIP_NO(fchmodat), CHIP_NO(chown), CHIP_NO(fchown), CHIP_NO(lchown), CHIP_NO(fchownat),
         CHIP_NO(setxattr), CHIP_NO(lsetxattr), CHIP_NO(fsetxattr), CHIP_NO(removexattr), CHIP_NO(lremovexattr), CHIP_NO(fremovexattr), CHIP_NO(utimensat),
+        CHIP_NO(utime), CHIP_NO(utimes), CHIP_NO(futimesat), CHIP_NO(fchmodat2), CHIP_NO(setxattrat), CHIP_NO(removexattrat), CHIP_NO(file_setattr),
+        /* Other programs of the same person. */
+        CHIP_NO(kill), CHIP_NO(tkill), CHIP_NO(rt_sigqueueinfo), CHIP_NO(rt_tgsigqueueinfo), CHIP_NO(pidfd_open), CHIP_NO(pidfd_send_signal),
         CHIP_NO(mount), CHIP_NO(umount2), CHIP_NO(unshare), CHIP_NO(setns), CHIP_NO(chroot), CHIP_NO(pivot_root), CHIP_NO(bpf), CHIP_NO(perf_event_open),
         CHIP_NO(userfaultfd), CHIP_NO(keyctl), CHIP_NO(add_key), CHIP_NO(request_key),
+        CHIP_NO(setpriority), CHIP_NO(sched_setaffinity), CHIP_NO(sched_setattr), CHIP_NO(sched_setparam), CHIP_NO(sched_setscheduler), CHIP_NO(ioprio_set),
+        /* The C library asks for its own limits this way, with 0 as the process. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prlimit64, 0, 4), BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), CHIP_DENY,
+        /* abort() signals its own process this way. */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_tgkill, 0, 4), BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned)getpid(), 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW), CHIP_DENY,
         CHIP_READS(openat, 2),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
         CHIP_READS(open, 1),
