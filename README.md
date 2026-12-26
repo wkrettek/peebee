@@ -31,6 +31,7 @@ again to keep using the trial library.
 [Moving from Jellyfin](docs/moving-from-jellyfin.md) is for people who use it already.
 [Updating](docs/updating.md) says how to go back to the version before.
 [Watching from outside your home](docs/https.md) is about HTTPS, with Caddy or nginx.
+[Plugins](docs/plugins.md) says how to put one in, and how to write one.
 
 `./build.sh` builds the server. `build/peebee --help` says how to run it.
 

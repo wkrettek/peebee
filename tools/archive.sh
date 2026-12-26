@@ -21,7 +21,8 @@ DOCKER
     sh -c 'tar xf - && PATH=/root/.blood/bin:$PATH && blood pkg fetch && blood build peebee.main -o /out/peebee'
 fi
 cp -R "$out/web" LICENSE VERSION packaging/install.sh packaging/peebee.service "$out/$name/"
-mkdir "$out/$name/docs"; cp docs/*.md "$out/$name/docs/"
+# Include the examples linked from the guides, without picking up anyone's local settings.
+git archive HEAD docs | tar xf - -C "$out/$name"
 [ "$("$out/$name/peebee" --version)" = "peebee $version" ] || { echo "archive: the program doesn't say that it is $version" >&2; exit 1; }
 # The same files give the same archive.
 when="$(git log -1 --format=%ct)"
