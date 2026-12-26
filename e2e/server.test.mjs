@@ -103,6 +103,15 @@ describe('system', { concurrency: false }, () => {
     })
     for (const n of [1, 7, 10000]) for (const [size, sent] of [[`Content-Length: ${body.length}`, body], ['Transfer-Encoding: chunked', chunks]]) assert.deepEqual(await send(size, sent, n), [200, true], `${size}, ${n} at a time`)
   })
+  test('SYS-744 SYS-745 DIFF-743 DIFF-744 what the dashboard offers to choose from', async () => {
+    const all = async p => (await api.get(p)).json, one = (list, code) => list.find(l => l.ThreeLetterISOLanguageName === code || l.ThreeLetterISORegionName === code)
+    const languages = await all('/Localization/Cultures'), lands = await all('/Localization/Countries'); assert.ok(languages.length > 480)
+    assert.deepEqual(one(languages, 'deu'), { Name: 'German', DisplayName: 'German', TwoLetterISOLanguageName: 'de', ThreeLetterISOLanguageName: 'deu', ThreeLetterISOLanguageNames: ['deu', 'ger'] }); assert.equal(one(languages, 'ace').TwoLetterISOLanguageName, '')
+    assert.deepEqual(one(lands, 'FIN'), { Name: 'FI', DisplayName: 'Finland', TwoLetterISORegionName: 'FI', ThreeLetterISORegionName: 'FIN' }); assert.equal(one(lands, 'GHA')?.DisplayName, differs({ jellyfin: undefined, peebee: 'Ghana' }))
+    const spoken = await all('/Localization/Options'); assert.equal(spoken.length, differs({ jellyfin: 105, peebee: 1 })); assert.deepEqual(spoken.find(o => o.Value === 'en-US'), { Name: 'English', Value: 'en-US' })
+    assert.deepEqual(await all('/web/ConfigurationPages?enableInMainMenu=true'), []); if (TARGET === 'peebee') for (const p of ['/Plugins', '/Packages', '/Repositories']) assert.deepEqual(await all(p), [])
+    assert.deepEqual((await all('/System/Configuration/MetadataOptions/Default')).MetadataFetcherOrder, [])
+  })
   test('SYS-7 / leads to the web client', async () => {
     const r = await api.get('/')
     assert.equal(r.status, 302); assert.match(r.headers.get('location'), /^\/?(web\/|web$)/)
@@ -1341,6 +1350,33 @@ describe('watch state', { concurrency: false }, () => {
       const s = await api.watchTo(long, at); assert.deepEqual([s.PlaybackPositionTicks / 1e7, s.Played], [pos, played], `stopped at ${at} of 400 s`)
     }
   })
+  test('SYS-740 SYS-741 SYS-742 SYS-743 DIFF-740 DIFF-741 DIFF-742 DIFF-745 the settings', async () => {
+    const at = '/System/Configuration', stranger = api.anon(), read = async (path = at) => (await api.get(path)).json, save = (body, path = at) => api.post(path, body), usual = await read(), status = async p => (await p).status
+    assert.equal((await api.post('/Users/New', { Name: 'reader', Password: 'reader-Pass' })).status, 200); const reader = await api.as('reader', 'reader', 'reader-Pass')
+    try {
+      assert.deepEqual([await status(stranger.get(at)), await status(reader.get(at)), await status(reader.post(at, usual)), await status(api.get(`${at}/nonsense`)), await status(save({}, `${at}/nonsense`))], [401, 200, 403, 404, differs({ jellyfin: 500, peebee: 404 })])
+      // What a client in Kotlin or Swift stops without.
+      for (const [k, v] of Object.entries({ MinResumePct: 5, MaxResumePct: 90, MinResumeDurationSeconds: 300, UICulture: 'en-US', PreferredMetadataLanguage: 'en', IsStartupWizardCompleted: true })) assert.equal(usual[k], v, k)
+      assert.equal(await status(save({ ...usual, ServerName: 'The "Reef"', UICulture: 'de', Whale: 1 })), 204); let now = await read(); assert.deepEqual([now.ServerName, now.UICulture, now.Whale], ['The "Reef"', 'de', undefined])
+      assert.equal((await stranger.get('/System/Info/Public', { anonymous: true })).json.ServerName, 'The "Reef"')
+      assert.equal(await status(save({ MinResumePct: 'many' })), 400); assert.equal(await status(save([])), 400); assert.equal((await read()).ServerName, 'The "Reef"')
+      if (TARGET === 'peebee') assert.equal(await status(save({ ...usual, MinResumePct: 200 })), 400)
+      // Where a film can be resumed: Long Drift is 400 s long.
+      const film = await api.movie('Long Drift'), stop = async s => { await api.watched(film.Id, false); await api.watchTo(film.Id, s); const w = await api.state(film.Id); return [w.PlaybackPositionTicks / 1e7, w.Played] }
+      await save({ ...usual, MinResumePct: 20, MaxResumePct: 95 }); assert.deepEqual([await stop(40), await stop(100), await stop(370)], [[0, false], [100, false], [370, false]])
+      await save({ ...usual, MinResumeDurationSeconds: 500 }); assert.deepEqual(await stop(200), [0, differs({ jellyfin: true, peebee: false })]); await api.watched(film.Id, false)
+      // What is left out goes back to the usual.
+      assert.equal(await status(save({ ServerName: 'Kelp' })), 204); now = await read(); assert.deepEqual([now.ServerName, now.UICulture, now.MinResumeDurationSeconds], ['Kelp', 'en-US', 300])
+      assert.equal((await stranger.get('/System/Info/Public', { anonymous: true })).json.StartupWizardCompleted, differs({ jellyfin: false, peebee: true }))
+      await save(usual)
+      assert.equal(await status(save({ UseFileCreationTimeForDateAdded: false }, `${at}/metadata`)), 204); assert.deepEqual(await read(`${at}/Metadata`), { UseFileCreationTimeForDateAdded: false }); await save({}, `${at}/metadata`); assert.deepEqual(await read(`${at}/metadata`), { UseFileCreationTimeForDateAdded: true })
+      assert.equal((await read(`${at}/encoding`)).H264Crf, 23); const net = await read(`${at}/network`); assert.equal(net.InternalHttpPort, server.port); assert.equal(await status(save({ ...net, IgnoreVirtualInterfaces: false }, `${at}/network`)), differs({ jellyfin: 204, peebee: 400 })); if (TARGET === 'jellyfin') await save(net, `${at}/network`)
+      // Before anyone signs in.
+      assert.equal(await status(reader.post(`${at}/Branding`, { CustomCss: '' })), 403); assert.equal(await status(save({ LoginDisclaimer: 'Hello <b>', CustomCss: 'body { color: red }' }, `${at}/Branding`)), 204)
+      const look = (await stranger.get('/Branding/Configuration', { anonymous: true })).json; assert.deepEqual([look.LoginDisclaimer, look.CustomCss, look.SplashscreenEnabled], ['Hello <b>', 'body { color: red }', false])
+      for (const css of ['/Branding/Css', '/Branding/Css.css']) { const r = await stranger.get(css, { anonymous: true }); assert.equal(r.text, 'body { color: red }'); assert.match(r.headers.get('content-type'), /^text\/css/) }
+    } finally { await save(usual); await save({}, `${at}/Branding`); await api.del(`/Users/${reader.userId}`) }
+  })
   T('WATCH-4 short videos have no resume point', async () => {
     for (const [at, played] of [[0.5, false], [19, true]]) {
       await api.watched(red, false)
@@ -1952,8 +1988,9 @@ describe('changing the files', { concurrency: false, timeout: 120000 }, () => {
     rmSync(join(dir, n), { recursive: true }); await scan(api, 'it to go', async () => !(await has('Repainted')))
   })
   test('SYS-5 everything survives a restart', async () => {
-    await extraOne(); const look = async () => { const m = await has('Extra One'); return { server: (await api.get('/System/Info/Public')).json.Id, films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
-    const earlier = await look(); await server.restart(); assert.deepEqual(await look(), earlier)
+    await extraOne(); const usual = (await api.get('/System/Configuration')).json; await api.post('/System/Configuration', { ...usual, ServerName: 'Reef', MaxResumePct: 80 })
+    const look = async () => { const m = await has('Extra One'), kept = (await api.get('/System/Configuration')).json; return { server: (await api.get('/System/Info/Public')).json.Id, name: [kept.ServerName, kept.MaxResumePct], films: names(await api.movies()), id: m.Id, state: await api.state(m.Id), libs: (await api.get('/Library/VirtualFolders')).json.map(l => l.Name).sort() } }
+    const earlier = await look(); assert.deepEqual(earlier.name, ['Reef', 80]); await server.restart(); assert.deepEqual(await look(), earlier); await api.post('/System/Configuration', usual)
   })
   test('LIB-9 DIFF-18 a drive that is not there', async () => {
     const drive = join(tmp, 'drive'), other = join(tmp, 'other'), lib = join(tmp, 'linking'), film = 'Far Shore (2008)', linked = 'Near Shore (2009)'

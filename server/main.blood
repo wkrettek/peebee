@@ -265,7 +265,7 @@ priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: s
     loaded.port = at
     loaded.notice = notice.start()
     let changes = loaded.notice.fd
-    let sign: Option<found.Sign> = if o.public { .Some(found.Sign.new(at, loaded.server)) } else { .None }
+    let sign: Option<found.Sign> = if o.public { .Some(found.Sign.new(at, loaded.server, loaded.settings.name)) } else { .None }
     let state = std.sync.Shared.new_mutex(move loaded)
     defer std.sync.Shared.release_mutex(move state)
     let desk = std.sync.Shared.new_mutex(serve.Desk { done: [] })

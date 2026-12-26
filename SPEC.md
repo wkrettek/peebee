@@ -65,6 +65,12 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
+| DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
+| DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
+| DIFF-743 | Which languages the server itself can speak (`/Localization/Options`) | 105 | English | Its messages are only in English |
+| DIFF-744 | The countries to choose from | 140, without Ghana and Cuba | every country in ISO 3166 | People live in the others too |
+| DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
@@ -219,6 +225,14 @@ names, users and what anyone watches are never sent.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 | SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
+| SYS-740 | An administrator can change the server's settings (`/System/Configuration`, and groups such as `/System/Configuration/encoding`), and they survive a restart. What is left out goes back to the usual, what nobody knows is dropped, and something of the wrong kind is 400. Everyone who is signed in can read them, as apps do. |
+| SYS-741 | `ServerName` is what the server calls itself. Apps that look for servers on the network hear the new name after the next start. |
+| SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |
+| SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
+| SYS-744 | The languages and countries to choose from come with their ISO codes. |
+| SYS-745 | There are no plugins, so those lists are empty. |
+
+The other settings are kept and shown again, but do nothing yet.
 
 ### What existing apps ask for
 

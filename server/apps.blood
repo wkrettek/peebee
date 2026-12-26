@@ -41,7 +41,6 @@ priv fn after_user(route: str) -> Option<str> {
 pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno } {
     match a.route {
         "GET quickconnect/enabled" => .Some(json("false"))
-        "GET branding/configuration" => .Some(json(r#"{"SplashscreenEnabled":false}"#))
         // Whether the app is at home decides how fast it thinks the line is. We can't tell, because
         // everyone looks local behind a proxy. So it is told to measure, which is right in both places.
         "GET system/endpoint" => .Some(json(r#"{"IsLocal":false,"IsInNetwork":false}"#))

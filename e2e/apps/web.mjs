@@ -25,7 +25,7 @@ const shot = n => page.screenshot({ path: join(shots, `jfweb-${process.env.TARGE
 async function part(name, fn) {
   step = name
   try { const what = await fn(); results.push(`ok    ${name}${what ? `: ${what}` : ''}`) } catch (e) { results.push(`FAIL  ${name}: ${e.message.split('\n')[0].slice(0, 200)}`) }
-  await shot(name.replaceAll(' ', '-')).catch(() => {})
+  await shot(name.replaceAll(/[ /]/g, '-')).catch(() => {})
 }
 const card = name => page.locator(`.card:visible`, { hasText: name }).first()
 const video = () => page.evaluate(() => { const v = document.querySelector('video'); return v ? { at: v.currentTime, w: v.videoWidth, paused: v.paused, error: v.error?.message } : null })
@@ -66,6 +66,9 @@ await part('search', async () => { await page.goto(`${url}/web/#/search`); await
 await part('dashboard', async () => { await page.goto(`${url}/web/#/dashboard`); await sleep(3000); return (await page.locator('h1:visible, h2:visible, h3:visible').allInnerTexts()).slice(0, 8).join(', ') })
 await part('dashboard libraries', async () => { await page.goto(`${url}/web/#/dashboard/libraries`); await sleep(2500); return (await page.locator('.card:visible, .cardText:visible').allInnerTexts()).slice(0, 6).join(', ').replace(/\s+/g, ' ') })
 await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashboard/users`); await sleep(2500); await page.getByText(USER).first().waitFor() })
+// These were blank until the server had settings.
+for (const [at, says] of [['settings', 'Server name'], ['branding', 'Login disclaimer'], ['libraries/display', 'Date added'], ['libraries/metadata', 'United States'], ['libraries/nfo', 'NFO Settings'], ['playback/transcoding', 'Hardware acceleration'], ['playback/resume', 'Minimum resume percentage'], ['playback/streaming', 'bitrate limit'], ['playback/trickplay', 'Trickplay'], ['networking', 'HTTP port'], ['plugins', 'Plugins']]) await part(`dashboard ${at}`, async () => { await page.goto(`${url}/web/#/dashboard/${at}`); await page.getByText(says).filter({ visible: true }).first().waitFor() })
+await part('save a setting', async () => { await page.goto(`${url}/web/#/dashboard/playback/resume`); const box = page.locator('input:visible').nth(1); await box.waitFor(); await box.fill('85'); await page.getByRole('button', { name: 'Save' }).click(); await until('the server to know', async () => (await admin.get('/System/Configuration')).json.MaxResumePct === 85, 5000) })
 await part('settings', async () => { await page.goto(`${url}/web/#/mypreferencesmenu`); await sleep(2000) })
 await part('sign out', async () => { await page.goto(`${url}/web/#/home`); await sleep(2000); await page.locator('header button:visible, .headerUserButton:visible').last().click(); await sleep(500); await page.locator('li:visible, a:visible, button:visible', { hasText: /sign out/i }).first().click(); await page.locator('#txtManualName, .btnManual').first().waitFor() })
 

@@ -197,7 +197,7 @@ priv fn Loop.learn_drives(mut s: Loop) needs { std.sys.Fs } { s.drives.learn(std
 priv fn Loop.put_up_sign(mut s: Loop) needs { std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     s.sign_at = 0
     if s.sign is .Some(planned) {
-        let it = planned
+        let it = planned.clone()
         it.put_up()
         if it.fd >= 0 && (try std.sys.Poll.register(mut s.poll, it.fd, std.sys.Token { raw: FOUND }, std.sys.Interest.of(.Readable))).is_err() {
             it.take_down()

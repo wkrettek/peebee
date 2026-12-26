@@ -1,9 +1,6 @@
 /// Watched, favourites, resume points and next up.
 namespace peebee.watch
 
-/// Nothing shorter than this has a resume point.
-priv const SHORT_TICKS: i64 = 3_000_000_000
-
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, sql.Error } {
     match a.route {
         "POST userplayeditems/*" => .Some(mark(a, true, mut st)?)
@@ -108,13 +105,13 @@ priv fn report(a: peebee.Ask, req: http.Request, moment: Moment, mut st: peebee.
         .Progress => {
             // A report without a position, such as a pause, moves nothing.
             let .Some(ticks) = at else { return peebee.status(204) }
-            w = moved(w, ticks, length)
+            w = moved(w, ticks, length, st.settings)
         }
         .Stop => {
             // A player that failed knows nothing about how far the viewer got.
             if body.get_view("Failed") is .Some(f) && f.as_bool() == .Some(true) { return peebee.status(204) }
             // No position means that it played to the end.
-            w = moved(w, at ?? length, length)
+            w = moved(w, at ?? length, length, st.settings)
         }
     }
     if moment == .Progress && w.played == old.played {
@@ -145,12 +142,13 @@ priv fn whole(body: std.json.Value, name: str) -> Option<i64> fails { peebee.Ref
     .Some(n)
 }
 
-/// `w` once the viewer has got to `at` in something `length` long: watched after 90%, and nothing to resume before 5% or in anything short.
-priv fn moved(w: peebee.Watch, at: i64, length: i64) -> peebee.Watch {
+/// `w` once the viewer has got to `at` in something `length` long: watched after 90%, and nothing to resume before 5% or in
+/// anything shorter than five minutes, unless the settings say otherwise.
+priv fn moved(w: peebee.Watch, at: i64, length: i64, set: peebee.settings.Settings) -> peebee.Watch {
     // Without a running time there is no telling how far it is.
     if length <= 0 { return w }
-    if at > length - length / 10 { return peebee.Watch { played: true, position: 0, ..w } }
-    peebee.Watch { position: if length < SHORT_TICKS || at < length / 20 { 0 } else { at }, ..w }
+    if at > length / 100 * set.to + length % 100 * set.to / 100 { return peebee.Watch { played: true, position: 0, ..w } }
+    peebee.Watch { position: if length < set.short * 10_000_000 || at < length / 100 * set.from + length % 100 * set.from / 100 { 0 } else { at }, ..w }
 }
 
 /// How many files make up a show or a season, and how many of them are left to watch.
@@ -332,18 +330,18 @@ priv fn page(a: peebee.Ask, mut found: Vec<(peebee.Id, i64)>, mut st: peebee.Sta
 test "where something is stopped decides what is kept" {
     let new = peebee.Watch {}
     let long: i64 = 4_000_000_000
-    assert moved(new, 199_999_999, long) == new
-    assert moved(new, 200_000_000, long) == peebee.Watch { position: 200_000_000 }
-    assert moved(new, 3_600_000_000, long) == peebee.Watch { position: 3_600_000_000 }
-    assert moved(new, 3_600_000_001, long) == peebee.Watch { played: true }
-    assert moved(new, std.i64.MAX, long) == peebee.Watch { played: true }
+    assert moved(new, 199_999_999, long, peebee.settings.Settings.usual()) == new
+    assert moved(new, 200_000_000, long, peebee.settings.Settings.usual()) == peebee.Watch { position: 200_000_000 }
+    assert moved(new, 3_600_000_000, long, peebee.settings.Settings.usual()) == peebee.Watch { position: 3_600_000_000 }
+    assert moved(new, 3_600_000_001, long, peebee.settings.Settings.usual()) == peebee.Watch { played: true }
+    assert moved(new, std.i64.MAX, long, peebee.settings.Settings.usual()) == peebee.Watch { played: true }
     // Watching again keeps it watched.
-    assert moved(peebee.Watch { played: true }, 1_000_000_000, long) == peebee.Watch { played: true, position: 1_000_000_000 }
+    assert moved(peebee.Watch { played: true }, 1_000_000_000, long, peebee.settings.Settings.usual()) == peebee.Watch { played: true, position: 1_000_000_000 }
     // Too short to resume.
-    assert moved(new, 1_500_000_000, SHORT_TICKS - 1) == new
-    assert moved(new, 2_900_000_000, SHORT_TICKS - 1) == peebee.Watch { played: true }
+    assert moved(new, 1_500_000_000, 2_999_999_999, peebee.settings.Settings.usual()) == new
+    assert moved(new, 2_900_000_000, 2_999_999_999, peebee.settings.Settings.usual()) == peebee.Watch { played: true }
     // No running time.
-    assert moved(new, 5, 0) == new
+    assert moved(new, 5, 0, peebee.settings.Settings.usual()) == new
 }
 
 test "positions in a report" {
