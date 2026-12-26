@@ -208,7 +208,7 @@ dbcdb7f6d1117577 SYNC-6 who may watch together, and what
 a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
 efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
-1a249121eeebcbaa LIVE-2 keeping it open
+9db6fd1d08bf647d LIVE-2 keeping it open
 d85b11216fb7557c LIVE-3 what is watched on one device is heard on the others
 810652f9ee67b853 DIFF-25 a show hears that its episode was watched
 27336fd7fbf4113f LIVE-4 signing out closes the socket

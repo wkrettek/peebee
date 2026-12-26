@@ -27,12 +27,15 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     .Some(.Live { user: me.id, token: me.token, accept })
 }
 
-pub fn hello() -> str { "{\"MessageType\":\"ForceKeepAlive\",\"MessageId\":\"00000000000000000000000000000001\",\"Data\":$KEEP_ALIVE}" }
+/// A message's own number, from when it is sent and one digit for its kind.
+priv fn number(kind: str, now: u64) -> str { let id = kind.clone(); std.text.push_u64_pad_start(mut id, now, 31, std.text.Char('0')); move id }
+
+pub fn hello(now: u64) -> str { "{\"MessageType\":\"ForceKeepAlive\",\"MessageId\":\"${number("1", now)}\",\"Data\":$KEEP_ALIVE}" }
 
 /// What to answer to a message from an app. Only one kind needs an answer.
-pub fn reply(text: str) -> Option<str> {
+pub fn reply(text: str, now: u64) -> Option<str> {
     let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return .None }
-    if peebee.field(v, "MessageType") == "KeepAlive" { .Some("{\"MessageType\":\"KeepAlive\",\"MessageId\":\"00000000000000000000000000000002\"}") } else { .None }
+    if peebee.field(v, "MessageType") == "KeepAlive" { .Some("{\"MessageType\":\"KeepAlive\",\"MessageId\":\"${number("2", now)}\"}") } else { .None }
 }
 
 /// Whether there is anything for [[news]] to say.
@@ -86,7 +89,7 @@ pub fn begin(mut j: peebee.J, kind: str, mut st: peebee.State) {
     j.open("{")
     j.s("MessageType", kind)
     st.told += 1
-    j.id("MessageId", st.secret.id("Message", "${st.told}"))
+    j.id("MessageId", st.secret.id("Message", "${st.start}/${st.told}"))
     j.key("Data")
 }
 
