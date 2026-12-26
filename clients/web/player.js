@@ -19,7 +19,8 @@ export function abilities() {
   const newer = ['av1', 'hevc', 'vp9'].filter(c => takes(video[c])).join(), sounds = ['aac', 'ac3', 'eac3', 'flac', 'opus'].filter(c => takes(audio[c])).join()
   const stream = { Type: 'Video', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }
   return {
-    Name: 'Peebee Web', DirectPlayProfiles: direct,
+    // `hls.js` shows each piece at the time that is written in it, wherever the playlist says that it begins.
+    Name: 'Peebee Web', GoesByPieceTimes: !!source && !v.webkitSetPresentationMode, DirectPlayProfiles: direct,
     TranscodingProfiles: [...(newer ? [{ ...stream, Container: 'mp4', VideoCodec: newer, AudioCodec: sounds }] : []), { ...stream, Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac' }],
     CodecProfiles: [
       // A browser plays a file's first sound and offers no other.
@@ -72,7 +73,7 @@ export function player(v, hear) {
       // piece that is on its way, which takes long if it has to be encoded. Safari does it well, and only that way
       // can the film go on on a television. For pieces of MP4 it was `hls.js` and not the browser that said yes, in
       // `abilities`.
-      const own = v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url) && (v.webkitSetPresentationMode || /[?&]VideoCodec=copy\b/.test(url))
+      const own = v.canPlayType('application/vnd.apple.mpegurl') && !/[?&]SegmentContainer=mp4\b/.test(url) && (v.webkitSetPresentationMode || /[?&]VideoCodec=copy\b(?!.*&Rough=1\b)/.test(url))
       if (!list || own) {
         v.src = url
         if (at > 0) v.currentTime = at
@@ -115,13 +116,18 @@ export function player(v, hear) {
   /// Puts the picture where the app left room for it.
   function place(surfaces) {
     const s = surfaces?.find(s => s.slotId === FILM && s.visible)
-    v.hidden = !s
+    if (v.hidden !== !s) { v.hidden = !s; rest(false) }
     if (s) { const [x, y, w, h] = s.rect, css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (v.style.cssText !== css) v.style.cssText = css }
   }
   let moved = 0
   // Browsers only allow it right after a press, and some never.
   jobs.FullScreen = ({ on }) => (on ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => hear({ FullScreen: { on: !!document.fullscreenElement } }))
   addEventListener('fullscreenchange', () => hear({ FullScreen: { on: !!document.fullscreenElement } }))
+  // The pointer goes when the controls do: `STAY` in app/player.blood.
+  let still = 0
+  const rest = on => { clearTimeout(still); document.documentElement.classList.toggle('still', on); if (!on && !v.hidden) still = setTimeout(() => { if (!v.hidden && !v.paused) rest(true) }, 3000) }
+  addEventListener('pointermove', () => rest(false))
+  v.addEventListener('playing', () => rest(false)); v.addEventListener('pause', () => rest(false))
   const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
   for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
   // A finger that taps doesn't move. The app has to know of it before the host does.

@@ -33,7 +33,7 @@ pub fn version(a: peebee.Ask, st: peebee.State) -> peebee.Item fails { peebee.Re
 
 /// The web client's own files, which anyone may have.
 pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answer> needs { std.sys.Fs } {
-    if folder.is_empty() || !(a.route.starts_with("GET web")) || !a.parts[0].eq_ignore_ascii_case("web") { return .None }
+    if folder.is_empty() || !(a.route.starts_with("GET web")) || a.route == "GET web/configurationpages" || !a.parts[0].eq_ignore_ascii_case("web") { return .None }
     let name = if a.parts.len() == 1 && std.bytes.ends_with(req.path(), b"/") { "index.html" } else if a.parts.len() == 2 { a.parts[1].clone() } else { return .None }
     // One plain name, so nothing outside the folder can be asked for.
     if name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains("\0") { return .Some(peebee.status(404)) }
@@ -44,6 +44,17 @@ pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answe
         return .Some(.File(Sending { path: "$path.gz", mime: kind_of(name), more: "${more}Content-Encoding: gzip\r\n", open: true }))
     }
     .Some(.File(Sending { path, mime: kind_of(name), more, open: true }))
+}
+
+/// A list repeats the same names for each item, so it is about a tenth as long once compressed.
+/// What fits into one packet stays as it is, because nothing would be won.
+pub fn packed(move r: http.Response, req: http.Request) -> http.Response {
+    let long = if r.body is .Bytes(b) { b.len() > 1400 } else { false }
+    if !long || !r.content_type.starts_with("application/json") { return r }
+    r = r.with_header("Vary", "Accept-Encoding")
+    if !wants_gzip(req.header("Accept-Encoding") ?? "") { return r }
+    if r.body is .Bytes(b) { r.body = .Bytes(std.compress.gzip.compress_level(b, 1)) }
+    r.with_header("Content-Encoding", "gzip")
 }
 
 pub fn wants_gzip(accepted: str) -> bool {

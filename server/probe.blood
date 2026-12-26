@@ -1,4 +1,4 @@
-/// Reads what a video file holds, by asking ffprobe.
+/// Reads what a media file holds, by asking ffprobe.
 namespace peebee.probe
 
 priv fn text_at(v: std.json.Value, key: str) -> str {
@@ -23,16 +23,29 @@ priv fn ratio(s: str) -> f64 {
     if b == 0.0 { 0.0 } else { a / b }
 }
 
+priv fn offer_tags(mut plot: peebee.header.Plot, tags: std.json.Value) {
+    for name in ["synopsis", "description", "comment"] {
+        plot.offer(name, text_at(tags, name))
+        plot.offer(name, text_at(tags, std.text.ascii_upper_str(name)))
+    }
+}
+
 /// Reads ffprobe's JSON.
 priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
-    let v = std.json.Value.parse(text)?
+    media(std.json.Value.parse(text)?)
+}
+
+priv fn media(v: std.json.Value) -> peebee.Media {
     let out = peebee.Media {}
+    let plot = peebee.header.Plot {}
     if v.get_view("format") is .Some(f) {
         out.ticks = (num_at(f, "duration") * 10000000.0).to_i64()
         out.container = text_at(f, "format_name")
         out.bitrate = int_at(f, "bit_rate")
+        if f.get_view("tags") is .Some(tags) { offer_tags(mut plot, tags) }
     }
-    let .Some(streams) = v.get_view("streams") else { return out }
+    let .Some(streams) = v.get_view("streams") else { out.description = plot.text; return out }
+    let video = false
     for i in 0..streams.len() {
         let .Some(s) = streams.at_view(i) else { continue }
         let kind = match text_at(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
@@ -52,10 +65,6 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
         t.bitrate = int_at(s, "bit_rate")
         t.range = match text_at(s, "color_transfer") { "smpte2084" => "HDR10", "arib-std-b67" => "HLG", _ => "SDR" }
         t.bits = if t.pixels.contains("10") { 10 } else if t.pixels.contains("12") { 12 } else { 8 }
-        if s.get_view("tags") is .Some(tags) {
-            t.lang = text_at(tags, "language")
-            t.title = text_at(tags, "title")
-        }
         if s.get_view("disposition") is .Some(d) {
             // Cover art is a "video" stream of one picture.
             if int_at(d, "attached_pic") == 1 { continue }
@@ -63,8 +72,15 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
             t.forced = int_at(d, "forced") == 1
             t.hearing = int_at(d, "hearing_impaired") == 1
         }
+        if s.get_view("tags") is .Some(tags) {
+            t.lang = text_at(tags, "language")
+            t.title = text_at(tags, "title")
+            if !video && t.kind == "Video" { offer_tags(mut plot, tags) }
+        }
+        if t.kind == "Video" { video = true }
         out.tracks.push(move t)
     }
+    out.description = plot.text
     out
 }
 
@@ -80,20 +96,32 @@ priv const PATIENCE: u64 = 30
 /// What `path` holds, or `.None` if it isn't a video that can be read. Gives up when `bell` closes.
 /// `again` is set when that says nothing about the film, because ffprobe was stopped.
 pub fn read(path: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
+    let text = inspect(path, CONTAINERS, bell, mut again) ?? return .None
+    let m = parse(text) ?? return .None
+    if m.ticks > 0 { .Some(m) } else { .None }
+}
+
+/// Read the tags and the tracks in one go, with only the music formats allowed.
+pub fn song(mut i: peebee.Item, bell: std.sync.Channel<()>, mut again: bool) needs { std.sys.Process, std.sys.Stdio } {
+    let text = inspect(i.path, "mp3,flac", bell, mut again) ?? return
+    let v = std.json.Value.parse(text) ?? return
+    i.media = media(v)
+    if v.get_view("format") is .Some(f) && f.get_view("tags") is .Some(tags) { peebee.music.read(mut i, tags) }
+}
+
+priv fn inspect(path: str, formats: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<str> needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command("ffprobe")
     // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
-    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", CONTAINERS, "-i", "file:$path"]
+    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", formats.clone(), "-i", "file:$path"]
     try {
-        let m = parse(output(cmd, { => bell.is_closed() })?.to_str()?)?
-        if m.ticks > 0 { .Some(m) } else { .None }
+        .Some(output(cmd, { => bell.is_closed() })?.to_str()?)
     } catch {
         std.sys.IoError { path: what, kind } => {
             std.sys.Stdio.eprintln(if kind == NO_MEMORY { "peebee: could not read $path: $KILLED" } else { "peebee: could not read $path: $what: $kind" })
             again = again || kind == NO_MEMORY || kind is .TimedOut
             .None
         }
-        // ffprobe says nothing of use: it isn't a video.
-        std.Malformed { .. } | std.json.Bad { .. } => .None
+        std.Malformed { .. } => .None
     }
 }
 

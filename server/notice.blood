@@ -8,10 +8,15 @@
 namespace peebee.notice
 
 // These are system calls, and any thread may make them.
+/// How much a drive holds, from <sys/statvfs.h>: all of it and what is free, in blocks of `unit` bytes.
+@repr(C) @derive(Copy)
+pub struct Room { size: u64 = 0, unit: u64 = 0, all: u64 = 0, unused: u64 = 0, free: u64 = 0, rest: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0] }
+
 pub shareable extern service Kernel {
     fn start(flags: i32) -> i32 fails { std.os.Errno } = "inotify_init1";
     fn watch(fd: i32, path: std.ffi.CStr, what: u32) -> i32 fails { std.os.Errno } = "inotify_add_watch";
     fn forget(fd: i32, folder: i32) -> i32 fails { std.os.Errno } = "inotify_rm_watch";
+    fn room(path: std.ffi.CStr, mut out: Room) -> i32 fails { std.os.Errno } = "statvfs";
 }
 
 // What the system can tell, from <sys/inotify.h>.
@@ -118,18 +123,29 @@ pub fn Seen.growing(mut s: Seen, path: str, modified: i64, now: i64, asked: bool
 }
 
 /// Which mounted drive holds `path`, in what /proc/self/mounts says, and whether it is on another computer.
-pub fn is_far(mounts: str, path: str) -> bool {
-    let longest: u64 = 0
+pub fn drive(mounts: str, path: str) -> (str, bool) {
+    let longest = ""
     let far = false
     for line in mounts.split("\n") {
         let parts = line.split(" ")
         if parts.len() < 3 { continue }
         let at = parts[1].replace("\\040", " ")
-        if !within(path, at) || at.len() < longest { continue }
-        longest = at.len()
+        if !within(path, at) || at.len() < longest.len() { continue }
+        longest = at
         far = is_elsewhere(parts[2])
     }
-    far
+    (longest, far)
+}
+pub fn is_far(mounts: str, path: str) -> bool { drive(mounts, path).1 }
+
+/// How many bytes are free where `path` is, and how many are not. `None` if it isn't there.
+pub fn space(path: str) -> Option<(i64, i64)> needs { Kernel } {
+    provide { std.mem.Arena } {
+        let r = Room {}
+        let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return .None }
+        let _ = Kernel.room(c, mut r) catch { std.os.Errno { .. } => return .None }
+        .Some(((r.free * r.unit).to_i64(), ((r.all - r.free) * r.unit).to_i64()))
+    }
 }
 /// Whether a drive of this kind is on another computer, or may be. `autofs` is a place where one is only mounted
 /// when somebody looks, who then waits for it.
@@ -210,7 +226,7 @@ priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library
             let ext = peebee.names.split_ext(c.name).1
             let film = peebee.names.is_video(ext)
             // A name without an ending may be a link to a folder.
-            if !film && !peebee.names.is_picture(ext) && peebee.beside.codec(ext) is .None && c.what & WRITTEN != 0 { continue }
+            if !film && ext != "nfo" && !peebee.names.is_picture(ext) && peebee.beside.codec(ext) is .None && c.what & WRITTEN != 0 { continue }
             if film && c.what & CREATED != 0 { let _ = n.open.insert(path.clone()) } else { let _ = n.open.remove(path) }
             if film && c.what & (WRITTEN | MOVED_TO) != 0 { let _ = n.whole.insert(path) }
         }

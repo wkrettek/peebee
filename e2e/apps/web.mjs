@@ -25,7 +25,7 @@ const shot = n => page.screenshot({ path: join(shots, `jfweb-${process.env.TARGE
 async function part(name, fn) {
   step = name
   try { const what = await fn(); results.push(`ok    ${name}${what ? `: ${what}` : ''}`) } catch (e) { results.push(`FAIL  ${name}: ${e.message.split('\n')[0].slice(0, 200)}`) }
-  await shot(name.replaceAll(' ', '-')).catch(() => {})
+  await shot(name.replaceAll(/[ /]/g, '-')).catch(() => {})
 }
 const card = name => page.locator(`.card:visible`, { hasText: name }).first()
 const video = () => page.evaluate(() => { const v = document.querySelector('video'); return v ? { at: v.currentTime, w: v.videoWidth, paused: v.paused, error: v.error?.message } : null })
@@ -63,9 +63,26 @@ await part('stop converted', leave)
 await part('mark watched and favourite', async () => { const m = await admin.movie('Blue Reef'); await open(m.Id); await page.locator('.btnPlaystate:visible').first().click(); await page.locator('.btnUserRating:visible').first().click(); await until('the server to know', async () => { const s = await admin.state(m.Id); return s.Played && s.IsFavorite }, 5000) })
 await part('a show', async () => { const s = (await admin.items('recursive=true&includeItemTypes=Series')).Items[0]; await open(s.Id); await page.getByText('Season 1').first().waitFor(); await page.locator('.cardText:visible a, a.cardText:visible, .cardText:visible button', { hasText: 'Season 1' }).first().click(); await page.getByText('Fin Tales S01E02').first().waitFor(); return (await page.locator('.listItem:visible, .card:visible').count()) + ' rows' })
 await part('search', async () => { await page.goto(`${url}/web/#/search`); await page.locator('input:visible').first().fill('tide'); await card('Red Tide').waitFor() })
+// The client keeps the libraries that it knows for a while.
+const shelf = async n => { await page.goto(`${url}/web/#/home`); await until(n, async () => { await page.reload(); await card('Movies').waitFor(); await sleep(1500); return card(n).isVisible() }); await card(n).click() }
+await part('a playlist', async () => {
+  // As someone would make one: from the menu of a film.
+  await open((await admin.movie('Red Tide')).Id); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: 'Add to playlist' }).click()
+  await page.locator('#txtNewPlaylistName:visible').fill('For Sunday'); await page.locator('.dialog:visible button[type=submit]').first().click()
+  const made = async () => (await admin.items('recursive=true&includeItemTypes=Playlist')).Items[0]; await until('the playlist', made); await admin.post(`/Playlists/${(await made()).Id}/Items?ids=${(await admin.movie('Long Drift')).Id}`)
+  await shelf('Playlists'); await card('For Sunday').waitFor(); await open((await made()).Id); await page.locator('.listItem:visible', { hasText: 'Long Drift' }).first().waitFor(); const r = await play(); await leave(); return r
+})
+await part('a collection', async () => {
+  const id = (await admin.post(`/Collections?name=Deep&ids=${(await admin.movie('Deep Trench')).Id}`)).json.Id; await shelf('Collections'); await card('Deep').waitFor()
+  await open(id); await card('Deep Trench').waitFor()
+})
 await part('dashboard', async () => { await page.goto(`${url}/web/#/dashboard`); await sleep(3000); return (await page.locator('h1:visible, h2:visible, h3:visible').allInnerTexts()).slice(0, 8).join(', ') })
 await part('dashboard libraries', async () => { await page.goto(`${url}/web/#/dashboard/libraries`); await sleep(2500); return (await page.locator('.card:visible, .cardText:visible').allInnerTexts()).slice(0, 6).join(', ').replace(/\s+/g, ' ') })
 await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashboard/users`); await sleep(2500); await page.getByText(USER).first().waitFor() })
+// These were blank until the server had settings.
+for (const [at, says] of [['settings', 'Server name'], ['branding', 'Login disclaimer'], ['libraries/display', 'Date added'], ['libraries/metadata', 'United States'], ['libraries/nfo', 'NFO Settings'], ['playback/transcoding', 'Hardware acceleration'], ['playback/resume', 'Minimum resume percentage'], ['playback/streaming', 'bitrate limit'], ['playback/trickplay', 'Trickplay'], ['libraries', 'Add Media Library'], ['tasks', 'Scan Media Library'], ['networking', 'HTTP port'], ['plugins', 'Plugins']]) await part(`dashboard ${at}`, async () => { await page.goto(`${url}/web/#/dashboard/${at}`); await page.getByText(says).filter({ visible: true }).first().waitFor() })
+await part('run a task', async () => { await page.goto(`${url}/web/#/dashboard/tasks`); const was = (await admin.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary').LastExecutionResult.StartTimeUtc; await page.getByText('Scan Media Library').first().hover(); await page.locator('li:visible', { hasText: 'Scan Media Library' }).getByRole('button').last().click(); await until('the scan', async () => (await admin.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary').LastExecutionResult.StartTimeUtc > was, 10000) })
+await part('save a setting', async () => { await page.goto(`${url}/web/#/dashboard/playback/resume`); const box = page.locator('input:visible').nth(1); await box.waitFor(); await box.fill('85'); await page.getByRole('button', { name: 'Save' }).click(); await until('the server to know', async () => (await admin.get('/System/Configuration')).json.MaxResumePct === 85, 5000) })
 await part('settings', async () => { await page.goto(`${url}/web/#/mypreferencesmenu`); await sleep(2000) })
 await part('sign out', async () => { await page.goto(`${url}/web/#/home`); await sleep(2000); await page.locator('header button:visible, .headerUserButton:visible').last().click(); await sleep(500); await page.locator('li:visible, a:visible, button:visible', { hasText: /sign out/i }).first().click(); await page.locator('#txtManualName, .btnManual').first().waitFor() })
 

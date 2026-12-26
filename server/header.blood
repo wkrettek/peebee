@@ -270,6 +270,7 @@ priv fn movie(b: [u8]) -> Option<peebee.Media> {
     let all = Part { name: 0, from: 0, to: b.len() }
     // In fragments: the lengths here are not the whole of it.
     if inside(b, all, "mvex") is .Some(_) { return .None }
+    out.description = description(b, all) ?? ""
     let clock = clock_of(b, inside(b, all, "mvhd")?)?
     let trak = number(b"trak", 0, 4)?
     let at: u64 = 0
@@ -285,6 +286,36 @@ priv fn movie(b: [u8]) -> Option<peebee.Media> {
         out.tracks.push(move t)
     }
     .Some(out)
+}
+
+/// Both header readers and ffprobe can find several accounts of the same film.
+pub struct Plot { pub text: str = "", rank: u64 = 0 }
+
+pub fn Plot.offer(mut p: Plot, name: str, value: str) {
+    let rank = match std.text.ascii_lower_str(name) { "synopsis" => 3u64, "description" => 2, "comment" => 1, _ => return }
+    if rank > p.rank && value.len() <= 65536 && !value.trim().is_empty() {
+        p.text = value.trim()
+        p.rank = rank
+    }
+}
+
+/// The UTF-8 tags in the MP4 header we already have. A bad tag cannot spoil the film.
+priv fn description(b: [u8], all: Part) -> Option<str> {
+    let meta = inside(b, inside(b, all, "udta")?, "meta")?
+    meta.from += 4
+    let tags = inside(b, meta, "ilst")?
+    let plot = Plot {}
+    let at = tags.from
+    while at < tags.to {
+        let tag = box_at(b, at, tags.to) ?? break
+        at = tag.to
+        // ldes, desc and ©cmt. The copyright sign here is a single byte.
+        let name = match tag.name { 0x6c646573 => "synopsis", 0x64657363 => "description", 0xa9636d74 => "comment", _ => continue }
+        let data = inside(b, tag, "data") ?? continue
+        if data.to < data.from + 8 || data.to - data.from > 65544 || number(b, data.from, 4) != .Some(1) { continue }
+        plot.offer(name, std.text.from_utf8_slice(b[data.from + 8..data.to]) ?? continue)
+    }
+    .Some(plot.text)
 }
 
 /// How many units a second has in `mvhd` or `mdhd`, which start alike.
@@ -460,6 +491,7 @@ priv const SEGMENT: u64 = 0x18538067
 priv const SEEK_HEAD: u64 = 0x114d9b74
 priv const INFO: u64 = 0x1549a966
 priv const TRACKS: u64 = 0x1654ae6b
+priv const TAGS: u64 = 0x1254c367
 priv const CLUSTER: u64 = 0x1f43b675
 
 priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -468,18 +500,20 @@ priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> 
     if segment.name != SEGMENT { return .None }
     let info: Option<Part> = .None
     let tracks: Option<Part> = .None
+    let tags: Option<Part> = .None
     let sought: Vec<(u64, u64)> = []
     let at = segment.from
     // What comes before the film itself.
     for _ in 0..32 {
-        if info is .Some(_) && tracks is .Some(_) { break }
+        if info is .Some(_) && tracks is .Some(_) && tags is .Some(_) { break }
         if at >= size { break }
-        let .Some(b) = piece(fd, start, at, std.num.min(at + 12, size))? else { return .None }
-        let .Some(e) = element_at(b, 0) else { return .None }
+        let .Some(b) = piece(fd, start, at, std.num.min(at + 12, size))? else { break }
+        let .Some(e) = element_at(b, 0) else { break }
         if e.name == CLUSTER || e.to > size - at { break }
         let e = Part { name: e.name, from: at + e.from, to: at + e.to }
         if e.name == INFO { info = .Some(e) }
         if e.name == TRACKS { tracks = .Some(e) }
+        if e.name == TAGS { tags = .Some(e) }
         if e.name == SEEK_HEAD {
             let .Some(s) = piece(fd, start, e.from, e.to)? else { return .None }
             sought = seeks(s) ?? []
@@ -488,21 +522,63 @@ priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> 
     }
     // An index may say that they are elsewhere.
     for (name, offset) in sought {
-        if !(name == INFO && info is .None) && !(name == TRACKS && tracks is .None) { continue }
-        if offset > size || segment.from + offset >= size { return .None }
+        if !(name == INFO && info is .None) && !(name == TRACKS && tracks is .None) && !(name == TAGS && tags is .None) { continue }
+        if offset > size || segment.from + offset >= size { continue }
         let place = segment.from + offset
-        let .Some(b) = piece(fd, start, place, std.num.min(place + 12, size))? else { return .None }
-        let .Some(e) = element_at(b, 0) else { return .None }
-        if e.name != name || e.to > size - place { return .None }
+        let .Some(b) = piece(fd, start, place, std.num.min(place + 12, size))? else { continue }
+        let .Some(e) = element_at(b, 0) else { continue }
+        if e.name != name || e.to > size - place { continue }
         let e = Part { name, from: place + e.from, to: place + e.to }
-        if name == INFO { info = .Some(e) } else { tracks = .Some(e) }
+        if name == INFO { info = .Some(e) }
+        if name == TRACKS { tracks = .Some(e) }
+        if name == TAGS { tags = .Some(e) }
     }
     let (Some(i), Some(t)) = (info, tracks) else { return .None }
     let .Some(about) = piece(fd, start, i.from, i.to)? else { return .None }
     let .Some(list) = piece(fd, start, t.from, t.to)? else { return .None }
-    let .Some((film, silent)) = matroska_media(about, list) else { return .None }
+    let .Some((film, silent, video)) = matroska_media(about, list) else { return .None }
+    if tags is .Some(part) && part.to - part.from <= 1_048_576 {
+        if piece(fd, start, part.from, part.to)? is .Some(b) { film.description = matroska_plot(b, video) ?? "" }
+    }
     film.ticks = lasting(film.ticks, matroska_late(fd, start, segment.from, size)?)
     if silent.is_empty() || first_sounds(fd, start, at, size, mut film, silent)? { .Some(film) } else { .None }
+}
+
+/// Zero for the whole film, or the track UID. Chapter, edition and attachment tags do not count.
+priv fn tag_target(b: [u8]) -> Option<u64> {
+    let uid = 0u64
+    for e in elements(b)? {
+        if e.name == 0x63c5 { uid = whole(b, e)? }
+        if e.name == 0x63c4 || e.name == 0x63c9 || e.name == 0x63c6 { return .None }
+    }
+    .Some(uid)
+}
+
+priv fn matroska_plot(tags: [u8], video: u64) -> Option<str> {
+    let film = Plot {}
+    let track = Plot {}
+    for tag in elements(tags)? {
+        if tag.name != 0x7373 { continue }
+        let b = tags[tag.from..tag.to]
+        let parts = elements(b) ?? continue
+        let target: Option<u64> = .Some(0)
+        for e in parts {
+            if e.name == 0x63c0 { target = tag_target(b[e.from..e.to]) }
+        }
+        let uid = target ?? continue
+        if uid != 0 && uid != video { continue }
+        for e in parts {
+            if e.name != 0x67c8 { continue }
+            let simple = b[e.from..e.to]
+            let (name, value) = ("", "")
+            for x in elements(simple) ?? [] {
+                if x.name == 0x45a3 { name = words(simple, x) ?? "" }
+                if x.name == 0x4487 { value = words(simple, x) ?? "" }
+            }
+            if uid == 0 { film.offer(name, value) } else { track.offer(name, value) }
+        }
+    }
+    .Some(if film.rank >= track.rank { film.text } else { track.text })
 }
 
 /// How long a film plays whose clock begins at `late` and that says it is `said` long.
@@ -653,8 +729,8 @@ priv fn seeks(b: [u8]) -> Option<Vec<(u64, u64)>> {
     .Some(out)
 }
 
-/// What the header says, and which tracks it says too little about: see [[first_sounds]].
-priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<(peebee.Media, Vec<(u64, u64)>)> {
+/// What the header says, which tracks need [[first_sounds]], and the video UID for tags.
+priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<(peebee.Media, Vec<(u64, u64)>, u64)> {
     let out = peebee.Media { container: MATROSKA }
     let scale: u64 = 1_000_000
     let length = 0.0
@@ -666,17 +742,21 @@ priv fn matroska_media(info: [u8], tracks: [u8]) -> Option<(peebee.Media, Vec<(u
     // Also refuses what isn't a number.
     if !(t > 0.0 && t < 315_360_000_000_000.0) { return .None }
     out.ticks = (t + 0.5).to_i64()
+    let video = 0u64
     let silent: Vec<(u64, u64)> = []
     for e in elements(tracks)? {
         if e.name != 0xae { continue }
         let b = tracks[e.from..e.to]
         let t = matroska_track(b, out.tracks.len().to_i64())?
+        if t.kind == "Video" && video == 0 {
+            for x in elements(b)? { if x.name == 0x73c5 { video = whole(b, x) ?? 0 } }
+        }
         if t.codec == "ac3" {
             for x in elements(b)? { if x.name == 0xd7 { silent.push((whole(b, x)?, out.tracks.len())) } }
         }
         out.tracks.push(move t)
     }
-    .Some((out, silent))
+    .Some((out, silent, video))
 }
 
 priv fn matroska_track(b: [u8], index: i64) -> Option<peebee.Track> {

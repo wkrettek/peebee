@@ -65,6 +65,23 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |
 | DIFF-31 | An ASS subtitle, for a device that only takes WebVTT or SRT | draws it into the picture, so the whole film is encoded again | sends its words in the form the device takes | The words arrive at once, and a small server can keep up |
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
+| DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
+| DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
+| DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |
+| DIFF-743 | Which languages the server itself can speak (`/Localization/Options`) | 105 | English | Its messages are only in English |
+| DIFF-744 | The countries to choose from | 140, without Ghana and Cuba | every country in ISO 3166 | People live in the others too |
+| DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
+| DIFF-746 | Stopping a task that isn't running | 500 | 204, nothing happens | It may just have finished |
+| DIFF-747 | The tasks there are | twenty, most of them for what Peebee does by itself or doesn't have | the scan of the libraries | A button that does nothing helps nobody |
+| DIFF-750 | A playlist with films that someone may not see | shows them | leaves them out | A limit that a playlist gets around is none |
+| DIFF-751 | Someone else's private playlist, in `/Items?ids=` | gives its name | leaves it out | It is private |
+| DIFF-752 | A new collection with the name of one there is | empties that one and puts the new films in | is a second one | Nobody asked for the first to go |
+| DIFF-753 | Moving something past the end of a playlist | 500 | puts it last | There is nothing else that it could mean |
+| DIFF-754 | Sharing a playlist with nobody that is known, and a collection without a name | 500 | 404 and 400 | It's a wrong request, not a server fault |
+| DIFF-755 | An owner asking what someone else may do with a playlist (`/Playlists/ID/Users/ID`) | says what the owner may do | says what the other may do | That is the question |
+| DIFF-756 | Sharing a private playlist | 500 | shares it | That is what sharing is for |
+| DIFF-757 | Someone who was taken off a playlist that they could edit | can still edit it | can't any more (403) | The owner took them off |
+| DIFF-758 | A collection, by its ID, for someone who may not see collections | sends it, though no list has it | 404 | As for films (DIFF-800) |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
 | DIFF-762 | A file that isn't a picture is uploaded as one | takes it, and shows it to every app | 400 | Nobody can see it, and the picture that was there is gone |
@@ -87,7 +104,6 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
-| DIFF-802 | A film whose rating nobody has looked up, and someone with an age limit, or with tags that they may or may not see | shows it | hides it. A film that Jellyfin knew and had no rating for is still shown, unless its kind is blocked | It could be anything, and Peebee looks up no ratings yet |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
 | DIFF-804 | Films, for someone who may only use the server from home and isn't there | sends the file and the stream | 403 | That is what the limit is for |
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
@@ -121,8 +137,10 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1880 | A film whose file has a name that isn't UTF-8 | lists it if its folder's name is good, but can't play it, and says nothing | not listed, and the log says so (LIB-1880) | Its owner can see what is wrong and rename it |
 | DIFF-1970 | Jumping in a film whose picture has to be encoded | waits until 3 s of it are encoded, because that is how long each piece is | pieces are 1 s long | The picture can come about twice as soon |
 | DIFF-1971 | An app says that it takes a playlist compressed | gets it as it is | gets it compressed | Every line repeats the film's address, so with short pieces a two-hour film's is 2 MB, or 23 kB compressed |
+| DIFF-1972 | A recording in MPEG-TS, whose picture the device can play | copied for everyone, and each piece begins at the next keyframe, later than the playlist says. Players that trust the playlist, such as Safari's, are up to that much off after a jump | copied only for a player that says it goes by the times in the pieces (`GoesByPieceTimes` in its DeviceProfile), and only if a look into the file finds true keyframes at most 12 s apart, soon enough. Otherwise it is encoded | Jumps are ten times as fast, and never to the wrong place |
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
+| DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
@@ -219,6 +237,19 @@ names, users and what anyone watches are never sent.
 | SYS-6 | Web pages from other origins may call the API (`Access-Control-Allow-Origin: *`). |
 | SYS-7 | `/` redirects to the web client. |
 | SYS-8 | A body may come with its length or in chunks, and a request may arrive in any number of pieces. The answer is the same. |
+| SYS-1220 | A long answer in JSON is compressed for an app that says it takes gzip, and for no other. |
+| SYS-740 | An administrator can change the server's settings (`/System/Configuration`, and groups such as `/System/Configuration/encoding`), and they survive a restart. What is left out goes back to the usual, what nobody knows is dropped, and something of the wrong kind is 400. Everyone who is signed in can read them, as apps do. |
+| SYS-741 | `ServerName` is what the server calls itself. Apps that look for servers on the network hear the new name after the next start. |
+| SYS-742 | `MinResumePct`, `MaxResumePct` and `MinResumeDurationSeconds` say where in a film a resume point is kept and from where on it is watched. |
+| SYS-743 | What the sign-in page should say and how it should look (`LoginDisclaimer`, `CustomCss`) can be set, and is there before anyone signs in. |
+| SYS-744 | The languages and countries to choose from come with their ISO codes. |
+| SYS-745 | There are no plugins, so those lists are empty. |
+| SYS-746 | An administrator sees the scan of all libraries as a task (`/ScheduledTasks`): whether it runs, when it last began and ended, and how that went, also after a restart. They can start it and stop it. What a stopped scan found is left for the next one. |
+| SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
+| SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
+| SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
+
+One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 
 ### What existing apps ask for
 
@@ -289,7 +320,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
 | LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
-| LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
+| LIMIT-6 | Someone with an age limit sees nothing with a higher rating. Something without a rating is shown, unless its kind is blocked (`BlockUnratedItems`). With tags they see nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
 | LIMIT-7 | Open apps hear only of new films that their user may see. |
 | LIMIT-8 | Someone who may only use the server from home gets 403 for every call from anywhere else, and for signing in. Home is this computer and the private addresses of a home network. Behind a proxy, every address in `X-Forwarded-For` has to be one of those. |
 | LIMIT-9 | Someone who may only be signed in on so many devices at once gets 403 on one more, until they sign out on another. |
@@ -299,16 +330,20 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 
 | ID | Behaviour |
 |---|---|
-| LIB-1 | An administrator can add a library with a name, a kind (`movies` or `tvshows`) and folders. |
+| LIB-1 | An administrator can add a library with a name, a kind (`movies`, `tvshows` or `mixed`) and folders. |
+| LIB-1120 | A mixed library shows films and series together. Leaving out the kind also makes a mixed library. A folder with seasons holds a series. A year in parentheses at the end of its name is left out of both the title and the production year. A loose video is a film even with an episode number in its name. The home view leaves out `CollectionType`. |
 | LIB-2 | A folder that doesn't exist is 400, and the library is not added. |
 | LIB-3 | Starting a scan answers at once, and the scan runs in the background. |
 | LIB-4 | A scan adds new files and removes deleted ones. |
 | LIB-5 | A rescan keeps the ID and watch state of files that haven't changed. |
 | LIB-6 | A file that isn't really a video doesn't stop the scan. It is listed without a running time, so its owner can see that something is wrong. |
-| LIB-7 | A film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
+| LIB-7 | Without a title or year in an NFO file, a film's name is its folder's name, and its year comes from the `(2019)` at the end. A show's name leaves the year out. |
 | LIB-28 | A year is also found elsewhere in a name, as in `Red.Tide.2019.1080p.WEB`, `Red Tide [2019]` or `Red Tide (2019) [1080p]`. The last one counts, and a name that starts with a number, such as `1917`, has none. |
 | LIB-29 | Films without years that lie together in a folder without a year are listed one by one, like those in LIB-11. |
 | LIB-8 | Removing a library removes its items. The files on disk are never touched. |
+| LIB-750 | An administrator can rename a library. Everything in it stays, with what was watched and who may see it. A name that is taken is 409, none is 400, and a library that isn't there is 404. |
+| LIB-751 | An administrator can give a library another folder, or take one away. With the next scan its films come, or go. The files are never touched. A folder that isn't there is 404. |
+| LIB-752 | An administrator can change what LIB-14 says of a library later, too. Others get 403 for all of these. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
@@ -322,12 +357,14 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-18 | A film's running time is how long it plays. What was cut from it without encoding it again doesn't count, though it is still in the file, and neither does a last subtitle that ends after the film. |
 | LIB-19 | A file or folder may have any name. One that looks like a command, SQL, HTML, an option or an address is listed as it is written, plays, and does nothing else. |
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
+| LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
+| LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
 
 ### Browsing
 
 | ID | Behaviour |
 |---|---|
-| BROWSE-1 | Each library is a view with a name and a kind. |
+| BROWSE-1 | Each library is a view with a name and, unless mixed, a kind. |
 | BROWSE-2 | A library's direct children are films or shows, not episodes. |
 | BROWSE-3 | Sorting by name ignores a leading "A", "An" or "The", and works in both directions. |
 | BROWSE-4 | Sorting by year works. |
@@ -356,6 +393,18 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-1132 | `seasonId` counts more than `season`, for an app that sends both. Seasons can be only the specials, or all but those. |
 | BROWSE-1133 | `filters` can ask for files only (`IsNotFolder`) or for shows and seasons only (`IsFolder`), and "Continue watching" can be searched. |
 
+### Playlists and collections
+
+| ID | Behaviour |
+|---|---|
+| LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. An ID that isn't there is 400 for a new one, and left out when it is added later. |
+| LIST-2 | More can be put into a playlist at the end or at a position, moved, and taken out. Taking out a film takes it out everywhere. |
+| LIST-3 | Everyone sees a playlist, unless it is private: then it is 404 for all but its owner and those it is shared with, administrators too. Only the owner, and those who may edit it, can change it (403). Only the owner can share it. |
+| LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |
+| LIST-5 | A playlist is deleted by its owner or an administrator, and a collection by an administrator. For others that is 401. The films stay. |
+| LIST-6 | Playlists and collections are on the home screen as soon as there is one to see, and lists of these kinds (`Playlist`, `BoxSet`) have them. A film names the collections that it is in (`/Items/ID/Collections`). |
+| LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, or in the order that was asked for. With an ID that isn't there it is 400. |
+
 ### Shows
 
 | ID | Behaviour |
@@ -374,6 +423,16 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-11 | Episodes are found in folders of their own, inside a season's or right in the show's. A video that is alone in such a folder may leave its number to the folder's name. In a folder that names no season, only files that name season and episode count. |
 | SHOW-12 | Episodes named as anime usually is, `[Group] Name - 05 [1080p]`, are numbered, also as `05v2` and with `_` for spaces. |
 | SHOW-13 | A file that holds several episodes, such as `S01E01-E02`, `S01E03E04` or `1x05-06`, says which is the last in `IndexNumberEnd`. |
+
+### Music
+
+The test library in `music/` has four tracks on three albums by two album artists.
+One track has a guest artist. The filenames leave out the titles so that a test can
+tell whether the scanner read the tags. Each track plays a different steady tone.
+
+| ID | Behaviour |
+|---|---|
+| MUSIC-1 | In a music library, artist and album folders become MusicArtist and MusicAlbum items. MP3 and FLAC songs become Audio items under their album. The tags give each song its title, number, year, genre, artist and album artist. A guest appears among the album's artists too. The album's running time adds up the songs. |
 
 ### Images
 
@@ -464,6 +523,8 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-11 | Without such a device, or above its limit, the picture becomes H.264. |
 | HLS-12 | A stream of an HDR film (HDR10 or HLG) says that it is ordinary video, in BT.709. |
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
+| HLS-1341 | When an administrator chooses VA-API as hardware acceleration, in the settings as in Jellyfin (`HardwareAccelerationType` and `VaapiDevice` in `encoding`), a picture that has to be encoded is read, made smaller and encoded on that graphics chip, from the next film on. As in Jellyfin it is off until then. HDR and drawn-in subtitles are done in software for now, and so is everything with the other kinds of acceleration. |
+| HLS-1342 | If the chip isn't there, refuses a film, stops in the middle, or keeps a viewer waiting for 10 s, the film goes on in software at the same place, with every second right, and the log says so. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
 | HLS-1191 | An interlaced film says so, a device that can't show one gets a stream, and when the picture is encoded, the two halves of each picture become one without ragged edges. |
@@ -555,6 +616,17 @@ CPU and memory are for all of Chrome's processes, so most of the floor is Chrome
 | PERF-15 | CPU when nobody touches it | 1,530 ms a minute | 270 ms | 60 ms more than the floor |
 | PERF-16 | From "Play" to the first picture, and CPU while playing | 705 ms, 16.3% | 88 ms, 13.5% | one frame more, 1.2 times the floor |
 
+`perf/jump.mjs` measures a jump in our web and Linux clients, and in Jellyfin's own web client: from the press
+on the slider to the frame that shows the right second. The films are 4 minutes in 1080p and show which second
+it is. Each time is the middle one of 20 jumps, and then what 1 in 20 is slower than. A jump that hasn't come
+after 20 s counts as 20 s. The files are on the same machine, which has two cores and no graphics chip.
+
+| ID | Behaviour | Jellyfin | First target |
+|---|---|---|---|
+| PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
+| PERF-18 | A jump in a film that needs no encoding: the file as it is, repacked, and a recording without an index | 201 and 405 ms; 187 and 509 ms; 196 and 368 ms | 200 and 400 ms |
+| PERF-19 | A jump in a film whose picture has to be encoded | 1,812 ms, and 1 in 20 never comes | 500 ms and 1 s |
+
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
 
@@ -593,6 +665,7 @@ These are too slow or too rough to run with every change. They run every night, 
 | HARD-1880 | If a scan ends the server twice at the same file or folder, the next start leaves that one out, says so in the log, and lists the rest. What was listed from there stays listed. Another name for it, or another version of Peebee, tries it again. Ending once, as in a power cut, leaves nothing out, and neither does a server that was told to stop and had to be killed, because a drive hung. |
 | HARD-1211 | When more people need a film converted than there are ffmpegs, the others wait for their turn, and nobody is refused. Whoever runs out of film soonest comes first. The same goes for subtitles that have to be taken out of a film. |
 | HARD-1212 | If the copy of the day falls due while nothing can be saved, the server answers everybody as before once the disk works again, and makes the copy then. |
+| HARD-1213 | While the copy of the day of a large database is read through, people are answered as fast as ever. |
 | HARD-12000 | When memory runs out, the system ends ffmpeg. What can't be converted then is 500 and works for the same player once there is room. A film that was being looked at, also one of several versions, gets its length by itself within seconds, and its picture when an app asks again. The log says in plain words what happened. |
 | HARD-12001 | Without ffmpeg the server starts all the same, and says so in the log. Films play on devices that can show them as they are, and converting is refused. Once ffmpeg is installed, it is used without a new start. |
 
@@ -652,7 +725,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Next up" and "Recently added". A row with nothing in it is not shown. Playlists and collections aren't libraries, and have no button yet. |
 | APP-11 | Opening a film library lists every film, sorted by name. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type. With none, it says "Nothing found". |
@@ -725,6 +798,9 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1227 | Words are as wide as their letters need. In headings, buttons, messages and subtitles they are neither cut short nor squeezed while there is room for them. |
 | APP-1228 | Names and subtitles can be in any writing that the system has a font for: Japanese, Korean, Hindi, Thai, Arabic and so on. None is drawn as empty boxes. |
 | APP-1229 | "Speed" in the player goes from half to twice as fast, in steps of a quarter, and voices keep their pitch. ">" and "]" are a step faster, "<" and "[" a step slower. The next film goes as fast as the last, also after closing the client, and the button stands out while that isn't the usual speed. |
+| APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
+| APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
+| APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
@@ -754,7 +830,7 @@ client, and never includes a password.
 
 ## Not specified yet
 
-Each needs its own section here before any code: music, photos and live TV; collections and playlists;
+Each needs its own section here before any code: photos and live TV; collections and playlists;
 online metadata; image-based subtitles; choosing audio tracks and quality;
 HDR; hardware transcoding; how fast the clients are; remote control and SyncPlay; Quick Connect;
 plugins; the admin dashboard; intro skipping; parental controls; mobile, TV, macOS and

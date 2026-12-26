@@ -1,0 +1,78 @@
+/// What the tags in a song say, and what the songs together say about their album.
+namespace peebee.music
+
+@derive(std.Json, Eq)
+pub struct Song { artist: str = "", album: str = "", album_artist: str = "", genre: str = "" }
+
+/// MP3 and FLAC tags can have different capitalisation. Track 2 of 10 may be written as 2/10.
+pub fn read(mut i: peebee.Item, tags: std.json.Value) {
+    let .Object { keys, values } = tags else { return }
+    let song = Song {}
+    for n in 0..keys.len() {
+        let .Some(value) = values[n].as_str() else { continue }
+        if value.is_empty() { continue }
+        match std.text.ascii_lower_str(keys[n]) {
+            "title" => {
+                i.sort = peebee.names.sort_name(value)
+                i.search = peebee.names.fold(value)
+                i.name = value
+            }
+            "artist" => song.artist = value
+            "album" => song.album = value
+            "album_artist" | "albumartist" => song.album_artist = value
+            "genre" => song.genre = value
+            "track" => i.number = (try std.num.parse_i64(value.split("/")[0])).ok()
+            "date" => i.year = (try std.num.parse_i64(value.split("-")[0])).ok()
+            _ => {}
+        }
+    }
+    i.song = .Some(std.Box.new(move song))
+}
+
+pub struct Album {
+    ticks: i64 = 0, year: Option<i64> = .None
+    artists: Vec<str> = [], genres: Vec<str> = [], artist: str = ""
+}
+
+/// Rebuild this with the other lists after a scan, including songs whose files didn't change.
+pub fn collect(mut albums: Map<peebee.Id, Album>, i: peebee.Item) {
+    let a = albums.remove(i.parent) ?? Album {}
+    if i.media.ticks > 0 && a.ticks <= std.i64.MAX - i.media.ticks { a.ticks += i.media.ticks }
+    if a.year is .None { a.year = i.year }
+    if i.song is .Some(boxed) {
+        let s = boxed.view()
+        if a.artist.is_empty() { a.artist = s.album_artist.clone() }
+        if !s.artist.is_empty() && !a.artists.contains(s.artist) { a.artists.push(s.artist.clone()) }
+        if !s.genre.is_empty() && !a.genres.contains(s.genre) { a.genres.push(s.genre.clone()) }
+    }
+    albums.insert(i.parent, move a)
+}
+
+pub fn details(mut j: peebee.J, i: peebee.Item, st: peebee.State, genres: bool) {
+    if i.kind is .MusicAlbum {
+        let .Some(a) = st.albums.get_view(i.id) else { return }
+        j.n("RunTimeTicks", a.ticks)
+        j.n_opt("ProductionYear", a.year)
+        j.raw("Artists", std.json.encode<Vec<str>>(a.artists))
+        j.s("AlbumArtist", a.artist)
+        if genres { j.raw("Genres", std.json.encode<Vec<str>>(a.genres)) }
+    } else {
+        j.n_opt("ProductionYear", i.year)
+        j.id("AlbumId", i.parent)
+        if i.song is .Some(boxed) {
+            let s = boxed.view()
+            j.s("Album", s.album)
+            j.s("AlbumArtist", s.album_artist)
+            one(mut j, "Artists", s.artist)
+            if genres { one(mut j, "Genres", s.genre) }
+        }
+    }
+    if genres { j.raw("GenreItems", "[]") }
+}
+
+priv fn one(mut j: peebee.J, key: str, name: str) {
+    j.key(key)
+    j.open("[")
+    if !name.is_empty() { j.text(name) }
+    j.close("]")
+}

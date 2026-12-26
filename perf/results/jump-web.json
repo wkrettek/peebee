@@ -1,0 +1,16 @@
+{
+  "target": "web",
+  "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+  "results": {
+    "near_ms": 100,
+    "near_slow_ms": 135,
+    "direct_ms": 155,
+    "direct_slow_ms": 250,
+    "repack_ms": 192,
+    "repack_slow_ms": 485,
+    "convert_ms": 611,
+    "convert_slow_ms": 787,
+    "record_ms": 160,
+    "record_slow_ms": 528
+  }
+}

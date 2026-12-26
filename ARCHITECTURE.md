@@ -2,6 +2,7 @@
 
 **The core of the design: match Jellyfin, and keep it simple.** Jellyfin's behaviour decides what is built, and the
 simplest way that does it decides how. Where we differ on purpose, SPEC.md has a DIFF row that says why.
+Inside, whatever makes it faster is welcome if Jellyfin's apps notice nothing but the speed.
 
 ```
 build.sh           builds everything into build/: peebee, web/ and peebee-native
@@ -11,7 +12,8 @@ clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, 
 clients/native/    package peebee.native   runs app/ in a Linux window
 clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
 packaging/         the installer and the service for Linux. `tools/archive.sh` puts them in the archive, `tools/try-install.sh` tries it.
-                   The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it
+                   The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it.
+                   The desktop app: `tools/archive-app.sh`, `tools/try-app.sh`. `.github/workflows/release.yml` does all of it for a tag
 e2e/  perf/        tests and measurements
 ```
 
@@ -24,15 +26,19 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |
+| `settings.blood` | the settings that Jellyfin's dashboard shows and saves |
+| `languages.blood` | the languages and countries to choose from |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `port.blood` | which port to listen on, when others are there too |
 | `found.blood` | answering apps that look for servers on the network |
 | `auth.blood`, `users.blood` | setup, sign-in, sessions, users, permissions |
 | `fragment.blood` | putting each piece of a repacked stream at its right time |
-| `copies.blood` | a copy of the database before a new version changes its layout |
+| `copies.blood` | copies of the database: one a day, which the thread that looks through folders reads through, and one before a new version changes its layout |
 | `rights.blood` | what each user may see and do. `admit` in `api.blood` asks it about everything a request names, and `State` keeps what is hidden from whom |
 | `move_in.blood` | reading what Jellyfin leaves: libraries, users, and what they watched |
 | `scan.blood`, `probe.blood` | finding files, reading their headers |
+| `music.blood` | tags on songs and what they tell us about an album |
 | `stumble.blood` | leaving out a file that ends the server each time it is looked at |
 | `beside.blood` | subtitle files next to a film: which film, which language, which letters |
 | `art.blood` | backdrops, logos and other pictures beside films, by their names |
@@ -41,6 +47,7 @@ e2e/  perf/        tests and measurements
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `lists.blood` | playlists and collections |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
@@ -118,6 +125,8 @@ and one of six `listen` threads passes that on, so nobody looks to see whether a
   that writes the master list as well.
 - **A piece is always at the same place,** whichever ffmpeg made it. Each one starts counting at its own
   first piece, and `-output_ts_offset` moves it to where that belongs. So a seek just starts another.
+- **A graphics chip converts films if the settings name one** (`Stream.chip`). It is never asked beforehand whether it can:
+  when its ffmpeg fails or hangs, the stream goes on in software from the piece that was missing (`leave_chip`).
 - **Six ffmpegs run at most.** Whoever runs out of film soonest gets the next (`next_in_line`), and nobody is refused. That is
   reckoned from what a viewer got since they started or jumped, and how long ago that was (`Stream.left`). An ffmpeg
   only makes room if its viewer has film for 4 s longer than who waits, or if it has done enough (`Media.spare`).

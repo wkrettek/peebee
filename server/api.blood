@@ -29,7 +29,7 @@ pub struct Ask {
 /// What anyone may ask without signing in. Everything else is refused before any area sees it.
 ///
 /// Pictures are here because apps load them with plain image tags. Their IDs can't be guessed (DIFF-13).
-priv const OPEN: [str; 26] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET items/*/images/primary", "GET items/*/images/primary/#",
+priv const OPEN: [str; 28] = ["GET userimage", "GET users/*/images/primary", "GET users/*/images/primary/#", "GET quickconnect/enabled", "GET branding/configuration", "GET branding/css", "GET branding/css.css", "GET items/*/images/primary", "GET items/*/images/primary/#",
     "GET items/*/images/backdrop", "GET items/*/images/backdrop/#", "GET items/*/images/logo", "GET items/*/images/logo/#", "GET items/*/images/thumb", "GET items/*/images/thumb/#", "GET items/*/images/banner", "GET items/*/images/banner/#", "GET items/*/images/art", "GET items/*/images/art/#", "GET items/*/images/disc", "GET items/*/images/disc/#",
     "GET ", "GET web", "GET system/info/public", "GET system/ping", "POST system/ping", "POST users/authenticatebyname", "GET users/public"]
 
@@ -189,9 +189,13 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if !a.ids.is_empty() && !a.route.contains(" videos/") && !a.route.ends_with("/playbackinfo") { if st.item(a.ids[0]) is .Some(i) { a.ids[0] = i.id } }
     if live.route(a, req, mut st)? is .Some(o) { return o }
     if system.route(a, st)? is .Some(o) { return o }
+    if settings.route(a, req, mut st)? is .Some(o) { return o }
+    if tasks.route(a, req, mut st)? is .Some(o) { return o }
+    if languages.route(a)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
+    if lists.route(a, req, mut st)? is .Some(o) { return o }
     if pictures.route(a, req, mut st)? is .Some(o) { return o }
     if previews.route(a, st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }
@@ -204,14 +208,19 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
-priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     try {
         let a = take_apart(req)?
         a.outside = outside
         if a.route == "POST startup/user" { return auth.first_user(req, state)? }
         std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
         if a.route.contains(" environment/") { return environment.route(a, req)? }
-        if a.route == NEW_LIBRARY {
+        if a.route == "GET system/info/storage" {
+            let _ = a.admin()?
+            let (data, web, libraries) = std.sync.Shared.with_mutex(state) { mut st => (st.data.clone(), st.web.clone(), st.libraries.clone()) }
+            return environment.storage(data, web, libraries)
+        }
+        if listed(NEW_FOLDERS, a.route) {
             checked = .Some(scan.has_folders(a, req)?)
             return status(500)
         }
@@ -247,7 +256,7 @@ priv fn visitor(a: Ask, req: http.Request, st: State) -> guard.Visitor {
 
 /// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
 pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (try jobs.recv()) is .Ok(_) {
         let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }
@@ -267,17 +276,30 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
 }
 
 /// Whether its folders are there is for the thread that looks through folders to say. Then it is answered like any other.
-priv const NEW_LIBRARY: str = "POST library/virtualfolders"
+priv const NEW_FOLDERS: [str; 2] = ["POST library/virtualfolders", "POST library/virtualfolders/paths"]
 
 /// How many may wait to look through the server's folders.
 pub const FOLDERS: u64 = 16
 
 /// The thread that looks through the server's folders. A network drive that is gone may keep it waiting for minutes,
-/// and nobody else should wait with it.
-pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Job>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+/// and nobody else should wait with it. It is seldom asked for anything, so it reads the copy of the day through too.
+pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Errand>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+    needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
-    while (move try folders.recv()) is .Ok(j) {
+    while (move try folders.recv()) is .Ok(e) {
+        let j = match e {
+            .Answer(j) => j
+            .ReadCopy(data) => {
+                copies.finish(data) catch {
+                    copies.Lost { why } => no_copy(why)
+                    std.sys.IoError { path, kind } => no_copy("$path: $kind")
+                }
+                // That took memory which isn't needed again for a day.
+                std.sync.Shared.with_mutex(state) { mut st => st.untidy = true }
+                finished(errands, 1, waker)
+                continue
+            }
+        }
         let checked: Option<bool> = .None
         let a = answer_slowly(j.req, j.outside, state, mut checked)
         let req: Option<http.Request> = if checked is .Some(_) { .Some(j.req.clone()) } else { .None }
@@ -285,6 +307,16 @@ pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: st
         finished(errands, 1, waker)
     }
 }
+
+/// Has the copy that was just made read through. If sixteen others wait there, tomorrow's will do.
+pub fn read_through(data: str, folders: std.sync.Channel<serve.Errand>, errands: std.sync.Shared<std.sync.Atomic<u64>>) needs { std.sys.Stdio } {
+    started(errands)
+    if !folders.try_send(.ReadCopy(data.clone())).is_ok() {
+        dropped(errands, 1)
+        no_copy("too much to do")
+    }
+}
+pub fn no_copy(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("peebee: there is no copy of the database for today: $why") }
 
 /// Counts one more thing for another thread to do. It comes before the thread is told, so that the count never runs short.
 pub fn started(errands: std.sync.Shared<std.sync.Atomic<u64>>) { let _ = std.sync.Shared.with(errands) { n => n.fetch_add(1, .AcqRel) } }
@@ -307,7 +339,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 }
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
-pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Job>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
+pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
     needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn read(move order: far.Order, may_refuse: bool) -> bool {
@@ -323,10 +355,10 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
             let through = peebee.guard.forwarded(req)
             a.outside = peebee.guard.outside(peer, through)
             a.has_folders = checked ?? false
-            if a.route.contains(" environment/") || (a.route == NEW_LIBRARY && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
-                if folders.try_send(serve.Job { line, req: req.clone(), outside: a.outside }).is_ok() { return .None }
+                if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }
                 dropped(errands, 1)
                 return .Some(status(503))
             }
@@ -371,6 +403,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                     if preview { let _ = sheets.send(move asked) } else { let _ = sizes.send(move asked) }
                     .None
                 }
+                .Reply(r) => .Some(.Reply(peebee.files.packed(move r, req)))
                 now => .Some(move now)
             }
         } catch {
@@ -400,6 +433,8 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
         let more = std.sync.Shared.with_mutex(state) { mut st =>
             if st.is_saving() { st.save_more() }
             st.settle_soon()
+            if !st.task.over.is_empty() { st.task.end(st.data, st.everything) }
+            if st.ears.is_empty() { st.task.news = [] }
             if live.due(st) { live.news(mut st, mut news) }
             let more = st.is_saving()
             // It counts as something to do, so that memory is only tidied up once it is done.

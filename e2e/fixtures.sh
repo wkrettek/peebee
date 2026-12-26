@@ -2,6 +2,29 @@
 # Generates the small media library every E2E test uses. Nothing here is copyrighted.
 set -eu
 out="${1:?usage: fixtures.sh DIR}"
+
+# Keep the films and shows when adding music to an existing test library.
+if [ ! -f "$out/.music-v1" ]; then
+  album() { # artist, album, year, genre
+    artist=$1; name=$2; year=$3; genre=$4
+    dir="$out/music/$artist/$name"
+    mkdir -p "$dir"
+  }
+  track() { # number, title, tone, format, optional guest artist
+    ffmpeg -nostdin -v error -y -f lavfi -i "sine=frequency=$3:duration=8" \
+      -metadata album_artist="$artist" -metadata album="$name" -metadata date="$year" -metadata genre="$genre" \
+      -metadata artist="${5:-$artist}" -metadata track="$1" -metadata title="$2" "$dir/0$1.$4"
+  }
+  album 'Copper Finch' 'Low Water' 2017 Folk
+  track 1 'Sand Flats' 330 flac
+  track 2 'The Ferry' 440 flac 'Reed Trio'
+  album 'Copper Finch' 'Wind Map' 2021 Folk
+  track 1 'East Wind' 550 mp3
+  album 'Reed Trio' 'Night Train' 2023 Jazz
+  track 1 'Platform Six' 660 mp3
+  touch "$out/.music-v1"
+fi
+
 [ -f "$out/.done-v2" ] && exit 0
 mkdir -p "$out"
 clip() { # path seconds colour tone

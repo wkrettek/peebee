@@ -26,11 +26,13 @@ CREATE TABLE IF NOT EXISTS items(
   id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,
   year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,
   path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,
-  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, versions TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL, images TEXT NOT NULL DEFAULT '[]');
+  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, beside TEXT NOT NULL, versions TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL, still INTEGER NOT NULL, images TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '', description TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lists(id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS facts(path TEXT PRIMARY KEY, age INTEGER, finer INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS awaited(
   user TEXT NOT NULL, path TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
@@ -96,17 +98,22 @@ pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
 
-/// `kind` is `movies` or `tvshows`. `watched` says whether changes are noticed without a scan, and `stills`
+/// `kind` is `movies`, `tvshows`, `mixed` or empty. `watched` says whether changes are noticed without a scan, and `stills`
 /// whether a film without a picture gets one from its own file.
 pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str>, pub watched: bool = true, pub stills: bool = true }
 
+/// Jellyfin also accepts a mixed library without an explicit kind.
+pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
+
 @derive(Copy, Eq, Show)
-pub enum Kind { Movie, Series, Season, Episode }
+pub enum Kind { Movie, Series, Season, Episode, MusicArtist, MusicAlbum, Audio }
 
 /// The name Jellyfin's API gives a kind.
-pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode" } }
-priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, _ => .Episode } }
-/// Whether the item is a file to play, and not a folder of others.
+pub fn Kind.name(k: Kind) -> str { match k { .Movie => "Movie", .Series => "Series", .Season => "Season", .Episode => "Episode", .MusicArtist => "MusicArtist", .MusicAlbum => "MusicAlbum", .Audio => "Audio" } }
+priv fn Kind.parse(name: str) -> Kind { match name { "Movie" => .Movie, "Series" => .Series, "Season" => .Season, "MusicArtist" => .MusicArtist, "MusicAlbum" => .MusicAlbum, "Audio" => .Audio, _ => .Episode } }
+/// Whether this is a file, including songs.
+pub fn Kind.file(k: Kind) -> bool { k.plays() || k is .Audio }
+/// Whether the video player can play this item.
 pub fn Kind.plays(k: Kind) -> bool { k is .Movie | .Episode }
 
 /// One video, audio or subtitle track. `kind` is `Video`, `Audio` or `Subtitle`.
@@ -130,7 +137,7 @@ pub struct Beside { pub path: str, pub size: i64, pub modified: i64, pub track: 
 
 /// What a file's header says. `ticks` is the running time in tenths of a microsecond, or 0 if the file can't be read.
 @derive(std.Json, Eq)
-pub struct Media { pub ticks: i64 = 0, pub container: str = "", pub bitrate: i64 = 0, pub tracks: Vec<Track> = [] }
+pub struct Media { pub description: str = "", pub ticks: i64 = 0, pub container: str = "", pub bitrate: i64 = 0, pub tracks: Vec<Track> = [] }
 
 /// What a picture shows. Posters and pictures of episodes are apart, in [[Item.poster]].
 @derive(std.Json, Copy, Eq)
@@ -158,6 +165,8 @@ pub struct Item {
     pub sort: str
     /// What the name is searched by, from `names.fold`.
     pub search: str
+    pub song: Option<std.Box<music.Song>> = .None
+    pub note: Option<nfo.File> = .None
     pub year: Option<i64> = .None, pub number: Option<i64> = .None, pub season_number: Option<i64> = .None
     pub series: Option<Id> = .None, pub season: Option<Id> = .None
     /// `added` is when the file came to this disk. For a show it is when its newest episode did.
@@ -174,6 +183,13 @@ pub struct Item {
     pub versions: Vec<Version> = []
     /// The ID of the file, if it is one of those: see [[Item.turned]].
     pub source: Option<Id> = .None
+}
+
+/// A plot beside a film comes before the description inside it.
+pub fn Item.overview(i: Item) -> view str from { i } {
+    if !(i.kind is .Movie) { return i.name[0..0] }
+    if i.note is .Some(f) && !f.plot.is_empty() { return f.plot[..] }
+    i.media.description[..]
 }
 
 /// The film as it is when it is played from one of its versions, which then changes places with the first file.
@@ -260,6 +276,7 @@ pub struct State {
     pub sessions: Map<Id, Session> = Map.new()
     /// Every item, always in name order, so a list by name needs no sorting.
     pub items: Vec<Item> = []
+    pub albums: Map<Id, music.Album> = Map.new()
     priv places: Map<Id, u64> = Map.new()
     /// How many films or shows a library has, how many seasons a show has, and how many episodes a season has.
     priv children: Map<Id, i64> = Map.new()
@@ -283,6 +300,8 @@ pub struct State {
     priv choices: Map<Seen, first.Choice> = Map.new()
     /// Resume points that are only in memory, and when the first of them came. That isn't by the date, which someone may set back.
     priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: u64 = 0
+    /// Playlists and collections, by name.
+    priv lists: Vec<lists.List> = []
     /// Lists and JSON made from `items`.
     pub made: ready.Ready = ready.Ready.new()
     pub late: Vec<Late> = []
@@ -311,6 +330,10 @@ pub struct State {
     priv uploads: Map<Id, Upload> = Map.new()
     /// What people changed about the other pictures, by item, the oldest first.
     priv extras: Map<Id, Vec<Extra>> = Map.new()
+    /// What an administrator has set.
+    pub settings: settings.Settings = settings.Settings.usual()
+    /// The scan of everything, as people see it.
+    pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
     pub data: str = ""
     /// How many files the last scan of everything couldn't list for their names.
@@ -338,6 +361,8 @@ priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str, r
 @derive(sql.Row)
 priv struct FactRow { path: str, age: Option<i64>, finer: i64, tags: str }
 @derive(sql.Row)
+priv struct ListRow { json: str }
+@derive(sql.Row)
 priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str, version: str }
 @derive(sql.Row)
 priv struct SessionRow { token: str, user: str, device_id: str, device: str, client: str, version: str }
@@ -346,7 +371,7 @@ priv struct LibraryRow { id: str, name: str, kind: str, folders: str, watched: i
 @derive(sql.Row)
 priv struct ItemRow {
     place: i64, id: str, kind: str, library: str, parent: str, name: str, sort: str, year: Option<i64>, number: Option<i64>, season_number: Option<i64>
-    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, versions: str, poster: str, poster_modified: i64, still: i64, images: str
+    series: Option<str>, season: Option<str>, path: str, size: i64, modified: i64, added: i64, ticks: i64, container: str, bitrate: i64, tracks: str, beside: str, versions: str, poster: str, poster_modified: i64, still: i64, images: str, note: str, description: str
 }
 
 @derive(sql.Row)
@@ -392,6 +417,8 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT id, name, hash, admin, prefers, rights FROM users".query_as<UserRow>()? {
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })
     }
+    st.settings = settings.load()?
+    st.task = tasks.load()?
     for r in move sql"SELECT path, age, finer, tags FROM facts".query_as<FactRow>()? { st.facts.insert(r.path, rights.Fact { age: r.age, finer: r.finer, tags: std.json.decode<Vec<str>>(r.tags) ?? [] }) }
     for r in move sql"SELECT token, user, device_id, device, client, version FROM sessions".query_as<SessionRow>()? {
         let token = stored(r.token)?
@@ -404,15 +431,18 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     st.items.reserve((sql"SELECT count(*) FROM items".scalar<i64>()?).to_u64())
     let last: i64 = std.i64.MIN
     loop {
-        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
+        let page = sql"SELECT rowid AS place, id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images, note, description FROM items WHERE rowid > $last ORDER BY rowid LIMIT $PAGE".query_as<ItemRow>()?
         if page.is_empty() { break }
         last = page[page.len() - 1].place
         for r in move page {
+            let kind = Kind.parse(r.kind)
             st.items.push(Item {
-                id: stored(r.id)?, kind: Kind.parse(r.kind), library: stored(r.library)?, parent: stored(r.parent)?
+                id: stored(r.id)?, kind, library: stored(r.library)?, parent: stored(r.parent)?
                 year: r.year, number: r.number, season_number: r.season_number, series: stored_opt(r.series), season: stored_opt(r.season)
                 size: r.size, modified: r.modified, added: r.added
-                media: Media { ticks: r.ticks, bitrate: r.bitrate, tracks: snug(std.json.decode<Vec<Track>>(r.tracks) ?? []), container: r.container }
+                song: if !(kind is .Audio) || r.note.is_empty() { .None } else { (try std.json.decode<music.Song>(r.note)).ok().map({ move s => std.Box.new(move s) }) }
+                note: if kind is .Audio || r.note.is_empty() { .None } else { (try std.json.decode<nfo.File>(r.note)).ok() }
+                media: Media { description: r.description, ticks: r.ticks, bitrate: r.bitrate, tracks: snug(std.json.decode<Vec<Track>>(r.tracks) ?? []), container: r.container }
                 beside: if r.beside == "[]" { [] } else { snug(std.json.decode<Vec<Beside>>(r.beside) ?? []) }
                 versions: if r.versions == "[]" { [] } else { snug(std.json.decode<Vec<Version>>(r.versions) ?? []) }
                 search: names.fold(r.name), name: r.name, sort: r.sort, path: r.path, poster: r.poster, poster_modified: r.poster_modified, still: r.still != 0
@@ -433,11 +463,14 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.extras.push_entry(stored(r.item)?, Extra { image: Image { kind, path: r.path, modified: r.modified }, hidden: r.hidden != 0 })
     }
     for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
+    for r in move sql"SELECT json FROM lists".query_as<ListRow>()? { st.lists.push(std.json.decode<lists.List>(r.json) ?? fail sql.Error.Decode) }
+    st.sort_lists()
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
         st.scan_wanted = true
         st.everything = true
+        st.task.start()
     }
     st
 }
@@ -459,6 +492,10 @@ priv fn add_columns() needs { sql.Db } fails { sql.Error } {
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'libraries'".scalar<str>()?.contains("stills") { sql.exec_script("ALTER TABLE libraries ADD COLUMN stills INTEGER NOT NULL DEFAULT 1")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("images") { sql.exec_script("ALTER TABLE items ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")? }
+    if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("description") {
+        // Keep unavailable films listed. Read their MP4 and Matroska headers once more when we next see them.
+        sql.exec_script("BEGIN; ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE items ADD COLUMN description TEXT NOT NULL DEFAULT ''; UPDATE items SET modified = 0 WHERE kind = 'Movie' AND (container LIKE '%mp4%' OR container LIKE '%matroska%'); COMMIT")?
+    }
 }
 
 /// Loads a copy of a database that can't be opened at the moment. That goes for one that is set up, and as this version keeps it.
@@ -491,6 +528,7 @@ priv fn snug<T>(move v: Vec<T>) -> Vec<T> {
 priv fn State.arrange(mut st: State) {
     st.items.sort_by { a, b => a.sort.cmp(b.sort).then_with({ => a.path.cmp(b.path) }) }
     st.places = Map.new()
+    st.albums = Map.new()
     st.children = Map.new()
     st.episodes = Map.new()
     let order: Vec<u64> = []
@@ -500,6 +538,7 @@ priv fn State.arrange(mut st: State) {
         st.places.insert(it.id, i)
         for v in it.versions { if Id.parse(v.key) is .Some(id) { st.places.insert(id, i) } }
         add_one(mut st.children, it.parent)
+        if it.kind is .Audio { music.collect(mut st.albums, it) }
         if !(it.kind is .Episode) { continue }
         order.push(i)
         if it.season is .Some(s) { add_one(mut st.episodes, s) }
@@ -552,6 +591,45 @@ pub fn State.sees(st: State, user: Id, id: Id) -> bool {
 pub fn State.sees_library(st: State, user: Id, id: Id) -> bool { !st.barred.contains(user) || (if st.user(user) is .Some(u) { u.rights.library(id) } else { false }) || !st.libraries.any({ l => l.id == id }) }
 /// Leaves only the places of items that `user` may see.
 pub fn State.leave_seen(st: State, user: Id, mut places: Vec<u64>) { if st.barred.get_view(user) is .Some(out) { places.retain { n => !out.contains(st.items[n].id) } } }
+/// The list with this ID, if `user` may see it. Collections are a library of their own.
+pub fn State.list(st: State, user: Id, id: Id) -> Option<view lists.List> from { st } {
+    let .Some(n) = st.lists.find_index({ l => l.id == id.hex() }) else { return .None }
+    if st.sees_list(user, st.lists[n]) { st.lists.get_view(n) } else { .None }
+}
+priv fn State.sees_list(st: State, user: Id, l: lists.List) -> bool {
+    if l.set { return if st.user(user) is .Some(u) { u.rights.library(st.shelf(true)) } else { false } }
+    l.open || l.owner == user.hex() || l.shares.any({ s => s.user == user.hex() })
+}
+/// The ID of what holds all collections (`set`), or all playlists.
+pub fn State.shelf(st: State, set: bool) -> Id { st.secret.id("shelf", if set { "boxsets" } else { "playlists" }) }
+/// All collections, or all playlists, that `user` may see, by name.
+pub fn State.lists_of(st: State, user: Id, set: bool) -> Vec<lists.List> { st.lists.filter({ l => l.set == set && st.sees_list(user, l) }) }
+/// Where the items of a list are that `user` may see, in its own order.
+pub fn State.inside(st: State, l: lists.List, user: Id) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in l.items { if Id.parse(i) is .Some(id) && st.place(id) is .Some(n) { out.push(n) } }
+    st.leave_seen(user, mut out)
+    out
+}
+pub fn State.save_list(mut st: State, l: lists.List) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR REPLACE INTO lists(id, json) VALUES(${l.id}, ${std.json.encode<lists.List>(l)})".exec()?
+    st.lists.retain { x => x.id != l.id }
+    st.lists.push(l.clone())
+    st.sort_lists()
+}
+pub fn State.drop_list(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM lists WHERE id = ${id.hex()}".exec()?
+    st.lists.retain { l => l.id != id.hex() }
+}
+priv fn State.sort_lists(mut st: State) { st.lists.sort_by { a, b => names.sort_name(a.name).cmp(names.sort_name(b.name)).then_with({ => a.added.cmp(b.added) }) } }
+/// What the home screen shows: the libraries, and playlists and collections if there are any to see.
+pub fn State.views_of(st: State, user: Id) -> Vec<Library> {
+    let out = st.libraries_of(user)
+    for set in [true, false] { if !st.lists_of(user, set).is_empty() { out.push(st.shelf_view(set)) } }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
+pub fn State.shelf_view(st: State, set: bool) -> Library { Library { id: st.shelf(set), name: if set { "Collections" } else { "Playlists" }, kind: if set { "boxsets" } else { "playlists" }, folders: [] } }
 /// The libraries that `user` may see.
 pub fn State.libraries_of(st: State, user: Id) -> Vec<Library> { st.libraries.filter({ l => st.sees_library(user, l.id) }) }
 
@@ -585,6 +663,7 @@ priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
 /// How many things are directly in a library, a show or a season.
 /// How many of them `user` may see.
 pub fn State.children_seen(st: State, user: Id, id: Id) -> i64 {
+    for set in [true, false] { if id == st.shelf(set) { return st.lists_of(user, set).len().to_i64() } }
     if !st.barred.contains(user) { return st.children_of(id) }
     let n: i64 = 0
     for i in st.items { if i.parent == id && st.sees(user, i.id) { n += 1 } }
@@ -637,9 +716,11 @@ pub fn State.user_named(st: State, name: str) -> Option<view User> from { st } {
 pub fn State.settle_soon(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     let failed = Option<str>.None
     for l in move std.mem.take(mut st.late) {
-        if l is .Scanned { .. } {
+        if l is .Scanned { only, .. } {
+            let all = only.is_empty()
             if st.is_saving() { st.late.push(move l) } else {
                 st.save_scanned(move l)
+                if all && !st.is_saving() { st.task.over = "Completed" }
                 st.save_more()
             }
             continue
@@ -695,6 +776,7 @@ pub fn State.trouble(st: State) -> Option<u64> needs { std.sys.Clock } {
     let at: Option<u64> = if st.broken { Option.Some(st.next_try) } else { st.again_at }
     if st.broken && st.again_at is .Some(a) { at = .Some(std.num.min(a, st.next_try)) }
     if !st.broken && st.copy_at is .Some(c) { at = .Some(std.num.min(at ?? c, c)) }
+    if st.task.due is .Some(d) { at = .Some(std.num.min(at ?? d, d)) }
     let now = std.sys.Clock.now()
     let due = at?
     .Some(if due > now { due - now } else { 0 })
@@ -714,13 +796,22 @@ priv fn State.scan_again(mut st: State, only: Vec<str>) needs { std.sys.Clock } 
     st.again_times += 1
 }
 
-/// Whether it is time for that scan. If so, it is asked for.
+/// Whether it is time for that scan, or for the one that is planned. If so, it is asked for.
 pub fn State.takes_again(mut st: State) -> bool needs { std.sys.Clock } {
+    if (st.task.due ?? std.u64.MAX) <= std.sys.Clock.now() {
+        st.task.due = .None
+        st.task.start()
+        st.everything = true
+        return true
+    }
     let .Some(at) = st.again_at else { return false }
     if at > std.sys.Clock.now() { return false }
     st.again_at = .None
     let places = std.mem.take(mut st.again_in)
-    if places.is_empty() { st.everything = true } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
+    if places.is_empty() {
+        st.everything = true
+        st.task.start()
+    } else { for p in places { if !st.look.contains(p) { st.look.push(p.clone()) } } }
     true
 }
 /// Whether it is time to copy the database.
@@ -772,11 +863,13 @@ pub fn State.save_more(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.Std
     let .Some(s) = std.mem.take(mut st.saving) else { return }
     try { s.write(std.sys.Clock.now() + SAVE_NS)? } catch { e => {
         std.sys.Stdio.eprintln("peebee: could not save the scan: $e")
+        if s.only.is_empty() { st.task.over = "Failed" }
         st.scan_again(s.only)
         st.look_at_database()
         return
     } }
     if s.removed == s.gone.len() && s.written == s.changed.len() {
+        if s.only.is_empty() { st.task.over = "Completed" }
         st.take_in(move s)
         if st.went_well && st.again_at is .None { st.again_times = 0 }
         st.recall() catch { e => std.sys.Stdio.eprintln("peebee: could not save what was watched in Jellyfin: $e") }
@@ -1039,8 +1132,10 @@ pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Err
         let _ = tx.exec(sql"DELETE FROM watches WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM app_settings WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM choices WHERE user = ${id.hex()}")?
+        for l in st.lists { if l.owner == id.hex() { let _ = tx.exec(sql"DELETE FROM lists WHERE id = ${l.id}")? } }
         let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
     }?
+    st.lists.retain { l => l.owner != id.hex() }
     st.sessions.retain { _, s => s.user != id }
     st.watches.retain { k, _ => k.user != id }
     st.choices.retain { k, _ => k.user != id }
@@ -1073,6 +1168,15 @@ pub fn State.finish_setup(mut st: State) needs { sql.Db } fails { sql.Error } {
 pub fn State.add_library(mut st: State, move l: Library) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT INTO libraries(id, name, kind, folders, watched, stills) VALUES(${l.id.hex()}, ${l.name}, ${l.kind}, ${std.json.encode<Vec<str>>(l.folders)}, ${bit(l.watched)}, ${bit(l.stills)})".exec()?
     st.libraries.push(move l)
+    st.libraries.sort_by { a, b => a.name.cmp(b.name) }
+}
+
+/// Changes a library. What was found in a folder that isn't one of its own any more goes with the next scan.
+pub fn State.set_library(mut st: State, l: Library) needs { sql.Db, std.sys.Clock, std.sys.Stdio } fails { sql.Error } {
+    st.finish_saving()
+    let _ = sql"UPDATE libraries SET name = ${l.name}, folders = ${std.json.encode<Vec<str>>(l.folders)}, watched = ${bit(l.watched)}, stills = ${bit(l.stills)} WHERE id = ${l.id.hex()}".exec()?
+    st.libraries.retain { x => x.id != l.id }
+    st.libraries.push(l.clone())
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
 }
 
@@ -1227,6 +1331,7 @@ pub fn State.scan_all(mut st: State) {
     st.scan_wanted = true
     st.everything = true
     st.asked = true
+    st.task.start()
 }
 
 /// Has `libraries` hold exactly what was found, and what was in the places that couldn't be read. With
@@ -1246,6 +1351,8 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         st.dress(mut item)
         if st.item(item.id) is .Some(old) {
             item.added = old.added
+            // All the song's details, including its title, came from that same file.
+            if same && item.kind is .Audio { continue }
             if same { item.media = old.media.clone() }
             if item == old { continue }
         }
@@ -1257,8 +1364,12 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
     }
     if !unread.is_empty() {
         for it in st.items {
-            if kept.contains(it.id) || !it.kind.plays() || !within(it.path, unread) { continue }
+            if kept.contains(it.id) || !it.kind.file() || !within(it.path, unread) { continue }
             let _ = kept.insert(it.id)
+            if it.kind is .Audio {
+                let _ = kept.insert(it.parent)
+                if st.item(it.parent) is .Some(album) { let _ = kept.insert(album.parent) }
+            }
             // An episode needs its season and its show.
             if it.season is .Some(s) { let _ = kept.insert(s) }
             if it.series is .Some(s) { let _ = kept.insert(s) }
@@ -1270,7 +1381,9 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
 }
 
 priv fn item_row(i: Item) -> sql.Query {
-    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)})"
+    // The local metadata in note is a song's tags for Audio and the NFO file for a film.
+    let note = if i.song is .Some(s) { std.json.encode<music.Song>(s.view()) } else if i.note is .Some(f) { std.json.encode<nfo.File>(f) } else { "" }
+    sql"INSERT OR REPLACE INTO items(id, kind, library, parent, name, sort, year, number, season_number, series, season, path, size, modified, added, ticks, container, bitrate, tracks, beside, versions, poster, poster_modified, still, images, note, description) VALUES(${i.id.hex()}, ${i.kind.name()}, ${i.library.hex()}, ${i.parent.hex()}, ${i.name}, ${i.sort}, ${i.year}, ${i.number}, ${i.season_number}, ${hex_opt(i.series)}, ${hex_opt(i.season)}, ${i.path}, ${i.size}, ${i.modified}, ${i.added}, ${i.media.ticks}, ${i.media.container}, ${i.media.bitrate}, ${std.json.encode<Vec<Track>>(i.media.tracks)}, ${std.json.encode<Vec<Beside>>(i.beside)}, ${std.json.encode<Vec<Version>>(i.versions)}, ${i.poster}, ${i.poster_modified}, ${bit(i.still)}, ${std.json.encode<Vec<Image>>(i.images)}, ${note}, ${i.media.description})"
 }
 
 /// Puts what the database has now into `items`.
