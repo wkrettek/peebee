@@ -23,6 +23,8 @@ pub struct Item {
     show: str = ""
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
+    /// How many of the same come before it in its list.
+    copy: u64 = 0
 }
 
 /// A list the server gave, kept by name: `latest`, `library/ID`, `page/ID`, `show/ID`.
@@ -112,6 +114,8 @@ fn item_in(v: std.json.Value) -> Item {
     }
     let year = number(v, "ProductionYear")
     if year > 0 { i.year = .Some(year) }
+    // People gave it that name.
+    if !(i.list() is .None) { i.title = text(v, "Name") }
     let tag = if v.get_view("ImageTags") is .Some(tags) { text(tags, "Primary") } else { "" }
     let of = i.id.clone()
     if i.kind == "Episode" {
@@ -161,6 +165,7 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
             c.doubt = c.doubt || place
         } else if place { again = true }
     } } } }
+    number_copies(mut items)
     a.shelves.retain { s => s.key != key }
     a.shelves.push(Shelf { key: key.clone(), items })
     // An item opened by its address is only now known to be a show or album.
@@ -233,7 +238,7 @@ fn App.enter(mut a: App) {
                 a.look()
             }
         }
-        .Library { id, name: _ } => a.ask_for("library/$id", a.library_path(id))
+        .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_for("library/$id", a.library_path(id)) }
         .Page { id } => {
             a.ask_for("page/$id", "/Items/$id?$user")
             let show = a.item(id) is .Some(i) && i.kind == "Series" || a.shelf("show/$id") is .Some(_) || a.expects(.Shelf { key: "show/$id" })

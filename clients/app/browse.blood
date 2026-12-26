@@ -11,9 +11,9 @@ const EDGE: f32 = 24.0
 
 fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
-        top(a, name, mut v)
+        top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v)
         note(a, t, mut v)
-        choices(a, id, t, mut v)
+        if a.sorts(id) { choices(a, id, t, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
                 if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
@@ -188,7 +188,7 @@ fn App.lines_of(a: App, shelf: str, at: ui.Id, mut out: Vec<Vec<ui.Id>>) {
     for n in 0..s.items.len() {
         if n % a.across == 0 { out.push([]) }
         let last = out.len() - 1
-        out[last].push(at.index(n / a.across).child(s.items[n].id).child("card").child("open"))
+        out[last].push(at.index(n / a.across).child(s.items[n].key()).child("card").child("open"))
     }
 }
 
@@ -406,7 +406,7 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, 
             v.row_ix(line, ui.Box { h: .Fixed(LINE_H), gap: GAP }) { mut v =>
                 for n in line * across..std.num.min((line + 1) * across, items.len()) {
                     let i = items[n]
-                    v.col(i.id, ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
+                    v.col(i.key(), ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
                             v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
                             enter_opens(a, v.scope_id().child("open"), i.id, mut v)

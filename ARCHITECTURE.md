@@ -210,6 +210,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
 | `setup.blood` | the first account, and adding a library |
 | `browse.blood` | library, search, film and show screens, and posters |
+| `lists.blood` | playlists and collections |
 | `player.blood` | the player (issue 10) |
 
 | File in `clients/native/` | Owns |
