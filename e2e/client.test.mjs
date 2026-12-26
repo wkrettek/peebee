@@ -335,6 +335,25 @@ scenario('APP-710 an administrator adds someone and chooses their libraries', as
     assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
   } finally { await api.del(`/Users/${made.Id}`) }
 })
+scenario('APP-713 only a confirmed removal signs someone out', async () => {
+  const made = (await api.post('/Users/New', { Name: 'sprat', Password: 'Sprat-Pass' })).json
+  const path = `/Users/${made.Id}`, at = door.log.length
+  try {
+    const viewer = await api.as('sprat-tv', 'sprat', 'Sprat-Pass')
+    await home(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    assert.equal(await app.find('Remove person', 'button'), undefined)
+    await app.click('Back', 'button'); await app.click('sprat', 'button'); await app.click('Remove person', 'button')
+    await app.see('Remove sprat?'); await app.click('Cancel', 'button'); await app.see('Remove person', { role: 'button' })
+    assert.equal((await viewer.get('/Users/Me')).status, 200)
+    assert.ok(!door.log.slice(at).some(x => x.startsWith('DELETE ')))
+    await app.click('Remove person', 'button'); await app.click('Remove account', 'button')
+    await app.see('People', { role: 'heading' }); await app.see(USER, { role: 'button' })
+    assert.equal(await app.find('sprat', 'button'), undefined)
+    assert.deepEqual(door.log.slice(at).filter(x => x.startsWith('DELETE ')), [`DELETE ${path}`])
+    assert.equal((await viewer.get('/Users/Me')).status, 401)
+    assert.ok(!(await api.get('/Users')).json.some(u => u.Id === made.Id))
+  } finally { if ((await api.get(path)).status === 200) await api.del(path) }
+})
 scenario('APP-44 only administrators add libraries', async () => {
   await home(); await app.see('Add library', { role: 'button' }); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
