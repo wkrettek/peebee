@@ -325,9 +325,11 @@ scenario('APP-16 a show lists its seasons and episodes', async () => {
   await app.click('Fin Tales S01E02', 'button'); await app.see('Play', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
 })
 scenario('APP-17 a poster is shown when there is one', async () => {
-  const before = door.log.length; await home(); await film('Red Tide')
+  const before = door.log.length; await home(); await library('Movies')
+  // The title is under it as well, brighter than the year.
+  const card = await app.see('Red Tide', { role: 'button' }), look = join(person.home, 'card.png'), under = async () => { await app.screenshot(look); return Math.max(...execFileSync('ffmpeg', ['-v', 'error', '-i', look, '-vf', `crop=60:16:${Math.round(card.x)}:${Math.round(card.y + card.h + 4)}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])) }
+  await until('the title under the poster', async () => await under() > 200, 5000); await app.click('Red Tide', 'button')
   const poster = await app.see('Poster of Red Tide', { role: 'img' }); const f = join(person.home, 'poster.png'); await app.screenshot(f)
-  const { execFileSync } = await import('node:child_process')
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(poster.w / 2)}:${Math.floor(poster.h / 2)}:${Math.floor(poster.x + poster.w / 4)}:${Math.floor(poster.y + poster.h / 4)},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
   assert.ok(r > 150 && g < 90 && b < 90, `the poster is red, the screen has ${r},${g},${b}`)
   await app.click('Back', 'button'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' }); assert.equal(await app.find('Poster of Blue Reef'), undefined)
