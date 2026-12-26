@@ -37,6 +37,8 @@ static int now(char what) {
 static void hang(const char *path) {
   const char *in = getenv("HANGS"); size_t n = in ? strlen(in) : 0;
   if (!n || !now('h') || strncmp(path, in, n)) return;
+  static const char stuck[] = "faults: drive blocked\n";
+  (void)write(STDERR_FILENO, stuck, sizeof stuck - 1);
   while (say[0] == 'h' || say[0] == 'H') usleep(10000);
 }
 static void hang_fd(int fd) {
