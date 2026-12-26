@@ -105,6 +105,23 @@ export const CALLS = {
   'GET studios': row('user', '/Studios'),
   'GET livetv/programs': row('user', '/LiveTv/Programs'),
 
+  // For a playlist or a collection. Nothing else can be deleted.
+  'DELETE items/*': row('user', c => `/Items/${c.none}`),
+  'POST playlists': row('user', '/Playlists'),
+  'GET playlists/*': row('user', c => `/Playlists/${c.none}`),
+  'POST playlists/*': row('user', c => `/Playlists/${c.none}`),
+  'GET playlists/*/items': row('user', c => `/Playlists/${c.none}/Items`),
+  'POST playlists/*/items': row('user', c => `/Playlists/${c.none}/Items?ids=${c.film}`),
+  'DELETE playlists/*/items': row('user', c => `/Playlists/${c.none}/Items?entryIds=${c.film}`),
+  'POST playlists/*/items/*/move/#': row('user', c => `/Playlists/${c.none}/Items/${c.film}/Move/0`),
+  'GET playlists/*/users': row('user', c => `/Playlists/${c.none}/Users`),
+  'GET playlists/*/users/*': row('user', c => `/Playlists/${c.none}/Users/${c.none}`),
+  'POST playlists/*/users/*': row('user', c => `/Playlists/${c.none}/Users/${c.none}`),
+  'DELETE playlists/*/users/*': row('user', c => `/Playlists/${c.none}/Users/${c.none}`),
+  'POST collections': row('admin', '/Collections'),
+  'POST collections/*/items': row('admin', c => `/Collections/${c.none}/Items?ids=${c.none}`),
+  'DELETE collections/*/items': row('admin', c => `/Collections/${c.none}/Items?ids=${c.none}`),
+
   'GET useritems/resume': row('user', '/UserItems/Resume'),
   'GET useritems/*/userdata': row('user', c => `/UserItems/${c.film}/UserData`),
   'POST useritems/*/userdata': row('user', c => `/UserItems/${c.film}/UserData`),
