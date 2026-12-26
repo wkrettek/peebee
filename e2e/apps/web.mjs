@@ -73,8 +73,14 @@ await part('a playlist', async () => {
   await shelf('Playlists'); await card('For Sunday').waitFor(); await open((await made()).Id); await page.locator('.listItem:visible', { hasText: 'Long Drift' }).first().waitFor(); const r = await play(); await leave(); return r
 })
 await part('a collection', async () => {
-  const id = (await admin.post(`/Collections?name=Deep&ids=${(await admin.movie('Deep Trench')).Id}`)).json.Id; await shelf('Collections'); await card('Deep').waitFor()
-  await open(id); await card('Deep Trench').waitFor()
+  await admin.post(`/Collections?name=Deep&ids=${(await admin.movie('Deep Trench')).Id}`); await shelf('Collections')
+  await page.locator('.cardText:visible', { hasText: /^Deep$/ }).first().click(); await page.locator('h1:visible, .itemName:visible', { hasText: /^Deep$/ }).first().waitFor(); await card('Deep Trench').waitFor()
+})
+await part('change a film', async () => {
+  const id = (await admin.movie('Blue Reef')).Id; await open(id); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: 'Edit metadata' }).click()
+  // The dialog fills itself in a moment later.
+  await until('the old name', async () => (await page.locator('#txtName:visible').inputValue()).startsWith('Blue Reef')); await page.locator('#txtName:visible').fill('Green Reef'); await page.locator('#txtOverview:visible').fill('It changed.'); await page.locator('.dialog:visible .btnSave:visible, .formDialogFooter:visible button[type=submit]').first().click()
+  await until('the new name', async () => { const i = await admin.item(id); return i.Name === 'Green Reef' && i.Overview === 'It changed.' })
 })
 await part('download a film', async () => {
   await open((await admin.movie('Red Tide')).Id); const saved = page.waitForEvent('download'); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: /^\s*Download/ }).first().click()

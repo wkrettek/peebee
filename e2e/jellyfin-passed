@@ -229,7 +229,7 @@ def55b34d38113a6 LIMIT-10 only certain devices
 ec45c67bd134707a LIST-1 LIST-2 making and changing a playlist
 e8ae30b5fc9874ba LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it
 dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
-505ec1869b20f484 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
+bc23c010d7bb4584 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
 c24abe9e90b201c8 LIB-19 names that look like commands, SQL or HTML
@@ -256,6 +256,7 @@ f0fb1ebf120127b6 SYS-5 everything survives a restart
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
+ef6c211f94219c33 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing what is known about a film
 18695a638cc10c21 LIB-8 removing a library leaves the files alone
 8cf6757ec9bfd51b SHOW-10 DIFF-1132 shows that were only begun
 8f26b4eb46f30367 APPS-170 dates that leave something out

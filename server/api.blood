@@ -198,6 +198,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if users.route(a, req, mut st)? is .Some(o) { return o }
     if browse.route(a, mut st)? is .Some(o) { return o }
     if lists.route(a, req, mut st)? is .Some(o) { return o }
+    if edits.route(a, req, mut st)? is .Some(o) { return o }
     if pictures.route(a, req, mut st)? is .Some(o) { return o }
     if previews.route(a, st)? is .Some(o) { return o }
     if hls.route(a, req, mut st)? is .Some(o) { return o }
