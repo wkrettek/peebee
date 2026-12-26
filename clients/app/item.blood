@@ -23,6 +23,8 @@ pub struct Item {
     show: str = ""
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
+    /// Whether this person may delete it, which only its own page says.
+    deletes: bool = false
     /// How many of the same come before it in its list.
     copy: u64 = 0
 }
@@ -106,7 +108,7 @@ pub fn title_of(name: str) -> str {
 }
 
 fn item_in(v: std.json.Value) -> Item {
-    let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: time_in(v, "RunTimeTicks"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
+    let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: time_in(v, "RunTimeTicks"), deletes: truth(v, "CanDelete"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
     if i.kind == "MusicAlbum" { i.artist = text(v, "AlbumArtist") }
     if i.kind == "Audio" {
         i.album = text(v, "Album")

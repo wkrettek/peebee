@@ -186,7 +186,7 @@ enum Want {
     /// The lists that there are, whether this person may change one, what is in it, and the collections that a film is in.
     Lists, MayChange { list: str }, Inside { list: str }, Collected
     /// A film going into a list or out of it, and a new list.
-    Moved { list: str, to: bool }, MadeList
+    Moved { list: str, to: bool }, MadeList, DeletedList { list: str }
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// The same, for the item whose page is open.
@@ -273,7 +273,12 @@ pub enum Msg {
     /// Puts it into this one, or takes it out.
     InList(str)
     ListName(ui.FieldChange)
+    /// Whether only this person may see the new one.
+    OnlyMine
     MakeList
+    /// Asks whether to delete this list, or no longer, with nothing in it. Then deletes it.
+    AskDelete(str)
+    DeleteList(str)
     /// The choices above a library, there and gone again, and what is chosen.
     Choices(Choices)
     SortBy { by: By, down: bool }
@@ -379,7 +384,9 @@ pub struct App {
     /// The one that is about to be played whole, or empty, and what comes after the film that is playing.
     whole: str = "", queue: Vec<Item> = []
     /// The lists that a film can go into, which film that is, and the name for a new one.
-    choice: Vec<Among> = [], sorting: str = "", pub list_name: ui.TextField = ui.TextField {}
+    choice: Vec<Among> = [], sorting: str = "", pub list_name: ui.TextField = ui.TextField {}, only_mine: bool = false
+    /// The list that may be deleted next, if the person says so.
+    doomed: str = ""
     pub search: ui.TextField = ui.TextField {}
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
@@ -627,6 +634,8 @@ fn App.leave(mut a: App, note: str) {
     a.choice = []
     a.sorting = ""
     a.list_name.set("")
+    a.only_mine = false
+    a.doomed = ""
     a.shelves = []
     a.parts = []
     a.genres_of = ""
@@ -734,6 +743,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .ChangedPlugin && status != 401 { return a.changed_plugin(status) }
     if w.want is .Plugins && !(a.screen() is .Plugins) && status != 401 { return }
     if w.want is .Moved { list, to } && status != 401 { return a.moved_in(list, to, status) }
+    // It isn't theirs any more, which the list's own page says. That isn't the end of their sign-in, or the next answer says so too.
+    if w.want is .DeletedList { .. } && status == 401 { return a.enter() }
+    if w.want is .DeletedList { list } && (status >= 200 && status <= 299 || status == 404) { return a.list_gone(list) }
     // Someone else's playlist, which isn't shown.
     if w.want is .MayChange { .. } | .Inside { .. } && (status == 403 || status == 404) { return }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
@@ -865,7 +877,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -1033,7 +1045,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Lists(id) => a.open_lists(id)
         .InList(list) => a.put_in(list)
         .ListName(c) => { let _ = a.list_name.apply_change(c) }
+        .OnlyMine => a.only_mine = !a.only_mine
         .MakeList => a.make_list()
+        .AskDelete(id) => a.doomed = id
+        .DeleteList(id) => a.delete_list(id)
         .Choices(which) => a.open_choices(which)
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)

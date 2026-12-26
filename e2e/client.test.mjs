@@ -657,11 +657,25 @@ scenario('APP-1117 a film goes into a list and out of it', async () => {
     await app.click('Qxbox (collection)', 'switch'); await until('it is out of the collection', async () => (await inside(set)).join() === reef)
     await app.fill('New playlist', 'Tonight'); await app.click('Make playlist', 'button'); await until('the new one', async () => await app.find('Tonight', 'switch') && await on('Tonight'))
     const list = (await api.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Tonight').Id; made.push(list); assert.deepEqual(await inside(list), [Id])
+    await app.click('Only I can see it', 'switch'); await app.fill('New playlist', 'Secret'); await app.click('Make playlist', 'button'); await until('the private one', async () => await app.find('Secret', 'switch') && await on('Secret'))
+    const secret = (await api.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Secret').Id; made.push(secret); assert.deepEqual([(await kid.get(`/Playlists/${secret}`)).status, (await kid.get(`/Playlists/${list}`)).status], [404, 200])
     door.cut(); await app.click('Mine', 'switch'); await app.see("Can't reach the server, so that wasn't saved"); assert.equal(await on('Mine'), false); door.mend()
     // Who isn't an administrator has no collections there.
     await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await film('Red Tide'); await app.click('Add to a list', 'button')
     assert.equal(await on('Not mine'), false); assert.equal(await app.find('Mine'), undefined); assert.equal(await app.find('Qxbox (collection)'), undefined)
   } finally { for (const id of made) await api.del(`/Items/${id}`); await api.del(`/Users/${minnow.Id}`) }
+})
+scenario('APP-1118 a list can be deleted', async () => {
+  const { Id } = await movie('Red Tide'), minnow = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, kid = await api.as('kid', 'minnow', 'Minnow-Pass'), names = async () => (await api.items('recursive=true&includeItemTypes=Playlist')).Items.map(i => i.Name).toSorted().join()
+  const mine = (await api.post('/Playlists', { Name: 'Mine', Ids: [Id], UserId: api.userId })).json.Id, theirs = (await kid.post('/Playlists', { Name: 'Theirs', Ids: [Id], UserId: kid.userId })).json.Id
+  try {
+    await signIn('minnow', 'Minnow-Pass'); await app.see('Playlists', { role: 'button' }); await library('Playlists'); await app.click('Mine', 'button'); await app.see('Play all', { role: 'button' }); await app.see('Red Tide', { role: 'button' }); assert.equal(await app.find('Delete playlist'), undefined)
+    await app.click('Back', 'button')
+    // While the list isn't there yet, neither button is. Otherwise the second one would move the first.
+    door.hold(/Playlists\/\w+\/Items/i); await app.click('Theirs', 'button'); await until('its own page', () => door.log.some(l => l.includes(`/Items/${theirs}?`)), 5000); await sleep(300); assert.equal(await app.find('Delete playlist'), undefined); door.open() // sleep: long enough to draw it
+    await app.click('Delete playlist', 'button'); await app.see('Delete this playlist? The films in it stay.'); await app.click('Keep it', 'button'); await app.see('Play all', { role: 'button' }); assert.equal(await names(), 'Mine,Theirs')
+    await app.click('Delete playlist', 'button'); await app.click('Delete', 'button'); await app.see('Playlists', { role: 'heading' }); await app.see('Mine', { role: 'button' }); await app.gone('Theirs'); assert.equal(await names(), 'Mine'); assert.equal((await api.get(`/Items/${Id}?userId=${api.userId}`)).status, 200)
+  } finally { for (const id of [mine, theirs]) await api.del(`/Items/${id}`); await api.del(`/Users/${minnow.Id}`) }
 })
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
   // As a download that stopped: the header says 400 s, and there are about 180. No client takes this kind of picture as it is in a browser.
