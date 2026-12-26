@@ -627,6 +627,43 @@ describe('libraries and browsing', { concurrency: false }, () => {
   })
 })
 
+describe('mixed libraries', { concurrency: false }, () => {
+  before(signedIn)
+  test('LIB-1120 leaving out the kind also makes a mixed library', async () => {
+    const root = join(tmp, 'untyped')
+    mkdirSync(root)
+    assert.equal((await api.post(`/Library/VirtualFolders?name=Untyped&refreshLibrary=false&paths=${encodeURIComponent(root)}`, { LibraryOptions: { EnableRealtimeMonitor: false } })).status, 204)
+    try {
+      const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Untyped')
+      assert.equal(lib.CollectionType, undefined)
+      const view = (await api.get('/UserViews')).json.Items.find(v => v.Id === lib.ItemId)
+      assert.equal(view.CollectionType, undefined)
+    } finally { await api.del('/Library/VirtualFolders?name=Untyped&refreshLibrary=false') }
+  })
+  test('LIB-1120 films and shows share a mixed library', async () => {
+    const root = join(tmp, 'together')
+    for (const name of ['Shore (2001)/Shore (2001)', 'Solo S01E01', 'Islands (1971)/Season 1/Islands S01E02']) {
+      const path = join(root, name + '.mp4')
+      mkdirSync(dirname(path), { recursive: true }); copyFileSync(file('Red Tide (2019)'), path)
+    }
+    assert.equal((await addLibrary(api, 'Together', 'mixed', root)).status, 204)
+    try {
+      const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Together')
+      assert.equal(lib.CollectionType, 'mixed')
+      const view = (await api.get('/UserViews')).json.Items.find(v => v.Id === lib.ItemId)
+      assert.deepEqual([view.Name, view.Type, view.CollectionType], ['Together', 'CollectionFolder', undefined])
+      const list = async q => (await api.items(`parentId=${lib.ItemId}&${q}`)).Items
+      const files = () => list('recursive=true&includeItemTypes=Movie,Episode')
+      await scan(api, 'the films and episode', async () => (await files()).filter(i => i.RunTimeTicks > 0).length === 3)
+      const top = await list('')
+      assert.deepEqual(top.map(i => [i.Type, i.Name]).sort(), [['Movie', 'Shore (2001)'], ['Movie', 'Solo S01E01'], ['Series', 'Islands']])
+      const series = top.find(i => i.Type === 'Series'), episode = (await files()).find(i => i.Type === 'Episode')
+      assert.equal(series.ProductionYear, undefined)
+      assert.deepEqual([episode.SeriesId, episode.ParentIndexNumber, episode.IndexNumber], [series.Id, 1, 2])
+    } finally { await api.del('/Library/VirtualFolders?name=Together&refreshLibrary=true') }
+  })
+})
+
 describe('playing the original file', { concurrency: false }, () => {
   let red, url
   before(async () => { await filled(); red = await api.movie('Red Tide'); url = `/Videos/${red.Id}/stream.mp4?static=true` })
@@ -1129,17 +1166,28 @@ describe('what a film says about itself', { concurrency: false }, () => {
     writeFileSync(join(root, 'Bay (2004)', 'movie.nfo'), '<movie><title>Rock &amp; Roll</title><plot><![CDATA[Waves & wind]]></plot><year>1999</year></movie>')
     writeFileSync(put('Reef (2005)', tagged), '<movie><title>Coral</title><actor><name>Someone</name></actor></movie>')
     put('Sea (2006)', source)
+    const embed = (name, ext, ...tags) => {
+      const dir = join(root, name); mkdirSync(dir)
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', source, '-c', 'copy', ...tags, join(dir, name + '.' + ext)])
+    }
+    embed('Shore (2007)', 'mp4', '-metadata', 'comment=Note', '-metadata', 'description=Brief', '-metadata', 'synopsis=The full story')
+    embed('Squall (2008)', 'mkv', '-metadata', 'comment=Note', '-metadata', 'description=Wind and rain',
+      '-metadata:s:v:0', 'description=Video', '-metadata:s:a:0', 'synopsis=Audio')
+    embed('Tide (2009)', 'mp4', '-metadata', 'comment=High water')
+    embed('Wave (2010)', 'mkv', '-metadata', 'description=Brief', '-metadata:s:v:0', 'synopsis=Rising seas')
     assert.equal((await addLibrary(api, 'Local', 'movies', root)).status, 204)
     const lib = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Local').ItemId
     const list = async fields => (await api.movies(`parentId=${lib}&fields=${fields}`)).Items
-    await scan(api, 'the three local films', async () => { const all = await list(''); return all.length === 3 && all.every(i => i.RunTimeTicks > 0) })
+    await scan(api, 'the seven local films', async () => { const all = await list(''); return all.length === 7 && all.every(i => i.RunTimeTicks > 0) })
     const films = await list('Overview')
     assert.deepEqual(films.map(i => [i.Name, i.ProductionYear, i.Overview]), [
-      ['Coral', 2005, 'Inside the film'], ['Rock & Roll', 1999, 'Waves & wind'], ['Sea (2006)', 2006, undefined]
+      ['Coral', 2005, 'Inside the film'], ['Rock & Roll', 1999, 'Waves & wind'], ['Sea (2006)', 2006, undefined],
+      ['Shore (2007)', 2007, 'The full story'], ['Squall (2008)', 2008, 'Wind and rain'], ['Tide (2009)', 2009, 'High water'],
+      ['Wave (2010)', 2010, 'Rising seas']
     ])
     assert.equal((await api.item(films[1].Id)).Overview, 'Waves & wind')
     assert.ok((await list('')).every(i => i.Overview === undefined))
-    for (const [has, expected] of [[true, ['Coral', 'Rock & Roll']], [false, ['Sea']]]) {
+    for (const [has, expected] of [[true, ['Coral', 'Rock & Roll', 'Shore', 'Squall', 'Tide', 'Wave']], [false, ['Sea']]]) {
       assert.deepEqual(names(await api.movies(`parentId=${lib}&hasOverview=${has}`)), expected)
     }
   })
@@ -1549,12 +1597,17 @@ describe('live updates', { concurrency: false, timeout: 60000 }, () => {
     await phone.watchTo(film, 100); await hears('the resume point', film, d => d.PlaybackPositionTicks === 1e9); await phone.watched(film, false)
     const [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
     await phone.watched(e.Id, true); await hears('the season', e.SeasonId, d => d.UnplayedItemCount === 1); await phone.watched(e.Id, false)
-    await sleep(800); assert.equal(theirs.heard.filter(m => m.MessageType === 'UserDataChanged').length, 0)
+    await hears('the season after undoing the watch', e.SeasonId, d => d.UnplayedItemCount === 2)
+    // After both of the phone user's sockets have heard the last change, check that the guest's is still listening.
+    theirs.send('{"MessageType":"KeepAlive"}')
+    await until('the guest socket to answer', () => theirs.heard.some(m => m.MessageType === 'KeepAlive'))
+    assert.equal(theirs.heard.filter(m => m.MessageType === 'UserDataChanged').length, 0)
   })
   test('DIFF-25 a show hears that its episode was watched', async () => {
     const w = await listen(api), [e] = (await api.items('recursive=true&includeItemTypes=Episode&sortBy=SortName')).Items
-    await api.watched(e.Id, true); await until('the season', () => news(w, e.SeasonId).length); await sleep(300)
-    assert.deepEqual(news(w, e.SeriesId).map(d => d.UnplayedItemCount), differs({ jellyfin: [], peebee: [2] })); await api.watched(e.Id, false)
+    await api.watched(e.Id, true); await until('the season', () => news(w, e.SeasonId).some(d => d.UnplayedItemCount === 1))
+    await api.watched(e.Id, false); await until('the season again', () => news(w, e.SeasonId).some(d => d.UnplayedItemCount === 2))
+    assert.deepEqual(news(w, e.SeriesId).map(d => d.UnplayedItemCount), differs({ jellyfin: [], peebee: [2, 3] }))
   })
   test('LIVE-4 signing out closes the socket', async () => {
     const tablet = await api.as('tablet'), w = await listen(tablet), other = await listen(api)
@@ -1769,6 +1822,59 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
     const films = async more => { await limit(teen.userId, more); return count(teen, 'includeItemTypes=Movie') }, all = await count(api, 'includeItemTypes=Movie')
     assert.deepEqual([await films({}), await films({ BlockUnratedItems: ['Movie'] }), await films({ BlockUnratedItems: [], BlockedTags: ['scary'] }), await films({ BlockedTags: [], AllowedTags: ['kids'] }), await films({ AllowedTags: [], MaxParentalRating: null })], [all, 0, all, 0, all])
     for (const u of [teen, kid]) assert.equal((await api.del(`/Users/${u.userId}`)).status, 204)
+  })
+})
+
+describe('playlists and collections', { concurrency: false, timeout: 60000 }, () => {
+  let kid, pal, red, long, green, blue, show, eps, list
+  const inside = async (w, id = list) => names((await w.get(`/Playlists/${id}/Items`)).json), make = async (w, more) => (await w.post('/Playlists', { Name: 'Mine', Ids: [red, long], UserId: w.userId, ...more })).json.Id
+  const lists = async (w, kind = 'Playlist') => names(await w.items(`recursive=true&includeItemTypes=${kind}`)), home = async w => (await w.get('/UserViews')).json.Items.map(i => i.Name)
+  const add = (w, ids, more = '', id = list) => w.post(`/Playlists/${id}/Items?ids=${ids}${more}`).then(r => r.status), share = (w, who, CanEdit, id = list) => w.post(`/Playlists/${id}/Users/${who.userId}`, { CanEdit }).then(r => r.status)
+  before(async () => {
+    await filled(); [red, long, green, blue] = (await Promise.all(['Red Tide', 'Long Drift', 'A Green Sea', 'Blue Reef'].map(n => api.movie(n)))).map(i => i.Id); show = (await api.show()).Id; eps = await api.episodes()
+    for (const n of ['liszt', 'pal']) await api.post('/Users/New', { Name: n, Password: 'kid-Pass' }); kid = await api.as('liszt', 'liszt', 'kid-Pass'); pal = await api.as('pal', 'pal', 'kid-Pass'); list = await make(kid)
+  })
+  after(async () => { for (const w of [kid, pal]) await api.del(`/Users/${w.userId}`); for (const i of (await api.items('recursive=true&includeItemTypes=Playlist,BoxSet')).Items) await api.del(`/Items/${i.Id}`) })
+  test('LIST-1 LIST-2 making and changing a playlist', async () => {
+    const all = (await kid.get(`/Playlists/${list}/Items?userId=${kid.userId}&startIndex=1&limit=1`)).json; assert.deepEqual([names(all), all.TotalRecordCount, all.StartIndex, all.Items[0].PlaylistItemId, all.Items[0].Id], [['Long Drift'], 2, 1, long, long])
+    const about = (await kid.get(`/Playlists/${list}`)).json; assert.deepEqual(about, { OpenAccess: true, Shares: [], ItemIds: [red, long] })
+    assert.deepEqual([await add(kid, `${green},${blue}`, '&position=1'), await add(kid, `${show},${NOWHERE}`), await add(kid, red)], [204, 204, 204]); const e = eps.map(x => plain(x.Name)); assert.deepEqual(await inside(kid), ['Red Tide', 'A Green Sea', 'Blue Reef', 'Long Drift', ...e, 'Red Tide'])
+    assert.equal((await kid.del(`/Playlists/${list}/Items?entryIds=${red},${eps.map(x => x.Id)}`)).status, 204); assert.deepEqual(await inside(kid), ['A Green Sea', 'Blue Reef', 'Long Drift'])
+    const move = async to => { assert.equal((await kid.post(`/Playlists/${list}/Items/${blue}/Move/${to}`)).status, 204); return (await inside(kid)).indexOf('Blue Reef') }; assert.deepEqual([await move(0), await move(2), await move(1), await move(3)], [0, 2, 1, 2])
+    assert.deepEqual([(await kid.post(`/Playlists/${list}/Items/${NOWHERE}/Move/0`)).status, (await kid.post(`/Playlists/${NOWHERE}/Items?ids=${red}`)).status, (await kid.post('/Playlists', { Ids: [red] })).status, (await kid.post('/Playlists', { Name: 'x', Ids: [NOWHERE], UserId: kid.userId })).status, (await kid.post('/Playlists', { Name: 'x', Ids: [red], UserId: pal.userId })).status], [204, 404, 400, 400, 403])
+    const quick = (await kid.post(`/Playlists?name=Quick&ids=${red},${eps[0].SeasonId}&mediaType=Video`)).json.Id; assert.deepEqual(await inside(kid, quick), ['Red Tide', ...e.slice(0, 2)]); assert.equal((await kid.del(`/Items/${quick}`)).status, 204)
+  })
+  test('LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it', async () => {
+    assert.deepEqual([await inside(pal), await add(pal, red), await add(api, red), await share(pal, pal, true), (await pal.get(`/Playlists/${list}/Users`)).status, (await pal.post(`/Playlists/${list}`, { Name: 'x' })).status], [await inside(kid), 403, 403, 403, 403, 403])
+    assert.equal(await share(kid, pal, false), 204); assert.deepEqual([(await kid.get(`/Playlists/${list}/Users`)).json, (await pal.get(`/Playlists/${list}/Users/${pal.userId}`)).json, await add(pal, red)], [[{ UserId: pal.userId, CanEdit: false }], { UserId: pal.userId, CanEdit: false }, 403])
+    assert.deepEqual((await kid.get(`/Playlists/${list}/Users/${pal.userId}`)).json, differs({ jellyfin: { UserId: kid.userId, CanEdit: true }, peebee: { UserId: pal.userId, CanEdit: false } }))
+    assert.deepEqual([await share(kid, pal, true), await add(pal, red), await share(pal, api, true)], [204, 204, 403])
+    assert.equal((await kid.post(`/Playlists/${list}`, { Name: 'Ours', Ids: [long, green] })).status, 204); assert.deepEqual([await inside(pal), (await kid.item(list)).Name, (await kid.get(`/Playlists/${list}`)).json.Shares.length], [['Long Drift', 'A Green Sea'], 'Ours', 1])
+    assert.deepEqual([(await kid.del(`/Playlists/${list}/Users/${pal.userId}`)).status, await add(pal, red)], [204, differs({ jellyfin: 204, peebee: 403 })]); await kid.post(`/Playlists/${list}`, { Ids: [long, green] })
+    const own = await make(kid, { Name: 'Secret', IsPublic: false }); for (const w of [pal, api]) assert.deepEqual([(await w.get(`/Playlists/${own}`)).status, (await w.get(`/Playlists/${own}/Items`)).status, (await w.get(`/Items/${own}`)).status, await add(w, red, '', own), (await w.del(`/Items/${own}`)).status, (await lists(w)).includes('Secret'), (await w.items(`ids=${own}`)).Items.length], [404, 404, 404, 404, 404, false, differs({ jellyfin: 1, peebee: 0 })])
+    assert.deepEqual(await inside(kid, own), ['Red Tide', 'Long Drift'])
+  })
+  test('DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at', async () => {
+    const own = (await kid.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Secret').Id
+    assert.deepEqual([(await kid.post(`/Playlists/${list}/Items/${long}/Move/9`)).status, await share(kid, { userId: NOWHERE }, true), (await api.post(`/Collections?ids=${red}`)).status, await share(kid, pal, false, own), (await pal.get(`/Playlists/${own}`)).status], differs({ jellyfin: [500, 500, 500, 500, 404], peebee: [204, 404, 400, 204, 200] }))
+    assert.deepEqual(await inside(kid), differs({ jellyfin: ['Long Drift', 'A Green Sea'], peebee: ['A Green Sea', 'Long Drift'] }))
+  })
+  test('LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting', async () => {
+    assert.equal((await kid.post(`/Collections?name=Zoo&ids=${red}`)).status, 403); const set = (await api.post(`/Collections?name=Zoo&ids=${red},${long}`)).json.Id, films = async (q = '', w = kid) => names((await w.get(`/Items?parentId=${set}${q}`)).json)
+    assert.deepEqual([await films(), await films('&sortBy=SortName&sortOrder=Descending')], [['Long Drift', 'Red Tide'], ['Red Tide', 'Long Drift']])
+    const change = async (how, ids, w = api) => (await w.call(how, `/Collections/${set}/Items?ids=${ids}`)).status; assert.deepEqual([await change('POST', `${green},${red},${show}`), await change('POST', green, kid), await change('POST', NOWHERE), await change('DELETE', red), await change('DELETE', red), await change('DELETE', green, kid)], [204, 403, 400, 204, 204, 403])
+    assert.deepEqual([await films(), (await films('&recursive=true&includeItemTypes=Episode')).length], [['A Green Sea', 'Long Drift', 'Fin Tales'], 3])
+    assert.deepEqual([await home(kid), await lists(kid, 'BoxSet'), (await lists(kid)).sort()], [['Collections', 'Movies', 'Playlists', 'Shows'], ['Zoo'], ['Ours', 'Secret']]); const at = async (n, w = kid) => (await w.get('/UserViews')).json.Items.find(i => i.Name === n)
+    const [c, p] = [await at('Collections'), await at('Playlists')]; assert.deepEqual([c.CollectionType, p.CollectionType, c.ChildCount, names((await kid.get(`/Items?parentId=${c.Id}`)).json), names((await kid.get(`/Items?parentId=${p.Id}`)).json), names((await kid.get(`/Items?parentId=${list}`)).json).sort()], ['boxsets', 'playlists', 1, ['Zoo'], ['Ours', 'Secret'], ['A Green Sea', 'Long Drift']])
+    const i = await kid.item(set), l = await kid.item(list); assert.deepEqual([i.Type, i.IsFolder, i.ChildCount >= 3, i.CanDelete, l.Type, l.IsFolder, l.ChildCount, l.CanDelete, l.MediaType, l.RunTimeTicks > 0, (await pal.item(list)).CanDelete], ['BoxSet', true, true, false, 'Playlist', true, 2, true, 'Video', true, false])
+    const about = async (id, what) => names({ Items: [(await kid.get(`/Items/${id}/${what}`)).json].flatMap(r => r.Items ?? r) })
+    assert.deepEqual([await about(long, 'Collections'), await about(red, 'Collections'), await about(list, 'Collections'), await about(set, 'Similar'), (await about(list, 'Ancestors'))[0], (await about(set, 'Ancestors'))[0], (await kid.get('/Items/Counts')).json.BoxSetCount], [['Zoo'], [], [], [], 'Playlists', 'Collections', 1])
+    // Someone who sees no films.
+    const all = (await api.get(`/Users/${pal.userId}`)).json.Policy; assert.equal((await api.post(`/Users/${pal.userId}/Policy`, { ...all, EnableAllFolders: false, EnabledFolders: [(await at('Shows', api)).Id] })).status, 204)
+    assert.deepEqual([(await inside(pal)).length, await lists(pal, 'BoxSet'), (await pal.get(`/Items/${set}`)).status], [differs({ jellyfin: 2, peebee: 0 }), [], differs({ jellyfin: 200, peebee: 404 })])
+    const again = (await api.post(`/Collections?name=Zoo&ids=${blue}`)).json.Id; assert.deepEqual([again === set, await films()], differs({ jellyfin: [true, ['Blue Reef']], peebee: [false, ['A Green Sea', 'Long Drift', 'Fin Tales']] }))
+    assert.deepEqual([(await kid.del(`/Items/${set}`)).status, (await pal.del(`/Items/${list}`)).status, (await api.del(`/Items/${set}`)).status, (await kid.del(`/Items/${list}`)).status, (await kid.get(`/Playlists/${list}`)).status, (await api.movies()).TotalRecordCount], [401, 401, 204, 204, 404, 5])
+    const left = await make(kid, { Name: 'Left' }); if (TARGET === 'peebee') { await server.stop(); await server.start(); api = await new Api(server.url).as('e2e-admin'); assert.deepEqual(await inside(kid, left), ['Red Tide', 'Long Drift']) }; assert.equal((await api.del(`/Items/${left}`)).status, 204)
   })
 })
 

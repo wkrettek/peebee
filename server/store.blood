@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS lists(id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS facts(path TEXT PRIMARY KEY, age INTEGER, finer INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS awaited(
   user TEXT NOT NULL, path TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
@@ -97,9 +98,12 @@ pub struct User { pub id: Id, pub name: str, pub hash: str, pub admin: bool, pub
 /// One device, signed in.
 pub struct Session { pub token: Id, pub user: Id, pub device_id: str, pub device: str, pub client: str, pub version: str }
 
-/// `kind` is `movies` or `tvshows`. `watched` says whether changes are noticed without a scan, and `stills`
+/// `kind` is `movies`, `tvshows`, `mixed` or empty. `watched` says whether changes are noticed without a scan, and `stills`
 /// whether a film without a picture gets one from its own file.
 pub struct Library { pub id: Id, pub name: str, pub kind: str, pub folders: Vec<str>, pub watched: bool = true, pub stills: bool = true }
+
+/// Jellyfin also accepts a mixed library without an explicit kind.
+pub fn Library.mixed(l: Library) -> bool { l.kind.is_empty() || l.kind == "mixed" }
 
 @derive(Copy, Eq, Show)
 pub enum Kind { Movie, Series, Season, Episode }
@@ -292,6 +296,8 @@ pub struct State {
     priv choices: Map<Seen, first.Choice> = Map.new()
     /// Resume points that are only in memory, and when the first of them came. That isn't by the date, which someone may set back.
     priv unsaved: Set<Seen> = Set.new(), priv unsaved_since: u64 = 0
+    /// Playlists and collections, by name.
+    priv lists: Vec<lists.List> = []
     /// Lists and JSON made from `items`.
     pub made: ready.Ready = ready.Ready.new()
     pub late: Vec<Late> = []
@@ -350,6 +356,8 @@ pub struct State {
 priv struct UserRow { id: str, name: str, hash: str, admin: i64, prefers: str, rights: str }
 @derive(sql.Row)
 priv struct FactRow { path: str, age: Option<i64>, finer: i64, tags: str }
+@derive(sql.Row)
+priv struct ListRow { json: str }
 @derive(sql.Row)
 priv struct ChoiceRow { user: str, item: str, sound: str, subtitle: str, version: str }
 @derive(sql.Row)
@@ -449,6 +457,8 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
         st.extras.push_entry(stored(r.item)?, Extra { image: Image { kind, path: r.path, modified: r.modified }, hidden: r.hidden != 0 })
     }
     for r in move sql"SELECT user, item, sound, subtitle, version FROM choices".query_as<ChoiceRow>()? { st.choices.insert(Seen { user: stored(r.user)?, item: stored(r.item)? }, first.Choice { sound: r.sound, subtitle: r.subtitle, version: r.version }) }
+    for r in move sql"SELECT json FROM lists".query_as<ListRow>()? { st.lists.push(std.json.decode<lists.List>(r.json) ?? fail sql.Error.Decode) }
+    st.sort_lists()
     st.arrange()
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
@@ -477,8 +487,8 @@ priv fn add_columns() needs { sql.Db } fails { sql.Error } {
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'choices'".scalar<str>()?.contains("version") { sql.exec_script("ALTER TABLE choices ADD COLUMN version TEXT NOT NULL DEFAULT ''")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("images") { sql.exec_script("ALTER TABLE items ADD COLUMN images TEXT NOT NULL DEFAULT '[]'")? }
     if !sql"SELECT sql FROM sqlite_master WHERE name = 'items'".scalar<str>()?.contains("description") {
-        // Keep unavailable films listed. Read their MP4 headers once more when we next see them.
-        sql.exec_script("BEGIN; ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE items ADD COLUMN description TEXT NOT NULL DEFAULT ''; UPDATE items SET modified = 0 WHERE kind = 'Movie' AND container LIKE '%mp4%'; COMMIT")?
+        // Keep unavailable films listed. Read their MP4 and Matroska headers once more when we next see them.
+        sql.exec_script("BEGIN; ALTER TABLE items ADD COLUMN note TEXT NOT NULL DEFAULT ''; ALTER TABLE items ADD COLUMN description TEXT NOT NULL DEFAULT ''; UPDATE items SET modified = 0 WHERE kind = 'Movie' AND (container LIKE '%mp4%' OR container LIKE '%matroska%'); COMMIT")?
     }
 }
 
@@ -573,6 +583,45 @@ pub fn State.sees(st: State, user: Id, id: Id) -> bool {
 pub fn State.sees_library(st: State, user: Id, id: Id) -> bool { !st.barred.contains(user) || (if st.user(user) is .Some(u) { u.rights.library(id) } else { false }) || !st.libraries.any({ l => l.id == id }) }
 /// Leaves only the places of items that `user` may see.
 pub fn State.leave_seen(st: State, user: Id, mut places: Vec<u64>) { if st.barred.get_view(user) is .Some(out) { places.retain { n => !out.contains(st.items[n].id) } } }
+/// The list with this ID, if `user` may see it. Collections are a library of their own.
+pub fn State.list(st: State, user: Id, id: Id) -> Option<view lists.List> from { st } {
+    let .Some(n) = st.lists.find_index({ l => l.id == id.hex() }) else { return .None }
+    if st.sees_list(user, st.lists[n]) { st.lists.get_view(n) } else { .None }
+}
+priv fn State.sees_list(st: State, user: Id, l: lists.List) -> bool {
+    if l.set { return if st.user(user) is .Some(u) { u.rights.library(st.shelf(true)) } else { false } }
+    l.open || l.owner == user.hex() || l.shares.any({ s => s.user == user.hex() })
+}
+/// The ID of what holds all collections (`set`), or all playlists.
+pub fn State.shelf(st: State, set: bool) -> Id { st.secret.id("shelf", if set { "boxsets" } else { "playlists" }) }
+/// All collections, or all playlists, that `user` may see, by name.
+pub fn State.lists_of(st: State, user: Id, set: bool) -> Vec<lists.List> { st.lists.filter({ l => l.set == set && st.sees_list(user, l) }) }
+/// Where the items of a list are that `user` may see, in its own order.
+pub fn State.inside(st: State, l: lists.List, user: Id) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in l.items { if Id.parse(i) is .Some(id) && st.place(id) is .Some(n) { out.push(n) } }
+    st.leave_seen(user, mut out)
+    out
+}
+pub fn State.save_list(mut st: State, l: lists.List) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR REPLACE INTO lists(id, json) VALUES(${l.id}, ${std.json.encode<lists.List>(l)})".exec()?
+    st.lists.retain { x => x.id != l.id }
+    st.lists.push(l.clone())
+    st.sort_lists()
+}
+pub fn State.drop_list(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM lists WHERE id = ${id.hex()}".exec()?
+    st.lists.retain { l => l.id != id.hex() }
+}
+priv fn State.sort_lists(mut st: State) { st.lists.sort_by { a, b => names.sort_name(a.name).cmp(names.sort_name(b.name)).then_with({ => a.added.cmp(b.added) }) } }
+/// What the home screen shows: the libraries, and playlists and collections if there are any to see.
+pub fn State.views_of(st: State, user: Id) -> Vec<Library> {
+    let out = st.libraries_of(user)
+    for set in [true, false] { if !st.lists_of(user, set).is_empty() { out.push(st.shelf_view(set)) } }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    out
+}
+pub fn State.shelf_view(st: State, set: bool) -> Library { Library { id: st.shelf(set), name: if set { "Collections" } else { "Playlists" }, kind: if set { "boxsets" } else { "playlists" }, folders: [] } }
 /// The libraries that `user` may see.
 pub fn State.libraries_of(st: State, user: Id) -> Vec<Library> { st.libraries.filter({ l => st.sees_library(user, l.id) }) }
 
@@ -606,6 +655,7 @@ priv fn add_one(mut counts: Map<Id, i64>, id: Id) {
 /// How many things are directly in a library, a show or a season.
 /// How many of them `user` may see.
 pub fn State.children_seen(st: State, user: Id, id: Id) -> i64 {
+    for set in [true, false] { if id == st.shelf(set) { return st.lists_of(user, set).len().to_i64() } }
     if !st.barred.contains(user) { return st.children_of(id) }
     let n: i64 = 0
     for i in st.items { if i.parent == id && st.sees(user, i.id) { n += 1 } }
@@ -1074,8 +1124,10 @@ pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Err
         let _ = tx.exec(sql"DELETE FROM watches WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM app_settings WHERE user = ${id.hex()}")?
         let _ = tx.exec(sql"DELETE FROM choices WHERE user = ${id.hex()}")?
+        for l in st.lists { if l.owner == id.hex() { let _ = tx.exec(sql"DELETE FROM lists WHERE id = ${l.id}")? } }
         let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
     }?
+    st.lists.retain { l => l.owner != id.hex() }
     st.sessions.retain { _, s => s.user != id }
     st.watches.retain { k, _ => k.user != id }
     st.choices.retain { k, _ => k.user != id }

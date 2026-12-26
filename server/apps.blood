@@ -49,7 +49,7 @@ pub fn route(a: peebee.Ask, req: http.Request, st: peebee.State) -> Option<peebe
         "POST sessions/capabilities" | "POST sessions/capabilities/full" => .Some(peebee.status(204))
         // A player that is paused says that it is still there. A stream that ended meanwhile starts again when it goes on.
         "POST sessions/playing/ping" => .Some(peebee.status(204))
-        "GET items/*/similar" | "GET items/*/intros" | "GET items/*/collections" | "GET mediasegments/*" => .Some(nothing(a, true, st)?)
+        "GET items/*/similar" | "GET items/*/intros" | "GET mediasegments/*" => .Some(nothing(a, true, st)?)
         "GET items/*/specialfeatures" | "GET items/*/localtrailers" => .Some(nothing(a, false, st)?)
         "GET items/*/thememedia" => .Some(theme(a, st)?)
         // Kinds of thing that Peebee doesn't have.
@@ -96,7 +96,8 @@ priv fn counts(a: peebee.Ask, st: peebee.State) -> peebee.Answer fails { peebee.
         for i in st.items { if i.kind == kind && st.sees(user, i.id) && counted(i.id, liked, user, st) { n += 1 } }
         j.n(name, n)
     }
-    for name in ["ArtistCount", "ProgramCount", "TrailerCount", "SongCount", "AlbumCount", "MusicVideoCount", "BoxSetCount", "BookCount"] { j.n(name, 0) }
+    for name in ["ArtistCount", "ProgramCount", "TrailerCount", "SongCount", "AlbumCount", "MusicVideoCount", "BookCount"] { j.n(name, 0) }
+    j.n("BoxSetCount", if liked == .Some(true) { 0 } else { st.lists_of(user, true).len().to_i64() })
     let all: i64 = if liked == .Some(true) { 0 } else { st.libraries_of(user).len().to_i64() }
     for i in st.items { if st.sees(user, i.id) && counted(i.id, liked, user, st) { all += 1 } }
     j.n("ItemCount", all)
@@ -138,7 +139,7 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
 
 /// The extras of an item that has none.
 priv fn nothing(a: peebee.Ask, counted: bool, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    known(a.ids[0], st)?
+    if st.list(a.user()?.id, a.ids[0]) is .None { known(a.ids[0], st)? }
     if counted { none(a)? } else { json("[]") }
 }
 

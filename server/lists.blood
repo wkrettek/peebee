@@ -1,0 +1,233 @@
+/// Playlists and collections. Both hold the IDs of items, in order. One that is gone or out of sight is left out of
+/// what is shown and stays in the list, because it may come back with its drive.
+namespace peebee.lists
+
+/// Someone else who may see a playlist that isn't open to all, and may change it if `edit`.
+@derive(std.Json)
+pub struct Share { pub user: str, pub edit: bool = false }
+
+/// A collection (`set`), which administrators make for everyone, or someone's playlist. IDs are in hex.
+@derive(std.Json)
+pub struct List { pub id: str, pub set: bool, pub name: str, pub owner: str = "", pub open: bool = true, pub shares: Vec<Share> = [], pub items: Vec<str> = [], pub added: i64 = 0 }
+
+pub fn List.kind(l: List) -> str { if l.set { "BoxSet" } else { "Playlist" } }
+priv fn List.edits(l: List, user: peebee.Id) -> bool { !l.set && (l.owner == user.hex() || l.shares.any({ s => s.edit && s.user == user.hex() })) }
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer>
+    needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno }
+{
+    if a.route == "DELETE items/*" {
+        let me = a.user()?
+        let .Some(l) = st.list(me.id, a.ids[0]) else { return .None }
+        if !me.admin && l.owner != me.id.hex() { fail peebee.Refuse { status: 401 } }
+        st.drop_list(a.ids[0])?
+        return .Some(peebee.status(204))
+    }
+    if a.route == "POST collections" || a.route == "POST collections/*/items" || a.route == "DELETE collections/*/items" { return .Some(collection(a, mut st)?) }
+    if a.route == "POST playlists" { return .Some(create(a, req, mut st)?) }
+    if !a.route.contains(" playlists/*") { return .None }
+    let me = a.user()?.id
+    let l = (st.list(me, a.ids[0]) ?? fail peebee.Refuse { status: 404 }).to_owned()
+    if l.set { fail peebee.Refuse { status: 404 } }
+    let owner = l.owner == me.hex()
+    match a.route {
+        "GET playlists/*" => return .Some(about(l, me, st))
+        "GET playlists/*/items" => return .Some(peebee.browse.window(a, st.inside(l, me), mut st)?)
+        "GET playlists/*/users/*" => {
+            if a.ids[1] != me && !owner { fail peebee.Refuse { status: 403 } }
+            if a.ids[1].hex() == l.owner { return .Some(share(Share { user: l.owner, edit: true })) }
+            let .Some(n) = l.shares.find_index({ s => s.user == a.ids[1].hex() }) else { fail peebee.Refuse { status: 404 } }
+            return .Some(share(l.shares[n]))
+        }
+        "DELETE playlists/*/users/*" => {
+            if !owner && a.ids[1] != me { fail peebee.Refuse { status: 403 } }
+            l.shares.retain { s => s.user != a.ids[1].hex() }
+        }
+        "GET playlists/*/users" | "POST playlists/*/users/*" => {
+            if !owner { fail peebee.Refuse { status: 403 } }
+            if a.route.starts_with("GET") { return .Some(shares(l)) }
+            if st.user(a.ids[1]) is .None { fail peebee.Refuse { status: 404 } }
+            let v = peebee.body_of(req)?
+            l.shares.retain { s => s.user != a.ids[1].hex() }
+            l.shares.push(Share { user: a.ids[1].hex(), edit: yes(v, "CanEdit") ?? false })
+        }
+        _ => {
+            if !l.edits(me) { fail peebee.Refuse { status: 403 } }
+            match a.route {
+                "POST playlists/*" => change(mut l, peebee.body_of(req)?, me, st)?
+                "POST playlists/*/items" => {
+                    let at = a.q_int("position")?
+                    put(mut l, films(a.q_all("ids"), me, st, false)?, if at is .Some(n) { std.num.max(n, 0).to_u64() } else { std.u64.MAX }, me, st)
+                }
+                "DELETE playlists/*/items" => {
+                    let out = hexes(a.q_all("entryIds"))
+                    l.items.retain { i => !out.contains(i) }
+                }
+                "POST playlists/*/items/*/move/#" => if l.items.find_index({ i => i == a.ids[1].hex() }) is .Some(n) {
+                    let one = l.items[n].clone()
+                    let first = true
+                    l.items.retain { i =>
+                        let stay = i != one || !first
+                        if i == one { first = false }
+                        stay
+                    }
+                    put(mut l, [one], a.numbers[0], me, st)
+                }
+                _ => return .None
+            }
+        }
+    }
+    st.save_list(l)?
+    .Some(peebee.status(204))
+}
+
+priv fn collection(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno } {
+    let me = a.admin()?
+    let l = List { id: "", set: true, name: a.q("name") ?? "" }
+    if a.route == "POST collections" {
+        if l.name.is_empty() { fail peebee.Refuse { status: 400 } }
+        l.id = peebee.Id.random()?.hex()
+        l.added = std.sys.Clock.wall().ns
+    } else { l = (st.list(me.id, a.ids[0]) ?? fail peebee.Refuse { status: 400 }).to_owned() }
+    if !l.set { fail peebee.Refuse { status: 400 } }
+    if a.route.starts_with("DELETE") {
+        let out = hexes(a.q_all("ids"))
+        l.items.retain { i => !out.contains(i) }
+    } else {
+        for i in hexes(a.q_all("ids")) {
+            let .Some(x) = st.item(peebee.Id.parse(i) ?? me.id) else { fail peebee.Refuse { status: 400 } }
+            if !l.items.contains(x.id.hex()) { l.items.push(x.id.hex()) }
+        }
+    }
+    st.save_list(l)?
+    if a.route == "POST collections" { made(l) } else { peebee.status(204) }
+}
+
+/// Apps say what they want in the body, and older ones in the address.
+priv fn create(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno } {
+    let me = a.user()?.id
+    let l = List { id: peebee.Id.random()?.hex(), set: false, name: a.q("name") ?? "", owner: me.hex(), added: std.sys.Clock.wall().ns }
+    let ids = a.q_all("ids")
+    if !req.body_bytes().is_empty() {
+        let v = peebee.body_of(req)?
+        if v.get_view("Name") is .None && l.name.is_empty() { fail peebee.Refuse { status: 400 } }
+        let owner = peebee.field(v, "UserId")
+        if !owner.is_empty() && peebee.Id.parse(owner) != .Some(me) { fail peebee.Refuse { status: 403 } }
+        if v.get_view("Ids") is .Some(x) && !x.is_null() { ids = texts(x)? }
+        l.items = films(ids, me, st, true)?
+        ids = []
+        change(mut l, v, me, st, false)?
+    }
+    if !ids.is_empty() { l.items = films(ids, me, st, true)? }
+    st.save_list(l)?
+    made(l)
+}
+
+/// Changes what the body names, and leaves the rest as it is.
+priv fn change(mut l: List, v: std.json.Value, me: peebee.Id, st: peebee.State, ids: bool = true) fails { peebee.Refuse } {
+    if v.get_view("Name") is .Some(x) && !x.is_null() { l.name = x.as_str() ?? fail peebee.Refuse { status: 400 } }
+    if ids && v.get_view("Ids") is .Some(x) && !x.is_null() { l.items = films(texts(x)?, me, st, true)? }
+    if yes(v, "IsPublic") is .Some(on) { l.open = on }
+    if v.get_view("Users") is .Some(x) && !x.is_null() {
+        l.shares = []
+        for n in 0..x.len() {
+            let .Some(u) = x.at_view(n) else { continue }
+            if peebee.Id.parse(peebee.field(u, "UserId")) is .Some(id) && st.user(id) is .Some(_) { l.shares.push(Share { user: id.hex(), edit: yes(u, "CanEdit") ?? false }) }
+        }
+    }
+}
+priv fn yes(v: std.json.Value, name: str) -> Option<bool> { if v.get_view(name) is .Some(x) { x.as_bool() } else { .None } }
+priv fn texts(v: std.json.Value) -> Vec<str> fails { peebee.Refuse } {
+    let out: Vec<str> = []
+    if !v.is_array() { fail peebee.Refuse { status: 400 } }
+    for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(x.as_str() ?? fail peebee.Refuse { status: 400 }) } }
+    out
+}
+/// IDs as we write them. What isn't one is left out.
+priv fn hexes(ids: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in ids { if peebee.Id.parse(i) is .Some(id) { out.push(id.hex()) } }
+    out
+}
+
+/// What there is to play in each of `ids`: a film, all of a show, a season, a library or another list. One that isn't
+/// there is 400 if `strict`, and left out otherwise.
+priv fn films(ids: Vec<str>, me: peebee.Id, st: peebee.State, strict: bool) -> Vec<str> fails { peebee.Refuse } {
+    let out: Vec<str> = []
+    for text in ids {
+        let id = peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }
+        let places: Vec<u64> = []
+        if st.item(id) is .Some(i) {
+            if i.kind.plays() { places.push(st.place(id) ?? continue) } else {
+                for n in st.watch_order(i.series ?? i.id) { if i.kind is .Series || st.items[n].season == .Some(i.id) { places.push(n) } }
+            }
+        } else if st.libraries.any({ l => l.id == id }) {
+            for n in 0..st.items.len() { if st.items[n].library == id && st.items[n].kind.plays() { places.push(n) } }
+        } else if st.list(me, id) is .Some(l) {
+            for i in st.inside(l, me) { if st.items[i].kind.plays() { places.push(i) } }
+        } else if strict { fail peebee.Refuse { status: 400 } }
+        st.leave_seen(me, mut places)
+        for n in places { out.push(st.items[n].id.hex()) }
+    }
+    out
+}
+
+/// Puts `more` before what `me` sees at `at`, or at the end.
+priv fn put(mut l: List, more: Vec<str>, at: u64, me: peebee.Id, st: peebee.State) {
+    let new: Vec<str> = []
+    let seen: u64 = 0
+    let done = false
+    for i in l.items {
+        if peebee.Id.parse(i) is .Some(id) && st.item(id) is .Some(_) && st.sees(me, id) {
+            if seen == at {
+                for m in more { new.push(m.clone()) }
+                done = true
+            }
+            seen += 1
+        }
+        new.push(i.clone())
+    }
+    if !done { for m in more { new.push(m.clone()) } }
+    l.items = new
+}
+
+priv fn made(l: List) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("Id", l.id)
+    j.close("}")
+    j.reply()
+}
+priv fn write_share(mut j: peebee.J, s: Share) {
+    j.open("{")
+    j.s("UserId", s.user)
+    j.b("CanEdit", s.edit)
+    j.close("}")
+}
+priv fn share(s: Share) -> peebee.Answer {
+    let j = peebee.J.new()
+    write_share(mut j, s)
+    j.reply()
+}
+priv fn shares(l: List) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("[")
+    for s in l.shares { write_share(mut j, s) }
+    j.close("]")
+    j.reply()
+}
+priv fn about(l: List, me: peebee.Id, st: peebee.State) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    j.b("OpenAccess", l.open)
+    j.key("Shares")
+    j.open("[")
+    for s in l.shares { write_share(mut j, s) }
+    j.close("]")
+    j.key("ItemIds")
+    j.open("[")
+    for n in st.inside(l, me) { j.text(st.items[n].id.hex()) }
+    j.close("]")
+    j.close("}")
+    j.reply()
+}

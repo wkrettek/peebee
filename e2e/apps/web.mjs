@@ -63,6 +63,19 @@ await part('stop converted', leave)
 await part('mark watched and favourite', async () => { const m = await admin.movie('Blue Reef'); await open(m.Id); await page.locator('.btnPlaystate:visible').first().click(); await page.locator('.btnUserRating:visible').first().click(); await until('the server to know', async () => { const s = await admin.state(m.Id); return s.Played && s.IsFavorite }, 5000) })
 await part('a show', async () => { const s = (await admin.items('recursive=true&includeItemTypes=Series')).Items[0]; await open(s.Id); await page.getByText('Season 1').first().waitFor(); await page.locator('.cardText:visible a, a.cardText:visible, .cardText:visible button', { hasText: 'Season 1' }).first().click(); await page.getByText('Fin Tales S01E02').first().waitFor(); return (await page.locator('.listItem:visible, .card:visible').count()) + ' rows' })
 await part('search', async () => { await page.goto(`${url}/web/#/search`); await page.locator('input:visible').first().fill('tide'); await card('Red Tide').waitFor() })
+// The client keeps the libraries that it knows for a while.
+const shelf = async n => { await page.goto(`${url}/web/#/home`); await until(n, async () => { await page.reload(); await card('Movies').waitFor(); await sleep(1500); return card(n).isVisible() }); await card(n).click() }
+await part('a playlist', async () => {
+  // As someone would make one: from the menu of a film.
+  await open((await admin.movie('Red Tide')).Id); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: 'Add to playlist' }).click()
+  await page.locator('#txtNewPlaylistName:visible').fill('For Sunday'); await page.locator('.dialog:visible button[type=submit]').first().click()
+  const made = async () => (await admin.items('recursive=true&includeItemTypes=Playlist')).Items[0]; await until('the playlist', made); await admin.post(`/Playlists/${(await made()).Id}/Items?ids=${(await admin.movie('Long Drift')).Id}`)
+  await shelf('Playlists'); await card('For Sunday').waitFor(); await open((await made()).Id); await page.locator('.listItem:visible', { hasText: 'Long Drift' }).first().waitFor(); const r = await play(); await leave(); return r
+})
+await part('a collection', async () => {
+  const id = (await admin.post(`/Collections?name=Deep&ids=${(await admin.movie('Deep Trench')).Id}`)).json.Id; await shelf('Collections'); await card('Deep').waitFor()
+  await open(id); await card('Deep Trench').waitFor()
+})
 await part('dashboard', async () => { await page.goto(`${url}/web/#/dashboard`); await sleep(3000); return (await page.locator('h1:visible, h2:visible, h3:visible').allInnerTexts()).slice(0, 8).join(', ') })
 await part('dashboard libraries', async () => { await page.goto(`${url}/web/#/dashboard/libraries`); await sleep(2500); return (await page.locator('.card:visible, .cardText:visible').allInnerTexts()).slice(0, 6).join(', ').replace(/\s+/g, ' ') })
 await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashboard/users`); await sleep(2500); await page.getByText(USER).first().waitFor() })
