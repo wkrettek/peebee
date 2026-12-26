@@ -154,7 +154,8 @@ static const uint8_t *screen_line(const uint8_t *plane, uint32_t w, ScreenStep v
         for (uint32_t i = 0; i < w; i++) mixed[i] = (uint8_t)((a[i] * q + b[i] * p + 32u) >> 6);
         row = mixed;
     }
-    if (n == w) return row;
+    // At half size the colours fit the row but still shift by a quarter sample.
+    if (n == w && across[0].part == 0u) return row;
     for (uint32_t i = 0; i < n; i++) to[i] = (uint8_t)((row[across[i].a] * (64u - across[i].part) + row[across[i].b] * across[i].part + 32u) >> 6);
     return to;
 }
