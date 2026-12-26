@@ -144,6 +144,8 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-2020 | A Matroska film that ffmpeg wrote, whose clock starts at 5 s, such as a recording that was cut | as long as its clock says at the end, so 5 s too long | as long as it plays | The bar goes on after the end, and there is nothing to show |
 | DIFF-2021 | A film that ends before its header says so, such as a download that was cut off, and has to be encoded | the places after the end are answered with nothing, and a browser waits there for ever | each is one small piece, a single black picture, and the player finishes | Nobody knows why the picture stands still |
 | DIFF-7500 | The home screen after a library was renamed | shows it twice, with its old name too | shows it once | It is one library |
+| DIFF-7501 | A film that is changed to have no name | has none | has the name of its files again | Nobody could find it |
+| DIFF-7502 | `replaceAllMetadata=true`, for a film with another name and year | keeps the new name, and loses the year that the folder has | has the name and the year of its files again | That is what was asked for |
 | DIFF-7600 | Something that isn't a JPEG, PNG or WebP is uploaded as a user's picture | takes it, and sends it to every app | 400 | As for films (DIFF-762) |
 | DIFF-7601 | A user's picture in a smaller size | the whole picture | that size | An app shows it small, next to a name |
 | DIFF-7602 | Deleting a backdrop or a logo that is in the film's folder | deletes the file | leaves the file, and doesn't show it any more, until it is changed | As for posters (DIFF-764) |
@@ -350,6 +352,10 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-750 | An administrator can rename a library. Everything in it stays, with what was watched and who may see it. A name that is taken is 409, none is 400, and a library that isn't there is 404. |
 | LIB-751 | An administrator can give a library another folder, or take one away. With the next scan its films come, or go. The files are never touched. A folder that isn't there is 404. |
 | LIB-752 | An administrator can change what LIB-14 says of a library later, too. Others get 403 for all of these. |
+| LIB-753 | An administrator can change what is known about a film, a show, a season or an episode, and the name of a playlist or a collection (`POST /Items/ID`): its name, year, number, plot, rating, tags, and what it sorts by. Apps send the whole item back. What is missing is then empty, but lists that are missing stay. It outlasts scans and restarts, search finds the new name, and the films' folders are never touched. Others get 403. |
+| LIB-754 | A changed rating or tag counts for everyone's limits at once (LIMIT-6). A show's goes for its episodes. |
+| LIB-755 | `POST /Items/ID/Refresh` looks at an item's files again, and with `replaceAllMetadata=true` what was changed is forgotten. |
+| LIB-756 | `/Localization/ParentalRatings` has every rating that Jellyfin knows in the United States, with its age, and `/Items/ID/MetadataEditor` has all that an app needs to change an item. |
 | LIB-9 | If a library's folder is missing or empty, as when its drive isn't mounted, a scan keeps what was found there before. |
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
@@ -365,6 +371,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-1880 | What has a name that isn't UTF-8, as on some old disks, can't be listed. The log says how many there are and names one. |
 | LIB-780 | A film takes its title, year and plot from `movie.nfo` in its own folder, or else from a file named like the film with `.nfo` instead of its ending. Each missing field keeps its usual value. |
 | LIB-781 | Without a plot in the NFO file, an MP4 or MKV supplies its synopsis, description or comment, in that order. The film wins a tie with its video track. Audio tags do not count. The film's page gives the plot as `Overview`, and lists give it when asked for that field. `hasOverview` selects films with or without a plot. |
+| LIB-782 | A movie's NFO supplies its genres, studios, actors and their roles, directors and writers. Genres separated by slashes are listed separately. Repeated genres and studios keep the first spelling. Actors with an order number come first in numerical order. Other actors keep their file order. The movie page includes them. Movie lists include `Genres` and `GenreItems` when asked for `Genres`, `Studios` when asked for it, and `People` when asked for it. The same genre, studio or person has the same ID on different movies. |
 
 ### Browsing
 
@@ -823,6 +830,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
 | APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
 | APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
+| APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
