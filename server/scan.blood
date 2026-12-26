@@ -31,6 +31,11 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             .Some(j.reply())
         }
         "GET libraries/availableoptions" => .Some(choices(a))
+        "POST library/media/updated" => {
+            let _ = a.user()?
+            told(peebee.body_of(req)?, mut st)?
+            .Some(peebee.status(204))
+        }
         "POST library/refresh" => {
             let _ = a.admin()?
             st.scan_all()
@@ -38,6 +43,21 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         }
         _ => .None
     }
+}
+
+/// Looks at the places that a program names, such as the one that brought a film.
+priv fn told(v: std.json.Value, mut st: peebee.State) fails { peebee.Refuse } {
+    if !v.is_object() { fail peebee.Refuse { status: 400 } }
+    let .Some(all) = v.get_view("Updates") else { return }
+    let places: Vec<str> = []
+    // Text has a length too.
+    if all.is_null() || all.is_object() || all.as_str() is .Some(_) { fail peebee.Refuse { status: 400 } }
+    for n in 0..all.len() {
+        let path = if all.at_view(n) is .Some(one) { peebee.field(one, "Path") } else { "" }
+        if path.is_empty() { fail peebee.Refuse { status: 400 } }
+        places.push(path)
+    }
+    for p in places { st.look_in(p, .None) }
 }
 
 /// The library that an administrator names.
