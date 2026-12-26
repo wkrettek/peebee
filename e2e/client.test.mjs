@@ -693,15 +693,20 @@ scenario('APP-1228 words in any writing', async () => {
 })
 scenario('APP-1229 faster and slower', async () => {
   const is = want => until(`the speed at ${want}`, async () => (await app.see('Speed', { role: 'button' })).value === want, 3000)
-  // How many seconds of film go by in one.
-  const pace = async () => { const from = await app.position(), t = Date.now(); await sleep(3000); return (await app.position() - from) / ((Date.now() - t) / 1000) }
+  const pace = async () => {
+    await moves()
+    const from = await app.position(), t = performance.now()
+    // sleep: the position shows whole seconds. Measure three seconds even at half speed.
+    await sleep(3000)
+    return (await app.position() - from) / ((performance.now() - t) / 1000)
+  }
   await home(); await play('Long Drift'); await moves(); await is('1×'); await app.click('Speed', 'button'); await is('1.25×'); for (const k of [']', '>', ']']) await app.key(k)
-  await is('2×'); await app.key(']'); await is('2×'); await moves(); await sleep(500); near(await pace(), 2, 0.4, 'twice as fast is')
+  await is('2×'); await app.key(']'); await is('2×'); near(await pace(), 2, 0.4, 'twice as fast is')
   await app.key('right'); await moves(); await is('2×')
   if (CLIENT === 'web') assert.deepEqual(await app.page.evaluate(() => { const v = document.querySelector('video'); return [v.playbackRate, v.preservesPitch] }), [2, true])
   // Round to the slowest, also while it is paused.
-  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); await moves(); await sleep(500); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
-  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); await moves(); near(await pace(), 0.75, 0.3, 'the next film is')
+  await app.click('Pause', 'button'); await app.click('Speed', 'button'); await is('0.5×'); await app.click('Play', 'button'); near(await pace(), 0.5, 0.3, 'half as fast is'); await app.key('<'); await is('0.5×')
+  await app.key('>'); await is('0.75×'); app = await person.reopen(); await app.see('Movies', { role: 'button' }); await play('Deep Trench'); await is('0.75×'); near(await pace(), 0.75, 0.3, 'the next film is')
 })
 scenario('APP-12200 APP-12201 nothing disturbs a film', async () => {
   if (CLIENT === 'native') {
