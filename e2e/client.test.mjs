@@ -294,6 +294,26 @@ scenario('APP-11 a library lists its films by name', async () => {
   await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
 })
+const shown = async () => (await app.buttons()).filter(b => FILMS.includes(b)).join(), order = (what, films) => until(`${what}: ${films}`, async () => await shown() === films.join())
+scenario('APP-1113 sorting a library', async () => {
+  const [green, blue, deep, red, long] = ['A Green Sea', 'Blue Reef', 'Deep Trench', 'Red Tide', 'Long Drift']
+  await home(); await library('Movies'); await order('by name', FILMS); await app.click('Sort: Name', 'button'); await app.click('Z to A', 'button'); await order('from Z', FILMS.toReversed())
+  await app.click('Release date', 'button'); await order('newest', [deep, blue, red, long, green]); await app.click('Oldest first', 'button'); await order('oldest', [green, long, red, blue, deep])
+  // It stays, here and after closing.
+  await app.click('Back', 'button'); await library('Movies'); await order('again', [green, long, red, blue, deep]); app = await person.reopen(); await app.see('Movies', { role: 'button' }); if (!await app.find('Sort: Release date', 'button')) await library('Movies'); await order('after closing', [green, long, red, blue, deep])
+  await app.click('Sort: Release date', 'button'); await app.click('Name', 'button'); await order('by name again', FILMS)
+})
+scenario('APP-1114 filtering a library', async () => {
+  const [blue, red] = (await api.movies()).Items.filter(i => /Blue Reef|Red Tide/.test(i.Name)); await api.watched(blue.Id); await api.post(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`)
+  try {
+    await home(); await library('Movies'); await app.click('Filter', 'button'); await app.click('Unwatched', 'button'); await order('unwatched', FILMS.filter(f => f !== 'Blue Reef')); await app.see('Filter (1)', { role: 'button' })
+    await app.click('Watched', 'button'); await order('watched', ['Blue Reef']); await app.click('Favourites', 'button'); await app.see('Nothing here matches'); await app.see('Filter (2)', { role: 'button' }); await app.click('Watched', 'button'); await order('favourites', ['Red Tide'])
+    await app.click('Show all', 'button'); await order('all', FILMS); assert.ok(!await app.find('Show all', 'button'))
+    // Two genres that nobody else has.
+    for (const [film, genre] of [[blue, 'Sea & Sand'], [red, 'Nordic']]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; assert.equal((await api.post(`/Items/${film.Id}`, { ...d, Genres: [genre], GenreItems: [{ Name: genre }] })).status, 204) }
+    await app.click('Back', 'button'); await library('Movies'); await app.click('Filter', 'button'); await app.click('Sea & Sand', 'button'); await order('one genre', ['Blue Reef']); await app.click('Nordic', 'button'); await order('either', ['Blue Reef', 'Red Tide'])
+  } finally { for (const film of [blue, red]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; await api.post(`/Items/${film.Id}`, { ...d, Genres: [], GenreItems: [] }) } await api.watched(blue.Id, false); await api.del(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`) }
+})
 scenario('APP-12 titles leave out the year', async () => {
   await home(); await film('Red Tide')
   await app.see('Red Tide', { role: 'heading' }); const all = (await app.text()).join('\n')

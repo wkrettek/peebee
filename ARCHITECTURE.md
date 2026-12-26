@@ -202,6 +202,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 |---|---|
 | `app.blood` | the state, messages, requests and what each answer changes |
 | `draw.blood` | the page around every screen, the sign-in screen and home |
+| `choices.blood` | sorting a library, and showing only part of it |
 | `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |

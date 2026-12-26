@@ -12,6 +12,8 @@ priv struct Job { files: Vec<Known>, folder: str = "" }
 
 priv fn belongs(it: peebee.Item, id: peebee.Id) -> bool { it.id == id || it.kind is .Video && it.parent == id || it.series == .Some(id) || it.season == .Some(id) }
 
+priv fn called(path: str, name: str) -> bool { (std.path.file_name(path) ?? "").eq_ignore_ascii_case(name) }
+
 /// Nothing for what can't be deleted by itself, such as a season without a folder of its own.
 priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
     if !(i.kind is .Movie | .Episode | .Season | .Series) { return .None }
@@ -27,8 +29,7 @@ priv fn plan(i: peebee.Item, st: peebee.State) -> Option<Job> {
             let dir = std.path.parent(i.path) ?? ""
             let up = std.path.parent(dir) ?? ""
             // A disc's files lie deeper. A folder that is only called like one of a disc's isn't one.
-            let is = { path: str, name: str => (std.path.file_name(path) ?? "").eq_ignore_ascii_case(name) }
-            if is(dir, "stream") && is(up, "bdmv") { dir = std.path.parent(up) ?? "" } else if is(dir, "video_ts") { dir = up }
+            if called(dir, "stream") && called(up, "bdmv") { dir = std.path.parent(up) ?? "" } else if called(dir, "video_ts") { dir = up }
             dir
         }
         .Season => {
