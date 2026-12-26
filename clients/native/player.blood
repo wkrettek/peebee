@@ -1,206 +1,133 @@
-/// Plays films in the window. One ffmpeg makes the pictures and another plays the sound itself.
-///
-/// Each has a thread that starts it and listens to it. Finished pictures wait in a short queue, so
-/// ffmpeg stops when it is far enough ahead. The window's thread shows each one when its time comes
-/// and sleeps in between.
-///
-/// **What keeps them together:** the sound can't be hurried, so it leads. Its ffmpeg says how much it
-/// has played, ten times a second, and the pictures follow that. Without sound the clock leads.
+/// Plays films in the window. `peebee-player` (player.c) does the work with mpv's library: it is started for each film
+/// and stays until that is closed, so a jump is only a word to it. It keeps picture and sound together, and hands over
+/// each picture when it is due. A thread listens to it, and the window's thread shows what comes.
 namespace peebee.native
 
-/// Pictures that are made ahead.
+/// Pictures that may wait for the window.
 const AHEAD: u64 = 3
-/// ffmpeg counts sound as played when it hands it over. It is heard this much later: 0.1 s in the
-/// buffer that we ask for, and some more in the sound server, which differs between computers.
-const SOUND_LAG: f64 = 0.15
-/// How long the first picture waits for the sound to start.
-const SOUND_WAIT_NS: u64 = 5_000_000_000
 /// A gap shorter than this isn't worth a word on the screen.
 const GAP_NS: u64 = 500_000_000
 /// How often the app hears where the film is.
 const TELL_NS: u64 = 250_000_000
 
-/// In a file without an index ffmpeg lands between two keyframes, and shows nothing until the next one. They are
-/// hardly ever further apart than this many seconds.
-const RUN_UP: f64 = 10.0
-
-/// The largest picture asked of ffmpeg. Moving more than this takes longer than it is shown.
+/// The largest picture asked for. Moving more than this takes longer than it is shown.
 const MOST_W: i64 = 1920
 const MOST_H: i64 = 1080
 
-/// One go at playing, from one place on. A jump makes a new one.
-struct Reel {
-    run: u64, url: str, at: f64, w: u64, h: u64, rate: f64
-    /// How long before that place ffmpeg starts to read.
-    early: f64 = 0.0
-    /// For the sound: which one it is of this run, and how fast it goes.
-    voice: u64 = 0, fast: f64 = 1.0
+/// A film to play, from `at` on. `film` counts them. `guessed` says that the file has no index.
+struct Reel { film: u64, url: str, at: f64, w: u64, h: u64, guessed: bool, going: bool, fast: f64 }
+
+/// What the thread passes on of film number `film`. `run` is the last jump that was done.
+struct Shot { film: u64, run: u64 = 0, at: f64 = 0.0, what: What }
+enum What {
+    /// RGBA, row by row.
+    Picture { pixels: std.bytes.Bytes }
+    /// It has to wait for data, or no longer.
+    Waits
+    Goes
+    Ended
+    Failed
+    /// The player is gone, though nobody ended it.
+    Fell
 }
 
-/// What the thread for pictures gives. `pixels` are RGBA, row by row.
-enum Shot {
-    Frame { run: u64, pixels: std.bytes.Bytes }
-    Over { run: u64 }
-}
-
-@derive(Copy, Eq)
-enum Sound { Starting, Playing, None }
-
-/// What the threads share. The run they work for is over when `run` is another.
+/// What the threads share.
 struct Booth {
-    run: u64 = 0
-    /// The two ffmpegs, or 0.
-    pictures: u64 = 0, sound: u64 = 0
-    /// Another speed takes another sound, in the middle of a run.
-    voice: u64 = 0
-    heard: Sound = .None
+    /// The film that is wanted. What comes from another is thrown away.
+    film: u64 = 0
+    /// The player, or 0, and what it should hear once it is there.
+    pid: u64 = 0, words: str = ""
     /// How loud it should be, from 0 to 1.
     level: f64 = 1.0
-    /// How far the sound was, in seconds, and when that was.
-    sound_at: f64 = 0.0, sound_ns: u64 = 0
     /// Used pictures, whose memory can be used again.
     spare: Vec<std.bytes.Bytes> = []
-    /// The window has nothing to show and wants to be woken.
-    hungry: bool = false
-    /// What `relay.blood` lets ffmpeg have, and whether the window is closing.
+    /// What `relay.blood` lets the player have, and whether the window is closing.
     pass: Pass = Pass {}, closing: bool = false
 }
 
 fn wake(ring: std.os.Fd) needs { std.sys.Net } { let _ = try std.sys.Net.send(ring, b"!") }
 
-fn Booth.voices(b: Booth, r: Reel) -> bool { b.run == r.run && b.voice == r.voice }
-
-fn wanted_still(booth: std.sync.Shared<std.sync.Mutex<Booth>>, run: u64) -> bool { std.sync.Shared.with_mutex(booth, { mut b => b.run == run }) }
-
-fn command(r: Reel) -> std.sys.Command needs { std.sys.Fs } {
-    // With `setpriv`, which becomes ffmpeg, the system ends it when this program goes, however it goes.
-    // Otherwise the sound of a film would play on after a crash.
-    let tied = std.sys.Fs.exists("/usr/bin/setpriv") ?? false
-    let c = std.sys.command(if tied { "/usr/bin/setpriv" } else { "ffmpeg" })
-    if tied { for a in ["--pdeathsig", "KILL", "ffmpeg"] { c.args.push(a.clone()) } }
-    // A connection that drops is made again where it was. It never goes through a proxy: it stays here.
-    for a in ["-v", "error", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-http_proxy", "none"] { c.args.push(a.clone()) }
-    if r.at > r.early {
-        c.args.push("-ss")
-        c.args.push("${r.at - r.early}")
+/// Tells the player something, now or as soon as it is there.
+fn say(booth: std.sync.Shared<std.sync.Mutex<Booth>>, words: str) needs { std.sys.Fs } {
+    let pid = std.sync.Shared.with_mutex(booth) { mut b =>
+        if b.pid == 0 { b.words.push("$words\n") }
+        b.pid
     }
-    c.args.push("-i")
-    c.args.push(r.url.clone())
-    c
+    if pid == 0 { return }
+    // The other thread reads what it says and can't do both. This is the same pipe.
+    let to = std.sys.Fs.open("/proc/$pid/fd/0", .Append) catch { _ => return }
+    defer std.sys.Fs.close_quiet(move to)
+    std.sys.Fs.write_all(to, "$words\n") ?? ()
 }
-fn listened() -> std.sys.SpawnOptions { std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true } }
 
-/// Makes pictures, one reel after another, until `reels` closes.
-fn project(reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, ring: std.os.Fd) needs { std.sys.Process, std.sys.Fs, std.sys.Net } {
+/// Starts a player for one film after another, until `reels` closes, and listens to it.
+fn project(reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, ring: std.os.Fd) needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Stdio } {
     while (try reels.recv()) is .Ok(r) {
-        let run = r.run
-        if !wanted_still(booth, run) { continue }
-        let cmd = command(r)
-        // A picture from television is two halves of different moments, and moving things would have ragged edges.
-        // Pixels that aren't square are made so, and a turned film is turned back and fitted in.
-        // What comes before the place is dropped first, because the rest is work.
-        let skip = if r.early > 0.0 { "trim=start=${r.early},setpts=PTS-${r.early}/TB," } else { "" }
-        let shape = "${skip}bwdif=mode=send_frame:deint=interlaced,fps=${r.rate},scale=if(sar\\,iw*sar\\,iw):ih,scale=${r.w}:${r.h}:force_original_aspect_ratio=decrease,pad=${r.w}:${r.h}:(ow-iw)/2:(oh-ih)/2"
-        for a in ["-nostdin", "-map", "0:v:0", "-vf", shape, "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"] { cmd.args.push(a.clone()) }
-        if (try std.sys.spawn_io(cmd, listened())) is .Ok(kid) {
-            let pid = kid.pid().to_u64()
-            let wanted = std.sync.Shared.with_mutex(booth) { mut b =>
-                if b.run == run { b.pictures = pid }
-                b.run == run
+        let film = r.film
+        let level = std.sync.Shared.with_mutex(booth) { mut b => if b.film == film { b.level } else { -1.0 } }
+        if level < 0.0 { continue }
+        let cmd = std.sys.command(player_path())
+        cmd.args = [r.url.clone(), "${r.at}", "${r.w}", "${r.h}", "$level", "${r.fast}", if r.going { "going" } else { "held" }, if r.guessed { "guessed" } else { "known" }]
+        let how = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+        match move (try std.sys.spawn_io(cmd, how)) {
+            .Err(e) => std.sys.Stdio.eprintln("peebee: the player doesn't start: ${e.kind}. Is mpv's library, libmpv, installed?")
+            .Ok(kid) => {
+                let pid = kid.pid().to_u64()
+                let (wanted, words) = std.sync.Shared.with_mutex(booth) { mut b =>
+                    if b.film == film { b.pid = pid }
+                    (b.film == film, std.mem.take(mut b.words))
+                }
+                if wanted {
+                    kid.write_all(words) ?? ()
+                    listen(mut kid, r, shots, booth, ring)
+                }
+                // Nobody may stop this number once it can belong to another program.
+                std.sync.Shared.with_mutex(booth) { mut b => if b.pid == pid { b.pid = 0 } }
+                kid.abort()
             }
-            let size = r.w * r.h * 4
-            // What was read past the end of a picture is the start of the next.
-            let rest = std.bytes.Bytes.new()
-            while wanted {
-                let pixels = std.sync.Shared.with_mutex(booth) { mut b => (try b.spare.pop()).ok() } ?? std.bytes.Bytes.with_capacity(size)
-                pixels.clear()
-                pixels.push_bytes(rest.view_of())
-                rest.clear()
-                while pixels.len() < size { if (kid.read_stdout_some(mut pixels) ?? 0) == 0 { break } }
-                if pixels.len() < size { break }
-                rest.push_bytes(pixels.view_of()[size..])
-                // Waits here while enough pictures are ready.
-                if shots.send(Shot.Frame { run, pixels }).is_err() { break }
-                let (go_on, hungry) = std.sync.Shared.with_mutex(booth) { mut b => (b.run == run, std.mem.take(mut b.hungry)) }
-                wanted = go_on
-                if hungry { wake(ring) }
-            }
-            // Nobody may stop this number once it can belong to another program.
-            std.sync.Shared.with_mutex(booth) { mut b => if b.pictures == pid { b.pictures = 0 } }
-            kid.abort()
         }
-        let _ = shots.send(Shot.Over { run })
+        let _ = shots.send(Shot { film, what: .Fell })
         wake(ring)
     }
 }
 
-/// Plays the sound of one reel after another.
-fn speak(reels: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, ring: std.os.Fd) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Net } {
-    while (try reels.recv()) is .Ok(r) {
-        // A sound server if there is one, and the sound card itself if not.
-        for out in ["pulse", "alsa"] {
-            let started = false
-            let cmd = command(r)
-            let level = std.sync.Shared.with_mutex(booth) { mut b => b.level }
-            // Hurried this way, voices keep their pitch.
-            let how = if r.fast == 1.0 { "volume=volume=$level" } else { "atempo=${r.fast},volume=volume=$level" }
-            for a in ["-map", "0:a:0", "-af", how, "-progress", "pipe:1", "-stats_period", "0.1", "-ac", "2", "-f", out.clone()] { cmd.args.push(a.clone()) }
-            if out == "pulse" { for a in ["-buffer_duration", "100", "Peebee"] { cmd.args.push(a.clone()) } } else { cmd.args.push("default") }
-            if !std.sync.Shared.with_mutex(booth, { mut b => b.voices(r) }) { break }
-            // It takes changes to the volume where a person would press its keys.
-            let ears = listened()
-            ears.stdin = .Pipe
-            let kid = std.sys.spawn_io(cmd, ears) catch { _ => break }
-            let pid = kid.pid().to_u64()
-            let wanted = std.sync.Shared.with_mutex(booth) { mut b =>
-                if b.voices(r) { b.sound = pid }
-                b.voices(r)
-            }
-            let text = std.bytes.Bytes.new()
-            while wanted && (kid.read_stdout_some(mut text) ?? 0) > 0 {
-                loop {
-                    let end = std.bytes.find_byte(text, 0, text.len(), '\n')
-                    if end >= text.len() { break }
-                    let played = progress(text.view_of()[0..end])
-                    text.consume(end + 1)
-                    let .Some(s) = played else { continue }
-                    if s <= 0.0 { continue }
-                    let now = std.sys.Clock.now()
-                    let place = r.at + (s - SOUND_LAG) * r.fast
-                    std.sync.Shared.with_mutex(booth) { mut b =>
-                        if b.voices(r) {
-                            b.heard = .Playing
-                            b.sound_at = place
-                            b.sound_ns = now
-                        }
-                    }
-                    if !started { wake(ring) }
-                    started = true
-                }
-                // It says how far it is ten times a second, so this is soon enough.
-                let now = std.sync.Shared.with_mutex(booth) { mut b => b.level }
-                if now != level {
-                    level = now
-                    kid.write_all("cvolume -1 volume $level\n") ?? ()
-                }
-            }
-            std.sync.Shared.with_mutex(booth) { mut b => if b.sound == pid { b.sound = 0 } }
-            kid.abort()
-            if started || !wanted { break }
-        }
-        std.sync.Shared.with_mutex(booth) { mut b => if b.voices(r) { b.heard = .None } }
+/// Passes on what the player says, until it ends or the film isn't wanted any more.
+fn listen(mut kid: std.sys.IoChild, r: Reel, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>, ring: std.os.Fd) needs { std.sys.Process, std.sys.Net } {
+    let size = r.w * r.h * 4
+    // What was read too much belongs to what comes next.
+    let got = std.bytes.Bytes.new()
+    loop {
+        while got.len() < REPORT { if (kid.read_stdout_some(mut got) ?? 0) == 0 { return } }
+        let .Some((kind, run, at)) = report(got.view_of()[0..REPORT]) else { return }
+        got.consume(REPORT)
+        let what: What = if kind == "F" {
+            let pixels = std.sync.Shared.with_mutex(booth) { mut b => (try b.spare.pop()).ok() } ?? std.bytes.Bytes.with_capacity(size + 65536)
+            pixels.clear()
+            pixels.push_bytes(got.view_of())
+            got.clear()
+            while pixels.len() < size { if (kid.read_stdout_some(mut pixels) ?? 0) == 0 { return } }
+            got.push_bytes(pixels.view_of()[size..])
+            .Picture { pixels }
+        } else { match kind { "W" => .Waits, "G" => .Goes, "E" => .Ended, _ => .Failed } }
+        if !std.sync.Shared.with_mutex(booth, { mut b => b.film == r.film }) { return }
+        // Waits here while the window has enough, and then the player waits too.
+        if shots.send(Shot { film: r.film, run, at, what }).is_err() { return }
         wake(ring)
     }
 }
 
-/// `out_time_us=1500000` in seconds.
-fn progress(line: [u8]) -> Option<f64> {
-    let text = std.bytes.to_str(line) ?? return .None
-    let digits = text.strip_prefix("out_time_us=") ?? return .None
-    .Some((std.num.parse_i64(digits.trim()) ?? return .None).to_f64() / 1000000.0)
+/// How long each report is, as `player.c` says.
+const REPORT: u64 = 32
+fn report(b: [u8]) -> Option<(str, u64, f64)> {
+    let words = (std.bytes.to_str(b) ?? return .None).trim().split(" ")
+    if words.len() != 3 { return .None }
+    .Some((words[0].clone(), std.num.parse_u64(words[1]) ?? return .None, std.num.parse_f64(words[2]) ?? return .None))
 }
 
-/// The size to ask ffmpeg for: the film's own, or as much as fits in [[MOST_W]] by [[MOST_H]]. Always even.
+/// It lies beside this program.
+fn player_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-player" }
+
+/// The size of the pictures: the film's own, or as much as fits in [[MOST_W]] by [[MOST_H]]. Always even.
 fn size_for(w: i64, h: i64) -> (u64, u64) {
     if w < 2 || h < 2 || w > 100000 || h > 100000 { return (1280, 720) }
     let (a, b) = if w <= MOST_W && h <= MOST_H { (w, h) } else if w * MOST_H > h * MOST_W { (MOST_W, h * MOST_W / w) } else { (w * MOST_H / h, MOST_H) }
@@ -208,251 +135,161 @@ fn size_for(w: i64, h: i64) -> (u64, u64) {
 }
 
 @derive(Copy, Eq, Show)
-enum Stage {
-    Off
-    /// Waiting for the first picture.
-    Opening
-    /// The first picture is up. The sound is about to start.
-    Cueing
-    Rolling
-    Paused
-    /// The next picture is late.
-    Waiting
-    Ended
-}
+enum Stage { Off, Playing, Paused, Ended }
 
-/// The window's side: what is on the screen and what comes next.
+/// The window's side: what is on the screen, and where the film is.
 struct Film {
-    url: str = "", w: u64 = 0, h: u64 = 0, rate: f64 = 25.0
+    url: str = "", w: u64 = 0, h: u64 = 0
     /// Whether the file has no index.
     guessed: bool = false
-    run: u64 = 0, stage: Stage = .Off, going: bool = true
-    /// Where this run started, and how many of its pictures were taken from the queue.
-    from: f64 = 0.0, taken: u64 = 0
-    /// The next picture, and when it is due in the film.
-    next: Option<std.bytes.Bytes> = .None
-    /// No more are coming.
-    over: bool = false
-    /// The film was at `at` when the clock said `ns`. Stands still unless the stage is `Rolling`.
+    /// Which film this is, and how often someone jumped in it.
+    film: u64 = 0, run: u64 = 0
+    stage: Stage = .Off
+    /// It was at `at` when the clock said `ns`.
     at: f64 = 0.0, ns: u64 = 0
-    /// Whether this run's sound was started.
-    voiced: bool = false
     /// How many seconds of film go by in one.
     fast: f64 = 1.0
-    since: u64 = 0, told: u64 = 0, alert: f64 = -1.0
+    /// Since when a picture is missing, after a start, a jump or because the data is late, or 0, and whether the app knows.
+    late: u64 = 0, said: bool = false
+    /// Whether the player showed anything yet, and how often it fell over.
+    seen: bool = false, falls: u64 = 0
+    told: u64 = 0, alert: f64 = -1.0
     image: ui.ImageId = ui.ImageId.none()
 }
 
 fn seconds(ns: u64) -> f64 { ns.to_f64() / 1000000000.0 }
 
-fn Film.place(f: Film, now: u64) -> f64 { if f.stage == .Rolling { f.at + seconds(now - std.num.min(f.ns, now)) * f.fast } else { f.at } }
-/// When the picture in `next` is due, in the film.
-fn Film.due(f: Film) -> f64 { f.from + (f.taken - std.num.min(f.taken, 1)).to_f64() / f.rate }
+fn Film.place(f: Film, now: u64) -> f64 { if f.stage == .Playing && f.late == 0 { f.at + seconds(now - std.num.min(f.ns, now)) * f.fast } else { f.at } }
 
-fn end(pid: u64) needs { std.sys.Process } { if pid != 0 { std.sys.Process.kill(pid, std.sys.SIGKILL) ?? () } }
-
-/// Ends the current run and starts one from `at`, or none.
-fn Film.cut(mut f: Film, at: Option<f64>, reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Process } {
-    f.run += 1
-    let run = f.run
+/// Ends the player and starts one from `at`, or none.
+fn Film.open(mut f: Film, at: Option<f64>, going: bool, reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Process, std.sys.Clock } {
+    f.film += 1
+    let film = f.film
     std.sync.Shared.with_mutex(booth) { mut b =>
-        b.run = run
-        end(b.pictures)
-        end(b.sound)
-        b.pictures = 0
-        b.sound = 0
-        b.heard = .Starting
-        b.hungry = true
+        b.film = film
+        if b.pid != 0 { std.sys.Process.kill(b.pid, std.sys.SIGKILL) ?? () }
+        b.pid = 0
+        b.words = ""
     }
-    // The other thread may be waiting for room in the queue.
+    // The other thread may be waiting for room.
     while shots.try_recv() is .Ok(_) {}
-    f.next = .None
-    f.over = false
-    f.taken = 0
-    f.voiced = false
+    f.run = 0
     f.alert = -1.0
+    f.seen = false
+    f.stage = .Off
     if at is .Some(t) {
-        f.from = t
         f.at = t
-        f.stage = .Opening
-        let _ = reels.send(Reel { run, url: f.url.clone(), at: t, w: f.w, h: f.h, rate: f.rate, early: if f.guessed { std.num.min(t, RUN_UP) } else { 0.0 } })
-    } else { f.stage = .Off }
+        f.stage = if going { .Playing } else { .Paused }
+        f.wait()
+        let _ = reels.send(Reel { film, url: f.url.clone(), at: t, w: f.w, h: f.h, guessed: f.guessed, going, fast: f.fast })
+    }
+}
+fn Film.wait(mut f: Film) needs { std.sys.Clock } {
+    f.late = std.sys.Clock.now()
+    f.said = false
 }
 
-/// Goes on at another speed. The sound is started again from here for that, and the picture waits for it.
-fn Film.hurry(mut f: Film, to: f64, voices: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Process, std.sys.Clock } {
-    if to == f.fast { return }
+fn Film.jump(mut f: Film, to: f64, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Clock, std.sys.Fs } {
+    if f.stage == .Off { return }
+    f.run += 1
+    f.at = to
+    f.alert = -1.0
+    if f.stage == .Ended { f.stage = .Playing }
+    f.wait()
+    say(booth, "seek ${f.run} $to")
+}
+
+fn Film.hurry(mut f: Film, to: f64, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Clock, std.sys.Fs } {
     let now = std.sys.Clock.now()
     f.at = f.place(now)
     f.ns = now
     f.fast = to
-    if !f.voiced { return }
-    let silent = std.sync.Shared.with_mutex(booth) { mut b =>
-        if b.heard != .None {
-            b.voice += 1
-            end(b.sound)
-            b.sound = 0
-        }
-        b.heard == .None
-    }
-    // Without any sound there is nothing to wait for.
-    if silent { return }
-    f.voiced = false
-    if f.stage == .Rolling || f.stage == .Cueing { f.cue(voices, booth) }
+    if f.stage != .Off { say(booth, "speed $to") }
 }
 
-/// Stops the sound where it is, or lets it go on.
-fn hold(booth: std.sync.Shared<std.sync.Mutex<Booth>>, on: bool) needs { std.sys.Process, std.sys.Clock } {
+fn Film.go(mut f: Film, on: bool, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Clock, std.sys.Fs } {
+    if f.stage != .Playing && f.stage != .Paused { return }
     let now = std.sys.Clock.now()
-    std.sync.Shared.with_mutex(booth) { mut b =>
-        if b.sound != 0 { std.sys.Process.kill(b.sound, if on { std.os.SIGSTOP } else { std.os.SIGCONT }) ?? () }
-        // What it said before says nothing about now.
-        b.sound_ns = if on { 0 } else { now + 300000000 }
-    }
-}
-
-fn Film.pause(mut f: Film, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Process, std.sys.Clock } {
-    f.going = false
-    if f.stage != .Rolling && f.stage != .Cueing && f.stage != .Waiting { return }
-    f.at = f.place(std.sys.Clock.now())
-    f.stage = .Paused
-    hold(booth, true)
-}
-
-fn Film.resume(mut f: Film, voices: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Process, std.sys.Clock } {
-    f.going = true
-    if f.stage != .Paused { return }
-    if f.voiced {
-        hold(booth, false)
-        f.roll()
-    } else { f.cue(voices, booth) }
-}
-
-fn Film.roll(mut f: Film) needs { std.sys.Clock } {
-    f.stage = .Rolling
-    f.ns = std.sys.Clock.now()
+    f.at = f.place(now)
+    f.ns = now
     f.told = 0
-    f.since = f.ns
+    f.stage = if on { .Playing } else { .Paused }
+    say(booth, if on { "go" } else { "pause" })
 }
 
-/// Starts the sound, now that there is a picture.
-fn Film.cue(mut f: Film, voices: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) needs { std.sys.Clock } {
-    f.voiced = true
-    f.stage = .Cueing
-    f.since = std.sys.Clock.now()
-    let voice = std.sync.Shared.with_mutex(booth) { mut b =>
-        b.heard = .Starting
-        b.voice
-    }
-    let _ = voices.send(Reel { run: f.run, url: f.url.clone(), at: f.at, w: 0, h: 0, rate: 0.0, voice, fast: f.fast })
-}
-
-/// Takes the next picture from the queue, unless there is one already.
-fn Film.fetch(mut f: Film, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) {
-    for last in [false, true] {
-        while f.next is .None && !f.over {
-            let .Ok(shot) = shots.try_recv() else { break }
-            match move shot {
-                .Frame { run, pixels } => if run == f.run {
-                    f.next = .Some(move pixels)
-                    f.taken += 1
-                } else { std.sync.Shared.with_mutex(booth) { mut b => b.spare.push(std.mem.take(mut pixels)) } }
-                .Over { run } => if run == f.run { f.over = true }
-            }
-        }
-        if last || f.next is .Some(_) || f.over { return }
-        // Asks to be woken, and looks once more in case one came just before that.
-        std.sync.Shared.with_mutex(booth) { mut b => b.hungry = true }
-    }
-}
-
-/// Puts `next` on the screen.
-fn Film.show(mut f: Film, mut window: ui.Window, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> bool needs { ui.WindowHost } {
-    let .Some(pixels) = std.mem.take(mut f.next) else { return false }
-    let id = window.replace_image(f.image, pixels.view_of(), f.w, f.h)
-    std.sync.Shared.with_mutex(booth) { mut b => if b.spare.len() < AHEAD { b.spare.push(std.mem.take(mut pixels)) } }
-    let new = id != f.image
-    f.image = id
-    new
-}
-
-/// Does what is due. Gives what the app should hear, and whether the window has to be drawn again.
-fn Film.step(mut f: Film, mut window: ui.Window, shots: std.sync.Channel<Shot>, voices: std.sync.Channel<Reel>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> (Vec<peebee.app.Event>, bool)
+/// Shows what came. Gives what the app should hear, and whether the window has to be drawn again.
+fn Film.step(mut f: Film, mut window: ui.Window, reels: std.sync.Channel<Reel>, shots: std.sync.Channel<Shot>, booth: std.sync.Shared<std.sync.Mutex<Booth>>) -> (Vec<peebee.app.Event>, bool)
     needs { std.sys.Process, std.sys.Clock, ui.WindowHost }
 {
     let news: Vec<peebee.app.Event> = []
-    let drawn = false
     if f.stage == .Off || f.stage == .Ended { return (news, false) }
-    f.fetch(shots, booth)
+    // Of several pictures only the last is shown.
+    let picture: Option<std.bytes.Bytes> = .None
+    while shots.try_recv() is .Ok(shot) {
+        let Shot { film, run, at, what } = move shot
+        if film != f.film { continue }
+        match move what {
+            .Picture { pixels } => {
+                if run == f.run {
+                    f.at = at
+                    f.ns = std.sys.Clock.now()
+                    if f.late != 0 { f.told = 0 }
+                    f.late = 0
+                    f.seen = true
+                    picture = .Some(move pixels)
+                } else { std.sync.Shared.with_mutex(booth) { mut b => b.spare.push(std.mem.take(mut pixels)) } }
+            }
+            .Waits => if f.late == 0 {
+                f.at = f.place(std.sys.Clock.now())
+                f.wait()
+            }
+            .Goes => {}
+            .Ended => if run == f.run {
+                f.stage = .Ended
+                f.at = at
+                news.push(.Media { now: .Ended, at })
+                return (news, false)
+            }
+            .Failed => {
+                f.stage = .Off
+                news.push(.Media { now: .Failed, at: f.at })
+                return (news, false)
+            }
+            .Fell => {
+                // A film that it could show until now may only have a bad place. Then the server is asked for another kind.
+                f.falls += 1
+                if f.seen && f.falls < 2 {
+                    f.open(.Some(f.place(std.sys.Clock.now())), f.stage == .Playing, reels, shots, booth)
+                } else {
+                    f.stage = .Off
+                    news.push(.Media { now: .Failed, at: f.at })
+                }
+                return (news, false)
+            }
+        }
+    }
+    let drawn = picture is .Some(_)
+    if move picture is .Some(pixels) {
+        let id = window.replace_image(f.image, pixels.view_of(), f.w, f.h)
+        std.sync.Shared.with_mutex(booth) { mut b => if b.spare.len() < AHEAD { b.spare.push(std.mem.take(mut pixels)) } }
+        if id != f.image { news.push(.Film { id: id.raw, w: f.w.to_f32(), h: f.h.to_f32() }) }
+        f.image = id
+    }
     let now = std.sys.Clock.now()
-    if f.stage == .Opening {
-        if f.next is .Some(_) {
-            if f.show(mut window, booth) { news.push(.Film { id: f.image.raw, w: f.w.to_f32(), h: f.h.to_f32() }) }
-            drawn = true
-            f.since = 0
-            if f.going { f.cue(voices, booth) } else {
-                f.stage = .Paused
-                news.push(.Media { now: .Paused, at: f.at })
-            }
-        } else if f.over {
-            f.stage = .Off
-            news.push(.Media { now: .Failed, at: f.at })
-        } else {
-            if f.since == 0 { f.since = now }
-            if now - f.since >= GAP_NS && f.told == 0 {
-                f.told = now
-                news.push(.Media { now: .Waiting, at: f.at })
-            }
+    if f.late != 0 {
+        if !f.said && now - f.late >= GAP_NS {
+            f.said = true
+            news.push(.Media { now: .Waiting, at: f.at })
         }
         return (news, drawn)
     }
-    let (heard, sound_at, sound_ns) = std.sync.Shared.with_mutex(booth) { mut b => (b.heard, b.sound_at, b.sound_ns) }
-    if f.stage == .Cueing && (heard != .Starting || now - f.since >= SOUND_WAIT_NS) {
-        f.roll()
-        if heard == .Playing { f.at = std.num.max(f.from, sound_at) }
-    }
-    if f.stage == .Waiting && (f.next is .Some(_) || f.over) {
-        if f.next is .Some(_) { f.at = f.due() }
-        if f.voiced {
-            hold(booth, false)
-            f.roll()
-        } else { f.cue(voices, booth) }
-    }
-    if f.stage != .Rolling { return (news, false) }
     let t = f.place(now)
-    if heard == .Playing && sound_ns != 0 && sound_ns <= now && now - sound_ns < 1000000000 {
-        // Small differences are closed bit by bit, because a jump would be seen.
-        let off = sound_at + seconds(now - sound_ns) * f.fast - t
-        if off > 0.5 || off < -0.5 { t += off } else if off > 0.03 || off < -0.03 { t += off * 0.05 }
-    }
-    f.at = t
-    f.ns = now
-    // The latest picture that is due. Those that are late already are left out.
-    while f.next is .Some(_) && f.due() <= t + 0.001 {
-        let this = std.mem.take(mut f.next)
-        f.fetch(shots, booth)
-        if f.next is .Some(_) && f.due() <= t + 0.001 {
-            if this is .Some(old) { std.sync.Shared.with_mutex(booth) { mut b => b.spare.push(old.clone()) } }
-            continue
+    if f.stage == .Paused {
+        if drawn && f.told == 0 {
+            f.told = now
+            news.push(.Media { now: .Paused, at: t })
         }
-        let later = std.mem.replace(mut f.next, this)
-        let _ = f.show(mut window, booth)
-        f.next = later
-        drawn = true
-        f.since = now
-    }
-    if f.next is .None {
-        if f.over && t >= f.due() {
-            f.stage = .Ended
-            news.push(.Media { now: .Ended, at: t })
-            return (news, drawn)
-        }
-        if !f.over && now - f.since >= GAP_NS {
-            f.stage = .Waiting
-            hold(booth, true)
-            news.push(.Media { now: .Waiting, at: t })
-            return (news, drawn)
-        }
+        return (news, drawn)
     }
     let rings = f.alert >= 0.0 && t >= f.alert
     if rings { f.alert = -1.0 }
@@ -465,40 +302,15 @@ fn Film.step(mut f: Film, mut window: ui.Window, shots: std.sync.Channel<Shot>, 
 
 /// How long the window may sleep, in milliseconds, or nothing if only something else can wake it.
 fn Film.rest(f: Film) -> Option<u64> needs { std.sys.Clock } {
+    if f.stage == .Off || f.stage == .Ended { return .None }
     let now = std.sys.Clock.now()
-    let left = match f.stage {
-        .Opening => if f.told == 0 { GAP_NS - std.num.min(now - std.num.min(f.since, now), GAP_NS) } else { return .None }
-        .Cueing => SOUND_WAIT_NS - std.num.min(now - f.since, SOUND_WAIT_NS)
-        .Rolling => {
-            let t = f.place(now)
-            let until = f.told + TELL_NS - std.num.min(now, f.told + TELL_NS)
-            if f.next is .Some(_) || f.over { until = std.num.min(until, nanos((f.due() - t) / f.fast)) }
-            if f.alert >= 0.0 { until = std.num.min(until, nanos((f.alert - t) / f.fast)) }
-            until
-        }
-        _ => return .None
+    let until = if f.late != 0 {
+        if f.said { return .None }
+        f.late + GAP_NS
+    } else if f.stage == .Paused { return .None } else {
+        let next = f.told + TELL_NS
+        if f.alert >= 0.0 { std.num.min(next, now + nanos((f.alert - f.place(now)) / f.fast)) } else { next }
     }
-    .Some((left + 999999) / 1000000)
+    .Some((until - std.num.min(until, now) + 999999) / 1000000)
 }
 fn nanos(s: f64) -> u64 { if s > 0.0 { (s * 1000000000.0).to_u64() } else { 0 } }
-
-test "the size asked of ffmpeg" {
-    assert size_for(320, 180) == (320, 180)
-    assert size_for(3840, 2160) == (1920, 1080)
-    assert size_for(1080, 1920) == (606, 1080)
-    assert size_for(1919, 803) == (1918, 802)
-    assert size_for(0, 0) == (1280, 720)
-    assert size_for(100000, 3) == (1920, 2)
-}
-
-test "what ffmpeg says about the sound" {
-    assert progress(b"out_time_us=1500000") == .Some(1.5)
-    for other in ["out_time_us=N/A", "out_time=00:00:01", "", "progress=continue"] { assert progress(other) is .None }
-}
-
-test "each picture has its time" {
-    let f = Film { from: 10.0, rate: 25.0, taken: 1 }
-    assert f.due() == 10.0
-    f.taken = 26
-    assert f.due() == 11.0
-}

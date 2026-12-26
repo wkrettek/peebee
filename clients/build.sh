@@ -23,6 +23,8 @@ for what in "$@"; do
     native)
       [ -d native ] || continue
       blood build peebee.native.main -o "$out/peebee-native"
+      # Plays the films. It needs mpv's library, and the window works without it.
+      "${CC:-cc}" -O2 -Wall -Wextra -o "$out/peebee-player" native/player.c -lmpv -lm
       # A Linux window has no icon of its own. The desktop finds it through these.
       rm -rf "$out/share"; mkdir -p "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
       cp native/peebee.desktop "$out/share/applications/"

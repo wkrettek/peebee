@@ -87,12 +87,15 @@ int main(int c, char **v) {
   // mpv must not be asked for anything here: while it waits for its picture to be drawn it doesn't answer. It tells.
   long run = 0, asked = 0;
   double to = atof(v[2]), at = to;
+  int64_t due = 0;
   int waits = 0, unsure = 0, held = 0;
   char line[256];
   size_t have = 0;
   struct pollfd on[2] = {{0, POLLIN, 0}, {bell[0], POLLIN, 0}};
   for (;;) {
-    if (poll(on, 2, -1) < 0 && errno != EINTR) return 1;
+    // A picture that isn't due yet waits here, and not in mpv, so that a jump is heard at once.
+    int64_t left = due ? due - mpv_get_time_us(m) : -1;
+    if (poll(on, 2, due ? (left > 0 ? (int)((left + 999) / 1000) : 0) : -1) < 0 && errno != EINTR) return 1;
     if (on[0].revents) {
       ssize_t k = read(0, line + have, sizeof line - 1 - have);
       if (k <= 0) _exit(0);
@@ -139,9 +142,15 @@ int main(int c, char **v) {
       }
     }
     if (mpv_render_context_update(r) & MPV_RENDER_UPDATE_FRAME) {
-      int wide[2] = {w, h};
+      mpv_render_frame_info next = {0};
+      mpv_render_context_get_info(r, (mpv_render_param){MPV_RENDER_PARAM_NEXT_FRAME_INFO, &next});
+      due = next.target_time > 0 ? next.target_time : 1;
+    }
+    if (due && (unsure || due <= mpv_get_time_us(m) + 1000)) {
+      due = 0;
+      int wide[2] = {w, h}, wait = 0;
       size_t step = row;
-      if (mpv_render_context_render(r, (mpv_render_param[]){{MPV_RENDER_PARAM_SW_SIZE, wide}, {MPV_RENDER_PARAM_SW_FORMAT, "rgb0"}, {MPV_RENDER_PARAM_SW_STRIDE, &step}, {MPV_RENDER_PARAM_SW_POINTER, pixels}, {0}}) >= 0) held = 1;
+      if (mpv_render_context_render(r, (mpv_render_param[]){{MPV_RENDER_PARAM_SW_SIZE, wide}, {MPV_RENDER_PARAM_SW_FORMAT, "rgba"}, {MPV_RENDER_PARAM_SW_STRIDE, &step}, {MPV_RENDER_PARAM_SW_POINTER, pixels}, {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &wait}, {0}}) >= 0) held = 1;
     }
     if (held && !unsure) { held = 0; tell('F', run, at); put(pixels, size); }
   }
