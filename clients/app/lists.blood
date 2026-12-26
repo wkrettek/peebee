@@ -164,6 +164,7 @@ fn App.put_in(mut a: App, list: str) {
     a.note = ""
     // An answer from before this doesn't count any more.
     a.waiting.retain { w => !(w.want is .Collected) && w.want != .Inside { list: list.clone() } }
+    a.held.retain { w => !(w.want is .Collected) && w.want != .Inside { list: list.clone() } }
     let film = a.sorting.clone()
     let path = if a.choice[at].kind is .Collection { "/Collections/$list/Items?ids=$film" } else if to { "/Playlists/$list/Items?ids=$film&userId=${a.me.user}" } else { "/Playlists/$list/Items?entryIds=$film" }
     a.ask(.Moved { list: list.clone(), to }, if to { "POST" } else { "DELETE" }, path, "")
