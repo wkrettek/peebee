@@ -52,8 +52,20 @@ put `--port` with that into `/etc/peebee.conf`.
 **Without the installer:** `./peebee --data ~/peebee --public --web web --jellyfin /var/lib/jellyfin`, as someone who may
 read that folder. From then on, start it without `--jellyfin`. If you forget, it says so and leaves it out.
 
-**Going back:** `sudo systemctl disable --now peebee`, then `sudo systemctl enable --now jellyfin`. Jellyfin doesn't
-know what was watched in Peebee.
+## Check the move
+
+Open an app that was signed in before you stopped Jellyfin. Use the same server address, including the port.
+Pick a film you had stopped halfway and check the time on Resume. If several people use the server, check
+another account too. The same film should start where each person left it.
+
+The web app comes from the server at `/web/`. If you switch web apps at the same time as the server, the new
+app may ask you to sign in. A separately hosted web app can keep its sign-in when you change only the server.
+
+## Going back
+
+Run `sudo systemctl disable --now peebee`, then `sudo systemctl enable --now jellyfin`. Open the original
+server address again. Jellyfin still has the resume points it had when you stopped it. What you watched in
+Peebee stays in Peebee's data folder. The two servers don't keep their histories in sync.
 
 ## What the log says
 

@@ -21,6 +21,8 @@ pub struct Old {
     pub server: Option<peebee.Id> = .None
     pub users: Vec<peebee.User> = [], pub sessions: Vec<peebee.Session> = []
     pub libraries: Vec<peebee.Library> = [], pub seen: Vec<Seen> = []
+    /// What an app can still have on its home screen when the server changes.
+    pub cards: Vec<Card> = []
     /// Ratings and tags of films, shows and episodes, by path.
     pub facts: Vec<(str, peebee.rights.Fact)> = []
     /// Playlists and collections. Their items are paths until a scan has found them.
@@ -28,6 +30,9 @@ pub struct Old {
     /// What the administrator should know.
     pub notes: Vec<str> = []
 }
+
+@derive(sql.Row)
+pub struct Card { pub id: str, pub path: str, pub kind: str }
 
 @derive(sql.Row)
 priv struct UserRow {
@@ -169,6 +174,12 @@ pub fn tables(mut old: Old, renamed: Vec<Renamed>) needs { sql.Db } fails { sql.
         }
     }
     for r in move sql"SELECT UserId AS user, DayOfWeek AS day, StartHour AS start, EndHour AS stop FROM AccessSchedules".query_as<HoursRow>()? { if whose.find_index({ w => w == r.user }) is .Some(at) { limits[at].hours.push(peebee.rights.Hours { day: r.day, from: r.start, to: r.stop }) } }
+    for r in move sql"SELECT Id AS id, Path AS path, Type AS kind FROM BaseItems WHERE Path IS NOT NULL AND (Type LIKE '%.Movie' OR Type LIKE '%.Episode' OR Type LIKE '%.Series')".query_as<Card>()? {
+        if peebee.Id.parse(r.id) is .Some(id) {
+            let kind = if r.kind.ends_with(".Movie") { "Movie" } else if r.kind.ends_with(".Series") { "Series" } else { "Episode" }
+            old.cards.push(Card { id: id.hex(), path: here(r.path, renamed), kind })
+        }
+    }
     // What a limit can be about. The same file can have several rows, so the strictest counts.
     for r in move sql"SELECT Path AS path, max(InheritedParentalRatingValue) AS age, coalesce(max(InheritedParentalRatingSubValue), 0) AS finer, coalesce(group_concat(Tags, '|'), '') AS tags FROM BaseItems WHERE Path IS NOT NULL AND (Type LIKE '%.Movie' OR Type LIKE '%.Series' OR Type LIKE '%.Episode' OR Type LIKE '%.Video') GROUP BY Path".query_as<AboutRow>()? {
         let tags: Vec<str> = []
