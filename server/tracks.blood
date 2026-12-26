@@ -224,7 +224,7 @@ pub fn begin_source(mut j: peebee.J, i: peebee.Item) {
     j.s("ETag", peebee.dto.etag(i))
     if i.media.ticks > 0 { j.n("RunTimeTicks", i.media.ticks) }
     if i.media.bitrate > 0 { j.n("Bitrate", i.media.bitrate) }
-    if i.kind.plays() { j.s("VideoType", "VideoFile") }
+    if i.kind.plays() { j.s("VideoType", lies(i)) }
     j.b("SupportsProbing", true)
     j.all(["IsRemote", "ReadAtNativeFramerate", "IgnoreDts", "IgnoreIndex", "GenPtsInput", "IsInfiniteStream", "UseMostCompatibleTranscodingProfile", "RequiresOpening", "RequiresClosing", "RequiresLooping", "HasSegments"], false)
     j.lists(["MediaAttachments", "Formats"])
@@ -268,8 +268,10 @@ pub fn sources(mut j: peebee.J, i: peebee.Item, others: Vec<peebee.Item>, first:
     j.close("]")
     at
 }
+/// How a film lies on the disk, in the API's words.
+pub fn lies(i: peebee.Item) -> str { if peebee.probe.is_dvd(i.path) { "Dvd" } else { "VideoFile" } }
 priv fn end_source(mut j: peebee.J, i: peebee.Item) {
-    j.all(["SupportsDirectStream", "SupportsDirectPlay"], true)
+    j.all(["SupportsDirectStream", "SupportsDirectPlay"], !peebee.probe.is_dvd(i.path))
     j.b("SupportsTranscoding", i.kind.plays())
     j.s("TranscodingSubProtocol", "http")
     j.key("MediaStreams")

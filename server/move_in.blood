@@ -233,8 +233,8 @@ priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut n
             if !path.is_empty() { folders.push(here(path, renamed)) }
         }
         if kind == "boxsets" || folders.is_empty() { continue }
-        if !kind.is_empty() && kind != "movies" && kind != "tvshows" && kind != "mixed" {
-            notes.push("the library ${l.name} stays behind, because Peebee only has films and shows yet")
+        if !peebee.Library.supports(kind) {
+            notes.push("the library ${l.name} stays behind, because Peebee doesn't support $kind libraries yet")
             continue
         }
         for f in folders { if !(std.sys.Fs.exists(f) ?? false) { fail Cannot { why: "the library ${l.name} is in $f, which isn't here. If that folder has another name on this computer, add for example: --folder ${std.path.parent(f) ?? f}=/mnt/films" } } }

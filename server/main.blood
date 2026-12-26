@@ -5,7 +5,7 @@ priv struct Options { data: str = "peebee-data", web: str = "", port: Option<u16
 priv struct BadOption { text: str }
 
 /// The same as in the file `VERSION`: `tools/version.sh` writes it everywhere.
-priv const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.0"
 
 priv const USAGE: str = """
 usage: peebee [--data DIR] [--web DIR] [--port N] [--public] [--proxy ADDRESS] [--jellyfin DIR]
@@ -112,7 +112,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.write_out("peebee $VERSION\n") ?? ()
             return 0
         }
-        if o.report { return if report.run(o.data, VERSION) { 0 } else { 1 } }
+        if o.report { return if report.run(o.data, VERSION, false) { 0 } else { 1 } }
         if o.check_video { return if check.run() { 0 } else { 1 } }
         if std.sys.which("ffmpeg", .BinaryOnly) is .None || std.sys.which("ffprobe", .BinaryOnly) is .None { std.sys.Stdio.eprintln(NO_FFMPEG) }
         provide { log.Kept(o.data) } { start(o) }
@@ -123,7 +123,7 @@ pub fn main() -> u8 {
 priv const STUCK_S: u32 = 20
 
 /// Runs the server until it is asked to stop, and says why if it can't.
-priv fn start(o: Options) -> u8 needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } {
+priv fn start(o: Options) -> u8 needs { std.sys.Env, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } {
         let why = try {
             loop {
                 let how = run(o)? ?? return 0
@@ -161,7 +161,7 @@ pub fn keep_private(database: str) needs { std.os.Libc, std.sys.Fs } {
 }
 
 /// Serves until the process is asked to stop. `.Some` if an administrator asked for it, and how.
-priv fn run(o: Options) -> Option<backup.End> needs { serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+priv fn run(o: Options) -> Option<backup.End> needs { std.sys.Env, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno, move_in.Cannot, port.Taken, copies.Lost }
 {
     // Opened before any thread starts, so that no thread is killed by the signal instead.
@@ -275,10 +275,11 @@ priv fn begin(o: Options) -> (State, Option<u16>) needs { sql.Db, std.os.Libc, s
 }
 
 /// Serves with what was loaded until the process is asked to stop.
-priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) -> Option<backup.End> needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
+priv fn serve_state(o: Options, move loaded: State, own: Option<u16>, signals: std.sys.SignalWatcher) -> Option<backup.End> needs { std.sys.Env, sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks }
     fails { std.sys.IoError, sql.Error, std.os.Errno, port.Taken }
 {
     loaded.web = o.web.clone()
+    loaded.tries = tell.Tries.begin()
     loaded.data = o.data.clone()
     loaded.task.recall(o.data)
     let program = if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str("/proc/self/exe"))) is .Ok(me) { "${me.len} ${me.modified.ns}" } else { "" }
@@ -328,7 +329,7 @@ priv fn copy_if_due(data: str, state: std.sync.Shared<std.sync.Mutex<State>>, fo
 /// Serves like [[serve.Loop.run]]. When the database has to be opened again, it does that and goes on with it.
 /// When a scan has to be repeated, it asks for one.
 priv fn serve_on(mut lines: serve.Loop, signals: std.sys.SignalWatcher, busy: bool, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, events: std.sync.Channel<media.Event>, sizes: std.sync.Channel<pictures.Asked>, sheets: std.sync.Channel<pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
+    needs { std.sys.Env, serve.Answers, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { std.sys.IoError }
 {
     let database = "$data/peebee.db"
     loop {
@@ -385,7 +386,7 @@ priv fn reopen(database: str, state: std.sync.Shared<std.sync.Mutex<State>>) nee
 /// Blood ends every wait inside a scope after a second, to see whether the scope was cancelled. An idle
 /// server should sleep until someone needs it, so the scope is only there while the helpers are.
 priv fn serve_all(mut lines: serve.Loop, signals: std.sys.SignalWatcher, data: str, state: std.sync.Shared<std.sync.Mutex<State>>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError }
+    needs { std.sys.Env, sql.Db, serve.Kernel, notice.Kernel, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError }
 {
     while !lines.over() {
         let bell: std.sync.Channel<()> = std.sync.Channel.new(1)

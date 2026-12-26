@@ -90,29 +90,59 @@ priv fn media(v: std.json.Value) -> peebee.Media {
 /// the disk.
 pub const CONTAINERS: str = "mov,mp4,matroska,webm,avi,mpegts,mpeg,mpegvideo,asf,flv,ogg,mxf,rm,wtv"
 
+/// Whether this is the first file of a DVD's title, `VTS_02_1.VOB`. No other VOB is ever listed.
+pub fn is_dvd(path: str) -> bool { std.text.ascii_lower_str(path).ends_with("_1.vob") }
+
+/// The files that a film lies in. A DVD's title is in files of 1 GB, `VTS_02_1.VOB` and on, which are read as one.
+priv fn files_of(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let all = [path.clone()]
+    if !is_dvd(path) { return all }
+    for n in 2..10 {
+        let next = "${path[0..path.len() - 5]}$n${path[path.len() - 4..]}"
+        if !(std.sys.Fs.exists(next) ?? false) { break }
+        all.push(next)
+    }
+    all
+}
+
+/// What to have ffmpeg open for a film. `file:` keeps a name such as `http:x.mp4` from being taken for an address.
+pub fn input(path: str) -> str needs { std.sys.Fs } {
+    let all = files_of(path)
+    if all.len() == 1 { "file:$path" } else { "concat:${std.text.join(all.map({ f => "file:$f" }), "|")}" }
+}
+
+/// How large a film is, and when it last changed, given that of its first file.
+pub fn extent(path: str, size: i64, modified: i64) -> (i64, i64) needs { std.sys.Fs } {
+    let (all, last) = (size, modified)
+    for f in files_of(path)[1..] { if (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(f))) is .Ok(s) {
+        all += s.len.to_i64()
+        last = std.num.max(last, s.modified.ns)
+    } }
+    (all, last)
+}
+
 /// How long a file may keep ffprobe waiting, in seconds. A drive may have to wake up first.
 priv const PATIENCE: u64 = 30
 
 /// What `path` holds, or `.None` if it isn't a video that can be read. Gives up when `bell` closes.
 /// `again` is set when that says nothing about the film, because ffprobe was stopped.
-pub fn read(path: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<peebee.Media> needs { std.sys.Process, std.sys.Stdio } {
+pub fn read(path: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<peebee.Media> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let text = inspect(path, CONTAINERS, bell, mut again) ?? return .None
     let m = parse(text) ?? return .None
     if m.ticks > 0 { .Some(m) } else { .None }
 }
 
 /// Read the tags and the tracks in one go, with only the music formats allowed.
-pub fn song(mut i: peebee.Item, bell: std.sync.Channel<()>, mut again: bool) needs { std.sys.Process, std.sys.Stdio } {
+pub fn song(mut i: peebee.Item, bell: std.sync.Channel<()>, mut again: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let text = inspect(i.path, "mp3,flac", bell, mut again) ?? return
     let v = std.json.Value.parse(text) ?? return
     i.media = media(v)
     if v.get_view("format") is .Some(f) && f.get_view("tags") is .Some(tags) { peebee.music.read(mut i, tags) }
 }
 
-priv fn inspect(path: str, formats: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<str> needs { std.sys.Process, std.sys.Stdio } {
+priv fn inspect(path: str, formats: str, bell: std.sync.Channel<()>, mut again: bool) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.command("ffprobe")
-    // `file:` keeps a name such as `http:x.mp4` from being taken for an address.
-    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", formats.clone(), "-i", "file:$path"]
+    cmd.args = ["-v", "error", "-show_format", "-show_streams", "-of", "json", "-format_whitelist", formats.clone(), "-i", input(path)]
     try {
         .Some(output(cmd, { => bell.is_closed() })?.to_str()?)
     } catch {

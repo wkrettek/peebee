@@ -112,6 +112,9 @@ priv fn scan(mut st: peebee.State, mut out: Vec<News>) {
     } }
 }
 
+/// A film's later part isn't news.
+priv fn told_of(user: peebee.Id, id: peebee.Id, st: peebee.State) -> bool { st.sees(user, id) && !(if st.item(id) is .Some(i) { i.kind is .Video } else { false }) }
+
 /// Films and episodes that came, changed or went. Everyone hears of those they may see. Of one that went only its
 /// ID is left, which says nothing.
 priv fn library(mut st: peebee.State, mut out: Vec<News>) {
@@ -120,8 +123,8 @@ priv fn library(mut st: peebee.State, mut out: Vec<News>) {
     let users: Vec<peebee.Id> = []
     for t in st.ears { if st.sessions.get_view(t) is .Some(s) && !users.contains(s.user) { users.push(s.user) } }
     for user in users {
-        let new = came.filter({ id => st.sees(user, id) })
-        let other = altered.filter({ id => st.sees(user, id) })
+        let new = came.filter({ id => told_of(user, id, st) })
+        let other = altered.filter({ id => told_of(user, id, st) })
         if new.is_empty() && other.is_empty() && went.is_empty() { continue }
         let into: Vec<peebee.Id> = []
         let libraries: Vec<peebee.Id> = []

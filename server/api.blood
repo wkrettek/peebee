@@ -217,7 +217,7 @@ priv fn admit(mut a: Ask, st: State) needs { std.sys.Clock } fails { Refuse } {
 
 /// Answers one request. Each area says `.None` to a request that isn't its own.
 priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
-    needs { sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { std.sys.Env, sql.Db, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
     fails { Refuse, sql.Error, std.sys.IoError, std.os.Errno }
 {
     st.settle_soon()
@@ -237,6 +237,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if steer.route(a, req, mut st)? is .Some(o) { return o }
     if activity.route(a, st)? is .Some(o) { return o }
     if log.route(a, st.data)? is .Some(o) { return o }
+    if tell.route(a, req, mut st)? is .Some(o) { return o }
     if log.upload(a, req, st)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if scripts.route(a, mut st)? is .Some(o) { return o }
@@ -260,7 +261,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
 }
 
 /// Runs a slow request. It takes the state only for moments, and hands what must be saved to the serving thread.
-priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
+priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<std.sync.Mutex<State>>, mut checked: Option<bool>) -> Answer needs { std.sys.Process, notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio } {
     try {
         let a = take_apart(req)?
         a.outside = outside
@@ -278,6 +279,7 @@ priv fn answer_slowly(req: http.Request, outside: bool, state: std.sync.Shared<s
         }
         if a.route == "GET items/*/images" { return pictures.list(a, state)? }
         if listed(COPIES, a.route) { return backup.slow(a, req, state)? }
+        if listed(REPORTS, a.route) { return tell.slow(a, req, state)? }
         if a.route == "POST users/authenticatebyname" { auth.sign_in(a, req, state)? } else { users.slow(a, req, state)? }
     } catch {
         Refuse { status: code } => status(code)
@@ -313,7 +315,7 @@ priv fn visitor(a: Ask, req: http.Request, st: State) -> guard.Visitor {
 
 /// The thread for requests that take a tenth of a second. One is enough, and it leaves the other cores to everyone else.
 pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    needs { std.sys.Process, notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (try jobs.recv()) is .Ok(_) {
         let .Some(t) = std.sync.Shared.with_mutex(guard) { mut g => g.next() } else { continue }
@@ -346,13 +348,16 @@ priv const NEW_FOLDERS: [str; 4] = ["POST library/virtualfolders", "POST library
 /// What reads the whole database.
 priv const COPIES: [str; 2] = ["POST backup/create", "POST backup/restore"]
 
+/// What waits for GitHub, or looks at the server as `--report` does.
+priv const REPORTS: [str; 2] = ["POST peebee/report", "POST peebee/report/preview"]
+
 /// How many may wait to look through the server's folders.
 pub const FOLDERS: u64 = 16
 
 /// The thread that looks through the server's folders. A network drive that is gone may keep it waiting for minutes,
 /// and nobody else should wait with it. It is seldom asked for anything, so it reads the copy of the day through too.
 pub fn answer_folders(state: std.sync.Shared<std.sync.Mutex<State>>, folders: std.sync.Channel<serve.Errand>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
-    needs { notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
+    needs { std.sys.Process, notice.Kernel, std.sys.Fs, std.sys.Random, std.sys.Clock, std.sys.Stdio }
 {
     while (move try folders.recv()) is .Ok(e) {
         let j = match e {
@@ -408,7 +413,7 @@ priv fn ask_media(media: std.sync.Channel<peebee.media.Event>, errands: std.sync
 
 /// `errands` counts what other threads still have to do. `bell` wakes the scanner. `jobs` go to the slow thread, which puts its answers on the `desk`.
 pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Channel<()>, jobs: std.sync.Channel<()>, guard: std.sync.Shared<std.sync.Mutex<guard.Guard>>, desk: std.sync.Shared<std.sync.Mutex<serve.Desk>>, media: std.sync.Channel<peebee.media.Event>, sizes: std.sync.Channel<peebee.pictures.Asked>, sheets: std.sync.Channel<peebee.pictures.Asked>, folders: std.sync.Channel<serve.Errand>, crews: std.sync.Shared<std.sync.Mutex<far.Crews>>, queues: Vec<std.sync.Channel<far.Order>>, calls: std.sync.Channel<u64>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker): serve.Answers
-    needs { sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
+    needs { std.sys.Env, sql.Db, notice.Kernel, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Stdio }
 {
     fn read(move order: far.Order, may_refuse: bool) -> bool {
         // The pieces of a hundred films are a lot of memory, which the system gets back once they are over.
@@ -427,7 +432,7 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 let address = std.sync.Shared.with_mutex(guard) { mut g => g.address(peer, through) }
                 std.sync.Shared.with_mutex(state) { mut st => devices.heard(mut st, token, address) }
             }
-            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
+            if a.route.contains(" environment/") || a.route == "GET system/info/storage" || listed(COPIES, a.route) || listed(REPORTS, a.route) || (listed(NEW_FOLDERS, a.route) && checked is .None) || a.route == "GET items/*/images" {
                 std.sync.Shared.with_mutex(state) { mut st => admit(mut a, st)? }
                 started(errands)
                 if folders.try_send(.Answer(serve.Job { line, req: req.clone(), outside: a.outside })).is_ok() { return .None }

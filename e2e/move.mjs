@@ -31,8 +31,18 @@ for (const [name, kind, files] of [['Together', 'mixed', ['Cove', 'Islands/Seaso
   }
   assert.equal((await addLibrary(admin, name, kind, dir)).status, 204)
 }
+const music = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
+assert.equal((await admin.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
+  LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
+    TypeOptions: music.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
+})).status, 204)
+const songs = async () => (await tv.items('recursive=true&includeItemTypes=Audio')).Items
 const videos = async () => (await tv.items('recursive=true&includeItemTypes=Movie,Episode')).Items
 await scan(admin, 'the mixed libraries', async () => (await videos()).filter(i => i.RunTimeTicks > 0).length === 11)
+await until('four songs', async () => (await songs()).filter(i => i.RunTimeTicks > 0).length === 4)
+const ferry = (await songs()).find(i => i.Name === 'The Ferry')
+await tv.favourite(ferry.Id)
+await until('a favourite song', async () => (await tv.state(ferry.Id)).IsFavorite)
 const island = (await videos()).find(i => i.SeriesName === 'Islands')
 await tv.watched(island.Id)
 await until('the episode to be watched', async () => (await tv.state(island.Id)).Played)
@@ -59,6 +69,12 @@ try {
   const moved = (await videos()).find(i => i.SeriesName === 'Islands')
   assert.deepEqual([moved.Type, moved.ParentIndexNumber, moved.IndexNumber, moved.UserData.Played], ['Episode', 1, 2, true])
   assert.ok(await tv.movie('Cove')); assert.ok(await tv.movie('Dunes')); ok('both mixed libraries and a watched episode')
+  assert.equal((await tv.get('/UserViews')).json.Items.find(l => l.Name === 'Records')?.CollectionType, 'music')
+  const tracks = await songs(), favourite = tracks.find(i => i.UserData.IsFavorite)
+  assert.equal(tracks.length, 4)
+  assert.deepEqual([favourite.Name, favourite.Album], ['The Ferry', 'Low Water'])
+  assert.deepEqual((await tv.get(`/Audio/${favourite.Id}/stream.flac?static=true`)).buf, readFileSync(join(MEDIA, 'music/Copper Finch/Low Water/02.flac')))
+  ok('the music library, a favourite song and its original sound')
   const now = async n => (await tv.movie(n)).UserData, l = await now('Long Drift'), r = await now('Red Tide')
   assert.deepEqual([r.Played, r.PlayCount, r.LastPlayedDate?.slice(0, 19)], [true, before.red.PlayCount, before.red.LastPlayedDate.slice(0, 19)]); assert.deepEqual([l.Played, l.IsFavorite, l.PlaybackPositionTicks], [false, true, before.long.PlaybackPositionTicks]); ok('watched, when, resume point and favourite')
   const fin = (await tv.items('recursive=true&includeItemTypes=Series')).Items.find(i => i.Name === 'Fin Tales')
