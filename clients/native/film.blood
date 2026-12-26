@@ -516,7 +516,7 @@ fn Own.late(mut f: Own, mut news: Vec<peebee.app.Event>) needs { std.sys.Clock }
 }
 /// The film is broken here. A converted one can be whole again when it is opened anew: a server that had thrown a piece
 /// away makes it once more, but not with the same bytes, and that may have come in the middle of one.
-fn Own.mend(mut f: Own, mut news: Vec<peebee.app.Event>, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+fn Own.mend(mut f: Own, mut news: Vec<peebee.app.Event>, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool) needs { std.sys.Stdio, std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     let at = f.place(std.sys.Clock.now())
     let again = f.mended is .Some(m) && at - m < MEND_APART && m - at < MEND_APART
     if !f.hls || !f.shown || again { return (f.fail(mut news, line), true) }
