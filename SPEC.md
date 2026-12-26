@@ -858,7 +858,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34943 | Damaged sound respects the selected volume once it has settled, at normal and changed speeds. What isn't a number is silent. |
 | APP-34944 | After any jump the film's sound begins with the picture and is the right one: in MP4, Matroska, AVI and recordings, with AAC, AC-3, E-AC-3, DTS, TrueHD, Opus, Vorbis, FLAC, ALAC, MP3 and MP2, in its place to within 6 ms of what ffmpeg makes of it. Low-rate PCM keeps the same waveform when resampled to 48 kHz. |
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
-| APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. |
+| APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. ALSA converts the sound if the default device only accepts integer PCM. |
 
 ### Habits
 
@@ -897,14 +897,19 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
 | APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
+| APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
+| APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
+| APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
 | APP-3512 | When another film takes the place of the one that plays, the player opens it anew at the same place, and never mixes the two. |
 | APP-3513 | When the server refuses the film (401, 403, 404), the player stops and doesn't ask again. |
 | APP-3514 | A jump in a long recording (MPEG-TS), which has no index, reads only a little of the file around the place, on any server, and shows exactly the right picture. |
+| APP-3516 | Our own player plays a recording (MPEG-TS) that was repacked from another file, where a note about the timing comes before the header it belongs to. Its first picture needs less than 2 MB of the file, whatever kind of sound it has. |
+| APP-3517 | A recording that is still going on plays, also on a slow line, as long as it was when it was opened, and jumps in it arrive. That its file grows doesn't open it anew. |
 | APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
 | APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |
@@ -920,6 +925,15 @@ For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture
 uses spare room and does not settle the jump or start its sound. A hidden goal
 keeps its pictures until SHOW. After the final picture the helper waits.
+While a key is held, a newer glance lets a glance already being decoded
+give its first clean key picture. It keeps that chance for at most 300 ms
+from the start of decoding. The helper then takes the newest glance. An
+exact jump supersedes any glance, and only its final picture settles its
+playback and sound.
+For slider snapping in indexed MP4 or Matroska, the closest verified key
+picture within half a slider dot is the final picture. An equally close key
+before the goal wins. Without a qualifying key the helper seeks exactly and
+can show a preliminary key picture as it decodes.
 For a visible goal, SHOW starts playback from the next picture without
 seeking again. For a hidden goal the first SHOW reveals the prepared
 picture and another starts playback. Following pictures come in display

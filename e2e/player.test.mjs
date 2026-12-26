@@ -1,12 +1,14 @@
 // The pictures of our own Linux player, as they are on the screen. Runs with e2e/run.sh player.
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } from './lib.mjs'
 import { Person } from './clients.mjs'
 import { openDoor } from './door.mjs'
+import { Room, film as speaking } from './ear.mjs'
 import { Eye } from './eye.mjs'
 import { due, film, key, truth } from './films.mjs'
 import { Server } from './server.mjs'
@@ -14,20 +16,28 @@ import { Server } from './server.mjs'
 // As long as it has to be asked for.
 process.env.PEEBEE_OWN_PLAYER ??= '1'
 const LONG = 'line.mp4', FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
-let server, door, person, app, eye
+let server, door, person, app, eye, room
 before(async () => {
   for (const f of [...FILMS, LONG]) { mkdirSync(join(dir, named(f))); symlinkSync(film(f), join(dir, named(f), named(f) + extname(f))) }
+  // Its pictures say their number, and its sound says its second.
+  mkdirSync(join(dir, 'Lips')); speaking(join(dir, 'said'), 20); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', join(dir, 'said'), '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'flac', join(dir, 'Lips/Lips.mkv')]); rmSync(join(dir, 'said'))
+  room = await new Room().open(); process.env.PULSE_SERVER = room.env.PULSE_SERVER
+  mkdirSync(join(dir, 'screen recording')); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film('h264.mp4'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv444p', '-c:a', 'copy', join(dir, 'screen recording/screen recording.mkv')])
   server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
-  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 1)
+  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 3)
   door = await openDoor(server.url); person = new Person(door.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
   eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720')
 }, { timeout: 120000 })
-after(async () => { eye?.close(); await person?.leave(); await door?.close(); await server?.close(); rmSync(dir, { recursive: true, force: true }) })
+after(async () => { eye?.close(); await person?.leave(); await door?.close(); await server?.close(); room?.close(); rmSync(dir, { recursive: true, force: true }) })
 
 /// Opens a film, does something in it, and goes back to the list.
 const watching = async (name, what) => {
-  await app.click(named(name), 'button'); eye.seen.length = 0; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
-  try { await what(truth(name)) } finally { await app.key('Escape'); if (!(await app.find('Play', 'button'))) await app.key('Escape'); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' }) }
+  // What the eye says is read late while a key is pressed, so what it saw of the film before may still come.
+  await app.click(named(name), 'button'); await app.see('Play', { role: 'button' }); await eye.still(150); eye.seen.length = 0; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  try { await what(truth(name)) } finally {
+    // The first press may only leave the full screen. A second one too early would leave the film's page as well.
+    await app.key('Escape'); await app.see('Play', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  }
 }
 /// Stops at the film's very start.
 const rest = async () => {
@@ -53,6 +63,21 @@ for (const name of FILMS) {
     const jump = async (how, to, loose) => { eye.seen.length = 0; await eye.press(...how); await until('a picture', () => eye.seen.length, 5000); await eye.still(300); only(t, eye.seen, to, loose) }
     await jump(['key Right'], 10); await jump(['key Left'], 0)
     const { x, y, to, dot } = await slider(13.3); await jump([`move ${x} ${y}`, 'click'], to, dot); await jump(['key Left'], to - 10, dot)
+  }))
+}
+
+test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
+  await app.click('screen recording', 'button'); eye.seen.length = 0; await app.click('Play', 'button')
+  await until('pictures, one after another', () => new Set(eye.seen.filter(s => s.top >= 0).map(s => s.top)).size > 10, 10000)
+  await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+})
+
+for (const name of ['opengop.mkv', 'vfr.mkv']) {
+  test(`APP-3494 a film shows each picture once, whole, and when it is due: ${name}`, { timeout: 30000 }, () => watching(name, async t => {
+    const seen = () => eye.seen.filter((s, i, a) => s.top >= 0 && (s.top !== a[i - 1]?.top || s.bottom !== a[i - 1]?.bottom)); await until('three seconds of film', () => seen().length > 72, 6000)
+    // The first ones may wait for the start.
+    const all = seen().slice(2), from = all[0].top; assert.deepEqual(all.map(s => [s.top, s.bottom]), t.numbers.slice(t.numbers.indexOf(from)).slice(0, all.length).map(n => [n, n]))
+    const late = all.map(s => s.t - t.times[t.numbers.indexOf(s.top)] * 1000), usual = [...late].sort((a, b) => a - b)[late.length >> 1], off = late.map(l => Math.round(l - usual)); assert.ok(off.filter(o => Math.abs(o) > 25).length <= 1, `off by ${off} ms`)
   }))
 }
 
@@ -88,4 +113,20 @@ test('APP-3497 the server goes away while a film plays, and comes back', { timeo
       await stands(); await eye.press('key space'); eye.seen.length = 0; await door.open(); await until('it is loaded', async () => !(await app.find('Loading')), 10000); assert.deepEqual(shown(), [], 'it stays paused')
     })
   } finally { await door.open(); door.always({}) }
+})
+
+test('APP-34950 the sound of a film is heard with its picture, and only then', { timeout: 40000 }, async () => {
+  await app.click('Lips', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  try {
+    const wait = ms => sleep(ms), press = async key => await eye.press(`key ${key}`) * 1e6 // sleep: it plays, and is listened to
+    await wait(2200); const stops = await press('space'); await wait(800); const goes = await press('space'); await wait(1400); const jumps = await press('Right'); await wait(2200)
+    const hushed = await press('m'); await wait(1000); const loud = await press('m'); await wait(1700); const ends = await press('space'); await room.further(300)
+    const seen = eye.seen.filter(s => s.top >= 0).map(s => ({ t: s.t * 1e6, at: s.top / 24 })), shown = t => { const s = seen.findLast(s => s.t <= t); return s ? s.at + Math.min((t - s.t) / 1e9, 1 / 24) : NaN }
+    // A number that a key cut off can't be understood.
+    const cut = m => [stops, jumps, hushed, ends].some(p => p > m.at && p < m.at + 6e8), marks = room.marks().filter(m => !cut(m)), off = marks.map(m => ({ second: m.second, off: Math.round((m.second - shown(m.at)) * 1000) }))
+    assert.ok(marks.some(m => m.at < stops) && marks.some(m => m.at > goes && m.at < jumps) && marks.some(m => m.at > jumps && m.at < hushed) && marks.some(m => m.at > loud), `heard only ${JSON.stringify(off)}`)
+    assert.deepEqual(off.filter(m => !(Math.abs(m.off) < 60)), [], 'the sound is not with its picture')
+    const x = room.heard(), most = (from, to) => { let v = 0; for (let i = Math.round((from - room.zero) / 1e9 * 48000); i < (to - room.zero) / 1e9 * 48000; i++) v = Math.max(v, Math.abs(x[i])); return v }
+    assert.ok(most(stops + 15e7, goes) < .001, 'it is heard while the film stands still'); assert.ok(most(hushed + 15e7, loud) < .001, 'it is heard while it is muted')
+  } finally { await app.key('Escape'); if (!(await app.find('Play', 'button'))) await app.key('Escape'); await app.click('Back', 'button') }
 })

@@ -38,9 +38,13 @@ static FilmMessage read_message(void) {
     return m;
 }
 
-static void jump(uint64_t run, int64_t to) {
+static void goal_at(uint64_t run, int64_t to, unsigned mode) {
     send_message((FilmMessage){ .kind = FILM_GOAL, .run = run, .goal = {
-        .voice = run, .at_us = to, .byte_hint = -1, .show = 1, .track = -1 } });
+        .voice = run, .at_us = to, .mode = mode, .byte_hint = -1, .show = 1, .track = -1 } });
+}
+
+static void jump(uint64_t run, int64_t to) {
+    goal_at(run, to, FILM_EXACT);
 }
 
 static void sandbox_rules(void) {
@@ -94,6 +98,16 @@ static unsigned confined(void) {
     return threads;
 }
 
+static void supply(FilmMessage need, uint64_t *loan) {
+    const uint64_t block = need.need.byte / FILM_BLOCK_BYTES;
+    ssize_t bytes = pread(film, input, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
+    assert(bytes > 0);
+    send_message((FilmMessage){ .kind = FILM_HAVE, .run = need.run,
+        .have = { .loan = ++*loan, .block = block, .valid = bytes } });
+    FilmMessage back = read_message();
+    assert(back.kind == FILM_BACK && back.back.loan == *loan);
+}
+
 static FilmMessage until(unsigned kind, uint64_t *loan) {
     for (;;) {
         FilmMessage m = read_message();
@@ -120,13 +134,7 @@ static FilmMessage until(unsigned kind, uint64_t *loan) {
                 interrupt = 0;
                 jump(2, 61000000);
             }
-            const uint64_t block = m.need.byte / FILM_BLOCK_BYTES;
-            ssize_t bytes = pread(film, input, FILM_BLOCK_BYTES, block * FILM_BLOCK_BYTES);
-            assert(bytes > 0);
-            send_message((FilmMessage){ .kind = FILM_HAVE, .run = m.run,
-                .have = { .loan = ++*loan, .block = block, .valid = bytes } });
-            FilmMessage back = read_message();
-            assert(back.kind == FILM_BACK && back.back.loan == *loan);
+            supply(m, loan);
         } else {
             assert(m.kind == FILM_KIND && kind == FILM_READY);
         }
@@ -148,6 +156,80 @@ static FilmMessage frame(uint64_t *loan, const unsigned char *pixels, uint64_t r
 
 static void release(FilmMessage m) {
     send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
+}
+
+static void held(uint64_t *loan, const unsigned char *pixels, const char *trial) {
+    until(FILM_READY, loan);
+    // Warm the index and leave the reader near the other end of the file.
+    jump(1, 83208000);
+    FilmMessage shot;
+    do {
+        shot = until(FILM_PICTURE, loan);
+        release(shot);
+    } while (!(shot.picture.flags & FILM_FINAL));
+    assert(shot.run == 1 && shot.picture.at_us == 83208000);
+
+    goal_at(2, 61250000, FILM_GLANCE);
+    FilmMessage need = until(FILM_NEED, loan);
+    assert(need.run == 2 && need.need.cursor == FILM_VIDEO && need.need.byte > 0);
+    // The decoder has started the first glance, but no picture is ready.
+    goal_at(3, 3000000, FILM_GLANCE);
+    int exact = !strcmp(trial, "glance-exact");
+    goal_at(4, 0, exact ? FILM_EXACT : FILM_GLANCE);
+    if (!strcmp(trial, "glance-stall")) {
+        // Withhold the old block. Let the old glance use its time budget,
+        // then expect the newest without another GOAL or overdue HAVE.
+        struct pollfd quiet = { .fd = conn, .events = POLLIN };
+        assert(poll(&quiet, 1, 60) == 0);
+        assert(poll(&quiet, 1, 1500) == 1);
+    } else if (!exact) {
+        supply(need, loan);
+        shot = until(FILM_PICTURE, loan);
+        assert(shot.run == 2 && shot.picture.flags == FILM_KEY);
+        assert(shot.picture.at_us >= 50000000 && shot.picture.at_us <= 61250000);
+        release(shot);
+    }
+    shot = until(FILM_PICTURE, loan);
+    assert(shot.run == 4 && shot.picture.at_us == 0 && (shot.picture.flags & FILM_FINAL));
+    assert(pixels[shot.picture.slot * SLOT_BYTES + 8 * 512 + 504] < 125);
+    release(shot);
+}
+
+static void snap_goal(uint64_t run, int64_t at, int64_t slack) {
+    send_message((FilmMessage){ .kind = FILM_GOAL, .run = run, .goal = {
+        .voice = run, .at_us = at, .slack_us = slack, .mode = FILM_SNAP,
+        .byte_hint = -1, .show = 1, .track = -1 } });
+}
+
+static void snap_keys(uint64_t *loan, const unsigned char *pixels) {
+    until(FILM_READY, loan);
+    snap_goal(1, 4800000, 5100000);
+    FilmMessage before = frame(loan, pixels, 1, 1, 0, FILM_FINAL);
+    assert(before.picture.flags == (FILM_FINAL | FILM_KEY));
+    release(before);
+
+    snap_goal(2, 5200000, 5100000);
+    FilmMessage after = frame(loan, pixels, 2, 2, 240, FILM_FINAL);
+    assert(after.picture.flags == (FILM_FINAL | FILM_KEY));
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 2 });
+    // Playback follows the snapped clock, even if the slider was earlier.
+    FilmMessage next = frame(loan, pixels, 2, 3, 241, FILM_FOLLOWING);
+
+    snap_goal(3, 5000000, 5000000);
+    release(next);
+    release(after);
+    release(frame(loan, pixels, 3, 4, 0, FILM_FINAL));
+
+    // Neither key is close enough. Show the earlier key only as a preview.
+    snap_goal(4, 6250000, 200000);
+    FilmMessage preview = frame(loan, pixels, 4, 5, 0, 0);
+    assert(preview.picture.flags == FILM_KEY);
+    release(preview);
+    release(frame(loan, pixels, 4, 6, 150, FILM_FINAL));
+
+    // MOV can seek one group too early at the last key's indexed DTS.
+    snap_goal(5, 80220476, 5200000);
+    release(frame(loan, pixels, 5, 7, 1920, FILM_FINAL));
 }
 
 static void early_key(uint64_t *loan, const unsigned char *pixels) {
@@ -262,7 +344,9 @@ int main(int argc, char **argv) {
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
     int playback = !strcmp(argv[3], "follow");
     int key = !strcmp(argv[3], "key"), tall = !strcmp(argv[3], "through");
-    unsigned slots = playback || key || tall ? 2 : 1, slot_bytes = tall ? TALL_BYTES : SLOT_BYTES, sound_frames = tall ? 48000 : 1;
+    int glance = !strncmp(argv[3], "glance", 6);
+    int snap = !strcmp(argv[3], "snap");
+    unsigned slots = playback || key || snap || glance || tall ? 2 : 1, slot_bytes = tall ? TALL_BYTES : SLOT_BYTES, sound_frames = tall ? 48000 : 1;
     size_t capacity = dynamic ? FILM_POOL_BYTES : slots * slot_bytes;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
@@ -353,6 +437,10 @@ int main(int argc, char **argv) {
         assert(confined() == 3 + (decoders > 1 ? decoders : 0));
         jump(1, 1250000);
         release(frame(&loan, pixels, 1, 1, 30, FILM_FINAL));
+    } else if (glance) {
+        held(&loan, pixels, argv[3]);
+    } else if (snap) {
+        snap_keys(&loan, pixels);
     } else if (key) {
         early_key(&loan, pixels);
     } else if (playback) {

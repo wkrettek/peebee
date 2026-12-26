@@ -49,6 +49,10 @@ static unsigned sounds;
 static int64_t origin, picture_byte;
 /* Only the video decoder spends picture numbers, also across reopens. */
 static uint64_t picture_number, preview_run;
+/* With lock held: a visible glance may finish its first picture while
+ * newer glances queue up. The socket reader can revoke this at once. */
+static uint64_t glance_run;
+static struct timespec glance_until;
 
 /* At most one pending return per loan. A separate reader keeps draining
  * requests while the decoder waits for space to send a return. */
@@ -125,12 +129,13 @@ static void receive(FilmMessage m) {
         break;
     case FILM_GOAL:
         if (m.run > goal.run) {
+            if (m.goal.mode != FILM_GLANCE || !m.goal.show) glance_run = 0;
             goal = m;
             playing = 0;
             tune = (Tune){ m.run, m.goal.voice, 0, m.goal.byte_hint, m.goal.track };
             // A prepared goal is never previewed, even if SHOW arrives
             // before the decoder wakes up to process the goal.
-            preview_allowed = m.goal.show && (m.goal.mode == FILM_EXACT || m.goal.mode == FILM_GLANCE);
+            preview_allowed = m.goal.show && m.goal.mode <= FILM_GLANCE;
         }
         break;
     case FILM_TRACK:
@@ -192,8 +197,17 @@ static struct timespec seek_deadline(void) {
     return t;
 }
 
+static int reached(struct timespec deadline) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec > deadline.tv_sec ||
+        (t.tv_sec == deadline.tv_sec && t.tv_nsec >= deadline.tv_nsec);
+}
+
 /* Another place, or another sound track. Called with lock held. */
 static int stale(const Reader *r) {
+    if (r->cursor == FILM_VIDEO && r->run && r->run == glance_run && r->run != goal.run)
+        return reached(glance_until);
     return r->run != goal.run || (r->voice && r->voice != tune.voice);
 }
 
@@ -201,10 +215,7 @@ static int stale(const Reader *r) {
  * takes longer than this, and opening again would only take longer still.
  * Called with the lock held. */
 static int timed_out(Reader *r) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    if (stale(r) && (t.tv_sec > r->deadline.tv_sec ||
-        (t.tv_sec == r->deadline.tv_sec && t.tv_nsec >= r->deadline.tv_nsec)))
+    if (stale(r) && ((r->cursor == FILM_VIDEO && r->run == glance_run) || reached(r->deadline)))
         r->expired = 1;
     return r->expired;
 }
@@ -232,10 +243,12 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
     pthread_mutex_lock(&lock);
     while (!answers[r->cursor].kind && (protect || !r->run || !stale(r))) {
         if (protect && timed_out(r)) break;
-        if (protect && stale(r) && (r->cursor == FILM_AUDIO || !queued))
+        if (r->cursor == FILM_VIDEO && queued) send_returns();
+        else if (r->cursor == FILM_VIDEO && r->run == glance_run && r->run != goal.run)
+            pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &glance_until);
+        else if (protect && stale(r))
             pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &r->deadline);
-        else if (r->cursor == FILM_AUDIO) pthread_cond_wait(&changed, &lock);
-        else wait_for_input();
+        else pthread_cond_wait(&changed, &lock);
     }
     FilmMessage m = answers[r->cursor];
     answers[r->cursor].kind = 0;
@@ -399,7 +412,7 @@ static int next_frame(Film *f, int seeking) {
     for (;;) {
         pthread_mutex_lock(&lock);
         send_returns();
-        int cancelled = goal.run != f->reader.run;
+        int cancelled = stale(&f->reader);
         pthread_mutex_unlock(&lock);
         if (cancelled) return NOT_FOUND;
         int rc = avcodec_receive_frame(f->codec, f->frame);
@@ -464,7 +477,11 @@ static void preview_key(Film *f, int64_t target);
 
 /* Keep the last whole frame at or before the goal. If deciding which
  * one required reading another, that is the first picture of playback. */
-static int decode_to(Film *f, int64_t target, int before_first) {
+static int decode_to(Film *f, int64_t target, int before_first, int preview) {
+#ifdef FILM_CHIP
+    /* It failed on the way here. Nobody asks the driver for more. */
+    if (chip_broken) return NOT_FOUND;
+#endif
     f->draining = 0;
     avcodec_flush_buffers(f->codec);
     if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
@@ -497,9 +514,9 @@ static int decode_to(Film *f, int64_t target, int before_first) {
         av_frame_unref(f->best);
         av_frame_move_ref(f->best, f->frame);
         f->time = us;
-        if (f->best->flags & AV_FRAME_FLAG_KEY) preview_key(f, target);
+        if (preview && (f->best->flags & AV_FRAME_FLAG_KEY)) preview_key(f, target);
 #ifdef FILM_CHIP
-        // It couldn't give that picture. Don't ask the driver for more.
+        // It couldn't give that picture.
         if (chip_broken) return NOT_FOUND;
 #endif
         if (us >= target) {
@@ -524,7 +541,7 @@ static int seek_to(Film *f, int64_t ts, int flags) {
 
 static int replaced(Film *f) {
     pthread_mutex_lock(&lock);
-    int is = goal.run != f->reader.run;
+    int is = stale(&f->reader);
     pthread_mutex_unlock(&lock);
     return is;
 }
@@ -562,7 +579,80 @@ static int64_t find_key(Film *f, int64_t ts, int64_t *time) {
     return FFMAX(key, 0);
 }
 
-static int jump(Film *f, int64_t target, int64_t hint) {
+typedef struct {
+    int64_t indexed, pos, at;
+    int flags;
+} SnapKey;
+enum { SNAP_UNUSED, SNAP_RESEEK, SNAPPED };
+
+static SnapKey index_key(AVStream *v, int64_t ts, int flags) {
+    const AVIndexEntry *e = avformat_index_get_entry_from_timestamp(v, ts, flags);
+    return e && (e->flags & AVINDEX_KEYFRAME) ?
+        (SnapKey){ .indexed = e->timestamp, .pos = e->pos, .flags = AVSEEK_FLAG_BACKWARD } :
+        (SnapKey){ .indexed = AV_NOPTS_VALUE };
+}
+
+/* MOV indexes decode times. Read just the indexed packet to get its
+ * presentation time, with the same stream clock as the decoded picture. */
+static int64_t key_pts(Film *f, SnapKey *key, int flags) {
+    if (replaced(f) || seek_to(f, key->indexed, flags) < 0) return AV_NOPTS_VALUE;
+    for (unsigned i = 0; i < 64 && !replaced(f); ++i) {
+        if (av_read_frame(f->format, f->packet) < 0) break;
+        int video = f->packet->stream_index == f->video->index;
+        int64_t pts = (f->packet->flags & AV_PKT_FLAG_KEY) && f->packet->pos == key->pos ?
+            f->packet->pts : AV_NOPTS_VALUE;
+        av_packet_unref(f->packet);
+        if (video) {
+            if (pts != AV_NOPTS_VALUE) key->flags = flags;
+            return pts;
+        }
+    }
+    return AV_NOPTS_VALUE;
+}
+
+static int snap_time(Film *f, SnapKey *key, int mov) {
+    int64_t pts = key->indexed;
+    // The seek API interprets its argument as presentation time, so a
+    // backwards seek at the indexed DTS can land a whole group earlier.
+    if (mov) {
+        pts = key_pts(f, key, 0);
+        if (pts == AV_NOPTS_VALUE) pts = key_pts(f, key, AVSEEK_FLAG_BACKWARD);
+    }
+    if (pts == AV_NOPTS_VALUE) return 0;
+    int64_t us = av_rescale_q(pts, f->video->time_base, AV_TIME_BASE_Q);
+    return !__builtin_sub_overflow(us, f->origin, &key->at) && key->at >= 0;
+}
+
+static int try_snap(Film *f, int64_t ts, int64_t target, int64_t slack, int mov) {
+    AVStream *v = f->video;
+    SnapKey keys[4] = {index_key(v, ts, AVSEEK_FLAG_BACKWARD), index_key(v, ts, 0)};
+    unsigned sides = keys[0].indexed == keys[1].indexed ? 1 : 2, count = sides;
+    int fallback = mov ? SNAP_RESEEK : SNAP_UNUSED;
+    // An entry exactly at ts might show on the other side of the goal.
+    // Also check the adjacent key on that side when MOV reorders a group.
+    int64_t distance = INT64_MAX;
+    SnapKey *best = NULL;
+    for (unsigned i = 0; i < count; ++i) {
+        SnapKey *k = &keys[i];
+        if (k->indexed == AV_NOPTS_VALUE) continue;
+        if (!snap_time(f, k, mov)) return fallback;
+        if (mov && i == 0 && k->at > target && k->indexed > INT64_MIN + 1)
+            keys[count++] = index_key(v, k->indexed - 1, AVSEEK_FLAG_BACKWARD);
+        if (mov && i == sides - 1 && k->at < target && k->indexed < INT64_MAX)
+            keys[count++] = index_key(v, k->indexed + 1, 0);
+        int64_t gap = k->at <= target ? target - k->at : k->at - target;
+        if (gap <= slack && (!best || gap < distance || (gap == distance && k->at < best->at))) {
+            best = k;
+            distance = gap;
+        }
+    }
+    if (!best) return fallback;
+    if (seek_to(f, best->indexed, best->flags) < 0) return SNAP_RESEEK;
+    return decode_to(f, best->at, 0, 0) == FOUND && f->time == best->at &&
+        (f->best->flags & AV_FRAME_FLAG_KEY) ? SNAPPED : SNAP_RESEEK;
+}
+
+static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     AVFormatContext *s = f->format;
     AVStream *v = f->video;
     int64_t when;
@@ -581,13 +671,13 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     if (!strcmp(s->iformat->name, "mpegts")) {
         int64_t shows = INT64_MIN, at = hint >= 0 ? hint : before_first ? 0 : find_key(f, ts, &shows);
         if (at >= limits.open.size || seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
-        int result = decode_to(f, target, before_first);
+        int result = decode_to(f, target, before_first, 1);
         // As below: what looks like damage may only be an open GOP.
         if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST) && f->time > target)) && at && hint < 0) {
             at = shows == INT64_MIN ? 0 : find_key(f, shows - 1, &shows);
             f->flags = FILM_FINAL;
             if (seek_to(f, at, AVSEEK_FLAG_BYTE) < 0) return 0;
-            result = decode_to(f, target, 0);
+            result = decode_to(f, target, 0, 1);
         }
         return result == FOUND;
     }
@@ -595,7 +685,8 @@ static int jump(Film *f, int64_t target, int64_t hint) {
     /* MP4 indexes keyframes by decode time. With an open GOP a keyframe
      * chosen there can show after the goal. Retry from one keyframe back. */
     int64_t earlier = AV_NOPTS_VALUE;
-    if (!before_first && strstr(s->iformat->name, "mp4")) {
+    int mov = strstr(s->iformat->name, "mp4") != NULL;
+    if (!before_first && mov) {
         const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
         if (at && at->timestamp > INT64_MIN + 1) {
             const AVIndexEntry *prev = avformat_index_get_entry_from_timestamp(v, at->timestamp - 1,
@@ -604,13 +695,22 @@ static int jump(Film *f, int64_t target, int64_t hint) {
         }
     }
     if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
-    int result = decode_to(f, target, before_first);
+    if (slack > 0 && !before_first && (s->duration <= 0 || target < s->duration) &&
+        (mov || strstr(s->iformat->name, "matroska"))) {
+        int snapped = try_snap(f, ts, target, slack, mov);
+        if (snapped == SNAPPED) return 1;
+        // An uncertain key must not change the exact seek or its decoder.
+        f->flags = FILM_FINAL;
+        f->retry_serial = 0;
+        if (snapped == SNAP_RESEEK && (replaced(f) || seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0)) return 0;
+    }
+    int result = decode_to(f, target, before_first, 1);
     // Missing references on the leading B frames of an open GOP can
     // look like damage. Try the earlier key before settling for NEAREST.
     if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST))) &&
         earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
         f->flags = FILM_FINAL;
-        result = decode_to(f, target, 0);
+        result = decode_to(f, target, 0, 1);
     }
     return result == FOUND;
 }
@@ -670,13 +770,16 @@ static void preview_key(Film *f, int64_t target) {
     uint64_t run = f->reader.run;
     // Close targets tend to have their exact picture in the decoder's
     // reorder queue already. Avoid putting up a key just to replace it.
-    if (preview_run == run || f->time < 0 || target - f->time < 250000) return;
+    if (preview_run == run || f->time < 0 || f->time > target) return;
     pthread_mutex_lock(&lock);
     unsigned slot = available();
     // Keep a slot for the final even if this preview is held by the app.
     unsigned spare = slot + 1;
     while (spare < limits.open.pictures && outstanding[spare]) ++spare;
-    int send = goal.run == run && preview_allowed && spare < limits.open.pictures;
+    int current = goal.run == run;
+    int finishing = !current && !stale(&f->reader);
+    int send = spare < limits.open.pictures &&
+        (finishing || (current && preview_allowed && target - f->time >= 250000));
     if (send) outstanding[slot] = ++picture_number;
     pthread_mutex_unlock(&lock);
     if (!send) return;
@@ -685,12 +788,12 @@ static void preview_key(Film *f, int64_t target) {
     f->flags = FILM_KEY;
     int shown = picture(f, slot, picture_number);
     f->flags = flags;
-    if (shown) preview_run = run;
-    else {
-        pthread_mutex_lock(&lock);
-        outstanding[slot] = 0;
-        pthread_mutex_unlock(&lock);
-    }
+    pthread_mutex_lock(&lock);
+    if (shown) {
+        preview_run = run;
+        if (glance_run == run) glance_run = 0;
+    } else outstanding[slot] = 0;
+    pthread_mutex_unlock(&lock);
 }
 
 /* Closing with unread input can hide TROUBLE behind a socket reset.
@@ -717,7 +820,8 @@ static void reopen(Film *f) {
 }
 
 static int seek_picture(Film *f, FilmMessage next) {
-    if (jump(f, next.goal.at_us, next.goal.byte_hint)) return 1;
+    int64_t slack = next.goal.mode == FILM_SNAP ? next.goal.slack_us : 0;
+    if (jump(f, next.goal.at_us, next.goal.byte_hint, slack)) return 1;
     if (!f->retry_serial) return 0;
     // Strict H.264 frame workers can keep rejecting references after
     // entering an open GOP. Use one worker for this film, with the same
@@ -731,7 +835,7 @@ static int seek_picture(Film *f, FilmMessage next) {
     pthread_mutex_lock(&lock);
     int current = goal.run == next.run;
     pthread_mutex_unlock(&lock);
-    return current && jump(f, next.goal.at_us, next.goal.byte_hint);
+    return current && jump(f, next.goal.at_us, next.goal.byte_hint, slack);
 }
 
 static int fits(unsigned count, unsigned bytes) {
@@ -814,9 +918,8 @@ static int deliver(Film *f, uint64_t *number, int past_end) {
                 if (!current) return 1;
             }
 #endif
-            if (following) stop_film(FILM_UNSUPPORTED);
-            trouble(run, FILM_UNSUPPORTED);
-            return 1;
+            // No other place would do better. The app has the film converted.
+            stop_film(FILM_UNSUPPORTED);
         }
 #ifdef FILM_CHIP
         shown = f->time;
@@ -855,6 +958,8 @@ static void *decode(void *unused) {
         pthread_mutex_lock(&lock);
         while (goal.run == f.reader.run) wait_for_input();
         FilmMessage next = goal;
+        glance_run = preview_allowed && next.goal.mode == FILM_GLANCE ? next.run : 0;
+        if (glance_run) glance_until = seek_deadline();
         pthread_mutex_unlock(&lock);
         f.reader.run = next.run;
         int found;
@@ -887,6 +992,9 @@ broken:
                 found = 0;
             }
         }
+        pthread_mutex_lock(&lock);
+        if (glance_run == next.run) glance_run = 0;
+        pthread_mutex_unlock(&lock);
         if (found) {
             int past_end = f.format->duration > 0 && next.goal.at_us >= f.format->duration &&
                 f.time < next.goal.at_us;

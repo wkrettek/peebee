@@ -4,7 +4,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,12 +12,16 @@ import { openDoor, trouble } from './door.mjs'
 import { sleep, until } from './lib.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_FILM ?? join(root, 'build/peebee-film'); let dir, mp4, mkv, other
+/// Writes down when each picture of `f` is due.
+const timed = f => {
+  const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n'))
+}
 // Picture N shows N in 32 cells. 3 Mbit/s, so that a jump has something to fetch.
 const film = (name, rate, more = ['-x264-params', 'nal-hrd=cbr']) => {
   const f = join(dir, name), N = 1500, W = 512, H = 16, one = W * H * 3 / 2, raw = Buffer.alloc(N * one, 128)
   for (let i = 0; i < N; i++) for (let y = 0; y < H; y++) for (let c = 0; c < 32; c++) raw.fill(i >>> (31 - c) & 1 ? 235 : 16, i * one + y * W + c * 16, i * one + y * W + c * 16 + 16)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-c:v', 'libx264', '-preset', 'fast', '-bf', '3', '-g', '96', '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate, ...more, f], { input: raw, stdio: ['pipe', 'ignore', 'inherit'] })
-  const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n')); return f
+  timed(f); return f
 }
 /// Random jumps with the film from this address, and as much memory as in the window. With --blocks 12 it has to ask more often. Ends when all of them are right, or at the first that isn't.
 const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '512', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
@@ -61,5 +65,18 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     // Straight from the file, to count the blocks of 256 KB. All of it has 90.
     const one = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 512 --jumps 1 --to 58000000 2>&1`], { encoding: 'utf8' }), read = +one.match(/, (\d+) blocks and/)[1] / 10; assert.ok(read < 45, one)
     await through(ts, async door => { right(await jumps(ts, `${door.url}/film`, '--jumps 200 --seed 1')); right(await jumps(ts, `${door.url}/film`, '--jumps 40 --press 3 --hurry 2000 --kill 7 --blocks 12 --seed 2')) })
+  })
+  test('APP-3516 a recording that was repacked, with several kinds of sound', () => {
+    for (const sound of ['aac', 'ac3', 'mp2']) {
+      const ts = join(dir, `${sound}.ts`), read = args => { const said = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 512 ${args} 2>&1 || true`], { encoding: 'utf8' }); assert.match(said, /^✔/, `${sound}: ${said}`); return +said.match(/, (\d+) blocks and/)[1] / 10 }
+      execFileSync('ffmpeg', ['-nostdin', '-v', 'quiet', '-y', '-i', mp4, '-f', 'lavfi', '-i', 'sine=300:r=48000', '-shortest', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', sound, ts]); timed(ts)
+      const first = read('--jumps 1 --to 1'); assert.ok(first < 8, `${sound}: ${first} blocks before the first picture`); read('--jumps 60 --seed 3')
+    }
+  })
+  test('APP-3517 a recording that is still going on', { timeout: 30000 }, async () => {
+    const all = readFileSync(film('all.ts', '3M')), at = join(dir, 'grows.ts'), piece = 188 * 200; let n = Math.floor(all.length / 376) * 188; writeFileSync(at, all.subarray(0, n)); timed(at)
+    // It gets another date with each piece, from the moment when the player knows how long it is.
+    let more; const grow = () => { appendFileSync(at, all.subarray(n, n + piece)); n += piece; const t = Date.now() / 1000 + n / 1e5; utimesSync(at, t, t) }
+    try { await through(at, async door => { door.always(() => { if (more) return { late: 60 }; more = setTimeout(() => { more = setInterval(grow, 50) }, 30); return {} }); const r = await jumps(at, `${door.url}/film`, '--jumps 30 --seed 4'); right(r); assert.doesNotMatch(r.said, /Another film/); assert.ok(n > all.length / 2 + 20 * piece && n < all.length, `it grew all the time: ${n} of ${all.length}`); assert.ok(door.log.length < 150, `${door.log.length} requests`) }) } finally { clearInterval(more) }
   })
 })
