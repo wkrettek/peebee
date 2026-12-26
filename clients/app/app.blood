@@ -255,6 +255,8 @@ pub enum Msg {
     Arrive { trip: u64, tries: u64 }
     /// Opens the page of an item.
     Show(str)
+    /// Plays everything in a playlist or a collection, one after the other.
+    PlayAll(str)
     /// The choices above a library, there and gone again, and what is chosen.
     Choices(Choices)
     SortBy { by: By, down: bool }
@@ -351,6 +353,8 @@ pub struct App {
     pub views: Vec<View> = []
     /// The playlists and collections that were opened: see `lists.blood`.
     lists: Map<str, ListKind> = Map.new()
+    /// The one that is about to be played whole, or empty, and what comes after the film that is playing.
+    whole: str = "", queue: Vec<Item> = []
     pub search: ui.TextField = ui.TextField {}
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
@@ -582,6 +586,8 @@ fn App.leave(mut a: App, note: str) {
     a.me.user = ""
     a.views = []
     a.lists = Map.new()
+    a.whole = ""
+    a.queue = []
     a.shelves = []
     a.parts = []
     a.genres_of = ""
@@ -960,6 +966,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
         .Show(id) => a.open_item(id)
+        .PlayAll(id) => a.play_all(id)
         .Choices(which) => a.open_choices(which)
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)

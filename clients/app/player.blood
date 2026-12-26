@@ -394,7 +394,8 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             // A player may be a little off at the end. One that stops long before that has come to where the file
             // breaks off, and the rest wasn't seen.
             if a.player.length > 0.0 && a.player.at > a.player.length - NEARLY { a.player.at = a.player.length }
-            if a.player.at >= a.player.length && a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
+            if a.player.at < a.player.length { a.stop_playing() } else if !a.queue.is_empty() { a.play_queued() }
+            else if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
             return
         }
         .Waiting | .Failed => {}
@@ -461,6 +462,7 @@ fn App.left_at(mut a: App, id: str, at: i64) {
 fn App.stop_playing(mut a: App) {
     if !a.player.open { return }
     a.fill_screen(false)
+    a.queue = []
     let missed = a.end_film()
     if a.screen() is .Player {
         let _ = try a.screens.pop()
