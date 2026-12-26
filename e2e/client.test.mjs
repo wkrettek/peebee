@@ -323,11 +323,11 @@ scenario('APP-1115 playlists and collections', async () => {
   const [tide, reef, drift] = await Promise.all(['Red Tide', 'Blue Reef', 'Long Drift'].map(async n => (await movie(n)).Id)), made = []
   const cards = async () => (await app.buttons()).filter(b => FILMS.includes(b)).join()
   try {
-    made.push((await api.post('/Playlists', { Name: 'Rainy days (2019)', Ids: [tide, reef, tide], UserId: api.userId })).json.Id); made.push((await api.post(`/Collections?name=Deep&ids=${drift},${reef}`)).json.Id)
+    made.push((await api.post('/Playlists', { Name: 'Rainy days (2019)', Ids: [tide, reef, tide], UserId: api.userId })).json.Id); made.push((await api.post(`/Collections?name=Qxdeep&ids=${drift},${reef}`)).json.Id)
     await home(); await library('Playlists'); await app.click('Rainy days (2019)', 'button'); await app.see('Rainy days (2019)', { role: 'heading' }); await until('its own order', async () => await cards() === 'Red Tide,Blue Reef,Red Tide'); assert.ok(!(await app.buttons()).some(b => /^(Sort|Filter)/.test(b)))
     if (CLIENT === 'web') { await app.page.reload(); await app.see('Rainy days (2019)', { role: 'heading' }); await until('the same after reloading', async () => await cards() === 'Red Tide,Blue Reef,Red Tide') }
     await app.click('Blue Reef', 'button'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Rainy days (2019)', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Playlists', { role: 'heading' }); await app.click('Back', 'button')
-    await library('Collections'); await app.click('Deep', 'button'); await app.see('Deep', { role: 'heading' }); await until('what is in it', async () => (await cards()).split(',').toSorted().join() === 'Blue Reef,Long Drift')
+    await library('Collections'); await app.click('Qxdeep', 'button'); await app.see('Qxdeep', { role: 'heading' }); await until('what is in it', async () => (await cards()).split(',').toSorted().join() === 'Blue Reef,Long Drift')
   } finally { for (const id of made) await api.del(`/Items/${id}`) }
 })
 scenario('APP-13 search as you type', async () => {
@@ -448,16 +448,17 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
 })
 scenario('APP-1116 a list plays from its first film to its last', async () => {
+  // Jellyfin looks a collection up by its name and may rename it, so this one's is nobody's.
   const eps = await api.episodes(), order = [eps[1].Id, eps[0].Id], made = []
   const playing = async id => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === id)
   try {
-    made.push((await api.post('/Playlists', { Name: 'Backwards', Ids: order, UserId: api.userId })).json.Id); made.push((await api.post(`/Collections?name=Tales&ids=${(await api.show()).Id}`)).json.Id)
+    made.push((await api.post('/Playlists', { Name: 'Backwards', Ids: order, UserId: api.userId })).json.Id); made.push((await api.post(`/Collections?name=Qxfin&ids=${(await api.show()).Id}`)).json.Id)
     await home(); await library('Playlists'); await app.click('Backwards', 'button'); await app.click('Play all', 'button')
     for (const id of order) await until('the next one', () => playing(id), 25000)
     // The episode after the last one isn't in the list.
     await app.see('Backwards', { role: 'heading', ms: 25000 }); await until('both are watched', async () => (await api.state(eps[0].Id)).Played && (await api.state(eps[1].Id)).Played, 5000)
-    await app.click('Back', 'button'); await app.click('Back', 'button'); await library('Collections'); await app.click('Tales', 'button'); await app.click('Play all', 'button'); await until('the first episode', () => playing(eps[0].Id), 20000)
-    await app.click('Back', 'button'); await app.see('Tales', { role: 'heading' })
+    await app.click('Back', 'button'); await app.click('Back', 'button'); await library('Collections'); await app.click('Qxfin', 'button'); await app.click('Play all', 'button'); await until('the first episode', () => playing(eps[0].Id), 20000)
+    await app.click('Back', 'button'); await app.see('Qxfin', { role: 'heading' })
   } finally { for (const id of made) await api.del(`/Items/${id}`) }
 })
 scenario('APP-2020 a film that breaks off is over, and not watched', async () => {
