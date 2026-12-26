@@ -248,6 +248,9 @@ names, users and what anyone watches are never sent.
 | SYS-747 | When it runs by itself can be changed: every so often, at a time of day or of the week, or not at all. Usually that is every 12 hours. It also runs at each start, and changes are noticed in between. `MaxRuntimeTicks` is kept, but does nothing yet. |
 | SYS-748 | The open apps of administrators hear when the scan starts and when it ends (`ScheduledTasksInfo`). |
 | SYS-749 | An administrator sees how full the drives are that hold the server's data and each library's folders (`/System/Info/Storage`). A drive that hangs keeps nobody else waiting. |
+| SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
+| SYS-7401 | A failed sign-in is only written down if there is such a user, because people type their password in the wrong box. No password and no token is ever in there, nor in the log. |
+| SYS-7402 | The log goes to whoever started the server, as before, and to a file for each day in `log`, in the data folder. Only the server's user may read them. An administrator can list and read those of the last three days (`/System/Logs`). |
 
 One chooses the graphics chip (HLS-1341). The other settings are kept and shown again, but do nothing yet.
 

@@ -191,6 +191,8 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if system.route(a, st)? is .Some(o) { return o }
     if settings.route(a, req, mut st)? is .Some(o) { return o }
     if tasks.route(a, req, mut st)? is .Some(o) { return o }
+    if activity.route(a, st)? is .Some(o) { return o }
+    if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }
     if auth.route(a, mut st)? is .Some(o) { return o }
     if users.route(a, req, mut st)? is .Some(o) { return o }
@@ -268,6 +270,10 @@ pub fn answer_slow_ones(state: std.sync.Shared<std.sync.Mutex<State>>, jobs: std
             let code = r.status
             // What a sign-in answers, and what changing one's own password does.
             let (wrong, right): (u16, u16) = if who.changing is .Some(_) { (403, 204) } else { (401, 200) }
+            if who.changing is .None && (code == wrong || code == right) {
+                let device = auth.read_caller(j.req.header("Authorization") ?? "", []).device
+                std.sync.Shared.with_mutex(state) { mut st => activity.signed(mut st, who.name, code == right, device, who.address) }
+            }
             std.sync.Shared.with_mutex(guard) { mut g => if code == wrong { g.wrong(who, now) } else if code == right { g.right(who) } }
         }
         std.sync.Shared.with_mutex(desk) { mut d => d.done.push(serve.Done { line: j.line, answer: std.mem.replace(mut a, status(500)) }) }

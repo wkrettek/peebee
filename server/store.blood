@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS watches(
   user TEXT NOT NULL, item TEXT NOT NULL, played INTEGER NOT NULL, position INTEGER NOT NULL, plays INTEGER NOT NULL, favourite INTEGER NOT NULL, last INTEGER NOT NULL,
   PRIMARY KEY(user, item)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS choices(user TEXT NOT NULL, item TEXT NOT NULL, sound TEXT NOT NULL, subtitle TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', PRIMARY KEY(user, item)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS activity(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, user TEXT NOT NULL, item TEXT NOT NULL, origin TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lists(id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS facts(path TEXT PRIMARY KEY, age INTEGER, finer INTEGER NOT NULL, tags TEXT NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS awaited(
@@ -257,6 +258,8 @@ pub enum Late {
     UserAdded(User)
     /// Every sign-in of the user has ended but `keep`.
     PasswordSet { user: Id, hash: str, keep: Option<Id> }
+    /// Only this may be lost, if the disk is full.
+    Happened(activity.Event)
     /// `unread` are the files and folders that couldn't be read, so nobody knows whether what was in them is still there.
     /// `only` are the places that were looked at, or nothing if it was everywhere.
     /// `again` says that something went wrong that may go right in a while.
@@ -652,6 +655,7 @@ pub fn State.set_rights(mut st: State, id: Id, admin: bool, r: rights.Rights) ne
     }?
     st.users[at].admin = admin
     st.users[at].rights = r.clone()
+    for t in out { st.gone(t) }
     st.sessions.retain { t, _ => !out.contains(t) }
     st.bar()
 }
@@ -723,6 +727,10 @@ pub fn State.settle_soon(mut st: State) needs { sql.Db, std.sys.Clock, std.sys.S
                 if all && !st.is_saving() { st.task.over = "Completed" }
                 st.save_more()
             }
+            continue
+        }
+        if l is .Happened(e) {
+            if failed is .None { activity.save(e, st.settings.days) catch { e => std.sys.Stdio.eprintln("peebee: could not save what happened: $e") } }
             continue
         }
         // Whoever asked for this was told that it is done, so it is kept until it is saved, and so is all
@@ -1077,7 +1085,7 @@ priv fn State.save_late(st: State, l: Late) needs { sql.Db } fails { sql.Error }
                 let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${user.hex()} AND token <> ${hex_opt(keep) ?? ""}")?
             }?
         }
-        .Scanned { .. } => {}
+        .Scanned { .. } | .Happened(_) => {}
     }
 }
 
@@ -1104,7 +1112,9 @@ pub fn State.sign_in(mut st: State, move s: Session) {
 pub fn State.name_first_user(mut st: State, move u: User) -> bool {
     if !st.users.is_empty() { return false }
     st.users.push(u.clone())
+    let (id, name) = (u.id, u.name.clone())
     st.late.push(.FirstUser(move u))
+    st.happened("UserPasswordChanged", "Password has been changed for user $name", .Some(id))
     true
 }
 
@@ -1112,7 +1122,10 @@ pub fn State.name_first_user(mut st: State, move u: User) -> bool {
 pub fn State.add_user(mut st: State, move u: User) -> bool {
     if st.user_named(u.name) is .Some(_) { return false }
     st.users.push(u.clone())
+    let (id, name) = (u.id, u.name.clone())
     st.late.push(.UserAdded(move u))
+    st.happened("UserCreated", "User $name has been created", .Some(id))
+    st.happened("UserPasswordChanged", "Password has been changed for user $name", .Some(id))
     true
 }
 
@@ -1123,7 +1136,16 @@ pub fn State.set_password(mut st: State, user: Id, move hash: str, keep: Option<
     st.users[at].hash = hash.clone()
     st.sessions.retain { token, s => s.user != user || keep == .Some(token) }
     st.late.push(.PasswordSet { user, hash, keep })
+    st.happened("UserPasswordChanged", "Password has been changed for user ${st.users[at].name}", .Some(user))
     true
+}
+
+priv fn State.happened(mut st: State, kind: str, name: str, user: Option<Id>) { st.late.push(.Happened(activity.Event { kind: kind.clone(), name: name.clone(), user: hex_opt(user) ?? "" })) }
+/// The sign-in `token` is over.
+priv fn State.gone(mut st: State, token: Id) {
+    let .Some(s) = st.sessions.get_cloned(token) else { return }
+    let .Some(u) = st.user(s.user) else { return }
+    st.happened("SessionEnded", "${u.name} has disconnected from ${s.device}", .Some(s.user))
 }
 
 pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Error } {
@@ -1136,6 +1158,7 @@ pub fn State.remove_user(mut st: State, id: Id) needs { sql.Db } fails { sql.Err
         let _ = tx.exec(sql"DELETE FROM users WHERE id = ${id.hex()}")?
     }?
     st.lists.retain { l => l.owner != id.hex() }
+    if st.user(id) is .Some(u) { st.happened("UserDeleted", "User ${u.name} has been deleted", .None) }
     st.sessions.retain { _, s => s.user != id }
     st.watches.retain { k, _ => k.user != id }
     st.choices.retain { k, _ => k.user != id }
@@ -1157,6 +1180,7 @@ pub fn State.keep_settings(_st: State, user: Id, client: str, name: str, json: s
 
 pub fn State.sign_out(mut st: State, token: Id) needs { sql.Db } fails { sql.Error } {
     let _ = sql"DELETE FROM sessions WHERE token = ${token.hex()}".exec()?
+    st.gone(token)
     let _ = st.sessions.remove(token)
 }
 
