@@ -22,6 +22,11 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     const { room, p } = await heard(['0:at=0.5', '2000:at=20.5', '4000:hold', '4500:go', '6600:end'], 'chirps')
     const marks = room.marks(); assert.deepEqual(marks.map(m => m.second), [1, 2, 21, 22, 23, 24]); within([marks, p], 40)
   })
+  test('APP-34940 nothing is heard at a wrong moment while the speakers wake up', async () => {
+    // Nobody listened before, so the sound server is as sleepy as at home.
+    const room = await new Room().open()
+    try { const p = play(room, file('chirps'), ['0:at=0.9', '4500:hold', '8000:go', '10500:end']); await p.at(1); await room.listen(); await p.done; await room.further(200); const marks = room.marks(); assert.ok(marks.length >= 3, `${marks.length} marks`); within([marks, p], 40) } finally { room.close() }
+  })
   test('APP-34940 at another speed the sound is together with the picture, and as high as before', async () => {
     const { room, p } = await heard(['0:at=0.5', '800:speed=2', '2300:speed=0.5', '6000:end'], 'marks')
     // A number is said too unclearly for a machine at these speeds, so the nearest second counts.
@@ -33,7 +38,8 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     const { room, p } = await heard(['0:at=0', '503:hold', '900:go', '1317:at=20', '1809:speed=1.5', '2400:speed=1', '2700:level=0.3', '3003:hold', '3400:at=30', '3711:end'], 'hum')
     assert.deepEqual(clicks(room, p), []); const on = loud(room, p); assert.equal(on.length, 3, JSON.stringify(on))
     for (const [i, end] of [503, 3003, 3711].entries()) assert.ok(on[i][1] - end < 60, `it was still heard ${(on[i][1] - end).toFixed(0)} ms after it should end at ${end}`)
-    for (const [i, begin] of [0, 900, 3400].entries()) assert.ok(on[i][0] - begin < 60, `it began ${(on[i][0] - begin).toFixed(0)} ms late at ${begin}`)
+    // The first time it has to find out when the speakers begin. The app does that before anybody presses Play.
+    for (const [i, begin] of [0, 900, 3400].entries()) assert.ok(on[i][0] - begin < (i ? 60 : 120), `it began ${(on[i][0] - begin).toFixed(0)} ms late at ${begin}`)
   })
   test('APP-34942 the headphones are unplugged', async () => {
     let other

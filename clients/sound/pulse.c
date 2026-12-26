@@ -51,6 +51,10 @@ typedef struct {
     int64_t least, most, before, block;
     int looks;                   // How often we looked for those.
     int64_t back;                // The next write goes over this many frames that were written already.
+    // A server that has just begun may stand still for a second and doesn't say so. Its word counts once it moves:
+    // `seen` was heard at `seen_at`.
+    int64_t seen, seen_at, held_at;
+    int moves;
     int64_t asked;               // When we last asked for that, or 0 if the answer is here.
     int64_t next;                // When to ask again.
     int64_t eager;               // Until then it is asked more often.
@@ -114,6 +118,14 @@ static void timed(void *stream, int ok, void *us) {
     e->taken = end - (i->written - i->read) / FRAME;
     e->heard_at = now();
     look(e);
+    if (e->moves) return;
+    int64_t since = e->heard_at - e->seen_at;
+    if (e->seen_at && since < 20000000) return;
+    e->moves = e->seen_at && e->heard - e->seen >= frames(since) / 2;
+    // Blocks of 21 ms move at least once in 45.
+    if (e->seen_at && !e->moves && since < 45000000) return;
+    e->seen = e->heard;
+    e->seen_at = e->heard_at;
 }
 
 void *peebee_ear_open(int32_t bell) {
@@ -156,7 +168,7 @@ int32_t peebee_ear_step(void *ear, int64_t wait_us, int64_t least, int64_t *out,
     int ready = e->stream && e->stream_get_state(e->stream) == READY_STREAM;
     if (ready && !e->corked && !e->asked && t >= e->next) {
         e->asked = t;
-        e->next = t + (t < e->eager ? 20000000 : 100000000);
+        e->next = t + (!e->moves ? 10000000 : t < e->eager ? 20000000 : 100000000);
         let_go(e, e->stream_update_timing_info(e->stream, timed, e));
     }
     size_t room = ready ? e->stream_writable_size(e->stream) : 0;
@@ -183,8 +195,8 @@ int32_t peebee_ear_step(void *ear, int64_t wait_us, int64_t least, int64_t *out,
     if (more > out[0]) out[0] = more;
     out[1] = e->written;
     out[2] = e->heard;
-    out[3] = e->heard_at;
-    out[4] = e->heard_at ? e->taken : 0;
+    out[3] = e->moves ? e->heard_at : 0;
+    out[4] = e->moves && e->heard_at ? e->taken : 0;
     return 1;
 }
 
@@ -226,6 +238,8 @@ void peebee_ear_hold(void *ear, int32_t on) {
     Ear *e = ear;
     if (!e->stream || e->corked == on) return;
     e->corked = on;
+    // After some seconds speakers go to sleep, and wake as if they were new.
+    if (on) e->held_at = now(); else if (now() - e->held_at > 3000000000) e->moves = 0, e->seen_at = 0;
     let_go(e, e->stream_cork(e->stream, on, 0, 0));
     ask_again(e);
 }

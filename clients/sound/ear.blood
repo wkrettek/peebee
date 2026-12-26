@@ -266,8 +266,11 @@ priv fn listen(h: u64, ear: std.sync.Shared<std.sync.Mutex<Ear>>) -> bool needs 
         if s < 0 { return any }
         if s == 0 || held { continue }
         any = true
-        // The first word on when it is heard comes within a millisecond or so.
-        if told[3] == 0 { continue }
+        // Until it is known when this will be heard, there is silence. Usually that is a twentieth of a second.
+        if told[3] == 0 {
+            if told[0] >= LEAST && Pulse.write(h, Vec.filled((std.num.min(told[0], MOST) * 2).to_u64(), 0.0f32).view_of()) < 0 { return any }
+            continue
+        }
         let old: Vec<f32> = Vec.filled((FADE * 2).to_u64(), 0.0f32)
         let back: i64 = 0
         // If the computer was too busy, the server is ahead of us. Then it begins anew too.

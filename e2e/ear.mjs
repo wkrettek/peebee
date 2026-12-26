@@ -87,11 +87,11 @@ export class Room {
 }
 /// Plays a file with `clients/sound`. It says where the film is, whenever that changes. `what` is a list like `3000:hold`.
 export function play(room, file, what) {
-  const p = spawn(process.env.PEEBEE_SOUND ?? join(dirname(fileURLToPath(import.meta.url)), '../build/peebee-sound'), [file, ...what], { env: room.env, stdio: ['ignore', 'pipe', 'inherit'] }); let out = ''; p.stdout.on('data', d => { out += d })
+  const p = spawn(process.env.PEEBEE_SOUND ?? join(dirname(fileURLToPath(import.meta.url)), '../build/peebee-sound'), [file, ...what], { env: room.env, stdio: ['ignore', 'pipe', 'inherit'] }); let out = '', gone; p.stdout.on('data', d => { out += d }); p.on('error', e => { gone = e }); p.on('exit', (code, sig) => { gone ??= Error(`the player ended with ${sig ?? code}`) })
   const lines = () => out.trim().split('\n').filter(Boolean).map(l => l.split(' ').map(Number)), at = t => lines().findLast(l => l[0] <= t)
   return { p, lines, began: () => lines()[0][0],
     /// Waits until this many milliseconds after the film began.
-    async at(ms) { while (!lines().length) await sleep(5); await sleep(Math.max(0, (lines()[0][0] - now()) / 1e6 + ms)) }, done: new Promise((ok, no) => p.on('exit', (code, sig) => code === 0 ? ok() : no(Error(`the player ended with ${sig ?? code}`)))),
+    async at(ms) { while (!lines().length) { if (gone) throw gone; await sleep(5) } await sleep(Math.max(0, (lines()[0][0] - now()) / 1e6 + ms)) }, done: new Promise((ok, no) => p.on('error', no).on('exit', (code, sig) => code === 0 ? ok() : no(Error(`the player ended with ${sig ?? code}`)))),
     /// How fast the film went at `t`, and which moment of it the picture showed, in seconds.
     fast: t => at(t)?.[2] ?? 1, shown: t => { const l = at(t); return l && l[1] / 1e6 + (t - l[0]) / 1e9 * l[2] } }
 }
