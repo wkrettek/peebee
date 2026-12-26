@@ -2715,7 +2715,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
   })
-  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 shows kept in other ways', async () => {
+  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 DIFF-5081 shows kept in other ways', async () => {
     const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), bare = differs({ jellyfin: undefined, peebee: 1 }), want = {
       Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
       Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
@@ -2726,6 +2726,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       Victor: { 'Victor.2024.03.05': [bare, undefined, undefined, 2024], '06.03.2024': [bare, undefined, undefined, 2024] },
       Whiskey: { 'Whiskey 1of3': [bare, 1], 'Whiskey 2of3': [bare, 2] }, Xray: { 'Xray Part 1 - Dawn': [bare, 1], 'Xray Part 2 - Dusk': [bare, 2] }, Yankee: { 'Yankee Part One': [bare], 'Yankee Part Two': [bare], 'Yankee à l’été 海': [bare] },
       'Zulu [tvdbid-1]': { 'Season 1/Zulu 16': [1, 16], 'Season 1/Zulu - 17': [1, 17], 'Season 1/Another - 18': [1, 18], 'Season 1/Another - 19 - Name': [1, 19] },
+      'The [REC] Files': { 'Season 1/The [REC] Files 16': [differs({ jellyfin: undefined, peebee: 1 }), differs({ jellyfin: undefined, peebee: 16 })] },
       'Hotel.Bravo.S01.720p.WEB': { 'Hotel.Bravo.S01E01.720p': [1, 1] }, 'Hotel Charlie Season 1': { 'Hotel Charlie S01E01': [1, 1] }, 'Hotel.D.E.L.T.A': { 'Season 1/D S01E01': [1, 1] },
       Quebec: { 'Season 1/Quebec S01E01-E02': [1, 1, 2], 'Season 1/Quebec S01E03E04': [1, 3, 4], 'Season 1/Quebec 1x05-06': [1, 5, 6], 'Season 1/Quebec S01E07-S01E08': [1, 7, differs({ jellyfin: undefined, peebee: 8 })], 'Season 1/Quebec S01E09-x264': [1, 9, differs({ jellyfin: 264, peebee: undefined })], 'Season 1/Quebec S01E10-1080p': [1, 10] },
     }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
