@@ -107,13 +107,16 @@ pub fn Ear.give(mut e: Ear, at: i64, sound: [f32]) {
         let gap = at - e.tapes[n - 1].time(e.tapes[n - 1].frames())
         // Many films round their times to a thousandth.
         if gap > -5000 && gap < 5000 {
-            for x in sound { e.tapes[n - 1].sound.push(x) }
+            for x in sound { e.tapes[n - 1].sound.push(safe(x)) }
             return
         }
     }
     // The first sound after a jump goes over the silence that was written until it came.
     if n == 0 { e.turn += 1 }
-    e.tapes.push(Tape { at, sound: sound.to_vec() })
+    // Bound samples before changing speed or applying the volume.
+    let clean: Vec<f32> = Vec.with_capacity(sound.len())
+    for x in sound { clean.push(safe(x)) }
+    e.tapes.push(Tape { at, sound: move clean })
 }
 
 /// How far ahead of the film the sound is, in microseconds, if there is any. The middle of the last five, because
