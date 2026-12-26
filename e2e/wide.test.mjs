@@ -449,7 +449,7 @@ describe('hard days', { concurrency: false }, () => {
     try {
       const dir = join(far, 'Far (2001)'), whole = join(dir, 'Far (2001).mp4'); mkdirSync(dir); copyFileSync(clip, whole); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg'), join(dir, 'poster.jpg'))
       const rest = randomBytes(64 << 20); rest.writeUInt32BE(rest.length); rest.write('free', 4); appendFileSync(whole, rest)
-      await withServer(async api => {
+      await withServer(async (api, server) => {
         const near = (await api.items('recursive=true&includeItemTypes=Movie,Episode')).Items.find(i => i.RunTimeTicks > 3e9)
         const fine = async () => { assert.equal((await within(3000, api.get(`/Videos/${near.Id}/stream?static=true`, { headers: { Range: 'bytes=0-9' } }))).status, 206); assert.equal((await within(3000, api.anon('tv').signIn())).status, 200) }
         assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); await api.post('/Library/Refresh')
@@ -458,13 +458,24 @@ describe('hard days', { concurrency: false }, () => {
         // Someone has begun to watch, and is as slow as a television.
         const r = await fetch(`${api.url}${at}&ApiKey=${api.token}`), body = r.body.getReader(), got = [(await body.read()).value]; disk('hanging'); await fine()
         // Others begin, look at the poster or add the drive once more.
-        const waiting = [start(), start(), start(), start()], poster = api.get(`/Items/${film.Id}/Images/Primary`), second = addLibrary(api, 'Second', 'movies', far); await fine(); await sleep(6000)
+        const waiting = [start(), start(), start(), start()]
+        // Count the four readers before the poster and library can add their own blocked calls.
+        await waitForDrive(server, 4)
+        const poster = api.get(`/Items/${film.Id}/Images/Primary`), second = addLibrary(api, 'Second', 'movies', far)
+        await fine()
+        // sleep: far.Crews refuses a new order only after more than five seconds without progress.
+        await sleep(5001)
         assert.equal((await within(1000, start())).status, 503); await fine(); disk()
         for (const w of waiting) assert.equal((await within(3000, w)).status, 206)
         assert.equal((await within(3000, poster)).buf.length, statSync(join(dir, 'poster.jpg')).size); assert.equal((await within(3000, second)).status, 204)
         for (let p; !(p = await body.read()).done;) got.push(p.value)
         assert.ok(Buffer.concat(got).equals(readFileSync(whole)), 'the film differs')
-        disk('hanging'); assert.equal((await within(70000, start())).status, 503); disk(); await until('the drive', async () => (await start()).status === 206, 5000)
+        // This 503 must come from a read that reached the drive, not another refusal at the door.
+        const previous = blocked(server)
+        disk('hanging')
+        const [response] = await Promise.all([within(70000, start()), waitForDrive(server, previous + 1)])
+        assert.equal(response.status, 503)
+        disk(); await until('the drive', async () => (await start()).status === 206, 5000)
       })
     } finally { rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
   })
