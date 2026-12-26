@@ -268,6 +268,23 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
+scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
+  await home(); await app.click('People', 'button'); await app.see(USER, { role: 'button' })
+  await app.click('Add person', 'button')
+  await create('guppy', 'Guppy-Pass', 'wrong'); await app.see("The passwords don't match")
+  assert.equal((await app.find('Password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Guppy-Pass'))
+  await create(USER, 'Guppy-Pass'); await app.see('Choose another name')
+  await create('guppy', 'Guppy-Pass'); await app.see('guppy', { role: 'heading' })
+  const made = (await api.get('/Users')).json.find(u => u.Name === 'guppy')
+  try {
+    assert.equal(made.Policy.IsAdministrator, false)
+    await app.click('Sees every library'); await app.click('Sees Shows')
+    await until('only Shows', async () => { const p = (await api.get(`/Users/${made.Id}`)).json.Policy; return !p.EnableAllFolders && p.EnabledFolders.length === 1 })
+    await app.click('Back', 'button'); await app.see('guppy', { role: 'button' }); await app.click('Back', 'button')
+    await app.click('Sign out', 'button'); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
+    assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
+  } finally { await api.del(`/Users/${made.Id}`) }
+})
 scenario('APP-44 only administrators add libraries', async () => {
   await home(); await app.see('Add library', { role: 'button' }); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })

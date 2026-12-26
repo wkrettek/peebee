@@ -159,6 +159,8 @@ fn people(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = v.width() - 2.0 * EDGE
     v.col("people", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "People", mut v)
+        if a.invite.open { person_form(a, t, mut v); return }
+        kind_button(mut v, "add", "Add person", ui.kit.ButtonStyle { disabled: a.expects(.CreatedPerson) }, "", .NewPerson)
         note(a, t, mut v)
         v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
             for p in a.people {
