@@ -2054,6 +2054,10 @@ describe('live updates', 60000, ({ test, before, after }) => {
     const w = await listen(api); const [first] = await until('the first message', () => w.heard.length && w.heard)
     assert.equal(first.MessageType, 'ForceKeepAlive'); assert.ok(first.Data >= 10)
     w.send('{"MessageType":"KeepAlive"}'); await until('the answer', () => w.heard.some(m => m.MessageType === 'KeepAlive'))
+    // jellyfin-mpv-shim passes over an ID that it has had, so it was deaf once the server had restarted.
+    const change = async w => { for (const on of [true, false]) { await api.favourite(film, on); await until('the change', () => news(w, film).at(-1)?.IsFavorite === on) } }
+    await change(w); await server.restart(); await until('the server', async () => (await api.get('/Users/Me')).status === 200); const again = await until('a new socket', () => listen(api)); await change(again)
+    const ids = [...w.heard, ...again.heard].map(m => m.MessageId); assert.deepEqual(ids, [...new Set(ids)])
   })
   test('LIVE-3 what is watched on one device is heard on the others', async () => {
     const phone = await api.as('phone'), mine = [await listen(api), await listen(phone)], theirs = await listen(guest)
@@ -2425,6 +2429,47 @@ describe('files from strangers', 120000, ({ test, before, after }) => {
   })
 })
 
+// On a server of its own, because it ends it.
+describe('backup, restart and shutdown', 60000, ({ test, before, after }) => {
+  let own, admin, bob
+  const status = async p => (await p).status, list = async () => (await admin.get('/Backup')).json
+  // What an open app hears, and when it is hung up on. Then the server is away, and comes back.
+  const listen = async () => { const w = new WebSocket(`${own.url.replace('http', 'ws')}/socket?ApiKey=${admin.token}&deviceId=${admin.device}`), heard = []; let ended; const over = new Promise(ok => { ended = ok }); w.onmessage = m => heard.push(JSON.parse(m.data).MessageType); w.onclose = ended; await new Promise((ok, no) => { w.onopen = ok; w.onerror = no }); await until('hello', () => heard.length); return { heard, over } }
+  const back = async () => { await until('the server is back', async () => (await fetch(`${own.url}/System/Info/Public`).catch(() => null))?.status === 200, 20000); assert.equal((await admin.get('/Users/Me')).status, 200) }
+  before(async () => { const s = await readyServer(); own = s.server; admin = s.admin; await admin.post('/Users/New', { Name: 'bob', Password: 'bob-Pass1' }); bob = await admin.anon('bob').as('bob', 'bob', 'bob-Pass1') }); after(async () => { if (own?.running) await own.close() })
+
+  test('SYS-7403 SYS-7404 DIFF-749 a backup, and back to it', async () => {
+    assert.deepEqual(await list(), []); for (const [m, p] of [['get', ''], ['get', '/Manifest?path=x'], ['post', '/Create'], ['post', '/Restore']]) assert.equal(await status(bob[m](`/Backup${p}`, m === 'post' ? { ArchiveFileName: 'x' } : undefined)), 403, p)
+    const film = await admin.movie('Long Drift'), all = { Metadata: true, Trickplay: true, Subtitles: true, Database: true }, r = await admin.post('/Backup/Create', all); assert.equal(r.status, 200); const { DateCreated, Path, Options, ...rest } = r.json, name = Path.split('/').at(-1)
+    assert.ok(Math.abs(Date.now() - Date.parse(DateCreated)) < 60000); assert.ok(existsSync(Path) && statSync(Path).size > 1000); assert.deepEqual(Object.keys(rest), ['ServerVersion', 'BackupEngineVersion']); assert.deepEqual(Options, differs({ jellyfin: all, peebee: { Metadata: false, Trickplay: false, Subtitles: false, Database: true } }))
+    assert.deepEqual((await list()).map(b => b.Path), [Path]); for (const p of [Path, name]) assert.deepEqual((await admin.get(`/Backup/Manifest?path=${encodeURIComponent(p)}`)).json, r.json)
+    for (const [p, code] of [['none.zip', 404], ['../../peebee.db', 404], ['/etc/passwd', 404], ['', 400]]) { assert.equal(await status(admin.get(`/Backup/Manifest?path=${encodeURIComponent(p)}`)), code, p); assert.equal(await status(admin.post('/Backup/Restore', { ArchiveFileName: p })), code, p) }
+    // What happens after it is undone, and what was before it stays.
+    await admin.watched(film.Id); await admin.post('/Users/New', { Name: 'late', Password: 'late-Pass1' }); const { over } = await listen()
+    assert.equal(await status(admin.post('/Backup/Restore', { ArchiveFileName: name })), 204); await over; await back()
+    assert.deepEqual((await admin.get('/Users')).json.map(u => u.Name).sort(), ['bob', USER].sort()); assert.equal((await admin.state(film.Id)).Played, false); assert.equal((await bob.get('/Users/Me')).status, 200); assert.equal((await admin.movies()).TotalRecordCount, 5); assert.deepEqual((await list()).map(b => b.Path), [Path])
+    if (TARGET === 'jellyfin') return
+    const left = readdirSync(own.dir).filter(f => /^replaced-.*db$/.test(f)); assert.equal(left.length, 1); assert.equal(statSync(Path).mode & 0o077, 0)
+    // Damage in the middle of it is found before anything ends.
+    const f = openSync(Path, 'r+'); writeSync(f, Buffer.alloc(8192, 7), 0, 8192, 8192); closeSync(f); const { heard } = await listen(); assert.equal(await status(admin.post('/Backup/Restore', { ArchiveFileName: name })), 409); assert.deepEqual(heard, ['ForceKeepAlive']); assert.match(own.log, /can't go back to .*damaged/); await back()
+  })
+  test('SYS-7405 DIFF-748 restart and shutdown', async () => {
+    assert.equal(await status(bob.post('/System/Shutdown')), 403); if (TARGET === 'peebee') assert.equal(await status(bob.post('/System/Restart')), 403)
+    assert.equal((await admin.get('/System/Info')).json.CanSelfRestart, true); const film = await admin.movie('Red Tide'), pid = own.proc.pid; await admin.watched(film.Id)
+    const one = await listen(); assert.equal(await status(admin.post('/System/Restart')), 204); await one.over; assert.ok(one.heard.includes('ServerRestarting'), one.heard.join()); await back(); assert.equal((await admin.state(film.Id)).Played, true); assert.equal(own.proc.pid, pid)
+    // Nothing stays open from before, however often that is.
+    if (TARGET === 'peebee') { const open = () => readdirSync(`/proc/${pid}/fd`).length; const once = open(); for (let i = 0; i < 9; i++) { const { over } = await listen(); await admin.post('/System/Restart'); await over; await back() } await until('nothing is left open', () => open() < once + 9, 5000) }
+    // A film that is being sent is cut off, and nobody waits for it.
+    const two = await listen(); assert.equal(await status(admin.post('/System/Shutdown')), 204); await two.over; assert.ok(two.heard.includes('ServerShuttingDown'), two.heard.join()); await own.exited; assert.equal(own.proc.exitCode, 0); await own.start(); assert.equal((await admin.state(film.Id)).Played, true)
+  })
+  test('SYS-7406 DIFF-7400 an app sends its log', async () => {
+    const send = async (who, body) => { const r = await fetch(`${own.url}/ClientLog/Document`, { method: 'POST', headers: { Authorization: deviceHeader('bob', who?.token), 'Content-Type': 'text/plain' }, body }); return [r.status, r.status === 200 ? (await r.json()).FileName : ''] }, logs = async () => (await admin.get('/System/Logs')).json.map(l => l.Name).filter(n => n.startsWith('upload_'))
+    const [code, name] = await send(bob, 'it went wrong\nhere'); assert.equal(code, 200); assert.match(name, /^upload_e2e_1\.0\.0_\d{14}_[0-9a-f]{32}\.log$/); assert.deepEqual(await logs(), [name]); assert.equal((await admin.get(`/System/Logs/Log?name=${name}`)).text, 'it went wrong\nhere'); assert.equal(await status(bob.get('/System/Logs')), 403)
+    assert.deepEqual([(await send(null, 'x'))[0], (await send(bob, 'x'.repeat(1000001)))[0]], [401, 413]); for (let i = 0; i < 24; i++) await send(bob, `${i}`); assert.equal((await logs()).length, differs({ jellyfin: 25, peebee: 20 }))
+    const c = (await admin.get('/System/Configuration')).json; assert.equal(c.AllowClientLogUpload, true); await admin.post('/System/Configuration', { ...c, AllowClientLogUpload: false }); assert.equal((await send(bob, 'x'))[0], 403); await admin.post('/System/Configuration', c); assert.equal((await send(bob, 'x'))[0], 200)
+  })
+})
+
 describe('who may call what', 60000, ({ test, before }) => {
   before(filled)
   test('AUTH-11 every call, by everybody', async () => {
@@ -2432,10 +2477,11 @@ describe('who may call what', 60000, ({ test, before }) => {
     const user = await api.as('caller', 'caller', password), admin = await api.as('caller-admin'), ended = await api.as('caller-ended')
     assert.equal((await ended.post('/Sessions/Logout')).status, 204)
     const about = { film: (await api.movie('Red Tide')).Id, show: (await api.show()).Id, none: NOWHERE }, madeUp = 'f'.repeat(32), wrong = [], jellyfin = TARGET === 'jellyfin'
-    for (const [call, { who: may, at, body = () => ({}) }] of Object.entries(CALLS)) {
+    for (const [call, { who: may, at, body = () => ({}), dry }] of Object.entries(CALLS)) {
       const method = call.split(' ')[0]
       const ask = async (what, a, who, { whose = a.userId ?? admin.userId, key, method: m = method, ...o } = {}) => {
         const other = who !== 'stranger' && whose !== a.userId, c = { ...about, me: whose }, path = at(c)
+        if (dry && (jellyfin || verdict(call, who, other, jellyfin) === 'in')) return
         // Jellyfin passes over a `userId` that a call has no use for.
         if (jellyfin && other && !path.includes(whose)) return
         const more = [...(other && !path.includes(whose) ? [`userId=${whose}`] : []), ...(key ? [`ApiKey=${key}`] : [])].join('&')
@@ -2555,12 +2601,18 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
   })
-  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways', async () => {
-    const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), want = {
+  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 shows kept in other ways', async () => {
+    const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), bare = differs({ jellyfin: undefined, peebee: 1 }), want = {
       Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
       Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
+      Sierra: { 'Sierra.Part.1': [bare, 1], 'Sierra.Part.2': differs({ jellyfin: null, peebee: [1, 2] }) },
       Romeo: { '[Grp] Romeo - 05 [1080p][ABCD1234]': [differs({ jellyfin: undefined, peebee: 1 }), 5], 'Season 1/[Grp]_Romeo_-_06_(720p)': [1, 6], 'Season 1/[Grp] Romeo - 07v2': [1, 7] },
       Tango: { 'Tango Season 2/03': [2, 3], 'Tango Season 2/Tango S01E05': [differs({ jellyfin: 1, peebee: 2 }), 5] },
+      Uniform: { '2024/Uniform.2024.03.05': [2024, undefined, undefined, 2024], '2024/Uniform - 2024-03-06 - Guest': [2024, undefined, undefined, 2024], '2023/Uniform S2023E01': [2023, 1] },
+      Victor: { 'Victor.2024.03.05': [bare, undefined, undefined, 2024], '06.03.2024': [bare, undefined, undefined, 2024] },
+      Whiskey: { 'Whiskey 1of3': [bare, 1], 'Whiskey 2of3': [bare, 2] }, Xray: { 'Xray Part 1 - Dawn': [bare, 1], 'Xray Part 2 - Dusk': [bare, 2] }, Yankee: { 'Yankee Part One': [bare], 'Yankee Part Two': [bare] },
+      'Zulu [tvdbid-1]': { 'Season 1/Zulu 16': [1, 16], 'Season 1/Zulu - 17': [1, 17], 'Season 1/Another - 18': [1, 18], 'Season 1/Another - 19 - Name': [1, 19] },
+      'Hotel.Bravo.S01.720p.WEB': { 'Hotel.Bravo.S01E01.720p': [1, 1] }, 'Hotel Charlie Season 1': { 'Hotel Charlie S01E01': [1, 1] }, 'Hotel.D.E.L.T.A': { 'Season 1/D S01E01': [1, 1] },
       Quebec: { 'Season 1/Quebec S01E01-E02': [1, 1, 2], 'Season 1/Quebec S01E03E04': [1, 3, 4], 'Season 1/Quebec 1x05-06': [1, 5, 6], 'Season 1/Quebec S01E07-S01E08': [1, 7, differs({ jellyfin: undefined, peebee: 8 })], 'Season 1/Quebec S01E09-x264': [1, 9, differs({ jellyfin: 264, peebee: undefined })], 'Season 1/Quebec S01E10-1080p': [1, 10] },
     }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
     for (const [f] of flat) { mkdirSync(dirname(join(shows, f)), { recursive: true }); copyFileSync(clip, join(shows, f)) }
@@ -2569,7 +2621,8 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     try {
       const here = async () => (await api.items('recursive=true&includeItemTypes=Episode&fields=Path')).Items.filter(e => e.Path.startsWith(shows))
       await scan(api, 'the kept shows', async () => { const e = await here(); return e.length >= listed.length && e.every(e => e.RunTimeTicks > 0) })
-      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber, e.IndexNumberEnd]])), plain(listed.map(([f, n]) => [f, [n[0], n[1], n[2]]])))
+      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber, e.IndexNumberEnd, e.ProductionYear]])), plain(listed.map(([f, n]) => [f, [n[0], n[1], n[2], n[3]]])))
+      const called = (await api.items('recursive=true&includeItemTypes=Series&fields=Path')).Items.filter(s => s.Path.startsWith(shows)).map(s => s.Name); for (const n of ['Hotel Bravo', 'Hotel Charlie', 'Hotel D.E.L.T.A']) assert.ok(called.includes(n), `${n} in ${called}`)
     } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
   })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {

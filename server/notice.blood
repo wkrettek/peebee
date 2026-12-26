@@ -17,6 +17,8 @@ pub shareable extern service Kernel {
     fn watch(fd: i32, path: std.ffi.CStr, what: u32) -> i32 fails { std.os.Errno } = "inotify_add_watch";
     fn forget(fd: i32, folder: i32) -> i32 fails { std.os.Errno } = "inotify_rm_watch";
     fn room(path: std.ffi.CStr, mut out: Room) -> i32 fails { std.os.Errno } = "statvfs";
+    /// Has the system end us after so many seconds, or never with 0.
+    fn alarm(seconds: u32) -> u32 = "alarm";
 }
 
 // What the system can tell, from <sys/inotify.h>.

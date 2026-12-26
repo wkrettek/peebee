@@ -334,6 +334,21 @@ describe('hard days', { concurrency: false }, () => {
     } finally { for (const [i, n] of ['LD_PRELOAD', 'FAULTS'].entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
 
+  test('SYS-7404 SYS-7405 a backup and a restart on a full disk, and with a drive that hangs', { timeout: 60000 }, async () => {
+    const before = ['LD_PRELOAD', 'FAULTS', 'HANGS'].map(n => [n, process.env[n]]), far = mkdtempSync(join(tmpdir(), 'far-')); process.env.HANGS = far; const disk = failingDisk()
+    try {
+      await withServer(async (api, server) => {
+        const back = n => until('the server is back', async () => (await fetch(`${server.url}/System/Info/Public`).catch(() => null))?.status === 200 && server.log.split('peebee: http://').length > n, 10000), post = async (path, body) => (await api.post(path, body)).status, name = (await api.post('/Backup/Create', {})).json.Path.split('/').at(-1)
+        // It isn't the backup's fault, and nothing ends because of it.
+        disk('full'); assert.equal(await post('/Backup/Create', {}), 500); assert.equal(await post('/Backup/Restore', { ArchiveFileName: name }), 500); assert.doesNotMatch(server.log, /damaged/); assert.equal(await post('/System/Restart'), 204); await back(2); assert.equal((await api.get('/Users/Me')).status, 200)
+        disk(); await until('saving again', async () => await post(`/DisplayPreferences/x?userId=${api.userId}&client=w`, { CustomPrefs: {} }) === 204, 5000)
+        // A scan is stuck with the drive for ever, and with it the old server. Whoever started it sees it fail, and starts it again.
+        mkdirSync(join(far, 'Far (2001)')); copyFileSync(clip, join(far, 'Far (2001)', 'Far (2001).mp4')); assert.equal((await addLibrary(api, 'Far', 'movies', far)).status, 204); disk('hanging'); await api.post('/Library/Refresh'); await until('the scan hangs', () => /faults: drive blocked/.test(server.log), 5000); const began = Date.now()
+        assert.equal(await post('/System/Restart'), 204); await server.exited; assert.equal(server.proc.signalCode, 'SIGALRM'); assert.ok(Date.now() - began < 25000); disk(); await server.start(); assert.equal((await api.get('/Users/Me')).status, 200)
+      })
+    } finally { disk(); rmSync(far, { recursive: true, force: true }); for (const [n, v] of before) if (v === undefined) delete process.env[n]; else process.env[n] = v }
+  })
+
   test('HARD-1202 HARD-1203 films that come while the disk fails, and a start that is impossible', async () => {
     const names = ['LD_PRELOAD', 'FAULTS', 'FAULTS_FOLDER'], before = names.map(n => process.env[n])
     const disk = failingDisk(), films = mkdtempSync(join(tmpdir(), 'wide-'))

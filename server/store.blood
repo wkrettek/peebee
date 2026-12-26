@@ -342,6 +342,8 @@ pub struct State {
     priv broken: bool = false, priv next_try: u64 = 0
     /// When the next copy of the database is due.
     pub copy_at: Option<u64> = .None
+    /// Set once an administrator wants the server to end.
+    pub end: Option<backup.End> = .None
     /// Whether the owner knows.
     priv said: bool = false
     /// When to look again at `again_in`, or at everything if that is empty, and how often that was done in a row.
@@ -390,6 +392,8 @@ pub struct State {
     pub port: u16 = 0
     /// The sign-ins that have opened a socket, and what those users' sockets should hear of: see `live.blood`.
     pub ears: Vec<Id> = [], pub changed: Vec<(Id, Id)> = [], pub told: u64 = 0
+    /// A number of this start of the server, so that what it tells isn't taken for what an earlier one told.
+    pub start: Id
     /// Who watches together, and what their sockets should hear of it: see `together.blood`.
     pub groups: Vec<together.Group> = [], pub to_say: Vec<live.News> = []
 }
@@ -452,7 +456,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     if sql"SELECT value FROM settings WHERE name = 'layout'".scalar_opt<str>()? != .Some(layout()) { let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('layout', ${layout()})".exec()? }
     let server = stored(made_once("server", 16)?)?
     let secret = Secret { key: std.enc.hex_decode_vec(made_once("secret", 32)?) ?? fail sql.Error.Decode }
-    let st = State { server, secret }
+    let st = State { server, secret, start: Id.random()? }
     st.ready = sql"SELECT value FROM settings WHERE name = 'ready'".scalar_opt<str>()? is .Some(_)
     for r in move sql"SELECT id, name, hash, admin, prefers, rights FROM users".query_as<UserRow>()? {
         st.users.push(User { id: stored(r.id)?, name: r.name, hash: r.hash, admin: r.admin != 0, prefers: std.json.decode<first.Settings>(r.prefers) ?? first.Settings {}, rights: limits(r.rights)? })

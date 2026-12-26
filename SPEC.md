@@ -87,6 +87,9 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-745 | A resume point is set to begin after 200% of a film | saves it | 400 | Nothing could be resumed any more |
 | DIFF-746 | Stopping a task that isn't running | 500 | 204, nothing happens | It may just have finished |
 | DIFF-747 | The tasks there are | twenty, most of them for what Peebee does by itself or doesn't have | the scan of the libraries | A button that does nothing helps nobody |
+| DIFF-748 | Somebody who isn't an administrator restarts the server from the same computer | does it | 403 | Everybody's film would stop |
+| DIFF-749 | A backup is made with posters and previews too | puts them in | holds only the database, and says so | Previews are made again, and posters are files beside it |
+| DIFF-7400 | Apps send their logs, again and again | keeps all of them | keeps the last twenty | Anybody who is signed in could fill the disk |
 | DIFF-750 | A playlist with films that someone may not see | shows them | leaves them out | A limit that a playlist gets around is none |
 | DIFF-751 | Someone else's private playlist, in `/Items?ids=` | gives its name | leaves it out | It is private |
 | DIFF-752 | A new collection with the name of one there is | empties that one and puts the new films in | is a second one | Nobody asked for the first to go |
@@ -136,6 +139,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-1162 | Several videos in a film's folder that has a year, such as `Red Tide (2019)/making of.mkv` | each is a film of its own | only the film is listed | The folder says that it is one film, as in DIFF-777 |
 | DIFF-1163 | `S01E07-S01E08`, and `S01E09-x264` | one episode, and the episodes 9 to 264 | the episodes 7 and 8, and one episode | That is what they mean |
 | DIFF-1164 | A file that names another season than its folder, such as `Season 2/Show S01E05` | is listed in season 2, but says it is in season 1 | is in season 2 | Both can't be right, and people look for it where they put it |
+| DIFF-1166 | A short series of which the files are called nothing but `Name.Part.1` and `Name.Part.2` | one episode in two parts | two episodes | They have an evening each |
 | DIFF-1165 | A folder inside a film's folder that has a year, when the inner one names no year or the same film, such as `Red Tide (2019)/Bonus Disc` or `Red Tide (2019)/Red.Tide.2019.1080p` | is a film called "Bonus Disc", or the same film once more | isn't listed | It goes with the film. A sequel in there says its own year |
 | DIFF-1180 | A signed-in device sends one current password after another, to change it | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, as for signing in | A borrowed device, or a stream's address that got out, has a sign-in but not the password. It mustn't lead to it |
 | DIFF-1181 | An administrator repeats a setup call once setup is finished | answers it | 401 | Setup is over for everybody (SETUP-3). Users have calls of their own |
@@ -275,6 +279,10 @@ names, users and what anyone watches are never sent.
 | SYS-7400 | An administrator can see what happened (`/System/ActivityLog/Entries`): who signed in or out, from which address and on which device, which sign-ins failed, who watched or downloaded what, and which users came, went or got another password. The newest comes first, and it can be searched, sorted and read in parts. It goes after 30 days, or as many as `ActivityLogRetentionDays` says. |
 | SYS-7401 | A failed sign-in is only written down if there is such a user, because people type their password in the wrong box. No password and no token is ever in there, nor in the log. |
 | SYS-7402 | The log goes to whoever started the server, as before, and to a file for each day in `log`, in the data folder. Only the server's user may read them. An administrator can list and read those of the last three days (`/System/Logs`). |
+| SYS-7403 | An administrator can make a backup of the database (`/Backup/Create`), and see which there are (`/Backup`), also those that the server makes by itself. One that was made by hand stays until somebody deletes it. |
+| SYS-7404 | An administrator can go back to one of them (`/Backup/Restore`). It is read through first, and a damaged one is refused while everything goes on. Then the server begins anew with it, within seconds, and what was there is only moved aside. |
+| SYS-7405 | An administrator can restart the server and shut it down (`/System/Restart`, `/System/Shutdown`). Open apps are told first, and everything is saved. |
+| SYS-7406 | Whoever is signed in can send the log of their app (`/ClientLog/Document`), up to 1 MB, unless an administrator has switched that off. Administrators find it beside the server's own. |
 | SYS-2900 | `peebee --report` prints what helps to find a fault, to send along with it: version and build, system, ffmpeg, the kind of each drive and the room left, how many films, users and devices there are, how long the server has run and how much memory it took, and what the log complained about in the last three days. It works while the server runs and when it doesn't start. No name of a film, file, folder, person or device is in it, no address and no token, and it isn't sent anywhere. |
 | SYS-2901 | When something keeps everybody waiting for longer than 100 ms, the log says for how long and which call it was, at most once in ten seconds, and the report lists the last of those. |
 
@@ -467,8 +475,11 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
 | SHOW-1130 | A show is started once one of its episodes is, however short a while. "Next up" then gives that episode. |
+| SHOW-14 | A show of every day may name its files by the day, such as `Name.2024.03.05`, `Name - 2024-03-05` or `Name.05.03.2024`. They have that year and no number. A folder called by a year, right in a show's own, is that season. |
+| SHOW-15 | A show whose files name neither a season, a number nor a day has all of them as episodes. |
+| SHOW-16 | A show's name leaves out the season and what follows it, and has spaces for dots, as in `Fin.Tales.S01.1080p.WEB`. |
 | SHOW-10 | "Next up" has an episode that was stopped halfway, also when it is the first of its show. `enableResumable=false` leaves those out, and `nextUpDateCutoff` shows not watched since then. |
-| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
+| SHOW-6 | Episode files named in other common ways are numbered too: `1x02`, `S01.E02`, `Episode 2`, `Ep 2`, `E02`, `02 - Name`, `Name - 02`, `1of3`, `Part 2`, and the show's name with a number. In a show's own folder without a season, they are in season 1. |
 | SHOW-7 | A video in a season folder that has no number we can tell is still listed, after the others. |
 | SHOW-8 | Episodes can start from a given one, or be only a given one and those beside it. None are ever missing, so asking for missing ones gives none. |
 | SHOW-9 | A season's folder may also be called `Season1`, `Season 2 (2011)`, `Season 03 - Name`, `Series 4`, `5`, `6th Season`, `Show.S07.1080p.WEB`, or the word for it in another language, such as `Staffel 8` or `Säsong 9`. |
@@ -632,7 +643,7 @@ An app can keep a WebSocket open at `/socket?ApiKey=...`, to hear of changes mad
 | ID | Behaviour |
 |---|---|
 | LIVE-1 | The socket needs a sign-in. An ordinary request to its address is 404. |
-| LIVE-2 | The first message, `ForceKeepAlive`, says within how many seconds the app must send something. A `KeepAlive` is answered with one. |
+| LIVE-2 | The first message, `ForceKeepAlive`, says within how many seconds the app must send something. A `KeepAlive` is answered with one. No two messages have the same `MessageId`, even after the server was restarted: some apps pass over what they have had. |
 | LIVE-3 | When something is watched, stopped, marked or made a favourite, every socket of that user hears it, with the new state of the item and of its season. Nobody else does. |
 | LIVE-4 | Signing out closes that sign-in's sockets. A password change and a deleted user do the same. |
 | LIVE-5 | Broken messages, and connections that vanish, harm nobody else. |
@@ -838,7 +849,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
 | APP-16 | A show's page lists its seasons and episodes in order. Choosing an episode opens its page. |
-| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. It is fetched as large as the screen shows it. |
+| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
 ### Playing
@@ -939,6 +950,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3493 | While the film is paused, our own player begins the jump as soon as the slider is pressed, and shows it when it is let go. Until then the picture stays. Let go somewhere else, it goes there. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
 | APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. |
+| APP-4730 | Once a film's page has been open for 300 ms, our own player gets the film ready, up to the first picture that Play will show. Nothing is seen or heard of it, the server isn't told that anything plays, and it needn't convert anything. Leaving the page ends it, also while the server keeps it waiting, and the next film plays as ever. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |

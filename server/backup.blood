@@ -1,0 +1,108 @@
+/// Backups that an administrator makes and goes back to, and restarting and stopping the server.
+///
+/// A backup is a copy of the database, like those that the server makes by itself. To go back to one, the server ends
+/// as if it was told to stop, and begins anew in the same process.
+namespace peebee.backup
+
+/// Why the server ends. `Again` may name a copy that takes the place of the database first.
+pub enum End { Stop, Again(Option<str>) }
+
+/// What Jellyfin's API calls the way in which a backup is made.
+priv const WAY: str = "1.0.0"
+
+pub fn route(a: peebee.Ask, mut st: peebee.State) -> Option<peebee.Answer> needs { std.sys.Fs } fails { peebee.Refuse } {
+    match a.route {
+        "GET backup" => {
+            let _ = a.admin()?
+            let j = peebee.J.new()
+            j.open("[")
+            for (name, made) in peebee.copies.all(st.data) { about(mut j, st.data, name, made) }
+            j.close("]")
+            .Some(j.reply())
+        }
+        "GET backup/manifest" => {
+            let _ = a.admin()?
+            let j = peebee.J.new()
+            let (name, made) = find(st.data, a.q("path") ?? "")?
+            about(mut j, st.data, name, made)
+            .Some(j.reply())
+        }
+        "POST system/restart" => {
+            let _ = a.admin()?
+            end(mut st, move .Again(.None))
+            .Some(peebee.status(204))
+        }
+        "POST system/shutdown" => {
+            let _ = a.admin()?
+            end(mut st, move .Stop)
+            .Some(peebee.status(204))
+        }
+        _ => .None
+    }
+}
+
+/// What takes long, for another thread: making a backup, and looking at one before the server goes back to it.
+pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, std.sys.IoError } {
+    let _ = a.admin()?
+    let v = peebee.body_of(req)?
+    if !v.is_object() { fail peebee.Refuse { status: 400 } }
+    // Whoever writes to the database holds the state, so nothing changes while it is copied.
+    let data = std.sync.Shared.with_mutex(state) { mut st =>
+        if a.route == "POST backup/create" { peebee.copies.begin_by_hand(st.data)? }
+        st.data.clone()
+    }
+    if a.route == "POST backup/create" {
+        let name = peebee.copies.finish_by_hand(data) catch {
+            peebee.copies.Lost { why } => {
+                std.sys.Stdio.eprintln("peebee: $why")
+                fail peebee.Refuse { status: 500 }
+            }
+            std.sys.IoError { path, kind } => fail std.sys.IoError { path, kind }
+        }
+        let j = peebee.J.new()
+        let (name, made) = find(data, name)?
+        about(mut j, data, name, made)
+        return j.reply()
+    }
+    let (name, _) = find(data, peebee.field(v, "ArchiveFileName"))?
+    if !peebee.copies.is_good(data, name)? {
+        std.sys.Stdio.eprintln("peebee: can't go back to $data/copies/$name, because it is damaged")
+        fail peebee.Refuse { status: 409 }
+    }
+    std.sync.Shared.with_mutex(state) { mut st => end(mut st, move .Again(.Some("$data/copies/$name"))) }
+    peebee.status(204)
+}
+
+/// The copy that is meant by its name, or by where it is.
+priv fn find(data: str, path: str) -> (str, i64) needs { std.sys.Fs } fails { peebee.Refuse } {
+    if path.is_empty() { fail peebee.Refuse { status: 400 } }
+    for (name, made) in peebee.copies.all(data) { if path == name || path == "$data/copies/$name" { return (name.clone(), made) } }
+    fail peebee.Refuse { status: 404 }
+}
+
+priv fn about(mut j: peebee.J, data: str, name: str, made: i64) {
+    j.open("{")
+    j.s("ServerVersion", peebee.system.VERSION)
+    j.s("BackupEngineVersion", WAY)
+    j.s("DateCreated", std.time.format_rfc3339(std.time.Timestamp { ns: made }))
+    j.s("Path", "$data/copies/$name")
+    j.key("Options")
+    j.open("{")
+    j.all(["Metadata", "Trickplay", "Subtitles"], false)
+    j.b("Database", true)
+    j.close("}")
+    j.close("}")
+}
+
+/// Tells every open app that the server ends, and has it end once they were told.
+priv fn end(mut st: peebee.State, move how: End) {
+    let kind = if how is .Stop { "ServerShuttingDown" } else { "ServerRestarting" }
+    st.end = .Some(how)
+    for t in st.ears.clone() {
+        let j = peebee.J.new()
+        peebee.live.begin(mut j, kind, mut st)
+        j.put("null")
+        j.close("}")
+        st.to_say.push(.Say { token: t, text: j.text_of() })
+    }
+}
