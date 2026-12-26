@@ -107,20 +107,27 @@ priv fn made_at(data: str) -> Option<i64> needs { std.sys.Fs } {
 }
 priv fn changed(path: str) -> i64 needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return 0).modified.ns }
 
-/// Makes the copy of the day, unless nothing has changed since the last. Only the thread that writes to the database
-/// may ask for it, so that nothing changes meanwhile. The copy is read through once before an older one goes: damage
-/// that nobody has noticed must not drive the good ones out. For 30 MB that is a tenth of a second in all.
-pub fn daily(data: str) needs { std.sys.Fs, std.sys.Clock } fails { Lost, std.sys.IoError } {
+/// Begins the copy of the day, unless nothing has changed since the last, and says whether it did. Only the thread that
+/// writes to the database may ask for it, so that nothing changes meanwhile. [[finish]] does the rest.
+pub fn begin(data: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = "$data/copies"
     if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
-    if made_at(data) is .Some(made) && std.num.max(changed("$data/peebee.db"), changed("$data/peebee.db-wal")) <= made { return }
+    if made_at(data) is .Some(made) && std.num.max(changed("$data/peebee.db"), changed("$data/peebee.db-wal")) <= made { return false }
     let raw = "$dir/unfinished"
-    defer for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$raw$end") ?? () }
     // Nothing waits for the disk here. If the power goes in the next seconds, there are the older ones.
     for end in ["", "-wal"] {
         std.sys.Fs.remove("$raw$end") ?? ()
         if std.sys.Fs.exists("$data/peebee.db$end")? { let _ = std.sys.Fs.copy_file("$data/peebee.db$end", "$raw$end")? }
     }
+    true
+}
+
+/// Reads through what [[begin]] made, once, before an older copy goes: damage that nobody has noticed must not drive
+/// the good ones out. That takes ten times as long as copying, a second for 200,000 films, and any thread may do it.
+pub fn finish(data: str) needs { std.sys.Fs, std.sys.Clock } fails { Lost, std.sys.IoError } {
+    let dir = "$data/copies"
+    let raw = "$dir/unfinished"
+    defer for end in ["", "-wal", "-shm"] { std.sys.Fs.remove("$raw$end") ?? () }
     let said = try { provide { sql.sqlite.Open(raw, .{}) } { sql"PRAGMA integrity_check".scalar<str>()? } }
     if said != .Ok("ok") { fail Lost { why: "the database in $data is damaged on the disk. Until the server is restarted everything works, and then it will not start. ${advice(data, newest(data)?)}" } }
     let to = "$dir/peebee-${day()}.db"
@@ -159,15 +166,15 @@ test "a copy only if something has changed, and it can be read" {
         defer std.sys.Fs.remove_tree(data) ?? ()
         provide { sql.sqlite.Open("$data/peebee.db", .{}) } { sql.exec_script("CREATE TABLE t(n INTEGER); INSERT INTO t VALUES(7);")? }
         assert due_in(data) == SOON_NS
-        daily(data)?
+        if begin(data)? { finish(data)? }
         let first = newest(data)? ?? ""
-        daily(data)?
+        if begin(data)? { finish(data)? }
         assert names_in("$data/copies")? == [first.clone()] && due_in(data) > DAY_NS - 60_000_000_000
         provide { sql.sqlite.Open("$data/copies/$first", .{}) } { assert sql"SELECT n FROM t".scalar<i64>()? == 7 }
         // Older than what it is a copy of.
         std.sys.Fs.rename("$data/copies/$first", "$data/copies/peebee-2020-01-01T00-00-00.db")?
         provide { sql.sqlite.Open("$data/peebee.db", .{}) } { sql.exec_script("INSERT INTO t VALUES(8);")? }
-        daily(data)?
+        if begin(data)? { finish(data)? }
         let names = names_in("$data/copies")?
         assert names.len() == 2 && names[1] == "peebee-2020-01-01T00-00-00.db"
         provide { sql.sqlite.Open("$data/copies/${names[0]}", .{}) } { assert sql"SELECT count(*) FROM t".scalar<i64>()? == 2 }
