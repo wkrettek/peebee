@@ -59,6 +59,7 @@ af60337e5b5e7ed0 LIB-1 added libraries are listed with their kind and folders
 026cf121b7bb1529 LIB-2 a folder that does not exist is refused
 269225a2ffbb1cac LIB-7 names and years come from the folders
 d078c29301828c83 SYS-3 paths ignore case and IDs may have dashes
+78de91a4b7a45b40 SYS-1220 a long list is compressed for those who take it
 5c5d5c4694d44b49 SYS-4 a malformed ID is 400
 6d9ef7917326a2f9 BROWSE-1 libraries appear as views
 830ec64b41fbfeac BROWSE-2 a library lists its own children
