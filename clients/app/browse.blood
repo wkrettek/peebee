@@ -531,7 +531,8 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
         for n in 0..lines.len() {
             v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
                 for b in lines[n].0..lines[n].1 {
-                    button(mut v, keys[b], labels[b], match keys[b] {
+                    // Whoever has begun it wants to go on, and the first one is that.
+                    any_button(mut v, keys[b], labels[b], b == 0, match keys[b] {
                         "resume" => .Play { id: i.id.clone(), from: i.position }
                         "play" => .Play { id: i.id.clone(), from: 0 }
                         "played" => .Flip { id: i.id.clone(), what: .Played }
