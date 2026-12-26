@@ -87,6 +87,19 @@ try {
     execFileSync(process.env.CC ?? 'cc', ['-std=c17', '-O2', '-o', pressure, join(root, 'clients/film/try/pressure.c')])
     const plain = join(dir, 'plain.mkv'), indexed = join(dir, 'indexed.mkv'), unsupported = join(dir, 'unsupported')
     for (const trial of ['late', 'room', 'large-room', 'follow', 'key']) execFileSync(pressure, [REAL, plain, trial], { timeout: 15000 })
+    const avi = join(dir, 'start.avi'), turned = join(dir, 'turned.mov')
+    const fixture = ['-f', 'lavfi', '-i', 'testsrc2=s=512x16:r=25:d=0.8']
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-f', 'lavfi', '-i', 'testsrc2=s=96x64:r=25:d=0.8',
+      '-c:v', 'mpeg4', '-vtag', 'XVID', '-bf', '2', '-g', '12', avi])
+    execFileSync(pressure, [REAL, avi, 'avi-start'], { timeout: 15000 })
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-display_rotation:v:0', '90', '-i', plain,
+      '-map', '0:v', '-c', 'copy', turned])
+    execFileSync(pressure, [REAL, turned, 'turn'], { timeout: 15000 })
+    for (const [trial, top] of [['top', '1'], ['bottom', '0']]) {
+      const fields = join(dir, trial + '.ts')
+      execFileSync('ffmpeg', ['-v', 'error', '-nostdin', ...fixture, '-c:v', 'mpeg2video', '-flags', '+ilme+ildct', '-top', top, fields])
+      execFileSync(pressure, [REAL, fields, trial], { timeout: 15000 })
+    }
     make('snap.mkv', [...h264, '-g', '240', '-x264-params', 'scenecut=0'])
     const marks = films.pop()
     execFileSync(pressure, [REAL, marks, 'snap'], { timeout: 15000 })

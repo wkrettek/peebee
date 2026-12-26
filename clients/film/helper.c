@@ -5,6 +5,7 @@
 #include "sandbox.h"
 #include <pthread.h>
 #include <errno.h>
+#include <math.h>
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/display.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
@@ -271,12 +273,26 @@ typedef struct {
     int64_t origin, time, ahead;
     int draining;
     int retry_serial;
-    unsigned flags;
+    int avi;
+    unsigned flags, rotation;
 } Film;
 
 // FFmpeg also represents full-range 8-bit 4:2:0 as a separate format.
 static unsigned range(int format, enum AVColorRange color_range) {
     return format == AV_PIX_FMT_YUVJ420P ? AVCOL_RANGE_JPEG : color_range;
+}
+
+/* The wire carries clockwise quarter turns. Leave other transforms alone. */
+static unsigned rotation(const uint8_t *data, size_t size, unsigned fallback) {
+    int32_t matrix[9];
+    if (size < sizeof matrix) return fallback;
+    memcpy(matrix, data, sizeof matrix);
+    if ((double)matrix[0] * matrix[4] <= (double)matrix[1] * matrix[3]) return fallback;
+    double angle = -av_display_rotation_get(matrix);
+    if (!isfinite(angle)) return fallback;
+    long turn = lround(angle / 90);
+    if (fabs(angle - 90 * turn) > 0.5) return fallback;
+    return (unsigned)((turn + 4) % 4) * 90;
 }
 
 static int open_decoder(Film *f, const AVCodec *decoder, int threads) {
@@ -342,11 +358,15 @@ static unsigned announce_sound(const AVFormatContext *s) {
 
 static int discover(Film *f, int announce, int threads) {
     if (!open_film(&f->format, &f->reader)) return 0;
+    f->avi = !strcmp(f->format->iformat->name, "avi");
     const AVCodec *decoder = NULL;
     int index = av_find_best_stream(f->format, AVMEDIA_TYPE_VIDEO, -1, -1, &decoder, 0);
     if (index < 0) return 0;
     f->video = f->format->streams[index];
     AVCodecParameters *p = f->video->codecpar;
+    const AVPacketSideData *transform =
+        av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
+    f->rotation = transform ? rotation(transform->data, transform->size, 0) : 0;
 #ifdef FILM_CHIP
     decoder = chip_decoder(decoder);
 #endif
@@ -366,7 +386,7 @@ static int discover(Film *f, int announce, int threads) {
     pthread_mutex_unlock(&lock);
     put((FilmMessage){ .kind = FILM_KIND, .track_info = {
         .stream = index, .type = FILM_VIDEO, .width = p->width, .height = p->height,
-        .codec = p->codec_tag, .start_us = f->origin, .range = range(p->format, p->color_range),
+        .codec = p->codec_tag, .start_us = f->origin, .range = range(p->format, p->color_range), .rotation = f->rotation,
         .duration_us = f->format->duration == AV_NOPTS_VALUE ? 0 : f->format->duration } });
     unsigned n = announce_sound(f->format);
     pthread_mutex_lock(&lock);
@@ -452,7 +472,14 @@ static int next_frame(Film *f, int seeking) {
          * on the broken packet. Wait for a clean one before resuming. */
         if (missing && !key) continue;
         int64_t pts = f->frame->best_effort_timestamp;
-        if (pts == AV_NOPTS_VALUE) continue;
+        if (pts == AV_NOPTS_VALUE) {
+            // The last delayed AVI picture can have neither PTS nor DTS.
+            if (!f->avi || !f->draining || missing || f->ahead == AV_NOPTS_VALUE ||
+                f->frame->duration <= 0) continue;
+            int64_t duration = av_rescale_q(f->frame->duration, v->time_base, AV_TIME_BASE_Q);
+            if (duration <= 0 || __builtin_add_overflow(f->ahead, duration, &f->ahead)) return NOT_FOUND;
+            return FOUND;
+        }
         int64_t us = av_rescale_q(pts, v->time_base, AV_TIME_BASE_Q);
         if (__builtin_sub_overflow(us, f->origin, &us)) return NOT_FOUND;
         f->ahead = us;
@@ -470,6 +497,7 @@ static int decode_to(Film *f, int64_t target, int before_first, int preview) {
     if (chip_broken) return NOT_FOUND;
 #endif
     f->draining = 0;
+    f->ahead = AV_NOPTS_VALUE;
     avcodec_flush_buffers(f->codec);
     if (f->codec->codec_id == AV_CODEC_ID_HEVC) {
         // FFmpeg 8.1.4 can leave pictures in HEVC's output queue after
@@ -495,7 +523,7 @@ static int decode_to(Film *f, int64_t target, int before_first, int preview) {
             f->flags |= FILM_NEAREST;
             if (f->best->buf[0] && f->time >= 0 && target - f->time <= us - target)
                 return FOUND;
-        } else if (us > target && !before_first) {
+        } else if (us > target && (!before_first || f->best->buf[0])) {
             return f->best->buf[0] ? FOUND : OVERSHOT;
         }
         av_frame_unref(f->best);
@@ -672,6 +700,7 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     /* MP4 indexes keyframes by decode time. With an open GOP a keyframe
      * chosen there can show after the goal. Retry from one keyframe back. */
     int64_t earlier = AV_NOPTS_VALUE;
+    int earlier_first = 0;
     int mov = strstr(s->iformat->name, "mp4") != NULL;
     if (!before_first && mov) {
         const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
@@ -682,6 +711,21 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
         }
     }
     if (seek_to(f, ts, AVSEEK_FLAG_BACKWARD) < 0) return 0;
+    if (!before_first && f->avi) {
+        /* AVI can index the first packet at zero and display the first
+         * picture later. Allow that delay only when we started at its first key. */
+        const AVIndexEntry *first = avformat_index_get_entry(v, 0);
+        const AVIndexEntry *at = avformat_index_get_entry_from_timestamp(v, ts, AVSEEK_FLAG_BACKWARD);
+        before_first = first && at == first && (first->flags & AVINDEX_KEYFRAME);
+        if (!before_first && at && at->timestamp > INT64_MIN + 1) {
+            const AVIndexEntry *prev = avformat_index_get_entry_from_timestamp(v, at->timestamp - 1,
+                                                                              AVSEEK_FLAG_BACKWARD);
+            if (prev) {
+                earlier = prev->timestamp;
+                earlier_first = prev == first && (prev->flags & AVINDEX_KEYFRAME);
+            }
+        }
+    }
     if (slack > 0 && !before_first && (s->duration <= 0 || target < s->duration) &&
         (mov || strstr(s->iformat->name, "matroska"))) {
         int snapped = try_snap(f, ts, target, slack, mov);
@@ -697,7 +741,7 @@ static int jump(Film *f, int64_t target, int64_t hint, int64_t slack) {
     if ((result == OVERSHOT || (result == FOUND && (f->flags & FILM_NEAREST))) &&
         earlier != AV_NOPTS_VALUE && seek_to(f, earlier, AVSEEK_FLAG_BACKWARD) >= 0) {
         f->flags = FILM_FINAL;
-        result = decode_to(f, target, 0, 1);
+        result = decode_to(f, target, earlier_first, 1);
     }
     return result == FOUND;
 }
@@ -708,12 +752,17 @@ static int announce(Film *f, unsigned slot, uint64_t number, int layout, int bit
     AVFrame *p = f->best;
     AVRational sar = av_guess_sample_aspect_ratio(f->format, f->video, p);
     if (sar.num <= 0 || sar.den <= 0) sar = (AVRational){1, 1};
+    const AVFrameSideData *transform = av_frame_get_side_data(p, AV_FRAME_DATA_DISPLAYMATRIX);
+    unsigned turn = transform ? rotation(transform->data, transform->size, f->rotation) : f->rotation;
+    unsigned field = FILM_PROGRESSIVE;
+    if (p->flags & AV_FRAME_FLAG_INTERLACED)
+        field = p->flags & AV_FRAME_FLAG_TOP_FIELD_FIRST ? FILM_TOP_FIRST : FILM_BOTTOM_FIRST;
     return send_record((FilmMessage){ .kind = FILM_PICTURE, .run = f->reader.run, .picture = {
         .picture = number, .slot = slot, .at_us = f->time,
         .duration_us = av_rescale_q(p->duration, f->video->time_base, AV_TIME_BASE_Q),
         .width = p->width, .height = p->height, .layout = layout, .bits = bits,
         .offset = {offset[0], offset[1], offset[2]}, .stride = {stride[0], stride[1], stride[2]},
-        .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace,
+        .sar_num = sar.num, .sar_den = sar.den, .matrix = p->colorspace, .rotation = turn, .field = field,
         .range = range(p->format, p->color_range), .primaries = p->color_primaries, .transfer = p->color_trc,
         .flags = f->flags | ((p->flags & AV_FRAME_FLAG_KEY) ? FILM_KEY : 0)
     } }, f->flags == FILM_KEY);

@@ -942,6 +942,12 @@ picture and another starts playback. Following pictures come in display
 order, only while a slot is free. A new goal stops them. After the last
 picture the helper sends END for that run. Full-range pictures keep
 their original samples and tell the screen to use the full range.
+When an AVI's first picture is later than its reported start, a jump
+before that picture shows it at its actual time and marks it NEAREST.
+The last delayed picture of an AVI can lack a time. If it decodes cleanly,
+its duration gives it the next place after the preceding picture.
+The helper sends a film's quarter-turn to the screen and preserves each
+decoded picture's field order, including top-first and bottom-first.
 
 The Linux software film helper reads only through its inherited socket and
 shared memory. The film socket trial checks that both threads are confined
