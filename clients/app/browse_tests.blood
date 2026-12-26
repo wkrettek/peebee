@@ -119,6 +119,11 @@ test "typing quickly sends one search at a time, and ends with the last" {
     let last = asked(mut a)
     assert last.len() == 1 && last[0].2.ends_with("searchTerm=tr%26")
     a.hear(.Reply { id: last[0].0, status: 200, body: r#"{"Items":[]}"# })
+    // No film and no show. There may still be an episode.
+    assert !screen_of(a).contains("status Nothing found")
+    let more = asked(mut a)
+    assert more.len() == 1 && more[0].2.contains("includeItemTypes=Episode&")
+    a.hear(.Reply { id: more[0].0, status: 200, body: r#"{"Items":[]}"# })
     assert screen_of(a).contains("status Nothing found") && asked(mut a).is_empty()
 }
 
