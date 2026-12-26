@@ -68,7 +68,10 @@ priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f =>
 /// Changes whenever the file or its picture does.
 pub fn etag(i: peebee.Item) -> str {
     let all = "${i.id.hex()} ${i.size} ${i.modified} ${i.poster_modified} ${i.still}"
-    if i.note is .Some(f) { all.push(" ${f.path} ${f.size} ${f.modified}") }
+    if i.note is .Some(f) {
+        all.push(" ${f.path} ${f.size} ${f.modified}")
+        if f.credits is .Some(c) && (!c.genres.is_empty() || !c.studios.is_empty() || !c.people.is_empty()) { all.push(" credits") }
+    }
     for p in i.images { all.push(" ${p.path} ${p.modified}") }
     for b in i.beside { all.push(" ${b.path} ${b.size} ${b.modified}") }
     for v in i.versions { all.push(" ${v.path} ${v.size} ${v.modified} ${v.beside.len()}") }
@@ -190,10 +193,56 @@ priv fn backdrops(i: peebee.Item) -> str {
 /// Like [[picture_tag]], for one of the others.
 pub fn image_tag(p: peebee.Image) -> str { std.enc.hex_str(std.crypto.md5("${p.path} ${p.modified}")) }
 
+/// IDs name a genre, studio or person independently of any one movie.
+priv fn named(mut j: peebee.J, name: str, kind: str, secret: peebee.Secret) {
+    j.s("Name", name)
+    j.id("Id", secret.id(kind, std.text.lower(name)))
+}
+
+priv fn credits(mut j: peebee.J, i: peebee.Item, st: peebee.State, d: Detail) {
+    if !d.has("Genres") && !d.has("Studios") && !d.has("People") { return }
+    let empty = peebee.nfo.Credits {}
+    let c = if i.note is .Some(f) && f.credits is .Some(saved) { saved } else { empty }
+    if d.has("Genres") && !(i.kind is .MusicAlbum | .Audio) {
+        j.raw("Genres", std.json.encode<Vec<str>>(c.genres))
+        j.key("GenreItems")
+        j.open("[")
+        for name in c.genres {
+            j.open("{")
+            named(mut j, name, "genre", st.secret)
+            j.close("}")
+        }
+        j.close("]")
+    }
+    if d.has("Studios") {
+        j.key("Studios")
+        j.open("[")
+        for name in c.studios {
+            j.open("{")
+            named(mut j, name, "studio", st.secret)
+            j.close("}")
+        }
+        j.close("]")
+    }
+    if d.has("People") {
+        j.key("People")
+        j.open("[")
+        for person in c.people {
+            j.open("{")
+            named(mut j, person.name, "person", st.secret)
+            j.s("Role", person.role)
+            j.s("Type", person.kind)
+            j.close("}")
+        }
+        j.close("]")
+    }
+}
+
 /// The same for what apps expect only when they ask for one item.
-priv fn unknown(mut j: peebee.J, id: peebee.Id) {
-    j.lists(["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters", "LockedFields"])
-    j.raw("ProviderIds", "{}")
+priv fn unknown(mut j: peebee.J, id: peebee.Id, told: Option<peebee.edits.Edit> = .None) {
+    j.lists(["RemoteTrailers", "ExternalUrls", "Chapters", "LockedFields"])
+    for key in ["Tags", "Taglines", "ProductionLocations"] { j.raw(key, said(told, key, "[]")) }
+    j.raw("ProviderIds", said(told, "ProviderIds", "{}"))
     j.b("LockData", false)
     j.b("EnableMediaSourceDisplay", true)
     j.s("PlayAccess", "Full")
@@ -201,6 +250,9 @@ priv fn unknown(mut j: peebee.J, id: peebee.Id) {
     j.n("SpecialFeatureCount", 0)
     j.id("DisplayPreferencesId", id)
 }
+
+/// What an administrator said of `key`, or what stands there usually, as JSON.
+priv fn said(told: Option<peebee.edits.Edit>, key: str, usual: str) -> str { if told is .Some(e) { e.said(key) ?? usual.clone() } else { usual.clone() } }
 
 /// Writes the item at `n`. Only what the user has done with it is worked out each time.
 pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detail, mut made: peebee.ready.Pieces) {
@@ -246,11 +298,19 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         peebee.music.details(mut j, i, st, d.has("Genres"))
     } else {
         j.n_opt("ProductionYear", i.year)
-        if d.has("Genres") { j.lists(["Genres", "GenreItems"]) }
     }
+    credits(mut j, i, st, d)
     if d.has("Overview") {
         let plot = i.overview()
         if !plot.is_empty() { j.s("Overview", plot) }
+    }
+    // An episode has its show's.
+    let rated = if i.told is .Some(e) && !e.rating.is_empty() { e.rating.clone() } else if i.series is .Some(id) && st.item(id) is .Some(s) && s.told is .Some(e) { e.rating.clone() } else { "" }
+    if !rated.is_empty() { j.s("OfficialRating", rated) }
+    if i.told is .Some(e) {
+        for key in ["PremiereDate", "CommunityRating", "CriticRating", "Status"] { if e.said(key) is .Some(json) { j.raw(key, json) } }
+        for key in ["OriginalTitle", "CustomRating"] { if d.has(key) && e.said(key) is .Some(json) { j.raw(key, json) } }
+        if d.full && !e.sort.is_empty() { j.s("ForcedSortName", e.sort) }
     }
     j.n_opt("IndexNumber", i.number)
     if i.kind is .Episode && i.number is .Some(n) { j.n_opt("IndexNumberEnd", peebee.names.last_episode(i.name, n)) }
@@ -312,11 +372,11 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
     if d.has("CanDelete") { j.b("CanDelete", false) }
     if i.kind is .Series && d.has("DateLastMediaAdded") { j.s("DateLastMediaAdded", std.time.format_rfc3339(std.time.Timestamp { ns: i.added })) }
     if d.full {
-        unknown(mut j, i.id)
+        unknown(mut j, i.id, i.told)
         if plays { peebee.previews.describe(mut j, i) }
     } else {
         if plays && d.has("Trickplay") { peebee.previews.describe(mut j, i) }
-        if d.has("ProviderIds") { j.raw("ProviderIds", "{}") }
+        if d.has("ProviderIds") { j.raw("ProviderIds", said(i.told, "ProviderIds", "{}")) }
         if d.has("PlayAccess") { j.s("PlayAccess", "Full") }
         if d.has("Settings") {
             j.lists(["LockedFields"])
@@ -325,7 +385,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         if d.has("EnableMediaSourceDisplay") { j.b("EnableMediaSourceDisplay", true) }
         if d.has("DisplayPreferencesId") { j.id("DisplayPreferencesId", i.id) }
         for name in ["SpecialFeatureCount", "LocalTrailerCount"] { if d.has(name) { j.n(name, 0) } }
-        for name in ["Tags", "Taglines", "Studios", "People", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, "[]") } }
+        for name in ["Tags", "Taglines", "RemoteTrailers", "ExternalUrls", "ProductionLocations", "Chapters"] { if d.has(name) { j.raw(name, said(i.told, name, "[]")) } }
     }
     j.close("}")
     // Nothing goes in anywhere, so all of it comes before the cut.
