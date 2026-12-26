@@ -6,22 +6,23 @@ import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } from './lib.mjs'
 import { Person } from './clients.mjs'
+import { openDoor } from './door.mjs'
 import { Eye } from './eye.mjs'
 import { due, film, key, truth } from './films.mjs'
 import { Server } from './server.mjs'
 
 // As long as it has to be asked for.
 process.env.PEEBEE_OWN_PLAYER ??= '1'
-const FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
-let server, person, app, eye
+const LONG = 'line.mp4', FILMS = ['h264.mp4', 'opengop.mkv', 'record.ts', 'vfr.mkv'], named = f => f.replace('.', ' '), dir = mkdtempSync(join(tmpdir(), 'player-'))
+let server, door, person, app, eye
 before(async () => {
-  for (const f of FILMS) { mkdirSync(join(dir, named(f))); symlinkSync(film(f), join(dir, named(f), named(f) + extname(f))) }
+  for (const f of [...FILMS, LONG]) { mkdirSync(join(dir, named(f))); symlinkSync(film(f), join(dir, named(f), named(f) + extname(f))) }
   server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('player'); await addLibrary(api, 'Films', 'movies', dir)
-  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length)
-  person = new Person(server.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
+  await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === FILMS.length + 1)
+  door = await openDoor(server.url); person = new Person(door.url); app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' })
   eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720')
 }, { timeout: 120000 })
-after(async () => { eye?.close(); await person?.leave(); await server?.close(); rmSync(dir, { recursive: true, force: true }) })
+after(async () => { eye?.close(); await person?.leave(); await door?.close(); await server?.close(); rmSync(dir, { recursive: true, force: true }) })
 
 /// Opens a film, does something in it, and goes back to the list.
 const watching = async (name, what) => {
@@ -63,3 +64,28 @@ test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }
   const right = numbers => numbers.filter(s => s.t > at && s.top >= 0), after_ = right(eye.seen), end = t.numbers[due(t.times, to + dot)], start = t.numbers[key(t.keys, due(t.times, to - dot))]
   const first = after_.findIndex(s => s.top >= start && s.top <= end); assert.ok(first >= 0, 'the last place never came'); only(t, after_.slice(first), to, dot); assert.ok(after_.at(-1).t - at < 1000, 'it took over a second')
 }))
+
+test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
+  await app.click(named('h264.mp4'), 'button'); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
+  const { x, y } = await slider(18); eye.seen.length = 0; await eye.press(`move ${x} ${y}`, 'click'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  // The last quarter of a second, when nothing more comes from the helper.
+  const last = truth('h264.mp4').numbers.at(-1); assert.deepEqual(eye.seen.map(s => s.top).filter(n => n > last - 6), [5, 4, 3, 2, 1, 0].map(n => last - n))
+})
+
+test('APP-3497 the server goes away while a film plays, and comes back', { timeout: 60000 }, async () => {
+  // Hardly faster than the film, so that little of it is loaded ahead.
+  door.always({ rate: 5e5 })
+  try {
+    await watching(LONG, async () => {
+      const shown = () => eye.seen.filter(s => s.top >= 0).map(s => s.top), stands = async () => { await eye.still(1000, 30000); await app.see('Loading'); return shown() }
+      await until('it plays', () => shown().length > 24, 5000); eye.seen.length = 0; await door.shut()
+      const loaded = await stands(), last = loaded.at(-1), steps = loaded.slice(1).map((n, i) => n - loaded[i])
+      assert.ok(loaded.length > 24, `only ${loaded.length} pictures were loaded`); assert.ok(steps.every(n => n > 0 && n < 3), `never back, and never far: ${steps}`); assert.deepEqual(steps.slice(-8), Array(8).fill(1), 'the last ones too')
+      eye.seen.length = 0; await door.open(); await until('it goes on', () => shown().length > 24, 10000); assert.ok(shown()[0] > last && shown()[0] < last + 3, `after ${last} came ${shown()[0]}`); assert.ok(!(await app.find('Loading')))
+      await door.shut(); const there = (await stands()).at(-1); eye.seen.length = 0; const at = await eye.press('key Left'); const back = Math.max(0, there - 240); await until('the part that is loaded', () => shown().some(n => n >= back + 12), 3000)
+      // The nearest keyframe may show first. There is one every 48 pictures.
+      assert.ok(shown().every(n => n > back - 51 && n <= there), `ten seconds before ${there} came ${shown()}`); assert.ok(shown().some(n => Math.abs(n - back) < 3), `${back} is among ${shown()}`); assert.ok(eye.seen[0].t - at < 1000, 'at once')
+      await stands(); await eye.press('key space'); eye.seen.length = 0; await door.open(); await until('it is loaded', async () => !(await app.find('Loading')), 10000); assert.deepEqual(shown(), [], 'it stays paused')
+    })
+  } finally { await door.open(); door.always({}) }
+})

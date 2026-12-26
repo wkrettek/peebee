@@ -68,7 +68,19 @@ static ssize_t mounted(int fd, void *b, size_t n) {
   told = fd; memcpy(b, line, m); return m;
 }
 ssize_t read(int fd, void *b, size_t n) { REAL(read); hang_fd(fd); if (now('r') && file(fd)) FAIL(EIO); ssize_t got = real(fd, b, n); return got ? got : mounted(fd, b, n); }
-static int opening(const char *p, int flags) { if (now('o')) return EMFILE; if (strncmp(p, "/dev/shm/", 9) && (flags & (O_CREAT | O_WRONLY | O_RDWR)) && now('p')) return EROFS; return 0; }
+static int opening(const char *p, int flags) {
+  if (now('o')) {
+    // HARD-1202 needs the scan to hit the fault, not just a read of /proc.
+    const char *folder = getenv("FAULTS_FOLDER");
+    if (folder && !strcmp(folder, p)) {
+      static const char missed[] = "faults: no handle for the library\n";
+      (void)write(STDERR_FILENO, missed, sizeof missed - 1);
+    }
+    return EMFILE;
+  }
+  if (strncmp(p, "/dev/shm/", 9) && (flags & (O_CREAT | O_WRONLY | O_RDWR)) && now('p')) return EROFS;
+  return 0;
+}
 #define MODE mode_t m = 0; if (flags & (O_CREAT | O_TMPFILE)) { va_list a; va_start(a, flags); m = va_arg(a, mode_t); va_end(a); } hang(p); int e = opening(p, flags); if (e) FAIL(e)
 int open(const char *p, int flags, ...) { REAL(open); MODE; return real(p, flags, m); }
 int open64(const char *p, int flags, ...) { REAL(open64); MODE; return real(p, flags, m); }
