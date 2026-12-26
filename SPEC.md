@@ -864,9 +864,10 @@ Each test film is one flat colour, so a screenshot proves which film is on scree
 client, and never includes a password.
 
 For the Linux player's shared film blocks, `e2e/run.sh loans` checks the protocol separately.
-Sound and picture may read the same block. Each loan must come back once, even if another jump
-overtakes it. The block must stay intact until both readers are finished. After the last jump both
-readers must get their bytes. This checks message order in a small model, without playing a film.
+Sound and picture may read the same block. Each reader may borrow at most two blocks at a time,
+including loans from earlier jumps. Each loan must come back once, even if another jump overtakes it.
+The block must stay intact until both readers are finished. After the last jump both readers must get
+their bytes. This checks message order in a small model, without playing a film.
 
 ## Not covered by these tests
 

@@ -14,7 +14,7 @@ function explore(slots, apart, fault) {
   // own loan number, so a BACK from a previous jump still has one owner.
   const start = {
     sent: 0, run: 0, helper: [], app: [], readers: ['idle', 'idle'], pending: [0, 0],
-    bytes: Array(slots).fill(null), uses: Array(slots).fill(0), serial: 0, loans: {}
+    room: [2, 2], bytes: Array(slots).fill(null), uses: Array(slots).fill(0), serial: 0, loans: {}
   }
   let finished = 0
   function visit(s) {
@@ -28,7 +28,7 @@ function explore(slots, apart, fault) {
       visit({ ...s, ...changes })
       path.pop()
     }
-    const { sent, run, helper, app, readers, pending, bytes, uses, serial, loans } = s
+    const { sent, run, helper, app, readers, pending, room, bytes, uses, serial, loans } = s
     if (sent < last) {
       const goal = sent + 1
       step(['send GOAL', goal], { sent: goal, helper: [...helper, { goal }] })
@@ -60,28 +60,33 @@ function explore(slots, apart, fault) {
     if (app.length) {
       const [m, ...rest] = app
       if (m.back) {
-        const slot = loans[m.back]
-        assert.notEqual(slot, undefined, 'unknown or repeated BACK')
+        assert.notEqual(loans[m.back], undefined, 'unknown or repeated BACK')
+        const { slot, cursor } = loans[m.back]
         const left = { ...loans }
         delete left[m.back]
         const remaining = fault === 'first return' ? 0 : uses[slot] - 1
-        step(['receive BACK', m.back], { app: rest, loans: left, uses: uses.with(slot, remaining) })
+        step(['receive BACK', m.back], {
+          app: rest, loans: left, uses: uses.with(slot, remaining), room: room.with(cursor, room[cursor] + 1)
+        })
       } else {
         step(['receive NEED', m], { app: rest, pending: pending.with(m.cursor, m.run) })
       }
     }
     for (const [cursor, goal] of pending.entries()) {
       if (!goal) continue
+      // A new goal does not cancel loans. Only a new NEED advances the cursor.
+      if (!room[cursor] && fault !== 'unlimited') continue
       const wanted = block(goal, cursor), hit = bytes.indexOf(wanted)
       for (const [slot, old] of bytes.entries()) {
         if (hit >= 0 ? slot !== hit : uses[slot] !== 0) continue
         // Never-used slots are interchangeable.
         if (old === null && slot !== bytes.indexOf(null)) continue
         // Also protect a loan while its HAVE or BACK is still in flight.
-        if (hit < 0 && !fault) assert.ok(!Object.values(loans).includes(slot), 'overwrote a loan')
+        if (hit < 0 && !fault) assert.ok(!Object.values(loans).some(l => l.slot === slot), 'overwrote a loan')
+        if (Object.values(loans).filter(l => l.cursor === cursor).length >= 2) throw Error('third loan')
         const loan = serial + 1, have = { loan, run: goal, cursor, slot }
         step(['HAVE', have], {
-          serial: loan, loans: { ...loans, [loan]: slot },
+          serial: loan, loans: { ...loans, [loan]: { slot, cursor } }, room: room.with(cursor, room[cursor] - 1),
           bytes: bytes.with(slot, wanted), uses: uses.with(slot, uses[slot] + 1),
           pending: pending.with(cursor, 0), helper: [...helper, have]
         })
@@ -104,8 +109,9 @@ function explore(slots, apart, fault) {
   console.log(slots, 'slots,', apart ? 'separate blocks' : 'shared block', seen.size, 'states,', finished, 'endings')
 }
 
-// Demand both failures from round 2 before accepting the new rules.
+// Demand the two round 2 failures and the missing limit before accepting the new rules.
 // Two slots expose the stall in just three jumps. Four match the small store.
 assert.throws(() => explore(2, false, 'first return'), /^Error: wrong bytes\n/)
 assert.throws(() => explore(2, false, 'drop late'), /^Error: stuck\n/)
+assert.throws(() => explore(4, false, 'unlimited'), /^Error: third loan\n/)
 for (const slots of [2, 4]) for (const apart of [false, true]) explore(slots, apart)
