@@ -13,7 +13,7 @@ function on.film_finished(e)
 
   local answer = web.post("https://ntfy.sh/" .. settings.topic, e.user.name .. " has watched " .. film, headers)
   if answer.status == 200 then
-    log("told " .. settings.topic .. " about " .. film)
+    log("told your phone about " .. film)
   else
     error("ntfy.sh said " .. answer.status)
   end

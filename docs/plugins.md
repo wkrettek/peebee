@@ -25,7 +25,8 @@ A plugin is a folder. Try [tell-me](plugins/tell-me), which sends a message to y
 Only put in plugins from people you trust with what they ask for. `plugin.toml` in the folder says what that is, and
 a plugin can do nothing else: it can't read files, start programs, or reach a website that it doesn't name.
 
-If a new version of a plugin wants more than you agreed to, it stops until you enable it again. After five failures
+When Peebee first sees that you enabled a plugin, it writes down what the plugin wants, as `agreed`. If a new version wants
+more than that, it stops until you enable it again: take the `agreed` line out, or use the request below. After five failures
 in a row it is stopped too, and the log says why. To take one out, stop Peebee and delete the folder and its `.json` file.
 
 There is no screen for plugins yet. Scripts can use the same requests as with Jellyfin, as an administrator:
@@ -109,6 +110,7 @@ What goes wrong is an error, which `pcall` catches. A setting with `secret = tru
 ### Limits
 
 Each event starts the program anew, so variables aren't kept from one to the next. One event may take about a third
-of a second of work, 16 MB of memory, 50 lines of log and 10 requests to websites. A website has 10 seconds to answer, with at
+of a second of work, 16 MB of memory, 50 lines of log, 100 questions to the library and
+10 requests to websites. JSON may have up to 1 MB. A website has 10 seconds to answer, with at
 most 1 MB, and a redirect isn't followed. Plugins take turns, so a slow one keeps the others waiting, but never
 anybody who watches.
