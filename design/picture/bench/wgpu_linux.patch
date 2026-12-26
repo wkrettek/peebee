@@ -1,0 +1,55 @@
+--- /home/claude/bloodfin/clients/pkg/ui/linux/wgpu_linux.c	2026-12-24 10:52:28.128611334 -0800
++++ /tmp/player/picture/bench/src/linux/wgpu_linux.c	2026-12-25 18:59:53.120446591 -0800
+@@ -438,6 +438,7 @@
+     return is_device_lost(g);
+ }
+ 
++#include "../../video.inc"
+ // Sizes the swapchain (windowed) or the offscreen target (headless) to the window in pixels.
+ static bool configure_targets(UiGpu *g) {
+     if (is_device_lost(g)) return false;
+@@ -470,13 +471,12 @@
+     WGPUSurfaceConfiguration cfg = WGPU_SURFACE_CONFIGURATION_INIT;
+     cfg.device = g->device;
+     cfg.format = g->surface_fmt;
+-    cfg.usage = WGPUTextureUsage_RenderAttachment;
++    cfg.usage = WGPUTextureUsage_RenderAttachment|WGPUTextureUsage_CopyDst;
+     cfg.width = pw;
+     cfg.height = ph;
+-    cfg.viewFormatCount = g->view_fmt != g->surface_fmt ? 1 : 0;
+-    cfg.viewFormats = &g->view_fmt;
++    WGPUTextureFormat vf[2]={WGPUTextureFormat_BGRA8Unorm,WGPUTextureFormat_BGRA8UnormSrgb}; cfg.viewFormatCount=2; cfg.viewFormats=vf;
+     cfg.alphaMode = g->alpha_mode;
+-    cfg.presentMode = WGPUPresentMode_Fifo;
++    cfg.presentMode = bench_mode(); { const char*l=getenv("LAT"); static WGPUSurfaceConfigurationExtras x; if(l){ x.chain.sType=(WGPUSType)WGPUSType_SurfaceConfigurationExtras; x.desiredMaximumFrameLatency=(uint32_t)atoi(l); cfg.nextInChain=&x.chain; } }
+     wgpuSurfaceConfigure(g->surface, &cfg);
+     g->px_w = pw; g->px_h = ph;
+     g->surface_ok = true;
+@@ -1405,7 +1405,7 @@
+     uint64_t t0 = now_ns();
+ 
+     WGPUTexture frame_tex = NULL;
+-    WGPUTextureView view = acquire(g, &frame_tex);
++    double ba=b_ms(); WGPUTextureView view = acquire(g, &frame_tex); B_acquire=b_ms()-ba; double bs=b_ms();
+     if (!view) {
+         release_unpresented_frame(g, NULL, frame_tex);
+         return 0;
+@@ -1462,7 +1462,8 @@
+                        g->alpha_mode == WGPUCompositeAlphaMode_Inherit;
+     WGPURenderPassColorAttachment ca = WGPU_RENDER_PASS_COLOR_ATTACHMENT_INIT;
+     ca.view = view;
+-    ca.loadOp = WGPULoadOp_Clear;
++    if (V.on) { bench_pass(enc, frame_tex); } if(CP) bench_copy(g,frame_tex);
++    ca.loadOp = (V.on||CP) ? WGPULoadOp_Load : WGPULoadOp_Clear;
+     ca.storeOp = WGPUStoreOp_Store;
+     ca.clearValue = (transparent || g->post_next) ? (WGPUColor){0}
+         : (WGPUColor){ srgb_to_lin(22), srgb_to_lin(22), srgb_to_lin(24), 1.0 };
+@@ -1515,7 +1516,7 @@
+             g->surface_ok = false;
+             release_unpresented_frame(g, view, frame_tex);
+         } else {
+-            presented = wgpuSurfacePresent(g->surface) == WGPUStatus_Success;
++            B_submit=b_ms()-bs; double bp=b_ms(); presented = wgpuSurfacePresent(g->surface) == WGPUStatus_Success; B_present=b_ms()-bp;
+             if (presented) {
+                 wgpuTextureViewRelease(view);
+                 wgpuTextureRelease(frame_tex);

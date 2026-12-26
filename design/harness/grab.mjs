@@ -1,0 +1,4 @@
+import {spawn} from 'node:child_process'
+const seen=[];let last=0,rest=Buffer.alloc(0);const kid=spawn('ffmpeg',['-nostdin','-v','error','-f','x11grab','-framerate','60','-draw_mouse','0','-video_size','1280x72','-i',`${process.env.DISPLAY}.0+0,324`,'-vf','scale=10:1:flags=area','-f','rawvideo','-pix_fmt','gray','-flush_packets','1','pipe:1'],{stdio:['ignore','pipe','inherit']})
+kid.stdout.on('data',d=>{rest=Buffer.concat([rest,d]);while(rest.length>=10){const v=rest[4]>128?1:0;rest=rest.subarray(10);if(v!==last){last=v;seen.push(performance.timeOrigin+performance.now())}}})
+let out='';const p=spawn('./paint');p.stdout.on('data',d=>out+=d);p.on('exit',()=>setTimeout(()=>{kid.kill();const t=out.trim().split('\n').map(Number),l=t.map(x=>(seen.find(s=>s>=x)??NaN)-x).sort((a,b)=>a-b);console.log('x11grab flush to seen: least',l[0].toFixed(1),'middle',l[30].toFixed(1),'p95',l[57].toFixed(1))},300))
