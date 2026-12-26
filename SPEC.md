@@ -87,7 +87,6 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-779 | An HDR film for a device that needs a stream | sends its values as they are, so it looks grey and washed out. With the ffmpeg we test with, turning on tone mapping changed nothing | converts light and colours for an ordinary screen | Most 4K films are HDR, and most screens are not |
 | DIFF-800 | A film that someone may not see, asked for by its ID: its file, `/Items?ids=`, or the number of things in `/Items` | sends the file, lists it, and counts what is hidden | 404, not listed, not counted | A limit that a link gets around is none |
 | DIFF-801 | Someone who may not play anything (`EnableMediaPlayback`) | plays everything | nothing: `ErrorCode` is `NotAllowed`, and files and streams are 403 | The administrator said so |
-| DIFF-802 | A film whose rating nobody has looked up, and someone with an age limit, or with tags that they may or may not see | shows it | hides it. A film that Jellyfin knew and had no rating for is still shown, unless its kind is blocked | It could be anything, and Peebee looks up no ratings yet |
 | DIFF-803 | A list of what is in a library that someone may not see | 401 | 404 | Apps take 401 for a sign-in that has ended |
 | DIFF-804 | Films, for someone who may only use the server from home and isn't there | sends the file and the stream | 403 | That is what the limit is for |
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
@@ -290,7 +289,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIMIT-3 | Someone with hours can use the server only then, by the server's own clock. Otherwise every call is 403, and so is signing in. |
 | LIMIT-4 | Only an administrator can change limits (403). A policy without all that belongs in it is 400 and changes nothing. The last administrator who can sign in can't be switched off or made an ordinary user (403). |
 | LIMIT-5 | Someone who may not download gets 403 for `/Items/ID/Download`, and items say so in `CanDownload`. They can still play. |
-| LIMIT-6 | Someone with an age limit sees nothing with a higher rating, and with tags nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
+| LIMIT-6 | Someone with an age limit sees nothing with a higher rating. Something without a rating is shown, unless its kind is blocked (`BlockUnratedItems`). With tags they see nothing that has a blocked one, or that has none of the allowed ones. An episode goes by its show, unless it has a rating of its own. |
 | LIMIT-7 | Open apps hear only of new films that their user may see. |
 | LIMIT-8 | Someone who may only use the server from home gets 403 for every call from anywhere else, and for signing in. Home is this computer and the private addresses of a home network. Behind a proxy, every address in `X-Forwarded-For` has to be one of those. |
 | LIMIT-9 | Someone who may only be signed in on so many devices at once gets 403 on one more, until they sign out on another. |
@@ -737,6 +736,8 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-1227 | Words are as wide as their letters need. In headings, buttons, messages and subtitles they are neither cut short nor squeezed while there is room for them. |
 | APP-1228 | Names and subtitles can be in any writing that the system has a font for: Japanese, Korean, Hindi, Thai, Arabic and so on. None is drawn as empty boxes. |
 | APP-1229 | "Speed" in the player goes from half to twice as fast, in steps of a quarter, and voices keep their pitch. ">" and "]" are a step faster, "<" and "[" a step slower. The next film goes as fast as the last, also after closing the client, and the button stands out while that isn't the usual speed. |
+| APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
+| APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |

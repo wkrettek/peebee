@@ -1,5 +1,8 @@
 # How Peebee is put together
 
+**The core of the design: match Jellyfin, and keep it simple.** Jellyfin's behaviour decides what is built, and the
+simplest way that does it decides how. Where we differ on purpose, SPEC.md has a DIFF row that says why.
+
 ```
 build.sh           builds everything into build/: peebee, web/ and peebee-native
 server/            package peebee          the server
@@ -8,7 +11,8 @@ clients/web/       package peebee.web      runs app/ in a browser: WebAssembly, 
 clients/native/    package peebee.native   runs app/ in a Linux window
 clients/pkg/       Blood's own UI library, put there by tools/setup.sh and not committed
 packaging/         the installer and the service for Linux. `tools/archive.sh` puts them in the archive, `tools/try-install.sh` tries it.
-                   The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it
+                   The container image: `tools/image.sh` builds it, `tools/try-image.sh` tries it.
+                   The desktop app: `tools/archive-app.sh`, `tools/try-app.sh`. `.github/workflows/release.yml` does all of it for a tag
 e2e/  perf/        tests and measurements
 ```
 
