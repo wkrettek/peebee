@@ -2555,12 +2555,18 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       assert.deepEqual((await episodes()).map(e => [e.ParentIndexNumber, e.IndexNumber, e.Name]), [1, 2, 3, 4].map(n => [n, 1, `Mike S0${n}E01`]))
     } finally { await api.del('/Library/VirtualFolders?name=Season%20names&refreshLibrary=true') }
   })
-  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 DIFF-1160 DIFF-1163 DIFF-1164 shows kept in other ways', async () => {
-    const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), want = {
+  test('SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 shows kept in other ways', async () => {
+    const shows = join(tmp, 'kept-shows'), clip = file('A Green Sea (2005)'), bare = differs({ jellyfin: undefined, peebee: 1 }), want = {
       Oscar: { '5/Oscar S05E01': [5, 1], '6th Season/Oscar S06E01': [6, 1], 'Oscar.S07.1080p.WEB/oscar.s07e01.web': [7, 1], 'Staffel 8/Oscar S08E01': [8, 1], 'Säsong 9/Oscar S09E01': [9, 1] },
       Papa: { 'Season 1/Papa S01E01/abc': [1, 1], 'Season 1/Disc 1/Papa S01E02': [1, 2], 'Papa S01E03/Papa S01E03': [1, 3], 'Extras/Papa S01E04': null },
+      Sierra: { 'Sierra.Part.1': [bare, 1], 'Sierra.Part.2': differs({ jellyfin: null, peebee: [1, 2] }) },
       Romeo: { '[Grp] Romeo - 05 [1080p][ABCD1234]': [differs({ jellyfin: undefined, peebee: 1 }), 5], 'Season 1/[Grp]_Romeo_-_06_(720p)': [1, 6], 'Season 1/[Grp] Romeo - 07v2': [1, 7] },
       Tango: { 'Tango Season 2/03': [2, 3], 'Tango Season 2/Tango S01E05': [differs({ jellyfin: 1, peebee: 2 }), 5] },
+      Uniform: { '2024/Uniform.2024.03.05': [2024, undefined, undefined, 2024], '2024/Uniform - 2024-03-06 - Guest': [2024, undefined, undefined, 2024], '2023/Uniform S2023E01': [2023, 1] },
+      Victor: { 'Victor.2024.03.05': [bare, undefined, undefined, 2024], '06.03.2024': [bare, undefined, undefined, 2024] },
+      Whiskey: { 'Whiskey 1of3': [bare, 1], 'Whiskey 2of3': [bare, 2] }, Xray: { 'Xray Part 1 - Dawn': [bare, 1], 'Xray Part 2 - Dusk': [bare, 2] }, Yankee: { 'Yankee Part One': [bare], 'Yankee Part Two': [bare] },
+      'Zulu [tvdbid-1]': { 'Season 1/Zulu 16': [1, 16], 'Season 1/Zulu - 17': [1, 17], 'Season 1/Another - 18': [1, 18], 'Season 1/Another - 19 - Name': [1, 19] },
+      'Hotel.Bravo.S01.720p.WEB': { 'Hotel.Bravo.S01E01.720p': [1, 1] }, 'Hotel Charlie Season 1': { 'Hotel Charlie S01E01': [1, 1] }, 'Hotel.D.E.L.T.A': { 'Season 1/D S01E01': [1, 1] },
       Quebec: { 'Season 1/Quebec S01E01-E02': [1, 1, 2], 'Season 1/Quebec S01E03E04': [1, 3, 4], 'Season 1/Quebec 1x05-06': [1, 5, 6], 'Season 1/Quebec S01E07-S01E08': [1, 7, differs({ jellyfin: undefined, peebee: 8 })], 'Season 1/Quebec S01E09-x264': [1, 9, differs({ jellyfin: 264, peebee: undefined })], 'Season 1/Quebec S01E10-1080p': [1, 10] },
     }, flat = Object.entries(want).flatMap(([s, all]) => Object.entries(all).map(([f, n]) => [`${s}/${f}.mp4`, n])), listed = flat.filter(([, n]) => n)
     for (const [f] of flat) { mkdirSync(dirname(join(shows, f)), { recursive: true }); copyFileSync(clip, join(shows, f)) }
@@ -2569,7 +2575,8 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     try {
       const here = async () => (await api.items('recursive=true&includeItemTypes=Episode&fields=Path')).Items.filter(e => e.Path.startsWith(shows))
       await scan(api, 'the kept shows', async () => { const e = await here(); return e.length >= listed.length && e.every(e => e.RunTimeTicks > 0) })
-      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber, e.IndexNumberEnd]])), plain(listed.map(([f, n]) => [f, [n[0], n[1], n[2]]])))
+      const plain = l => l.sort(([a], [b]) => a < b ? -1 : 1); assert.deepEqual(plain((await here()).map(e => [e.Path.slice(shows.length + 1), [e.ParentIndexNumber, e.IndexNumber, e.IndexNumberEnd, e.ProductionYear]])), plain(listed.map(([f, n]) => [f, [n[0], n[1], n[2], n[3]]])))
+      const called = (await api.items('recursive=true&includeItemTypes=Series&fields=Path')).Items.filter(s => s.Path.startsWith(shows)).map(s => s.Name); for (const n of ['Hotel Bravo', 'Hotel Charlie', 'Hotel D.E.L.T.A']) assert.ok(called.includes(n), `${n} in ${called}`)
     } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
   })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {

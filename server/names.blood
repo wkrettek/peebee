@@ -34,6 +34,61 @@ priv fn dated(name: str) -> (Option<i64>, u64) {
     }
     found
 }
+/// The year of a whole date in `name`, as shows of every day are named: `2024.03.05`, `2024-03-05` or `05.03.2024`.
+pub fn day_in(name: str) -> Option<i64> {
+    let bs: [u8] = name
+    for i in 0..bs.len {
+        if i > 0 && !parts(bs[i - 1]) { continue }
+        let .Some((a, x)) = number_at(bs, i) else { continue }
+        if x + 1 >= bs.len || !parts(bs[x]) { continue }
+        let .Some((b, y)) = number_at(bs, x + 1) else { continue }
+        if y - x != 3 || y + 1 >= bs.len || bs[y] != bs[x] { continue }
+        let .Some((c, end)) = number_at(bs, y + 1) else { continue }
+        if end < bs.len && !parts(bs[end]) { continue }
+        let (year, day) = if x - i == 4 && end - y == 3 { (a, c) } else if x - i == 2 && end - y == 5 { (c, a) } else { continue }
+        // Which of the two is the month, people don't agree on.
+        if year >= 1900 && year < 2100 && b >= 1 && b <= 31 && day >= 1 && day <= 31 && (b <= 12 || day <= 12) { return .Some(year) }
+    }
+    .None
+}
+
+/// What a show's folder calls it: `Fin Tales` for `Fin.Tales.S01.1080p.WEB` and `Fin Tales Season 1`.
+pub fn show_name(folder: str) -> str {
+    let name = split_year(folder).0
+    let low = std.text.ascii_lower_str(name)
+    let bs: [u8] = low
+    for i in 2..bs.len {
+        if !parts(bs[i - 1]) || !(bs[i] == 's') { continue }
+        let word = low[i..].starts_with("season")
+        let .Some((_, end)) = number_at(bs, if word { past_gap(bs, i + 6) } else { i + 1 }) else { continue }
+        if !edge(bs, end) { continue }
+        let to = i - 1
+        while to > 0 && parts(bs[to - 1]) { to -= 1 }
+        if to > 0 { name = name[0..to].clone() }
+        break
+    }
+    // Dots for spaces, but not in `S.H.I.E.L.D`.
+    if name.contains(" ") { return name }
+    let old: [u8] = name
+    let out = std.bytes.Bytes.new()
+    for i in 0..old.len {
+        let gap = old[i] == '_' || old[i] == '.' && i > 1 && old[i - 1] != '.' && old[i - 2] != '.'
+        out.push_byte(if gap { ' ' } else { old[i] })
+    }
+    (out.to_str() ?? name).trim()
+}
+
+/// A show's name as its files say it: folded, and without the `[tvdbid-1]` that programs add to the folder.
+pub fn show_key(name: str) -> str {
+    let low = fold(name)
+    for open in ["[", "{"] {
+        let at = low.find(open) ?? 0
+        if at > 0 { low = low[0..at].clone() }
+    }
+    spaced(low).trim()
+}
+priv fn spaced(low: str) -> str { low.replace(".", " ").replace("_", " ") }
+
 /// What stands between the words of a file's name.
 priv fn parts(b: u8) -> bool { b == ' ' || b == '.' || b == '_' || b == '-' || b == '(' || b == ')' || b == '[' || b == ']' }
 
@@ -138,6 +193,8 @@ pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
         if number_at(bs, from) is .Some((season, _)) { return (.Some(season), .Some(episode)) }
     }
     let season = word_number(bs, "season")
+    // A day is no number.
+    if day_in(low).is_some() { return (season, .None) }
     for word in ["episode", "ep", "e"] { if word_number(bs, word) is .Some(n) { return (season, .Some(n)) } }
     // `02 - Name`, `02. Name` or `02` alone, but not `2001 A Name`, `100% Name` or `3 Friends`
     if number_at(bs, 0) is .Some((n, end)) && end <= 3 {
@@ -158,11 +215,21 @@ pub fn episode_numbers(stem: str, show: str) -> (Option<i64>, Option<i64>) {
         }
     }
     // The show's own name, and a number
-    if !show.is_empty() && low.starts_with(show) {
+    if !show.is_empty() && spaced(low).starts_with(show) {
         let at = past_gap(bs, show.len())
         if at > show.len() && number_at(bs, at) is .Some((n, end)) && end - at <= 3 && edge(bs, end) { return (season, .Some(n)) }
     }
-    (season, .None)
+    // `Name - 15` and `Name - 15 - Title`, also when the folder calls the show something else
+    for i in 1..bs.len {
+        if !low[i..].starts_with("- ") || bs[i - 1] != ' ' { continue }
+        if number_at(bs, i + 2) is .Some((n, end)) && end - i <= 5 && (end == bs.len || low[end..].starts_with(" - ")) { return (season, .Some(n)) }
+    }
+    // `1of3`, and `Part 1`, as short series are named
+    for i in 0..bs.len {
+        if i > 0 && !edge(bs, i - 1) { continue }
+        if number_at(bs, i) is .Some((n, end)) && low[end..].starts_with("of") && number_at(bs, end + 2) is .Some((all, to)) && edge(bs, to) && n >= 1 && n <= all { return (season, .Some(n)) }
+    }
+    (season, word_number(bs, "part"))
 }
 
 /// The last episode in a file that starts with `number` and holds more than one, as in `S01E01-E02`,
@@ -224,10 +291,10 @@ pub fn season_number(folder: str) -> Option<i64> {
     .None
 }
 
-/// Whether a folder is called nothing but a number, as in `Show/1`.
+/// Whether a folder is called nothing but a number, as in `Show/1`, or the year of a show of every day, as in `Show/2024`.
 pub fn bare_number(folder: str) -> Option<i64> {
     let bs: [u8] = folder
-    match number_at(bs, 0) { .Some((n, end)) if end == bs.len && end <= 2 => .Some(n), _ => .None }
+    match number_at(bs, 0) { .Some((n, end)) if end == bs.len && (end <= 2 || end == 4 && n >= 1900 && n < 2100) => .Some(n), _ => .None }
 }
 
 /// `name` without its last extension, and that extension in lower case.
@@ -393,7 +460,7 @@ test "episodes and seasons by the names of their files" {
         assert episode_numbers(name, "kilo") == (.None, .Some(number))
     }
     assert episode_numbers("The 100 05", "the 100") == (.None, .Some(5))
-    for name in ["plain", "Yes1e2", "The 100", "2001 A Name", "Name Part 2", "Kilo 1080p", "Kilo 1920x1080", "3 Friends", "100% Name", "Kilo", "Kilometre 5", ""] {
+    for name in ["plain", "Yes1e2", "The 100", "2001 A Name", "Kilo 1080p", "Kilo 1920x1080", "3 Friends", "100% Name", "Kilo", "Kilometre 5", ""] {
         assert episode_numbers(name, "kilo") == (.None, .None)
     }
     for name in ["Kilo S01E01-E02", "Kilo S01E01E02", "Kilo S01E01-02 - Name", "Kilo S01E01-S01E02", "Kilo 1x01-1x02", "Kilo 1x01-02", "Kilo Episode 1-2", "Kilo.s01e01-e02.1080p"] { assert last_episode(name, 1) == .Some(2) }
@@ -405,7 +472,7 @@ test "episodes and seasons by the names of their files" {
     for name in ["Season2", "season 2 (2011)", "Season 02 - Second", "Series 2", "S02", "s2.2011", "Kilo.S02.1080p.WEB-GRP", "Kilo - Season 2", "Kilo S02"] { assert season_number(name) == .Some(2) }
     for name in ["Staffel 2", "Staffel02", "2. Staffel", "2nd Season", "Saison 2", "Temporada 2", "Sæson 2", "Säsong 2", "Sesong 2", "Stagione 2", "Seizoen 2", "Sezon 2", "Сезон 2", "Kausi 2", "シーズン2", "시즌 2"] { assert season_number(name) == .Some(2) }
     for name in ["Season", "Sample 2", "Season 2nd", "S2E1", "Seasons", "Kilo S01-S03", "2", "Kilos 2", "Yes2"] { assert season_number(name) == .None }
-    assert bare_number("2") == .Some(2) && bare_number("02") == .Some(2) && bare_number("2019") is .None && bare_number("2a") is .None && bare_number("") is .None
+    assert bare_number("2") == .Some(2) && bare_number("02") == .Some(2) && bare_number("2019") == .Some(2019) && bare_number("1080") is .None && bare_number("2a") is .None && bare_number("") is .None
     for name in ["[Grp] Kilo - 05 [1080p][ABCD1234]", "[Grp]_Kilo_-_05_(720p)", "[Grp] Kilo - 05v2", "[Grp] Other Name - 05", "[Grp] Kilo 2 - 05 [x]"] { assert episode_numbers(name, "kilo") == (.None, .Some(5)) }
     for name in ["[Grp] Kilo", "[Grp] Kilo - 1080p", "[Grp] Kilo - NCOP1", "Kilo - Part - 2x"] { assert episode_numbers(name, "kilo") == (.None, .None) }
 }
