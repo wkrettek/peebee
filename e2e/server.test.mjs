@@ -1,5 +1,5 @@
 // The server behaviours in SPEC.md. Run with TARGET=jellyfin or TARGET=peebee.
-import { test, before, after, describe } from 'node:test'
+import { test as runTest, before as runBefore, after as runAfter, describe as suite } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
@@ -15,9 +15,22 @@ import { Server, freePort, lookFor } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
 import { layouts, now } from './layouts.mjs'
 
+// A timeout on the suite cancels all the tests still waiting for their turn.
+// Give each test and each setup or cleanup hook its own clock.
+function describe(name, timeout, register) {
+  return suite(name, { concurrency: false }, () => register({
+    test(title, options, fn) {
+      if (typeof options === 'function') return runTest(title, { timeout }, options)
+      return runTest(title, { timeout, ...options }, fn)
+    },
+    before: (fn, options) => runBefore(fn, { timeout, ...options }),
+    after: (fn, options) => runAfter(fn, { timeout, ...options })
+  }))
+}
+
 let server, api
 const tmp = mkdtempSync(join(tmpdir(), 'e2e-'))
-after(async () => { rmSync(tmp, { recursive: true, force: true }); await server?.close() })
+runAfter(async () => { rmSync(tmp, { recursive: true, force: true }); await server?.close() })
 // Each group asks for the state it needs, so any one can run alone: e2e/run.sh peebee AUTH
 const once = f => { let p; return () => (p ??= f()) }
 const started = once(async () => { server = await Server.fresh(); api = new Api(server.url) })
@@ -25,7 +38,7 @@ const signedIn = once(async () => { await started(); await finishSetup(server.ur
 const filled = once(async () => { await signedIn(); await fillLibraries(api) })
 const file = name => `${MEDIA}/movies/${name}/${name}.mp4`
 
-describe('setup', { concurrency: false }, () => {
+describe('setup', 60000, ({ test, before }) => {
   before(started)
   test('SETUP-1 a new server says it is not set up', async () => {
     const r = await api.anon().get('/System/Info/Public', { anonymous: true })
@@ -72,7 +85,7 @@ describe('setup', { concurrency: false }, () => {
   })
 })
 
-describe('system', { concurrency: false }, () => {
+describe('system', 60000, ({ test, before }) => {
   before(signedIn)
   test('SYS-1 public info has what apps look for', async () => {
     const { json } = await api.anon().get('/System/Info/Public', { anonymous: true })
@@ -124,7 +137,7 @@ describe('system', { concurrency: false }, () => {
   })
 })
 
-describe('existing apps', { concurrency: false }, () => {
+describe('existing apps', 60000, ({ test, before }) => {
   let film
   before(async () => { await filled(); film = (await api.movie('Long Drift')).Id })
   test('APPS-1 what is asked before signing in', async () => {
@@ -187,7 +200,7 @@ describe('existing apps', { concurrency: false }, () => {
 })
 
 // These use the real ports, 8096 to 8105, and don't mind if something else on this computer has some of them.
-describe('which port', { concurrency: false, timeout: 60000 }, () => {
+describe('which port', 60000, ({ test, after }) => {
   const held = [], started = [], dirs = [], ALL = Array.from({ length: 10 }, (_, n) => 8096 + n)
   // Something that listens there, and says that it is Jellyfin if it has a name.
   const hold = (port, { name, host = '127.0.0.1', deaf = false, loading = false } = {}) => new Promise(done => { const s = deaf ? createServer() : createHttp((_, r) => { if (loading) { r.statusCode = 503; return r.end('Jellyfin Server is loading. Please try again shortly.') } r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(name ? { ServerName: name, ProductName: 'Jellyfin Server', Id: 'a'.repeat(32) } : { hello: 1 })) }); s.on('connection', c => { c.on('error', () => {}); if (deaf) c.resume() }); s.on('error', () => done(null)); s.listen(port, host, () => { held.push(s); done(s) }) })
@@ -248,7 +261,7 @@ describe('which port', { concurrency: false, timeout: 60000 }, () => {
 })
 
 // On a server of its own, because it restarts it and changes how long Jellyfin waits.
-describe('being found', { concurrency: false, timeout: 90000 }, () => {
+describe('being found', 90000, ({ test }) => {
   // Only one program on a computer can be found, so these need the port for themselves, and ours 8096 as well.
   const open = (kind, port, host) => new Promise(done => { const s = kind === 'udp' ? createSocket('udp4') : createServer(); s.on('error', () => done(null)); kind === 'udp' ? s.bind(port, host, () => done(s)) : s.listen(port, host, () => done(s)) })
   const free = async () => { for (const [kind, port] of [['udp', 7359], ...TARGET === 'peebee' ? [['tcp', 8096]] : []]) { const s = await open(kind, port, '0.0.0.0'); if (!s) return false; await new Promise(r => s.close(r)) } return true }
@@ -280,7 +293,7 @@ describe('being found', { concurrency: false, timeout: 90000 }, () => {
   })
 })
 
-describe('noticing changes', { concurrency: false }, () => {
+describe('noticing changes', 60000, ({ test, before, after }) => {
   let s, a, root, quiet, away
   const clip = file('A Green Sea (2005)'), other = file('Long Drift (2010)'), listed = async () => names(await a.movies())
   const put = (dir, n, from = clip) => { mkdirSync(join(dir, n), { recursive: true }); copyFileSync(from, join(dir, n, `${n}.mp4`)) }
@@ -361,7 +374,7 @@ describe('noticing changes', { concurrency: false }, () => {
   })
 })
 
-describe('signing in', { concurrency: false }, () => {
+describe('signing in', 60000, ({ test, before }) => {
   before(signedIn)
   // Every 127.x.x.x address is this computer, so the tests can come from several.
   const from = (localAddress, name, Pw, { device = `d${localAddress}`, headers = {}, path = '/Users/AuthenticateByName', method = 'POST' } = {}) => new Promise((done, fail) => {
@@ -447,7 +460,7 @@ describe('signing in', { concurrency: false }, () => {
   })
 })
 
-describe('libraries and browsing', { concurrency: false }, () => {
+describe('libraries and browsing', 60000, ({ test, before }) => {
   before(filled, { timeout: 120000 })
 
   test('LIB-1 added libraries are listed with their kind and folders', async () => {
@@ -641,7 +654,7 @@ describe('libraries and browsing', { concurrency: false }, () => {
   })
 })
 
-describe('mixed libraries', { concurrency: false }, () => {
+describe('mixed libraries', 60000, ({ test, before }) => {
   before(signedIn)
   test('LIB-1120 leaving out the kind also makes a mixed library', async () => {
     const root = join(tmp, 'untyped')
@@ -678,7 +691,7 @@ describe('mixed libraries', { concurrency: false }, () => {
   })
 })
 
-describe('playing the original file', { concurrency: false }, () => {
+describe('playing the original file', 60000, ({ test, before }) => {
   let red, url
   before(async () => { await filled(); red = await api.movie('Red Tide'); url = `/Videos/${red.Id}/stream.mp4?static=true` })
   test('PLAY-1 the file arrives unchanged', async () => {
@@ -741,7 +754,7 @@ async function open(a, address) {
 const segment = async (a, address) => { const r = await a.get(address); assert.equal(r.status, 200, address); assert.ok(r.buf.length > 0); return r.buf }
 const measure = (name, buf) => { const f = join(tmp, name); writeFileSync(f, buf); return probe(f) }
 
-describe('choosing how to play', { concurrency: false }, () => {
+describe('choosing how to play', 60000, ({ test, before }) => {
   before(filled)
   test('PICK-1 a playable file is played directly', async () => {
     const s = await pick(api, (await api.movie('Red Tide')).Id)
@@ -777,7 +790,7 @@ describe('choosing how to play', { concurrency: false }, () => {
   })
 })
 
-describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
+describe('transcoding', 120000, ({ test, before }) => {
   let deep; before(async () => { await filled(); deep = await api.movie('Deep Trench') })
   test('HLS-1 the stream is H.264 and AAC for the whole film', async () => {
     const p = await open(api, (await pick(api, deep.Id)).TranscodingUrl), parts = []
@@ -947,7 +960,7 @@ describe('transcoding', { concurrency: false, timeout: 120000 }, () => {
   })
 })
 
-describe('films whose length is wrong', { concurrency: false, timeout: 60000 }, () => {
+describe('films whose length is wrong', 60000, ({ test, before, after }) => {
   const root = join(tmp, 'lengths'), films = {}
   before(async () => {
     await filled(); const at = n => { const d = join(root, `${n} (2003)`); mkdirSync(d, { recursive: true }); return join(d, `${n} (2003).mkv`) }, ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...a])
@@ -981,7 +994,7 @@ describe('films whose length is wrong', { concurrency: false, timeout: 60000 }, 
   })
 })
 
-describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
+describe('newer pictures', 120000, ({ test, before, after }) => {
   const root = join(tmp, 'newer'), films = {}, sounds = 'aac,ac3,eac3,opus'
   const ts = { Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }, mp4 = { ...ts, Container: 'mp4', VideoCodec: 'av1,hevc,vp9,h264', AudioCodec: sounds }
   const device = (transcode, direct = [], rules = []) => ({ DirectPlayProfiles: direct, TranscodingProfiles: transcode, CodecProfiles: rules })
@@ -1054,7 +1067,7 @@ describe('newer pictures', { concurrency: false, timeout: 120000 }, () => {
   })
 })
 
-describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
+describe('subtitles', 60000, ({ test, before }) => {
   before(filled)
   const vtt = (id, i) => api.get(`/Videos/${id}/${id}/Subtitles/${i}/0/Stream.vtt`)
   test('SUB-1 embedded subtitles come as WebVTT', async () => {
@@ -1088,7 +1101,7 @@ describe('subtitles', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
+describe('subtitle files', 60000, ({ test, before, after }) => {
   const dir = join(tmp, 'subtitled'), at = (film, end) => join(dir, film, `${film}${end}`), srt = words => `1\n00:00:01,000 --> 00:00:03,000\n${words}\n`
   const ass = `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,Signs\n`
   const put = (film, files) => { mkdirSync(join(dir, film), { recursive: true }); for (const [end, words] of Object.entries(files)) writeFileSync(at(film, end), words) }
@@ -1168,7 +1181,7 @@ describe('subtitle files', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('subtitles made of pictures, and with styles', { concurrency: false, timeout: 60000 }, () => {
+describe('subtitles made of pictures, and with styles', 60000, ({ test, before, after }) => {
   const dir = join(tmp, 'drawn'), id = {}, VTT = { Format: 'vtt', Method: 'External' }
   const ass = "[Script Info]\nScriptType: v4.00+\nPlayResX: 320\nPlayResY: 180\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Sign,Arial,20,&H0000FFFF,&H0,&H0,&H0,0,0,0,0,100,100,0,0,1,1,0,8,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:03.00,Sign,,0,0,0,,{\\pos(40,60)}Exit, please\n"
   const ask = async (n, SubtitleStreamIndex, ...takes) => (await api.post(`/Items/${id[n]}/PlaybackInfo?userId=${api.userId}`, { MediaSourceId: id[n], SubtitleStreamIndex, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [{ Type: 'Video', Container: 'mkv', VideoCodec: 'h264' }], SubtitleProfiles: takes } })).json.MediaSources[0]
@@ -1210,7 +1223,7 @@ describe('subtitles made of pictures, and with styles', { concurrency: false, ti
   })
 })
 
-describe('what a film says about itself', { concurrency: false }, () => {
+describe('what a film says about itself', 60000, ({ test, before, after }) => {
   before(filled)
   after(async () => { await api.del('/Library/VirtualFolders?name=Local') })
   test('LIB-780 LIB-781 LIB-782 LIB-783 DIFF-780 film metadata from disk', async () => {
@@ -1313,7 +1326,7 @@ describe('what a film says about itself', { concurrency: false }, () => {
   })
 })
 
-describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
+describe('versions of a film', 60000, ({ test, before, after }) => {
   const dir = join(tmp, 'versions'), long = file('Long Drift (2010)'), short = file('A Green Sea (2005)'); let all
   const put = (film, ...files) => { mkdirSync(join(dir, film), { recursive: true }); for (const [n, from] of files) copyFileSync(from, join(dir, film, `${n}.mp4`)) }
   const film = n => all.find(i => i.Name.startsWith(n)), sources = async (id, body = {}, a = api) => (await a.post(`/Items/${id}/PlaybackInfo?userId=${a.userId}`, body)).json.MediaSources, called = l => l.map(m => m.Name)
@@ -1382,7 +1395,7 @@ describe('versions of a film', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('scanning music', { concurrency: false }, () => {
+describe('scanning music', 60000, ({ test, before, after }) => {
   before(signedIn)
   after(async () => { await api.del('/Library/VirtualFolders?name=Music') })
   test('MUSIC-1 MUSIC-2 MUSIC-3 DIFF-790 scanning, browsing and playing original songs', async () => {
@@ -1456,7 +1469,7 @@ describe('scanning music', { concurrency: false }, () => {
   })
 })
 
-describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () => {
+describe('the tracks to start with', 60000, ({ test, before, after }) => {
   const dir = join(tmp, 'tongues'), srt = '1\n00:00:01,000 --> 00:00:03,000\nx\n', id = {}; let usual
   // `*` is default and `!` forced. The last part are files beside the film.
   const films = { 'Both (2001)': ['eng* fre', 'eng fre', ''], 'Dubbed (2002)': ['jpn eng*', 'eng eng! fre! fre', ''], 'Plain (2003)': ['ger fre', 'ger', ''], 'Marked (2004)': ['jpn*', 'fre! eng* fre', ''], 'Beside (2005)': ['eng', 'fre* eng', '.de .en .fr .fr.forced'], 'Signs (2006)': ['eng', 'fre eng', '.fr.forced'] }
@@ -1533,7 +1546,7 @@ describe('the tracks to start with', { concurrency: false, timeout: 60000 }, () 
   })
 })
 
-describe('keeping sign-ins secret', { concurrency: false, timeout: 60000 }, () => {
+describe('keeping sign-ins secret', 60000, ({ test, before }) => {
   before(filled)
   test('AUTH-12 no sign-in or password in the log or in a program\'s arguments', async () => {
     const a = await api.as('auth-12'); await new Api(server.url, 'auth-12b').signIn(USER, 'wrong-secret-Pass')
@@ -1553,7 +1566,7 @@ describe('keeping sign-ins secret', { concurrency: false, timeout: 60000 }, () =
   })
 })
 
-describe('watch state', { concurrency: false }, () => {
+describe('watch state', 60000, ({ test, before }) => {
   let long, red, views
   before(async () => { await filled(); views = (await api.get('/UserViews')).json.Items; long = (await api.movie('Long Drift')).Id; red = (await api.movie('Red Tide')).Id })
   const reset = async () => { for (const id of [long, red, ...(await api.episodes()).map(e => e.Id)]) await api.watched(id, false) }
@@ -1854,7 +1867,7 @@ describe('watch state', { concurrency: false }, () => {
   })
 })
 
-describe('watching together', { concurrency: false, timeout: 60000 }, () => {
+describe('watching together', 60000, ({ test, before, after }) => {
   let films, guest, a, b
   const all = []
   before(async () => { await filled(); films = (await api.movies()).Items.map(i => i.Id); await api.post('/Users/New', { Name: 'marlin', Password: 'sync-Pass' }); guest = await api.as('sync-b', 'marlin', 'sync-Pass'); a = await listen(await api.as('sync-a')); b = await listen(guest) })
@@ -1949,7 +1962,7 @@ describe('watching together', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('live updates', { concurrency: false, timeout: 60000 }, () => {
+describe('live updates', 60000, ({ test, before, after }) => {
   let guest, film
   const all = []
   before(async () => { await filled(); film = (await api.movie('Long Drift')).Id; await api.post('/Users/New', { Name: 'listener', Password: 'listen-Pass' }); guest = await api.as('listener', 'listener', 'listen-Pass') })
@@ -2007,7 +2020,7 @@ describe('live updates', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('users', { concurrency: false }, () => {
+describe('users', 60000, ({ test, before }) => {
   let guest, id
   before(filled)
   const add = (Name, Password = 'guppy-Pass') => api.post('/Users/New', { Name, Password })
@@ -2125,7 +2138,7 @@ describe('users', { concurrency: false }, () => {
   })
 })
 
-describe('limits', { concurrency: false, timeout: 60000 }, () => {
+describe('limits', 60000, ({ test, before }) => {
   let kid, shows, hidden, seen
   const list = async (who, q) => (await who.get(`/Items?recursive=true&${q}`)).json, count = async (who, q) => (await list(who, q)).TotalRecordCount
   const limit = async (id, more) => api.post(`/Users/${id}/Policy`, { ...(await api.get(`/Users/${id}`)).json.Policy, ...more })
@@ -2207,7 +2220,7 @@ describe('limits', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('playlists and collections', { concurrency: false, timeout: 60000 }, () => {
+describe('playlists and collections', 60000, ({ test, before, after }) => {
   let kid, pal, red, long, green, blue, show, eps, list
   const inside = async (w, id = list) => names((await w.get(`/Playlists/${id}/Items`)).json), make = async (w, more) => (await w.post('/Playlists', { Name: 'Mine', Ids: [red, long], UserId: w.userId, ...more })).json.Id
   const lists = async (w, kind = 'Playlist') => names(await w.items(`recursive=true&includeItemTypes=${kind}`)), home = async w => (await w.get('/UserViews')).json.Items.map(i => i.Name)
@@ -2261,7 +2274,7 @@ describe('playlists and collections', { concurrency: false, timeout: 60000 }, ()
   })
 })
 
-describe('only from home', { concurrency: false, timeout: 120000 }, () => {
+describe('only from home', 120000, ({ test, before, after }) => {
   let s, a, u, film
   // Our own computer is at home. Everyone else comes through a proxy on it, which says where from.
   const via = x => ({ headers: { 'X-Forwarded-For': x } }), FAR = '203.0.113.7', NEAR = '192.168.1.5'
@@ -2289,7 +2302,7 @@ describe('only from home', { concurrency: false, timeout: 120000 }, () => {
   })
 })
 
-describe('files from strangers', { concurrency: false, timeout: 120000 }, () => {
+describe('files from strangers', 120000, ({ test, before, after }) => {
   before(filled)
   const root = join(tmp, 'strangers'), away = join(tmp, 'private'), film = file('A Green Sea (2005)')
   // As people and programs really write them, to be taken for a command, SQL, HTML, an option or an address.
@@ -2339,7 +2352,7 @@ describe('files from strangers', { concurrency: false, timeout: 120000 }, () => 
   })
 })
 
-describe('who may call what', { concurrency: false }, () => {
+describe('who may call what', 60000, ({ test, before }) => {
   before(filled)
   test('AUTH-11 every call, by everybody', async () => {
     const password = 'caller-Pass', { status, json: made } = await api.post('/Users/New', { Name: 'caller', Password: password }); assert.equal(status, 200)
@@ -2379,7 +2392,7 @@ describe('who may call what', { concurrency: false }, () => {
   })
 })
 
-describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyfin' ? 240000 : 120000 }, () => {
+describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test, before }) => {
   before(filled)
   const dir = join(tmp, 'extra'), put = (name, from = 'A Green Sea (2005)') => { mkdirSync(join(dir, name), { recursive: true }); copyFileSync(file(from), join(dir, name, `${name}.mp4`)) }
   const has = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0)
@@ -2845,7 +2858,7 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
 })
 
 // On a server of its own, because Jellyfin's never finishes its scan.
-describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () => {
+describe('moving in from Jellyfin', 60000, ({ test, after }) => {
   // Ours only, with a small database like the one that Jellyfin 12.4 leaves. `e2e/run.sh move` does it with the real one.
   const root = join(tmp, 'moving'), ours = TARGET === 'peebee', ids = { fin: 'A'.repeat(32), guppy: 'B'.repeat(32), nemo: 'C'.repeat(32), dory: 'D'.repeat(32), hank: 'F'.repeat(32) }, token = 'd'.repeat(32), dashed = i => i.replace(/^(.{8})(.{4})(.{4})(.{4})/, '$1-$2-$3-$4-')
   let proc, log, port = 0
@@ -2920,7 +2933,7 @@ describe('moving in from Jellyfin', { concurrency: false, timeout: 60000 }, () =
   })
 })
 
-describe('updating', { concurrency: false, timeout: 60000 }, () => {
+describe('updating', 60000, ({ test, before, after }) => {
   const ours = TARGET === 'peebee', dirs = [], data = () => { const d = mkdtempSync(join(tmpdir(), 'update-')); dirs.push(d); return d }
   let s, a, film, db, tables
   /// A server on the data in `dir`, with the sign-in from before.
@@ -3019,7 +3032,7 @@ describe('updating', { concurrency: false, timeout: 60000 }, () => {
   })
 })
 
-describe('links that lead back', { concurrency: false, timeout: 180000 }, () => {
+describe('links that lead back', 180000, ({ test }) => {
   test('DIFF-24 a link to a folder that it is in', async () => {
     const { server: own, admin } = await readyServer(), dir = join(tmp, 'round'), add = n => { mkdirSync(join(dir, n), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(dir, n, 'x.mp4')) }
     try {
