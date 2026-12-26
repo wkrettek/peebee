@@ -138,6 +138,8 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
     let coming: Vec<Coming> = []
     let (reads, heard, missed, strike): (u64, u64, u64, u64) = (0, 0, 0, 0)
     let (planned, broken) = (false, false)
+    let (stops, stopped_at): (u64, u64) = (0, 0)
+    let recovered: Vec<u64> = []
     let spoilt: u64 = 0
     let (awaited, left, followed): (i64, u64, u64) = (0, 0, 0)
     let buffer = std.bytes.Bytes.new()
@@ -184,7 +186,9 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
             if o.kill > 0 && done % o.kill == o.kill - 1 { strike = since + rng.below(4_000_000) }
         }
         if strike != 0 && std.sys.Clock.now() >= strike {
+            stopped_at = std.sys.Clock.now()
             peebee.film.JointHost.stop(joint)
+            stops += 1
             strike = 0
             planned = true
         }
@@ -266,11 +270,8 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
                     }
                     // A new helper goes to the last place again, also while the film rests. That was counted already.
                     .Arrived { at_us: _ } if rest != 0 => {}
-                    .Arrived { at_us: _ } if o.follow > 0 && awaited <= last => {
-                        took.push(std.sys.Clock.now() - since)
-                        left = o.follow
-                        core.follow()
-                    }
+                    // If a picture beats the timer, the replacement helper still has to find it.
+                    .Arrived { at_us: _ } if strike != 0 => {}
                     .Follow { picture } => {
                         // Copied, and then given back, as the window does.
                         let n = drawn(joint, core.shape.picture_bytes, picture).to_i64()
@@ -287,14 +288,26 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
                         }
                     }
                     .Arrived { at_us: _ } => {
-                        took.push(std.sys.Clock.now() - since)
-                        done += 1
-                        jumping = true
-                        if o.pause > 0 { std.sys.Clock.sleep(std.time.millis(o.pause.to_i64())) }
+                        let now = std.sys.Clock.now()
+                        took.push(now - since)
+                        if stopped_at != 0 {
+                            recovered.push(now - stopped_at)
+                            stopped_at = 0
+                        }
+                        if o.follow > 0 && awaited <= last {
+                            left = o.follow
+                            core.follow()
+                        } else {
+                            done += 1
+                            jumping = true
+                            if o.pause > 0 { std.sys.Clock.sleep(std.time.millis(o.pause.to_i64())) }
+                        }
                     }
                     .Missed { code: _ } if rest != 0 => {}
                     .Missed { code } => {
                         if o.damaged == 0 { return fault("jump $done to $to µs (seed ${o.seed}) was missed: $code") }
+                        if strike != 0 { continue }
+                        stopped_at = 0
                         missed += 1
                         done += 1
                         jumping = true
@@ -323,5 +336,10 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
     }
     took.sort()
     std.sys.Stdio.eprintln("✔ $done jumps, $shown pictures, none wrong.${if exchanged > 0 { " Another film $exchanged times." } else { "" }} $again jumps were overtaken, $starts helpers, $followed followed, $missed missed, $spoilt spoilt, ${reads * 10 / std.num.max(done, 1)} blocks and ${heard * 10 / std.num.max(done, 1)} messages for 10 jumps. Middle ${took[std.num.min(took.len() / 2, took.len() - 1)] / 1000} µs, 1 in 20 ${took[took.len() * 95 / 100] / 1000} µs, in ${(std.sys.Clock.now() - began) / 1000000} ms")
+    if o.kill > 0 {
+        recovered.sort()
+        let times = if recovered.is_empty() { "" } else { " Middle ${recovered[recovered.len() / 2] / 1000} µs, 1 in 20 ${recovered[recovered.len() * 95 / 100] / 1000} µs, worst ${recovered[recovered.len() - 1] / 1000} µs." }
+        std.sys.Stdio.eprintln("Decoder recovery: $stops planned stops, ${recovered.len()} final pictures.$times")
+    }
     0
 }

@@ -690,6 +690,11 @@ same point and get the same requested times and waits in the same order. The com
 resamples matching blocks of ten seeks, using only pairs where both players showed the right
 picture and recorded the measured event. Wrong and missing pictures are counted separately.
 
+For decoder recovery, `e2e/run.sh film` checks that every planned stop happens, even if a picture arrives first.
+`peebee-try --kill N` stops the helper on every Nth jump and reports the time from issuing the stop to accepting
+the final picture after restart. It also counts stops and recovered pictures separately. This measures the
+headless decoder and client core.
+
 | ID | Behaviour | Jellyfin | First target |
 |---|---|---|---|
 | PERF-17 | A jump back by 3 s, which the player holds already | 187 and 435 ms | 50 and 100 ms |
@@ -905,6 +910,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
 | APP-34950 | In our own player the sound of a film is heard with its picture, to within 60 ms: after the start, a pause and a jump. While the film stands still or is muted, nothing is heard. |
+| APP-34951 | Our own player plays the sound track that the server names (TRACK-2, TRACK-5), whichever it is in the file, and the server needn't convert the film for that. |
 | APP-3509 | On a line that is cut, hangs, is slow, late or refused, every jump of our own player arrives at the right picture. After a break it goes on from the byte where it was. |
 | APP-3510 | A jump gets through at once while the server keeps silent about the last one. So does closing the window. |
 | APP-3511 | When the server goes away, the player goes on by itself as soon as it is back. |
@@ -928,11 +934,6 @@ For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture
 uses spare room and does not settle the jump or start its sound. A hidden goal
 keeps its pictures until SHOW. After the final picture the helper waits.
-While a key is held, a newer glance lets a glance already being decoded
-give its first clean key picture. It keeps that chance for at most 300 ms
-from the start of decoding. The helper then takes the newest glance. An
-exact jump supersedes any glance, and only its final picture settles its
-playback and sound.
 For slider snapping in indexed MP4 or Matroska, the closest verified key
 picture within half a slider dot is the final picture. An equally close key
 before the goal wins. Without a qualifying key the helper seeks exactly and
@@ -943,6 +944,12 @@ picture and another starts playback. Following pictures come in display
 order, only while a slot is free. A new goal stops them. After the last
 picture the helper sends END for that run. Full-range pictures keep
 their original samples and tell the screen to use the full range.
+When an AVI's first picture is later than its reported start, a jump
+before that picture shows it at its actual time and marks it NEAREST.
+The last delayed picture of an AVI can lack a time. If it decodes cleanly,
+its duration gives it the next place after the preceding picture.
+The helper sends a film's quarter-turn to the screen and preserves each
+decoded picture's field order, including top-first and bottom-first.
 
 The Linux software film helper reads only through its inherited socket and
 shared memory. The film socket trial checks that both threads are confined
