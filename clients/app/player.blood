@@ -939,11 +939,11 @@ fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32) {
 }
 
 /// The film's sounds, to pick one.
-fn sounds(p: Player, mut v: ui.View<Msg>) { choices(p.tongues.map({ t => (t.name.clone(), t.index == p.tongue, Msg.Sound(t.index)) }), mut v) }
+fn sounds(p: Player, mut v: ui.View<Msg>) { chooser(p.tongues.map({ t => (t.name.clone(), t.index == p.tongue, Msg.Sound(t.index)) }), mut v) }
 /// The film as it is, or made smaller by the server.
-fn qualities(a: App, mut v: ui.View<Msg>) { choices(a.rates().map({ r => (rate_name(r), r == a.likes.quality, Msg.Quality(r)) }), mut v) }
+fn qualities(a: App, mut v: ui.View<Msg>) { chooser(a.rates().map({ r => (rate_name(r), r == a.likes.quality, Msg.Quality(r)) }), mut v) }
 /// A button for each choice, with its name, whether it is on, and what it does.
-fn choices(all: Vec<(str, bool, Msg)>, mut v: ui.View<Msg>) {
+fn chooser(all: Vec<(str, bool, Msg)>, mut v: ui.View<Msg>) {
     let lines = on_lines(mut v, all.map({ c => c.0.clone() }), v.width() - 2.0 * SIDE)
     v.col("choices", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         for (from, upto) in lines { v.row("from$from", ui.Box { w: .Hug, gap: BESIDE }) { mut v =>
