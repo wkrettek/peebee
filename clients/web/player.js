@@ -102,8 +102,9 @@ export function player(v, hear) {
       start = at; alert = -1; clearTimeout(alarm)
       // Nobody needs the piece that is on its way any more. While the place is loaded already, there is nothing to hurry.
       const held = Array.from({ length: v.buffered.length }, (_, i) => i).some(i => at >= v.buffered.start(i) && at < v.buffered.end(i) - 0.1)
-      const again = hls && (!held || over); over = false
-      if (again) hls.stopLoad()
+      const again = hls?.levels.length && (!held || over); over = false
+      // Until the list is here there is nothing else to stop, and it wouldn't be asked for again.
+      if (again) hls.stopLoad(); else if (hls) hls.config.startPosition = at
       v.currentTime = at
       if (again) hls.startLoad(at)
     },

@@ -395,6 +395,13 @@ scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
 })
+scenario('APP-34954 a jump before the stream is there', async () => {
+  // Deep Trench has to be converted for a browser.
+  await home(); await film('Deep Trench'); door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
+  if (CLIENT === 'web') await until('the list to be asked for', () => door.queue.length > 0, 5000)
+  await app.click('Forward 10 seconds', 'button'); door.open(); await shows('Deep Trench'); const at = await app.position(); assert.ok(at >= 10 && at < 20, `it is at ${at} s`)
+  await until('it to go on', async () => (await app.position()) >= at + 1, 10000); if (CLIENT === 'web') assert.ok(door.log.slice(n).some(l => /master\.m3u8/.test(l)))
+})
 scenario('APP-34952 another sound track', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tongues-')), d = join(dir, 'Two Tongues (2004)'); mkdirSync(d)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-f', 'lavfi', '-i', 'sine=f=300:d=40', '-f', 'lavfi', '-i', 'sine=f=900:d=40', '-map', '0:v', '-map', '1:a', '-map', '2:a', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:a', 'aac', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=ger', join(d, 'Two Tongues (2004).mp4')])
