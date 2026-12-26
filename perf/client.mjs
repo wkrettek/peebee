@@ -81,6 +81,26 @@ class Browser {
   close() { return this.ctx.close() }
 }
 
+// These ceilings describe the default Peebee library and viewport in SPEC.md.
+const BROWSE_BUDGETS = {
+  home: { requests: 29, bytes: 256 * 1024 },
+  library: { requests: 33, bytes: 448 * 1024 },
+  film: { requests: 1, bytes: 2 * 1024 },
+  back: { requests: 1, bytes: 128 * 1024 },
+}
+
+function checkBrowseBudgets(totals) {
+  const over = []
+  for (const [name, budget] of Object.entries(BROWSE_BUDGETS)) {
+    const step = totals[name]
+    if (!step) throw Error(`browse: missing ${name} counts`)
+    for (const metric of ['requests', 'bytes']) {
+      if (step[metric] > budget[metric]) over.push(`${name}_${metric} ${step[metric]} > ${budget[metric]}`)
+    }
+  }
+  if (over.length) throw Error(`web navigation exceeded its budgets:\n${over.join('\n')}`)
+}
+
 // Charge HTTP requests and encoded response bytes to the press that started them. A poster can
 // finish after the next press. Count the first visit only, before the warm repeats.
 function browseCounts(net) {
@@ -109,6 +129,7 @@ function browseCounts(net) {
         write(`${name}_requests`, step.requests)
         write(`${name}_bytes`, step.bytes)
       }
+      if (target === 'peebee' && FILMS === 2000) checkBrowseBudgets(totals)
     }
   }
 }

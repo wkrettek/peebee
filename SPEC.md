@@ -744,6 +744,18 @@ covers 20 seconds after the library settles. Chromium's precise JavaScript
 coverage affects execution time. This diagnostic prints its measurements
 and leaves saved results unchanged.
 
+The Peebee Chromium browse benchmark with its default 2,000 generated films
+checks these ceilings for the first navigation. Requests and encoded bytes
+are charged to the action that started the request, including any redirect.
+Home includes submitting sign-in. KiB are 1,024 bytes.
+
+| Action | HTTP requests at most | Encoded response bytes at most |
+|---|---:|---:|
+| Sign-in through Home | 29 | 256 KiB |
+| Open the library | 33 | 448 KiB |
+| Open a film | 1 | 2 KiB |
+| Back to the library | 1 | 128 KiB |
+
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
 met, tighten it.
 
