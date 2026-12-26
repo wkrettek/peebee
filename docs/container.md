@@ -2,7 +2,7 @@
 
 For Docker or Podman on Linux with an Intel or AMD processor (x86-64). ffmpeg is inside. Tried with Docker.
 
-There is no release to download yet. Until then, `tools/image.sh` builds the image `peebee:0.1.0` from this repository.
+If there is no image to download yet, `tools/image.sh` builds the image `peebee:0.1.0` from this repository.
 
 ## Start it
 
