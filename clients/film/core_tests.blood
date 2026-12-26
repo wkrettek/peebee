@@ -71,3 +71,14 @@ test "deaths" {
     c.jump(4_000_000, .Exact)
     assert !c.died() && c.state == .Failed { code: 2 }
 }
+fn piece(run: u64, voice: u64, place: u64) -> Said { .Sound { run, voice, at_us: 5_000_000, place, frames: 48000 } }
+/// Sound of an old place is thrown away, and its room goes back. A helper that writes over what wasn't given back has to go.
+test "sound" {
+    let c = at_rest()
+    assert c.hear(piece(1, 1, 0)) is .Some(_) && c.sound() is .Some(_)
+    c.jump(9_000_000, .Exact)
+    assert c.sound() is .None
+    assert c.hear(piece(1, 1, 48000)) is .Some(_) && c.sound() is .None
+    assert c.hear(piece(2, 2, 96000)) is .Some(_) && c.hear(piece(2, 2, 144000)) is .Some(_)
+    assert c.hear(piece(2, 2, 192000)) is .None
+}

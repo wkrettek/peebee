@@ -45,9 +45,12 @@ if [ ! -d "$prefix" ]; then
         export PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$dest/lib/pkgconfig" PKG_CONFIG_SYSROOT_DIR="$dest"
         ./configure --prefix=/ --disable-autodetect --disable-network --disable-protocols \
             --disable-programs --disable-doc --disable-debug --disable-shared --enable-static \
-            --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
+            --disable-avdevice --disable-avfilter --disable-swscale \
             --disable-everything --enable-demuxer=mov,matroska,mpegts,avi \
             --enable-parser=h264,hevc,av1,aac,mpeg4video,mpegvideo --enable-libdav1d \
+            --enable-parser=aac_latm,ac3,dca,flac,mlp,mpegaudio,opus,vorbis \
+            --enable-decoder=aac_latm,ac3,eac3,dca,truehd,mlp,opus,vorbis,flac,alac,mp2,mp3,wmav2,wmapro \
+            --enable-decoder=pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_f32le,pcm_u8,pcm_bluray,pcm_dvd \
             --enable-decoder=h264,hevc,libdav1d,aac,mpeg4,mpeg2video
         make -j"$jobs" DESTDIR="$dest" install
     )
@@ -59,6 +62,6 @@ if [ ! -d "$prefix" ]; then
 fi
 cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -O2 -pthread -I"$prefix/include" \
     clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
-    "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o build/peebee-film
+    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o build/peebee-film
 mkdir -p build/film-notices
 cp "$prefix/notices/"* build/film-notices/
