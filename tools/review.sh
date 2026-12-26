@@ -36,6 +36,14 @@ suite() {
 }
 [ -x build/peebee ] && suite peebee
 if [ "$what" = main ] || git diff --name-only "origin/main...refs/review/$what" | grep -qE '^(clients/|e2e/client)'; then
+  # Our own Linux player. Its helper takes minutes to build, so it is kept until something in its folder changes.
+  helper="$tools/helper-$(git rev-parse --short=16 HEAD:clients/film)"
+  [ -x "$helper" ] || { step clients/film/build.sh; cp build/peebee-film "$helper" || bad=1; }
+  [ ! -x "$helper" ] || cp "$helper" build/peebee-film
+  step e2e/run.sh loans
+  step e2e/run.sh film --for 60
+  suite source
+  suite sound
   [ ! -d build/web ] || suite web
   [ ! -x build/peebee-native ] || suite native
 fi
