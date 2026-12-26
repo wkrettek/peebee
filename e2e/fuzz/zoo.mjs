@@ -32,13 +32,14 @@ const films = {
   // Cross the 33-bit MPEG-TS clock wrap within the first five pictures.
   'wrap.ts': h + ' -mpegts_copyts 1 -output_ts_offset 95443.56',
   'late-video.mp4': h,
-  'fields.ts': 'mpeg2video -flags +ilme+ildct -top 1',
+  'fields.ts': 'mpeg2video -flags +ilme+ildct -top 1', 'bottom.ts': 'mpeg2video -flags +ilme+ildct -top 0',
   'odd.avi': 'mpeg4 -vf crop=95:63:0:0:exact=1', 'odd.webm': vp9 + ' -vf crop=95:63:0:0:exact=1',
   'crop.mp4': h + ' -bsf:v h264_metadata=crop_right=4:crop_bottom=2',
   'tracks.mkv': h, 'cover.mp4': h, 'unindexed.avi': 'mpeg4',
 }
 const smoke = ['plain.mp4', 'hevc10.mkv', 'av1.webm']
-const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv', 'xvid-b.avi'])
+const required = new Set([...smoke, 'open.mp4', 'wrap.ts', 'late-video.mp4', 'full.mp4', 'full.mkv',
+  'xvid-b.avi', 'turned.mov', 'fields.ts', 'bottom.ts'])
 const sound = {
   'mono.mov': ['pcm_s16le', 1], 'stereo.mov': ['pcm_f32le', 2], 'six.mov': ['pcm_s24le', 6],
   'eight.mov': ['pcm_s24le', 8], 'eight.mp4': ['alac', 8], 'eight.mkv': ['flac', 8],
@@ -137,6 +138,7 @@ function trial(name) {
   if (name === 'screen.mkv' && pix_fmt !== 'yuv444p' || name === 'studio.mp4' && pix_fmt !== 'yuv422p')
     throw Error('wrong chroma sampling')
   if (name.startsWith('full.') && color_range !== 'pc') throw Error('expected full range')
+  const order = { progressive: 0, tt: 1, bb: 2 }[field_order]
   const angle = side_data_list?.find(x => x.rotation != null)?.rotation ?? 0
   if (name === 'wrap.ts' && !(+container.start_time < 0 && +container.duration > -container.start_time) ||
       name === 'late-video.mp4' && !(+container.start_time === 0 && +video[0].start_time === 0.24 &&
@@ -144,6 +146,7 @@ function trial(name) {
       name === 'cover.mp4' && !streams.some(s => s.disposition.attached_pic) ||
       name === 'tracks.mkv' && (video.length !== 2 || streams.filter(s => s.codec_type === 'audio').length !== 2) ||
       name === 'turned.mov' && angle !== 90 || name === 'fields.ts' && field_order !== 'tt' ||
+      name === 'bottom.ts' && field_order !== 'bb' ||
       name === 'wide.mp4' && sample_aspect_ratio !== '4:3' || name.startsWith('odd.') && (width !== 95 || height !== 63) ||
       name === 'crop.mp4' && (width !== 92 || height !== 62)) throw Error('missing fixture metadata')
   const ref = ff('-copyts', '-start_at_zero', '-noautorotate', '-i', file, '-map', '0:V:0',
@@ -207,7 +210,7 @@ function trial(name) {
     else if (color_range === 'pc' && range !== 2) wrong('lost full range')
     else if (rotation !== (360 - angle) % 360) wrong('lost rotation')
     else if (name === 'wide.mp4' && (!den || num * 3 !== den * 4)) wrong('lost sample aspect ratio')
-    else if (field_order === 'tt' && field !== 1) wrong('lost field order')
+    else if (order != null && field !== order) wrong(label + ', expected ' + field_order + ', got field ' + field)
     at += want.bytes
     if (early) check(final, nearest, label)
   }

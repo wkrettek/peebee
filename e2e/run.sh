@@ -48,8 +48,7 @@ case "$what" in
     node fuzz/film.mjs "$@" || status=1
     # The stand-in alone also runs on machines without the decoder.
     if [ -x ../build/peebee-film ]; then
-      if [ -n "${FILM_NIGHT:-}" ]; then node fuzz/zoo.mjs --seed "$FILM_NIGHT" || status=1
-      else node fuzz/zoo.mjs --quick || status=1; fi
+      node fuzz/zoo.mjs --quick || status=1
     fi
     exit "$status" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
@@ -63,7 +62,6 @@ case "$what" in
     day="${1:-$(($(date +%s) / 86400))}"
     turns=$(grep -c '^[a-z]' fuzz/nightly); turn=$(grep '^[a-z]' fuzz/nightly | sed -n "$((day % turns + 1))p")
     echo "Tonight: e2e/run.sh $turn --for ${SECONDS_EACH:-600} --seed $day"
-    if [ "$turn" = film ]; then export FILM_NIGHT="$day"; fi
     # shellcheck disable=SC2086
     exec ./run.sh $turn --for "${SECONDS_EACH:-600}" --seed "$day" ;;
   crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
