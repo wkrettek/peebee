@@ -20,5 +20,7 @@ export function unexplainedSleeps(file, source) {
     if (allowed >= 0) left.splice(allowed, 1)
     else bad.push(`${file}:${line + 1}: wait for a condition, or explain the fixed sleep in a // sleep: comment`)
   }
+  // Once a wait goes away, putting it back must need a reason too.
+  if (left.length) bad.push(`${file}: remove unused entries from e2e/fixed-sleeps.json: ${left.join(', ')}`)
   return bad
 }
