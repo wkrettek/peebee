@@ -10,6 +10,8 @@ const NEARLY_OVER: i64 = 150_000
 const GAP_NS: u64 = 500_000_000
 /// How often the app hears where the film is.
 const TELL_NS: u64 = 250_000_000
+/// A converted film that breaks is opened anew, but not twice so near to the same place.
+const MEND_APART: i64 = 10_000_000
 /// How long a jump may take to show something before a newer one ends it.
 const GLIMPSE_NS: u64 = 300_000_000
 
@@ -24,6 +26,8 @@ struct Own {
     newest: i64 = 0
     /// Which of the file's streams is heard, or -1 for the usual one.
     sound: i64 = -1
+    /// Where it was opened anew the last time, because it broke.
+    mended: Option<i64> = .None
     on: bool = false
     /// The film was at `at` when the clock said `ns`, and moves on from there if it is `rolling`.
     at: i64 = 0, ns: u64 = 0, rolling: bool = false
@@ -67,6 +71,7 @@ fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.rea
 
 fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
     f.stop(line)
+    if url != f.url { f.mended = .None }
     if f.joint == 0 { f.joint = peebee.film.JointHost.new(BLOCKS) }
     f.on = true
     f.going = going
@@ -434,13 +439,13 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
                 }
             }
             let .Some(acts) = f.core.hear(it) else { gone = true; break }
-            if !f.act_on(acts, line, mut news, mut drawn) { return (f.fail(mut news, line), true) }
+            if !f.act_on(acts, line, mut news, mut drawn) { return f.mend(mut news, orders, line) }
         }
         if f.glimpsed || std.sys.Clock.now() - f.aimed >= GLIMPSE_NS { f.aim(line) }
         if gone {
             f.aim(line)
             f.unpeek()
-            if !f.core.died() { return (f.fail(mut news, line), true) }
+            if !f.core.died() { return f.mend(mut news, orders, line) }
             // Where the film is now, and not where the last jump went.
             if f.rolling { f.jump(f.place(std.sys.Clock.now()), .Exact, line) }
             f.core.renew()
@@ -483,6 +488,16 @@ fn Own.late(mut f: Own, mut news: Vec<peebee.app.Event>) needs { std.sys.Clock }
     if f.since == 0 || f.said || std.sys.Clock.now() - f.since < GAP_NS { return }
     f.said = true
     news.push(.Media { now: .Waiting, at: f.at.to_f64() / 1000000.0 })
+}
+/// The film is broken here. A converted one can be whole again when it is opened anew: a server that had thrown a piece
+/// away makes it once more, but not with the same bytes, and that may have come in the middle of one.
+fn Own.mend(mut f: Own, mut news: Vec<peebee.app.Event>, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> (Vec<peebee.app.Event>, bool) needs { std.sys.Net, std.sys.Clock, peebee.film.JointHost, ui.WindowHost } {
+    let at = f.place(std.sys.Clock.now())
+    let again = f.mended is .Some(m) && at - m < MEND_APART && m - at < MEND_APART
+    if !f.hls || !f.shown || again { return (f.fail(mut news, line), true) }
+    f.play(f.url.clone(), true, at.to_f64() / 1000000.0, f.going, f.sound, orders, line)
+    f.mended = .Some(at)
+    (std.mem.take(mut news), false)
 }
 fn Own.fail(mut f: Own, mut news: Vec<peebee.app.Event>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> Vec<peebee.app.Event> needs { std.sys.Net, peebee.film.JointHost, ui.WindowHost } {
     news.push(.Media { now: .Failed, at: f.at.to_f64() / 1000000.0 })
