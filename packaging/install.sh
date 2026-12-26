@@ -144,8 +144,9 @@ systemctl stop peebee 2>/dev/null || true
 # One that is still here is from an update that failed: it is the last that worked.
 if [ -d /opt/peebee.old ]; then rm -rf /opt/peebee; elif [ -d /opt/peebee ]; then mv /opt/peebee /opt/peebee.old; fi
 mv /opt/peebee.new /opt/peebee
-# From here on, or the start of the old one may be taken for the new one's.
-cursor="$(journalctl -n 1 --show-cursor -o cat | sed -n 's/^-- cursor: //p')"
+# From here on, or the start of the old one may be taken for the new one's. Take the cursor from the same
+# unit: with another unit's cursor, journalctl on Debian 12 skips the first line, which can be the address.
+cursor="$(journalctl -u peebee -n 1 --show-cursor -o cat --no-pager | sed -n 's/^-- cursor: //p')"
 said() { journalctl -u peebee ${cursor:+"--after-cursor=$cursor"} -o cat --no-pager 2>/dev/null; }
 systemctl enable --quiet peebee
 systemctl start peebee
