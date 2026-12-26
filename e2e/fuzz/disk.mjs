@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const FAULTS = { full: 'f', broken: 'b', unreadable: 'r', 'read-only': 'p', 'no handles': 'o', hanging: 'h', 'no watches': 'w' }
+export const FAULTS = { full: 'f', broken: 'b', unreadable: 'r', 'read-only': 'p', 'no handles': 'o', hanging: 'h', 'no watches': 'w', slow: 's' }
 /// Gives a function that says what fails from now on, and how many of 100 calls do. Without a name, nothing does.
-/// With `all`, it fails for ffmpeg as well. `hanging` only goes for what is below the folder that HANGS names, which
+/// With `all`, it fails for ffmpeg as well. `slow` fails nothing, but whatever is saved takes 0.2 s more. `hanging` only goes for what is below the folder that HANGS names, which
 /// the server takes for a network drive.
 export function failingDisk() {
   const dir = mkdtempSync(join(tmpdir(), 'disk-')), control = join(dir, 'control'), library = join(dir, 'faults.so')
