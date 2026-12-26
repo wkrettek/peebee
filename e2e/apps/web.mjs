@@ -76,6 +76,10 @@ await part('a collection', async () => {
   const id = (await admin.post(`/Collections?name=Deep&ids=${(await admin.movie('Deep Trench')).Id}`)).json.Id; await shelf('Collections'); await card('Deep').waitFor()
   await open(id); await card('Deep Trench').waitFor()
 })
+await part('download a film', async () => {
+  await open((await admin.movie('Red Tide')).Id); const saved = page.waitForEvent('download'); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: /^\s*Download/ }).first().click()
+  const d = await saved; if (d.suggestedFilename() !== 'Red Tide (2019).mp4') throw Error(d.suggestedFilename()); const e = await d.failure(); if (e) throw Error(e)
+})
 await part('dashboard', async () => { await page.goto(`${url}/web/#/dashboard`); await sleep(3000); return (await page.locator('h1:visible, h2:visible, h3:visible').allInnerTexts()).slice(0, 8).join(', ') })
 await part('dashboard libraries', async () => { await page.goto(`${url}/web/#/dashboard/libraries`); await sleep(2500); return (await page.locator('.card:visible, .cardText:visible').allInnerTexts()).slice(0, 6).join(', ').replace(/\s+/g, ' ') })
 await part('dashboard users', async () => { await page.goto(`${url}/web/#/dashboard/users`); await sleep(2500); await page.getByText(USER).first().waitFor() })

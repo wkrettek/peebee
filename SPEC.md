@@ -470,6 +470,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | PLAY-5 | An unknown item is 404. |
 | PLAY-6 | Several viewers can read different parts of one file at the same time. |
 | PLAY-7 | If the file changed since the client saw it (`If-Range`), the whole file is sent. If it hasn't (`If-Modified-Since`), the answer is 304. |
+| PLAY-750 | `/Items/ID/Download` sends the same file for a browser to save under its own name, whatever is in that name, and `/Items/ID/File` sends it without that. Ranges work for both. What has no file, such as a show, is 400 and 404. A version of a film has an ID of its own, and gives its own file. |
 
 ### Choosing how to play
 

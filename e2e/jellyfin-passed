@@ -92,6 +92,7 @@ fc60589c1b804dcf IMG-2 a missing image is 404
 fee49d0bdf865713 LIB-1120 leaving out the kind also makes a mixed library
 64382a19705950b2 LIB-1120 films and shows share a mixed library
 3804f2cee622d0f4 PLAY-1 the file arrives unchanged
+9ce773d26ce4d897 PLAY-750 a file to save
 d9857e07f5fd96a6 PLAY-2 byte ranges are exact
 0480fdd6298f58e9 PLAY-3 a range past the end is 416
 3164d51e4ccceec2 PLAY-4 HEAD gives the length only
@@ -148,7 +149,7 @@ de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
 46a8f8dd0a4d8c16 LIB-780 LIB-781 LIB-782 film metadata from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
-963fde07bfc0e59e VER-3 each version by its own ID
+6da3e023ee506491 VER-3 each version by its own ID
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
 c972472d49903035 VER-5 previews of each version
 b94e67b3134a01cc VER-6 DIFF-7700 versions of an episode
@@ -231,7 +232,7 @@ dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
 505ec1869b20f484 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
-ac58cdceb90cd3f4 LIB-19 names that look like commands, SQL or HTML
+c24abe9e90b201c8 LIB-19 names that look like commands, SQL or HTML
 55e703f352da8f34 DIFF-1183 a film that is really a list of other files
 dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
 608a9dc606c8e341 AUTH-11 every call, by everybody
