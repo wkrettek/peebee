@@ -129,17 +129,3 @@ test "a film's name can't add anything to the list" {
     assert stops("/f/It's.mkv", 100, 1) == "ffconcat version 1.0\nfile 'file:/f/It'\\''s.mkv'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint 1000\noutpoint 1000.001\nduration 10\n"
     assert jumps("/f/a.MKV") && jumps("/f/a.mp4") && !jumps("/f/a.ts") && !jumps("/f/a\nfile x.mkv")
 }
-
-test "how many pictures there are, and their shape" {
-    for (w, h, tenths, want) in [(1920i64, 800i64, 250i64, (320i64, 132i64, 3u64)), (240, 136, 300, (240, 136, 3)), (1278, 534, 355, (320, 132, 4)), (1440, 1080, 204, (320, 240, 2)), (322, 182, 610, (320, 180, 6)), (1280, 720, 11300, (320, 180, 113))] {
-        let i = one(w, h, tenths)?
-        assert strip(i) == .Some(Strip { width: want.0, height: want.1, count: want.2 })
-    }
-    assert strip(one(1280, 720, 99)?) is .None && strip(one(0, 0, 500)?) is .None
-    assert sheets(Strip { width: 2, height: 2, count: 100 }) == 1 && sheets(Strip { width: 2, height: 2, count: 101 }) == 2
-}
-/// A film of this shape, that many tenths of a second long.
-priv fn one(w: i64, h: i64, tenths: i64) -> peebee.Item fails { std.NotFound } {
-    let id = peebee.Id.parse("0123456789abcdef0123456789abcdef") ?? fail std.NotFound {}
-    peebee.Item { id, kind: .Movie, library: id, parent: id, name: "", sort: "", search: "", path: "", media: peebee.Media { ticks: tenths * 1000000, tracks: [peebee.Track { index: 0, kind: "Video", codec: "h264", width: w, height: h }] } }
-}

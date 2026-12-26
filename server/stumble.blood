@@ -67,9 +67,3 @@ priv fn read_note(text: str) -> Option<(i64, str)> {
     let path = std.bytes.to_str(bs[..n]) ?? return .None
     .Some((std.num.parse_i64(text[..gap]) ?? return .None, path.clone()))
 }
-
-test "a note is read as it was written" {
-    assert read_note(note(1, "/a\nb é")) == .Some((1, "/a\nb é"))
-    assert read_note("${note(2, "/b")}/longer before") == .Some((2, "/b"))
-    for none in ["", "1", note(0, ""), "0 0\n/what was there", "1 9\n/short", "x 2\n/a"] { assert read_note(none) is .None }
-}

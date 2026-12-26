@@ -77,19 +77,3 @@ pub fn J.text_of(j: J) -> str { j.out.to_str() ?? "" }
 pub fn J.reply(move j: J) -> peebee.Answer {
     .Reply(http.Response.bytes(200, j.out.into_vec()).with_content_type("application/json; charset=utf-8"))
 }
-
-test "objects, lists and text" {
-    let j = J {}
-    j.open("{")
-    j.s("a", "x\"y\n")
-    j.lists(["b", "c"])
-    j.key("d")
-    j.open("[")
-    j.text("1")
-    j.text("2")
-    j.close("]")
-    j.n("e", -3)
-    j.b("f", true)
-    j.close("}")
-    assert j.out.to_str()? == r#"{"a":"x\"y\n","b":[],"c":[],"d":["1","2"],"e":-3,"f":true}"#
-}

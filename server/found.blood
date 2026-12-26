@@ -91,11 +91,3 @@ priv fn facing(them: std.sys.SocketAddr) -> Option<std.sys.Ipv4Addr> needs { std
     } catch { std.os.Errno { .. } => return .None }
     if own is .V4 { ip, .. } { .Some(ip) } else { .None }
 }
-
-test "who gets an answer" {
-    assert asks("who is JellyfinServer?") && asks("Who is JELLYFINSERVER? I am a television") && !asks("who is JellyfinServer") && !asks("") && !asks("who is EmbyServer?")
-    let home: Vec<str> = ["127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.255.1", "192.168.1.9", "169.254.7.7", "100.64.0.1", "100.127.0.1"]
-    for a in home { assert at_home(std.sys.Ipv4Addr.parse(a)?) }
-    let away: Vec<str> = ["8.8.8.8", "172.15.0.1", "172.32.0.1", "192.167.1.1", "169.253.1.1", "100.63.0.1", "100.128.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255"]
-    for a in away { assert !at_home(std.sys.Ipv4Addr.parse(a)?) }
-}

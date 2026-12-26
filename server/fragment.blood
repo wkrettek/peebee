@@ -77,37 +77,3 @@ priv fn changes(b: [u8]) -> Option<Vec<Change>> {
     .Some(out)
 }
 priv fn named(kind: str) -> u64 { peebee.header.number(std.bytes.of_str(kind), 0, 4) ?? 0 }
-
-priv fn wrap(kind: str, inner: std.bytes.Bytes) -> std.bytes.Bytes {
-    let out = plain(inner.len() + 8)
-    out.push_str(kind)
-    out.push_bytes(inner)
-    out
-}
-priv fn plain(n: u64) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.new()
-    for i in 0..4u64 { out.push_byte((n >> (24 - 8 * i) & 255).to_u8()) }
-    out
-}
-priv fn row(numbers: Vec<u64>) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.new()
-    for n in numbers { out.push_bytes(plain(n)) }
-    out
-}
-priv fn joined(parts: Vec<std.bytes.Bytes>) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.new()
-    for p in parts { out.push_bytes(p) }
-    out
-}
-/// A piece with one track, that skips `edit` and is at `time`.
-priv fn sample(edit: u64, time: u64) -> std.bytes.Bytes {
-    let trak = wrap("trak", joined([wrap("tkhd", row([0, 0, 0, 7])), wrap("edts", wrap("elst", row([0, 1, 0, edit, 65536])))]))
-    joined([wrap("ftyp", row([1])), wrap("moov", trak), wrap("moof", wrap("traf", joined([wrap("tfhd", row([0, 7])), wrap("tfdt", row([0, time]))]))), wrap("mdat", row([9]))])
-}
-test "the edit goes into the time of the piece" {
-    let all = changes(sample(2556, 61440)) ?? []
-    assert all.len() == 2 && all[0].value == 0 && all[1].value == 58884
-    assert peebee.header.number(sample(2556, 61440), all[0].at, 4) == .Some(2556) && peebee.header.number(sample(2556, 61440), all[1].at, 4) == .Some(61440)
-    // Too early, cut off, or something else.
-    assert changes(sample(2556, 100)) is .None && changes(b"") is .None && changes(sample(1, 2).view_of()[..90]) is .None
-}

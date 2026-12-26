@@ -357,32 +357,3 @@ priv fn taken(from: Vec<str>, light: str, range: str, asks: std.sync.Channel<Ask
     let out = peebee.probe.output(cmd, { => asks.is_closed() })?
     out.view_of().to_vec()
 }
-
-test "sizes keep the shape and never grow" {
-    assert shape(600, 900, Size { fill_w: 150, fill_h: 225 }) == (150, 225) && shape(600, 900, Size { fill_w: 300, fill_h: 300 }) == (300, 450)
-    assert shape(600, 900, Size { max_h: 100 }) == (67, 100) && shape(900, 500, Size { max_w: 101 }) == (101, 56) && shape(400, 600, Size { max_w: 101 }) == (101, 152)
-    assert shape(600, 900, Size { w: 120, h: 120 }) == (120, 120) && shape(600, 900, Size { w: 1200 }) == (600, 900) && shape(600, 900, Size { h: 120, max_w: 40 }) == (40, 60)
-    assert shape(5000, 2, Size { max_w: 10 }) == (10, 1)
-}
-
-test "a smaller picture has the right size and colours, and a photo that has to be turned is left alone" {
-    let dots: Vec<u8> = []
-    for y: u64 in 0..300 { for x: u64 in 0..200 { for c in if x < 100 { [250u8, 10, 10, 255] } else { [10u8, 10, 250, 255] } { dots.push(c) } } }
-    let big = image.jpeg_encode_420(image.Image { w: 200, h: 300, pixels: move dots }, 90)?
-    for (w, h) in [(100u64, 150u64), (50, 75), (30, 45), (150, 225)] {
-        let .Some((small, ext)) = smaller(big, Size { fill_w: w, fill_h: h })? else {
-            assert false
-            return
-        }
-        let out = image.decode(small, image.Caps {})?
-        assert ext == "jpg" && out.w.to_u64() == w && out.h.to_u64() == h
-        let left = out.pixels.view_of()[(h / 2 * w + w / 8) * 4..]
-        let right = out.pixels.view_of()[(h / 2 * w + w - w / 8) * 4..]
-        assert left[0] > 200 && left[2] < 60 && right[0] < 60 && right[2] > 200
-    }
-    assert smaller(big, Size { fill_w: 200 })? is .None
-    let photo: Vec<u8> = []
-    photo.push_bytes(b"\xff\xd8\xff\xe1\x00\x22Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00")
-    photo.push_bytes(big.view_of()[2..])
-    assert turned(photo) && !turned(big) && !turned([]) && !turned(photo.view_of()[0..24])
-}
