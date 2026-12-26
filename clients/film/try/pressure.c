@@ -150,6 +150,28 @@ static void release(FilmMessage m) {
     send_message((FilmMessage){ .kind = FILM_FREE, .run = m.run, .release.picture = m.picture.picture });
 }
 
+static void early_key(uint64_t *loan, const unsigned char *pixels) {
+    until(FILM_READY, loan);
+    jump(1, 1250000);
+    FilmMessage key = frame(loan, pixels, 1, 1, 0, 0);
+    assert(key.picture.flags == FILM_KEY);
+    FilmMessage exact = frame(loan, pixels, 1, 2, 30, FILM_FINAL);
+    assert(key.picture.slot != exact.picture.slot);
+    assert(pixels[key.picture.slot * SLOT_BYTES + 8 * 512 + 504] < 125);
+
+    // Keep the first slot on loan. The next goal has room for its final only.
+    jump(2, 2000000);
+    release(exact);
+    FilmMessage second = frame(loan, pixels, 2, 3, 48, FILM_FINAL);
+    assert(second.picture.slot == exact.picture.slot);
+    release(second);
+    release(key);
+
+    // One frame from the keyframe does not need a separate preview.
+    jump(3, 42000);
+    release(frame(loan, pixels, 3, 4, 1, FILM_FINAL));
+}
+
 static void follow(uint64_t *loan, const unsigned char *pixels) {
     until(FILM_READY, loan);
     // Between frames: the decoder has already seen 31 to settle on 30.
@@ -169,10 +191,12 @@ static void follow(uint64_t *loan, const unsigned char *pixels) {
     assert(c.picture.slot == b.picture.slot);
 
     // Replace the run while it is out of room. A stale SHOW has no effect.
-    jump(2, 83208000);
+    send_message((FilmMessage){ .kind = FILM_GOAL, .run = 2, .goal = {
+        .voice = 2, .at_us = 83208000, .byte_hint = -1, .show = 0, .track = -1 } });
     send_message((FilmMessage){ .kind = FILM_SHOW, .run = 1 });
     release(c);
     release(a);
+    send_message((FilmMessage){ .kind = FILM_SHOW, .run = 2 });
     release(frame(loan, pixels, 2, 4, 1997, FILM_FINAL));
     // While paused with both slots free we still get only the loan back.
     send_message((FilmMessage){ .kind = FILM_HAVE, .have.loan = ++*loan });
@@ -203,7 +227,8 @@ int main(int argc, char **argv) {
     int dynamic = room || large_room;
     int hevc = !strcmp(argv[3], "hevc") || !strcmp(argv[3], "hevc-mp4");
     int playback = !strcmp(argv[3], "follow");
-    unsigned slots = playback ? 2 : 1;
+    int key = !strcmp(argv[3], "key");
+    unsigned slots = playback || key ? 2 : 1;
     size_t capacity = dynamic ? FILM_POOL_BYTES : slots * SLOT_BYTES;
     film = open(argv[2], O_RDONLY | O_CLOEXEC);
     struct stat file;
@@ -291,6 +316,8 @@ int main(int argc, char **argv) {
         assert(confined() == 2 + (decoders > 1 ? decoders : 0));
         jump(1, 1250000);
         release(frame(&loan, pixels, 1, 1, 30, FILM_FINAL));
+    } else if (key) {
+        early_key(&loan, pixels);
     } else if (playback) {
         follow(&loan, pixels);
     } else if (hevc) {
