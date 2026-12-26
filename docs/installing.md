@@ -70,7 +70,7 @@ scan meets a folder that it may not read, `journalctl -u peebee` names it.
 3. On **Add a library**, choose **Films** or **Shows** and give the library a name. Open folders until **Folder**
    shows the path on the server, for example `/srv/films`. Only folders are listed, so you won't see the films here.
 4. Choose **Add library**. Your films or shows appear on **Home** as Peebee finds them. If you chose **Back**,
-   you can start again with **Add library** on **Home**.
+   you can start again with **Settings**, then **Add library**.
 
 **No browser on the server?** If you use SSH, run this on your own computer, replacing `nas` with your SSH
 host and `8096` with the port the installer printed.

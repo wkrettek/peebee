@@ -226,7 +226,7 @@ fn App.enter(mut a: App) {
         }
     }
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Settings => {}
         // The page below asks when the film is closed.
         .Player => a.missed = true
         .People | .Person { .. } => a.ask_people()

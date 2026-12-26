@@ -32,7 +32,7 @@ When Peebee first sees that you enabled a plugin, it writes down what the plugin
 more than that, it stops until you enable it again: take the `agreed` line out, or use the request below. After five failures
 in a row it is stopped too, and the log says why. To take one out, stop Peebee and delete the folder and its `.json` file.
 
-In the web or Linux app, sign in as an administrator and open **Plugins** on the home screen. Read what a plugin
+In the web or Linux app, sign in as an administrator and open **Settings**, then **Plugins**. Read what a plugin
 may do before choosing **Enable**. **Disable** turns it off and keeps its settings. If it stopped after repeated
 errors, check the last error, fix the cause and disable it before enabling it again.
 

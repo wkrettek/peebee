@@ -82,6 +82,9 @@ const scenario = (title, fn, ms = 60000) => test(`${title} [${CLIENT}]`, { timeo
     throw e
   }
 })
+// What isn't watching, and leaving. From Home, or from Settings itself.
+const settings = async () => { await app.click('Settings', 'button'); await app.see('Settings', { role: 'heading' }) }
+const out = async () => { await until('Settings or the way there', async () => await app.find('Settings', 'heading') || await app.find('Settings', 'button')); if (!await app.find('Settings', 'heading')) await settings(); await app.click('Sign out', 'button') }
 const signIn = async (name = USER, pass = PASS) => { await app.fill('Name', name); await app.fill('Password', pass); await app.click('Sign in', 'button') }
 const home = async () => { await signIn(); await app.see('Movies', { role: 'button' }) }
 /// Opens a library. Home shows some of the same films, so wait until it is really the library's.
@@ -131,7 +134,7 @@ scenario('APP-5 the client remembers you', async () => {
   await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Password'), undefined)
 })
 scenario('APP-6 signing out is complete', async () => {
-  await home(); const used = [...door.log]; await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
+  await home(); const used = [...door.log]; await out(); await app.see('Sign in', { role: 'button' })
   await until('the server to be told', () => door.log.slice(used.length).some(l => /^POST \/Sessions\/Logout/i.test(l)), 5000)
   app = await person.reopen(); await app.see('Sign in', { role: 'button' })
 })
@@ -211,7 +214,7 @@ if (CLIENT === 'native') {
       await app.click(await at(), 'button'); assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
       if (!port) return
       // Now only the network knows of it.
-      await app.click('Sign out', 'button'); await shut(d); await app.close(); app = await person.open(); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
+      await out(); await shut(d); await app.close(); app = await person.open(); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
     } finally { port?.close() }
   }))
   scenario('APP-1544 a server that moved is found again', alone(async () => {
@@ -258,7 +261,7 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal((await (await fetch(`${s.url}/System/Info/Public`)).json()).StartupWizardCompleted, false)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
-  await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
+  await out(); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
 unset('APP-1070 someone who already uses Jellyfin is told how to move', async s => {
   await app.click('I already use Jellyfin', 'button'); await app.see('Move in from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin');
@@ -281,18 +284,26 @@ unset('APP-1230 someone else made the account', async s => {
   assert.equal(await account(s), 204)
   await create('ann', 'Other-Pass'); await app.see('Wrong name or password'); await app.see('Sign in', { role: 'button' })
 })
+scenario('APP-5320 Home begins with what there is to watch', async () => {
+  // Whether faults can be reported is known a little later. Nobody may press the wrong button because of it.
+  door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see('Something is wrong', { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  for (const n of ['People', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
+  await settings(); for (const n of ['People', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(`Signed in as ${USER}`)
+  // Back leads through it, and not past it.
+  await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Settings', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+})
 scenario('APP-711 changing my password keeps only this device signed in', async () => {
   const made = (await api.post('/Users/New', { Name: 'lily', Password: 'Lily-Pass' })).json
   try {
     const other = await api.as('tablet', 'lily', 'Lily-Pass')
-    await signIn('lily', 'Lily-Pass'); await app.click('Change password', 'button')
+    await signIn('lily', 'Lily-Pass'); await settings(); await app.click('Change password', 'button')
     await app.fill('Current password', 'Lily-Pass'); await app.fill('New password', 'River-Pass'); await app.fill('New password again', 'different')
     for (const box of ['Current password', 'New password', 'New password again']) assert.equal((await app.find(box)).secret, true)
     assert.doesNotMatch(JSON.stringify(await app.controls()), /Lily-Pass|River-Pass|different/)
     await app.click('Save password', 'button'); await app.see("The passwords don't match")
     await app.fill('New password again', 'River-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
     assert.equal((await other.get('/Users/Me')).status, 401)
-    await app.click('Done', 'button'); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
+    await app.click('Done', 'button'); await app.click('Back', 'button'); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
     await api.as('tablet', 'lily', 'River-Pass')
   } finally { await api.del(`/Users/${made.Id}`) }
 })
@@ -300,7 +311,7 @@ scenario('APP-712 resetting someone else’s password signs them out', async () 
   const made = (await api.post('/Users/New', { Name: 'pond', Password: 'Pond-Pass' })).json
   try {
     const viewer = await api.as('tv', 'pond', 'Pond-Pass')
-    await home(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    await home(); await settings(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
     assert.equal(await app.find('Reset password', 'button'), undefined)
     await app.click('Back', 'button'); await app.click('pond', 'button'); await app.click('Reset password', 'button')
     await app.fill('New password', 'Lake-Pass'); assert.equal(await app.find('Current password'), undefined)
@@ -315,11 +326,11 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`); await app.click('shows', 'button'); await app.see(`Folder: ${MEDIA}/shows`); await app.click('Up', 'button'); await app.click('movies', 'button')
   assert.equal((await app.find('Library name', 'textbox')).value, 'Films'); await app.click('Add library', 'button')
   await app.see('Home', { role: 'heading' }); await app.see('Red Tide', { role: 'button', ms: 20000 }); await app.see('Films', { role: 'button' })
-  await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
+  await settings(); await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
 scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
-  await home(); await app.click('People', 'button'); await app.see(USER, { role: 'button' })
+  await home(); await settings(); await app.click('People', 'button'); await app.see(USER, { role: 'button' })
   await app.click('Add person', 'button')
   await create('guppy', 'Guppy-Pass', 'wrong'); await app.see("The passwords don't match")
   assert.equal((await app.find('Password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Guppy-Pass'))
@@ -331,8 +342,8 @@ scenario('APP-710 an administrator adds someone and chooses their libraries', as
     await app.click('Sees every library'); await app.click('Sees Shows')
     await until('only Shows', async () => { const p = (await api.get(`/Users/${made.Id}`)).json.Policy; return !p.EnableAllFolders && p.EnabledFolders.length === 1 })
     await app.click('Back', 'button'); await app.see('guppy', { role: 'button' }); await app.click('Back', 'button')
-    await app.click('Sign out', 'button'); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
-    assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined)
+    await out(); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
+    assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('People', 'button'), undefined)
   } finally { await api.del(`/Users/${made.Id}`) }
 })
 scenario('APP-713 only a confirmed removal signs someone out', async () => {
@@ -355,13 +366,13 @@ scenario('APP-713 only a confirmed removal signs someone out', async () => {
   } finally { if ((await api.get(path)).status === 200) await api.del(path) }
 })
 scenario('APP-44 only administrators add libraries', async () => {
-  await home(); await app.see('Add library', { role: 'button' }); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
+  await home(); await settings(); await app.see('Add library', { role: 'button' }); await out(); await app.see('Sign in', { role: 'button' })
   const made = await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })
-  try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
+  try { await signIn('minnow', 'Minnow-Pass'); await app.see('Movies', { role: 'button' }); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('Add library'), undefined) } finally { await api.del(`/Users/${made.json.Id}`) }
 })
 scenario('APP-1310 installed plugins and what they may do', async () => {
   const open = async () => { await app.click('Plugins', 'button'); await app.see('Plugins', { role: 'heading' }) }
-  await home(); await open()
+  await home(); await settings(); await open()
   // The reference has its own plugins. Leave them as they are.
   if (TARGET === 'jellyfin') { await app.see((await api.get('/Plugins')).json[0].Name); return }
   await app.see('No plugins installed'); await app.click('Back', 'button')
@@ -386,7 +397,7 @@ scenario('APP-1310 installed plugins and what they may do', async () => {
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
   const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
   try {
-    await home(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits')
+    await home(); await settings(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits')
     // Opening a person asks again. Return the old list after the first change has been saved.
     door.holdReply = /^\/Users$/i
     await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' })
@@ -396,9 +407,9 @@ scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
     assert.equal((await policy()).EnableContentDownloading, false, 'the second change kept the first')
     await turns('Sees every library', p => !p.EnableAllFolders); await turns('Sees Shows', p => p.EnabledFolders.length === 1)
     await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
-    await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // They see it at once, and have no such button.
-    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); assert.equal(await app.find('People', 'button'), undefined); assert.equal(await app.find('Plugins', 'button'), undefined)
+    await out(); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('People', 'button'), undefined); assert.equal(await app.find('Plugins', 'button'), undefined)
   } finally { await api.del(`/Users/${kid.Id}`) }
 })
 
@@ -661,7 +672,7 @@ scenario('APP-1117 a film goes into a list and out of it', async () => {
     const secret = (await api.items('recursive=true&includeItemTypes=Playlist')).Items.find(i => i.Name === 'Secret').Id; made.push(secret); assert.deepEqual([(await kid.get(`/Playlists/${secret}`)).status, (await kid.get(`/Playlists/${list}`)).status], [404, 200])
     door.cut(); await app.click('Mine', 'switch'); await app.see("Can't reach the server, so that wasn't saved"); assert.equal(await on('Mine'), false); door.mend()
     // Who isn't an administrator has no collections there.
-    await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await film('Red Tide'); await app.click('Add to a list', 'button')
+    await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button'); await out(); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await film('Red Tide'); await app.click('Add to a list', 'button')
     assert.equal(await on('Not mine'), false); assert.equal(await app.find('Mine'), undefined); assert.equal(await app.find('Qxbox (collection)'), undefined)
   } finally { for (const id of made) await api.del(`/Items/${id}`); await api.del(`/Users/${minnow.Id}`) }
 })
@@ -753,7 +764,7 @@ scenario('APP-5304 the server\'s token', async () => {
     await home(); await app.click(WRONG, 'button'); await wrong(); await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
     await app.click('Save', 'button'); await app.see('The server sends reports by itself now.'); assert.equal(door.desk.token, 'github_pat_11SECRET')
     await app.click('Change how reports are sent', 'button'); await app.click('Remove the token', 'button'); await app.see('The server has no token any more.'); assert.equal(door.desk.token, ''); await app.see(SET, { role: 'button' }); await app.click('Cancel', 'button')
-    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(WRONG, 'button'); await wrong(); assert.equal(await app.find(SET), undefined)
+    await out(); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(WRONG, 'button'); await wrong(); assert.equal(await app.find(SET), undefined)
   } finally { await api.del(`/Users/${other.Id}`) }
 })
 if (CLIENT === 'native') {
@@ -961,7 +972,9 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   // A window can't be smaller than the first. A phone is, upright and on its side.
   const sizes = [[480, 640], [800, 600], [1920, 1080], ...CLIENT === 'web' ? [[360, 640], [740, 360]] : []]
   for (const s of sizes) { await app.resize(...s); await check(['Name', 'Password', 'Sign in'], 'sign-in') }
-  await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'People', 'Add library', 'Sign out'], 'home') }
+  await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Settings'], 'home') }
+  await settings(); for (const s of sizes) { await app.resize(...s); await check(['Change password', 'Sign out', 'People', 'Add library', 'Plugins'], 'settings') }
+  await app.click('Back', 'button')
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
@@ -977,7 +990,7 @@ scenario('APP-58 signing in takes only typing and Enter', async () => {
   await ready('Name'); await app.type(USER); await app.key('enter'); await ready('Password'); assert.ok(!door.log.slice(from).some(l => /AuthenticateByName/.test(l)))
   await app.type('wrong'); await app.key('enter'); await app.see('Wrong name or password'); await ready('Password')
   await app.type(PASS); await app.key('enter'); await app.see('Movies', { role: 'button' })
-  await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await ready('Password')
+  await out(); await app.see('Sign in', { role: 'button' }); await ready('Password')
 })
 scenario('APP-59 an ended sign-in goes on where it was, for the same person', async () => {
   const pass = 'Guppy-Pass', made = await api.post('/Users/New', { Name: 'guppy', Password: pass }); assert.equal(made.status, 200)
@@ -1131,7 +1144,7 @@ scenario('APP-12204 posters are kept for the next start', async () => {
   await home(); await red(); assert.ok(posters(start) > 0); const again = door.log.length
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await red(); assert.equal(posters(again), 0)
   if (CLIENT === 'web') return
-  await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Sign out', 'button'); await app.see('Password', { role: 'textbox' })
+  await app.click('Back', 'button'); await app.click('Back', 'button'); await out(); await app.see('Password', { role: 'textbox' })
   await until('the posters to go', () => !existsSync(join(person.home, '.cache/peebee/posters')), 5000)
 })
 scenario('APP-1221 filling the screen', async () => {
@@ -1176,7 +1189,7 @@ if (CLIENT === 'web') {
   })
   scenario('APP-52 tabs share a sign-in', async () => {
     await home(); const other = await app.tab(); await other.see('Movies', { role: 'button' })
-    await app.click('Sign out', 'button'); await other.see('Sign in', { role: 'button' })
+    await out(); await other.see('Sign in', { role: 'button' })
     await signIn(); await app.see('Movies', { role: 'button' }); await other.see('Movies', { role: 'button' })
     // It really is signed in, and has not ended the first tab's sign-in.
     await other.click('Movies', 'button'); await other.see('Red Tide', { role: 'button' })
@@ -1200,7 +1213,7 @@ if (CLIENT === 'web') {
     await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)
   })
   scenario('APP-53 after signing out, Back and Forward show nothing of the library', async () => {
-    await home(); await film('Red Tide'); await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' })
+    await home(); await film('Red Tide'); await back(); await app.see('Movies', { role: 'heading' }); await back(); await out(); await app.see('Sign in', { role: 'button' })
     await forward(); await sleep(500); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Red Tide'), undefined)
     await signIn(); await app.see('Movies', { role: 'button' })
   })
@@ -1220,7 +1233,7 @@ if (CLIENT === 'web') {
     const { Id } = await movie('Red Tide'); await app.page.goto('about:blank'); await app.page.goto(`${door.url}/web/index.html#/item/${Id}`)
     await signIn(); await app.see('Red Tide', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // Whoever signs out is done with it.
-    await app.click('Sign out', 'button'); await app.see('Sign in', { role: 'button' }); await signIn(); await app.see('Home', { role: 'heading' })
+    await out(); await app.see('Sign in', { role: 'button' }); await signIn(); await app.see('Home', { role: 'heading' })
   })
   scenario('APP-57 a tap brings the controls back', async () => {
     await home(); await play('Long Drift'); await shows('Long Drift'); await until('the controls to go', async () => !(await words()), 8000)

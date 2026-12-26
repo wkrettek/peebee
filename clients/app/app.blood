@@ -157,6 +157,8 @@ pub enum Screen {
     Welcome, AddLibrary
     /// How to bring everything from Jellyfin.
     Moving
+    /// All that isn't watching.
+    Settings
     /// Everybody, and what one of them may see and do.
     People, Person { id: str }
     Plugins
@@ -235,7 +237,7 @@ pub enum Msg {
     Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
-    OpenPeople, OpenPerson(str)
+    OpenSettings, OpenPeople, OpenPerson(str)
     OpenPlugins, ChangePlugin { id: str, enable: bool }
     NewPerson, CancelPerson, CreatePerson
     RemovePerson(str), CancelRemoval, ConfirmRemoval(str)
@@ -502,6 +504,7 @@ pub fn App.trail(a: App) -> Vec<str> {
         match s {
             .SignIn | .Welcome | .Moving | .Home => {}
             .AddLibrary => out.push("add-library")
+            .Settings => out.push("settings")
             .People => out.push("people")
             .Plugins => out.push("plugins")
             .Person { id } => out.push("person/$id")
@@ -522,6 +525,11 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
         if step == "add-library" {
             if !a.me.admin || a.screen() is .AddLibrary { return }
             a.new_library()
+            continue
+        }
+        if step == "settings" {
+            if a.screen() is .Settings { return }
+            a.go(.Settings)
             continue
         }
         if step == "people" {
@@ -939,6 +947,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
+        .OpenSettings => if a.screen() is .Home { a.go(.Settings) }
         .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
         .OpenPlugins => if a.me.admin && !(a.screen() is .Plugins) { a.go(.Plugins) }
         .ChangePlugin { id, enable } => a.change_plugin(id, enable)
