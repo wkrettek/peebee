@@ -233,6 +233,7 @@ priv fn answer(mut a: Ask, req: http.Request, mut st: State) -> Answer
     if settings.route(a, req, mut st)? is .Some(o) { return o }
     if tasks.route(a, req, mut st)? is .Some(o) { return o }
     if devices.route(a, req, mut st)? is .Some(o) { return o }
+    if steer.route(a, req, mut st)? is .Some(o) { return o }
     if activity.route(a, st)? is .Some(o) { return o }
     if log.route(a, st.data)? is .Some(o) { return o }
     if languages.route(a)? is .Some(o) { return o }

@@ -146,7 +146,7 @@ priv fn hexes(ids: Vec<str>) -> Vec<str> {
 
 /// What there is to play in each of `ids`: a film, all of a show, a season, a library or another list. One that isn't
 /// there is 400 if `strict`, and left out otherwise.
-priv fn films(ids: Vec<str>, me: peebee.Id, st: peebee.State, strict: bool) -> Vec<str> fails { peebee.Refuse } {
+pub fn films(ids: Vec<str>, me: peebee.Id, st: peebee.State, strict: bool) -> Vec<str> fails { peebee.Refuse } {
     let out: Vec<str> = []
     for text in ids {
         let id = peebee.Id.parse(text) ?? fail peebee.Refuse { status: 400 }

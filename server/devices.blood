@@ -225,25 +225,24 @@ priv fn sessions(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs { s
     let only = a.q("deviceId") ?? ""
     let j = peebee.J.new()
     j.open("[")
-    // No app can be told what to do by another yet.
-    if a.q("controllableByUserId") is .None {
-        for s in known(st) {
-            if !me.admin && s.user != me.id || !only.is_empty() && s.device_id != only { continue }
-            let .Some(n) = st.lives.find_index({ l => l.token == s.token }) else { continue }
-            if last(s, st) < since { continue }
-            let item = ""
-            let l = st.lives[n].clone()
-            // What the viewer may not see stays a secret, whoever watches it.
-            if l.now() is .Some(p) && st.sees(me.id, p.item) && st.place(p.item) is .Some(at) {
-                let d = peebee.dto.Detail { bare: true, fields: ["MediaStreams", "Path", "DateCreated", "Width", "Height"] }
-                let made = st.made.take(d.name(), st.items.len())
-                let one = peebee.J.new()
-                peebee.dto.item(mut one, at, me.id, st, d, mut made)
-                st.made.keep(move made)
-                item = one.text_of()
-            }
-            if st.user(s.user) is .Some(u) { write(mut j, u, s, l, item, st) }
+    let steered = a.q("controllableByUserId") is .Some(_)
+    for s in known(st) {
+        if steered && !(can_hear(s, st) && peebee.steer.may(me, s.user, st)) { continue }
+        if !steered && !me.admin && s.user != me.id || !only.is_empty() && s.device_id != only { continue }
+        let .Some(n) = st.lives.find_index({ l => l.token == s.token }) else { continue }
+        if last(s, st) < since { continue }
+        let item = ""
+        let l = st.lives[n].clone()
+        // What the viewer may not see stays a secret, whoever watches it.
+        if l.now() is .Some(p) && st.sees(me.id, p.item) && st.place(p.item) is .Some(at) {
+            let d = peebee.dto.Detail { bare: true, fields: ["MediaStreams", "Path", "DateCreated", "Width", "Height"] }
+            let made = st.made.take(d.name(), st.items.len())
+            let one = peebee.J.new()
+            peebee.dto.item(mut one, at, me.id, st, d, mut made)
+            st.made.keep(move made)
+            item = one.text_of()
         }
+        if st.user(s.user) is .Some(u) { write(mut j, u, s, l, item, st) }
     }
     j.close("]")
     j.reply()
@@ -252,12 +251,17 @@ priv fn sessions(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs { s
 /// What plays there, unless the player is gone.
 priv fn Live.now(l: Live) -> Option<Playing> needs { std.sys.Clock } { if l.playing is .Some(p) && std.sys.Clock.wall().ns - p.at < GONE { .Some(p.clone()) } else { .None } }
 
+/// What `/Sessions` calls a sign-in.
+pub fn session_id(s: peebee.Session, st: peebee.State) -> peebee.Id { st.secret.id("Session", "${s.user.hex()}/${s.device_id}") }
+/// Whether another app can tell this one what to do: it says so, and its socket is open.
+priv fn can_hear(s: peebee.Session, st: peebee.State) -> bool { st.ears.contains(s.token) && st.lives.any({ l => l.token == s.token && l.steered }) }
+
 /// A device's session. `item` is what plays there, as JSON.
 pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: str, st: peebee.State) needs { std.sys.Clock } {
     let p = l.now()
     let name = st.names.get_cloned(s.device_id) ?? ""
     j.open("{")
-    j.id("Id", st.secret.id("Session", "${u.id.hex()}/${s.device_id}"))
+    j.id("Id", session_id(s, st))
     j.id("ServerId", st.server)
     j.id("UserId", u.id)
     j.s("UserName", u.name)
@@ -270,8 +274,7 @@ pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: 
     j.s("LastActivityDate", date(std.num.max(l.at, s.seen)))
     j.s("LastPlaybackCheckIn", if p is .Some(x) { date(x.at) } else { NEVER })
     j.b("IsActive", true)
-    // Nobody can tell another app what to do yet, whatever that one can.
-    j.all(["SupportsMediaControl", "SupportsRemoteControl"], false)
+    j.all(["SupportsMediaControl", "SupportsRemoteControl"], can_hear(s, st))
     j.key("PlayState")
     j.open("{")
     if p is .Some(x) { j.n("PositionTicks", x.position) }
