@@ -1,6 +1,6 @@
 // Measures jumps in our Linux player and in mpv, from a real press to the picture on the screen, with e2e/eye.c.
 //   node perf/duel.mjs [--jumps N] [--seed N] [--who app,ours,mpv,quick,best,first] [--film NAME,...] [WHAT ...]
-// WHAT: cold (the pointer comes with the press), warm (it rests on the slider for 300 ms before), near (3 s back and
+// WHAT: cold (the pointer comes with the press, which lasts no time), hand (it lasts 80 ms, as a person's does), warm (it rests on the slider for 300 ms before), near (3 s back and
 // forth, which is loaded already), arrow (one press of an arrow key, 10 s, which is always exact), held (the right arrow key, 30 times a second), play (from Play to the first picture).
 // `ours` is the app with its new player (#349), as long as that has to be asked for. PEEBEE_NATIVE names another build.
 // `quick` is mpv when it goes to the keyframe only, as its own arrow keys do: the bar for the first picture.
@@ -24,7 +24,7 @@ const { Server } = await import('../e2e/server.mjs'), { Person } = await import(
 const args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
 const jumps = +flag('--jumps', 40), who = flag('--who', 'app,mpv').split(','), films = flag('--film', 'plain.mp4,plain.mkv,plain.ts,real.mkv,real.ts').split(',')
 const seed = +flag('--seed', 1) >>> 0
-const ALL = ['cold', 'warm', 'near', 'arrow', 'held', 'play'], whats = args.length ? args : ALL; if (whats.some(w => !ALL.includes(w))) { console.error(`duel: ${args.join(' ')}? There are ${ALL.join(', ')}.`); process.exit(2) }
+const ALL = ['cold', 'hand', 'warm', 'near', 'arrow', 'held', 'play'], whats = args.length ? args : ALL; if (whats.some(w => !ALL.includes(w))) { console.error(`duel: ${args.join(' ')}? There are ${ALL.join(', ')}.`); process.exit(2) }
 const randomFrom = initial => { let r = initial; return n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n } }
 const random = randomFrom(seed), resample = randomFrom(seed ^ 0x4a1c7f5d)
 
@@ -62,8 +62,9 @@ class App {
   async jump(to, warm) {
     const { app, eye } = this; if (!(await app.find('Position'))) { eye.tell('move 640 300', 'move 660 310'); await app.see('Position') }
     const b = this.bar = await app.see('Position'), { x, to: asked } = this.dot(to), y = Math.round(b.y + b.h / 2), move = `move ${x} ${y}`
-    if (warm) { eye.tell(move); await sleep(300) } else { eye.tell(`move ${x + (x > 640 ? -200 : 200)} ${y - 60}`); await sleep(100) }
-    const at = await eye.press(...warm ? ['click'] : [move, 'click']); return { at, to: asked, loose: 0.02, half: this.own ? this.film.long / (b.w - 14) / 2 + 0.05 : 0 }
+    if (warm === true) { eye.tell(move); await sleep(300) } else { eye.tell(`move ${x + (x > 640 ? -200 : 200)} ${y - 60}`); await sleep(100) }
+    if (warm === 'hand') setTimeout(() => eye.tell('up'), 80)
+    const at = await eye.press(...warm === 'hand' ? [move, 'down'] : warm ? ['click'] : [move, 'click']); return { at, to: asked, loose: 0.02, half: this.own ? this.film.long / (b.w - 14) / 2 + 0.05 : 0 }
   }
   /// One press of an arrow key, 10 s on or back. It asks for the exact picture, so nobody has the help of snap.
   async step(by, to) { return { at: await this.eye.press(`key ${by > 0 ? 'Right' : 'Left'}`), to, loose: 0.02 } }
@@ -178,7 +179,7 @@ try {
       for (const { player, block } of seekTurns(steps, who)) {
         const before = cpu()
         for (const { to, wait } of block) {
-          keep(`${player} ${what}`, await one(players[player], to, what === 'warm'))
+          keep(`${player} ${what}`, await one(players[player], to, what === 'hand' ? 'hand' : what === 'warm'))
           await sleep(wait)
         }
         const after = cpu()

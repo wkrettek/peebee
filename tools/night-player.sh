@@ -29,7 +29,7 @@ taskset -pc "$cpus" "$$" >/dev/null
 logs=$(mktemp -d "${TMPDIR:-/tmp}/peebee-night-player.XXXXXXXX")
 commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 printf 'Player night (headless): %s at %s, commit %s, CPUs %s\n' "$(hostname)" "$(date -Is)" "$commit" "$cpus"
-printf 'Film and source seed %s, film budget %s seconds\nLogs: %s\n' "$seed" "$seconds" "$logs"
+printf 'Seed %s, film budget %s seconds\nLogs: %s\n' "$seed" "$seconds" "$logs"
 
 failed=0
 run() {
@@ -44,6 +44,7 @@ run() {
 }
 
 run film "$((seconds + 600))" e2e/run.sh film --for "$seconds" --seed "$seed"
+run zoo 600 e2e/run.sh zoo --seed "$seed"
 run loans 600 e2e/run.sh loans
 run source 600 env SEED="$seed" PEEBEE_FILM="$PWD/build/peebee-film" e2e/run.sh source
 if [ "$failed" -eq 0 ]; then echo clean; else echo 'not clean'; fi
