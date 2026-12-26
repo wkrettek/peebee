@@ -8,8 +8,8 @@ namespace peebee.report
 priv const USUAL: [str; 2] = ["/var/lib/peebee", "/data"]
 
 /// How sentences in the log begin.
-priv const SAID: [str; 32] = ["begins anew", "went back to", "could not go back to", "can't go back to", "another server on this computer", "can't delete", "could not bring", "could not convert", "could not make a picture", "could not read", "could not save", "could not start", "could not start ffmpeg", "database"
-    "everything is saved again", "ffmpeg gave subtitles that aren't text", "ffmpeg isn't installed", "left out, because looking at it ended the server twice", "moved in from Jellyfin", "not listed, because the names aren't UTF-8"
+priv const SAID: [str; 33] = ["begins anew", "went back to", "could not go back to", "can't go back to", "another server on this computer", "can't delete", "could not bring", "could not convert", "could not make a picture", "could not read", "could not save", "could not start", "could not start ffmpeg", "database"
+    "everything is saved again", "ffmpeg gave subtitles that aren't text", "ffmpeg isn't installed", "left out, because looking at it ended the server twice", "may not read", "moved in from Jellyfin", "not listed, because the names aren't UTF-8"
     "nothing can be saved at the moment", "piece", "port", "saving works again", "system error", "the database is open again, but", "the graphics chip", "the system gave no random bytes", "there is no copy of the database for today"
     "this server is set up already", "this server's usual port", "this version lays out its data in another way"]
 /// Why something didn't work, as the system, SQLite and ffmpeg say it.
@@ -29,7 +29,8 @@ priv struct Counted { kind: str, many: i64 }
 priv struct Shelf { kind: str, folders: str }
 
 /// Prints the report about the server whose data is in `data`, or where it usually is. False if there is none.
-pub fn run(data: str, version: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, peebee.notice.Kernel } {
+/// `inside` says that the server itself makes it.
+pub fn run(data: str, version: str, inside: bool) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, peebee.notice.Kernel } {
     let at = ""
     for place in [data.clone(), USUAL[0].clone(), USUAL[1].clone()] {
         let there = std.sys.Fs.exists("$place/peebee.db") catch { std.sys.IoError { .. } => {
@@ -54,7 +55,7 @@ pub fn run(data: str, version: str) -> bool needs { std.sys.Fs, std.sys.Process,
     let info = read("/proc/cpuinfo")
     say("Processor: ${value(info, "model name\t: ")}, ${info.split("\nprocessor").len()} threads, ${kilobytes(read("/proc/meminfo"), "MemTotal:") / 1024} MB of memory")
     say(ffmpeg())
-    running(at)
+    running(at, inside)
     let mounts = read("/proc/self/mounts")
     // Nothing is asked of the libraries' drives, because one that hangs may be why somebody wants this.
     say("Data: ${peebee.notice.kind(mounts, std.sys.Fs.resolve(at) ?? at)}, ${(peebee.notice.space(at) ?? (0, 0)).0 / 1000000000} GB free")
@@ -89,10 +90,10 @@ priv fn ffmpeg() -> str needs { std.sys.Process } {
 }
 
 /// Finds the server among the programs that run, by its data folder.
-priv fn running(data: str) needs { std.sys.Fs, std.sys.Stdio } {
+priv fn running(data: str, inside: bool) needs { std.sys.Fs, std.sys.Stdio } {
     let me = std.sys.Fs.read_text("/proc/self/stat") ?? ""
     for e in std.sys.Fs.list("/proc") ?? [] {
-        if (std.num.parse_u64(e.name) ?? 0) == 0 || me.starts_with("${e.name} ") { continue }
+        if (std.num.parse_u64(e.name) ?? 0) == 0 || me.starts_with("${e.name} ") != inside { continue }
         let args: Vec<str> = []
         for a in read("/proc/${e.name}/cmdline").split("\0") { args.push(a.clone()) }
         if !args[0].ends_with("peebee") || args.contains("--report") || !args.contains(data) { continue }

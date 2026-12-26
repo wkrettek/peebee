@@ -86,7 +86,7 @@ pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> b
         out = drawn(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "file:${std.sys.Fs.resolve(list)?}"], here, s, "$data/light", o.range, over)?
     }
     // Slower, and it reads all of that part of the film, but it works for every kind of file.
-    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}"], here, s, "$data/light", o.range, over)? }
+    if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path)], here, s, "$data/light", o.range, over)? }
     if out.is_empty() { return .None }
     peebee.pictures.keep(path, out)?
     .Some(path)

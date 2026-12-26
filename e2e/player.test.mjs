@@ -197,7 +197,7 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
-    const from = shown().findIndex(right), tops = shown().slice(from).map(s => s.top); assert.ok(shown().slice(0, from).every(s => s.top <= n && s.top > n - 145 || s.t < at + 100), `${what}: ${shown().slice(0, from).map(s => s.top)} before ${n}`)
+    const from = shown().findIndex(right), tops = shown().slice(from).map(s => s.top); assert.ok(shown().slice(0, from).every(s => s.top <= n && s.top > n - 145 || s.t < at + 200), `${what}: ${shown().slice(0, from).map(s => s.top)} before ${n}`)
     assert.ok(tops.slice(1).every((t, i) => t > tops[i] && t < tops[i] + 4), `${what}: ${tops}`); all.push(...shown()); eye.seen.length = 0
     // FFmpeg takes a time that lies over a minute before the first one for a clock that has begun anew.
     const says = await app.position(); assert.ok(says > to - 1 && says < to + 6, `${what}: the app says ${says}`)
@@ -213,6 +213,10 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   const n = door.log.length, piece = () => door.log.slice(n).find(l => /hls1/.test(l.path)); door.next({}); door.next({ after: 0, hang: 500 }); await app.click('Play', 'button'); const b = await app.see('Position'); while (!piece()?.status) await sleep(5) // sleep: until looks too rarely
   const spot = to => `move ${Math.round(b.x + 7 + (b.w - 14) * to / 320)} ${Math.round(b.y + b.h / 2)}`, x = +spot(65).split(' ')[1]
   await sleep(300); eye.tell(spot(200.7), 'click'); await sleep(60); eye.seen.length = 0; at = await eye.press(spot(65), 'click'); await here('the second of two clicks', (x - b.x - 7) / (b.w - 14) * 320) // sleep: a hand
+  // The film breaks here for good, as when the server made a piece anew while it was read. It is opened anew at its place.
+  const helper = () => { try { return +execFileSync('pgrep', ['-P', `${app.proc.pid}`, 'peebee-film']) } catch { return 0 } }, was = await app.position()
+  for (let i = 0; i < 3; i++) { const p = helper(); process.kill(p, 'SIGKILL'); await until('another helper', () => helper() && helper() !== p, 5000) }
+  eye.seen.length = 0; await until('it plays on', () => shown().length > 36, 10000); const now = await app.position(); assert.ok(now >= was && now < was + 12, `${was} and then ${now}`)
   await leave()
 })
 

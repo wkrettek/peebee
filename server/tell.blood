@@ -1,0 +1,276 @@
+/// Reports of faults that people send from their app, as tickets on GitHub.
+///
+/// Nothing is gathered before somebody sends one or looks at it, and nothing goes out but what is in [[write]].
+/// The token is in a file of its own, beside the database: so it is in none of its copies.
+namespace peebee.tell
+
+/// Where reports go, and nowhere else.
+priv const REPO: str = "wkrettek/peebee"
+priv const GITHUB: str = "https://api.github.com"
+priv const LABEL: str = "from the app"
+/// How many tickets somebody may open in an hour, and how often they may try.
+priv const TICKETS: u64 = 5
+priv const TRIES: u64 = 30
+priv const HOUR_NS: u64 = 3_600_000_000_000
+/// How many letters of what somebody wrote are taken, and of each thing that the app says of itself.
+priv const WORDS: u64 = 5000
+priv const SAYING: u64 = 120
+/// GitHub takes no longer address.
+priv const ADDRESS: u64 = 8000
+priv const PAGES: [str; 11] = ["start", "sign-in", "home", "library", "film", "show", "search", "player", "people", "settings", "other"]
+/// What an app may say of itself, besides its build and the page.
+priv const SAYINGS: [str; 7] = ["Name", "System", "Screen", "Driver", "Player", "Method", "Crash"]
+
+/// A report that was sent, or that somebody tried to send: then it has no number.
+priv struct Try { user: peebee.Id, id: str, at: u64, number: i64 = 0 }
+/// The reports of the last hour.
+pub struct Tries { priv all: Vec<Try> = [], priv github: str = GITHUB }
+pub fn Tries.none() -> Tries { Tries {} }
+/// For the tests GitHub can be on this computer, and nowhere else.
+pub fn Tries.begin() -> Tries needs { std.sys.Env } {
+    let other = std.os.env("PEEBEE_GITHUB") ?? ""
+    if other.starts_with("http://127.0.0.1:") && !other.contains("@") { Tries { github: other } } else { Tries {} }
+}
+
+/// What goes out.
+priv struct Letter { title: str, text: str }
+priv enum Got { Ticket(i64), Later, Refused(i64), NoCurl }
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { peebee.Refuse, sql.Error, std.sys.IoError } {
+    match a.route {
+        "GET peebee/report" => {
+            let _ = a.user()?
+            let j = peebee.J.new()
+            j.open("{")
+            j.b("On", st.settings.reports)
+            j.s("To", REPO)
+            j.b("Token", can_send(st.data))
+            j.close("}")
+            .Some(j.reply())
+        }
+        "POST peebee/report/settings" => {
+            let _ = a.admin()?
+            let v = peebee.body_of(req)?
+            if !v.is_object() { fail peebee.Refuse { status: 400 } }
+            let token: Option<str> = if v.get_view("Token") is .Some(t) { .Some((t.as_str() ?? fail peebee.Refuse { status: 400 }).trim()) } else { .None }
+            if v.get_view("On") is .Some(on) {
+                let on = on.as_bool() ?? fail peebee.Refuse { status: 400 }
+                let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('reports', ${if on { "on" } else { "off" }})".exec()?
+                st.settings.reports = on
+            }
+            if token is .Some(t) { keep(st.data, t)? }
+            .Some(peebee.status(204))
+        }
+        _ => .None
+    }
+}
+
+/// In a folder that only the server's user can look into.
+priv const FOLDER: str = "reports"
+priv fn place(data: str) -> str { "$data/$FOLDER/token" }
+priv fn can_send(data: str) -> bool needs { std.sys.Fs, std.sys.Env } { (std.sys.Fs.exists(place(data)) ?? false) && std.sys.which("curl", .BinaryOnly) is .Some(_) }
+
+/// Keeps the token as a line for curl, which reads it from there. So it is never in the list of programs.
+priv fn keep(data: str, token: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { peebee.Refuse, std.sys.IoError } {
+    let at = place(data)
+    if token.is_empty() {
+        std.sys.Fs.remove(at) ?? ()
+        return
+    }
+    // Nothing that would be a line of its own.
+    let bytes: [u8] = token
+    if token.len() > 255 || bytes.any({ b => !(b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == '_') }) { fail peebee.Refuse { status: 400 } }
+    hide(data, "token", "Authorization: Bearer $token\n")?
+    if !can_send(data) { std.sys.Stdio.eprintln("peebee: curl isn't installed, so reports can't be sent from here") }
+}
+priv fn hide(data: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$data/$FOLDER"
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 448)? }
+    let bytes: [u8] = text
+    std.sys.Fs.write("$dir/$name", bytes.to_vec())?
+}
+
+/// Writes a report and sends it, or only shows it. On another thread, because GitHub may be slow.
+pub fn slow(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> peebee.Answer needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { peebee.Refuse, std.sys.IoError } {
+    let me = a.user()?.id
+    if req.body_bytes().len() > 100000 { fail peebee.Refuse { status: 413 } }
+    let v = peebee.body_of(req)?
+    if !v.is_object() { fail peebee.Refuse { status: 400 } }
+    let id = peebee.Id.parse(peebee.field(v, "Id")) ?? fail peebee.Refuse { status: 400 }
+    let details = peebee.pick.flag(v, "Details", false)
+    let film = if details { peebee.Id.parse(peebee.field(v, "ItemId")) } else { Option<peebee.Id>.None }
+    let looks = a.route == "POST peebee/report/preview"
+    let now = std.sys.Clock.now()
+    let (data, github, kind, before) = std.sync.Shared.with_mutex(state) { mut st =>
+        if !st.settings.reports { fail peebee.Refuse { status: 403 } }
+        let before = if looks { Option<i64>.None } else { count(mut st.tries, me, id.hex(), now)? }
+        let kind = if film is .Some(f) && st.sees(me, f) && st.item(f) is .Some(i) && i.kind.plays() { kind_of(i) } else { "" }
+        (st.data.clone(), st.tries.github.clone(), kind, before)
+    }
+    if before is .Some(n) && n > 0 { return sent(n) }
+    let letter = write(v, id, details, kind, data)
+    if looks {
+        let j = peebee.J.new()
+        j.open("{")
+        j.s("Title", letter.title)
+        j.s("Text", letter.text)
+        j.close("}")
+        return j.reply()
+    }
+    if !(std.sys.Fs.exists(place(data)) ?? false) { return other("Open", letter) }
+    // It may have got there the last time, when only the answer was lost.
+    let got = if before is .Some(_) { look(github, data, id) } else { Option<i64>.None }
+    let out = if got is .Some(n) { Got.Ticket(n) } else { send(github, data, letter)? }
+    match out {
+        .Ticket(n) => {
+            std.sync.Shared.with_mutex(state) { mut st => for t in mut st.tries.all { if t.id == id.hex() { t.number = n } } }
+            sent(n)
+        }
+        .Later => other("Later", letter)
+        .NoCurl => other("Open", letter)
+        .Refused(code) => {
+            std.sys.Stdio.eprintln("peebee: GitHub didn't take a report. It answered $code")
+            other("Token", letter)
+        }
+    }
+}
+
+/// Counts a try. Gives back the number of the ticket if this report was sent already, 0 if it was only tried, and refuses who sends too many.
+priv fn count(mut t: Tries, user: peebee.Id, id: str, now: u64) -> Option<i64> fails { peebee.Refuse } {
+    t.all.retain { x => x.at + HOUR_NS > now }
+    for x in t.all { if x.id == id && x.user == user && x.number > 0 { return .Some(x.number) } }
+    let mine = t.all.filter({ x => x.user == user })
+    if mine.filter({ x => x.number > 0 }).len() >= TICKETS || mine.len() >= TRIES { fail peebee.Refuse { status: 429 } }
+    let before = mine.any({ x => x.id == id })
+    t.all.push(Try { user, id: id.clone(), at: now })
+    if before { .Some(0) } else { .None }
+}
+
+priv fn sent(number: i64) -> peebee.Answer {
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("State", "Sent")
+    j.n("Number", number)
+    j.s("Url", "https://github.com/$REPO/issues/$number")
+    j.close("}")
+    j.reply()
+}
+/// What the person can do instead: an address that has it all filled in, and the text.
+priv fn other(what: str, l: Letter) -> peebee.Answer {
+    let short = "https://github.com/$REPO/issues/new?labels="
+    std.url.encode_component(mut short, LABEL)
+    short.push("&title=")
+    std.url.encode_component(mut short, l.title)
+    let full = "$short&body="
+    std.url.encode_component(mut full, l.text)
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("State", what)
+    j.s("Url", if full.len() > ADDRESS { short } else { full })
+    j.b("Copy", full.len() > ADDRESS)
+    j.s("Text", l.text)
+    j.close("}")
+    j.reply()
+}
+
+/// All that goes out. Without `details` it is what somebody wrote and which version this is.
+priv fn write(v: std.json.Value, id: peebee.Id, details: bool, kind: str, data: str) -> Letter needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let words = readable(peebee.field(v, "Text"), WORDS)
+    let first = words.trim().split("\n")[0].trim()
+    let title = if first.is_empty() { "Something is wrong" } else { readable(first, 80) }
+    let app = std.json.Value.Null
+    if v.get_view("App") is .Some(x) && x.is_object() { app = x.to_owned() }
+    let text = "${if words.trim().is_empty() { "*Nothing was written.*" } else { words.trim() }}\n\n---\nPeebee ${peebee.VERSION}${said(app, "Build", ", app ")}, report ${short(id)}\n"
+    if details {
+        let page = peebee.field(app, "Page")
+        let lines = "Page: ${if PAGES.any({ p => p == page }) { page } else { "other" }}"
+        for name in SAYINGS { lines.push(said(app, name, "\n$name: ")) }
+        if !kind.is_empty() { lines.push("\nFilm: $kind") }
+        // It begins with words for somebody who reads it in a terminal.
+        let ours = provide { std.sys.Stdio.Capture } {
+            let _ = peebee.report.run(data, peebee.VERSION, true)
+            std.sys.Stdio.Capture.stdout_text() ?? ""
+        }
+        let rest = ours[(ours.find("\n\n") ?? 0)..].clone().replace("`", "'")
+        text.push("\n<details><summary>Technical details</summary>\n\n```\n${lines}\n\n${rest.trim()}\n```\n</details>\n")
+    }
+    Letter { title, text }
+}
+/// So that a report can be found again on GitHub.
+priv fn short(id: peebee.Id) -> str { id.hex()[..12].clone() }
+/// What somebody wrote, without what can't be seen, and so that it calls nobody on GitHub by name.
+priv fn readable(text: str, most: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.replace("\r", "").chars() {
+        if n == most { return "$out…" }
+        n += 1
+        if c < 32 && c != 10 || c == 127 { continue }
+        std.text.push_char(mut out, c)
+        if c == 64 { out.push("\u{200b}") }
+    }
+    out
+}
+/// Something that the app says of itself, after `before`. Only letters, digits and simple signs stay.
+priv fn said(app: std.json.Value, name: str, before: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let bytes: [u8] = peebee.field(app, name)
+    for b in bytes {
+        if out.len() >= SAYING { break }
+        if b >= '0' && b <= '9' || b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z' || b == ' ' || b == '.' || b == ',' || b == ':' || b == '(' || b == ')' || b == '+' || b == '-' || b == '_' || b == '%' { out.push_byte(b) }
+    }
+    let kept = std.text.from_utf8_lossy(out.view_of()).trim()
+    if kept.is_empty() { "" } else { "$before$kept" }
+}
+/// What kind of film it is: what is in it, and nothing that it is called.
+priv fn kind_of(i: peebee.Item) -> str {
+    let parts: Vec<str> = ["${i.media.container}, ${i.media.bitrate / 1000} kbit/s, ${i.media.ticks / 600000000} min"]
+    for t in i.media.tracks {
+        parts.push(match t.kind {
+            "Video" => "${t.codec} ${t.profile} ${t.width}x${t.height} ${t.pixels} ${t.fps} fps ${t.range}${if t.laced { " interlaced" } else { "" }}"
+            "Audio" => "${t.codec} ${t.channels} channels ${t.rate} Hz"
+            _ => "subtitles ${t.codec}"
+        })
+    }
+    if !i.beside.is_empty() { parts.push("${i.beside.len()} subtitle files beside it") }
+    if !i.versions.is_empty() { parts.push("${i.versions.len()} other versions") }
+    readable(std.text.join(parts, "; "), 1000)
+}
+
+/// Asks GitHub something. Gives back the code of its answer, or 0 if there was none, and the answer. Nothing without curl. It doesn't go where a redirect leads.
+priv fn ask(at: str, data: str, query: str, more: Vec<str>) -> Option<(i64, str)> needs { std.sys.Process } {
+    let cmd = std.sys.command("curl")
+    // The first one leaves out what the user may have set up for curl.
+    cmd.args = ["-q", "--silent", "--proto", if at.starts_with("https") { "=https" } else { "=http" }, "--max-time", "20", "--max-filesize", "4000000", "--header", "@${place(data)}", "--header", "Accept: application/vnd.github+json", "--header", "User-Agent: Peebee", "--write-out", "\n%{http_code}"]
+    for m in more { cmd.args.push(m.clone()) }
+    cmd.args.push("$at/repos/$REPO/issues$query")
+    cmd.timeout_ns = 25_000_000_000
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { kind, .. } => return if kind is .NotFound { Option<(i64, str)>.None } else { .Some((0, "")) } }
+    let end = out.stdout.rfind("\n") ?? return .Some((0, ""))
+    .Some((std.num.parse_i64(out.stdout[end + 1..].trim()) ?? 0, out.stdout[..end].clone()))
+}
+priv fn send(at: str, data: str, l: Letter) -> Got needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let j = peebee.J.new()
+    j.open("{")
+    j.s("title", l.title)
+    j.s("body", l.text)
+    j.key("labels")
+    j.open("[")
+    j.text(LABEL)
+    j.close("]")
+    j.close("}")
+    let file = "$data/$FOLDER/unsent"
+    defer std.sys.Fs.remove(file) ?? ()
+    hide(data, "unsent", j.text_of())?
+    let (code, answer) = ask(at, data, "", ["--data-binary", "@$file", "--header", "Content-Type: application/json"]) ?? return .NoCurl
+    if code == 201 && (try std.json.Value.parse(answer)) is .Ok(v) && v.get_view("number") is .Some(n) && n.as_i64() is .Some(number) { return .Ticket(number) }
+    if code == 0 || code == 201 || code == 408 || code == 429 || code >= 500 { .Later } else { .Refused(code) }
+}
+/// The ticket of a report that may have got there, if it is among the newest.
+priv fn look(at: str, data: str, id: peebee.Id) -> Option<i64> needs { std.sys.Process } {
+    let (code, answer) = ask(at, data, "?state=all&per_page=50", []) ?? return .None
+    if code != 200 { return .None }
+    let all = std.json.Value.parse(answer) ?? return .None
+    for n in 0..all.len() { if all.at_view(n) is .Some(t) && peebee.field(t, "body").contains("report ${short(id)}") && t.get_view("number") is .Some(x) { return x.as_i64() } }
+    .None
+}

@@ -13,7 +13,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
     v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
         top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v)
         note(a, t, mut v)
-        if a.sorts(id) { library_choices(a, id, t, mut v) }
+        if a.sorts(id) { choices(a, id, t, mut v) }
         if a.lists.contains(id) { list_actions(a, id, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {

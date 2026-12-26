@@ -18,7 +18,7 @@ pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<
         if st.item(a.ids[0]) is .None && !st.libraries.any({ l => l.id == a.ids[0] }) { fail peebee.Refuse { status: 404 } }
         // A show has no file of its own.
         let .Some(i) = st.file(a.ids[0], .None) else { fail peebee.Refuse { status: if saved { 400 } else { 404 } } }
-        if i.path.is_empty() || !(i.kind.plays() || i.kind is .Audio) { fail peebee.Refuse { status: if saved { 400 } else { 404 } } }
+        if i.path.is_empty() || !(i.kind.plays() || i.kind is .Audio) || peebee.probe.is_dvd(i.path) { fail peebee.Refuse { status: if saved { 400 } else { 404 } } }
         if saved { peebee.activity.saved(mut st, a.user()?, i) }
         return .Some(.File(Sending { path: i.path.clone(), mime: kind_of(i.path), more: if saved { to_save_as(i.path) } else { "" } }))
     }
@@ -49,6 +49,8 @@ pub fn route(a: peebee.Ask, _req: http.Request, mut st: peebee.State) -> Option<
     if !a.q_is("static", "true") { return .None }
     let i = version(a, st)?
     if i.path.is_empty() || !i.kind.plays() { fail peebee.Refuse { status: 404 } }
+    // Its first file alone would be a film that ends too soon.
+    if peebee.probe.is_dvd(i.path) { fail peebee.Refuse { status: 400 } }
     .Some(.File(Sending { path: i.path.clone(), mime: kind_of(i.path) }))
 }
 

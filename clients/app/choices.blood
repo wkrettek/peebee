@@ -112,7 +112,7 @@ fn App.list_anew(mut a: App) {
 }
 
 /// The two buttons above a library, and the choices of the one that is open.
-fn library_choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let (by, down) = a.order(id)
     let p = a.part(id)
     let n = p.count()

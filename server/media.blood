@@ -345,7 +345,7 @@ priv fn Stream.rest_command(s: Stream, run: u64, n: u64) -> std.sys.Command {
 /// many ffmpegs made the ones before it: times count from the piece it starts with, and are then
 /// moved by where that piece belongs, plus a second so that none is below zero.
 /// In a copied recording, `key` is the keyframe that piece `n` begins with, and `stop` the one after the last piece.
-priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Option<i64>) -> std.sys.Command {
+priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Option<i64>) -> std.sys.Command needs { std.sys.Fs } {
     let r = s.plan.recipe
     // Where a recording turns out to be worse than it looked, it is encoded from there on.
     let copy = s.copy && (s.found is .None || key is .Some(_))
@@ -370,7 +370,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
     // Told to start at 0, ffmpeg skips the first keyframe of an AVI with B-frames, and with it some seconds.
     if (copy && s.found is .None) || start > 0 { add(mut a, ["-ss", seconds(s.zero + start)]) }
     if last < s.cuts.len() { add(mut a, ["-t", seconds((if copy { stop ?? s.cuts[last] } else { s.cuts[last] }) - start)]) }
-    add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}"])
+    add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path)])
     // A subtitle may have come up a while before this piece, so it is read from earlier on.
     let lead = std.num.min(start, LEAD)
     let (wide, high) = s.plan.size
@@ -388,7 +388,7 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
         if start > lead { add(mut a, ["-ss", seconds(s.zero + start - lead)]) }
         if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start + lead)]) }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
-        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${s.plan.path}", "-filter_complex", "[0:${r.video}]${even}scale=$wide:$high$read$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path), "-filter_complex", "[0:${r.video}]${even}scale=$wide:$high$read$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[1:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "0:$i"]) }
     if early > 0 { add(mut a, ["-ss", seconds(early)]) }
@@ -844,7 +844,7 @@ priv fn Media.subtitle(mut m: Media, name: peebee.Id, path: str, loose: Option<p
             } }
         } else if peebee.beside.charset(words, t.lang) is .Some(c) { add(mut cmd.args, ["-sub_charenc", c]) }
     } else { add(mut cmd.args, ["-format_whitelist", peebee.probe.CONTAINERS]) }
-    add(mut cmd.args, ["-i", "file:$from"])
+    add(mut cmd.args, ["-i", if loose is .Some(_) { "file:$from" } else { peebee.probe.input(from) }])
     for (t, f) in all {
         add(mut cmd.args, ["-map", "0:$t"])
         add(mut cmd.args, match f { .Ass => ["-c:s", "ass", "-f", "ass"], .Sup => ["-c:s", "copy", "-f", "sup"], _ => ["-c:s", "webvtt", "-f", "webvtt"] })
@@ -913,6 +913,13 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
                 continue
             }
         } else if m.now >= m.streams[i].waiting[0].since + PATIENCE {
+            let n = m.streams[i].waiting[0].n
+            if m.streams[i].run is .Some(r) && (n < r.from || n >= r.next + REACH) {
+                // The ffmpeg that is at work was started for somebody else, and does well.
+                let Waiting { n: _, since: _, waiter, head: _ } = m.streams[i].waiting.remove(0) ?? return
+                m.refuse(move waiter, 504)
+                continue
+            }
             if m.streams[i].run is .Some(r) { kill(r.pid) }
             m.streams[i].run = .None
             m.give_up(i, 504)

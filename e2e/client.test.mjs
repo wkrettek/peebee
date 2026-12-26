@@ -952,7 +952,7 @@ if (CLIENT === 'web') {
   scenario('APP-1222 a tap on hidden controls only shows them', async () => {
     await home(); await play('Long Drift'); await shows('Long Drift'); const tap = async name => { const c = await app.find(name); await app.touch([{ x: c.x + c.w / 2, y: c.y + c.h / 2 }]) }
     for (const act of [() => tap('Pause'), () => tap('Back'), () => app.touch([{ x: 640, y: 300 }])]) {
-      await until('the controls to go', async () => !(await words()), 8000); await act(); await until('the controls to return', words, 2000); await sleep(400); await app.see('Pause', { role: 'button' })
+      await until('the controls to go', async () => !(await words()), 8000); await act(); await until('the controls to return', words, 2000); await moves(); await app.see('Pause', { role: 'button' })
     }
     // Now they are there, so it counts.
     await tap('Pause'); await app.see('Play', { role: 'button' })
