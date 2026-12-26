@@ -1,5 +1,5 @@
 // The core of the Linux player without a window: random jumps, blocks that come late and in any order, helpers that are killed.
-//   e2e/run.sh film [--for SECONDS] [--seed N] [--min-jumps-per-film N]
+//   e2e/run.sh film [--for SECONDS] [--seed N] [--min-jumps-per-film N] [--strict-helper]
 // A stand-in helper draws the number that it finds in the film's own bytes, and every picture is looked at (clients/tryout).
 // If clients/film/build.sh was run, the real helper has to do the same with films of several kinds.
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -11,6 +11,7 @@ const root = join(import.meta.dirname, '../..'), program = join(root, 'build/pee
 const REAL = resolve(root, process.env.PEEBEE_FILM ?? 'build/peebee-film')
 const option = (name, usual) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? usual : process.argv[i + 1] }
 const minimumArg = option('min-jumps-per-film', '0'), minimum = +minimumArg
+const strictHelper = process.argv.includes('--strict-helper')
 if (!/^\d+$/.test(minimumArg) || !Number.isSafeInteger(minimum)) throw Error('--min-jumps-per-film needs a nonnegative integer')
 if ((minimum || process.env.PEEBEE_FILM !== undefined) && !existsSync(REAL)) throw Error(`missing helper ${REAL}`)
 const dir = mkdtempSync(join(tmpdir(), 'film-')), film = join(dir, 'numbers.film'), helper = join(dir, 'numbers')
@@ -61,12 +62,16 @@ const go = (args, n, f) => {
   last = said
   const every = Number(/--kill (\d+)/.exec(args)?.[1] ?? 0)
   const stops = Number(/Decoder recovery: (\d+) planned stops/.exec(said)?.[1])
-  if (r.status === 0 && (!every || stops === Math.floor(n / every))) {
+  const expectedStops = every ? Math.floor(n / every) : 0
+  const starts = Number(/, (\d+) helpers,/.exec(said)?.[1])
+  if (r.status === 0 && (!every || stops === expectedStops) && (!strictHelper || starts === expectedStops + 1)) {
     jumps += n
     return true
   }
   bad++
-  if (r.status === 0) console.log(`expected ${Math.floor(n / every)} planned stops`)
+  if (r.status === 0 && every && stops !== expectedStops) console.log(`expected ${expectedStops} planned stops`)
+  if (r.status === 0 && strictHelper && starts !== expectedStops + 1)
+    console.log(`expected ${expectedStops + 1} helper starts including the initial start`)
   console.log(`${said}\n  build/peebee-try ${f ? basename(f) : 'FILM'} --helper HELPER --jumps ${n} ${args}`)
   return false
 }

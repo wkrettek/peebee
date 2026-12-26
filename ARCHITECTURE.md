@@ -294,11 +294,12 @@ the picture. The folder is emptied when it holds more than 10,000. `perf/native.
 ### The headless player night
 
 In a dedicated Linux checkout, set up the clients, source the tools environment and run
-`clients/film/build.sh`. Run `tools/night-player.sh` for the numbered-picture film tests, the full
-codec zoo against FFmpeg, the shared buffer model and source tests. The runner uses up to two
-available CPUs and keeps a log for each suite, including after a failure. The default film budget
-is 900 seconds. Set `NIGHT_FILM_SECONDS` to shorten the film leg and reuse the printed `SEED` for
-a replay.
+`clients/film/build.sh` and `clients/film/build.sh --ubsan`. Run `tools/night-player.sh` for two
+film passes, one with each helper, followed by the full codec zoo, the shared buffer model and
+source tests. The runner uses up to two available CPUs and keeps a log for each suite, including
+after a failure. Each film pass has a 900-second budget followed by top-ups to 5,000 random seeks
+per fixture. Set `NIGHT_FILM_SECONDS` and `NIGHT_FILM_MIN_JUMPS` for a short check, and reuse the
+printed `SEED` for a replay. An unexpected decoder restart fails the UBSan pass.
 
 For an UndefinedBehaviorSanitizer run, build with `clients/film/build.sh --ubsan` and set
 `PEEBEE_FILM=build/peebee-film-ubsan` for `e2e/run.sh film` or `e2e/run.sh zoo`. The separate binary
