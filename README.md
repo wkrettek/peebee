@@ -4,7 +4,7 @@
 
 A media server and clients in [Blood](https://github.com/anomalyco/blood) that speak Jellyfin's API.
 
-**Status:** on the way to 0.1.0, and there is no release yet. The server lists and plays films and shows, converts them
+**Status:** young, and ready to be tried. New builds are under [Releases](https://github.com/wkrettek/peebee/releases). The server lists and plays films and shows, converts them
 for devices that need it, and takes over from Jellyfin. There are a web client and a Linux client.
 [SPEC.md](SPEC.md) says what it must do, and `e2e/` checks it. Not affiliated with the Jellyfin project.
 

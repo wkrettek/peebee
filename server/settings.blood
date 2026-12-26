@@ -29,6 +29,8 @@ pub struct Settings {
     pub quick: bool = true
     /// Whether apps can send their logs.
     pub sends: bool = true
+    /// Whether people can send reports of faults from their app.
+    pub reports: bool = true
     /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
     pub chip: str = ""
 }
@@ -41,6 +43,7 @@ pub fn Settings.usual() -> Settings { Settings {} }
 pub fn load() -> Settings needs { sql.Db } fails { sql.Error } {
     let s = Settings {}
     for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'saved/%'".query_as<Row>()? { s.saved.insert(r.name[KEPT.len()..r.name.len()].clone(), r.value) }
+    s.reports = sql"SELECT value FROM settings WHERE name = 'reports'".scalar_opt<str>()? != .Some("off")
     s.apply()
     s
 }

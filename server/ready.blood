@@ -26,13 +26,13 @@ pub struct Ready {
     priv made: Map<str, Pieces> = Map.new(), priv size: u64 = 0
 }
 
-priv fn shelf_of(k: peebee.Kind) -> u64 { match k { .Movie => 0, .Series => 1, .Season => 2, .Episode => 3, .MusicArtist => 4, .MusicAlbum => 5, .Audio => 6 } }
+priv fn shelf_of(k: peebee.Kind) -> u64 { match k { .Movie => 0, .Series => 1, .Season => 2, .Episode => 3, .MusicArtist => 4, .MusicAlbum => 5, .Audio => 6, .Video => 7 } }
 
 pub fn Ready.new() -> Ready { Ready {} }
 
 /// Gets ready for `items`, which are in name order.
 pub fn Ready.of(items: Vec<peebee.Item>, secret: peebee.Secret) -> Ready {
-    let r = Ready { shelves: [Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}] }
+    let r = Ready { shelves: [Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}, Shelf {}] }
     for n in 0..items.len() {
         let at = shelf_of(items[n].kind)
         r.shelves[at].places.push(n)

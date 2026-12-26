@@ -38,6 +38,7 @@ d015c42040e41476 LIB-13 renamed, replaced and removed
 b0430bc2bd4fa6bd LIB-13 a new version stays listed after a restart
 ce9519ff849a2ef7 LIB-13 a picture put beside a film that is listed
 eccc5dcc1a227e1d LIB-14 a library that is only scanned when asked
+a67e2f01afdc650b SYS-7407 Radarr says what came and what went
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
 596daa02cc9f3af7 LIMIT-7 nobody hears of films that they may not see
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
@@ -151,6 +152,7 @@ de9f55cbd79688f9 DIFF-774 seeking to where a subtitle shows
 dffde69634f8df53 SUB-12 picture subtitles for a device that shows them
 760722b62b084130 LIB-780 LIB-781 LIB-782 LIB-783 DIFF-780 film metadata from disk
 a8b202d38e1f04c7 VER-1 VER-2 one film with its versions
+652c6e2d710216ad VER-7 DIFF-5160 a film in two files
 6da3e023ee506491 VER-3 each version by its own ID
 53996dd6a7b40164 VER-4 DIFF-776 going on with the version played last
 c972472d49903035 VER-5 previews of each version
@@ -276,6 +278,8 @@ a13f0e63681dddb1 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-116
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
+8a478da57acb7787 LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows
+2f40d1cf0405fc58 LIB-31 DIFF-5170 whole discs
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
 9b03cbfba2ad037d LIB-757 LIB-758 DIFF-7503 DIFF-7504 DIFF-7505 DIFF-7506 deleting films and shows
 e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing what is known about a film

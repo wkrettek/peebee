@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import net from 'node:net'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { cpus, homedir, tmpdir } from 'node:os'
@@ -150,6 +150,21 @@ describe('hard days', { concurrency: false }, () => {
       assert.equal((await addLibrary(api, 'Old', 'movies', root)).status, 204); await api.post('/Library/Refresh'); await until('the good one', async () => (await api.movies()).Items.some(i => i.Name.startsWith('Good')))
       await until('the log', () => /aren't UTF-8.* and 1 more/.test(server.log)); assert.ok(!(await api.movies()).Items.some(i => i.Name.startsWith('Mixed')))
     } finally { rmSync(root, { recursive: true, force: true }) }
+  }))
+  test('LIB-1881 folders that the server may not read', () => withServer(async (api, server) => {
+    const root = mkdtempSync(join(tmpdir(), 'closed-')), closed = ['Anna', 'Bob'].map(n => join(root, n))
+    try {
+      for (const d of [...closed, join(root, 'Good (2001)')]) { mkdirSync(d); copyFileSync(clip, join(d, 'Good (2001).mp4')) }
+      for (const d of closed) chmodSync(d, 0)
+      // An administrator of the computer may read everything, so then the server gives that up.
+      if (process.getuid() === 0) { const none = '-dac_override,-dac_read_search'; server.under = ['setpriv', `--inh-caps=${none}`, `--bounding-set=${none}`]; await server.restart() }
+      assert.equal((await addLibrary(api, 'Home', 'movies', root)).status, 204); await api.post('/Library/Refresh'); await until('the good one', async () => (await api.movies()).Items.some(i => i.Name.startsWith('Good')))
+      const said = () => server.log.match(/may not read .*/g) ?? []; await until('the log', () => said().length > 0, 5000)
+      assert.match(said()[0], /closed-\w+\/(Anna|Bob) and 1 more, so what is in there is missing/)
+      // Once it is allowed to, they come with the next scan, and nothing is said again.
+      for (const d of closed) chmodSync(d, 0o755)
+      await api.post('/Library/Refresh'); await until('all of them', async () => (await api.movies()).Items.filter(i => i.Path?.startsWith(root) || /^(Good|Anna|Bob)/.test(i.Name)).length >= 3, 15000); assert.equal(said().length, 1)
+    } finally { for (const d of closed) chmodSync(d, 0o755); rmSync(root, { recursive: true, force: true }) }
   }))
   test('HARD-4 ffmpeg stops in the middle', () => withServer(async (api, server) => {
     const { Id } = await api.movie('Deep Trench'), device = { MaxStreamingBitrate: 8000000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', VideoCodec: 'h264', AudioCodec: 'aac', Protocol: 'hls', Context: 'Streaming', MaxAudioChannels: '2' }] }
@@ -380,6 +395,16 @@ describe('hard days', { concurrency: false }, () => {
     } finally { rmSync(films, { recursive: true, force: true }); for (const [i, n] of names.entries()) if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i] }
   })
 
+  test('HLS-14 one who waits in vain costs nobody else anything', { timeout: 120000 }, () => withServer(async api => {
+    await scan(api, 'the films', async () => (await api.movie('Long Drift'))?.RunTimeTicks > 0)
+    const DeviceProfile = { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }] }
+    const r = await api.post(`/Items/${(await api.movie('Long Drift')).Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile, EnableDirectPlay: false, AllowVideoStreamCopy: false }), lines = (t, base) => t.split('\n').filter(l => l && l[0] !== '#').map(l => new URL(l, base))
+    const get = (u, signal) => fetch(u, { signal }), [main] = lines(await (await get(new URL(r.json.MediaSources[0].TranscodingUrl, api.url))).text(), new URL(r.json.MediaSources[0].TranscodingUrl, api.url)), all = lines(await (await get(main)).text(), main)
+    // Asked for and left again, as after each jump. That one is never made, because the next jump goes elsewhere.
+    const left = Date.now(); await get(all[350], AbortSignal.timeout(10)).then(() => assert.fail('that was too quick'), () => {}); assert.equal((await get(all[5])).status, 200)
+    await sleep(58500) // sleep: a minute is how long the server lets anyone wait
+    const said = []; for (let n = 60; Date.now() - left < 62000; n = n > 300 ? 20 : n + 41) said.push((await get(all[n])).status); assert.ok(said.length > 4 && said.every(s => s === 200), said.join())
+  }))
   test('HLS-1340 the check of what the graphics chip can do', async () => {
     const [bin] = Server.prototype.command.call({ dir: tmpdir(), port: 1 }), left = () => readdirSync('/tmp').filter(n => n.includes('peebee-check')), before = left()
     const p = spawn(bin, ['--check-video'], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', bad = ''; p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { bad += d })

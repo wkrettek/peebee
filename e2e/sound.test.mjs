@@ -27,7 +27,7 @@ describe('the sound of our own player', { concurrency: 3 }, () => {
     // Nobody listened before, so the sound server is as sleepy as at home.
     // The pause comes after the fifth second has said its number, which takes until 4600.
     const room = await new Room().open()
-    try { const p = play(room, file('chirps'), ['0:at=0.9', '4700:hold', '8000:go', '10300:end']); await p.at(1); await room.listen(); await p.done; await room.further(200); const marks = room.marks(); assert.ok(marks.length >= 3, `${marks.length} marks`); within([marks, p], 40) } finally { room.close() }
+    try { const p = play(room, file('chirps'), ['0:at=0.9', '4700:hold', '8000:go', '10300:end']); await p.at(1); await room.listen(); await p.done; await room.further(200); const marks = room.marks(); assert.ok(marks.length >= 3, `${marks.length} marks`); assert.ok(marks.some(m => (m.at - p.began()) / 1e6 > 8000), 'nothing is heard after the pause'); within([marks, p], 40) } finally { room.close() }
   })
   test('APP-34940 at another speed the sound is together with the picture, and as high as before', async () => {
     const { room, p } = await heard(['0:at=0.5', '800:speed=2', '2300:speed=0.5', '6000:end'], 'marks')

@@ -336,10 +336,10 @@ pub fn keep(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoEr
 priv fn still(data: str, dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let path = "$dir/${o.tag}-still.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
-    // `file:` keeps a name such as `http:x.mp4` from being taken for an address. `V` is video that isn't a cover.
-    let cover = taken(["-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:v", "-map", "-0:V"], "$data/light", "SDR", asks)?
+    // `V` is video that isn't a cover.
+    let cover = taken(["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path), "-map", "0:v", "-map", "-0:V"], "$data/light", "SDR", asks)?
     // The nearest picture that stands on its own will do, and saves working out the ones up to it.
-    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-format_whitelist", peebee.probe.CONTAINERS, "-i", "file:${o.path}", "-map", "0:V:0"], "$data/light", o.range, asks)? } else { cover }
+    let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path), "-map", "0:V:0"], "$data/light", o.range, asks)? } else { cover }
     if out.is_empty() { return .None }
     let _ = make_room(dir, o.tag)?
     keep(path, out)?
