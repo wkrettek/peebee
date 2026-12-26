@@ -65,6 +65,49 @@ priv fn entry(mut j: peebee.J, name: str, path: str, folder: bool) {
 }
 
 /// The whole disk, and what is mounted on it. Nothing is asked of a drive, because it may not answer.
+/// How full the drives are that hold what is the server's own, and each library. The dashboard shows it.
+pub fn storage(data: str, web: str, libraries: Vec<peebee.Library>) -> peebee.Answer needs { peebee.notice.Kernel, std.sys.Fs } {
+    let mounts = std.sys.Fs.read_text("/proc/self/mounts") ?? ""
+    let j = peebee.J.new()
+    j.open("{")
+    // All that the server makes is in one folder. The log goes to whoever started it.
+    for name in ["ProgramDataFolder", "ImageCacheFolder", "CacheFolder", "LogFolder", "InternalMetadataFolder", "TranscodingTempFolder"] {
+        j.key(name)
+        folder(mut j, data, mounts)
+    }
+    j.key("WebFolder")
+    folder(mut j, web, mounts)
+    j.key("Libraries")
+    j.open("[")
+    for l in libraries {
+        j.open("{")
+        j.id("Id", l.id)
+        j.s("Name", l.name)
+        j.key("Folders")
+        j.open("[")
+        for path in l.folders { folder(mut j, path, mounts) }
+        j.close("]")
+        j.close("}")
+    }
+    j.close("]")
+    j.close("}")
+    j.reply()
+}
+priv fn folder(mut j: peebee.J, path: str, mounts: str) needs { peebee.notice.Kernel, std.sys.Fs } {
+    let room = peebee.notice.space(path)
+    let (free, used) = room ?? (-1, -1)
+    j.open("{")
+    j.s("Path", path)
+    j.n("FreeSpace", free)
+    j.n("UsedSpace", used)
+    if room is .Some(_) {
+        let (at, far) = peebee.notice.drive(mounts, std.sys.Fs.resolve(path) ?? path)
+        j.s("StorageType", if far { "Network" } else { "Fixed" })
+        j.s("DeviceId", at)
+    }
+    j.close("}")
+}
+
 priv fn drives(mounts: str) -> peebee.Answer {
     let j = peebee.J.new()
     j.open("[")

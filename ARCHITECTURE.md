@@ -25,6 +25,7 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `tasks.blood` | the scan of all libraries, as the task that the dashboard shows |
 | `settings.blood` | the settings that Jellyfin's dashboard shows and saves |
 | `languages.blood` | the languages and countries to choose from |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
