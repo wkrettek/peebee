@@ -1,6 +1,6 @@
 --- a/video/out/libmpv_sw.c
 +++ b/video/out/libmpv_sw.c
-@@ -115,6 +115,35 @@
+@@ -115,6 +115,36 @@
      if (!sz || !fmt || !stride || !ptr)
          return MPV_ERROR_INVALID_PARAMETER;
  
@@ -25,7 +25,8 @@
 +        o->w = is->w;
 +        o->h = is->h;
 +        o->planes = is->num_planes;
-+        o->bits = is->fmt.comps[0].size;
++        // 10 bits lie in the lower ones of 16 here, and in the upper ones where a chip made them.
++        o->bits = is->fmt.comps[0].size + (is->fmt.comps[0].pad < 0 ? is->fmt.comps[0].pad : 0);
 +        o->across = 1 << is->fmt.chroma_xs;
 +        o->down = 1 << is->fmt.chroma_ys;
 +        o->matrix = is->params.repr.sys == PL_COLOR_SYSTEM_BT_601 ? 0 : is->params.repr.sys == PL_COLOR_SYSTEM_BT_2020_NC ? 2 : 1;
