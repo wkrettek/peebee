@@ -22,6 +22,9 @@ A plugin is a folder. Try [tell-me](plugins/tell-me), which sends a message to y
 4. Restart Peebee. Its log says what the plugin may do: `it hears who watches what, talks to ntfy.sh`.
 5. In the ntfy app on your phone, subscribe to the same topic.
 
+Another one is [new-films](plugins/new-films), which posts to a Discord channel when something new is in the library. Its
+one setting is `webhook`, the address that Discord gives you.
+
 Only put in plugins from people you trust with what they ask for. `plugin.toml` in the folder says what that is, and
 a plugin can do nothing else: it can't read files, start programs, or reach a website that it doesn't name.
 

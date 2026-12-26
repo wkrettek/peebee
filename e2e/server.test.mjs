@@ -3434,7 +3434,7 @@ describe('links that lead back', 180000, ({ test }) => {
 
 describe('plugins', 60000, ({ test: any, before, after }) => {
   const ours = f => TARGET === 'peebee' ? f : () => {}, test = (name, f) => any(name, ours(f))
-  let own, a, kid, web, at, asked = []; const said = () => asked.map(x => x.body).filter(Boolean)
+  let own, a, kid, web, at, asked = []; const said = () => asked.filter(x => x.path === '/').map(x => x.body).filter(Boolean)
   const put = (name, toml, lua, kept) => { const d = join(own.dir, 'plugins', name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'plugin.toml'), toml); writeFileSync(join(d, 'main.lua'), lua); if (kept) writeFileSync(`${d}.json`, JSON.stringify(kept)) }
   const list = async () => (await a.get('/Plugins')).json, one = async name => (await list()).find(p => p.Name === name)
   const turn = async (name, how) => { const p = await one(name); return (await a.post(`/Plugins/${p.Id}/${p.Version}/${how}`)).status }
@@ -3513,12 +3513,15 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
   })
 
   test('PLUG-2 what else it hears of', async () => {
-    asked = []; const all = ['library.changed', 'user.signed_in', 'user.added', 'server.started']
+    asked = []; const example = f => readFileSync(fileURLToPath(new URL(`../docs/plugins/new-films/${f}`, import.meta.url)), 'utf8')
+    put('new-films', example('plugin.toml').replace('"discord.com"', `"127.0.0.1:${at}"`), example('main.lua'), { enabled: true, settings: { webhook: `http://127.0.0.1:${at}/api/webhooks/1/x` }, home: [`127.0.0.1:${at}`] })
+    const all = ['library.changed', 'user.signed_in', 'user.added', 'server.started']
     put('ears', head('Ears', `wants = ${JSON.stringify(all)}\nneeds = { read = ["watched"], web = ["127.0.0.1:${at}"] }`), all.map(e => `on.${e.replace('.', '_')} = function(e) web.post("http://127.0.0.1:${at}/", e) end`).join('\n'), { enabled: true, home: [`127.0.0.1:${at}`] }); await list()
     await a.post('/Users/New', { Name: 'Zoë "Z"', Password: 'zoe-zoe-zoe' }); await new Api(own.url).as('her phone', 'Zoë "Z"', 'zoe-zoe-zoe')
     const dir = join(tmp, 'more/New One (2020)'); mkdirSync(dir, { recursive: true }); copyFileSync(file('Red Tide (2019)'), join(dir, 'New One (2020).mp4')); await addLibrary(a, 'More', 'movies', dirname(dir)); await a.post('/Library/Refresh')
     const heard = () => said().map(JSON.parse); await until('all three', () => new Set(heard().map(e => e.event)).size === 3); const by = Object.fromEntries(heard().map(e => [e.event, e]))
     assert.deepEqual([by['user.added'].user.name, by['user.signed_in'].user.name, by['user.signed_in'].device, by['library.changed'].new.map(i => plain(i.name))], ['Zoë "Z"', 'Zoë "Z"', 'node', ['New One']]); assert.ok(Math.abs(by['user.added'].at - Date.now() / 1000) < 20)
+    await until('the post', () => asked.some(x => x.path === '/api/webhooks/1/x')); assert.deepEqual(asked.filter(x => /webhooks/.test(x.path)).map(x => JSON.parse(x.body)), [{ embeds: [{ title: 'New in the library', description: 'New One (2020)' }] }])
     // A website that never answers doesn't keep the server from ending.
     put('patient', head('Patient', `wants = ["user.added"]\nneeds = { web = ["127.0.0.1:${at}"] }`), `function on.user_added(e) web.get("http://127.0.0.1:${at}/slow") end`, { enabled: true, home: [`127.0.0.1:${at}`] }); await a.post('/Users/New', { Name: 'late', Password: 'late-late-late' }); await until('the question', () => asked.some(x => x.path === '/slow'))
     const t = performance.now(); asked = []; await own.stop(); const took = performance.now() - t; assert.ok(took < 3000, `${took} ms`); await own.start(); await until('the start', () => heard().some(e => e.event === 'server.started'))
