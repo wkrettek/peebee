@@ -82,3 +82,16 @@ test "sound" {
     assert c.hear(piece(2, 2, 96000)) is .Some(_) && c.hear(piece(2, 2, 144000)) is .Some(_)
     assert c.hear(piece(2, 2, 192000)) is .None
 }
+
+test "two that wait don't end each other's requests" {
+    // The picture and the sound wait at places far apart, and nothing is on its way for either.
+    let c = at_rest()
+    let _ = c.hear(.Need { run: c.run, cursor: .Picture, file: 0, byte: 0 })
+    let _ = c.hear(.Need { run: c.run, cursor: .Sound, file: 0, byte: 6 * BLOCK })
+    assert c.starves()
+    let (first, slot) = c.want() ?? (99, 0)
+    // One gets its block now. That mustn't be ended for the other, or neither ever gets one.
+    assert (first == 0 || first == 6) && !c.starves()
+    c.fetched(slot, true)
+    assert c.starves()
+}

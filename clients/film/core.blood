@@ -245,8 +245,17 @@ pub fn Core.want(mut c: Core) -> Option<(u64, u64)> {
     }
     .None
 }
-/// Whether a reader waits for a block that isn't here and isn't on its way either.
-pub fn Core.starves(c: Core) -> bool { c.readers.any({ r => r is .Some(it) && it.due && !c.beyond(it.next) && !c.places.contains(it.next) }) }
+/// Whether readers wait only for blocks that aren't here and aren't on their way either. While one of them gets what it waits
+/// for, the other has to be patient. Else each would end the other's request, without end.
+pub fn Core.starves(c: Core) -> bool {
+    let starved = false
+    for r in c.readers {
+        if r is .Some(it) && it.due && !c.beyond(it.next) {
+            if c.places.lookup(it.next) is .Some(i) { if !c.slots[i].here { return false } } else { starved = true }
+        }
+    }
+    starved
+}
 /// Block `block` is on its way to `slot` already, from before the film's size was known.
 pub fn Core.expect(mut c: Core, block: u64, slot: u64) {
     c.slots[slot] = Slot { block: .Some(block) }
