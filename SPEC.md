@@ -313,7 +313,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 
 | ID | Behaviour |
 |---|---|
-| LIB-1 | An administrator can add a library with a name, a kind (`movies` or `tvshows`) and folders. |
+| LIB-1 | An administrator can add a library with a name, a kind (`movies`, `tvshows` or `mixed`) and folders. |
+| LIB-1120 | A mixed library shows films and series together. Leaving out the kind also makes a mixed library. A folder with seasons holds a series. A year in parentheses at the end of its name is left out of both the title and the production year. A loose video is a film even with an episode number in its name. The home view leaves out `CollectionType`. |
 | LIB-2 | A folder that doesn't exist is 400, and the library is not added. |
 | LIB-3 | Starting a scan answers at once, and the scan runs in the background. |
 | LIB-4 | A scan adds new files and removes deleted ones. |
@@ -343,7 +344,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 
 | ID | Behaviour |
 |---|---|
-| BROWSE-1 | Each library is a view with a name and a kind. |
+| BROWSE-1 | Each library is a view with a name and, unless mixed, a kind. |
 | BROWSE-2 | A library's direct children are films or shows, not episodes. |
 | BROWSE-3 | Sorting by name ignores a leading "A", "An" or "The", and works in both directions. |
 | BROWSE-4 | Sorting by year works. |
