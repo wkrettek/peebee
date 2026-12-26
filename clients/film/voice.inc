@@ -56,6 +56,10 @@ static int send_part(Voice *v) {
             .sound = { .voice = v->reader.voice, .at_us = at, .place = v->place, .frames = n } });
         v->place += n;
         done += n;
+        pthread_mutex_lock(&lock);
+        sung.to = at + av_rescale(n, 1000000, SOUND_RATE);
+        pthread_cond_broadcast(&changed);
+        pthread_mutex_unlock(&lock);
     }
     int all = done == v->filled;
     v->filled = 0;
@@ -155,6 +159,8 @@ static int choose(Voice *v, int32_t track) {
     if (!v->packet || !v->frame) return 0;
     AVFormatContext *s = v->format;
     v->video = av_find_best_stream(s, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+    // A song's cover has no index.
+    if (v->video >= 0 && (s->streams[v->video]->disposition & AV_DISPOSITION_ATTACHED_PIC)) v->video = -1;
     // A wrong number is no reason for silence.
     int index = track >= 0 && track < (int)s->nb_streams &&
         s->streams[track]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO ? track :
@@ -256,6 +262,9 @@ static void *sing(void *unused) {
         while (!ring || !sounds || !playing || settled != goal.run || tune.run != goal.run || tune.voice == v.reader.voice)
             pthread_cond_wait(&changed, &lock);
         Tune wish = tune;
+        sung.run = wish.run;
+        sung.to = wish.at;
+        sung.over = 0;
         int64_t near = wish.hint < 0 ? picture_byte : 0;
         pthread_mutex_unlock(&lock);
         v.reader.run = wish.run;
@@ -272,9 +281,11 @@ static void *sing(void *unused) {
             // An interrupted seek can leave half an index behind.
             if (v.reader.expired) close_voice(&v);
         } else close_voice(&v);
-        if (over && !sound_stale(&v))
-            put((FilmMessage){ .kind = FILM_END, .run = wish.run, .end.cursor = FILM_AUDIO });
+        int ended = over && !sound_stale(&v);
+        if (ended) put((FilmMessage){ .kind = FILM_END, .run = wish.run, .end.cursor = FILM_AUDIO });
         pthread_mutex_lock(&lock);
+        sung.over = ended;
+        pthread_cond_broadcast(&changed);
     }
     return NULL;
 }

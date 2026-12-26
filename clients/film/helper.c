@@ -48,6 +48,8 @@ static int64_t wanted[2] = {-1, -1};
 typedef struct { uint64_t run, voice; int64_t at, hint; int32_t track; } Tune;
 static Tune tune;
 static uint64_t settled, released;
+/* How far the sound of a run was made, and whether that was all of it. */
+static struct { uint64_t run; int64_t to; int over; } sung;
 static unsigned sounds;
 static int64_t origin, picture_byte;
 /* Only the video decoder spends picture numbers, also across reopens. */
@@ -274,7 +276,7 @@ typedef struct {
     int64_t origin, time, ahead;
     int draining;
     int retry_serial;
-    int avi;
+    int avi, still;
     int hevc_nal_width;
     unsigned flags, rotation;
 } Film;
@@ -441,12 +443,17 @@ static unsigned announce_sound(const AVFormatContext *s) {
     return n;
 }
 
+static int only_sound(const AVFormatContext *s);
+static int announce_song(Film *f);
+static _Noreturn void play_song(Film *f);
+
 static int discover(Film *f, int announce, int threads) {
     if (!open_film(&f->format, &f->reader)) return 0;
     f->avi = !strcmp(f->format->iformat->name, "avi");
     const AVCodec *decoder = NULL;
     int index = av_find_best_stream(f->format, AVMEDIA_TYPE_VIDEO, -1, -1, &decoder, 0);
-    if (index < 0) return 0;
+    // A film with a picture that this can't decode is no song.
+    if (index < 0) return announce && only_sound(f->format) && announce_song(f);
     f->video = f->format->streams[index];
     AVCodecParameters *p = f->video->codecpar;
     f->hevc_nal_width = hevc_nal_width(p);
@@ -1145,6 +1152,7 @@ static void *decode(void *unused) {
         limits.open.picture_bytes = allocation.room.picture_bytes;
     }
     pthread_mutex_unlock(&lock);
+    if (f.still) play_song(&f);
     for (;;) {
         pthread_mutex_lock(&lock);
         while (goal.run == f.reader.run) wait_for_input();
@@ -1203,6 +1211,7 @@ broken:
 }
 
 #include "voice.inc"
+#include "still.inc"
 
 static uint8_t *pool(int fd, size_t bytes, int access) {
     struct stat st;

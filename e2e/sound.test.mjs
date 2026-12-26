@@ -128,6 +128,20 @@ describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSy
       const found = places(sound, from / 1000); assert.ok(found.length >= 1 && found[0].second <= from / 1e6 + 1.01, 'a second is missing'); assert.deepEqual(found.filter(m => !(Math.abs(m.off - first - usual) < 6)), [])
     }
   })
+  // Name, how ffmpeg makes it, and whether it has a cover.
+  const SONGS = [['song.mp3', ['libmp3lame', '-b:a', '128k']], ['changing.mp3', ['libmp3lame', '-q:a', '4']], ['silent-about-its-length.mp3', ['libmp3lame', '-q:a', '4', '-write_xing', '0']], ['song.flac', ['flac']], ['cover.mp3', ['libmp3lame'], true], ['cover.flac', ['flac'], true]]
+  for (const [name, how, cover] of SONGS)
+  test(`APP-34956 ${name}`, () => {
+    if (cover) ffmpeg('-f', 'lavfi', '-i', 'color=red:s=500x500', '-frames:v', '1', at(`${name}.jpg`))
+    const picture = cover ? ['-i', at(`${name}.jpg`), '-map', '0:a', '-map', '1:v', '-c:v', 'copy', '-disposition:v', 'attached_pic'] : []
+    ffmpeg(...SOUND(), ...picture, '-c:a', ...how, at(name))
+    const usual = places(left(ffmpeg('-i', at(name), '-map', '0:a', '-ac', '2', '-ar', '48000', '-f', 'f32le', '-')), 0), late = usual[2].off
+    for (const [i, { picture, from, holes, sound }] of hear(name, 2.2, 0, 10e6, 20.5e6, 5013000, 28.5e6).entries()) {
+      assert.equal(picture, [0, 10e6, 20.5e6, 5013000, 28.5e6][i]); assert.ok(from >= picture - 1000 && from - picture < 50000, `asked for ${picture} µs, sound from ${from}`); assert.equal(holes, 0)
+      const found = places(sound, from / 1000); assert.ok(found.length >= 1 && found[0].second <= from / 1e6 + 1.01, 'a second is missing'); assert.deepEqual(found.filter(m => !(Math.abs(m.off - late) < 6)), [])
+      if (i === 4) assert.ok(Math.abs(from / 1e6 + sound.length / RATE - 30) < .06, `it ends at ${from / 1e6 + sound.length / RATE} s`)
+    }
+  })
   test('APP-34955 in a recording the sound needs little reading after a jump', () => {
     ffmpeg(...PICTURE, ...SOUND(), ...CODE, '-b:v', '4M', '-minrate', '4M', '-maxrate', '4M', '-bufsize', '1M', '-x264-params', 'nal-hrd=cbr', '-c:a', 'ac3', at('wide.ts'))
     const heard = hear('wide.ts', 1.2, 10e6, 20.5e6, 5013000, 26e6)

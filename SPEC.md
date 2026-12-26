@@ -908,6 +908,7 @@ plays a film without pictures and says which moment of the film is when, and wha
 | APP-34945 | Another sound track goes on at the same place. Several hundred jumps that overtake each other end with the sound of the last one. |
 | APP-34946 | Without a sound server the sound goes to the sound card itself, together with the picture as in APP-34940. When the app stood still for a moment, it is together again after that. ALSA converts the sound if the default device only accepts integer PCM. |
 | APP-34955 | In recordings, and in films that the server converts, the sound follows the picture at once after a jump: at 4 Mbit/s it reads 1.5 MiB at most to find its place. |
+| APP-34956 | Our own Linux player plays a song, MP3 or FLAC, as it is: from the start, after a jump, to its last tone, and says when it is over. A song with a cover plays too, and so does an MP3 that doesn't say how long it is. |
 
 ### Habits
 
