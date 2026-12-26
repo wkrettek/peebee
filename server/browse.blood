@@ -351,20 +351,27 @@ priv fn Narrow.has(w: Narrow, n: u64, st: peebee.State) -> bool {
         let (across, down) = size(i)
         if across < w.wide || across > w.wide_most || down < w.high || down > w.high_most { return false }
     }
-    if w.hd == .Some(true) && !is_hd(size(i)) { return false }
+    if w.hd == .Some(true) && !any_file(i, st, { f => is_hd(size(f)) }) { return false }
     // As in Jellyfin, a 4K film is neither.
-    if w.hd == .Some(false) && (is_hd(size(i)) || is_uhd(size(i))) { return false }
-    if w.uhd is .Some(yes) && is_uhd(size(i)) != yes { return false }
+    if w.hd == .Some(false) && any_file(i, st, { f => is_hd(size(f)) || is_uhd(size(f)) }) { return false }
+    if w.uhd is .Some(yes) && any_file(i, st, { f => is_uhd(size(f)) }) != yes { return false }
     if w.number is .Some(_) && i.number != w.number { return false }
     if w.season is .Some(_) && i.season_number != w.season { return false }
     if w.overview is .Some(yes) && i.overview().is_empty() == yes { return false }
-    if w.words is .Some(yes) && has_track(i, "Subtitle", []) != yes { return false }
-    if !w.sounds.is_empty() && !has_track(i, "Audio", w.sounds) { return false }
-    if !w.tongues.is_empty() && !has_track(i, "Subtitle", w.tongues) { return false }
+    if w.words is .Some(yes) && any_file(i, st, { f => has_track(f, "Subtitle", []) }) != yes { return false }
+    if !w.sounds.is_empty() && !any_file(i, st, { f => has_track(f, "Audio", w.sounds) }) { return false }
+    if !w.tongues.is_empty() && !any_file(i, st, { f => has_track(f, "Subtitle", w.tongues) }) { return false }
     if (w.poster || !w.shows.is_empty()) && !(w.poster && (!i.poster.is_empty() || i.still)) && !i.images.any({ p => w.shows.contains(p.kind) }) { return false }
     if w.since > 0 && std.num.max(i.added, i.modified) < w.since { return false }
     if !i.sort.starts_with(w.starts) || i.sort < w.from || (!w.below.is_empty() && i.sort >= w.below) { return false }
     !w.but.contains(i.id)
+}
+
+/// Whether this is so for an item, or for any episode of a show or a season.
+priv fn any_file(i: peebee.Item, st: peebee.State, fits: (peebee.Item) -> bool) -> bool {
+    if i.kind is .Series { return st.watch_order(i.id).any({ n => fits(st.items[n]) }) }
+    if i.kind is .Season { return st.watch_order(i.series ?? i.parent).any({ n => st.items[n].parent == i.id && fits(st.items[n]) }) }
+    fits(i)
 }
 
 /// What Jellyfin calls 4K, and HD, which is what is large and not 4K. Measured, so the height may be off by a few.

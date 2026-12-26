@@ -19,6 +19,8 @@ pub struct Playing {
 }
 
 priv const SECOND: i64 = 1_000_000_000
+/// The same in Jellyfin's ticks.
+priv const TICKS: i64 = 10_000_000
 /// A player that has said nothing for this long is gone. They say something every ten seconds, also while they are paused.
 priv const GONE: i64 = 300 * SECOND
 priv const NEVER: str = "0001-01-01T00:00:00.0000000Z"
@@ -252,6 +254,13 @@ priv fn sessions(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer needs { s
 /// What plays there, unless the player is gone.
 priv fn Live.now(l: Live) -> Option<Playing> needs { std.sys.Clock } { if l.playing is .Some(p) && std.sys.Clock.wall().ns - p.at < GONE { .Some(p.clone()) } else { .None } }
 
+/// How far it is by now. Between two reports the film goes on, a second at a time as in Jellyfin, but never to its end.
+priv fn Playing.reached(p: Playing, long: i64) -> i64 needs { std.sys.Clock } {
+    if p.paused is .Some(_) { return p.position }
+    let on = p.position + std.num.max(std.sys.Clock.wall().ns - p.at, 0) / SECOND * TICKS
+    if long > 0 && on >= long { std.num.max(p.position, long - TICKS) } else { on }
+}
+
 /// A device's session. `item` is what plays there, as JSON.
 pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: str, st: peebee.State) needs { std.sys.Clock } {
     let p = l.now()
@@ -274,7 +283,7 @@ pub fn write(mut j: peebee.J, u: peebee.User, s: peebee.Session, l: Live, item: 
     j.all(["SupportsMediaControl", "SupportsRemoteControl"], false)
     j.key("PlayState")
     j.open("{")
-    if p is .Some(x) { j.n("PositionTicks", x.position) }
+    if p is .Some(x) { j.n("PositionTicks", x.reached(if st.item(x.item) is .Some(i) { i.media.ticks } else { 0 })) }
     j.b("CanSeek", if p is .Some(x) { x.seeks } else { false })
     j.b("IsPaused", if p is .Some(x) { x.paused is .Some(_) } else { false })
     j.b("IsMuted", if p is .Some(x) { x.muted } else { false })

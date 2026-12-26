@@ -610,6 +610,8 @@ describe('libraries and browsing', 60000, ({ test, before }) => {
     assert.deepEqual(await find('hasSubtitles=true'), wide.filter(x => x[2]).map(x => x[0])); assert.deepEqual(await find('hasSubtitles=false'), wide.filter(x => !x[2]).map(x => x[0]))
     assert.deepEqual(await find('imageTypes=Primary'), ['Red Tide']); assert.deepEqual(await find('imageTypes=Backdrop'), []); assert.deepEqual(await find('is4K=true'), []); assert.deepEqual(await find('is4K=false'), differs({ jellyfin: [], peebee: all }))
     assert.deepEqual(await find(`adjacentTo=${(await api.movie('A Green Sea')).Id}`), ['Deep Trench', 'A Green Sea', 'Long Drift'])
+    // A show has what any of its episodes has.
+    for (const type of ['Series', 'Season']) for (const [q, n] of [['audioLanguages=und', 1], ['audioLanguages=jpn', 0], ['hasSubtitles=true', 0], ['hasSubtitles=false', 1], ['isHd=true', 0], ['isHd=false', 1]]) assert.equal((await api.items(`recursive=true&includeItemTypes=${type}&${q}`)).Items.length, n && (type === 'Season' ? 2 : 1), `${type} ${q}`)
     const episodes = async q => names(await api.items(`recursive=true&includeItemTypes=Episode&sortBy=SortName&${q}`)); assert.deepEqual(await episodes('indexNumber=1'), ['Fin Tales S01E01', 'Fin Tales S02E01']); assert.deepEqual(await episodes('parentIndexNumber=2'), ['Fin Tales S02E01'])
   })
   test('BROWSE-22 BROWSE-23 DIFF-1131 pages of libraries, and counts', async () => {
@@ -1693,6 +1695,7 @@ describe('watch state', 60000, ({ test, before }) => {
       assert.deepEqual((await phone.get('/Sessions')).json.map(x => x.DeviceId).sort(), ['ray phone', 'ray tv']); assert.ok((await api.get('/Sessions?activeWithinSeconds=960')).json.some(x => x.UserName === 'ray')); assert.deepEqual((await phone.get('/Sessions')).json.filter(x => x.UserName !== 'ray'), [])
       await phone.report('', film.Id, 0); await phone.report('/Progress', film.Id, 20); let [p] = await here('ray phone')
       assert.deepEqual([p.NowPlayingItem.Id, p.NowPlayingItem.RunTimeTicks, p.NowPlayingItem.UserData, p.PlayState.PositionTicks, p.PlayState.PlayMethod, p.PlayState.MediaSourceId, p.PlayState.CanSeek], [film.Id, film.RunTimeTicks, undefined, 2e8, 'DirectPlay', film.Id, true]); assert.ok(p.NowPlayingItem.MediaStreams.length > 1)
+      await until('the film to go on', async () => (await here('ray phone'))[0].PlayState.PositionTicks > 2e8, 5000)
       await phone.post('/Sessions/Playing/Progress', { ItemId: film.Id, MediaSourceId: film.Id, PositionTicks: 3e8, IsPaused: true, IsMuted: true, VolumeLevel: 40, AudioStreamIndex: 1, CanSeek: true, PlayMethod: 'DirectPlay' }); [p] = await here('ray phone')
       assert.deepEqual([p.PlayState.PositionTicks, p.PlayState.IsPaused, p.PlayState.IsMuted, p.PlayState.VolumeLevel, p.PlayState.AudioStreamIndex, !!p.LastPausedDate], [3e8, true, true, 40, 1, true])
       await phone.report('/Stopped', film.Id, 30); [p] = await here('ray phone'); assert.deepEqual([p.NowPlayingItem, p.PlayState.PositionTicks], [undefined, undefined])

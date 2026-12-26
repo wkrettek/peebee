@@ -1,10 +1,12 @@
 // Uses Jellyfin's own web client as a person would, and lists every call that didn't work.
 //   TARGET=peebee|jellyfin node e2e/apps/web.mjs
 // The client comes with real Jellyfin: tools/setup.sh reference. It is run, never read or copied.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { sup } from '../boxes.mjs'
 import { openDoor } from './door.mjs'
 import { readyServer, MEDIA, USER, PASS, addLibrary, scan, sleep, until } from '../lib.mjs'
 
@@ -73,14 +75,46 @@ await part('stop converted', leave)
 await part('mark watched and favourite', async () => { const m = await admin.movie('Blue Reef'); await open(m.Id); await page.locator('.btnPlaystate:visible').first().click(); await page.locator('.btnUserRating:visible').first().click(); await until('the server to know', async () => { const s = await admin.state(m.Id); return s.Played && s.IsFavorite }, 5000) })
 await part('a show', async () => { const s = (await admin.items('recursive=true&includeItemTypes=Series')).Items[0]; await open(s.Id); await page.getByText('Season 1').first().waitFor(); await page.locator('.cardText:visible a, a.cardText:visible, .cardText:visible button', { hasText: 'Season 1' }).first().click(); await page.locator('.listItem:visible', { hasText: 'Fin Tales S01E02' }).first().waitFor(); return (await page.locator('.listItem:visible, .card:visible').count()) + ' rows' })
 await part('search', async () => { await page.goto(`${url}/web/#/search`); await page.locator('input:visible').first().fill('tide'); await card('Red Tide').waitFor() })
+const pop = page.locator('.MuiPopover-paper:visible'), cards = async () => { await sleep(1200); return (await page.locator('.card:visible .cardText-first').allInnerTexts()).map(t => t.trim()).join(', ') }
+await part('sort and filter', async () => {
+  await page.goto(`${url}/web/#/home`); await card('Movies').click(); await card('Red Tide').waitFor(); await page.locator('button[title=Sort]:visible').first().click(); await pop.getByRole('menuitem', { name: 'Release Date', exact: true }).click(); await page.keyboard.press('Escape')
+  const all = await cards(); if (!/^A Green Sea.*Long Drift.*Red Tide.*Deep Trench/.test(all)) throw Error(all)
+  await page.locator('button[title=Filter]:visible').first().click(); await pop.locator('.MuiAccordionSummary-root', { hasText: 'Years' }).click(); await pop.locator('label:visible', { hasText: '2010' }).click(); const one = await cards(); if (!/^Long Drift[^,]*$/.test(one)) throw Error(one)
+  // A show has the languages of its episodes.
+  await page.keyboard.press('Escape'); await page.goto(`${url}/web/#/home`); await card('Shows').click(); await card('Fin Tales').waitFor(); await page.locator('button[title=Filter]:visible').first().click()
+  await pop.locator('.MuiAccordionSummary-root', { hasText: 'Audio languages' }).click(); await pop.locator('label:visible', { hasText: 'Undetermined' }).click(); const show = await cards(); await page.keyboard.press('Escape'); if (show !== 'Fin Tales') throw Error(`no show: ${show}`)
+})
+const now = async () => (await admin.get('/Sessions')).json.find(s => s.NowPlayingItem), last = names => page.locator('.actionSheet:visible button', names ? { hasText: names } : {}).last()
+await part('the next episode by itself', async () => {
+  const [one, two] = await admin.episodes(); await open(one.Id); await play(); await page.evaluate(() => { const v = document.querySelector('video'); v.currentTime = v.duration - 3 })
+  await until('the next one', async () => (await now())?.NowPlayingItem.Id === two.Id, 30000); const r = await moving(); await leave(); return r
+})
+await part('quality, and subtitles as pictures', async () => {
+  // Black and 6 Mbit/s, so that the box is all there is to see, and that there is something to save.
+  const at = mkdtempSync(join(tmpdir(), 'jfweb-disc-')), dir = join(at, 'Disc (2001)'), box = join(at, 'box.sup'); mkdirSync(dir); writeFileSync(box, sup(1280, 720, [[1, 118, 400, 500, 480, 80]]))
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=1280x720:r=24:d=120', '-f', 'lavfi', '-i', 'sine=d=120', '-i', box, '-map', '0', '-map', '1', '-map', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-b:v', '6M', '-minrate', '6M', '-maxrate', '6M', '-bufsize', '6M', '-x264-params', 'nal-hrd=cbr', '-g', '48', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'copy', '-disposition:s:0', '0', join(dir, 'Disc (2001).mkv')])
+  try {
+    await addLibrary(admin, 'Discs', 'movies', at); const find = async () => (await admin.movies()).Items.find(i => i.Name.startsWith('Disc')); await scan(admin, 'the disc', async () => (await find())?.RunTimeTicks > 0)
+    await open((await find()).Id); await play(); const menu = async (button, what) => { await page.mouse.move(600, 300); await page.mouse.move(640, 360); await page.locator(`${button}:visible`).first().click(); await last(what).click(); await sleep(500) }
+    // Where the box is, in a window as large as the film.
+    const lit = async () => { await page.mouse.move(5, 300); const f = join(at, 'seen.png'); await page.screenshot({ path: f }); const b = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=gray,crop=440:50:420:515,scale=1:1:flags=area', '-f', 'rawvideo', '-']); return b[0] > 180 }
+    if (await lit()) throw Error('there is a subtitle already'); await menu('.btnSubtitles'); await until('the box', lit, 25000); await moving()
+    await menu('.btnVideoOsdSettings', 'Quality'); await last('420 kbps').click(); await until('a smaller picture', async () => { const v = await video(); return v?.w > 0 && v.w < 1280 && (await now())?.PlayState.PlayMethod === 'Transcode' }, 25000); const r = await moving(); await until('the box again', lit, 15000); const { w } = await video(); await leave(); return `${w} wide, ${r}`
+  } finally { await page.goto(`${url}/web/#/home`); await admin.del('/Library/VirtualFolders?name=Discs'); rmSync(at, { recursive: true, force: true }) }
+})
+await part('the server goes away while a film plays', async () => {
+  await open((await admin.movie('Long Drift')).Id); await play(); await server.restart(); await moving(); await page.evaluate(() => { document.querySelector('video').currentTime = 250 }); const r = await moving(); if ((await video()).at < 250) throw Error(r); await leave(); await page.goto(`${url}/web/#/home`); await page.reload(); await card('Movies').waitFor(); return r
+})
 // The client keeps the libraries that it knows for a while.
 const shelf = async n => { await page.goto(`${url}/web/#/home`); await until(n, async () => { await page.reload(); await card('Movies').waitFor(); await sleep(1500); return card(n).isVisible() }); await card(n).click() }
 await part('a playlist', async () => {
   // As someone would make one: from the menu of a film.
   await open((await admin.movie('Red Tide')).Id); await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: 'Add to playlist' }).click()
   await page.locator('#txtNewPlaylistName:visible').fill('For Sunday'); await page.locator('.dialog:visible button[type=submit]').first().click()
-  const made = async () => (await admin.items('recursive=true&includeItemTypes=Playlist')).Items[0]; await until('the playlist', made); await admin.post(`/Playlists/${(await made()).Id}/Items?ids=${(await admin.movie('Long Drift')).Id}`)
-  await shelf('Playlists'); await card('For Sunday').waitFor(); await open((await made()).Id); await page.locator('.listItem:visible', { hasText: 'Long Drift' }).first().waitFor(); const r = await play(); await leave(); return r
+  const made = async () => (await admin.items('recursive=true&includeItemTypes=Playlist')).Items[0]; await until('the playlist', made)
+  // The page goes there by itself, a moment later.
+  const { Id } = await made(); await page.waitForURL(u => u.href.includes(Id)); await admin.post(`/Playlists/${Id}/Items?ids=${(await admin.movie('Long Drift')).Id}`)
+  await shelf('Playlists'); await card('For Sunday').waitFor(); await open(Id); await page.locator('.listItem:visible', { hasText: 'Long Drift' }).first().waitFor(); const r = await play(); await leave(); return r
 })
 await part('a collection', async () => {
   await admin.post(`/Collections?name=Deep&ids=${(await admin.movie('Deep Trench')).Id}`); await shelf('Collections')
@@ -106,18 +140,19 @@ await part('save a setting', async () => { await page.goto(`${url}/web/#/dashboa
 await part('delete a film', async () => {
   const at = mkdtempSync(join(tmpdir(), 'jfweb-films-')), dir = join(at, 'Not wanted (2001)'), of = `${MEDIA}/movies/Red Tide (2019)/Red Tide (2019).mp4`; mkdirSync(dir); copyFileSync(of, join(dir, 'Not wanted (2001).mp4'))
   try {
-    await addLibrary(admin, 'Old', 'movies', at); const find = async () => (await admin.movies()).Items.find(i => i.Name.startsWith('Not wanted')); await scan(admin, 'the copy', async () => (await find())?.RunTimeTicks > 0); await open((await find()).Id)
+    await addLibrary(admin, 'Old', 'movies', at); const find = async () => (await admin.movies()).Items.find(i => i.Name.startsWith('Not wanted')); await scan(admin, 'the copy', async () => (await find())?.RunTimeTicks > 0); const { Id } = await find(); await open(Id)
     await page.locator('.btnMoreCommands:visible').first().click(); await page.locator('.actionSheet:visible button', { hasText: 'Delete' }).last().click(); await page.locator('.dialog:visible button, .dialogContainer:visible button', { hasText: 'Delete' }).last().click()
     await until('the film to go', async () => !existsSync(dir) && !await find()); if (!existsSync(of)) throw Error('the wrong one went')
-    // The page went back to the library, which is about to go as well.
+    // The page goes back to the library, which is about to go as well.
+    await page.waitForURL(u => !u.href.includes(Id))
     await page.goto(`${url}/web/#/home`); await card('Movies').waitFor()
   } finally { await admin.del('/Library/VirtualFolders?name=Old'); rmSync(at, { recursive: true, force: true }) }
 })
 await part('settings', async () => { await page.goto(`${url}/web/#/mypreferencesmenu`); await sleep(2000) })
 await part('sign out', async () => { await page.goto(`${url}/web/#/home`); await sleep(2000); await page.locator('header button:visible, .headerUserButton:visible').last().click(); await sleep(500); await page.locator('li:visible, a:visible, button:visible', { hasText: /sign out/i }).first().click(); await page.locator('#txtManualName, .btnManual').first().waitFor() })
 
-// What isn't there yet is 404. With these we took the client for a fool, or broke.
-const bad = [...new Set(calls.filter(c => c.status === 400 || c.status >= 500).map(c => `${c.status} ${c.method} ${c.url}`))]; if (bad.length) results.push(`FAIL  calls: ${bad.join(', ')}`)
+// What isn't there yet is 404. With these we took the client for a fool, or broke. A server that is starting says 503.
+const bad = [...new Set(calls.filter(c => (c.status === 400 || c.status >= 500) && !(c.status === 503 && c.step.startsWith('the server goes away'))).map(c => `${c.status} ${c.method} ${c.url}`))]; if (bad.length) results.push(`FAIL  calls: ${bad.join(', ')}`)
 console.log(results.join('\n')); process.exitCode = results.some(r => r.startsWith('FAIL')) ? 1 : 0
 const seen = new Map()
 for (const c of calls) { if (c.status > 0 && c.status < 400) continue; const k = `${c.status} ${c.method} ${c.url.split('?')[0].replace(/[0-9a-f]{32}|[0-9a-f-]{36}/g, 'ID')}`; const e = seen.get(k) ?? { n: 0, steps: new Set(), c }; e.n++; e.steps.add(c.step); seen.set(k, e) }
