@@ -1,6 +1,7 @@
 // Impatient hands on our own Linux player: arrows, the slider, pause, full screen, another size of the window, out and in
 // again, another film, all in a hurry. The pictures carry their number (films.mjs). Whenever the hands rest, the picture
-// has to be the one of the time that the app shows, and whoever comes back finds the film where it was left.
+// has to be the one of the time that the app shows, a hand on the slider has to have got where it pointed, and whoever
+// comes back finds the film where it was left.
 //   e2e/run.sh hasty [--for SECONDS] [--seed N]
 // Needs build/peebee-film (clients/film/build.sh). Without it the app would quietly play with the old player.
 import { execFileSync } from 'node:child_process'
@@ -39,20 +40,25 @@ const picture = async () => {
 }
 const apart = (a, b) => { const d = Math.abs(a - b) % ROUND; return Math.min(d, ROUND - d) }
 const helpers = () => { try { return execFileSync('pgrep', ['-P', `${app.proc.pid}`, '-f', 'peebee-film'], { encoding: 'utf8' }).trim().split('\n').length } catch { return 0 } }
-const did = []; let faults = 0, presses = 0, looks = 0, returns = 0, slowest = 0
+const did = []; let faults = 0, presses = 0, looks = 0, aims = 0, returns = 0, slowest = 0
 const fault = (what, more = {}) => { faults++; console.log(`✖ ${what} ${JSON.stringify(more)}\n  after ${did.slice(-20).join(', ')}`) }
 const stir = () => app.x11('mousemove', '--window', app.win, 300, 200 + below(50))
 const window_ = async () => { if (await app.full()) { await app.key('Escape'); await until('a window', async () => !await app.full(), 4000) } }
 const start = async () => { const b = await app.buttons(), r = b.find(x => x.startsWith('Resume')); await app.click(r ?? 'Play', 'button'); await app.see('Position', { ms: 15000 }); return r }
-const leave = async () => { await window_(); await app.key('Escape'); await app.gone('Position', 5000); await until('the helper to end', () => helpers() === 0, 1500) }
+const leave = async () => { await window_(); await app.key('Escape'); await app.gone('Position', 5000); await until('the helper to end', () => helpers() === 0, 1500); await sleep(400) } // sleep: the page learns where the film was left
+/// Where the slider was let go, in seconds, and when, until something else is pressed.
+let aimed
 const slider = async drag => {
   stir(); const c = await app.find('Position'); if (!c) return
-  const at = () => ({ x: c.x + 8 + (c.w - 16) * next(), y: c.y + c.h / 2 })
-  if (!drag) { const { x, y } = at(); return app.clickAt(x, y) }
-  await app.hold(at(), at(), at()); await app.release()
+  // The knob's middle stays half its width inside.
+  const at = () => ({ x: Math.round(c.x + 7 + (c.w - 14) * next()), y: c.y + c.h / 2 }), last = at()
+  // In the window, which has a title bar above it here.
+  const to = p => app.x11('mousemove', '--window', app.win, p.x, Math.round(p.y))
+  if (drag) { to(at()); app.x11('mousedown', 1); for (const p of [at(), at(), last]) { to(p); await sleep(below(60)) } app.x11('mouseup', 1) } else await app.clickAt(last.x, last.y) // sleep: a hand
+  aimed = { to: (last.x - c.x - 7) / (c.w - 14) * LONG, when: Date.now() }
 }
 const HANDS = {
-  Right: () => app.key('Right'), Left: () => app.key('Left'), pause: () => app.key('space'), start: () => app.key('Home'), end: () => app.key('End'), 'full screen': () => app.key('f'),
+  Right: () => app.key('Right'), Left: () => app.key('Left'), pause: () => app.key('space'), start: () => app.key('Home'), end: () => app.key('End'), 'full screen': async () => { await app.key('f'); await sleep(400) }, // sleep: the window grows
   slider: () => slider(false), drag: () => slider(true), size: async () => { if (!await app.full()) await app.resize(pick([900, 1100, 1280]), pick([600, 720, 800])) },
   'out and in': async () => { await leave(); await start() },
   'another film': async () => { await leave(); await app.click('Back', 'button'); await app.click(pick(Object.keys(TITLES)), 'button'); await app.see('Play', { role: 'button' }); await start() },
@@ -69,15 +75,17 @@ console.log(`hasty: seed ${seed}`)
 try {
   await app.click('Swift', 'button'); await app.see('Play', { role: 'button' }); await start(); const until_ = Date.now() + seconds * 1000
   while (Date.now() < until_ && faults < 5) {
-    for (let n = 1 + below(7); n > 0; n--) { const what = pick(OFTEN); did.push(what); presses++; await HANDS[what](); if (below(3)) await sleep(below(140)) } // sleep: hands
+    for (let n = 1 + below(7); n > 0; n--) { const what = pick(OFTEN); did.push(what); presses++; aimed = undefined; await HANDS[what](); if (below(3)) await sleep(below(140)) } // sleep: hands
     await app.check(); let at = -1, shown = -1; const from = Date.now()
     stir(); await sleep(100) // sleep: the controls come
     // At its end a film gives its page back.
     if (!await app.find('Position')) { did.push('(it ended)'); await app.see('Play', { role: 'button' }); await start() }
     const right = await until('the right picture', async () => { at = await app.position(); shown = await picture(); return shown >= 0 && apart(shown, at + .5) < 1.6 }, 5000).then(() => true, () => false)
+    // It may have played on since.
+    if (aimed && right) { const since = at - aimed.to; aims++; if (since < -2 || since > (Date.now() - aimed.when) / 1000 + 1) fault('the slider went elsewhere', { to: Math.round(aimed.to), at }) }
     looks++; slowest = Math.max(slowest, Date.now() - from); if (!right) fault('the picture is not the place', { at, shown }); if (helpers() !== 1) fault(`${helpers()} helpers`, { page: (await app.buttons()).slice(0, 6) })
   }
-} catch (e) { fault(e.message.split('\n')[0]) }
+} catch (e) { const page = await app.text().catch(() => []); fault(e.message.split('\n')[0], { page: page.slice(0, 12), full: await app.full().catch(() => 0) }) }
 const kept = pid => ({ memory: Math.round(+/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1] / 1024), files: readdirSync(`/proc/${pid}/fd`).length })
-try { const { memory, files } = kept(app.proc.pid); console.log(`hasty: ${presses} presses, ${looks} looks, ${returns} returns, settled within ${slowest} ms, ${memory} MB, ${files} open files: ${faults ? `${faults} faults, seed ${seed}` : 'no fault'}`) } catch { console.log(`hasty: the app is gone, seed ${seed}`); faults++ }
+try { const { memory, files } = kept(app.proc.pid); console.log(`hasty: ${presses} presses, ${looks} looks, ${aims} of them after the slider, ${returns} returns, settled within ${slowest} ms, ${memory} MB, ${files} open files: ${faults ? `${faults} faults, seed ${seed}` : 'no fault'}`) } catch { console.log(`hasty: the app is gone, seed ${seed}`); faults++ }
 await person.leave().catch(e => { faults++; console.log(e.message.split('\n')[0]) }); await server.close(); rmSync(dir, { recursive: true, force: true }); process.exit(faults ? 1 : 0)
