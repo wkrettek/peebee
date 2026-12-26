@@ -917,6 +917,11 @@ shared memory. The film socket trial checks that both threads are confined
 before the first read. Once confined, the helper cannot open files, create
 sockets, control other processes or create executable memory. If the kernel
 cannot apply the restrictions, the helper stops without decoding.
+The software video decoder uses the CPUs available to the helper, up to four
+threads, which inherit the same restrictions. It goes back to one decoder
+thread for a film when H.264 frame workers report damaged references on a seek.
+Exact jumps still give the same whole picture and presentation time, including
+around open groups and at the end of the film.
 
 ---
 
