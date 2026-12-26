@@ -67,6 +67,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-32 | A subtitle file named for a language and a country, such as `Film.en-US.srt` | an unknown language called "en-US" | English, called "en-US" | Players pick subtitles by language |
 | DIFF-730 | Someone whom the others needn't wait for (`SetIgnoreWait`) has to load | everyone stops, and only goes on when that device says so | the others go on | That is what they asked for |
 | DIFF-731 | A group is asked to go to something that isn't in its list | no film is the current one any more, and nobody hears of it | nothing changes | The list may just have changed |
+| DIFF-732 | A photo that says it has to be turned, as phones save them, in a smaller size | lies on its side | the whole photo, which says so still | It is seen the right way up |
 | DIFF-740 | The network settings are saved: which addresses may connect, HTTPS, the port | saves them, and goes by them after a restart | 400, nothing is saved | None of them do anything here. Someone who shuts out strange addresses must not believe that they are |
 | DIFF-741 | The settings are saved without `IsStartupWizardCompleted` | opens the setup again, to anyone who can reach the server | leaves the setup closed | An app that saves one setting must not let strangers in |
 | DIFF-742 | A group of settings that doesn't exist is saved | 500 | 404 | It isn't there |

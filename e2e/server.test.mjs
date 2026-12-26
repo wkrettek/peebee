@@ -2166,10 +2166,10 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     await until('Extra One', () => has('Extra One'))
   })
   test('BROWSE-11 BROWSE-12 DIFF-9 names in every script', async () => {
-    await extraOne(); const odd = ['Élan Vital (2002)', 'Straße (2003)', '東京 (2006)', '100% Wolf (2004)', 'Film 2 (2001)', 'Film 10 (2001)', 'Eagle (2001)', 'Ezra (2001)']
+    await extraOne(); const odd = ['Élan Vital (2002)', 'Straße (2003)', '東京 (2006)', '100% Wolf (2004)', 'Film 2 (2001)', 'Film 10 (2001)', 'Eagle (2001)', 'Ezra (2001)', 'Ame\u0301lie (2007)']
     for (const n of odd) put(n); await scan(api, 'the odd names', async () => { const all = await api.movies(); return odd.every(n => all.Items.some(i => i.Name === n && i.RunTimeTicks > 0)) })
     const find = async q => names(await api.movies(`searchTerm=${encodeURIComponent(q)}`))
-    for (const [q, name] of [['elan', 'Élan Vital'], ['ÉLAN', 'Élan Vital'], ['strasse', 'Straße'], ['東京', '東京'], ['100%', '100% Wolf']]) assert.deepEqual(await find(q), [name], q)
+    for (const [q, name] of [['elan', 'Élan Vital'], ['ÉLAN', 'Élan Vital'], ['strasse', 'Straße'], ['東京', '東京'], ['amelie', 'Ame\u0301lie'], ['amélie', 'Ame\u0301lie'], ['100%', '100% Wolf']]) assert.deepEqual(await find(q), [name], q)
     const order = names(await api.movies()).filter(n => /^(Film|E(?!xtra)|É)/.test(n)); assert.deepEqual(order, ['Eagle', 'Élan Vital', 'Ezra', 'Film 2', 'Film 10'])
     const all = (await api.movies()).TotalRecordCount; assert.equal((await find('%')).length, differs({ jellyfin: all, peebee: 1 }))
     for (const n of odd) rmSync(join(dir, n), { recursive: true }); await scan(api, 'the odd names to go', async () => (await api.movies()).TotalRecordCount === all - odd.length)
@@ -2513,15 +2513,16 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     for (const p of ['320/1.jpg', '200/0.jpg', '200/tiles.m3u8', `320/0.jpg?mediaSourceId=${NOWHERE}`]) assert.equal((await api.get(`${at}/${p}`)).status, 404, p)
     assert.equal((await api.anon().get(`${at}/320/0.jpg`, { anonymous: true })).status, 401)
   })
-  test('IMG-5 IMG-6 IMG-7 pictures in the size that is asked for', async () => {
-    // 600 by 900, 900 by 500, and one with transparent parts.
+  test('IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for', async () => {
+    // 600 by 900, 900 by 500, one with transparent parts, and a photo of 600 by 400 that says it has to be turned.
     const root = mkdtempSync(join(tmp, 'sized-')), ff = (...a) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', ...a])
     const at = (n, f) => { mkdirSync(join(root, n), { recursive: true }); return join(root, n, f) }
-    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)', 'Sized Web (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
+    for (const n of ['Sized Tall (2001)', 'Sized Wide (2001)', 'Sized Clear (2001)', 'Sized Web (2001)', 'Sized Photo (2001)']) copyFileSync(file('A Green Sea (2005)'), at(n, `${n}.mp4`))
     ff('testsrc=size=600x900', '-frames:v', '1', at('Sized Tall (2001)', 'poster.jpg')); ff('testsrc=size=900x500', '-frames:v', '1', at('Sized Wide (2001)', 'poster.jpg')); ff('color=red@0.5:size=400x600,format=rgba', '-frames:v', '1', at('Sized Clear (2001)', 'poster.png')); ff('testsrc=size=400x600', '-frames:v', '1', at('Sized Web (2001)', 'poster.webp'))
+    const photo = at('Sized Photo (2001)', 'poster.jpg'), turn = Buffer.from('ffe100224578696600004d4d002a00000008000101120003000000010006000000000000', 'hex'); ff('testsrc=size=600x400', '-frames:v', '1', photo); const dots = readFileSync(photo); writeFileSync(photo, Buffer.concat([dots.subarray(0, 2), turn, dots.subarray(2)]))
     assert.equal((await addLibrary(api, 'Sized', 'movies', root)).status, 204)
     const found = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=sized')).Items
-    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 4)
+    await scan(api, 'the sized pictures', async () => (await found()).filter(i => i.ImageTags.Primary).length === 5)
     const all = await found(), get = async (n, q) => api.anon().get(`/Items/${all.find(i => i.Name.includes(n)).Id}/Images/Primary?${q}`, { anonymous: true })
     const seen = async (n, q) => { const r = await get(n, q); assert.equal(r.status, 200, q); const f = join(tmp, 'sized'); writeFileSync(f, r.buf); const s = probe(f).streams[0]; return { size: `${s.width}x${s.height}`, type: r.type, format: s.pix_fmt, bytes: r.buf.length } }
     for (const [n, q, want] of [
@@ -2532,6 +2533,7 @@ describe('changing the files', { concurrency: false, timeout: TARGET === 'jellyf
     for (const q of ['fillWidth=abc', 'maxWidth=99999999999']) assert.equal((await get('Tall', q)).status, 400, q)
     const [low, high] = [await seen('Tall', 'fillWidth=150&quality=20'), await seen('Tall', 'fillWidth=150&quality=90')]
     assert.ok(low.bytes < high.bytes / 1.5, `${low.bytes} and ${high.bytes}`); assert.match(low.type, /^image\/jpeg/)
+    const { buf } = await get('Photo', 'fillWidth=100'), told = buf.includes(turn.subarray(4)); assert.deepEqual([(await seen('Photo', 'fillWidth=100')).size, told], differs({ jellyfin: ['100x67', false], peebee: ['600x400', true] }))
     const clear = await seen('Clear', 'fillWidth=150'); assert.match(clear.type, /^image\/png/); assert.match(clear.format, /a/)
     // The same one again, and then another picture in its place.
     const one = await get('Tall', 'fillWidth=150'), two = await get('Tall', 'fillWidth=150'); assert.ok(one.buf.equals(two.buf))

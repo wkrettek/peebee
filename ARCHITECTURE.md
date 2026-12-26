@@ -67,6 +67,7 @@ e2e/  perf/        tests and measurements
 | `cues.blood` | subtitles as WebVTT, SRT and Jellyfin's own list |
 | `apps.blood` | what existing apps ask for besides films: their settings, a speed test, older addresses |
 | `live.blood` | telling open apps what changed, over their WebSockets |
+| `together.blood` | watching together: groups, and when everyone starts, stops or jumps |
 | `watch.blood` | watched, favourites, resume points, next up |
 
 Each area has one entry point, `route`, that returns `.None` for a request that isn't its own, so two
