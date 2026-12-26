@@ -2762,6 +2762,11 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       const last = (await api.get(`/Shows/${(await lynx()).Id}/Episodes?userId=${api.userId}`)).json.Items.at(-1); await api.watched(last.Id)
       rmSync(join(root, 'Lynx.S02.720p'), { recursive: true }); await is('one season to go', { Lynx: [[[1, 3], [[1, 1], [1, 2], [3, 1]]]], ...rest })
       rmSync(join(root, 'Lynx.S01.720p'), { recursive: true }); await is('the first season to go', { Lynx: [[[3], [[3, 1]]]], ...rest }); assert.equal((await api.state(last.Id)).Played, true)
+      // Another folder of the show gives its episodes other IDs. What people did goes along, and so do lists.
+      const third = async () => (await api.items('recursive=true&includeItemTypes=Episode&fields=Path')).Items.find(i => i.Path === join(root, 'Lynx.S03.720p/Lynx.S03E01.mp4')), list = (await api.post('/Playlists', { Name: 'Cats', Ids: [last.Id], UserId: api.userId })).json.Id, stays = async () => { const e = await third(); assert.deepEqual([e.UserData.Played, (await api.get(`/Playlists/${list}/Items?userId=${api.userId}`)).json.Items.map(i => i.Id)], [true, [e.Id]]) }
+      put('Lynx (2010)/Season 4/Lynx S04E01'); await is('its folder with a year', { Lynx: [[[3, 4], [[3, 1], [4, 1]]]], ...rest }); await stays()
+      if (TARGET === 'peebee') { put('Lynx/Season 5/Lynx S05E01'); await is('a second one', { Lynx: [[[3, 5], [[3, 1], [5, 1]]], [[4], [[4, 1]]]], ...rest }); await stays(); for (const n of ['Lynx', 'Lynx (2010)']) rmSync(join(root, n), { recursive: true }); await is('both to go', { Lynx: [[[3], [[3, 1]]]], ...rest }); await stays() }
+      await api.del(`/Items/${list}`)
     } finally { await api.del('/Library/VirtualFolders?name=Season%20folders&refreshLibrary=true') }
   })
   test('LIB-15 IMG-4 a rescan sees what changed, and only that', async () => {
