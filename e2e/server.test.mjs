@@ -1315,6 +1315,11 @@ describe('what a film says about itself', 60000, ({ test, before, after }) => {
     assert.deepEqual(await persons(`appearsInItemId=${coral.Id}&personTypes=Actor`), ['Bea Actor'])
     assert.deepEqual(await persons(`appearsInItemId=${bay.Id}&excludePersonTypes=Actor,Writer`), ['Dee Dir'])
     assert.deepEqual(await persons(`appearsInItemId=${sea.Id}`), [])
+    // What an app offers to filter this library by.
+    const genres = (await api.get(`/Genres?parentId=${lib}`)).json.Items.map(i => ({ Name: i.Name, Id: i.Id }))
+    assert.ok(genres.length >= 3)
+    assert.deepEqual((await api.get(`/Items/Filters2?parentId=${lib}&includeItemTypes=Movie`)).json.Genres, genres)
+    assert.deepEqual((await api.get(`/Items/Filters?parentId=${lib}&includeItemTypes=Movie`)).json.Genres, namesOf(genres))
     const twoGenres = bay.GenreItems.slice(0, 2).map(i => i.Id).join('%7C')
     const localQuery = `${movieQuery}&parentId=${lib}`
     assert.deepEqual(names((await api.get(`/Items?${localQuery}&genreIds=${twoGenres}`)).json),

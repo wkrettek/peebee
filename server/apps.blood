@@ -105,7 +105,23 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
     let user = a.user()?.id
     let j = peebee.J.new()
     j.open("{")
-    j.lists(["Genres", "Tags"])
+    let kinds = a.q_all("includeItemTypes")
+    let genres = peebee.credits.genres(parent, kinds, user, st)
+    j.key("Genres")
+    j.open("[")
+    for (name, id) in genres {
+        // The older call only gives the names.
+        if first {
+            j.text(name)
+            continue
+        }
+        j.open("{")
+        j.s("Name", name)
+        j.id("Id", id)
+        j.close("}")
+    }
+    j.close("]")
+    j.lists(["Tags"])
     if first {
         let years: Vec<i64> = []
         for i in st.items { if (parent is .None || parent == .Some(i.library)) && st.sees(user, i.id) && i.year is .Some(y) && !years.contains(y) { years.push(y) } }
@@ -113,7 +129,6 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
         j.lists(["OfficialRatings"])
         j.raw("Years", std.json.encode<Vec<i64>>(years))
     } else {
-        let kinds = a.q_all("includeItemTypes")
         let films = kinds.any({ k => k.eq_ignore_ascii_case("Movie") })
         let episodes = kinds.any({ k => k.eq_ignore_ascii_case("Episode") || k.eq_ignore_ascii_case("Series") })
         let sounds: Set<str> = Set.new()
