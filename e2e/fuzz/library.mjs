@@ -77,6 +77,7 @@ const SHOWS = {
 }
 const put = f => { mkdirSync(dirname(f), { recursive: true }); copyFileSync(clip, f) }
 const kinds = { Films: [FILMS, 'movies'], Shows: [SHOWS, 'tvshows'] }
+if (mode === 'names') kinds.Mixed = [{ film: FILMS['as the guide says'], loose: FILMS.loose, series: SHOWS['as the guide says'] }, 'mixed']
 /// Makes one case in `lib` and says what it is.
 function grow(lib, lead) { const all = kinds[lead][0], habit = pick(Object.keys(all)), files = [...new Set(all[habit](title(), year(), pick(EXT)))]; for (const f of files) put(join(lib, lead, f)); return { lead, habit, files } }
 

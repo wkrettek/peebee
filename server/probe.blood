@@ -23,17 +23,26 @@ priv fn ratio(s: str) -> f64 {
     if b == 0.0 { 0.0 } else { a / b }
 }
 
+priv fn offer_tags(mut plot: peebee.header.Plot, tags: std.json.Value) {
+    for name in ["synopsis", "description", "comment"] {
+        plot.offer(name, text_at(tags, name))
+        plot.offer(name, text_at(tags, std.text.ascii_upper_str(name)))
+    }
+}
+
 /// Reads ffprobe's JSON.
 priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
     let v = std.json.Value.parse(text)?
     let out = peebee.Media {}
+    let plot = peebee.header.Plot {}
     if v.get_view("format") is .Some(f) {
         out.ticks = (num_at(f, "duration") * 10000000.0).to_i64()
         out.container = text_at(f, "format_name")
         out.bitrate = int_at(f, "bit_rate")
-        if f.get_view("tags") is .Some(tags) { out.description = text_at(tags, "description") }
+        if f.get_view("tags") is .Some(tags) { offer_tags(mut plot, tags) }
     }
-    let .Some(streams) = v.get_view("streams") else { return out }
+    let .Some(streams) = v.get_view("streams") else { out.description = plot.text; return out }
+    let video = false
     for i in 0..streams.len() {
         let .Some(s) = streams.at_view(i) else { continue }
         let kind = match text_at(s, "codec_type") { "video" => "Video", "audio" => "Audio", "subtitle" => "Subtitle", _ => continue }
@@ -53,10 +62,6 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
         t.bitrate = int_at(s, "bit_rate")
         t.range = match text_at(s, "color_transfer") { "smpte2084" => "HDR10", "arib-std-b67" => "HLG", _ => "SDR" }
         t.bits = if t.pixels.contains("10") { 10 } else if t.pixels.contains("12") { 12 } else { 8 }
-        if s.get_view("tags") is .Some(tags) {
-            t.lang = text_at(tags, "language")
-            t.title = text_at(tags, "title")
-        }
         if s.get_view("disposition") is .Some(d) {
             // Cover art is a "video" stream of one picture.
             if int_at(d, "attached_pic") == 1 { continue }
@@ -64,8 +69,15 @@ priv fn parse(text: str) -> peebee.Media fails { std.json.Bad } {
             t.forced = int_at(d, "forced") == 1
             t.hearing = int_at(d, "hearing_impaired") == 1
         }
+        if s.get_view("tags") is .Some(tags) {
+            t.lang = text_at(tags, "language")
+            t.title = text_at(tags, "title")
+            if !video && t.kind == "Video" { offer_tags(mut plot, tags) }
+        }
+        if t.kind == "Video" { video = true }
         out.tracks.push(move t)
     }
+    out.description = plot.text
     out
 }
 

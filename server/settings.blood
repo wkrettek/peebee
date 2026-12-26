@@ -1,0 +1,126 @@
+/// The server's settings, as Jellyfin's dashboard shows and saves them. SPEC.md says which of them do something.
+namespace peebee.settings
+
+/// What each group of settings is until somebody changes it. The main one has no name in Jellyfin's API.
+priv const USUAL: [(str, str); 6] = [
+    ("", r#"{"EnableMetrics":false,"EnableNormalizedItemByNameIds":true,"IsPortAuthorized":true,"QuickConnectAvailable":false,"EnableCaseSensitiveItemIds":true,"DisableLiveTvChannelUserDataName":true,"MetadataPath":"","PreferredMetadataLanguage":"en","MetadataCountryCode":"US","SortReplaceCharacters":[".","+","%"],"SortRemoveCharacters":[",","&","-","{","}","'"],"SortRemoveWords":["the","a","an"],"MinResumePct":5,"MaxResumePct":90,"MinResumeDurationSeconds":300,"MinAudiobookResume":5,"MaxAudiobookResume":5,"InactiveSessionThreshold":0,"LibraryMonitorDelay":60,"LibraryUpdateDuration":30,"CacheSize":200,"ImageSavingConvention":"Legacy","MetadataOptions":[{"ItemType":"Book","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"Movie","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"MusicVideo","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":["The Open Movie Database"],"MetadataFetcherOrder":[],"DisabledImageFetchers":["The Open Movie Database"],"ImageFetcherOrder":[]},{"ItemType":"Series","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"MusicAlbum","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":["TheAudioDB"],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"MusicArtist","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":["TheAudioDB"],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"BoxSet","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"Season","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]},{"ItemType":"Episode","DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]}],"SkipDeserializationForBasicTypes":true,"ServerName":"","UICulture":"en-US","SaveMetadataHidden":false,"ContentTypes":[],"RemoteClientBitrateLimit":0,"EnableFolderView":false,"EnableGroupingMoviesIntoCollections":false,"EnableGroupingShowsIntoCollections":false,"DisplaySpecialsWithinSeasons":true,"CodecsUsed":[],"PluginRepositories":[],"EnableExternalContentInSuggestions":true,"ImageExtractionTimeoutMs":0,"PathSubstitutions":[],"EnableSlowResponseWarning":true,"SlowResponseThresholdMs":500,"CorsHosts":["*"],"ActivityLogRetentionDays":30,"LibraryScanFanoutConcurrency":0,"LibraryMetadataRefreshConcurrency":0,"AllowClientLogUpload":true,"DummyChapterDuration":0,"ChapterImageResolution":"MatchSource","ParallelImageEncodingLimit":0,"CastReceiverApplications":[{"Id":"F007D354","Name":"Stable"},{"Id":"6F511C87","Name":"Unstable"}],"TrickplayOptions":{"EnableHwAcceleration":false,"EnableHwEncoding":false,"EnableKeyFrameOnlyExtraction":false,"ScanBehavior":"NonBlocking","ProcessPriority":"BelowNormal","Interval":10000,"WidthResolutions":[320],"TileWidth":10,"TileHeight":10,"Qscale":4,"JpegQuality":90,"ProcessThreads":1},"EnableLegacyAuthorization":false,"LogFileRetentionDays":3,"IsStartupWizardCompleted":true}"#),
+    ("metadata", r#"{"UseFileCreationTimeForDateAdded":true}"#),
+    ("xbmcmetadata", r#"{"ReleaseDateFormat":"yyyy-MM-dd","SaveImagePathsInNfo":true,"EnablePathSubstitution":true,"EnableExtraThumbsDuplication":false}"#),
+    ("encoding", r#"{"EncodingThreadCount":-1,"EnableFallbackFont":false,"EnableAudioVbr":false,"DownMixAudioBoost":2,"DownMixStereoAlgorithm":"None","MaxMuxingQueueSize":2048,"EnableThrottling":false,"ThrottleDelaySeconds":180,"EnableSegmentDeletion":false,"SegmentKeepSeconds":720,"HardwareAccelerationType":"none","VaapiDevice":"/dev/dri/renderD128","QsvDevice":"","EnableTonemapping":false,"EnableVppTonemapping":false,"EnableVideoToolboxTonemapping":false,"TonemappingAlgorithm":"bt2390","TonemappingMode":"auto","TonemappingRange":"auto","TonemappingDesat":0,"TonemappingPeak":100,"TonemappingParam":0,"VppTonemappingBrightness":16,"VppTonemappingContrast":1,"H264Crf":23,"H265Crf":28,"EncoderPreset":"auto","DeinterlaceDoubleRate":false,"DeinterlaceMethod":"yadif","EnableDecodingColorDepth10Hevc":true,"EnableDecodingColorDepth10Vp9":true,"EnableDecodingColorDepth10HevcRext":false,"EnableDecodingColorDepth12HevcRext":false,"EnableEnhancedNvdecDecoder":true,"PreferSystemNativeHwDecoder":true,"EnableIntelLowPowerH264HwEncoder":false,"EnableIntelLowPowerHevcHwEncoder":false,"EnableHardwareEncoding":true,"AllowHevcEncoding":false,"AllowAv1Encoding":false,"EnableSubtitleExtraction":true,"SubtitleExtractionTimeoutMinutes":30,"HardwareDecodingCodecs":["h264","vc1"],"AllowOnDemandMetadataBasedKeyframeExtractionForExtensions":["mkv"],"HlsAudioSeekStrategy":"TrimCopiedAudio"}"#),
+    ("network", r#"{"BaseUrl":"","EnableHttps":false,"RequireHttps":false,"InternalHttpPort":8096,"InternalHttpsPort":8920,"PublicHttpPort":8096,"PublicHttpsPort":8920,"AutoDiscovery":true,"EnableUPnP":false,"EnableIPv4":true,"EnableIPv6":false,"EnableRemoteAccess":true,"LocalNetworkSubnets":[],"LocalNetworkAddresses":[],"KnownProxies":[],"IgnoreVirtualInterfaces":true,"VirtualInterfaceNames":["veth"],"EnablePublishedServerUriByRequest":false,"PublishedServerUriBySubnet":[],"RemoteIPFilter":[],"IsRemoteIPFilterBlacklist":false}"#),
+    ("branding", r#"{"LoginDisclaimer":"","CustomCss":"","SplashscreenEnabled":false}"#),
+]
+priv const FOR_A_KIND: str = r#"{"DisabledMetadataSavers":[],"LocalMetadataReaderOrder":[],"DisabledMetadataFetchers":[],"MetadataFetcherOrder":[],"DisabledImageFetchers":[],"ImageFetcherOrder":[]}"#
+/// They say how it is. Nobody can save anything else. In Jellyfin, the last one opens the setup to strangers (DIFF-741).
+priv const FIXED: [str; 3] = ["IsPortAuthorized", "QuickConnectAvailable", "IsStartupWizardCompleted"]
+/// In the table `settings`, the name of a group comes after this.
+priv const KEPT: str = "saved/"
+
+pub struct Settings {
+    /// The groups that somebody has saved.
+    priv saved: Map<str, str> = Map.new()
+    /// What the server is called.
+    pub name: str = peebee.system.NAME
+    /// Up to how much of a film nothing is kept, from where on it is watched, in percent, and how many seconds a film must have to be resumed.
+    pub from: i64 = 5, pub to: i64 = 90, pub short: i64 = 300
+}
+
+@derive(sql.Row)
+priv struct Row { name: str, value: str }
+
+pub fn Settings.usual() -> Settings { Settings {} }
+
+pub fn load() -> Settings needs { sql.Db } fails { sql.Error } {
+    let s = Settings {}
+    for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'saved/%'".query_as<Row>()? { s.saved.insert(r.name[KEPT.len()..r.name.len()].clone(), r.value) }
+    s.apply()
+    s
+}
+
+/// Reads what the server itself goes by.
+priv fn Settings.apply(mut s: Settings) {
+    let v = std.json.Value.parse(s.text("") ?? "") ?? return
+    let name = peebee.field(v, "ServerName").trim()
+    s.name = if name.is_empty() { peebee.system.NAME.clone() } else { name }
+    s.from = number(v, "MinResumePct")
+    s.to = number(v, "MaxResumePct")
+    s.short = number(v, "MinResumeDurationSeconds")
+}
+priv fn number(v: std.json.Value, name: str) -> i64 { if v.get_view(name) is .Some(n) { n.as_i64() ?? 0 } else { 0 } }
+
+priv fn usual(group: str) -> Option<str> {
+    for (name, text) in USUAL { if name == group { return .Some(text.clone()) } }
+    .None
+}
+/// A group of settings, as JSON. `None` if there is no such group.
+priv fn Settings.text(s: Settings, group: str) -> Option<str> { if s.saved.get_view(group) is .Some(t) { .Some(t.to_owned()) } else { usual(group) } }
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "GET system/configuration/metadataoptions/default" => {
+            let _ = a.admin()?
+            return .Some(peebee.apps.json(FOR_A_KIND))
+        }
+        "GET branding/configuration" => return .Some(peebee.apps.json(st.settings.text("branding") ?? "{}"))
+        "GET branding/css" | "GET branding/css.css" => {
+            let v = std.json.Value.parse(st.settings.text("branding") ?? "") ?? std.json.Value.Null
+            let out = std.bytes.Bytes.new()
+            out.push_str(peebee.field(v, "CustomCss"))
+            return .Some(.Reply(http.Response.bytes(200, out.into_vec()).with_content_type("text/css; charset=utf-8")))
+        }
+        // There are no plugins. The dashboard asks for them on every page.
+        "GET plugins" | "GET packages" | "GET repositories" | "GET web/configurationpages" => {
+            let _ = a.admin()?
+            return .Some(peebee.apps.json("[]"))
+        }
+        "GET system/configuration" | "POST system/configuration" => {}
+        "GET system/configuration/metadata" | "GET system/configuration/xbmcmetadata" | "GET system/configuration/encoding" | "GET system/configuration/network" | "GET system/configuration/branding" |
+            "POST system/configuration/metadata" | "POST system/configuration/xbmcmetadata" | "POST system/configuration/encoding" | "POST system/configuration/network" | "POST system/configuration/branding" => {}
+        _ => return .None
+    }
+    // What comes after the name of the call.
+    let group = if a.parts.len() > 2 { std.text.ascii_lower_str(a.parts[2]) } else { "" }
+    if a.route.starts_with("GET ") {
+        let _ = a.user()?
+        let text = st.settings.text(group) ?? fail peebee.Refuse { status: 404 }
+        // The port comes from how the server was started.
+        if group == "network" { text = text.replace("8096", "${st.port}") }
+        return .Some(peebee.apps.json(text))
+    }
+    let _ = a.admin()?
+    let was = usual(group) ?? fail peebee.Refuse { status: 404 }
+    // None of these do anything here, and somebody who shuts out strange addresses must not believe that they are.
+    if group == "network" { fail peebee.Refuse { status: 400 } }
+    let new = merged(was, peebee.body_of(req)?)?
+    let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES(${"$KEPT$group"}, $new)".exec()?
+    st.settings.saved.insert(group, new)
+    st.settings.apply()
+    .Some(peebee.status(204))
+}
+
+/// `v` with what it leaves out as usual, and without what nobody knows.
+priv fn merged(usual: str, v: std.json.Value) -> str fails { peebee.Refuse } {
+    let bad = peebee.Refuse { status: 400 }
+    if !v.is_object() { fail bad }
+    let .Object { keys, values } = std.json.Value.parse(usual) catch { _ => fail bad } else { fail bad }
+    let j = peebee.J.new()
+    j.open("{")
+    for n in 0..keys.len() {
+        let name = keys[n].clone()
+        let was = values[n].clone()
+        let new = v.get_view(name)
+        if new is .None || FIXED.any({ f => f == name }) {
+            j.raw(name, was.encode())
+            continue
+        }
+        let now = new ?? was
+        if now.is_null() && !was.is_number() && !was.is_bool() { j.raw(name, was.encode()) } else {
+            if now.kind() != was.kind() { fail bad }
+            if name.ends_with("ResumePct") && !((now.as_i64() ?? -1) >= 0 && (now.as_i64() ?? -1) <= 100) { fail bad }
+            if name == "MinResumeDurationSeconds" && !((now.as_i64() ?? -1) >= 0 && (now.as_i64() ?? -1) <= 86400) { fail bad }
+            j.raw(name, now.encode())
+        }
+    }
+    j.close("}")
+    j.text_of()
+}

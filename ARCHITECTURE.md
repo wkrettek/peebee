@@ -2,6 +2,7 @@
 
 **The core of the design: match Jellyfin, and keep it simple.** Jellyfin's behaviour decides what is built, and the
 simplest way that does it decides how. Where we differ on purpose, SPEC.md has a DIFF row that says why.
+Inside, whatever makes it faster is welcome if Jellyfin's apps notice nothing but the speed.
 
 ```
 build.sh           builds everything into build/: peebee, web/ and peebee-native
@@ -25,6 +26,8 @@ e2e/  perf/        tests and measurements
 | `store.blood` | the database, the copy of it in memory, and the types both use |
 | `json.blood` | writing JSON |
 | `system.blood` | what the server says about itself |
+| `settings.blood` | the settings that Jellyfin's dashboard shows and saves |
+| `languages.blood` | the languages and countries to choose from |
 | `guard.blood` | who may have a password checked, and when: see "Guessing" in SPEC.md |
 | `port.blood` | which port to listen on, when others are there too |
 | `found.blood` | answering apps that look for servers on the network |
@@ -42,6 +45,7 @@ e2e/  perf/        tests and measurements
 | `environment.blood` | the computer's folders, for choosing one |
 | `names.blood`, `fold.blood` | names, numbers and versions, and comparing names without accents |
 | `browse.blood`, `dto.blood` | lists, search, shows, images, and the JSON for them |
+| `lists.blood` | playlists and collections |
 | `pictures.blood` | posters in the size that an app asks for, and pictures from films: making them once and keeping them |
 | `previews.blood` | sheets of small pictures for seeking |
 | `ready.blood` | what is made once and used for many answers: lists by kind, names to search, each item's JSON |
