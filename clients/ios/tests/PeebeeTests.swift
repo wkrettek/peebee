@@ -93,6 +93,12 @@ final class PeebeeTests: XCTestCase {
         sleep(1)
         see("Resume from 2:40")
         picture("4d landscape")
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        for name in ["Resume from 2:40", "Play", "Mark watched"] {
+            let button = thing(name).frame
+            XCTAssertGreaterThanOrEqual(button.height, 44, name)
+            XCTAssertTrue(app.frame.contains(button), name)
+        }
         XCUIDevice.shared.orientation = .portrait
         sleep(1)
         see("Resume from 2:40")
