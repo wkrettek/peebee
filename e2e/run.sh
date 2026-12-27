@@ -30,6 +30,8 @@
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N]   impatient hands on our own Linux player, films that carry their numbers
 #   e2e/run.sh rates [--for SECONDS] [--seed N] [--viewers N] [--plain]   converted films whose quality changes from piece to piece
+#   e2e/run.sh ticket [--for SECONDS] [--seed N] [--late]   the ticket for a socket of our own protocol, against a model
+#   e2e/run.sh back [--for SECONDS] [--seed N]   the server goes away and comes back while somebody looks around in the Linux app
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh loans                     check shared film blocks across jumps in the Linux player model
@@ -60,6 +62,8 @@ case "$what" in
     exit "$status" ;;
   same-app) FROM="$OLDPWD" node fuzz/same-app.mjs "$@" ;;
   same) FROM="$OLDPWD" TARGET=peebee node fuzz/same.mjs "$@" ;;
+  ticket) node fuzz/ticket.mjs "$@" ;;
+  back) node fuzz/back.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
