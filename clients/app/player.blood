@@ -38,7 +38,7 @@ pub enum Playback {
 @derive(Eq, Show)
 pub struct Cue { pub from: f64, pub to: f64, pub words: str }
 
-/// A subtitle that can be shown.
+/// A subtitle that can be shown. One without an `url` is a picture, as on a Blu-ray, which the server draws into the film.
 @derive(Eq, Show)
 struct Track { index: i64, name: str, url: str, language: str }
 
@@ -110,6 +110,8 @@ pub struct Player {
     track: Option<u64> = .None
     /// The film's sounds, and the index of the one that is on, or -1. `wish` is one that the person picked.
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
+    /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
+    drawn: Option<i64> = .None
     pub choosing: Choosing = .Nothing
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
@@ -208,7 +210,9 @@ fn App.ask_stream(mut a: App) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let as_it_is = !a.player.converted
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
-    if a.player.wish >= 0 { body = "{\"MediaSourceId\":\"${a.player.source}\",\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
+    if a.player.drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
+    if a.player.wish >= 0 { body = "{\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
+    if a.player.wish >= 0 || a.player.drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
     a.ask(.Stream, "POST", path, body)
 }
@@ -321,14 +325,14 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             for i in 0..streams.len() {
                 let .Some(t) = streams.at_view(i) else { continue }
                 let from = words_of(t)
-                if from.is_empty() { continue }
+                if from.is_empty() && !(text(t, "Type") == "Subtitle" && text(t, "DeliveryMethod") == "Encode") { continue }
                 let track = Track { index: number(t, "Index"), name: text(t, "DisplayTitle"), url: from, language: text(t, "Language") }
                 // The button turns on the one the film is marked with first, then the others.
                 if track.index == usual { first.push(track) } else { others.push(track) }
             }
         }
         // The server's choice comes first: it knows this film's last time, and the person's own rules.
-        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
+        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !t.url.is_empty() && !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
         for t in others { first.push(t.clone()) }
         a.player.tracks = first
         a.player.track = on
@@ -846,6 +850,7 @@ fn App.choose_sound(mut a: App, index: i64) {
 
 fn App.next_subtitle(mut a: App) {
     if !a.player.open || a.player.tracks.is_empty() { return }
+    let was = a.picture()
     let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
     a.player.track = if next < a.player.tracks.len() { .Some(next) } else { .None }
     a.player.cues = []
@@ -856,7 +861,18 @@ fn App.next_subtitle(mut a: App) {
     a.keep_likes()
     a.fetch_cues()
     a.tell_now(.Ignored)
+    if a.picture() == was || a.player.failed { return }
+    // The film goes on from here, with the other one drawn in or with none. Somebody who presses on wants the last.
+    a.player.drawn = .Some(a.picture())
+    a.player.started = false
+    a.player.waiting = true
+    a.waiting.retain({ w => !(w.want is .Stream) })
+    a.held.retain({ w => !(w.want is .Stream) })
+    a.ask_stream()
 }
+
+/// The picture subtitle that is on, or -1.
+fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 } }
 
 /// Where the words of a subtitle are, or empty if it has none. One with styles, such as ASS, is asked for without them.
 fn words_of(t: view std.json.Value) -> str {
