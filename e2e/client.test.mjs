@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createSocket } from 'node:dgram'
 import { createServer, request } from 'node:http'
 import { createServer as createTcp } from 'node:net'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
@@ -22,6 +22,7 @@ class Door {
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
+      if (req.headers.authorization || req.headers['x-emby-authorization'] || req.headers['x-emby-token']) d.identified = true
       if (d.desk && /^\/Peebee\/Report/.test(req.url)) return d.report(req, res)
       // As a proxy does whose server is gone.
       if (d.lost) { req.resume(); res.writeHead(502, { 'content-type': 'text/html' }); return res.end('<html>502</html>') }
@@ -180,6 +181,67 @@ if (CLIENT === 'native') {
       start({ VK_ICD_FILENAMES: '/nowhere', VK_DRIVER_FILES: '/nowhere' }); await until('it says so', () => existsSync(said) && readFileSync(said, 'utf8').endsWith('why.\n'), 5000); assert.match(readFileSync(said, 'utf8'), /^Peebee\n.*Start ~\/.local\/bin\/peebee-native in a terminal/)
     } finally { if (pid) process.kill(pid); app.x11('windowfocus', app.win); rmSync(home, { recursive: true, force: true }) }
   })
+  const switcher = async () => { await settings(); await app.click('Switch server', 'button'); await app.see('Choose a server', { role: 'heading' }) }
+  const savedAction = async (url, remove = false) => until('the server at ' + url, async () =>
+    (await app.buttons()).find(b => b.endsWith(url.replace(/^http:\/\//, '')) && b.startsWith('Remove ') === remove), 5000)
+  scenario('APP-6070 APP-6072 one saved server and an upgrade', async () => {
+    await home()
+    const file = join(person.home, 'config/peebee/session.json')
+    await app.close()
+    const text = readFileSync(file, 'utf8'), { server, token, user, name, admin, id } = JSON.parse(text)
+    assert.equal(statSync(file).mode & 0o077, 0); assert.ok(token && id && !text.includes(PASS))
+    writeFileSync(file, JSON.stringify({ server, token, user, name, admin, id }))
+    app = await person.open(); await app.see('Movies', { role: 'button' })
+    await out(); await ready('Password')
+    assert.equal((await app.find('Name', 'textbox')).value, USER); assert.equal(await app.find('Server', 'textbox'), undefined)
+    app = await person.reopen(); await ready('Password')
+    assert.equal((await app.find('Name', 'textbox')).value, USER)
+    assert.ok(!readFileSync(file, 'utf8').includes(token))
+    await app.close(); writeFileSync(file, '{')
+    app = await person.open(); await app.see('Server', { role: 'textbox' })
+  })
+  scenario('APP-6071 switch and forget one server at a time', async () => {
+    const second = await readyServer()
+    let d = await Door.open(second.server.url)
+    try {
+      await home(); await switcher(); await app.click('Add server', 'button')
+      await app.fill('Server', d.url); await signIn(); await app.see('Movies', { role: 'button' })
+      await switcher()
+      const start = door.log.length
+      await app.click(await savedAction(door.url), 'button'); await app.see('Movies', { role: 'button' })
+      assert.ok(door.log.slice(start).some(l => l === 'GET /System/Info/Public'))
+      assert.ok(!door.log.slice(start).some(l => /Authenticate|Logout/.test(l)))
+      assert.ok(!d.log.some(l => /Logout/.test(l)))
+      d.cut(); await switcher(); await app.see('Can’t reach this server'); await savedAction(d.url)
+      // The first server takes the second one's place. It must hear nothing except the public question.
+      const port = Number(new URL(d.url).port)
+      await d.close()
+      d = await Door.open(server.url, port)
+      await app.click(await savedAction(d.url), 'button'); await app.see('Server identity changed')
+      assert.ok(d.log.length && d.log.every(q => q === 'GET /System/Info/Public')); assert.ok(!d.identified)
+      await d.close(); d = await Door.open(second.server.url, port)
+      await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
+      await switcher(); await app.click(await savedAction(door.url, true), 'button')
+      await app.click('Remove server', 'button'); await until('the removed server to disappear', async () => !(await app.buttons()).some(b => b.includes(door.url.slice(7))))
+      await until('the removed server to learn of the sign-out', () => door.log.slice(start).some(l => /Sessions\/Logout/.test(l)), 5000)
+      app = await person.reopen(); await app.see('Movies', { role: 'button' })
+      await switcher(); await savedAction(d.url); assert.ok(!(await app.buttons()).some(b => b.includes(door.url.slice(7))))
+    } finally { await d.close(); await second.server.close() }
+  }, 90000)
+  scenario('APP-6078 saved servers fit a small window', async () => {
+    await home(); await settings(); await app.click('Switch server', 'button')
+    await app.see('Saved servers')
+    const address = door.url.slice(7)
+    const chosen = await until('this server', async () => (await app.buttons()).find(n => n.includes(address) && !n.startsWith('Remove')))
+    const remove = await until('a separate remove action', async () => (await app.buttons()).find(n => n.startsWith('Remove') && n.includes(address)))
+    await app.resize(480, 640)
+    const server = await app.see(chosen, { role: 'button' }), button = await app.see(remove, { role: 'button' })
+    for (const b of [server, button, await app.see('Add server', { role: 'button' })]) assert.ok(b.x >= 0 && b.x + b.w <= 480 && b.y >= 0 && b.y + b.h <= 640, b.name)
+    assert.ok(server.x + server.w <= button.x || server.y + server.h <= button.y)
+    await app.click(remove, 'button'); await app.see('Remove server', { role: 'button' })
+    await app.click('Cancel', 'button'); await app.see(chosen, { role: 'button' })
+    await app.click(chosen, 'button'); await app.see('Movies', { role: 'button' })
+  })
   scenario('APP-1540 a server is found without its port', alone(async () => {
     // One that takes connections and never says a word keeps nobody waiting.
     const mute = createTcp(c => { c.on('error', () => {}); c.resume() }), ends = new Set(); mute.on('connection', c => ends.add(c)); await new Promise(r => mute.listen(8097, '127.0.0.1', r))
@@ -216,7 +278,7 @@ if (CLIENT === 'native') {
       assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
       if (!port) return
       // Now only the network knows of it.
-      await out(); await shut(d); await app.close(); app = await person.open(); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
+      await out(); await shut(d); await app.close(); app = await person.open(); await app.click('Switch server', 'button'); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
     } finally { port?.close() }
   }))
   scenario('APP-1544 a server that moved is found again', alone(async () => {

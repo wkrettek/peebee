@@ -3,6 +3,7 @@ namespace peebee.app
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let t = look()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    if a.servers.open { return choose_server(a, t, page, mut v) }
     if a.report.open { return report(a, t, page, mut v) }
     if a.reports() { v.key(.F { n: 8 }, ui.Mods {}, .WriteReport) }
     if a.password.open { return password_form(a, t, page, mut v) }
@@ -254,9 +255,20 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 8.0 }) { mut v =>
             brand(a, "Peebee", mut v)
             if a.asks_server() {
-                caption(mut v, "server-is", "Server", t)
-                v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
-                servers(a, t, mut v)
+                if a.servers.index(a.me.server) is .Some(n) {
+                    let f = a.servers.saved[n].entry()
+                    let room = std.num.min(v.width() - 2.0 * EDGE, FORM_W)
+                    lines(mut v, "server-is", f.name, SERVER_FONT, room)
+                    lines(mut v, "where", f.place(), ADDRESS_FONT, room)
+                    if a.servers.offline.contains(f.address) { quiet(mut v, "offline", "Can’t reach this server", t) }
+                } else {
+                    caption(mut v, "server-is", "Server", t)
+                    v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
+                    servers(a, t, mut v)
+                }
+                if !a.servers.saved.is_empty() {
+                    action_button(mut v, "switch", "Switch server", .Fill, 40.0, .Quiet, .SwitchServer)
+                }
             }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
@@ -281,33 +293,11 @@ fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         quiet(mut v, "words", if a.found.is_empty() { "Nearby servers" } else { "Available servers" }, t)
         if list.len() > most { button(mut v, "more", "More servers", .Further(from + most)) }
     }
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08)) })
-    let font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     v.col("servers", ui.Box { gap: 8.0 }) { mut v =>
         for n in from..std.num.min(from + most, list.len()) {
             let f = list[n]
-            // Keep the address visible even when two nearby servers share the same name.
-            let small = ui.Font.sized(13.0, ui.FACE_REGULAR)
-            let label = f.title()
-            let place = f.place()
-            let name_lines = wrap(mut v, label, font, room - 84.0, label.len() + 1)
-            let addresses = wrap(mut v, place, small, room - 84.0, place.len() + 1)
-            let high = 54.0 + (name_lines.len() + addresses.len() - 2).to_f32() * 20.0
-            v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(high) }) { mut v =>
-                v.button_box("open", f.label(), .Fill, .Fill, face, .Choose(f.address.clone()))
-                v.row("front", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
-                    if f.name == "Peebee" { logo(a, mut v, "logo", 32.0) } else { machine(mut v, "logo", 32.0, t) }
-                    v.col("face", ui.Box { gap: 2.0 }) { mut v =>
-                        for n in 0..name_lines.len() {
-                            say(mut v, "title-$n", name_lines[n], ui.Style { color: .Some(t.text), font })
-                            v.decorative()
-                        }
-                        for n in 0..addresses.len() {
-                            say(mut v, "place-$n", addresses[n], ui.Style { color: .Some(t.muted), font: small })
-                            v.decorative()
-                        }
-                    }
-                }
+            v.col(f.address, ui.Box {}) { mut v =>
+                server_option(a, f, ServerState {}, room, t, mut v, .Choose(f.address.clone()))
             }
         }
     }

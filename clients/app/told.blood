@@ -41,7 +41,11 @@ pub fn host_in(said: str) -> Option<Host> {
 
 fn saved_in(kept: str) -> Option<Saved> {
     let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return .None }
-    .Some(Saved { server: text(v, "server"), token: text(v, "token"), user: text(v, "user"), name: text(v, "name"), admin: truth(v, "admin"), id: text(v, "id") })
+    .Some(saved_value(v))
+}
+
+fn saved_value(v: std.json.Value) -> Saved {
+    Saved { server: text(v, "server"), token: text(v, "token"), user: text(v, "user"), name: text(v, "name"), admin: truth(v, "admin"), id: text(v, "id") }
 }
 
 fn likes_in(kept: str) -> Likes {

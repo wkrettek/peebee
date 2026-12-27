@@ -879,6 +879,10 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-1544 | A server that you are signed in to is found again if it has moved to another port, and you stay signed in. |
 | APP-1545 | The saved sign-in only goes to the server that it is from, which is known by its ID. Before that is certain, nothing of it is sent, not even your name. If another server is in its place, the client says so, and "Try again" looks again. |
 | APP-1546 | A server that was saved with HTTPS is never tried without it. |
+| APP-6070 | The native client remembers every server used to sign in. Signing out keeps the name and address. With only one saved server it opens on that server, with the last name filled in and the password box focused. The web client always uses its own server. |
+| APP-6071 | The native client can switch between saved servers without signing out. Each server keeps its own sign-in. A saved server that is offline stays available for another try. Removing one clears only its local sign-in and ends its session if the same server can be reached. |
+| APP-6072 | A previous version’s sign-in still works. An unreadable list leaves the sign-in screen usable. Saved sign-ins are private to this user and contain no passwords. Before restoring a session, check the server’s identity and preserve HTTPS, also after switching. |
+| APP-6078 | In the native client, "Switch server" in Settings opens the server list. Saved servers come before nearby servers. Each row shows a name and the full address, even in a narrow window. The current server and a server that cannot be reached are identified in words. "Add server" opens the address field. Removing a saved server is separate from choosing it and asks for confirmation. |
 
 ### Setting up a server
 

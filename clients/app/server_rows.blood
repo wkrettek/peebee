@@ -1,0 +1,145 @@
+/// A server can be called the same thing as another one. Keep both the name and address visible.
+namespace peebee.app
+
+const SERVER_W: f32 = 480.0
+const SERVER_FONT: ui.Font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+const ADDRESS_FONT: ui.Font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+
+/// Extra information on a saved server. The user name is local to that server.
+struct ServerState { user: str = "", current: bool = false, offline: bool = false }
+
+fn ServerState.words(s: ServerState) -> str {
+    if s.offline { return "Can’t reach this server" }
+    if s.current {
+        return if s.user.is_empty() { "Current server" } else { "Current server · ${s.user}" }
+    }
+    if s.user.is_empty() { "" } else { "Signed in as ${s.user}" }
+}
+
+/// A single focus stop draws its own lines. Leave room for the icon and the arrow at either end.
+/// On a narrow screen the address gets more room by dropping the arrow first, then the icon.
+fn server_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, mut v: ui.View<Msg>, move choose: Msg) {
+    let arrow = room >= 296.0
+    let icon = room >= 226.0
+    let inside = room - 28.0 - (if icon { 44.0 } else { 0.0 }) - (if arrow { 24.0 } else { 0.0 })
+    let title = if f.version.is_empty() { f.name.clone() } else { f.title() }
+    let address = f.place()
+    let status = state.words()
+    let names = wrap(mut v, title, SERVER_FONT, inside, title.len() + 1)
+    let addresses = wrap(mut v, address, ADDRESS_FONT, inside, address.len() + 1)
+    let details = wrap(mut v, status, ADDRESS_FONT, inside, status.len() + 1)
+    let extra = if status.is_empty() { 0 } else { details.len() }
+    let high = 62.0 + (names.len() + addresses.len() - 2 + extra).to_f32() * 21.0
+    let label = "$title, $address"
+    let face = v.style(ui.Style {
+        bg: .Some(t.surface), color: .Some(ui.Color.clear())
+        border: .Some(if state.current { paint(PEANUT) } else { t.border }), border_w: 1.0, radius: ROUND
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.15))
+        focus_for: v.scope_id().child("choice").child("open")
+    })
+    v.stack("choice", ui.Box { w: .Fixed(room), h: .Fixed(high) }) { mut v =>
+        v.button_box("open", label, .Fill, .Fill, face, move choose)
+        v.row("face", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            if icon {
+                if f.name == "Peebee" { logo(a, mut v, "logo", 32.0) } else { machine(mut v, "logo", 32.0, t) }
+            }
+            v.col("words", ui.Box { w: .Fixed(inside), gap: 2.0 }) { mut v =>
+                for n in 0..names.len() {
+                    say(mut v, "title-$n", names[n], ui.Style { color: .Some(t.text), font: SERVER_FONT })
+                    v.decorative()
+                }
+                for n in 0..addresses.len() {
+                    say(mut v, "address-$n", addresses[n], ui.Style { color: .Some(t.muted), font: ADDRESS_FONT })
+                    v.decorative()
+                }
+                if !status.is_empty() {
+                    let ink = if state.offline { paint(0xff91a3) } else if state.current { paint(PEANUT) } else { t.muted }
+                    for n in 0..details.len() {
+                        say(mut v, "state-$n", details[n], ui.Style { color: .Some(ink), font: ADDRESS_FONT })
+                    }
+                }
+            }
+            if arrow {
+                say(mut v, "next", "›", ui.Style { color: .Some(t.muted), font: ui.Font.sized(22.0, ui.FACE_MEDIUM) })
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// Remove is a separate button so that pressing the address can never remove it.
+fn saved_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, mut v: ui.View<Msg>, move choose: Msg, move remove: Msg) {
+    let wide = button_width(mut v, "Remove")
+    let label = "Remove ${f.name}, ${f.place()}"
+    v.row(f.address, ui.Box { w: .Fixed(room), gap: 8.0, align: .Center }) { mut v =>
+        server_option(a, f, state, room - wide - 8.0, t, mut v, move choose)
+        action_face(mut v, "remove", label, "Remove", "", .Fixed(wide), 40.0, .Quiet, move remove)
+    }
+}
+
+/// A list can be longer than the window. Keep its way back above it and the two groups clearly named.
+fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let room = std.num.min(v.width() - 2.0 * EDGE, SERVER_W)
+    let address = a.servers.removing
+    let back = !address.is_empty() || a.signed_in() || !a.server.value.is_empty()
+    if back { v.key(.Escape, ui.Mods {}, .Back) }
+    list_keys(a, mut v)
+    v.col("choose-server", ui.Box { h: .Fill, style: page, gap: BESIDE }) { mut v =>
+        if back { button(mut v, "back", "Back", .Back) }
+        v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
+            v.col("menu", ui.Box { w: .Fixed(room), gap: BESIDE }) { mut v =>
+                if !address.is_empty() {
+                    confirm_server(a, room, mut v)
+                    return
+                }
+                v.row("head", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+                    logo(a, mut v, "logo", 40.0)
+                    heading(mut v, "title", "Choose a server")
+                }
+                if !a.servers.saved.is_empty() {
+                    settings_heading(mut v, "saved", "Saved servers", "", t)
+                    for s in a.servers.saved {
+                        let f = s.entry()
+                        let state = ServerState {
+                            user: if s.profile.token.is_empty() { "" } else { s.profile.name.clone() }
+                            current: a.signed_in() && s.profile.server == a.me.server
+                            offline: a.servers.offline.contains(f.address)
+                        }
+                        saved_option(a, f, state, room, t, mut v, .PickServer(f.address.clone()), .RemoveServer(f.address.clone()))
+                    }
+                }
+                let others = a.other_servers()
+                if !others.is_empty() {
+                    settings_heading(mut v, "nearby", "Nearby servers", "", t)
+                    for f in others {
+                        v.col(f.address, ui.Box {}) { mut v =>
+                            server_option(a, f, ServerState {}, room, t, mut v, .PickServer(f.address.clone()))
+                        }
+                    }
+                }
+                v.spacer("before", .Fill, .Fixed(4.0))
+                wide_button(mut v, "add", "Add server", .AddServer)
+            }
+        } }
+    }
+}
+
+/// Say exactly which server is being removed. The two actions keep the same position on a phone.
+fn confirm_server(a: App, room: f32, mut v: ui.View<Msg>) {
+    let address = a.servers.removing
+    let .Some(n) = a.servers.saved.find_index({ s => s.profile.server == address }) else { return }
+    let saved = a.servers.saved[n]
+    let f = saved.entry()
+    heading(mut v, "title", "Remove server?")
+    lines(mut v, "name", f.name, SERVER_FONT, room)
+    lines(mut v, "address", f.place(), ADDRESS_FONT, room)
+    let words = if saved.profile.token.is_empty() { "This removes the server from this device. Its libraries and users stay unchanged." }
+        else { "This device will sign out of this server and forget its address. Its libraries and users stay unchanged." }
+    lines(mut v, "what", words, ui.Font.sized(15.0, ui.FACE_REGULAR), room)
+    let wide = button_width(mut v, "Remove server")
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+        action_button(mut v, "cancel", "Cancel", .Fill, 44.0, .Quiet, .Back)
+        action_button(mut v, "remove", "Remove server", .Fixed(wide), 44.0, .Quiet, .ConfirmServer(address.clone()))
+    }
+}

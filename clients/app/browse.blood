@@ -87,6 +87,7 @@ const PEEK: f32 = 110.0
 
 /// The part of this screen that scrolls.
 fn App.list(a: App) -> ui.Id {
+    if a.servers.open { return ui.key("choose-server").child("list") }
     match a.screen() {
         .Home => ui.key("home").child("rows")
         .Library { id, name: _ } => ui.key("library").child(id)
@@ -111,7 +112,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
     // The first forms scroll too, but Home and End still belong to their text fields.
     let list = match a.screen() {
-        .SignIn => ui.key("sign-in")
+        .SignIn if !a.servers.open => ui.key("sign-in")
         .Welcome => ui.key("welcome")
         _ => a.list()
     }
@@ -174,11 +175,26 @@ fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
 /// The lines of the lists on this screen, drawn or not, each with the controls on it.
 fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     let out: Vec<Vec<ui.Id>> = []
+    if a.servers.open {
+        let menu = a.list().child("in").child("menu")
+        if !a.servers.removing.is_empty() {
+            return [[menu.child("actions").child("cancel").child("open"), menu.child("actions").child("remove").child("open")]]
+        }
+        for s in a.servers.saved {
+            let row = menu.child(s.profile.server)
+            out.push([row.child("choice").child("open"), row.child("remove").child("open")])
+        }
+        for f in a.other_servers() { out.push([menu.child(f.address).child("choice").child("open")]) }
+        out.push([menu.child("add").child("open")])
+        return out
+    }
     match a.screen() {
         .SignIn | .Welcome | .Moving | .Player => {}
         .Settings => {
             let list = ui.key("settings").child("list").child("in")
-            for key in ["password", "out"] { out.push([list.child(key).child("open")]) }
+            out.push([list.child("password").child("open")])
+            if a.asks_server() { out.push([list.child("switch").child("open")]) }
+            out.push([list.child("out").child("open")])
             if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
         }
         .AddLibrary => for f in a.adding.shown() { out.push([a.list().child(f.path).child("open")]) }
