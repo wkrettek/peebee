@@ -836,7 +836,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
-    if w.want is .Ignored | .Playing | .Jumped { return }
+    if w.want is .Ignored | .Playing | .Jumped {
+        // The server is there again, and can say what comes after this.
+        if status >= 200 && status <= 299 && std.mem.replace(mut a.player.unsaid, false) { a.player.sought = false }
+        return
+    }
     if status != 401 { match w.want {
         .Reports => return a.got_reports(status, body)
         .Preview { turn } => return a.got_preview(turn, status, body)
@@ -858,7 +862,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .There { item } { return a.looked_for_file(item, status) }
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
     // Then the film's page returns at the end.
-    if w.want is .Next | .Follows { .. } && status != 200 && status != 401 { return }
+    if w.want is .Next | .Follows { .. } && status != 200 && status != 401 {
+        a.player.unsaid = status == 0 || status >= 500
+        return
+    }
     if status != 401 { a.give_back() }
     if w.want is .ChangedPassword && status != 401 { return a.changed_password(status) }
     if w.want is .Stopped {
