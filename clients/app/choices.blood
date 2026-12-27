@@ -144,11 +144,9 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
         if a.genres_of != id || a.genres.is_empty() { return }
         let all: Vec<Chip> = []
         let room = v.width() - 2.0 * EDGE
-        let names: Vec<str> = []
-        for g in a.genres { names.push(wrap(mut v, g, BUTTON_FONT, room - AROUND, 1)[0].clone()) }
         // The Tab key only goes to what is in the window, so the rest is behind a button and not further down.
         let most: u64 = if v.height() >= 600.0 { 3 } else { 1 }
-        let on = on_lines(mut v, names, room)
+        let on = on_lines(mut v, a.genres, room)
         let first = if a.more_genres < on.len() { a.more_genres } else { 0 }
         for l in first..std.num.min(first + most, on.len()) { for n in on[l].0..on[l].1 { all.push(Chip { label: a.genres[n].clone(), on: p.genres.contains(a.genres[n]), does: Does.Genre }) } }
         chips(mut v, "genres", all)
@@ -175,7 +173,7 @@ fn Chip.msg(c: Chip) -> Msg {
 fn chips(mut v: ui.View<Msg>, key: str, all: Vec<Chip>) {
     let room = v.width() - 2.0 * EDGE
     let names: Vec<str> = []
-    for c in all { names.push(wrap(mut v, c.label, BUTTON_FONT, room - AROUND, 1)[0].clone()) }
+    for c in all { names.push(c.label.clone()) }
     let on = on_lines(mut v, names, room)
     v.col(key, ui.Box { gap: 8.0 }) { mut v =>
         for l in 0..on.len() {

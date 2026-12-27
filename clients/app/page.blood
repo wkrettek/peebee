@@ -87,7 +87,7 @@ fn episodes(a: App, id: str, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let e = s.items[n]
             if n == 0 || e.season != season {
                 season = e.season.clone()
-                section(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
+                season_heading(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
             }
             episode(a, e, whole, t, mut v)
         }
@@ -152,7 +152,7 @@ fn seen_mark(mut v: ui.View<Msg>) {
     }
 }
 
-fn section(mut v: ui.View<Msg>, key: str, words: str) {
+fn season_heading(mut v: ui.View<Msg>, key: str, words: str) {
     say(mut v, key, words, ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(look().text) })
     v.describe(0, HEADING)
 }
@@ -166,7 +166,7 @@ fn songs(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let song = s.items[n]
             v.row(song.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 quiet(mut v, "number", "${n + 1}", t)
-                named_button(mut v, "name", song.title, room - 110.0, t, .Play { id: song.id.clone(), from: 0 })
+                named_button(mut v, "name", song.title, room - 110.0, .Play { id: song.id.clone(), from: 0 })
                 quiet(mut v, "duration", clock(song.ticks), t)
             }
         }

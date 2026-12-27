@@ -247,7 +247,7 @@ const unset = (title, fn) => test(`${title} [${CLIENT}]`, { timeout: 60000 }, as
 })
 /// Makes the first account without the app. Jellyfin has nobody to name until it is asked who that is.
 const account = async s => { await fetch(`${s.url}/Startup/User`); return (await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status }
-const create = async (name, pass, again = pass) => { await app.fill('Name', name); await app.fill('Password', pass); await app.fill('Password again', again); await app.click('Create account', 'button') }
+const create = async (name, pass, again = pass) => { await app.fill('Name', name); await app.fill('Password', pass); await app.fill('Confirm password', again); await app.click('Create account', 'button') }
 /// Goes down to a folder from the top, as a person would.
 const walk = async path => {
   // With several drives, those come first.
@@ -257,7 +257,7 @@ const walk = async path => {
 unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal(await app.find('Sign in', 'button'), undefined)
   await create('fin', ''); await app.see('Choose a password'); await create('fin', 'Reef-Pass', 'Reef-Past'); await app.see("The passwords don't match")
-  assert.equal((await app.find('Password again')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Reef-Pa'))
+  assert.equal((await app.find('Confirm password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Reef-Pa'))
   assert.equal((await (await fetch(`${s.url}/System/Info/Public`)).json()).StartupWizardCompleted, false)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
@@ -287,24 +287,25 @@ unset('APP-1230 someone else made the account', async s => {
 scenario('APP-5320 Home begins with what there is to watch', async () => {
   // Whether faults can be reported is known a little later. Nobody may press the wrong button because of it.
   door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see(FEEDBACK, { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
-  for (const n of ['People', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
-  await settings(); for (const n of ['People', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(`Signed in as ${USER}`)
+  for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
+  await settings(); for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(USER)
+  for (const name of ['Account', 'Server']) await app.see(name, { role: 'heading' })
   if (CLIENT === 'web') await app.resize(360, 640)
   await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click('Cancel', 'button')
   if (CLIENT === 'web') await app.resize(1280, 720)
   // Back leads through it, and not past it.
-  await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Settings', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+  await app.click('Users', 'button'); await app.see('Users', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Settings', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
 })
 scenario('APP-711 changing my password keeps only this device signed in', async () => {
   const made = (await api.post('/Users/New', { Name: 'lily', Password: 'Lily-Pass' })).json
   try {
     const other = await api.as('tablet', 'lily', 'Lily-Pass')
-    await signIn('lily', 'Lily-Pass'); await settings(); await app.click('Change password', 'button')
-    await app.fill('Current password', 'Lily-Pass'); await app.fill('New password', 'River-Pass'); await app.fill('New password again', 'different')
-    for (const box of ['Current password', 'New password', 'New password again']) assert.equal((await app.find(box)).secret, true)
+    await signIn('lily', 'Lily-Pass'); await settings(); await app.see('Account', { role: 'heading' }); assert.equal(await app.find('Server', 'heading'), undefined); await app.click('Change password', 'button')
+    await app.fill('Current password', 'Lily-Pass'); await app.fill('New password', 'River-Pass'); await app.fill('Confirm new password', 'different')
+    for (const box of ['Current password', 'New password', 'Confirm new password']) assert.equal((await app.find(box)).secret, true)
     assert.doesNotMatch(JSON.stringify(await app.controls()), /Lily-Pass|River-Pass|different/)
     await app.click('Save password', 'button'); await app.see("The passwords don't match")
-    await app.fill('New password again', 'River-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
+    await app.fill('Confirm new password', 'River-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
     assert.equal((await other.get('/Users/Me')).status, 401)
     await app.click('Done', 'button'); await app.click('Back', 'button'); await app.click('Movies', 'button'); await app.see('Red Tide', { role: 'button' })
     await api.as('tablet', 'lily', 'River-Pass')
@@ -314,11 +315,11 @@ scenario('APP-712 resetting someone else’s password signs them out', async () 
   const made = (await api.post('/Users/New', { Name: 'pond', Password: 'Pond-Pass' })).json
   try {
     const viewer = await api.as('tv', 'pond', 'Pond-Pass')
-    await home(); await settings(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    await home(); await settings(); await app.click('Users', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
     assert.equal(await app.find('Reset password', 'button'), undefined)
     await app.click('Back', 'button'); await app.click('pond', 'button'); await app.click('Reset password', 'button')
     await app.fill('New password', 'Lake-Pass'); assert.equal(await app.find('Current password'), undefined)
-    await app.fill('New password again', 'Lake-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
+    await app.fill('Confirm new password', 'Lake-Pass'); await app.click('Save password', 'button'); await app.see('Password changed')
     assert.equal((await viewer.get('/Users/Me')).status, 401)
     await app.click('Done', 'button'); await app.see('pond', { role: 'heading' })
     await api.as('tv', 'pond', 'Lake-Pass')
@@ -333,20 +334,21 @@ unset('APP-42 APP-43 the first library', async s => {
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
 scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
-  await home(); await settings(); await app.click('People', 'button'); await app.see(USER, { role: 'button' })
-  await app.click('Add person', 'button')
+  await home(); await settings(); await app.click('Users', 'button'); await app.see(USER, { role: 'button' })
+  await app.click('Add user', 'button')
   await create('guppy', 'Guppy-Pass', 'wrong'); await app.see("The passwords don't match")
-  assert.equal((await app.find('Password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Guppy-Pass'))
+  for (const box of ['Password', 'Confirm password']) assert.equal((await app.find(box, 'textbox')).secret, true)
+  assert.ok(!JSON.stringify(await app.controls()).includes('Guppy-Pass'))
   await create(USER, 'Guppy-Pass'); await app.see('Choose another name')
   await create('guppy', 'Guppy-Pass'); await app.see('guppy', { role: 'heading' })
   const made = (await api.get('/Users')).json.find(u => u.Name === 'guppy')
   try {
     assert.equal(made.Policy.IsAdministrator, false)
-    await app.click('Sees every library'); await app.click('Sees Shows')
+    await app.click('All libraries'); await app.click('Shows')
     await until('only Shows', async () => { const p = (await api.get(`/Users/${made.Id}`)).json.Policy; return !p.EnableAllFolders && p.EnabledFolders.length === 1 })
     await app.click('Back', 'button'); await app.see('guppy', { role: 'button' }); await app.click('Back', 'button')
     await out(); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
-    assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('People', 'button'), undefined)
+    assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('Users', 'button'), undefined)
   } finally { await api.del(`/Users/${made.Id}`) }
 })
 scenario('APP-713 only a confirmed removal signs someone out', async () => {
@@ -354,14 +356,14 @@ scenario('APP-713 only a confirmed removal signs someone out', async () => {
   const path = `/Users/${made.Id}`, at = door.log.length
   try {
     const viewer = await api.as('sprat-tv', 'sprat', 'Sprat-Pass')
-    await home(); await settings(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
-    assert.equal(await app.find('Remove person', 'button'), undefined)
-    await app.click('Back', 'button'); await app.click('sprat', 'button'); await app.click('Remove person', 'button')
-    await app.see('Remove sprat?'); await app.click('Cancel', 'button'); await app.see('Remove person', { role: 'button' })
+    await home(); await settings(); await app.click('Users', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    assert.equal(await app.find('Remove user', 'button'), undefined)
+    await app.click('Back', 'button'); await app.click('sprat', 'button'); await app.click('Remove user', 'button')
+    await app.see('Remove sprat?'); assert.match((await app.text()).join(' '), /permanently deletes their history and lists[.] Media files are kept[.]/); await app.click('Cancel', 'button'); await app.see('Remove user', { role: 'button' })
     assert.equal((await viewer.get('/Users/Me')).status, 200)
     assert.ok(!door.log.slice(at).some(x => x.startsWith('DELETE ')))
-    await app.click('Remove person', 'button'); await app.click('Remove account', 'button')
-    await app.see('People', { role: 'heading' }); await app.see(USER, { role: 'button' })
+    await app.click('Remove user', 'button'); await app.click('Remove account', 'button')
+    await app.see('Users', { role: 'heading' }); await app.see(USER, { role: 'button' })
     assert.equal(await app.find('sprat', 'button'), undefined)
     assert.deepEqual(door.log.slice(at).filter(x => x.startsWith('DELETE ')), [`DELETE ${path}`])
     assert.equal((await viewer.get('/Users/Me')).status, 401)
@@ -427,19 +429,19 @@ scenario('APP-792 add a music library from Home', async () => {
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
   const kid = (await api.post('/Users/New', { Name: 'minnow', Password: 'Minnow-Pass' })).json, policy = async () => (await api.get(`/Users/${kid.Id}`)).json.Policy, turns = async (label, is) => { await app.click(label); await until(label, async () => is(await policy())) }
   try {
-    await home(); await settings(); await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.see('No limits')
+    await home(); await settings(); await app.click('Users', 'button'); await app.see('Users', { role: 'heading' }); await app.see('Standard user')
     // Opening a person asks again. Return the old list after the first change has been saved.
     door.holdReply = /^\/Users$/i
-    await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' })
+    await app.click('minnow', 'button'); await app.see('minnow', { role: 'heading' }); await app.see('Permissions'); await app.see('Maximum age rating')
     await until('the old list of people', () => door.queue.length === 1, 5000)
-    await turns('Can download', p => !p.EnableContentDownloading); door.open()
-    await turns('Can use it away from home', p => !p.EnableRemoteAccess)
+    await turns('Downloads', p => !p.EnableContentDownloading); door.open()
+    await turns('Remote access', p => !p.EnableRemoteAccess)
     assert.equal((await policy()).EnableContentDownloading, false, 'the second change kept the first')
-    await turns('Sees every library', p => !p.EnableAllFolders); await turns('Sees Shows', p => p.EnabledFolders.length === 1)
-    await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /rated up to 13. Those whose rating isn't known are hidden./.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
-    await app.click('Back', 'button'); await app.see('some libraries, no downloading, only at home'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+    await turns('All libraries', p => !p.EnableAllFolders); await turns('Shows', p => p.EnabledFolders.length === 1)
+    await app.click('13', 'button'); await until('the age', async () => (await policy()).MaxParentalRating === 13); await until('what that means', async () => /Titles above 13 and unrated titles are hidden[.]/.test((await app.text()).join(' '))); await turns('Any', p => p.MaxParentalRating == null)
+    await app.click('Back', 'button'); await app.see('Selected libraries · No downloads · Local network only'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
     // They see it at once, and have no such button.
-    await out(); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('People', 'button'), undefined); assert.equal(await app.find('Plugins', 'button'), undefined)
+    await out(); await app.see('Sign in', { role: 'button' }); await signIn('minnow', 'Minnow-Pass'); await app.see('Shows', { role: 'button' }); assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('Users', 'button'), undefined); assert.equal(await app.find('Plugins', 'button'), undefined)
   } finally { await api.del(`/Users/${kid.Id}`) }
 })
 
@@ -454,9 +456,10 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   const rows = []; for (const n of ['Continue watching', 'Recently added', 'Everything']) rows.push((await app.see(n, { role: 'heading' })).y)
   assert.deepEqual(rows, rows.toSorted((a, b) => a - b))
   // What was begun comes first, then the next episode of the show, which has its own place no more.
-  const names = await app.buttons(), begun = names.indexOf('Go on with Long Drift'), then = names.indexOf('Play Fin Tales S01E02')
+  const names = await app.buttons(), begun = names.indexOf('Resume Long Drift'), then = names.indexOf('Play Fin Tales S01E02')
   assert.ok(begun >= 0 && then > begun, names.join()); assert.equal(await app.find('Next up'), undefined)
-  await app.click('Go on with Long Drift', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+  await app.see('Next episode · S1 E2')
+  await app.click('Resume Long Drift', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   await until('a place after the one it was left at', async () => (await app.position()) >= 98, 10000); await app.key('escape'); await app.see('Continue watching', { role: 'heading' })
   await app.key('end'); await app.see('Red Tide', { role: 'button' })
   await app.key('home'); await app.see('Continue watching', { role: 'heading' })
@@ -479,7 +482,7 @@ scenario('APP-1114 filtering a library', async () => {
   const [blue, red] = (await api.movies()).Items.filter(i => /Blue Reef|Red Tide/.test(i.Name)); await api.watched(blue.Id); await api.post(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`)
   try {
     await home(); await library('Movies'); await app.click('Filter', 'button'); await app.click('Unwatched', 'button'); await order('unwatched', FILMS.filter(f => f !== 'Blue Reef')); await app.see('Filter (1)', { role: 'button' })
-    await app.click('Watched', 'button'); await order('watched', ['Blue Reef']); await app.click('Favourites', 'button'); await app.see('Nothing here matches'); await app.see('Filter (2)', { role: 'button' }); await app.click('Watched', 'button'); await order('favourites', ['Red Tide'])
+    await app.click('Watched', 'button'); await order('watched', ['Blue Reef']); await app.click('Favourites', 'button'); await app.see('No matches'); await app.see('Filter (2)', { role: 'button' }); await app.click('Watched', 'button'); await order('favourites', ['Red Tide'])
     await app.click('Show all', 'button'); await order('all', FILMS); assert.ok(!await app.find('Show all', 'button'))
     // Two genres that nobody else has.
     for (const [film, genre] of [[blue, 'Sea & Sand'], [red, 'Nordic']]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; assert.equal((await api.post(`/Items/${film.Id}`, { ...d, Genres: [genre], GenreItems: [{ Name: genre }] })).status, 204) }
@@ -805,7 +808,10 @@ scenario('APP-2020 a film that breaks off is over, and not watched', async () =>
   } finally { await api.del('/Library/VirtualFolders?name=Broken'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
-  await home(); await play('Deep Trench'); await app.click('Subtitles', 'button')
+  await home(); door.hold(/\/PlaybackInfo\?/i); await play('Deep Trench')
+  await until('the request for tracks', () => door.queue.length > 0, 5000)
+  assert.equal(await app.find('Subtitles', 'button'), undefined, 'wait for the tracks before offering the control')
+  door.open(); await app.click('Subtitles', 'button')
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); await boxed('Hello from the trench'); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
@@ -1033,11 +1039,17 @@ const boxed = async words => {
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:4:${Math.round(x) - 7}:${Math.round(y + h / 2) - 2},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
   assert.ok(Math.max(r, g, b) < 100, `before "${words}" it is ${r},${g},${b}`)
 }
-scenario('APP-760 dragging the slider shows the film at that place', () => striped(async ({ at, green, blue, red, sheets }) => {
+scenario('APP-760 dragging the slider shows the film at that place', () => striped(async ({ at, green, blue, red, sheets, bar }) => {
+  assert.ok(bar.h >= 40, `the time line only hears presses over ${bar.h} points`)
   await app.hold(at(2), at(30), at(60)); await until('a green preview', () => green(60), 10000)
   await app.pull(at(100)); await until('a blue preview', () => blue(100), 2000)
   assert.ok(red(await app.picture()), 'the film stays where it was'); assert.equal(sheets(), 1, 'one sheet is enough')
   await app.release(); await until('the jump', async () => Math.abs(await app.position() - 100) <= 2, 5000); await until('the preview to go', async () => !(await green(60)), 3000)
+  for (const [to, dy] of [[50, -18], [20, 18]]) {
+    const { x, y } = at(to); await app.clickAt(x, y + dy)
+    await until('a jump from the edge of the band', async () => Math.abs(await app.position() - to) <= 2, 5000)
+    await app.see('Play', { role: 'button' })
+  }
 }))
 scenario('APP-1690 APP-1693 pointing at the time line shows the film at that place', () => striped(async ({ at, above, green, blue, red, bar }) => {
   const was = await app.position(); await app.pull(at(60.5)); await until('a green preview', () => green(60), 10000); await boxed('1:00')
@@ -1120,7 +1132,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   const sizes = [[480, 640], [800, 600], [1920, 1080], ...CLIENT === 'web' ? [[360, 640], [740, 360]] : []]
   for (const s of sizes) { await app.resize(...s); await check(['Name', 'Password', 'Sign in'], 'sign-in') }
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Settings'], 'home') }
-  await settings(); for (const s of sizes) { await app.resize(...s); await check(['Change password', 'Sign out', 'People', 'Add library', 'Plugins'], 'settings') }
+  await settings(); for (const s of sizes) { await app.resize(...s); await check(['Change password', 'Sign out', 'Users', 'Add library', 'Plugins'], 'settings') }
   await app.click('Back', 'button')
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite', 'Add to a list'], 'film') }
   if (CLIENT === 'web') {
@@ -1128,7 +1140,15 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
     await app.resize(...sizes.at(-1))
   }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
+  const playerSizes = CLIENT === 'web' ? [...sizes, [320, 568], [568, 320]] : sizes
+  for (const s of playerSizes) {
+    await app.resize(...s)
+    await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player')
+    const buttons = (await app.controls()).filter(b => b.role === 'button' || b.role === 'slider')
+    for (const [i, b] of buttons.entries()) for (const c of buttons.slice(0, i)) {
+      assert.ok(b.x + b.w <= c.x || c.x + c.w <= b.x || b.y + b.h <= c.y || c.y + c.h <= b.y, `${s.join('x')}: ${b.name} overlaps ${c.name}`)
+    }
+  }
 })
 
 // --- habits -----------------------------------------------------------------------------------
@@ -1178,6 +1198,13 @@ scenario('APP-1223 the volume stays as it was', async () => {
 })
 scenario('APP-1224 subtitles that were on are on again', async () => {
   await home(); await play('Deep Trench'); await app.click('Subtitles', 'button'); await app.see('Hello from the trench', { ms: 8000 }); await app.click('Back', 'button')
+  // A press where the button would be on a film without words can't turn off the preference.
+  await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+  await app.click('Red Tide', 'button'); await app.click('Play', 'button'); await shows('Red Tide')
+  const cc = await app.see('Subtitles', { role: 'button' }); assert.ok(cc.disabled)
+  await app.clickAt(cc.x + cc.w / 2, cc.y + cc.h / 2); await app.see('Pause', { role: 'button' })
+  await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
+  await app.click('Deep Trench', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
   await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
@@ -1460,6 +1487,11 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   await app.resize(480, 640); const { width } = await app.size()
   for (const n of ['Documentaries', 'Films For Children', 'Concerts And Music']) { const c = await app.see(n, { role: 'button' }); assert.ok(c.w > 6 * n.length && c.x + c.w <= width, `"${n}" is ${c.w} wide, at ${c.x}`) }
   const c = await app.see(LONG, { role: 'button' }); assert.ok(c.x >= 0 && c.x + c.w <= width, `the long name is ${c.w} wide, at ${c.x}`)
+  const short = await app.see('Documentaries', { role: 'button' })
+  assert.ok(c.h > short.h + 12, `no room to wrap the name in ${c.h} points`)
+  await app.click(LONG, 'button')
+  const title = await app.see(LONG, { role: 'heading' }), back = await app.see('Back', { role: 'button' })
+  assert.ok(title.y >= back.y + back.h, 'a long title should have its own row')
 }), 180000)
 scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async () => {
   // The one with the focus can be out of the window until the list has moved.

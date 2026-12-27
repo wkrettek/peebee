@@ -17,7 +17,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
         if a.lists.contains(id) { list_actions(a, id, t, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
-                if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, 0, t, mut v) }
+                if s.items.is_empty() { a.nothing(id, t, mut v) } else { cards(a, "films", s.items, a.from, a.upto, 0, t, mut v) }
             }
         }
     }
@@ -72,12 +72,11 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         a.aim = ui.Id.none()
         let _ = scene.input_with(mut a, .Focus { id }, draw, on)
     }
-    // The film can be pressed, so `ui` has the Tab key stop there, though it has no name and does nothing
-    // that a button doesn't. It comes before "Back", so whoever was there is going the other way.
-    let over = ui.key("player").child("over").child("above").child("top").child("back")
-    let film = ui.key("player").child("film")
+    // Only a pointer needs the film itself. It precedes Back, so going from Back is Shift+Tab.
+    let back = ui.key("player").child("over").child("above").child("top").child("back").child("open")
+    let film = ui.key("player").child("touch").child("film")
     let passed = a.player.open && scene.focused() == film && a.here != film && scene.focus_visible()
-    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == over } }, draw, on) }
+    if passed { let _ = scene.input_with(mut a, .Key { key: .Tab, mods: ui.Mods { shift: a.here == back } }, draw, on) }
     a.here = scene.focused()
     aimed || passed
 }
@@ -173,20 +172,22 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     match a.screen() {
         .SignIn | .Welcome | .Moving | .Player => {}
         .Settings => {
-            let list = ui.key("settings").child("list")
-            for key in ["password", "out"] { out.push([list.child(key)]) }
-            if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key)]) } }
+            let list = ui.key("settings").child("list").child("in")
+            for key in ["password", "out"] { out.push([list.child(key).child("open")]) }
+            if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
         }
         .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
-        .People => for p in a.people { out.push([ui.key("people").child("list").child(p.id).child("name").child("open")]) }
-        .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child(p.id).child("turn").child("open")]) } }
-        .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child(c.id).child("action")]) } }
+        .People => for p in a.people { out.push([ui.key("people").child("list").child("in").child(p.id).child("open")]) }
+        .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child("in").child(p.id).child("turn").child("open")]) } }
+        .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child("in").child(c.id).child("action")]) } }
         .Person { id } => if a.person(id) is .Some(n) {
-            let list = ui.key("person").child("limits")
+            let list = ui.key("person").child("limits").child("in")
             for (key, _, _) in a.switches(a.people[n]) { out.push([list.child(key).child("action")]) }
-            let ages: Vec<ui.Id> = [list.child("ages").child("any")]
-            for n in AGES { ages.push(list.child("ages").child("up-to-$n")) }
+            let ages: Vec<ui.Id> = [list.child("ages").child("any").child("open")]
+            for n in AGES { ages.push(list.child("ages").child("up-to-$n").child("open")) }
             out.push(ages)
+            if id != a.me.user { out.push([list.child("reset").child("open")]) }
+            if a.may_remove(id) { out.push([list.child("remove-person").child("open")]) }
         }
         .Home => out = a.home_lines().0
         .Library { id, name: _ } => a.lines_of("library/$id", ui.key("library").child(id).child("films"), std.u64.MAX, mut out)
@@ -312,7 +313,7 @@ fn App.want_posters(mut a: App, across: u64) {
             } else {
                 let all = a.going_on()
                 for n in 0..std.num.min(all.len(), a.going_shown(a.wide)) { need.push(all[n].glimpse()) }
-                if a.shelf("latest") is .Some(s) { for n in 0..std.num.min(new_shown(across), s.items.len()) { need.push(s.items[n].poster.clone()) } }
+                if a.shelf("latest") is .Some(s) { for n in 0..std.num.min(across, s.items.len()) { need.push(s.items[n].poster.clone()) } }
                 if a.shelf("all") is .Some(s) {
                     let end = std.num.min(a.upto * across, s.items.len())
                     for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }

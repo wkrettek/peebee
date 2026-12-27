@@ -141,7 +141,7 @@ fn item_in(v: std.json.Value) -> Item {
     if i.kind == "Episode" {
         if number(v, "IndexNumber") > 0 {
             i.number = .Some(number(v, "IndexNumber"))
-            i.spot = "S${number(v, "ParentIndexNumber")} E${number(v, "IndexNumber")}"
+            i.spot = episode_caption(i, number(v, "ParentIndexNumber"), number(v, "IndexNumber"))
         }
         if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&wide" }
     }
@@ -154,16 +154,29 @@ fn item_in(v: std.json.Value) -> Item {
 fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
 
 
+/// A file name may repeat the series and numbers already on the card. Keep its actual title.
+fn episode_caption(i: Item, season: i64, episode: i64) -> str {
+    let place = "S$season E$episode"
+    let s = if season < 10 { "0$season" } else { "$season" }
+    let e = if episode < 10 { "0$episode" } else { "$episode" }
+    let prefix = "${i.series} S${s}E$e"
+    if i.title == prefix || i.title.is_empty() { return place }
+    let start = "$prefix - "
+    let title = if i.title.starts_with(start) { i.title[start.len()..i.title.len()].trim() } else { i.title.clone() }
+    if title.is_empty() { place } else { "$place · $title" }
+}
+
 /// The same backdrop at two sizes. Only the larger one goes behind the page.
 fn Item.background(i: Item) -> str {
     if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1280&fillHeight=720&quality=80" }
 }
 
-/// Home shares an episode's still and the list's poster cache when a backdrop is missing.
+/// Crop the still or the poster to the same wide shape when a backdrop is missing.
 fn Item.glimpse(i: Item) -> str {
     if !i.wide.is_empty() { "${i.wide}&wide" }
     else if !i.still.is_empty() { i.still.clone() }
-    else { i.poster.clone() }
+    else if !i.poster.is_empty() { "${i.poster}&wide" }
+    else { "" }
 }
 
 fn Item.watch(mut i: Item, u: std.json.Value) {

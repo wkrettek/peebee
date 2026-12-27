@@ -219,8 +219,8 @@ fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
-            caption(mut v, "again-is", "Password again", t)
-            v.text_field("again", "Password again", mask(a.again), field(a.again, t, mut v), { move c => .Again(move c) })
+            caption(mut v, "again-is", "Confirm password", t)
+            v.text_field("again", "Confirm password", mask(a.again), field(a.again, t, mut v), { move c => .Again(move c) })
             v.space()
             wide_button(mut v, "go", "Create account", .CreateAccount)
             note(a, t, mut v)
@@ -301,11 +301,11 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             let typed = d.sift.value.trim().clone()
             if typed.starts_with("/") {
                 v.key(.Enter, ui.Mods {}, .Into(typed.clone()))
-                named_button(mut v, "typed", "Open $typed", room, t, .Into(typed))
+                named_button(mut v, "typed", "Open $typed", room, .Into(typed))
                 return
             }
             let shown = d.shown()
-            for f in shown { named_button(mut v, f.path, f.name, room, t, .Into(f.path.clone())) }
+            for f in shown { named_button(mut v, f.path, f.name, room, .Into(f.path.clone())) }
             if shown.is_empty() { quiet(mut v, "none", if d.sift.value.trim().is_empty() { "No folders in here" } else { "No folder with that name" }, t) }
         }
     }
