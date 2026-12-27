@@ -30,6 +30,7 @@
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
 #   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N] [--line]   impatient hands on our own Linux player, films that carry their numbers
 #   e2e/run.sh shows [--for SECONDS] [--seed N] [--line]   the same with shows: the next episode, leaving, going on, and what Home says
+#   e2e/run.sh lists [--for SECONDS] [--seed N] [--films N]   a long library in a hurry: to the end, sorted, filtered, into a film and back, with late answers
 #   e2e/run.sh close [--for SECONDS] [--seed N] [--hands N] [--overtaking | --far]   the Linux app closed at any moment: gone at once, the place kept
 #   e2e/run.sh rates [--for SECONDS] [--seed N] [--viewers N] [--plain]   converted films whose quality changes from piece to piece
 #   e2e/run.sh ticket [--for SECONDS] [--seed N] [--late]   the ticket for a socket of our own protocol, against a model
@@ -54,6 +55,7 @@ case "$what" in
   line) node fuzz/line.mjs "$@" ;;
   answers) node fuzz/answers.mjs "$@" ;;
   zoo) node fuzz/zoo.mjs "$@" ;;
+  lists) node fuzz/lists.mjs "$@" ;;
   film)
     status=0
     node fuzz/film.mjs "$@" || status=1
