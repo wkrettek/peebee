@@ -1014,7 +1014,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
 | APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
 | APP-57 | In the player, a tap brings the controls back. |
-| APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. Enter goes on to an empty password, and otherwise signs in. |
+| APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. This includes returning to a saved server after a wrong password. Enter goes on to an empty password, and otherwise signs in. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
 | APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. Tab goes straight to the controls, skipping the film in both directions. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
