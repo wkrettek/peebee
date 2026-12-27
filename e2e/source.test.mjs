@@ -4,7 +4,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -114,6 +114,8 @@ describe('the film\'s bytes', { concurrency: false }, () => {
       door.next({ after: half, hang: Infinity }); await take(door, ['--away', '1500']); appendFileSync(`${to}.part`, Buffer.alloc(50000)); whole(await take(door)); assert.equal(door.log.at(-1).from, half); gone()
       // Another file is there now. Nothing of the old one is in the new one.
       door.next({ after: half, hang: Infinity }); await take(door, ['--away', '1500']); copyFileSync(other, at); utimesSync(at, 1.1e9, 1.1e9); const r = await take(door); assert.equal(r.code, 0, r.said); assert.ok(readFileSync(to).equals(readFileSync(other)), 'a mix of two files'); gone()
+      // Without enough room nothing is written, and it goes on as soon as there is some. The disk never gets full by this.
+      const { bavail, bsize } = statfsSync(dir), spare = bavail * bsize - 1e6; { const n = door.log.length; assert.deepEqual(await take(door, ['--spare', `${spare}`]), { code: 3, said: 'full' }); assert.equal(door.log.length, n + 1); assert.deepEqual(left(), []) } assert.equal((await take(door)).code, 0); gone()
       // No more than one question, if the server says no.
       for (const refuse of [401, 403, 404]) { const n = door.log.length; door.next({ refuse }); assert.deepEqual(await take(door), { code: 2, said: `refused ${refuse}` }); assert.equal(door.log.length, n + 1) }
     })

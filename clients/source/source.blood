@@ -127,9 +127,10 @@ fn wants(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order) -> bool { std.sy
 fn is_busy(line: std.sync.Shared<std.sync.Mutex<Line>>, with: Option<(u64, u64)>) { std.sync.Shared.with_mutex(line, { mut l => l.busy = with }) }
 
 /// Takes orders until `orders` closes. A byte goes to `ring` whenever there is news. Starts of films are kept in the folder
-/// `starts`, up to `room` bytes, or nowhere if that is empty.
-pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str, room: u64 = ROOM)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory }
+/// `starts`, up to `room` bytes, or nowhere if that is empty. A film that is taken along
+/// leaves `spare` bytes of its disk free.
+pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str, room: u64 = ROOM, spare: u64 = SPARE)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory, Drive }
 {
     let Ok(pair) = try std.sys.Unix.pair_nonblocking() else { return }
     let (inner, outer) = move pair
@@ -169,7 +170,7 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
                         Option<Order>.None
                     }
                     .Whole => {
-                        take_along(first, line, ring, nudges)
+                        take_along(first, line, ring, nudges, spare)
                         Option<Order>.None
                     }
                     .List => {

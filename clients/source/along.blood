@@ -6,6 +6,25 @@ namespace peebee.source
 /// So often what came is made sure of.
 const SURE: u64 = 16_777_216
 
+/// So much stays free on the disk for everything else.
+pub const SPARE: u64 = 1_000_000_000
+
+/// How much a drive holds, from <sys/statvfs.h>: all of it and what is free, in blocks of `unit` bytes.
+@repr(C) @derive(Copy)
+struct Space { size: u64 = 0, unit: u64 = 0, all: u64 = 0, unused: u64 = 0, free: u64 = 0, rest: [u64; 9] = [0, 0, 0, 0, 0, 0, 0, 0, 0] }
+// A system call, which any thread may make.
+pub shareable extern service Drive { fn space(path: std.ffi.CStr, mut out: Space) -> i32 fails { std.os.Errno } = "statvfs"; }
+
+/// Whether `more` bytes fit beside `to`, and `spare` stays free. A system that doesn't say is trusted.
+fn has_room(to: str, more: u64, spare: u64) -> bool needs { Drive } {
+    let s = Space {}
+    provide { std.mem.Arena } {
+        let folder = std.ffi.CStr.from_str(std.path.parent(to) ?? "/") catch { std.Malformed { .. } => return true }
+        let _ = Drive.space(folder, mut s) catch { std.os.Errno { .. } => return true }
+    }
+    s.free * s.unit >= more + spare
+}
+
 @derive(std.Json)
 struct Taken { size: u64, stamp: str, sure: u64 }
 
@@ -52,7 +71,7 @@ fn make_sure(fd: std.os.Fd, to: str, mut t: Taken, got: u64) -> bool needs { std
 }
 
 /// Writes what comes to the end of the part. Gives how much is there now, or nothing if the disk takes no more.
-fn write_on(mut body: http.BodyHandle, to: str, mut t: Taken, from: u64, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Order) -> Option<u64> needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock } {
+fn write_on(mut body: http.BodyHandle, to: str, mut t: Taken, from: u64, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Order, spare: u64) -> Option<u64> needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$to.part"), .Append, 384) ?? return .None
     let (got, fine) = (from, true)
     let told = std.sys.Clock.now()
@@ -61,7 +80,8 @@ fn write_on(mut body: http.BodyHandle, to: str, mut t: Taken, from: u64, line: s
         if piece.data.is_empty() { break }
         if (try std.sys.Fs.write_all(fd, piece.data)).is_err() { fine = false; break }
         got += piece.data.len()
-        if got - t.sure >= SURE && !make_sure(fd, to, mut t, got) { fine = false; break }
+        // Something else may have filled the disk meanwhile.
+        if got - t.sure >= SURE && !(make_sure(fd, to, mut t, got) && has_room(to, t.size - got, spare)) { fine = false; break }
         if std.sys.Clock.now() - told > 250_000_000 {
             told = std.sys.Clock.now()
             say_along(line, ring, o, .Coming { got, size: t.size })
@@ -82,7 +102,7 @@ fn go_on_from(to: str, sure: u64) -> Option<u64> needs { std.sys.Fs } {
 }
 
 /// Fetches all of the film of `o` into `o.to`, however often the line breaks, until it is here, or isn't wanted any more.
-fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock } {
+fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, spare: u64) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
     if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
     std.sys.Fs.make_dir_all(std.path.parent(o.to) ?? return) ?? return say_along(line, ring, o, .Full)
     let known = read_taken(o.to)
@@ -116,10 +136,11 @@ fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.o
                 }
                 .Over { how: .Refused { status: s } } => return say_along(line, ring, o, .Refused { status: s })
                 .Bytes { size: n } => {
+                    if !has_room(o.to, n - std.num.min(n, got), spare) { return say_along(line, ring, o, .Full) }
                     let first = known is .None
                     let t = if known is .Some(k) { k.clone() } else { Taken { size: n, stamp: dated, sure: 0 } }
                     if first && !note_taken(o.to, t) { return say_along(line, ring, o, .Full) }
-                    let now = write_on(mut body, o.to, mut t, got, line, ring, o) ?? return say_along(line, ring, o, .Full)
+                    let now = write_on(mut body, o.to, mut t, got, line, ring, o, spare) ?? return say_along(line, ring, o, .Full)
                     known = .Some(t)
                     if now > got {
                         wait = AGAIN_MS

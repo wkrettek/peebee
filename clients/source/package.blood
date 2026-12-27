@@ -2,6 +2,8 @@
 /// bad line.
 Package {
     name: "peebee.source"
+    // How much is free on the disk, in `along.blood`.
+    ffi: .Some { value: Ffi { symbols: ["statvfs"] } }
     deps: [
         Dep { name: "peebee.film", allow_ffi: true }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

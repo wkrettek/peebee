@@ -9,10 +9,11 @@
 /// With --url the film's bytes come from there, by the code of the window (`peebee.source`), and FILE is only there to compare.
 /// --pause N rests N ms after each jump, and --away N goes somewhere else when a picture isn't there after N ms.
 /// --loose N jumps as a press on the slider does: a key frame up to N ms away will do.
-/// `peebee-try TO --along URL [--away N]` fetches all of the film into TO, and stops after N ms. It says how that ended.
+/// `peebee-try TO --along URL [--away N] [--spare N]` fetches all of the film into TO, leaves N bytes of the disk free, and stops
+/// after N ms. It says how that ended.
 namespace peebee.tryout
 
-struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0, loose: u64 = 0, along: str = "" }
+struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0, loose: u64 = 0, along: str = "", spare: u64 = 0 }
 
 fn asked() -> Option<Asked> needs { std.sys.Env } {
     let a = std.os.args()
@@ -23,7 +24,7 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
         let v = a.get_cloned(i + 1) ?? return .None
         if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else if a[i] == "--url" { o.url = v.clone() } else if a[i] == "--along" { o.along = v.clone() } else {
             let n = std.num.parse_u64(v) ?? return .None
-            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, "--loose" => o.loose = n, _ => return .None }
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, "--loose" => o.loose = n, "--spare" => o.spare = n, _ => return .None }
         }
         i += 2
     }
@@ -52,7 +53,7 @@ fn drawn(joint: u64, each: u64, p: peebee.film.Picture) -> u64 needs { peebee.fi
     n
 }
 
-pub fn main() -> u8 { provide { std.sys.Host, std.tasks.PoolTasks, peebee.film.JointHost, peebee.film.JointMemory } { run() } }
+pub fn main() -> u8 { provide { std.sys.Host, std.tasks.PoolTasks, peebee.film.JointHost, peebee.film.JointMemory, peebee.source.Drive } { run() } }
 
 fn fault(what: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("✖ $what")
@@ -60,7 +61,7 @@ fn fault(what: str) -> u8 needs { std.sys.Stdio } {
 }
 
 fn run() -> u8
-    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Net, std.sys.Unix, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointHost, peebee.film.JointMemory }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.sys.Poll, std.sys.Net, std.sys.Unix, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointHost, peebee.film.JointMemory, peebee.source.Drive }
 {
     let o = asked() ?? return fault("usage: peebee-try FILM --helper PATH [--jumps N] [--seed N] [--blocks N] [--press N] [--kill N] [--hurry N] [--url URL]")
     let orders: std.sync.Channel<peebee.source.Order> = std.sync.Channel.unbounded()
@@ -77,7 +78,7 @@ fn run() -> u8
     defer std.sys.Net.close_quiet(move hear)
     defer std.sys.Net.close_quiet(move ring)
     scope {
-        let bytes = fork { peebee.source.fetch_film(orders, line, ring, "") }
+        let bytes = fork { peebee.source.fetch_film(orders, line, ring, "", peebee.source.ROOM, o.spare) }
         let went = if o.along.is_empty() { play(o, joint, orders, line) } else { along(o, orders, line) }
         let before = std.sys.Clock.now()
         orders.close()

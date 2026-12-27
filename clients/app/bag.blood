@@ -156,7 +156,7 @@ fn App.carried(mut a: App, to: str, got: u64, size: u64, how: Carried) {
     a.carrying = ""
     match how {
         .Here => a.bag[n].whole = true
-        .Full => a.bag[n].note = "This device is full"
+        .Full => a.bag[n].note = "Not enough room on this device"
         // It is gone, or isn't theirs any more. The sign-in itself is somebody else's to look after.
         .Refused { status } => if status == 401 { return } else { return a.leave_behind(id) }
         .Coming => {}
