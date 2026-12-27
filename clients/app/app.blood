@@ -157,6 +157,8 @@ pub enum Screen {
     Welcome, AddLibrary
     /// How to bring everything from Jellyfin.
     Moving
+    /// All that isn't watching.
+    Settings
     /// Everybody, and what one of them may see and do.
     People, Person { id: str }
     Plugins
@@ -179,13 +181,14 @@ enum Want {
     About, FirstPerson, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
     Drives, Folder { path: str }, Added, Scanned
-    /// The people, the libraries that they may see, and a change to a limit.
+    /// Whose account to remove, the people and their libraries, and changes to limits.
+    RemovedPerson(str)
     People, Folders, Limited, CreatedPerson
     Plugins, ChangedPlugin
     /// The lists that there are, whether this person may change one, what is in it, and the collections that a film is in.
     Lists, MayChange { list: str }, Inside { list: str }, Collected
     /// A film going into a list or out of it, and a new list.
-    Moved { list: str, to: bool }, MadeList
+    Moved { list: str, to: bool }, MadeList, DeletedList { list: str }
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
     /// The same, for the item whose page is open.
@@ -198,8 +201,8 @@ enum Want {
     Shelf { key: str }
     /// Which genres a library has.
     Genres { library: str }
-    /// What was found for `term`.
-    Found { term: str }
+    /// What was found for `term`: films and shows, or `episodes`.
+    Found { term: str, episodes: bool }
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
     /// Whether reports can be sent, what one would look like, and one that was sent now, or had waited.
@@ -234,9 +237,10 @@ pub enum Msg {
     Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
-    OpenPeople, OpenPerson(str)
+    OpenSettings, OpenPeople, OpenPerson(str)
     OpenPlugins, ChangePlugin { id: str, enable: bool }
     NewPerson, CancelPerson, CreatePerson
+    RemovePerson(str), CancelRemoval, ConfirmRemoval(str)
     PersonName(ui.FieldChange), PersonPass(ui.FieldChange), PersonAgain(ui.FieldChange)
     /// Turns a limit of someone over.
     Limit { id: str, what: Limit }
@@ -271,7 +275,12 @@ pub enum Msg {
     /// Puts it into this one, or takes it out.
     InList(str)
     ListName(ui.FieldChange)
+    /// Whether only this person may see the new one.
+    OnlyMine
     MakeList
+    /// Asks whether to delete this list, or no longer, with nothing in it. Then deletes it.
+    AskDelete(str)
+    DeleteList(str)
     /// The choices above a library, there and gone again, and what is chosen.
     Choices(Choices)
     SortBy { by: By, down: bool }
@@ -337,6 +346,7 @@ pub struct App {
     pub again: ui.TextField = ui.TextField {}
     pub adding: Adding = Adding {}
     invite: Invite = Invite {}
+    removing: str = ""
     pub people: Vec<Person> = [], folders: Vec<View> = []
     plugins: Vec<Plugin> = []
     plugin_change: Option<(str, bool)> = .None
@@ -376,7 +386,9 @@ pub struct App {
     /// The one that is about to be played whole, or empty, and what comes after the film that is playing.
     whole: str = "", queue: Vec<Item> = []
     /// The lists that a film can go into, which film that is, and the name for a new one.
-    choice: Vec<Among> = [], sorting: str = "", pub list_name: ui.TextField = ui.TextField {}
+    choice: Vec<Among> = [], sorting: str = "", pub list_name: ui.TextField = ui.TextField {}, only_mine: bool = false
+    /// The list that may be deleted next, if the person says so.
+    doomed: str = ""
     pub search: ui.TextField = ui.TextField {}
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
@@ -494,6 +506,7 @@ pub fn App.trail(a: App) -> Vec<str> {
         match s {
             .SignIn | .Welcome | .Moving | .Home => {}
             .AddLibrary => out.push("add-library")
+            .Settings => out.push("settings")
             .People => out.push("people")
             .Plugins => out.push("plugins")
             .Person { id } => out.push("person/$id")
@@ -514,6 +527,11 @@ fn App.follow_trail(mut a: App, trail: Vec<str>) {
         if step == "add-library" {
             if !a.me.admin || a.screen() is .AddLibrary { return }
             a.new_library()
+            continue
+        }
+        if step == "settings" {
+            if a.screen() is .Settings { return }
+            a.go(.Settings)
             continue
         }
         if step == "people" {
@@ -612,6 +630,7 @@ fn App.leave(mut a: App, note: str) {
     a.player = Player {}
     a.password = PasswordForm {}
     a.me.token = ""
+    a.removing = ""
     a.people = []
     a.plugins = []
     a.plugin_change = .None
@@ -625,6 +644,8 @@ fn App.leave(mut a: App, note: str) {
     a.choice = []
     a.sorting = ""
     a.list_name.set("")
+    a.only_mine = false
+    a.doomed = ""
     a.shelves = []
     a.parts = []
     a.genres_of = ""
@@ -727,10 +748,14 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Scanned { a.looking = false }
     if w.want is .Added { a.adding.sent = false }
     if w.want is .CreatedPerson && status != 401 { return a.created_person(status, body) }
+    if w.want is .RemovedPerson(who) && status != 401 { return a.removed_person(who, status) }
     if w.want is .Limited && status != 401 { return a.limited(status) }
     if w.want is .ChangedPlugin && status != 401 { return a.changed_plugin(status) }
     if w.want is .Plugins && !(a.screen() is .Plugins) && status != 401 { return }
     if w.want is .Moved { list, to } && status != 401 { return a.moved_in(list, to, status) }
+    // It isn't theirs any more, which the list's own page says. That isn't the end of their sign-in, or the next answer says so too.
+    if w.want is .DeletedList { .. } && status == 401 { return a.enter() }
+    if w.want is .DeletedList { list } && (status >= 200 && status <= 299 || status == 404) { return a.list_gone(list) }
     // Someone else's playlist, which isn't shown.
     if w.want is .MayChange { .. } | .Inside { .. } && (status == 403 || status == 404) { return }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
@@ -823,7 +848,14 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .About => a.got_about(v)
             .Drives => a.got_drives(v)
             .Folder { path } => a.got_folder(path, v)
-            .Scanned => a.got_scanned(v)
+            .Scanned => {
+                let finding = a.finding
+                a.got_scanned(v)
+                if finding && !a.finding && a.screen() is .Page { id } && a.item(id) is .Some(i) && i.kind == "MusicAlbum" {
+                    // Jellyfin can list an album before it has read the tracks' tags.
+                    a.enter()
+                }
+            }
             .People => a.got_people(v)
             .Plugins => a.got_plugins(v)
             .Folders => a.got_folders(v)
@@ -853,15 +885,16 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             }
             .Shelf { key } => a.stock(key, items_in(v), id)
             .Genres { library } => a.got_genres(library, v)
-            .Found { term } => a.found(term, items_in(v), id)
+            .Found { term, episodes } => a.found(term, episodes, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
             .ChangedPassword => {}
             .Returned => a.enter()
+            .RemovedPerson(_) => {}
             .Stream => a.got_stream(v)
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } => {}
         }
     } catch { _ => a.note = "The server sent something this app doesn't understand" }
 }
@@ -923,6 +956,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .CreateAccount => if a.screen() is .Welcome { a.create_account() }
         .NewLibrary => if a.me.admin && !(a.screen() is .AddLibrary) { a.new_library() }
+        .OpenSettings => if a.screen() is .Home { a.go(.Settings) }
         .OpenPeople => if a.me.admin && !(a.screen() is .People) { a.go(.People) }
         .OpenPlugins => if a.me.admin && !(a.screen() is .Plugins) { a.go(.Plugins) }
         .ChangePlugin { id, enable } => a.change_plugin(id, enable)
@@ -936,6 +970,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .PersonPass(c) => { let _ = a.invite.pass.apply_change(unmask(a.invite.pass.value, c)) }
         .PersonAgain(c) => { let _ = a.invite.again.apply_change(unmask(a.invite.again.value, c)) }
         .CreatePerson => a.create_person()
+        .RemovePerson(id) => if a.may_remove(id) { a.note = ""; a.removing = id.clone() }
+        .CancelRemoval => a.removing = ""
+        .ConfirmRemoval(id) => a.remove_person(id)
         .Limit { id, what } => a.limit(id, what)
         .Holds(kind) => a.holds(kind)
         .Called(c) => {
@@ -993,6 +1030,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.invite = Invite {}
+                a.removing = ""
                 a.note = ""
                 a.failed = []
                 a.lost = .None
@@ -1025,7 +1063,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Lists(id) => a.open_lists(id)
         .InList(list) => a.put_in(list)
         .ListName(c) => { let _ = a.list_name.apply_change(c) }
+        .OnlyMine => a.only_mine = !a.only_mine
         .MakeList => a.make_list()
+        .AskDelete(id) => a.doomed = id
+        .DeleteList(id) => a.delete_list(id)
         .Choices(which) => a.open_choices(which)
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)

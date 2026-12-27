@@ -9,6 +9,7 @@ fn Item.list(i: Item) -> Option<ListKind> { match i.kind { "Playlist" => .Some(.
 
 fn App.open_list(mut a: App, id: str, kind: ListKind, name: str) {
     a.lists.insert(id.clone(), kind)
+    a.doomed = ""
     a.go(.Library { id: id.clone(), name: name.clone() })
 }
 
@@ -30,8 +31,42 @@ fn App.sorts(a: App, id: str) -> bool {
     !a.lists.contains(id) && !a.views.any({ v => v.id == id && (v.kind == "playlists" || v.kind == "boxsets") })
 }
 
-fn list_actions(a: App, id: str, mut v: ui.View<Msg>) {
-    if a.shelf("library/$id") is .Some(s) && !s.items.is_empty() { v.row("list-actions", ui.Box { gap: BESIDE }) { mut v => button(mut v, "all", "Play all", .PlayAll(id.clone())) } }
+/// What can be done with a whole list. Deleting it takes a second press.
+fn list_actions(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let name = if a.lists.get_cloned(id) == .Some(.Collection) { "collection" } else { "playlist" }
+    let mine = a.item(id) is .Some(l) && l.deletes
+    if mine && a.doomed == id {
+        lines(mut v, "sure", "Delete this $name? The films in it stay.", ui.Font.sized(15.0, ui.FACE_REGULAR), v.width() - 2.0 * EDGE)
+        v.row("list-actions", ui.Box { gap: BESIDE }) { mut v =>
+            button(mut v, "delete", "Delete", .DeleteList(id.clone()))
+            button(mut v, "keep", "Keep it", .AskDelete(""))
+        }
+        return
+    }
+    // Not before the list is in, or "Play all" would push the other button away from under a finger.
+    let .Some(s) = a.shelf("library/$id") else { return }
+    let full = !s.items.is_empty()
+    if full || mine { v.row("list-actions", ui.Box { gap: BESIDE }) { mut v =>
+        if full { button(mut v, "all", "Play all", .PlayAll(id.clone())) }
+        if mine { button(mut v, "ask", "Delete $name", .AskDelete(id.clone())) }
+    } }
+}
+
+fn App.delete_list(mut a: App, id: str) {
+    // Only what the question was about, and never a film.
+    if a.doomed != id || !a.lists.contains(id) || !(a.screen() is .Library { id: open, name: _ } && open == id) { return }
+    a.doomed = ""
+    a.ask(.DeletedList { list: id.clone() }, "DELETE", "/Items/$id", "")
+}
+
+/// Goes back to the other lists, if the person is still here.
+fn App.list_gone(mut a: App, id: str) {
+    a.shelves.retain { s => s.key != "library/$id" && s.key != "page/$id" }
+    if !(a.screen() is .Library { id: open, name: _ } && open == id) || a.screens.len() < 2 { return }
+    a.note = ""
+    let _ = try a.screens.pop()
+    a.come_back()
+    a.enter()
 }
 
 /// A show stands for its episodes, which have to be here first.
@@ -98,6 +133,7 @@ struct NewList {
     @std.Json(rename: "Name") name: str
     @std.Json(rename: "Ids") ids: Vec<str>
     @std.Json(rename: "UserId") user: str
+    @std.Json(rename: "IsPublic") open: bool
 }
 
 fn App.open_lists(mut a: App, id: str) {
@@ -109,6 +145,7 @@ fn App.open_lists(mut a: App, id: str) {
     }
     a.sorting = id.clone()
     a.list_name.set("")
+    a.only_mine = false
     a.go(.InLists { id: id.clone() })
 }
 
@@ -182,7 +219,7 @@ fn App.make_list(mut a: App) {
         a.note = "Enter a name for the playlist"
         return
     }
-    a.ask(.MadeList, "POST", "/Playlists", std.json.encode<NewList>(NewList { name, ids: [a.sorting.clone()], user: a.me.user.clone() }))
+    a.ask(.MadeList, "POST", "/Playlists", std.json.encode<NewList>(NewList { name, ids: [a.sorting.clone()], user: a.me.user.clone(), open: !a.only_mine }))
 }
 
 fn new_list_box() -> ui.Id { ui.key("in-lists").child("form").child("name") }
@@ -192,8 +229,9 @@ fn in_lists(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>)
         top(a, if a.item(id) is .Some(i) { "Lists for ${i.title}" } else { "Lists" }, mut v)
         note(a, t, mut v)
         v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
-            caption(mut v, "name-is", "New playlist, which everyone here can see", t)
+            caption(mut v, "name-is", "New playlist", t)
             v.text_field("name", "New playlist", a.list_name, field(a.list_name, t, mut v), { move c => .ListName(move c) })
+            tick(mut v, "mine", "Only I can see it", a.only_mine, t, .OnlyMine)
             button(mut v, "make", "Make playlist", .MakeList)
             if a.here == new_list_box() { v.key(.Enter, ui.Mods {}, .MakeList) }
         }

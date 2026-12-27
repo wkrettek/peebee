@@ -955,7 +955,8 @@ priv fn side_by_side(folder: str, files: Vec<std.sys.DirEntry>) -> Vec<u64> {
 priv struct Show { library: peebee.Id, at: str, title: str, series: peebee.Id, seasons: Vec<i64> = [], art: Map<i64, peebee.art.Folder> = Map.new(), taken: Set<peebee.Id> = Set.new() }
 
 /// The shows that have a folder for each season beside each other, such as `Name.S01.1080p` and `Name.S02.1080p`. If there
-/// is one other folder of the same name, it is the show's too, and the first.
+/// is one other folder of the same name, it is the show's too, and the first. Of several it is the one without a year, because
+/// the show is known by that name.
 priv fn by_season(inside: Vec<std.sys.DirEntry>) -> Vec<Vec<std.sys.DirEntry>> {
     let seasons: Map<str, Vec<std.sys.DirEntry>> = Map.new()
     let others: Map<str, Vec<std.sys.DirEntry>> = Map.new()
@@ -966,7 +967,9 @@ priv fn by_season(inside: Vec<std.sys.DirEntry>) -> Vec<Vec<std.sys.DirEntry>> {
     let out: Vec<Vec<std.sys.DirEntry>> = []
     for (key, all) in move seasons.into_entries() {
         all.sort_by { x, y => season_in(x.name).cmp(season_in(y.name)).then_with({ => x.name.cmp(y.name) }) }
-        let one: Vec<std.sys.DirEntry> = if others.get_view(key) is .Some(o) && o.len() == 1 { [o[0].clone()] } else { [] }
+        let name = peebee.names.show_name(all[0].name)
+        let o = others.remove(key) ?? []
+        let one: Vec<std.sys.DirEntry> = if o.len() == 1 { o } else { o.filter({ e => e.name == name }) }
         one.append_move(move all)
         out.push(one)
     }

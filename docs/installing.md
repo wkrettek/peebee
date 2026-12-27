@@ -70,6 +70,11 @@ scan meets a folder that it may not read, `journalctl -u peebee` names it.
 3. On **Add a library**, choose **Films** or **Shows** and give the library a name. Open folders until **Folder**
    shows the path on the server, for example `/srv/films`. Only folders are listed, so you won't see the films here.
 4. Choose **Add library**. Your films or shows appear on **Home** as Peebee finds them. If you chose **Back**,
+   you can start again with **Settings**, then **Add library**.
+3. On **Add a library**, choose **Films**, **Shows** or **Music**, then give the library a name. Open folders until **Folder**
+   shows the path on the server, for example `/srv/films`. For music, choose the folder that contains the artist folders.
+   Inside each artist folder, put tagged MP3 or FLAC tracks in their album folders.
+4. Choose **Add library**. Open the library from **Home** as Peebee finds your files. If you chose **Back**,
    you can start again with **Add library** on **Home**.
 
 **No browser on the server?** If you use SSH, run this on your own computer, replacing `nas` with your SSH

@@ -202,6 +202,16 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         top(a, if at is .Some(n) { a.people[n].name } else { "People" }, mut v)
         note(a, t, mut v)
         let .Some(n) = at else { return }
+        if a.expects(.RemovedPerson(id.clone())) { quiet(mut v, "wait", "Removing account…", t); return }
+        if a.removing == id && a.may_remove(id) {
+            lines(mut v, "confirm", "Remove ${a.people[n].name}?", ui.Font.sized(18.0, ui.FACE_SEMIBOLD), room)
+            lines(mut v, "effect", "This signs them out everywhere and deletes their watch history and lists. The media files stay. This can't be undone.", font, room)
+            v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
+                button(mut v, "cancel", "Cancel", .CancelRemoval)
+                button(mut v, "remove", "Remove account", .ConfirmRemoval(id.clone()))
+            }
+            return
+        }
         let p = a.people[n]
         if id != a.me.user { button(mut v, "reset", "Reset password", .EditPassword) }
         v.scroll("limits", ui.Box { h: .Fill, gap: 4.0 }) { mut v =>
@@ -211,6 +221,7 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 button(mut v, "any", "Any", .Limit { id: id.clone(), what: .Age(.None) })
                 for n in AGES { button(mut v, "up-to-$n", "$n", .Limit { id: id.clone(), what: .Age(.Some(n)) }) }
             }
+            if a.may_remove(id) { button(mut v, "remove-person", "Remove person", .RemovePerson(id.clone())) }
             if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { lines(mut v, "more", "There are limits by tags, hours or devices too. They count, but can't be changed here yet.", font, room) }
         }
     }

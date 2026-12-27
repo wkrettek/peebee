@@ -14,7 +14,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
         top(a, if a.lists.contains(id) && a.item(id) is .Some(l) { l.title } else { name }, mut v)
         note(a, t, mut v)
         if a.sorts(id) { choices(a, id, t, mut v) }
-        if a.lists.contains(id) { list_actions(a, id, mut v) }
+        if a.lists.contains(id) { list_actions(a, id, t, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
                 if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
@@ -83,6 +83,7 @@ fn App.list(a: App) -> ui.Id {
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => ui.key("page").child("episodes")
         .AddLibrary => ui.key("add-library").child("folders")
+        .Settings => ui.key("settings").child("list")
         .People => ui.key("people").child("list")
         .Plugins => ui.key("plugins").child("list")
         .Person { .. } => ui.key("person").child("limits")
@@ -161,6 +162,11 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     let out: Vec<Vec<ui.Id>> = []
     match a.screen() {
         .SignIn | .Welcome | .Moving | .Player => {}
+        .Settings => {
+            let list = ui.key("settings").child("list")
+            for key in ["password", "out"] { out.push([list.child(key)]) }
+            if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key)]) } }
+        }
         .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child(p.id).child("name").child("open")]) }
         .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child(p.id).child("turn").child("open")]) } }
@@ -281,7 +287,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
         .Home => {
             let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
             for key in keys {
@@ -577,7 +583,7 @@ fn actions(i: Item, mut v: ui.View<Msg>) {
 fn album(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("tracks/$id") else { return }
     if s.items.is_empty() { quiet(mut v, "empty", "No songs", t); return }
-    button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
+    main_button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
     v.scroll("episodes", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         for n in 0..s.items.len() {
             let song = s.items[n]

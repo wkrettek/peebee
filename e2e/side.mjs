@@ -87,7 +87,7 @@ try {
   const sign = async () => { for (const [n, text] of [['Name', USER], ['Password', PASS]]) { await mine.getByRole('textbox', { name: n, exact: true }).click(); await mine.keyboard.press('Control+a'); await mine.keyboard.type(text) } await mine.keyboard.press('Enter'); await button('Movies').waitFor() }
   await mine.goto(`${pb.url}/web/index.html`); await sign()
   const home = { jellyfin: () => pages.jellyfin.goto(`${jf.url}/web/#/home`).then(() => pages.jellyfin.reload()).then(() => card(pages.jellyfin, 'Movies').waitFor()), ours: () => mine.reload().then(() => button('Movies').waitFor()) }
-  await home.jellyfin(); await home.ours(); ok('both web clients stay signed in beside each other'); await press('Sign out'); await button('Sign in').waitFor(); await home.jellyfin(); ok("signing out of ours leaves Jellyfin's alone")
+  await home.jellyfin(); await home.ours(); ok('both web clients stay signed in beside each other'); await press('Settings'); await button('Sign out').waitFor(); await press('Sign out'); await button('Sign in').waitFor(); await home.jellyfin(); ok("signing out of ours leaves Jellyfin's alone")
   await sign()
   const p = pages.jellyfin; await sleep(1500); await p.locator('header button:visible, .headerUserButton:visible').last().click(); await sleep(500); await p.locator('li:visible, a:visible, button:visible', { hasText: /sign out/i }).first().click(); await p.locator('#txtManualName, .btnManual').first().waitFor(); await home.ours(); ok('and the other way round')
 
