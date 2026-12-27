@@ -40,7 +40,7 @@ pub struct Item {
 }
 
 /// A list the server gave, kept by name: `latest`, `library/ID`, `page/ID`, `show/ID`.
-pub struct Shelf { pub key: str, pub items: Vec<Item> }
+pub struct Shelf { pub key: str, pub items: Vec<Item>, partial: bool = false }
 
 /// What the person last chose for an item. An answer to request `upto` or an earlier one may be older
 /// than the change, so it doesn't count.
@@ -208,6 +208,10 @@ pub fn App.shelf(a: App, key: str) -> Option<view Shelf> from { a } {
 }
 
 fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
+    a.stock_page(key, move items, asked, 0)
+}
+
+fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total: i64) {
     let again = false
     for c in mut a.changes { if asked <= c.upto { for i in mut items { if i.id == c.id {
         let place = c.what is .Played && i.position > 0
@@ -221,7 +225,7 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
     if key.starts_with("parts/") { for n in 0..items.len() { items[n].title = "${items[n].title}, part ${n + 2}" } }
     number_copies(mut items)
     a.shelves.retain { s => s.key != key }
-    a.shelves.push(Shelf { key: key.clone(), items })
+    a.shelves.push(Shelf { key: key.clone(), partial: total > items.len().to_i64(), items })
     // An item opened by its address is only now known to be a show or album.
     if a.screen() is .Page { id } && key == "page/$id" && a.shelf("show/$id") is .None && !a.expects(.Shelf { key: "show/$id" }) {
         if a.item(id) is .Some(i) {
@@ -306,13 +310,13 @@ fn App.enter(mut a: App) {
             a.ask_for("next", "/Shows/NextUp?$user&limit=12&enableResumable=false")
             // Jellyfin counts episodes here before it puts them together into shows, so one new season would fill 24.
             a.ask_for("latest", "/Items/Latest?$user&limit=100")
-            a.ask_everything()
+            a.ask_grid(EVERYTHING, false)
             if !a.search.value.trim().is_empty() {
                 a.found_for = ""
                 a.look()
             }
         }
-        .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_for("library/$id", a.library_path(id)) }
+        .Library { id, name: _ } => if a.lists.get_cloned(id) is .Some(kind) { a.ask_list(id, kind) } else { a.ask_grid(id, false) }
         .Page { id } => {
             a.ask_for("page/$id", "/Items/$id?$user")
             let show = a.item(id) is .Some(i) && i.kind == "Series" || a.shelf("show/$id") is .Some(_) || a.expects(.Shelf { key: "show/$id" })

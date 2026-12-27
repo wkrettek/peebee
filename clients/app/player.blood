@@ -38,7 +38,7 @@ pub enum Playback {
 @derive(Eq, Show)
 pub struct Cue { pub from: f64, pub to: f64, pub words: str }
 
-/// A subtitle that can be shown.
+/// A subtitle that can be shown. One without an `url` is a picture, as on a Blu-ray, which the server draws into the film.
 @derive(Eq, Show)
 struct Track { index: i64, name: str, url: str, language: str }
 
@@ -122,6 +122,8 @@ pub struct Player {
     track: Option<u64> = .None
     /// The film's sounds, and the index of the one that is on, or -1. `wish` is one that the person picked.
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
+    /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
+    drawn: Option<i64> = .None
     pub choosing: Choosing = .Nothing
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
@@ -227,7 +229,9 @@ fn App.ask_stream(mut a: App) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let as_it_is = !a.player.converted
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
-    if a.player.wish >= 0 { body = "{\"MediaSourceId\":\"${a.player.source}\",\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
+    if a.player.drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
+    if a.player.wish >= 0 { body = "{\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
+    if a.player.wish >= 0 || a.player.drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
     a.ask(.Stream, "POST", path, body)
 }
@@ -349,14 +353,14 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             for i in 0..streams.len() {
                 let .Some(t) = streams.at_view(i) else { continue }
                 let from = words_of(t)
-                if from.is_empty() { continue }
+                if from.is_empty() && !(text(t, "Type") == "Subtitle" && text(t, "DeliveryMethod") == "Encode") { continue }
                 let track = Track { index: number(t, "Index"), name: text(t, "DisplayTitle"), url: from, language: text(t, "Language") }
                 // The button turns on the one the film is marked with first, then the others.
                 if track.index == usual { first.push(track) } else { others.push(track) }
             }
         }
         // The server's choice comes first: it knows this film's last time, and the person's own rules.
-        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
+        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !t.url.is_empty() && !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
         for t in others { first.push(t.clone()) }
         a.player.tracks = first
         a.player.track = on
@@ -903,6 +907,7 @@ fn App.choose_sound(mut a: App, index: i64) {
 
 fn App.next_subtitle(mut a: App) {
     if !a.player.open || a.player.tracks.is_empty() { return }
+    let was = a.picture()
     let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
     a.player.track = if next < a.player.tracks.len() { .Some(next) } else { .None }
     a.player.cues = []
@@ -913,7 +918,18 @@ fn App.next_subtitle(mut a: App) {
     a.keep_likes()
     a.fetch_cues()
     a.tell_now(.Ignored)
+    if a.picture() == was || a.player.failed { return }
+    // The film goes on from here, with the other one drawn in or with none. Somebody who presses on wants the last.
+    a.player.drawn = .Some(a.picture())
+    a.player.started = false
+    a.player.waiting = true
+    a.waiting.retain({ w => !(w.want is .Stream) })
+    a.held.retain({ w => !(w.want is .Stream) })
+    a.ask_stream()
 }
+
+/// The picture subtitle that is on, or -1.
+fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 } }
 
 /// Where the words of a subtitle are, or empty if it has none. One with styles, such as ASS, is asked for without them.
 fn words_of(t: view std.json.Value) -> str {
@@ -994,7 +1010,7 @@ fn is_drawing(l: str) -> bool {
         if words == 1 && p != "m" { return false }
         match p {
             "m" | "n" | "l" | "b" | "s" | "p" | "c" => {}
-            _ => { let _ = std.num.parse_f64(p) catch { _ => return false } }
+            _ => if (try std.num.parse_f64(p)).is_err() { return false }
         }
     }
     words > 2
@@ -1083,7 +1099,9 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 player_middle(a, t, mut v)
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
-                    let below = SIDE + 12.0 + (if p.track.is_some() { 2.0 * CAPTION } else { 0.0 })
+                    let small = v.height() < SHORT_PLAYER
+                    let line = if small { 33.0 } else { CAPTION }
+                    let below = (if small { 12.0 } else { SIDE + 12.0 }) + (if p.track.is_some() { 2.0 * line } else { 0.0 })
                     v.col("offer", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
                         offer_quality(p, mut v)
                         v.spacer("below", .Fill, .Fixed(below))
@@ -1099,7 +1117,10 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     let shown = a.controls_shown()
-    v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.xy(player_inset(v.width()), SIDE) }) { mut v =>
+    let compact = v.height() < SHORT_PLAYER && (p.offering() || p.choosing == .Quality)
+    let gap = if compact { 4.0 } else { 12.0 }
+    let pad = ui.Insets.xy(player_inset(v.width()), if compact { 0.0 } else { SIDE })
+    v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap, pad }) { mut v =>
         if p.song && !p.failed && a.item(p.item) is .Some(i) {
             v.space()
             heading(mut v, "album", i.album)
@@ -1130,21 +1151,44 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.col("peek", ui.Box { h: .Fixed(0.0), justify: .End }) { mut v =>
             if p.looked_at() is .Some(at) && shown && !p.failed && p.length > 0.0 { preview(a, at, mut v) }
         }
-        let lines = p.line.split("\n")
-        if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
+        if !p.line.is_empty() && !p.captions_in_bar(v.width(), v.height()) {
+            let lines = p.line.split("\n")
+            let size = caption_size(mut v, lines, player_room(v.width()) - 20.0, if compact { 18.0 } else { 24.0 })
+            for i in 0..lines.len() { on_black(mut v, "line$i", lines[i], size) }
+        }
         if !p.failed { match p.choosing { .Sound => sounds(p, mut v), .Quality => qualities(a, mut v), .Nothing => {} } }
     }
 }
 
 /// One line of subtitles including the gap above it.
 const CAPTION: f32 = 48.0
+const SHORT_PLAYER: f32 = 500.0
+
+/// Keep the same type on both lines. A wide cue shouldn't grow another row into the buttons.
+fn caption_size(mut v: ui.View<Msg>, lines: Vec<str>, room: f32, size: f32) -> f32 {
+    let wide = 0.0f32
+    for line in lines { wide = std.num.max(wide, width(mut v, line, ui.Font.sized(size, ui.FACE_MEDIUM))) }
+    if wide < room || wide == 0.0 { return size }
+    std.num.max(13.0, (size * (room - 1.0) / wide).floor())
+}
+
+fn caption_words(mut v: ui.View<Msg>, key: str, words: str, room: f32, size: f32) {
+    let font = lettered(ui.Font.aligned(size, ui.FACE_MEDIUM, .Center), words)
+    let wide = std.num.min(room, width(mut v, words, font).ceil() + 1.0)
+    v.text_box(key, words, .Fixed(wide), .Fixed((size * 1.25).ceil()), v.style(ui.Style { font, color: .Some(paint(0xffffff)) }))
+}
 
 fn Player.offering(p: Player) -> bool {
     !p.failed && p.going && p.at < p.stalls.offer_until && p.choosing == .Nothing && p.looked_at() is .None
 }
 
 /// On a phone turned sideways the space above the controls belongs to the subtitles.
-fn offer_in_bar(w: f32, h: f32) -> bool { h < 432.0 && w >= 440.0 }
+fn offer_in_bar(w: f32, h: f32) -> bool { h < SHORT_PLAYER && w >= 440.0 }
+
+/// Use the title only if two lines and two rows of choices would crowd the controls.
+fn Player.captions_in_bar(p: Player, w: f32, h: f32) -> bool {
+    p.choosing == .Quality && !p.line.is_empty() && h < 380.0 && offer_in_bar(w, h)
+}
 
 /// Keep the hint legible on any frame, with the same width as the film resumes.
 fn offer_quality(p: Player, mut v: ui.View<Msg>) {
@@ -1196,23 +1240,49 @@ fn soft_edge(mut v: ui.View<Msg>, key: str, above: bool) {
     }
 }
 
-fn subtitle(mut v: ui.View<Msg>, key: str, words: str) { on_black(mut v, key, words, 24.0) }
-
 /// White words on a dark box, to be read over any picture. The box is one of its own, because `ui` draws none
 /// behind words.
 fn on_black(mut v: ui.View<Msg>, key: str, words: str, size: f32) {
     // Through a window that mixes colours by their light, as on Linux, much more of the film shines through.
     let black = ui.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.9 }
-    let white = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
     v.col(key, ui.Box { w: .Hug, style: v.style(ui.Style { bg: .Some(black), radius: 4.0, pad: ui.Insets.xy(10.0, 3.0) }) }) { mut v =>
-        say(mut v, "words", words, ui.Style { font: ui.Font.aligned(size, ui.FACE_MEDIUM, .Center), color: .Some(white) })
+        caption_words(mut v, "words", words, player_room(v.width()) - 20.0, size)
     }
 }
 
 /// The film's sounds, to pick one.
 fn sounds(p: Player, mut v: ui.View<Msg>) { chooser(p.tongues.map({ t => (t.name.clone(), t.index == p.tongue, Msg.Sound(t.index)) }), mut v) }
-/// The film as it is, or made smaller by the server.
-fn qualities(a: App, mut v: ui.View<Msg>) { chooser(a.rates().map({ r => (rate_name(r), r == a.likes.quality, Msg.Quality(r)) }), mut v) }
+/// Fit as many rates as the widest label allows. Share them between rows so the
+/// last rate never sits on its own when two even rows would do.
+fn qualities(a: App, mut v: ui.View<Msg>) {
+    let rates = a.rates()
+    let room = player_room(v.width())
+    let need = 0.0f32
+    for r in rates { need = std.num.max(need, width(mut v, rate_name(r), BUTTON_FONT).ceil() + 16.0) }
+    let gap = 8.0f32
+    let across = std.num.max(1u64, ((room + gap) / (need + gap)).to_u64())
+    let rows = (rates.len() + across - 1) / across
+    let most = (rates.len() + rows - 1) / rows
+    let wide = std.num.min(need + 20.0, ((room + gap) / most.to_f32() - gap).floor())
+    let short = v.height() < SHORT_PLAYER
+    let height = if short { TALL } else { HIT }
+    v.col("choices", ui.Box { gap: if short { 4.0 } else { gap }, align: .Center }) { mut v =>
+        let from = 0u64
+        for row in 0..rows {
+            let left = rows - row
+            let upto = from + (rates.len() - from + left - 1) / left
+            v.row("from$from", ui.Box { w: .Hug, gap }) { mut v =>
+                for i in from..upto {
+                    let on = rates[i] == a.likes.quality
+                    let name = rate_name(rates[i])
+                    let tone = if on { ButtonTone.Primary } else { ButtonTone.Quiet }
+                    action_face(mut v, "choice$i", name, name, if on { "On" } else { "" }, .Fixed(wide), height, tone, .Quality(rates[i]))
+                }
+            }
+            from = upto
+        }
+    }
+}
 /// A button for each choice, with its name, whether it is on, and what it does.
 fn chooser(all: Vec<(str, bool, Msg)>, mut v: ui.View<Msg>) {
     let lines = on_lines(mut v, all.map({ c => c.0.clone() }), player_room(v.width()))

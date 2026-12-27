@@ -428,8 +428,8 @@ pub struct App {
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side and the width of the picture to ask for.
     across: u64 = 1, card_w: f32 = CARD_W
-    /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
-    wide: u64 = 1, more: bool = false, wholly: bool = false
+    /// The same for the wide pictures on home, and whether all of those are shown.
+    wide: u64 = 1, more: bool = false
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
     pub player: Player = Player {}
@@ -749,7 +749,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.report = Complaint {}
     a.ours = false
     a.more = false
-    a.wholly = false
+    a.to_end = false
     a.first = false
     a.finding = false
     a.looking = false
@@ -992,7 +992,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
-            .Shelf { key } => a.stock(key, items_in(v), id)
+            .Shelf { key } => {
+                let total = if w.path.ends_with("&limit=$FIRST") { number(v, "TotalRecordCount") } else { 0 }
+                a.stock_page(key, items_in(v), id, total)
+            }
             .Genres { library } => a.got_genres(library, v)
             .Found { term, episodes } => a.found(term, episodes, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
@@ -1020,12 +1023,14 @@ struct Place { focus: ui.Id, y: f32, from: u64, upto: u64 }
 
 /// Notes where the person is, before another screen is put in front.
 fn App.leave_place(mut a: App) {
+    a.to_end = false
     a.behind.push(Place { focus: a.focus, y: a.focus_y, from: a.from, upto: a.upto })
     a.going = ui.Id.none()
 }
 
 /// Goes back to where the person was. The lines they saw must be drawn at once, or there is nothing to focus.
 fn App.come_back(mut a: App) {
+    a.to_end = false
     a.going = ui.Id.none()
     let was = (try a.behind.pop()).ok() ?? return
     a.from = was.from
