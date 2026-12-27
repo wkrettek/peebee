@@ -5,7 +5,7 @@
 namespace peebee.film
 
 pub const MESSAGE: u64 = 128
-pub const BLOCK: u64 = 262144
+pub const BLOCK: u64 = 65536
 priv const VERSION: u32 = 3
 /// 1,000 hours. Nothing in a film is later, so sums of times can't run over.
 pub const LONGEST_US: i64 = 3_600_000_000_000

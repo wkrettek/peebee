@@ -23,8 +23,8 @@ const film = (name, rate, more = ['-x264-params', 'nal-hrd=cbr']) => {
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-s', `${W}x${H}`, '-r', '24', '-i', '-', '-c:v', 'libx264', '-preset', 'fast', '-bf', '3', '-g', '96', '-b:v', rate, '-minrate', rate, '-maxrate', rate, '-bufsize', rate, ...more, f], { input: raw, stdio: ['pipe', 'ignore', 'inherit'] })
   timed(f); return f
 }
-/// Random jumps with the film from this address, and as much memory as in the window. With --blocks 12 it has to ask more often. Ends when all of them are right, or at the first that isn't.
-const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '512', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
+/// Random jumps with the film from this address, and as much memory as in the window. With --blocks 48 it has to ask more often. Ends when all of them are right, or at the first that isn't.
+const jumps = (f, url, args) => { let said = ''; const p = spawn(program, [f, '--helper', helper, '--times', `${f}.times`, '--url', url, '--blocks', '2048', ...args.split(' ')], { stdio: ['ignore', 'ignore', 'pipe'] }), begun = performance.now(); p.stderr.on('data', d => { said += d }); return new Promise(ok => p.on('close', code => ok({ code, said: said.trim(), took: performance.now() - begun }))) }
 const right = r => assert.equal(r.code, 0, r.said)
 const through = async (target, f) => { const door = await openDoor(target); try { await f(door) } finally { await door.close() } }
 
@@ -47,7 +47,7 @@ describe('the film\'s bytes', { concurrency: false }, () => {
       assert.ok(asked[1] <= asked[0], `${asked[1]} requests for a press, and ${asked[0]} for a key`)
     }
     // It goes on from the byte where the line broke, and asks for nothing twice.
-    for (const how of [{ after: 200000, cut: true }, { after: 5000, cut: true }, { refuse: 503 }, { late: 700 }, { rate: 1e6 }]) await through(mp4, async door => {
+    for (const how of [{ after: 50000, cut: true }, { after: 5000, cut: true }, { refuse: 503 }, { late: 700 }, { rate: 1e6 }]) await through(mp4, async door => {
       door.next(how); right(await jumps(mp4, `${door.url}/film`, '--jumps 1 --to 1 --seed 1')); if (how.cut) assert.deepEqual([door.log[0].given, door.log[1].from], [how.after, how.after]); if (how.refuse) assert.equal(door.log[1].from, 0)
     })
     // Slower than the helper waits for a search when the place isn't wanted any more (#411).
@@ -67,30 +67,30 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     })))
   })
   test('APP-3511 the server goes away and comes back', async () => {
-    await through(mp4, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 400 --seed 6 --pause 10 --blocks 12'); await until('some jumps', () => door.log.length > 60); await door.shut(); const before = door.log.length
+    await through(mp4, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 400 --seed 6 --pause 10 --blocks 48'); await until('some jumps', () => door.log.length > 60); await door.shut(); const before = door.log.length
       // sleep: it has to be away for longer than the first tries.
       await sleep(1500); await door.open(); right(await r); assert.ok(door.log.length > before + 60) })
   })
   test('APP-3512 another film takes its place, and nothing is mixed', async () => {
     // The same pictures in other bytes. The first request for more finds out.
     const at = join(dir, 'served.mp4'); copyFileSync(mp4, at); utimesSync(at, 1e9, 1e9)
-    await through(at, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 300 --seed 7 --pause 10 --blocks 12'); for (const f of [other, mp4]) { const n = door.log.length; await until('some jumps', () => door.log.length > n + 60); copyFileSync(f, `${at}.new`); utimesSync(`${at}.new`, f === mp4 ? 1.2e9 : 1.1e9, f === mp4 ? 1.2e9 : 1.1e9); renameSync(`${at}.new`, at) } const w = await r; right(w); assert.match(w.said, /Another film 2 times/) })
+    await through(at, async door => { const r = jumps(mp4, `${door.url}/film`, '--jumps 300 --seed 7 --pause 10 --blocks 48'); for (const f of [other, mp4]) { const n = door.log.length; await until('some jumps', () => door.log.length > n + 60); copyFileSync(f, `${at}.new`); utimesSync(`${at}.new`, f === mp4 ? 1.2e9 : 1.1e9, f === mp4 ? 1.2e9 : 1.1e9); renameSync(`${at}.new`, at) } const w = await r; right(w); assert.match(w.said, /Another film 2 times/) })
   })
   test('APP-3513 what the server refuses isn\'t asked for again', async () => {
-    for (const refuse of [401, 403, 404]) await through(mp4, async door => { door.next({ refuse }); const r = await jumps(mp4, `${door.url}/film`, '--jumps 1 --seed 1'); assert.equal(r.code, 1); assert.match(r.said, /the server doesn't give the film/); assert.equal(door.log.length, 1); door.next({}); door.next({ refuse }); const later = await jumps(mp4, `${door.url}/film`, '--jumps 50 --seed 1 --blocks 12'); assert.equal(later.code, 1); assert.match(later.said, new RegExp(`the server said ${refuse}`)); assert.equal(door.log.length, 3) })
+    for (const refuse of [401, 403, 404]) await through(mp4, async door => { door.next({ refuse }); const r = await jumps(mp4, `${door.url}/film`, '--jumps 1 --seed 1'); assert.equal(r.code, 1); assert.match(r.said, /the server doesn't give the film/); assert.equal(door.log.length, 1); door.next({}); door.next({ refuse }); const later = await jumps(mp4, `${door.url}/film`, '--jumps 50 --seed 1 --blocks 48'); assert.equal(later.code, 1); assert.match(later.said, new RegExp(`the server said ${refuse}`)); assert.equal(door.log.length, 3) })
   })
   test('APP-3514 a recording without an index', async () => {
     // 1500 pictures in 23 MB, a keyframe every 4 s, and the first pictures after one need the one before.
     const ts = film('a.ts', '3M', ['-x264-params', 'nal-hrd=cbr:open-gop=1'])
-    // Straight from the file, to count the blocks of 256 KB. All of it has 90.
-    const one = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 512 --jumps 1 --to 58000000 2>&1`], { encoding: 'utf8' }), read = +one.match(/, (\d+) blocks and/)[1] / 10; assert.ok(read < 45, one)
-    await through(ts, async door => { right(await jumps(ts, `${door.url}/film`, '--jumps 200 --seed 1')); right(await jumps(ts, `${door.url}/film`, '--jumps 40 --press 3 --hurry 2000 --kill 7 --blocks 12 --seed 2')) })
+    // Straight from the file, to count the blocks of 64 KB. All of it has 360.
+    const one = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 2048 --jumps 1 --to 58000000 2>&1`], { encoding: 'utf8' }), read = +one.match(/, (\d+) blocks and/)[1] / 10; assert.ok(read < 180, one)
+    await through(ts, async door => { right(await jumps(ts, `${door.url}/film`, '--jumps 200 --seed 1')); right(await jumps(ts, `${door.url}/film`, '--jumps 40 --press 3 --hurry 2000 --kill 7 --blocks 48 --seed 2')) })
   })
   test('APP-3516 a recording that was repacked, with several kinds of sound', () => {
     for (const sound of ['aac', 'ac3', 'mp2']) {
-      const ts = join(dir, `${sound}.ts`), read = args => { const said = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 512 ${args} 2>&1 || true`], { encoding: 'utf8' }); assert.match(said, /^✔/, `${sound}: ${said}`); return +said.match(/, (\d+) blocks and/)[1] / 10 }
+      const ts = join(dir, `${sound}.ts`), read = args => { const said = execFileSync('sh', ['-c', `'${program}' '${ts}' --helper '${helper}' --times '${ts}.times' --blocks 2048 ${args} 2>&1 || true`], { encoding: 'utf8' }); assert.match(said, /^✔/, `${sound}: ${said}`); return +said.match(/, (\d+) blocks and/)[1] / 10 }
       execFileSync('ffmpeg', ['-nostdin', '-v', 'quiet', '-y', '-i', mp4, '-f', 'lavfi', '-i', 'sine=300:r=48000', '-shortest', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', sound, ts]); timed(ts)
-      const first = read('--jumps 1 --to 1'); assert.ok(first < 8, `${sound}: ${first} blocks before the first picture`); read('--jumps 60 --seed 3')
+      const first = read('--jumps 1 --to 1'); assert.ok(first < 32, `${sound}: ${first} blocks before the first picture`); read('--jumps 60 --seed 3')
     }
   })
   test('APP-3517 a recording that is still going on', { timeout: 30000 }, async () => {
