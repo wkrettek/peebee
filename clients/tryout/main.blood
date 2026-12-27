@@ -9,11 +9,11 @@
 /// With --url the film's bytes come from there, by the code of the window (`peebee.source`), and FILE is only there to compare.
 /// --pause N rests N ms after each jump, and --away N goes somewhere else when a picture isn't there after N ms.
 /// --loose N jumps as a press on the slider does: a key frame up to N ms away will do.
-/// `peebee-try TO --along URL [--away N] [--spare N]` fetches all of the film into TO, leaves N bytes of the disk free, and stops
+/// `peebee-try TO --along URL [--away N] [--spare N] [--parts 1]` fetches all of the film into TO, with --parts from a list of pieces, leaves N bytes of the disk free, and stops
 /// after N ms. It says how that ended.
 namespace peebee.tryout
 
-struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0, loose: u64 = 0, along: str = "", spare: u64 = 0 }
+struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0, loose: u64 = 0, along: str = "", spare: u64 = 0, parts: u64 = 0 }
 
 fn asked() -> Option<Asked> needs { std.sys.Env } {
     let a = std.os.args()
@@ -24,7 +24,7 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
         let v = a.get_cloned(i + 1) ?? return .None
         if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else if a[i] == "--url" { o.url = v.clone() } else if a[i] == "--along" { o.along = v.clone() } else {
             let n = std.num.parse_u64(v) ?? return .None
-            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, "--loose" => o.loose = n, "--spare" => o.spare = n, _ => return .None }
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, "--loose" => o.loose = n, "--spare" => o.spare = n, "--parts" => o.parts = n, _ => return .None }
         }
         i += 2
     }
@@ -92,7 +92,7 @@ fn run() -> u8
 /// Fetches all of the film, and says what became of it.
 fn along(o: Asked, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Net } {
     peebee.source.begin(line, 1)
-    let _ = orders.send(peebee.source.Order { film: 1, turn: 0, url: o.along.clone(), joint: 0, block: 0, slot: 0, from: .Whole, to: o.film.clone() })
+    let _ = orders.send(peebee.source.Order { film: 1, turn: 0, url: o.along.clone(), joint: 0, block: 0, slot: 0, from: if o.parts == 0 { .Whole } else { .Parts }, to: o.film.clone() })
     let until = std.sys.Clock.now() + (if o.away == 0 { 60000 } else { o.away }) * 1000000
     while std.sys.Clock.now() < until {
         match peebee.source.along_news(line, 1) {

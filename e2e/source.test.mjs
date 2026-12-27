@@ -4,7 +4,8 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statfsSync, utimesSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -119,5 +120,25 @@ describe('the film\'s bytes', { concurrency: false }, () => {
       // No more than one question, if the server says no.
       for (const refuse of [401, 403, 404]) { const n = door.log.length; door.next({ refuse }); assert.deepEqual(await take(door), { code: 2, said: `refused ${refuse}` }); assert.equal(door.log.length, n + 1) }
     })
+  })
+  test('APP-3283 a smaller film to take along is put together from all of its pieces, each once', async () => {
+    // As a server makes it: a list that leads to another one, and pieces that begin at 10 s.
+    const hls = join(dir, 'hls'), to = join(dir, 'small/film'), left = () => readdirSync(join(dir, 'small')).sort(), gone = () => rmSync(join(dir, 'small'), { recursive: true, force: true }); mkdirSync(hls)
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-muxdelay', '10', '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0', '-hls_segment_filename', join(hls, 'p%d.ts'), join(hls, 'main.m3u8')]); writeFileSync(join(hls, 'master.m3u8'), '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nmain.m3u8\n')
+    const count = readdirSync(hls).filter(f => /^p/.test(f)).length, all = Buffer.concat(Array.from({ length: count }, (_, i) => readFileSync(join(hls, `p${i}.ts`)))); assert.ok(count > 10, `${count}`)
+    let asked = [], odd = () => {}; const server = createServer((q, r) => { const f = q.url.slice(1).split('?')[0], b = readFileSync(join(hls, f)); if (/^p/.test(f)) asked.push(+f.slice(1, -3)); if (odd(f, r, b)) return; r.writeHead(200, { 'Content-Length': b.length }); r.end(b) }); await new Promise(ok => server.listen(0, '127.0.0.1', ok))
+    const take = (args = []) => new Promise(ok => { let said = ''; asked = []; const p = spawn(program, [to, '--along', `http://127.0.0.1:${server.address().port}/master.m3u8`, '--parts', '1', ...args], { stdio: ['ignore', 'ignore', 'pipe'] }); p.stderr.on('data', d => { said += d }); p.on('close', code => ok({ code, said: said.trim() })) }), whole = r => { assert.deepEqual([r.code, r.said], [0, `here ${all.length}`]); assert.ok(readFileSync(to).equals(all), 'not all pieces, each once') }
+    try {
+      // One comes half, with and without its length, one not at all, and the server has no time for another.
+      const faults = { 'p2.ts': (r, b) => { r.writeHead(200, { 'Content-Length': b.length }); r.write(b.subarray(0, 5000)); setTimeout(() => r.destroy(), 50) }, 'p4.ts': (r, b) => { r.writeHead(200); r.end(b.subarray(0, 5000)) }, 'p5.ts': r => r.destroy(), 'p7.ts': r => { r.writeHead(503); r.end() } }
+      odd = (f, r, b) => { const x = faults[f]; delete faults[f]; x?.(r, b); return !!x }; whole(await take()); assert.deepEqual(asked, [...Array(count).keys()].flatMap(n => [2, 4, 5, 7].includes(n) ? [n, n] : [n]))
+      // It plays from the disk, though its clock begins at 10 s.
+      timed(to); right(await jumps(to, to, '--jumps 60 --seed 5')); gone()
+      // The app is closed on the way, and the power fails: what isn't sure doesn't count.
+      odd = f => f === 'p9.ts'; assert.deepEqual(await take(['--away', '1200']), { code: 4, said: 'stopped' }); assert.deepEqual(left(), ['film.about', 'film.part']); appendFileSync(`${to}.part`, Buffer.alloc(50000)); odd = () => {}; whole(await take()); assert.equal(asked[0], 9); gone()
+      // The server makes other pieces now. Nothing of the old ones is in it.
+      odd = f => f === 'p9.ts'; await take(['--away', '1200']); const list = readFileSync(join(hls, 'main.m3u8'), 'utf8'); writeFileSync(join(hls, 'main.m3u8'), list.replace(/#EXTINF[^\n]*\np0\.ts\n/, '')); odd = () => {}; const r = await take(); assert.equal(r.code, 0, r.said); assert.ok(readFileSync(to).equals(all.subarray(readFileSync(join(hls, 'p0.ts')).length)), 'a mix'); assert.equal(asked[0], 1); gone()
+      odd = (f, r) => { r.writeHead(404); r.end(); return true }; assert.deepEqual(await take(), { code: 2, said: 'refused 404' })
+    } finally { server.closeAllConnections(); server.close() }
   })
 })

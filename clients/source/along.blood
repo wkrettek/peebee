@@ -25,8 +25,9 @@ fn has_room(to: str, more: u64, spare: u64) -> bool needs { Drive } {
     s.free * s.unit >= more + spare
 }
 
+/// Of a film in pieces, `size` is how many there are, and `parts` how many of them are in the first `sure` bytes.
 @derive(std.Json)
-struct Taken { size: u64, stamp: str, sure: u64 }
+struct Taken { size: u64, stamp: str, sure: u64, parts: u64 = 0 }
 
 /// How far a film is that is taken along.
 @derive(Copy, Eq, Show)
@@ -173,4 +174,80 @@ fn put_own(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.F
     } }
     if bytes is .Some(b) { let _ = peebee.film.JointMemory.put(o.joint, o.slot, 0, b) }
     say_done(line, ring, o, bytes is .Some(_))
+}
+
+/// All of a piece, or how the server refuses it, or 0 if the line broke.
+enum Part { All { bytes: std.bytes.Bytes }, Not { status: u64 } }
+/// The piece at `url`.
+fn whole_piece(url: str) -> Part needs { http.Client } {
+    let asked = http.ClientRequest.get(url)
+    let Ok(answer) = try http.Client.open(patient(move asked, SILENCE_MS)) else { return .Not { status: 0 } }
+    let (status, headers, body) = answer.into_parts()
+    defer http.Client.close_body_quiet(move body)
+    if status != 200 { return .Not { status: if later(status) { 0 } else { status.to_u64() } } }
+    let long = std.num.parse_u64(headers.get("Content-Length") ?? "") ?? 0
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let piece = http.Client.read_body(mut body, PIECE) catch { _ => return .Not { status: 0 } }
+        if piece.data.is_empty() { break }
+        bytes.push_bytes(piece.data)
+        if bytes.len() > PIECE_MAX { return .Not { status: 200 } }
+    }
+    // A line that broke can look like the end.
+    if bytes.is_empty() || bytes.len() % PACKET != 0 || long > 0 && bytes.len() != long { .Not { status: 0 } } else { .All { bytes } }
+}
+/// No piece of a film is as large.
+const PIECE_MAX: u64 = 268_435_456
+
+/// Fetches a film that the server makes smaller, piece by piece, and puts them together in `o.to`: one recording, which our
+/// player reads like any other. `o.url` leads to the list. After a break it goes on with the first piece that isn't there.
+fn take_parts(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, spare: u64) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, Drive } {
+    if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
+    std.sys.Fs.make_dir_all(std.path.parent(o.to) ?? return) ?? return say_along(line, ring, o, .Full)
+    read_lists(o, line, ring, nudges)
+    let (pieces, ended) = std.sync.Shared.with_mutex(line, { mut l => (std.mem.take(mut l.pieces), if l.film == o.film { l.ended } else { Option<(u64, End)>.None }) })
+    if ended is .Some((_, .Refused { status })) { return say_along(line, ring, o, .Refused { status }) }
+    if pieces.is_empty() { return }
+    let count = pieces.len()
+    let t = Taken { size: count, stamp: "", sure: 0 }
+    if read_taken(o.to) is .Some(old) && old.size == count && old.stamp.is_empty() && old.parts <= count && go_on_from(o.to, old.sure) is .Some(_) { t = old.clone() } else {
+        drop_along(o.to)
+        if !note_taken(o.to, t) { return say_along(line, ring, o, .Full) }
+    }
+    let (n, got) = (t.parts, t.sure)
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${o.to}.part"), .Append, 384) ?? return say_along(line, ring, o, .Full)
+    let wait = AGAIN_MS
+    let end: Option<Along> = .None
+    while n < count && wants(line, o) {
+        is_busy(line, .Some((o.film, o.turn)))
+        match whole_piece(pieces[n].url) {
+            .All { bytes } => {
+                if (try std.sys.Fs.write_all(fd, bytes.view_of())).is_err() { end = .Some(.Full); break }
+                got += bytes.len()
+                n += 1
+                wait = AGAIN_MS
+                // The rest will be about as large as what is here.
+                let size = got * count / n
+                if !has_room(o.to, size - got, spare) { end = .Some(.Full); break }
+                if got - t.sure >= SURE {
+                    t.parts = n
+                    if !make_sure(fd, o.to, mut t, got) { end = .Some(.Full); break }
+                }
+                say_along(line, ring, o, .Coming { got, size })
+            }
+            .Not { status: 0 } => {
+                rest(line, o, nudges, wait)
+                wait = std.num.min(wait * 2, 60_000)
+            }
+            .Not { status } => { end = .Some(.Refused { status }); break }
+        }
+    }
+    // What didn't fit isn't counted, and is cut off the next time.
+    if !(end is .Some(.Full)) {
+        t.parts = n
+        if !make_sure(fd, o.to, mut t, got) { end = .Some(.Full) }
+    }
+    std.sys.Fs.close_quiet(move fd)
+    if end is .Some(e) { return say_along(line, ring, o, e) }
+    if n == count { say_along(line, ring, o, if finish(o.to) { .Here { size: got } } else { .Full }) }
 }
