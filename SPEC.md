@@ -730,6 +730,7 @@ Our own apps can talk to our own server in our own way. Jellyfin's way stays who
 | PROTO-6 | Only what is on a list may be asked this way, and everything else is 421: signing in, setting up, files, pictures, and whatever takes long. A question that carries another sign-in, or a path that no request could have, is 400. |
 | PROTO-7 | Several questions can be open at once, up to 32. Their answers come in parts of at most 16 KB, in turns, so that a large one holds up no small one. A megabyte comes unasked, in all answers together, and after that only as much as the app says it has room for. While 8 MB of answers wait on a socket, the next question waits too, so that nobody can fill the server's memory. An answer that isn't wanted any more can be dropped. |
 | PROTO-8 | A message that breaks the rules ends that socket, with a code that says why, and harms nobody else. |
+| PROTO-9 | Our Linux app uses it where the server offers it, for all that may be asked this way. People notice nothing but the speed: until the socket is open, and as soon as it breaks or is turned off, everything goes by HTTP. What only reads is then asked again. A change that may have arrived isn't sent twice. |
 
 ## Speed
 

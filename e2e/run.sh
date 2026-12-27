@@ -5,7 +5,8 @@
 #   e2e/run.sh jellyfin                  real Jellyfin, only for tests that changed since it passed them
 #   e2e/run.sh jellyfin ID ...|--all|--list    these, all of them, or just say which changed
 #   e2e/run.sh wide [ID ...]             slow and rough: nightly, or when asked for
-#   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox)
+#   e2e/run.sh web|native [ID ...]       a client (TARGET=jellyfin to use real Jellyfin as its server, BROWSER=firefox,
+#                                        TALK=1 to have it speak our own protocol)
 #   e2e/run.sh player [ID ...]           our own player's pictures, read from the screen (clients/film/build.sh)
 #   e2e/run.sh source [ID ...]           our own player's way to the film's bytes, on a bad line (clients/film/build.sh)
 #   e2e/run.sh sound [ID ...]            the sound of our own Linux player, recorded

@@ -116,5 +116,7 @@ export async function readyServer() {
   await finishSetup(server.url)
   const admin = await new Api(server.url).as('e2e-admin')
   await fillLibraries(admin)
+  // The same tests, while our own apps speak our own protocol.
+  if (process.env.TALK && (await admin.post('/Peebee/Protocol', { On: true })).status !== 204) throw Error('no protocol of our own')
   return { server, admin }
 }
