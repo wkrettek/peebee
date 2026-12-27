@@ -59,7 +59,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
 | DIFF-25 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
 | DIFF-26 | Films that came while the server was off | finds them at its next full scan, up to 12 hours later | finds them when it starts | People copy films in, then start the server |
-| DIFF-27 | A library's folder that goes away and is made anew, as when a drive is mounted again | hears nothing from it any more | goes on noticing new films | Otherwise it needs a restart that nobody thinks of |
+| DIFF-27 | A library's folder, or one that it or a link in it leads to, that goes away and is made anew, as when a drive is mounted again | hears nothing from it any more | goes on noticing new films | Otherwise it needs a restart that nobody thinks of |
 | DIFF-28 | How soon a change is noticed | after a minute without changes | after a second | A minute is long when you are waiting for a film |
 | DIFF-29 | Someone tries one password after another | answers each at once, for ever | 429 with `Retry-After` after 5 wrong ones, and twice as long a wait after each | Passwords can be guessed. The owner still gets in: see "Guessing" |
 | DIFF-30 | Looking through the server's folders before setup is finished | anyone can, without signing in | 401 | The first user is made before the first library, so nobody needs it, and a stranger learns what is on the disk |

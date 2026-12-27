@@ -42,6 +42,7 @@ a67e2f01afdc650b SYS-7407 Radarr says what came and what went
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
 596daa02cc9f3af7 LIMIT-7 nobody hears of films that they may not see
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
+7cdd69ba699733ec DIFF-27 a linked folder that goes away and is made anew
 e94e496ca9a6d006 DIFF-26 films that came while it was off
 95afe63106903424 AUTH-1 APPS-171 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
