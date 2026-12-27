@@ -1,7 +1,7 @@
 // Closes the window of our own Linux app at any moment: while a film starts, plays, jumps, is paused or was just left, by
-// the system's signal, by the window's cross and by its key, while the server is well, slow, silent or gone, or
-// the line is uneven, so that what is said later may arrive first. Whatever the
-// server does, the app and its helpers are gone within LIMIT, and a server that is well knows where the film was left.
+// the system's signal, by the window's cross and by its key, while the server is well, slow, silent, gone or far away, or
+// the line is uneven, so that what is said later may arrive first. Whatever the server does, the app and its helpers are
+// gone within LIMIT, and a server that can be reached knows where the film was left.
 //   e2e/run.sh close [--for SECONDS] [--seed N] [--hands N] [--overtaking | --far]      (TARGET=jellyfin to use real Jellyfin as its server)
 // --overtaking closes only right after jumps on an uneven line, --far on one that takes 180 ms each way.
 // --hands is how many apps are opened and closed at the same time, so that the machine is busy. If one stays, gdb says
@@ -45,10 +45,10 @@ async function hand(n) {
   const line = net.createServer(a => {
     if (how === 'gone') return a.destroy()
     const b = net.connect(+new URL(server.url).port, '127.0.0.1'), end = () => { pairs.delete(end); a.destroy(); b.destroy() }; pairs.add(end)
-    let flow = Promise.resolve()
-    // What was answered before the server hung up still arrives, however late.
-    for (const s of [a, b]) s.on('error', end); a.on('close', end); b.on('close', () => { flow = flow.then(() => { if (how === 'silent') return; pairs.delete(end); a.end() }) })
-    let up = Promise.resolve(); const late = how === 'far' ? 180 : below(400)
+    let flow = Promise.resolve(), up = Promise.resolve()
+    // What was said before one side hung up still reaches the other, however late.
+    for (const s of [a, b]) s.on('error', end); a.on('close', () => { up.then(() => { pairs.delete(end); b.end() }) }); b.on('close', () => { flow = flow.then(() => { if (how === 'silent') return; pairs.delete(end); a.end() }) })
+    const late = how === 'far' ? 180 : below(400)
     a.on('data', d => { if (how === 'uneven' || how === 'far') up = up.then(async () => { await sleep(late); if (!b.destroyed) b.write(d) }); else if (how !== 'silent') b.write(d) }) // Heard by nobody, and never said later either.
     b.on('data', d => { flow = flow.then(async () => { if (how === 'slow') await sleep(1000); if (how === 'uneven' || how === 'far') await sleep(late); if (how !== 'silent' && !a.destroyed) a.write(d) }) })
   })
