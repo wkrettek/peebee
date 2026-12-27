@@ -27,10 +27,10 @@ priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared
     needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
 {
     while (try line.recv()) is .Ok(d) {
-        if d is .Fetch { id, method, url, auth, body, within: _ } {
+        if d is .Fetch { id, method, url, auth, body, within } {
             // The other side may have closed a connection that was kept. What only reads is then asked again, but
             // what changes something can't be, and would be lost. So that gets a connection of its own.
-            let (status, text) = if method == "GET" { fetch(method, url, auth, body, 0) catch { _ => (0u64, "") } } else { fetch_alone(method, url, auth, body, 0) }
+            let (status, text) = if method == "GET" { fetch(method, url, auth, body, 0) catch { _ => (0u64, "") } } else { fetch_alone(method, url, auth, body, within) }
             find_letters(text, desk)
             std.sync.Shared.with_mutex(desk, { mut k => k.answers.push(.Reply { id, status, body: text.clone() }) })
             // A full socket means the window has plenty of wake-ups waiting already.

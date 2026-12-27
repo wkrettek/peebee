@@ -76,7 +76,7 @@ fn App.undo(mut a: App) {
 
 /// Whether the server still has to hear, or to answer, something that the person did.
 pub fn App.unsaid(a: App) -> bool {
-    a.returning is .Some(_) || a.waiting.any({ w => w.want is .Stopped | .Returned | .Mark { .. } }) || a.held.any({ w => w.want is .Stopped | .Returned | .Mark { .. } })
+    a.returning is .Some(_) || a.waiting.any({ w => w.tells() || w.want is .Returned }) || a.held.any({ w => w.want is .Stopped | .Returned | .Mark { .. } })
 }
 
 /// Tells the server, once it has answered what was lost by. Otherwise that might come second.

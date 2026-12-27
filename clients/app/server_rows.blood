@@ -146,7 +146,22 @@ fn server_back(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     }
 }
 
-/// Keep Add server above the results. A nearby server may turn up while someone is pressing it.
+/// On first launch reserve the space above Add server by the size of the window alone.
+/// A nearby server may turn up while someone is pressing it.
+fn first_server(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    // In landscape leave room for the first server's name and address.
+    let short = v.height() < 480.0
+    let high = (v.height() - 2.0 * EDGE) * (if short { 0.36 } else { 0.52 })
+    v.col("head", ui.Box { gap: if short { BESIDE } else { EDGE } }) { mut v =>
+        v.col("intro", ui.Box { min_h: high, justify: .End, align: .Center }) { mut v =>
+            brand(a, "Choose a server", mut v)
+            say(mut v, "about", "Connect to Peebee or Jellyfin.", ui.Style { font: ui.Font.aligned(15.0, ui.FACE_REGULAR, .Center), color: .Some(t.muted) })
+        }
+        wide_button(mut v, "add", "Add server", .AddServer)
+    }
+}
+
+/// Leave the rest of the window for saved servers.
 fn server_heading(a: App, room: f32, mut v: ui.View<Msg>) {
     let title = "Choose a server"
     let add = "Add server"
@@ -171,9 +186,10 @@ fn server_heading(a: App, room: f32, mut v: ui.View<Msg>) {
 
 /// A list can be longer than the window. Keep its way back above it and the two groups clearly named.
 fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    let room = std.num.min(v.width() - 2.0 * EDGE, SERVER_W)
     let address = a.servers.removing
     let back = !address.is_empty() || a.signed_in() || !a.server.value.is_empty()
+    let first = !back && a.servers.saved.is_empty()
+    let room = std.num.min(v.width() - 2.0 * EDGE, if first { FORM_W } else { SERVER_W })
     if back { v.key(.Escape, ui.Mods {}, .Back) }
     list_keys(a, mut v)
     v.col("choose-server", ui.Box { h: .Fill, style: page, gap: BESIDE }) { mut v =>
@@ -184,7 +200,7 @@ fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     confirm_server(a, room, mut v)
                     return
                 }
-                server_heading(a, room, mut v)
+                if first { first_server(a, t, mut v) } else { server_heading(a, room, mut v) }
                 if !a.servers.saved.is_empty() {
                     settings_heading(mut v, "saved", "Saved servers", "", t)
                     for s in a.servers.saved {

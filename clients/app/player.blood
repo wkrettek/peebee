@@ -477,25 +477,25 @@ fn App.media(mut a: App, now: Playback, at: f64) {
 fn App.tell(mut a: App) {
     if !a.player.open { return }
     if a.player.waiting { return }
-    let path = if !a.player.told {
+    let (want, path): (Want, str) = if !a.player.told {
         // Paused before it began, it isn't playing yet. But someone may jump then, and leave.
         let moved = a.player.at - a.player.told_at
         if !a.player.going && moved < 1.0 && moved > -1.0 { return }
-        "/Sessions/Playing"
-    } else if a.player.at - a.player.told_at >= TELL { "/Sessions/Playing/Progress" } else { return }
+        (.Ignored, "/Sessions/Playing")
+    } else if a.player.at - a.player.told_at >= TELL { (.Playing, "/Sessions/Playing/Progress") } else { return }
     a.player.told = true
     a.player.told_at = a.player.at
     let body = a.player.report()
-    a.ask(.Ignored, "POST", path, body)
+    a.ask(want, "POST", path, body)
 }
 
 /// Tells the server now, because the person did something.
-fn App.tell_now(mut a: App) {
+fn App.tell_now(mut a: App, move want: Want) {
     if !a.player.open { return }
     if !a.player.told { return }
     a.player.told_at = a.player.at
     let body = a.player.report()
-    a.ask(.Ignored, "POST", "/Sessions/Playing/Progress", body)
+    a.ask(move want, "POST", "/Sessions/Playing/Progress", body)
 }
 
 @derive(std.Json)
@@ -666,7 +666,7 @@ fn App.toggle(mut a: App) {
     a.player.going = !a.player.going
     a.player.awake = a.player.at + STAY
     if a.player.started { a.todo.push(if a.player.going { .Resume } else { .Pause }) }
-    a.tell_now()
+    a.tell_now(.Ignored)
 }
 
 /// The place that a jump to `to` ends at. Jumping to the very end would close the player at once.
@@ -687,7 +687,7 @@ fn App.jump_near(mut a: App, to: f64, loose: f64) {
     a.player.alert = -1.0
     if a.player.started { a.todo.push(.Seek { at: a.player.at, loose }) }
     a.show_line()
-    a.tell_now()
+    a.tell_now(.Jumped)
 }
 
 /// Turns on the next subtitle, or none after the last.
@@ -847,7 +847,7 @@ fn App.choose_sound(mut a: App, index: i64) {
     a.player.tongue = index
     a.player.wish = index
     a.player.awake = a.player.at + STAY
-    a.tell_now()
+    a.tell_now(.Ignored)
     if a.host.voices && a.player.direct { return a.todo.push(.Sound { stream: stream_of(a.player.tongues, index) }) }
     a.player.started = false
     a.player.waiting = true
@@ -865,7 +865,7 @@ fn App.next_subtitle(mut a: App) {
     a.likes.subtitles = if a.player.track is .Some(i) { likes_of(a.player.tracks[i]) } else { "" }
     a.keep_likes()
     a.fetch_cues()
-    a.tell_now()
+    a.tell_now(.Ignored)
 }
 
 /// Asks for the words of the subtitle that is on.
