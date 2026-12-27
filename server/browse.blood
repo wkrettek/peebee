@@ -464,12 +464,24 @@ priv fn select(a: peebee.Ask, st: peebee.State) -> Vec<u64> needs { std.sys.Cloc
     let parent = a.q_id("parentId")?
     let user = a.user()?.id
     if parent is .Some(p) && st.list(user, p) is .Some(l) { return inside(a, l, user, st)? }
-    if parent is .Some(p) && st.item(p) is .None && !st.libraries.any({ l => l.id == p }) { fail peebee.Refuse { status: 400 } }
+    let folder: Option<view peebee.Item> = if parent is .Some(p) { st.item(p) } else { .None }
+    if parent is .Some(p) && folder is .None && !st.libraries.any({ l => l.id == p }) { fail peebee.Refuse { status: 400 } }
     let term = term(a)
     let deep = a.q_is("recursive", "true") || !term.is_empty()
     let state = peebee.watch.Wanted.of(a)
-    out = st.made.find(kinds, term)
-    if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
+    if term.is_empty() && folder is .Some(i) && i.kind is .Series | .Season {
+        // We already know the seasons and episodes of this show. Items starts in name order, even for episodes.
+        let show = i.kind is .Series
+        if show && kinds.contains(.Season) { out = st.made.seasons.get_cloned(i.id) ?? [] }
+        if kinds.contains(.Episode) && (deep || !show) {
+            let series = if show { i.id } else { i.series ?? i.parent }
+            for n in st.watch_order(series) { if show || st.items[n].parent == i.id { out.push(n) } }
+            out.sort()
+        }
+    } else {
+        out = st.made.find(kinds, term)
+        if parent is .Some(p) { out.retain { n => st.items[n].parent == p || (deep && (st.items[n].library == p || st.items[n].series == .Some(p))) } }
+    }
     st.leave_seen(user, mut out)
     if narrow.any { out.retain { n => narrow.has(n, st) } }
     if state.any() { out.retain { n => state.has(st.items[n], user, st) } }
