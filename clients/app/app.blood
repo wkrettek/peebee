@@ -619,9 +619,10 @@ fn App.post(mut a: App, move w: Waiting) {
     let within: u64 = if w.place() { 2000 } else { 0 }
     let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone(), within }
     if w.want is .Jumped && a.turn.is_empty() { a.waiting.retain { x => !(x.want is .Playing) } }
-    // Of two places waiting their turn, only the last matters. Otherwise a window that
-    // closes sends both at once, and the older one may win.
-    if w.place() && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, .. } && a.waiting.any({ x => x.id == id && x.place() }) {
+    // Only the last place matters. Stopped carries it too. On close the two would go
+    // out together, and a late Progress can tell the server the film is playing again.
+    let has_place = w.place() || w.path == "/Sessions/Playing/Stopped"
+    if has_place && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, .. } && a.waiting.any({ x => x.id == id && x.place() }) {
         a.waiting.retain { x => x.id != id }
         a.turn.truncate(a.turn.len() - 1)
     }
