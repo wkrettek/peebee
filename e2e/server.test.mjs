@@ -3234,7 +3234,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     db.exec('ANALYZE'); db.close(); return d
   }
   const start = async (data, ...more) => {
-    await stop(); port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
+    await stop(); port ||= await freePort(); log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
     const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
   }
   const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
