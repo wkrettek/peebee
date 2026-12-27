@@ -313,7 +313,9 @@ if (CLIENT === 'native') {
       await switcher()
       const start = door.log.length
       await app.click(await savedAction(door.url), 'button'); await app.see('Movies', { role: 'button' })
-      assert.ok(door.log.slice(start).some(l => l === 'GET /System/Info/Public'))
+      // The app may show what it knew at once, but it asks who the server is before anything else.
+      const asked = l => door.log.slice(start).findIndex(l); await until('a fresh list', () => asked(l => l.startsWith('GET /UserViews?')) >= 0, 5000)
+      const who = asked(l => l === 'GET /System/Info/Public'); assert.ok(who >= 0 && who < asked(l => l.startsWith('GET /UserViews?')))
       assert.ok(!door.log.slice(start).some(l => /Authenticate|Logout/.test(l)))
       assert.ok(!d.log.some(l => /Logout/.test(l)))
       d.cut(); await switcher(); await app.see('Can’t reach this server'); await savedAction(d.url)
@@ -1614,7 +1616,7 @@ scenario('APP-1990 a film that failed can be tried again', async () => {
   assert.equal(await app.find("Can't play this"), undefined)
 })
 scenario('APP-1991 a list that did not come is not passed over', async () => {
-  await home(); await app.see('Recently added', { role: 'heading' }); door.loses = /\/Items\/Latest/; app = await person.reopen(); await app.see('Movies', { role: 'button' })
+  door.loses = /\/Items\/Latest/; await home(); await app.see('Movies', { role: 'button' })
   await app.see("Can't reach the server", { ms: 20000 })
   // Keep the automatic check (APP-2860) from winning the race with the button.
   door.holdReply = /\/System\/Info\/Public/

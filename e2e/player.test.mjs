@@ -273,6 +273,26 @@ test('APP-5872 little is kept of films, and only of those that are still there',
   } finally { eyes?.close(); await api.post(`/Users/${me.Id}/Policy`, me.Policy); for (const i of three) await api.watched(i.Id, false); await api.watchTo(all.find(i => i.Name === 'Other').Id, 203.3); await api.post('/System/Configuration', usual); await app.click('Settings', 'button'); await app.see('Sign out', { role: 'button' }); await app.click('Back', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) }
 })
 
+test('APP-5873 APP-5874 the app opens with what it knew', { timeout: 90000 }, async () => {
+  const usual = (await api.get('/System/Configuration')).json, me = (await api.get('/Users/Me')).json, all = (await api.movies()).Items, [other, again] = ['Other', 'Again'].map(n => all.find(i => i.Name === n)), two = new Person(door.url), kept = join(two.home, '.cache/peebee/lists')
+  const files = () => { try { return readdirSync(kept, { recursive: true }).map(String).filter(f => f.includes('/')).map(f => f.split('/')[1]).sort() } catch { return [] } }, button = (n, ms) => a.see(n, { role: 'button', ms }); let a
+  await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
+  try {
+    await api.watchTo(other.Id, 100); a = await two.open(); await a.fill('Name', USER); await a.fill('Password', PASS); await a.click('Sign in', 'button'); await button('Resume Other'); await a.click('Films', 'button'); await a.see('Films', { role: 'heading' }); await button(named(FILMS[0]))
+    const library = () => files().filter(f => f.startsWith('library')); await until('they are kept', () => library().length === 1 && files().length === 6, 5000)
+    for (const f of readdirSync(kept, { recursive: true })) { const s = statSync(join(kept, String(f))); assert.equal(s.mode & 0o777, s.isFile() ? 0o600 : 0o700, String(f)) }
+    // Without the server.
+    await door.shut(); a = await two.reopen(); await button('Resume Other', 1000); await a.click('Films', 'button'); await button(named(FILMS[0]), 1000)
+    // With one that takes its time. Meanwhile somebody watched on elsewhere, and began another film.
+    await a.close(); await door.open(); await api.watchTo(other.Id, 160); await api.watchTo(again.Id, 40); door.lag(/./, 1500); a = await two.open(); await button('Resume Other', 1000); assert.ok(!await a.find('Resume Again', 'button'), 'the server has answered already')
+    const place = async () => (await a.find('Position', 'slider'))?.value; door.told.length = 0; await a.click('Resume Other', 'button'); await until('the old place', async () => await place() === '1:40', 1000); await until('the newer place', async () => await place() === '2:40', 8000)
+    door.lag(null); await until('the server hears of it', () => door.told.length > 0, 10000); assert.ok(door.told.every(x => !(JSON.parse(x.body).PositionTicks < 160e7)), door.told.map(x => x.body).join()); await a.key('Escape'); await button('Resume Again', 10000); assert.ok((await api.movies()).Items.find(i => i.Id === other.Id).UserData.PlaybackPositionTicks >= 160e7, 'the newer place is lost')
+    // The library is taken from them. How it was is still there at the start, and goes with the answer.
+    door.lag(null); await api.post(`/Users/${me.Id}/Policy`, { ...me.Policy, EnableAllFolders: false, EnabledFolders: [] }); a = await two.reopen(); await a.gone('Films', 8000); await until('its list is gone', () => library().length === 0, 5000); assert.ok(!await a.find('Resume Other', 'button'))
+    await a.click('Settings', 'button'); await a.click('Sign out', 'button'); await until('nothing is left', () => files().length === 0, 5000)
+  } finally { door.lag(null); await door.open(); await two.leave(); await api.post(`/Users/${me.Id}/Policy`, me.Policy); await api.watched(again.Id, false); await api.watchTo(other.Id, 203.3); await api.post('/System/Configuration', usual) }
+})
+
 test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
   await app.click(named('h264.mp4'), 'button'); await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   const { x, y } = await slider(18); eye.seen.length = 0; await eye.press(`move ${x} ${y}`, 'click'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
@@ -281,8 +301,8 @@ test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
 })
 
 test('APP-3497 APP-6930 the server goes away while a film plays, and comes back', { timeout: 60000 }, async () => {
-  // Hardly faster than the film, so that little of it is loaded ahead.
-  door.always({ rate: 5e5 })
+  // Hardly faster than the film, so that little of it is loaded ahead. At 5e5 it stops right where a piece ends, and luck decides.
+  door.always({ rate: 5.5e5 })
   try {
     await watching(LONG, async () => {
       const shown = () => eye.seen.filter(s => s.top >= 0).map(s => s.top), stands = async () => { await eye.still(1000, 30000); await app.see('Loading'); return shown() }

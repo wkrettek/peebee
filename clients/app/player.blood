@@ -62,12 +62,13 @@ pub struct Likes {
     pub orders: Vec<Order> = []
     /// Whether reports have technical details, and those that wait for a line.
     pub details: bool = false, pub unsent: Vec<str> = []
-    /// What decodes films: [[CHIP]] if somebody chose that, and otherwise the processor.
+    /// What decodes films: [[CHIP]], [[PROCESSOR]], or empty for the chip if it can.
     pub decoding: str = ""
 }
 
 const CHIP: str = "chip"
-/// What decodes a film. `Chosen` is the processor because nobody asked for the chip, `Unable` because there is no chip that can do
+const PROCESSOR: str = "processor"
+/// What decodes a film. `Chosen` is the processor because somebody wants it, `Unable` because there is no chip that can do
 /// this film, and `Gone` because the chip's driver failed or is missing.
 @derive(Copy, Eq, Show)
 pub enum Decoder { Unknown, Chip, Chosen, Unable, Gone }
@@ -80,12 +81,12 @@ pub fn Decoder.words(d: Decoder) -> str {
         .Gone => "Decoded by: processor, the driver for the graphics chip failed or is missing"
     }
 }
-fn decoding_name(how: str) -> str { if how == CHIP { "Graphics chip" } else { "Processor" } }
-/// The other of the two. The chip's helper has a looser sandbox, so nobody gets it without asking.
+fn decoding_name(how: str) -> str { if how == CHIP { "Graphics chip" } else if how == PROCESSOR { "Processor" } else { "Automatic" } }
+/// Automatic, the chip, the processor, and round again.
 fn App.next_decoding(mut a: App) {
-    a.likes.decoding = if a.likes.decoding == CHIP { "" } else { CHIP }
+    a.likes.decoding = if a.likes.decoding == CHIP { PROCESSOR } else if a.likes.decoding == PROCESSOR { "" } else { CHIP }
     a.keep_likes()
-    a.todo.push(.Decode { chip: a.likes.decoding == CHIP })
+    a.todo.push(.Decode { chip: a.likes.decoding != PROCESSOR })
 }
 
 /// Which list is up in the player.
@@ -114,6 +115,8 @@ pub struct Player {
     next: str = "", sought: bool = false
     /// Nobody was there to say which one that is.
     unsaid: bool = false
+    /// Where it began, if that came from a list that may be old. Otherwise -1.
+    guess: f64 = -1.0
     /// Where the film is, or will be once it has started or jumped.
     pub at: f64 = 0.0
     length: f64 = 0.0
@@ -210,6 +213,7 @@ fn App.play(mut a: App, item: str, from: f64) {
     a.leave_place()
     a.screens.push(.Player)
     a.open_film(i, from)
+    a.guess_place(item, from)
 }
 /// Finds the next track on the album immediately behind the player.
 fn App.song_after(a: App, song: str) -> str {
@@ -1179,6 +1183,12 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                 }
                 player_middle(a, t, mut v)
+                // Quiet, but it says whether the graphics chip works. A low window needs the room for other things.
+                if shown && !p.failed && !p.song && p.by != .Unknown && v.height() >= SHORT_PLAYER { v.col("decoder", ui.Box { h: .Fill, justify: .Start, pad: ui.Insets.xy(player_inset(v.width()), 6.0) }) { mut v =>
+                    let (words, font) = (p.by.words(), ui.Font.sized(13.0, ui.FACE_REGULAR))
+                    let fits = width(mut v, words, font) < player_room(v.width())
+                    say(mut v, "by", if fits { words } else { words.split(",")[0].clone() }, ui.Style { font, color: .Some(paint(0xffffff).with_alpha(0.8)) })
+                } }
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
