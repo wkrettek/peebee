@@ -907,8 +907,9 @@ scenario('APP-28 APP-5321 a film that cannot be played says so, and why if its f
     // A good film first: a client that can't play anything would say the same.
     await home(); await play('Red Tide'); await shows('Red Tide'); app = await person.reopen(); await app.see('Lost', { role: 'button' })
     await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
-    // The file is there, and holds nothing that is a film.
-    await app.see("Can't play this", { ms: 20000 }); assert.ok(!(await app.text()).join(' ').includes('missing')); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
+    // The file is there, and holds nothing that is a film. The app asks whether it is, and doesn't fetch it for that.
+    const n = door.log.length
+    await app.see("Can't play this", { ms: 20000 }); const asked = door.log.slice(n).filter(l => /\/Videos\/[^/]+\/stream\b/i.test(l)); assert.equal(asked.filter(l => l.startsWith('HEAD')).length, 1, asked.join()); assert.ok(!(await app.text()).join(' ').includes('missing')); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
     // Now it is gone. Nobody waits for one attempt after another to convert it.
     rmSync(f); await app.click('Play', 'button'); await app.see("This film's file is missing", { ms: 4000 }); assert.match((await app.text()).join(' '), /moved or deleted, or its drive isn't connected/); assert.equal(await app.find("Can't play this"), undefined)
     // The drive is back.
