@@ -137,6 +137,8 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       await choose('Graphics chip'); assert.match(await says(), /^Decoded by: graphics chip/); assert.ok(from() > 20, `${from()} pictures from the chip`)
       // It is remembered.
       for (const mood of ['crash:20', 'missing']) { driven(mood); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, the driver .* failed or is missing/, mood) }
+      // A driver that failed isn't asked again before the app starts anew, whatever somebody chooses.
+      driven('right'); await choose('Processor'); await choose('Graphics chip'); assert.match(await says(), /^Decoded by: processor, the driver/); assert.equal(from(), 0)
       driven('nothing'); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, no graphics chip here can/)
       await choose('Processor'); driven('right'); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
     } finally { process.env.PEEBEE_NATIVE = was ?? ''; if (was === undefined) delete process.env.PEEBEE_NATIVE; await person.leave(); await server.close() }

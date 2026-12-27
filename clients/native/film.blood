@@ -81,10 +81,7 @@ fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64(
 /// chip by itself. Only a driver that crashes or hangs ends it.
 fn helper_path(chip: bool) -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film${if chip { "-chip" } else { "" }}" }
 /// From the next film on.
-fn Own.decode(mut f: Own, chip: bool) {
-    f.tries = chip
-    f.spent = false
-}
+fn Own.decode(mut f: Own, chip: bool) { f.tries = chip }
 
 fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, keep: bool = false) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
     if f.hidden && url == f.url && hls == f.hls && sound == f.sound {
