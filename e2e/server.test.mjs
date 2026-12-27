@@ -3756,11 +3756,15 @@ describe('links that lead back', 180000, ({ test }) => {
       add('Set/Round One (2001)'); add('Round Two (2002)'); symlinkSync('..', join(dir, 'Set/back'))
       const found = async () => names(await admin.movies()).filter(n => /^Round/.test(n))
       assert.equal((await addLibrary(admin, 'Round', 'movies', dir)).status, 204); await admin.post('/Library/Refresh')
-      // Jellyfin is given its time, and never gets there.
-      const wait = n => TARGET === 'jellyfin' ? sleep(10000) : until(n, async () => (await found()).includes(n))
+      const wait = async n => {
+        if (TARGET !== 'jellyfin') return until(n, async () => (await found()).includes(n))
+        // sleep: check that the scan is still stuck after ten seconds. Any film can come first.
+        await sleep(10000)
+        assert.equal((await admin.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary')?.State, 'Running')
+        assert.equal((await found()).length, 1)
+      }
       await wait('Round Two'); add('Round Three (2003)'); await admin.post('/Library/Refresh'); await wait('Round Three')
-      if (TARGET === 'jellyfin') assert.ok(!(await found()).includes('Round Three'))
-      else assert.deepEqual(await found(), ['Round One', 'Round Three', 'Round Two'])
+      if (TARGET !== 'jellyfin') assert.deepEqual(await found(), ['Round One', 'Round Three', 'Round Two'])
     } finally { await own.close() }
   })
 })
