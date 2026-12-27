@@ -6,7 +6,7 @@
 name: ci
 on:
   pull_request:
-  push: { branches: [main, next-0.2] }
+  push: { branches: [main] }
   workflow_dispatch: {}
 permissions: { contents: read }
 concurrency:
