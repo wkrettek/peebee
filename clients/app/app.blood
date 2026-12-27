@@ -38,6 +38,9 @@ pub enum Do {
     /// tells a playlist from a file. `sound` is which of the file's own streams should be heard, or -1 if the server didn't say. Answer with [[Event.Media]] from
     /// now on.
     Play { url: str, hls: bool, at: f64, going: bool, sound: i64 }
+    /// Decode alongside the current film until the pictures match its clock.
+    Stage { url: str, hls: bool, sound: i64 }
+    Unstage
     Pause
     Resume
     /// Go on with another of the file's own streams as the sound. Only for hosts that said they can.
@@ -118,6 +121,7 @@ pub enum Event {
     Media { now: Playback, at: f64 }
     /// End of the continuous range loaded at the playhead, in seconds.
     Buffered { end: f64 }
+    Staged { ok: bool }
     /// What decodes the film that plays, whenever that is new. Only from hosts with `chips`.
     Decoded { by: Decoder }
     /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
@@ -195,6 +199,7 @@ pub struct Host {
     /// Whether it plays any sound that a file has, and can change to another in between. If not, the server makes a
     /// stream for that.
     pub voices: bool = false
+    pub stages: bool = false
     /// What this device can play, as the JSON of Jellyfin's `DeviceProfile`.
     pub can: str = ""
     /// Whether the host lays pictures over the page itself, in slots that [[draw]] keeps free. If not,
@@ -608,6 +613,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Staged { ok } => a.staged(ok)
         .Buffered { end } => if a.player.started { a.player.buffered = end }
         .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
@@ -938,6 +944,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         _ => {}
     } }
     let fine = status >= 200 && status <= 299
+    if w.want is .Stream && a.player.change.is_some() && status != 401 && status != 0 {
+        return if fine { a.stage(body) } else { a.staged(false) }
+    }
     if fine && w.want is .Stopped | .Playing | .Jumped { a.place_heard(w.body) }
     if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
     if w.want is .Settled { id: item } && status != 401 { return a.settled(item, status, body) }

@@ -35,6 +35,8 @@ struct Own {
     on: bool = false
     /// The film's page is open, and nobody has pressed Play. It gets as far as the first picture and stays behind the curtain.
     hidden: bool = false
+    /// A replacement stream decodes silently until it catches the current one.
+    staging: bool = false
     /// The film was at `at` when the clock said `ns`, and moves on from there if it is `rolling`.
     at: i64 = 0, ns: u64 = 0, rolling: bool = false
     /// Whether it should play, as soon as it can, and how many seconds of film go by in one.
@@ -390,6 +392,7 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
 fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, mut news: Vec<peebee.app.Event>, mut drawn: bool) -> bool needs { std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ScreenMemory } {
     for act in acts {
         match act {
+            .Show { .. } if f.staging => {}
             .Show { picture } => if f.show(picture) {
                 f.glimpsed = true
                 f.note("put")
@@ -405,7 +408,7 @@ fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, line: std.sync.Shared<std.
                 f.until = at_us
                 f.newest = at_us
                 f.since = 0
-                if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
+                if f.staging { f.core.follow() } else if f.going { f.roll(at_us) } else { news.push(.Media { now: .Paused, at: at_us.to_f64() / 1000000.0 }) }
             }
             // Jellyfin can give the last pictures again, in a piece that its list promises and the film hasn't got.
             .Follow { picture } if f.hls && picture.at_us <= f.newest => f.core.give(picture)
@@ -429,6 +432,33 @@ fn Own.act_on(mut f: Own, acts: Vec<peebee.film.Act>, line: std.sync.Shared<std.
             .Failed { code: _ } => return false
         }
     }
+    true
+}
+
+/// Discard only from the spare decoder. Its first visible picture must match the running clock.
+fn Own.catch_up(mut f: Own, current: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sys.Clock, peebee.film.JointHost, ScreenMemory } {
+    if !f.opened || f.since != 0 || current.since != 0 { return false }
+    let at = current.place(std.sys.Clock.now())
+    while !f.next.is_empty() && f.next[0].at_us + f.next[0].lasts_us <= at {
+        f.core.give(f.next.remove(0) ?? return false)
+    }
+    while f.core.sound() is .Some(h) && h.at_us + h.frames.to_i64() * 1000000 / 48000 <= at { f.core.took_sound() }
+    if f.next.len() < 2 && !f.over || f.next.is_empty() { return false }
+    let p = f.next[0]
+    if p.at_us > at + 100000 || f.core.tracks.any({ t => t.sound }) && f.core.sound().is_none() { return false }
+    f.pictures = current.pictures
+    if !f.show(p) { return false }
+    f.core.give(p)
+    let _ = try f.next.remove(0)
+    f.until = p.at_us + p.lasts_us
+    f.staging = false
+    f.shown = true
+    f.going = current.going
+    f.fast = current.fast
+    f.at = at
+    f.leapt = true
+    if f.going { f.roll(at) }
+    news.push(.Film { id: 1, w: p.w.to_f32() * p.dot_w.to_f32() / p.dot_h.to_f32(), h: p.h.to_f32() })
     true
 }
 

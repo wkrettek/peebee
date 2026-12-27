@@ -28,7 +28,7 @@ fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
                 if rate <= 0.0 { rate = real(t, "RealFrameRate") }
                 if rate >= 1.0 && rate <= 240.0 { a.player.fps = rate }
             }
-            "Audio" => if audio < 0 && !a.likes.audio.is_empty() && language_code(text(t, "Language")) == a.likes.audio { audio = index }
+            "Audio" => if (audio < 0 || index == sound) && !a.likes.audio.is_empty() && language_code(text(t, "Language")) == a.likes.audio { audio = index }
             "Subtitle" => {
                 if index == usual && text(t, "DeliveryMethod") == "Encode" { picture = true }
                 if wanted == usual && !a.likes.subtitles.is_empty() && !words_of(t).is_empty() && language_code(text(t, "Language")) == a.likes.subtitles {

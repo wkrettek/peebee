@@ -1290,12 +1290,20 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     const [{ label: picture }, { label: words }] = await subtitleChoices((await api.items('recursive=true&searchTerm=White Box')).Items.find(i => i.RunTimeTicks).Id)
     const at = await app.position(); await chooseSubtitle(words); await app.see('In words', { ms: 10000 }); await drawn(false); await how('DirectPlay')
     await chooseSubtitle('Off'); await app.gone('In words', 3000); await drawn(false); await moves()
-    await chooseSubtitle(picture); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
+    if (CLIENT === 'native') door.holdReply = /PlaybackInfo/
+    await chooseSubtitle(picture)
+    if (CLIENT === 'native') {
+      await until('pending subtitle request', () => door.queue.length, 3000)
+      await moves()
+      assert.equal(await app.find('Loading'), undefined)
+      door.open()
+    }
+    await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
     // Somebody who presses on at once gets the last one.
     await chooseSubtitle(words); await chooseSubtitle('Off'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
     // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
     door.cut(); await chooseSubtitle(picture); await app.see('Try again', { role: 'button', ms: 15000 }); await chooseSubtitle(words); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
-    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, 1, 'asked for more than the last one')
+    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, CLIENT === 'native' ? 0 : 1, 'only a change of video needs another stream')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
 scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {

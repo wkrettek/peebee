@@ -88,11 +88,11 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) unseen = setTimeout(tune, 60000)
   else if (tuned && !socket) tune()
 })
-// What the app wants to be woken for. What is due while nobody can see the page waits until somebody can.
+// The next episode also starts in a background tab. Other timers can wait.
+const WAKE_NEXT = 2
 const wakes = []
 function wakeUp() {
-  if (document.hidden) return
-  wakes.forEach((wake, id) => { if (wake?.due) { wakes[id] = null; hear({ Awake: { id } }) } })
+  wakes.forEach((wake, id) => { if (wake?.due && (!document.hidden || id === WAKE_NEXT)) { wakes[id] = null; hear({ Awake: { id } }) } })
 }
 document.addEventListener('visibilitychange', wakeUp)
 const jobs = {

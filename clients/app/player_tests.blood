@@ -43,7 +43,7 @@ fn wishes(mut a: App) -> Vec<str> {
             .Keep { text } => out.push("keep $text")
             .FullScreen { on } => out.push("full $on")
             .Sound { stream } => out.push("sound $stream")
-            .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
+            .Stage { .. } | .Unstage | .Save { .. } | .Forget | .Wake { .. } | .Listen { .. } | .LookAround | .Picture { .. } | .Peek { .. } | .Unpeek | .Ready { .. } | .Unready | .Only { .. } | .Take { .. } | .Halt | .Leave { .. } | .Pack { .. } | .Put { .. } | .Read { .. } | .Gather { .. } | .Browse { .. } | .Copy { .. } | .Drop { .. } | .Decode { .. } | .Shelve { .. } | .Recall { .. } | .Libraries { .. } => {}
         }
     }
     out
@@ -233,7 +233,28 @@ test "subtitles start with the usual one and change only when picked" {
     press(mut a, .Subtitles)
     press(mut a, .Subtitle(.None))
     let last = wishes(mut a)
-    assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles.is_empty()
+    assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles == "off"
+}
+
+test "picture subtitles switch at the current time and only after decoding succeeds" {
+    let a = watching(0.0, FILE.replace("\"DisplayTitle\":\"Pictures\"", "\"DisplayTitle\":\"Pictures\",\"DeliveryMethod\":\"Encode\""))
+    a.host.stages = true
+    a.hear(.Media { now: .Playing, at: 1.0 })
+    heard(mut a)
+    press(mut a, .Subtitle(.Some(2)))
+    let (id, _, _, _, _) = request(mut a)
+    a.hear(.Media { now: .Playing, at: 2.0 })
+    assert a.player.going && !a.player.waiting && a.player.at == 2.0 && on_now(a) == "English"
+    a.hear(.Reply { id, status: 200, body: STREAM })
+    assert a.take().any({ d => d is .Stage { hls: true, .. } })
+    a.hear(.Staged { ok: false })
+    assert a.player.direct && a.player.going && on_now(a) == "English"
+    press(mut a, .Subtitle(.Some(2)))
+    let (again, _, _, _, _) = request(mut a)
+    a.hear(.Reply { id: again, status: 200, body: STREAM })
+    a.hear(.Media { now: .Playing, at: 4.0 })
+    a.hear(.Staged { ok: true })
+    assert !a.player.direct && a.player.going && a.player.at == 4.0 && on_now(a) == "Pictures"
 }
 
 test "simultaneous subtitle layers show each line once and keep their own end times" {
@@ -438,7 +459,7 @@ test "subtitles start as the server says, or else in the language that was on la
     assert on_now(a) == "English"
     press(mut a, .Subtitles)
     press(mut a, .Subtitle(.None))
-    assert on_now(a) == "" && a.likes.subtitles == ""
+    assert on_now(a) == "" && a.likes.subtitles == "off"
 }
 
 test "a library that is added in the end leaves a film alone" {
