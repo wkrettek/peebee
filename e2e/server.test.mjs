@@ -2176,7 +2176,13 @@ describe('watching together', 60000, ({ test, before, after }) => {
   })
   const anon = async () => [(await api.anon().get('/SyncPlay/List', { anonymous: true })).status]
   test('SYNC-7 whoever closes the app is out of the group', async () => {
-    const g = await playing(3, 50), more = await listen(guest); b.w.close()
+    const g = await playing(3, 50), more = await listen(guest)
+    // The socket may be open before the server has added it to the session.
+    let answered = false
+    more.w.addEventListener('message', m => { if (JSON.parse(m.data).MessageType === 'KeepAlive') answered = true })
+    more.w.send('{"MessageType":"KeepAlive"}')
+    await until('the second socket to answer', () => answered, 10000)
+    b.w.close()
     await sleep(500) // sleep: nothing says that he stayed, over his other connection
     assert.equal((await a.groups())[0].Participants.length, 2)
     b = more; await b.go('Join', { GroupId: g }); a.heard.length = 0; b.w.close(); assert.equal((await a.next('UserLeft')).Data, 'marlin'); assert.deepEqual((await a.groups())[0].Participants, [USER])

@@ -215,7 +215,7 @@ e1c058939a437d45 SYNC-4 the others wait for whoever has to load, joins or leaves
 9e9690e19696448d DIFF-730 someone whom the others needn't wait for has to load
 b270f9c22bfe1ced SYNC-5 DIFF-731 the list of a group
 dbcdb7f6d1117577 SYNC-6 who may watch together, and what
-a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
+fa3a5091dfd3b4b5 SYNC-7 whoever closes the app is out of the group
 efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 9db6fd1d08bf647d LIVE-2 keeping it open
