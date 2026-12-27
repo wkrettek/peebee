@@ -907,7 +907,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Recently added" and "Everything". A row with nothing in it is not shown. "Continue watching" has what was begun, and after it the next episodes. An episode that was begun is in it once. "Playlists" and "Collections" have a button as soon as there is one to see. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Recently added" and "Everything". A row with nothing in it is not shown. "Continue watching" has what was begun, and after it the next episodes. An episode that was begun is in it once. "Recently added" takes a single row. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
 | APP-1116 | "Play all" plays a playlist or a collection from its first film to its last, each from its beginning, and a full screen stays full. A show in it stands for all its episodes. After the last one, or after "Back", the list returns. |
 | APP-1117 | "Add to a list" on the page of a film or an episode shows the playlists that this person may change, and for administrators the collections, each with a tick if it is in there. Pressing one puts it in or takes it out at once, and a refusal brings the tick back and says so. A new playlist can be made there, with the film in it. Everybody here can see it, unless "Only I can see it" is on. |
@@ -1028,7 +1028,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
 | APP-12206 | The main button stands out on each screen. It is "Sign in", "Create account", "Add library" once a folder is chosen, or a strawberry red "Play" with white letters on a film or episode. For a film or episode already begun, "Resume" is gold, "Play" is secondary and the bar shows progress in red. Each action's words are centered and shown in full. Whole buttons move to the next line when needed. |
-| APP-12208 | In "Continue watching", one press on the picture goes on playing where it was left. The name below it opens the page, and beside that is how much is left ("42 min left"). |
+| APP-12208 | In "Continue watching", one press on the picture goes on playing where it was left. The name below it opens the page, and beside that is how much is left ("42 min left"). The picture is named "Resume" or "Play" with the full title. Episode captions show the series and episode number once. |
 | APP-12209 | "Everything" has all films and shows, A to Z, and can be sorted and filtered like a library. |
 | APP-5320 | Home has one "Settings" button. "Account" shows the signed-in name, "Change password" and "Sign out". Only administrators see "Server" with "Users", "Add library" and "Plugins". |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |

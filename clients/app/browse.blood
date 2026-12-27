@@ -313,7 +313,7 @@ fn App.want_posters(mut a: App, across: u64) {
             } else {
                 let all = a.going_on()
                 for n in 0..std.num.min(all.len(), a.going_shown(a.wide)) { need.push(all[n].glimpse()) }
-                if a.shelf("latest") is .Some(s) { for n in 0..std.num.min(new_shown(across), s.items.len()) { need.push(s.items[n].poster.clone()) } }
+                if a.shelf("latest") is .Some(s) { for n in 0..std.num.min(across, s.items.len()) { need.push(s.items[n].poster.clone()) } }
                 if a.shelf("all") is .Some(s) {
                     let end = std.num.min(a.upto * across, s.items.len())
                     for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }

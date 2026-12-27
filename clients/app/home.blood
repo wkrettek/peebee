@@ -2,11 +2,9 @@
 namespace peebee.app
 
 /// The pictures of what to go on with are at least this wide.
-const WIDE_MIN: f32 = 290.0
+const WIDE_MIN: f32 = 264.0
 /// What stands under such a picture: a name and a line.
 const UNDER_H: f32 = 44.0
-/// From here on, the libraries and the search box have room beside the logo.
-const ROOMY: f32 = 900.0
 const LOGO: f32 = 36.0
 /// In the address of a wide picture, by which the hosts know its shape too.
 const WIDE_MARK: str = "&wide"
@@ -14,6 +12,7 @@ const WIDE_MARK: str = "&wide"
 const SIGN_PLAY: u32 = 2_000_000_002
 const SIGN_FAR: u32 = 2_000_000_003
 const SIGN_GONE: u32 = 2_000_000_004
+const SIGN_RESUME: u32 = 2_000_000_005
 
 /// The list of everything has no library, so its sorting and filters are kept under this name.
 const EVERYTHING: str = ""
@@ -63,8 +62,6 @@ fn wide_across(width: f32) -> (u64, f32) {
 }
 /// Two lines of them, or three on a phone, until all are asked for.
 fn App.going_shown(a: App, across: u64) -> u64 { if a.more { std.u64.MAX } else { across * (if across == 1 { 3u64 } else { 2u64 }) } }
-/// One line of what is new, or two where only few fit.
-fn new_shown(across: u64) -> u64 { if across < 4 { across * 2 } else { across } }
 
 /// The lines of controls in home's list, and how many come before those of everything.
 fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
@@ -87,7 +84,7 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
         out.push(names)
     }
     if shown < all.len() { out.push([rows.child("resume").child("more")]) }
-    a.lines_of("latest", rows.child("latest").child("cards"), new_shown(a.across), mut out)
+    a.lines_of("latest", rows.child("latest").child("cards"), a.across, mut out)
     if a.shelf("all") is .Some(s) && !s.items.is_empty() { for key in ["sort", "filter"] { if key == "sort" { out.push([]) }
         let last = out.len() - 1
         out[last].push(rows.child("all").child("choose").child(key).child("open"))
@@ -102,7 +99,7 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         home_top(a, t, mut v)
         note(a, t, mut v)
         if a.finding {
-            quiet(mut v, "finding", "Looking for what is in the new library…", t)
+            quiet(mut v, "finding", "Scanning library…", t)
             v.describe(0, STATUS)
         }
         rows(a, t, mut v)
@@ -114,11 +111,16 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let names: Vec<str> = []
     for x in a.views { names.push(x.name.clone()) }
     let width = v.width() - 2.0 * EDGE
-    let roomy = v.width() >= ROOMY
     let tell = a.reports()
-    let right = button_width(mut v, "Settings") + BESIDE + (if tell { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
-    let beside = width - LOGO - right - 2.0 * BESIDE - 220.0
-    let fits = roomy && on_lines(mut v, names, beside).len() <= 1
+    let right = button_width(mut v, "Settings") + (if tell { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
+    // Search sits beside the logo whenever it has at least 150 points. Only wrap whole buttons.
+    let room = width - LOGO - 1.0 - right - 4.0 * BESIDE
+    let roomy = room >= 150.0
+    let libs: f32 = 0.0
+    for name in names { libs += button_width(mut v, name) + BESIDE }
+    let fits = room >= libs + 168.0
+    let search = std.num.min(220.0, room - (if fits { libs } else { 0.0 }))
+    let beside = room - search - BESIDE
     v.row("top", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
         logo(a, mut v, "logo", LOGO)
         // The logo says where one is, and this says it to who can't see that.
@@ -126,7 +128,7 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.describe(0, HEADING)
         if fits && !names.is_empty() { libraries(a, names, beside, t, mut v) }
         v.space()
-        if roomy { search_box(a, 220.0, t, mut v) }
+        if roomy { search_box(a, search, t, mut v) }
         if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
         button(mut v, "settings", "Settings", .OpenSettings)
     }
@@ -180,7 +182,7 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         if a.shelf("latest") is .Some(s) && !s.items.is_empty() {
             v.col("latest", ui.Box { gap: 12.0 }) { mut v =>
                 heading(mut v, "title", "Recently added")
-                cards(a, "cards", first(s.items, new_shown(across(v.width()))), 0, std.u64.MAX, 0, t, mut v)
+                cards(a, "cards", first(s.items, across(v.width())), 0, std.u64.MAX, 0, t, mut v)
             }
         }
         let .Some(s) = a.shelf("all") else { return }
@@ -222,10 +224,10 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
             let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND })
-            v.button_box("open", "${if i.position > 0 { "Go on with" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
+            v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
             wide_picture(a, i, w, h, t, mut v)
             v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
-                play_sign(a, 40.0, mut v)
+                play_sign(a, 40.0, i.position > 0, mut v)
                 if i.position > 0 && i.ticks > 0 { progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v) }
             }
         }
@@ -247,19 +249,15 @@ fn going_words(i: Item) -> str {
     if i.position > 0 && i.ticks > i.position { words.push("${length(i.ticks - i.position)} left") }
     else if !i.series.is_empty() { words.push("Next episode") }
     if !i.series.is_empty() {
-        if !i.spot.is_empty() { words.push(i.spot.clone()) }
-        words.push(i.title.clone())
+        words.push(if i.spot.is_empty() { i.title.clone() } else { i.spot.clone() })
     } else if i.year is .Some(y) { words.push("$y") }
     std.text.join(words, " · ")
 }
 
-/// A picture as wide as the card, or where there is none the poster in the middle of it, or else the title.
+/// Fill the card with the wide picture. Until it arrives, show the title.
 fn wide_picture(a: App, i: Item, w: f32, h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-        let glimpse = i.glimpse()
-        if glimpse == i.poster {
-            if poster(a, i.poster, (h * 2.0 / 3.0).floor(), h, mut v) { return }
-        } else if poster(a, glimpse, w, h, mut v) { return }
+        if poster(a, i.glimpse(), w, h, mut v) { return }
         let font = ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center)
         let words = wrap(mut v, if i.series.is_empty() { i.title.clone() } else { i.series.clone() }, font, w - 40.0, 3)
         for n in 0..words.len() {
@@ -269,15 +267,15 @@ fn wide_picture(a: App, i: Item, w: f32, h: f32, t: ui.Theme, mut v: ui.View<Msg
     }
 }
 
-fn play_sign(a: App, size: f32, mut v: ui.View<Msg>) {
+fn play_sign(a: App, size: f32, resume: bool, mut v: ui.View<Msg>) {
     if a.host.overlays {
-        v.surface("sign", SIGN_PLAY, .Fixed(size), .Fixed(size))
+        v.surface("sign", if resume { SIGN_RESUME } else { SIGN_PLAY }, .Fixed(size), .Fixed(size))
         v.decorative()
         return
     }
-    v.stack("sign", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(NIGHT, 0.82)), radius: size / 2.0 }) }) { mut v =>
+    v.stack("sign", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(if resume { ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18) } else { paint(STRAWBERRY) }), radius: size / 2.0 }) }) { mut v =>
         v.canvas_static("triangle", ui.Size { w: size, h: size }) { mut c =>
-            c.tri_solid(ui.canvas.Pt.new(size * 0.39, size * 0.29), ui.canvas.Pt.new(size * 0.73, size * 0.5), ui.canvas.Pt.new(size * 0.39, size * 0.71), paint(BREAD), 0)
+            c.tri_solid(ui.canvas.Pt.new(size * 0.39, size * 0.29), ui.canvas.Pt.new(size * 0.73, size * 0.5), ui.canvas.Pt.new(size * 0.39, size * 0.71), if resume { paint(INK) } else { paint(0xffffff) }, 0)
         }
         v.decorative()
     }

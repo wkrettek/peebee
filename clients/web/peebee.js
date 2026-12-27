@@ -93,7 +93,8 @@ let lastPicture = 0
 pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
 // What home draws over its wide pictures, which would hide it on the canvas: `SIGN_PLAY` and what follows it in app/home.blood.
 const drawn = (size, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none">${inside}</svg>`)}`
-const signs = [drawn(40, '<circle cx="20" cy="20" r="20" fill="#0f1d1d" opacity=".82"/><path d="M16 12L29 20L16 28Z" fill="#fbebcb"/>'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`))]
+const playSign = (face, ink) => drawn(40, `<circle cx="20" cy="20" r="20" fill="${face}"/><path d="M16 12L29 20L16 28Z" fill="${ink}"/>`)
+const signs = [playSign('#dd2144', '#fff'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`)), playSign('#ecb263', '#2b1a16')]
 signs.forEach((src, n) => pictures.set(2_000_000_002 + n, Object.assign(new Image(), { src, className: 'sign' })))
 // The canvas renderer in the browser doesn't draw strokes. Use the same points as the window.
 const mark = 2_000_000_100, dimMark = 2_000_000_150
