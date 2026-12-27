@@ -186,7 +186,8 @@ if (CLIENT === 'native') {
     try {
       await app.fill('Name', USER)
       for (const port of [8096, 8101, 8105]) {
-        const d = await at(port); await app.fill('Server', 'localhost'); await app.fill('Password', 'wrong'); const from = Date.now(); await app.click('Sign in', 'button'); await app.see('Wrong name or password'); assert.ok(Date.now() - from < 4000, `${Date.now() - from} ms`)
+        const d = await at(port); await app.fill('Server', 'localhost'); await app.gone('Wrong name or password', 2000)
+        await app.fill('Password', 'wrong'); const from = Date.now(); await app.click('Sign in', 'button'); await app.see('Wrong name or password'); assert.ok(Date.now() - from < 4000, `${Date.now() - from} ms`)
         assert.equal((await app.find('Server', 'textbox')).value, `http://localhost:${port}`); await shut(d)
       }
     } finally { for (const c of ends) c.destroy(); await new Promise(r => mute.close(r)) }

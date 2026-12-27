@@ -950,10 +950,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     match move msg {
         .Server(c) => {
-            let _ = a.server.apply_change(c)
-            // What was found belongs to what was typed before.
-            if a.hunting { a.note = "" }
-            a.stop_hunting()
+            // Neither the old server's error nor its retry belongs to the new address.
+            if a.server.apply_change(c) is .Changed {
+                a.note = ""
+                a.failed = []
+                a.stop_hunting()
+            }
         }
         .Choose(address) => if a.screen() is .SignIn { a.choose(address) }
         .Further(n) => a.further = n

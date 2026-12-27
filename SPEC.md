@@ -858,7 +858,7 @@ the name a screen reader gives, and the tests find controls by them.
 |---|---|
 | APP-1 | With no saved sign-in, the first screen has a centered form with "Name", "Password" and "Sign in". The native client also has "Server". The web client uses the server it came from. |
 | APP-2 | The password is never shown, on screen or to a screen reader. |
-| APP-3 | A wrong name or password shows "Wrong name or password", keeps the name, and stays there. |
+| APP-3 | A wrong name or password shows "Wrong name or password", keeps the name, and stays there. Editing the server address clears the previous server’s error and retry button. |
 | APP-4 | If the server can't be reached, "Can't reach the server" appears with "Try again". The client doesn't freeze or close. |
 | APP-5 | After signing in, closing and reopening the client goes straight to the home screen. |
 | APP-6 | "Sign out" returns to the sign-in screen, ends the token on the server, and is remembered after reopening. |
