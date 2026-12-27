@@ -1,5 +1,6 @@
 // Asks real Jellyfin and Peebee the same random questions and compares every field of the answers.
 //   e2e/run.sh compare [--for SECONDS] [--seed N] [--only /Items] [--rude] ["/Items?limit=2" ...]
+//   e2e/run.sh compare --lists [--for SECONDS] [--seed N]   the same for playlists, collections, and what is said about films
 //   e2e/run.sh compare --kid [--for SECONDS] [--seed N]   as someone with limits, which depend on the seed
 //   e2e/run.sh compare --changes [--for SECONDS] [--seed N]   the same random changes to both, and then what they know
 // Questions are made from Jellyfin's description of its API, for the calls that Peebee answers. Each find is
@@ -12,10 +13,10 @@ import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Api, MEDIA } from '../lib.mjs'
 import { description } from '../apps/description.mjs'
-import { CHANGED, IGNORED, KNOWN, SKIP } from './known.mjs'
+import { CHANGED, IGNORED, KNOWN, LISTED, SKIP } from './known.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url)), args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
-const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), taken = n => args.includes(n) && !!args.splice(args.indexOf(n), 1), rude = taken('--rude'), changes = taken('--changes'), kid = taken('--kid')
+const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), taken = n => args.includes(n) && !!args.splice(args.indexOf(n), 1), rude = taken('--rude'), changes = taken('--changes'), kid = taken('--kid'), lists = taken('--lists')
 let r = seed >>> 0; const random = n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n }, pick = a => a[random(a.length)]
 const doc = description()
 
@@ -38,7 +39,7 @@ for (const b of both) {
   const all = [...(await b.api.get(`/UserViews?userId=${b.api.userId}`)).json.Items, ...(await b.api.items('recursive=true&fields=Path')).Items]
   for (const i of all) { const name = `@${i.Type}:${i.Type === 'Season' ? `${i.SeriesName}/${i.IndexNumber}` : i.Name}`; b.names.set(i.Id, name); b.ids.set(name, i.Id) }
   const s = n => b.ids.get(n); let at = 0
-  if (changes) continue
+  if (changes || lists) continue
   // What people write about films, so that there is something to filter and to forbid.
   let k = 0; for (const n of b.ids.keys()) {
     if (!/^@(Movie|Series):/.test(n) || k++ % 4 === 3) continue
@@ -173,9 +174,79 @@ async function compareChanges() {
   }
   console.log(`\n${asked} days compared, ${finds.size} kinds of difference (seed ${seed})`)
 }
+// ---- Lists ----
+const PUT = ['@Movie:An Early Tide (1999)', '@Movie:The Amber Coast (1984)', '@Movie:Kelp (2020)', '@Movie:Nameless', '@Episode:Abyss S01E01', '@Episode:Abyss S03E01', '@Series:Abyss', '@Season:Fin Tales/1'], SAID = PUT.slice(0, 4)
+const NAMES = ['Qx one', 'Qx two', 'qx TWO', 'Qx (1999)', 'The Qx', 'Éqx & co'], some = (l, n) => Array.from({ length: random(n + 1) }, () => pick(l))
+/// Something to do with lists. `@0` and `@1` are playlists, and `@2` is a collection; `entry` is a place in one.
+function listChange() {
+  const l = `@${random(3)}`, set = l === '@2', u = 'userId=@User', ids = some(PUT, 3), of = pick(SAID)
+  return pick([
+    ...Array(3).fill(set ? { make: l, call: ['POST', `/Collections?name=${encodeURIComponent(pick(NAMES.slice(0, 5)))}&ids=${ids.join()}`] } : { make: l, call: ['POST', '/Playlists', { Name: pick(NAMES), Ids: ids, UserId: '@User', MediaType: 'Video' }] }),
+    ...Array(4).fill(set ? { call: ['POST', `/Collections/${l}/Items?ids=${ids.concat(pick(PUT)).join()}`] } : { call: ['POST', `/Playlists/${l}/Items?ids=${ids.concat(pick(PUT)).join()}&${u}`] }),
+    ...Array(2).fill(set ? { call: ['DELETE', `/Collections/${l}/Items?ids=${pick(PUT)}`] } : { entry: random(4), call: ['DELETE', `/Playlists/${l}/Items?entryIds=@entry`] }),
+    ...set ? [] : Array(3).fill({ entry: random(4), call: ['POST', `/Playlists/${l}/Items/@entry/Move/${random(5)}`] }),
+    ...set ? [] : [{ call: ['POST', `/Playlists/${l}`, { Name: pick(NAMES) }] }, { call: ['POST', `/Playlists/${l}`, { Ids: ids }] }],
+    { call: ['POST', `/UserFavoriteItems/${l}?${u}`] }, { call: ['POST', `/UserPlayedItems/${l}?${u}`] }, { call: ['DELETE', `/UserPlayedItems/${l}?${u}`] }, { call: ['POST', `/UserPlayedItems/${pick(PUT)}?${u}`] }, { call: ['DELETE', `/Items/${l}`] },
+    ...Array(3).fill({ say: of, more: pick([{ Name: pick(NAMES) }, { Genres: some(['Drama', 'drama', 'Sea'], 2) }, { Tags: some(['wet', 'dry'], 2) }, { OfficialRating: pick(['R', 'G', '']) }, { ProductionYear: pick([1999, 2001, null]) }, { Overview: pick(['Of water.', '']) }, { CommunityRating: pick([7.5, null]) }, { ForcedSortName: pick(['zz', 'aa', '']) }, { PremiereDate: pick(['1999-05-01T00:00:00.0000000Z', null]) }, { Studios: some([{ Name: 'Reef House' }, { Name: 'Kelp' }], 2) }, { People: some([{ Name: 'Ann Eel', Type: 'Actor', Role: 'Cod' }, { Name: 'Bo Ray', Type: 'Director' }], 2) }]) }),
+  ])
+}
+const tell = c => c.say ? `say of ${c.say}: ${JSON.stringify(c.more)}` : `${c.make ? `${c.make} = ` : ''}${spell(c.call)}${c.entry === undefined ? '' : ` (entry ${c.entry})`}`
+const FIRST = new Map()
+async function doLists(b, list) {
+  const slot = new Map(), said = [], u = `userId=${b.api.userId}`, put = s => fill(b, s.replace(/@([0-2])(?=[/?"]|$)/g, (_, n) => slot.get(+n) ?? '0123456789abcdef0123456789abcdef'))
+  const entries = async id => (await b.api.get(`/Playlists/${id}/Items?${u}`)).json?.Items ?? []
+  for (const c of list) {
+    if (c.say) { const id = b.ids.get(c.say), now = (await b.api.get(`/Items/${id}?${u}`)).json; said.push((await b.api.post(`/Items/${id}`, { ...now, ...c.more, ...c.more.Genres ? { GenreItems: c.more.Genres.map(Name => ({ Name })) } : {} })).status); continue }
+    let [method, path, body] = c.call; path = put(decodeURIComponent(path))
+    if (c.entry !== undefined) { const id = path.match(/Playlists\/(\w+)/)[1]; path = path.replace('@entry', (await entries(id))[c.entry]?.PlaylistItemId ?? '0123456789abcdef0123456789abcdef') }
+    // One of the same name would take the old one's place there: DIFF-752.
+    if (c.make && slot.has(+c.make[1])) { await b.api.del(`/Items/${slot.get(+c.make[1])}`); slot.delete(+c.make[1]) }
+    const r = await b.api.call(method, encodeURI(path), body && JSON.parse(put(JSON.stringify(body)))); said.push(r.status)
+    if (c.make && r.json?.Id) slot.set(+c.make[1], r.json.Id.replaceAll('-', ''))
+  }
+  return { slot, said }
+}
+async function knownLists(b, slot) {
+  const u = `userId=${b.api.userId}`, o = {}, name = i => b.names.get(i.Id) ?? ([...slot].find(([, id]) => id === i.Id)?.[0] ?? i.Name), brief = i => ({ Name: i.Name, SortName: i.SortName, Overview: i.Overview || undefined, Tags: i.Tags, Genres: i.Genres, Studios: i.Studios?.map(s => s.Name), People: i.People?.map(p => `${p.Name} ${p.Type} ${p.Role ?? ''}`), OfficialRating: i.OfficialRating || undefined, CommunityRating: i.CommunityRating ?? undefined, ProductionYear: i.ProductionYear, PremiereDate: i.PremiereDate })
+  for (const [n, id] of slot) {
+    const r = await b.api.get(`/Items/${id}?${u}`); if (r.status !== 200) { o[`@${n}`] = r.status; continue }
+    const i = r.json, inside = (await b.api.get(n === 2 ? `/Items?${u}&parentId=${id}` : `/Playlists/${id}/Items?${u}`)).json?.Items
+    o[`@${n}`] = { Name: i.Name, Type: i.Type, ChildCount: i.ChildCount, MediaType: i.MediaType, Played: i.UserData?.Played, IsFavorite: i.UserData?.IsFavorite, UnplayedItemCount: i.UserData?.UnplayedItemCount, inside: inside?.map(name).join(', ') }
+  }
+  o.playlists = (await b.api.get(`/Items?${u}&recursive=true&includeItemTypes=Playlist&sortBy=SortName`)).json.Items.map(i => i.Name).join(', '); o.collections = (await b.api.get(`/Items?${u}&recursive=true&includeItemTypes=BoxSet&sortBy=SortName`)).json.Items.map(i => i.Name).join(', ')
+  for (const n of SAID) o[n] = brief((await b.api.get(`/Items/${b.ids.get(n)}?${u}`)).json)
+  o.order = (await b.api.get(`/Items?${u}&recursive=true&includeItemTypes=Movie&sortBy=SortName`)).json.Items.map(name).join(', '); o.found = (await b.api.get(`/Items?${u}&recursive=true&includeItemTypes=Movie&searchTerm=qx`)).json.Items.map(name).sort().join(', '); o.drama = (await b.api.get(`/Items?${u}&recursive=true&includeItemTypes=Movie&genres=Drama`)).json.Items.map(name).sort().join(', ')
+  return o
+}
+async function afterLists(list) {
+  asked++
+  const made = await Promise.all(both.map(async b => {
+    // From the same beginning: no lists, and the films as they were found.
+    const u = `userId=${b.api.userId}`
+    for (const i of (await b.api.get(`/Items?${u}&recursive=true&includeItemTypes=Playlist,BoxSet`)).json.Items) { await b.api.del(`/UserFavoriteItems/${i.Id}?${u}`); await b.api.del(`/Items/${i.Id}`) }
+    for (const n of SAID) { const key = `${b.target} ${n}`, id = b.ids.get(n); if (!FIRST.has(key)) FIRST.set(key, (await b.api.get(`/Items/${id}?${u}`)).json); else if (b.dirty?.has(n)) await b.api.post(`/Items/${id}`, { ...FIRST.get(key), ForcedSortName: '', Genres: [], GenreItems: [], Studios: [], People: [], Tags: [], Overview: '', OfficialRating: '' }) }
+    b.dirty = new Set(list.map(c => c.say).filter(Boolean)); for (const n of PUT) await b.api.watched(b.ids.get(n), false)
+    return doLists(b, list)
+  }))
+  const bad = made[0].said.flatMap((s, i) => s === made[1].said[i] ? [] : [['status', `${s} | ${made[1].said[i]} for ${tell(list[i])}`]])
+  let found; for (let i = 0; i < 8; i++) { const [x, y] = await Promise.all(both.map((b, k) => knownLists(b, made[k].slot))); found = differ(x, y); if (!found.length) break; await new Promise(d => setTimeout(d, 200)) }
+  return [...bad, ...found].filter(([w, what]) => !LISTED.some(k => k.where.test(w) && (!k.what || k.what.test(what)) && (!k.done || list.some(c => k.done.test(tell(c))))))
+}
+async function compareLists() {
+  const seen = new Set()
+  for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
+    let list = Array.from({ length: 1 + random(7) }, listChange); if (!(await afterLists(list)).length) continue
+    for (let i = 0; i < list.length;) { const less = list.toSpliced(i, 1); if ((await afterLists(less)).length) list = less; else i++ }
+    const left = await afterLists(list); if (!left.length) continue
+    const key = left.map(([w]) => w.replace(/@(\w+):[^.]*/, '$1')).join() + list.map(c => c.say ? `say ${Object.keys(c.more)}` : `${c.call[0]} ${c.call[1].replace(/@\w+:[^,?/&]*/g, '').replace(/\?.*|\d/g, '')}`).join()
+    if (seen.has(key)) continue
+    seen.add(key); finds.set(key, list); process.exitCode = 1; console.log(`\n${list.map(tell).join('\n')}\n${left.slice(0, 6).map(([w, what]) => `   ${w}: ${what}`).join('\n')}`)
+  }
+  console.log(`\n${asked} evenings compared, ${finds.size} kinds of difference (seed ${seed})`)
+}
 const finds = new Map(), show = (q, where, what) => console.log(`\n${text(q)}\n   ${where}: ${what}`)
 try {
-  if (changes) await compareChanges(); else if (args.length) for (const s of args) { const q = parse(s); console.log(`\n${s}`); for (const [w, what] of await ask(q)) console.log(`   ${w}: ${what}`) } else {
+  if (changes) await compareChanges(); else if (lists) await compareLists(); else if (args.length) for (const s of args) { const q = parse(s); console.log(`\n${s}`); for (const [w, what] of await ask(q)) console.log(`   ${w}: ${what}`) } else {
     console.log(`seed ${seed}${rude ? ', rude' : ''}: ${calls.length} calls, ${labels.length} items`)
     const end = Date.now() + seconds * 1000
     while (Date.now() < end) {

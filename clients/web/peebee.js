@@ -49,10 +49,11 @@ function framed(url, id) {
 }
 const jobs = {
   ...film.jobs,
-  async Fetch({ id, method, url, auth, body }) {
+  async Fetch({ id, method, url, auth, body, within }) {
     let status = 0, text = ''
     try {
-      const res = await fetch(url, { method, headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body || undefined, cache: 'no-store', keepalive: leaving })
+      const signal = within && !leaving ? AbortSignal.timeout(within) : undefined
+      const res = await fetch(url, { method, signal, headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body || undefined, cache: 'no-store', keepalive: leaving })
       text = await res.text()
       status = res.status
     } catch { status = 0 }
@@ -207,7 +208,9 @@ function work() {
   for (const job of take('app_todo') ?? []) {
     // One variant of the app's `Do`: {"Fetch":{...}}, or just "Forget" when it carries nothing.
     const [name, data] = typeof job === 'string' ? [job, {}] : Object.entries(job)[0]
-    queueMicrotask(() => jobs[name](data))
+    // Start the last requests before the browser tears the page down.
+    if (leaving && name === 'Fetch') jobs.Fetch(data)
+    else queueMicrotask(() => jobs[name](data))
   }
 }
 // The host only makes buttons for what is in the window. When the one with the focus leaves it, the app
@@ -281,6 +284,13 @@ function deviceId() {
 const browser = () => (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\//)?.[1] ?? 'Browser').replace('Edg', 'Edge')
 
 try {
+  // The host closes the app on pagehide. Give it a chance to save the place first.
+  addEventListener('pagehide', () => {
+    if (!ui || ui.dead) return
+    leaving = true
+    give('app_hear', 'Closing')
+    work()
+  })
   const app = await start({ captureScroll: true, onFrame })
   ;({ ui, send, announce } = app)
   // Where this tab was before a reload, or where the address leads.
@@ -305,7 +315,6 @@ try {
     // Held down, it goes on through a list, and louder, but a film moves once.
     if (!playing || !e.repeat || /Up|Down/.test(e.key)) send(EV.key, 0, key)
   }, true)
-  addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })
   // Another tab signed out or in. Tabs are one device to the server, so that ended this tab's sign-in too.
   addEventListener('storage', () => { if (read('peebee.saved') !== mine) location.reload() })

@@ -237,7 +237,8 @@ fn brand(a: App, words: str, mut v: ui.View<Msg>) {
         }
         return
     }
-    let big = v.height() >= (if a.screen() is .Welcome { 740.0 } else { 640.0 }) && !a.busy_first()
+    let room = if a.servers.open { width(mut v, words, ui.Font.sized(34.0, ui.FACE_BOLD)) <= v.width() - 2.0 * EDGE } else { !a.busy_first() }
+    let big = v.height() >= (if a.screen() is .Welcome { 740.0 } else { 640.0 }) && room
     v.col("brand", ui.Box { w: .Fill, align: .Center, gap: if big { 14.0 } else { 8.0 }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if big { 14.0 } else { 4.0 }, specified: true } }) { mut v =>
         logo(a, mut v, "logo", if big { 96.0 } else { 56.0 })
         say(mut v, "title", words, ui.Style { font: ui.Font.aligned(if big { 34.0 } else { 26.0 }, ui.FACE_BOLD, .Center), color: .Some(look().text) })
@@ -254,7 +255,6 @@ fn App.sign_in_list(a: App) -> ui.Id {
 }
 
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.key(.Enter, ui.Mods {}, .Enter)
     if !a.asks_server() { return sign_in_form(a, t, page, mut v) }
     // The way back to the other servers stays above the form, also while it scrolls.
     v.key(.Escape, ui.Mods {}, .SwitchServer)
@@ -276,13 +276,16 @@ fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 else {
                     caption(mut v, "server-is", "Server", t)
                     v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
+                    v.on_key(.Enter, ui.Mods {}, .Enter)
                     servers(a, t, mut v)
                 }
             }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             v.spacer("before", .Fill, .Fixed(6.0))
             wide_button(mut v, "go", "Sign in", .SignIn)
             // Leave room for an answer, including Try again, so the fields and button stay put.

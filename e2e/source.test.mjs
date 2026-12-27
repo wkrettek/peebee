@@ -33,6 +33,12 @@ describe('the film\'s bytes', { concurrency: false }, () => {
   after(() => rmSync(dir, { recursive: true, force: true }))
   test('APP-3509 each kind of trouble by itself, and all of them at random', async () => {
     for (const f of [mp4, mkv]) await through(f, async door => { right(await jumps(f, `${door.url}/film`, '--jumps 100 --seed 1')); assert.ok(door.log.length <= 101, `${door.log.length} requests for 100 jumps`) })
+    // Nor does a press on the slider cost another place in the file, only to find out that no key frame is near enough. Each is the first jump, before anything is here.
+    for (const f of [mp4, mkv]) for (const to of [22_000_000, 37_900_000]) {
+      const asked = []
+      for (const how of ['', ' --loose 1']) await through(f, async door => { right(await jumps(f, `${door.url}/film`, `--jumps 1 --to ${to} --seed 1${how}`)); asked.push(door.log.length) })
+      assert.ok(asked[1] <= asked[0], `${asked[1]} requests for a press, and ${asked[0]} for a key`)
+    }
     // It goes on from the byte where the line broke, and asks for nothing twice.
     for (const how of [{ after: 200000, cut: true }, { after: 5000, cut: true }, { refuse: 503 }, { late: 700 }, { rate: 1e6 }]) await through(mp4, async door => {
       door.next(how); right(await jumps(mp4, `${door.url}/film`, '--jumps 1 --to 1 --seed 1')); if (how.cut) assert.deepEqual([door.log[0].given, door.log[1].from], [how.after, how.after]); if (how.refuse) assert.equal(door.log[1].from, 0)

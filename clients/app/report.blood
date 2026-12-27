@@ -33,6 +33,8 @@ struct Complaint {
     id: str = "", url: str = "", copy: str = ""
     /// What would go out, once somebody asked to see it.
     preview: str = ""
+    /// Only this request may change the box. A reply to an older Send can still go in the outbox.
+    turn: u64 = 0
     after: After = .Nothing
 }
 
@@ -129,12 +131,17 @@ fn App.keep_token(mut a: App, gone: bool) {
 }
 fn App.token_kept(mut a: App, gone: bool, status: u64) {
     if status != 204 {
-        a.report.said = if status == 0 { "Can't reach the server" } else { "The server didn't take it. Is all of the token there?" }
+        a.report.said = if status == 0 { "Can't reach the server" } else { "Couldn’t save the token. Check that you copied all of it." }
         return
     }
     a.report.able = !gone
     a.report.said = if gone { "The server has no token any more." } else { "The server sends reports by itself now." }
     if a.report.stage is .Token { a.report.stage = .Writing }
+}
+
+fn Complaint.edited(mut r: Complaint) {
+    r.preview = ""
+    if r.stage is .Writing { r.turn = 0 }
 }
 
 fn App.gather(mut a: App, after: After) {
@@ -162,11 +169,14 @@ fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move
         if !a.ours { return a.draft(after, words, .Some(facts)) }
         std.json.encode<Long>(Long { id, text: words, details: true, item, app: facts })
     }
+    // Keep the original request number even if the app has to ask again after reconnecting.
+    let turn = a.last_id + 1
+    a.report.turn = turn
     match after {
-        .Show => a.ask(.Preview, "POST", "/Peebee/Report/Preview", body)
+        .Show => a.ask(.Preview { turn }, "POST", "/Peebee/Report/Preview", body)
         .Send => {
             a.report.stage = .Sending
-            a.ask(.Reported { body: body.clone() }, "POST", "/Peebee/Report", body)
+            a.ask(.Reported { turn }, "POST", "/Peebee/Report", body)
         }
         .Nothing => {}
     }
@@ -194,8 +204,8 @@ fn App.draft(mut a: App, after: After, words: str, facts: Option<Facts>) {
     a.report.stage = .Open { words: "Review the draft in your browser and submit it on GitHub.", long }
     a.open_page()
 }
-fn App.got_preview(mut a: App, status: u64, body: str) {
-    if !a.report.open { return }
+fn App.got_preview(mut a: App, turn: u64, status: u64, body: str) {
+    if !a.report.open || a.report.turn != turn { return }
     a.report.preview = "This can't be shown now."
     if status != 200 { return }
     let v = std.json.Value.parse(body) ?? std.json.Value.Null
@@ -208,20 +218,20 @@ fn App.keep_report(mut a: App, body: str) {
     a.keep_likes()
 }
 /// The server's answer about a report. It counts also if the box was closed in the meantime.
-fn App.reported(mut a: App, body: str, status: u64, answer: str) {
+fn App.reported(mut a: App, turn: u64, body: str, status: u64, answer: str) {
     let v = std.json.Value.parse(if status == 200 { answer } else { "{}" }) ?? std.json.Value.Null
     let state = text(v, "State")
     if status == 0 || status >= 500 || state == "Later" { a.keep_report(body) }
-    if !a.report.open { return }
+    if !a.report.open || a.report.turn != turn { return }
     // Nothing else is ever opened in the browser.
     let url = text(v, "Url")
     a.report.url = if url.starts_with("https://github.com/") { url } else { "" }
     a.report.copy = text(v, "Text")
     a.report.stage = match state {
         "Sent" => .Sent { number: number(v, "Number") }
-        "Open" => .Open { words: "The rest is in your browser: it opens with everything filled in, and you press the last button there.", long: truth(v, "Copy") }
-        "Token" => .Open { words: "GitHub doesn't take this server's token any more. An administrator can put in a new one. You can still send it in your browser.", long: truth(v, "Copy") }
-        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else if status == 429 { .Open { words: "That were many in one hour. Try again a little later.", long: false } } else { .Open { words: "The server didn't take it ($status).", long: false } }
+        "Open" => .Open { words: "Review the draft in your browser and submit it on GitHub.", long: truth(v, "Copy") }
+        "Token" => .Open { words: "GitHub rejected the server’s token. An administrator can replace it. You can still submit your report in the browser.", long: truth(v, "Copy") }
+        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else if status == 429 { .Open { words: "Too many reports this hour. Try again later.", long: false } } else { .Open { words: "The server didn't take it ($status).", long: false } }
     }
     if state == "Open" { a.open_page() }
 }
@@ -238,18 +248,22 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let (font, small) = (ui.Font.sized(15.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_REGULAR))
     let room = std.num.min(v.width() - 2.0 * EDGE, 560.0)
     v.key(.Escape, ui.Mods {}, .CloseReport)
+    let writing = r.stage is .Writing | .Sending
+    // Center the form with room for a short preview. A longer one grows down the page.
+    // Ticking the box clears the preview and mustn't move Show what is sent under the pointer.
     let pad = ui.Insets.xy((v.width() - room) / 2.0, EDGE)
+    if writing { pad.top = std.num.max(EDGE, (v.height() - 480.0) / 2.0) }
     v.scroll("report", ui.Box { h: .Fill, pad, style: page }) { mut v =>
-        v.col("form", ui.Box { min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 12.0 }) { mut v =>
+        v.col("form", ui.Box { min_h: if writing { 0.0 } else { v.height() - 2.0 * EDGE }, justify: .Center, gap: 12.0 }) { mut v =>
             match r.stage {
                 .Writing | .Sending => {
-                    v.key(.Enter, ui.Mods {}, .SendReport)
                     heading(mut v, "title", BUTTON)
                     if r.crash { lines(mut v, "crash", "Peebee ended by itself the last time. Do you want to tell us?", font, room) }
                     caption(mut v, "words-are", QUESTION, t)
                     v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
+                    v.on_key(.Enter, ui.Mods {}, .SendReport)
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
-                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Whoever can open that page can read it." } else { "Send opens a draft at github.com/${r.to}. You submit it there. Anyone with access can read it." }, small, room)
+                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Everybody can read it." } else { "Send opens a draft at github.com/${r.to}. Once you submit it, everybody can read it." }, small, room)
                     // Allow for the longer label so Cancel stays on the same line while sending.
                     let labels: Vec<str> = ["Sending…", "Show what is sent", "Cancel"]
                     let rows = on_lines(mut v, labels, room)
@@ -285,25 +299,21 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     button(mut v, "close", "Close", .CloseReport)
                 }
                 .Token => {
-                    v.key(.Enter, ui.Mods {}, .KeepToken { gone: false })
-                    heading(mut v, "title", "Let the server send reports by itself")
-                    lines(mut v, "why", if r.able { "It has a token from GitHub, so everybody at home can send a report without an account there. A new one takes its place." } else { "With a token from GitHub, everybody at home can send a report without an account there. The guide \"When something goes wrong\" says how to make one that can do nothing else." }, font, room)
+                    heading(mut v, "title", "Feedback settings")
+                    lines(mut v, "why", if r.able { "The server already sends feedback to GitHub. Save a new token to replace the current one." } else { "Let people send feedback without a GitHub account. The guide “When something goes wrong” explains how to set this up." }, font, room)
                     caption(mut v, "token-is", "GitHub token", t)
                     v.text_field("token", "GitHub token", mask(r.token), field(r.token, t, mut v), { move c => .ReportToken(move c) })
-                    lines(mut v, "safe", "Only the server keeps it, and nobody can read it back.", small, room)
+                    v.on_key(.Enter, ui.Mods {}, .KeepToken { gone: false })
+                    lines(mut v, "safe", "The server stores the token. You won’t be able to view it again.", small, room)
                     if !r.said.is_empty() {
                         say(mut v, "kept", r.said, ui.Style { font: small })
                         v.describe(0, ALERT)
                     }
-                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
-                        kind_button(mut v, "keep", "Save", ui.kit.ButtonStyle { kind: .Primary }, "", .KeepToken { gone: false })
-                        if r.able { button(mut v, "gone", "Remove the token", .KeepToken { gone: true }) }
-                        button(mut v, "back", "Cancel", .SetUpReports)
-                    }
+                    report_settings_buttons(r.able, room, mut v)
                 }
                 .Later => {
                     heading(mut v, "title", "Kept, thank you")
-                    lines(mut v, "why", "There is no line to GitHub right now. It goes out by itself the next time that you open Peebee.", font, room)
+                    lines(mut v, "why", "Your report is saved on this device. Peebee will try sending it again the next time you open the app.", font, room)
                     button(mut v, "close", "Close", .CloseReport)
                 }
                 .Open { words, long } => {
@@ -315,6 +325,24 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         button(mut v, "close", "Close", .CloseReport)
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Leave room for Cancel even when the server already has a token.
+fn report_settings_buttons(able: bool, room: f32, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = if able { ["Save", "Remove the token", "Cancel"] } else { ["Save", "Cancel"] }
+    let narrow = v.width() < NARROW
+    let rows = action_rows(mut v, labels, room, narrow)
+    for row in rows {
+        v.row_ix(row.first, ui.Box { gap: row.gap }) { mut v =>
+            for n in 0..row.widths.len() {
+                let b = row.first + n
+                let (key, click): (str, Msg) = if b == 0 { ("keep", .KeepToken { gone: false }) }
+                    else if b == 1 && able { ("gone", .KeepToken { gone: true }) }
+                    else { ("back", .SetUpReports) }
+                action_button(mut v, key, labels[b], .Fixed(row.widths[n]), if narrow { 44.0 } else { TALL }, if b == 0 { .Primary } else { .Quiet }, move click)
             }
         }
     }

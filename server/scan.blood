@@ -424,6 +424,8 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
         let spread = if l.kind == "tvshows" && l.folders.len() > 1 { spread(l, job) } else { [] }
         for root in l.folders {
             if !job.only.is_empty() && !job.only.any({ o => peebee.notice.within(o, root) }) { continue }
+            // Before it is listed, so that it can't come between the two.
+            if l.watched { out.seen.await_link(root) }
             let inside = listing(root, mut out)
             // A drive that isn't mounted leaves an empty folder.
             if inside.is_empty() {
@@ -503,6 +505,10 @@ priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee
         let path = std.path.join(dir, e.name)
         e.kind = kind_of(path)
         // It leads nowhere, or to something that is neither a file nor a folder.
+        if e.kind is .Other {
+            out.seen.await_link(path)
+            e.kind = kind_of(path)
+        }
         if e.kind is .Other { out.unread.push(path) }
     }
     all
@@ -515,7 +521,13 @@ priv fn art_in(dir: str, files: Vec<std.sys.DirEntry>, metadata: bool, mut out: 
     peebee.art.folder(dir, files, extra, beside)
 }
 
-priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) }
+priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) && !on_disc(e.name) }
+
+/// Whether a file is a piece of a DVD, which [[disc_in]] puts together: `VTS_01_1.VOB`, `VIDEO_TS.VOB`.
+priv fn on_disc(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    low.ends_with(".vob") && (low.starts_with("vts_") || low.starts_with("video_ts."))
+}
 
 /// The subtitles in a folder, by every start of their names that a film's name could be: `Kelp.en.srt`
 /// may go with `Kelp.en` or with `Kelp`. A folder may hold thousands of films and as many subtitles.
@@ -1054,7 +1066,14 @@ priv fn spread(lib: peebee.Library, job: Job) -> Vec<Spread> needs { std.sys.Fs 
             if at.is_empty() { at = folders[0].clone() }
             let drives: Set<u64> = Set.new()
             for (n, _) in mine { let _ = drives.insert(n) }
-            if drives.len() > 1 || !folders.contains(at) { out.push(Spread { at, folders }) }
+            if drives.len() > 1 {
+                out.push(Spread { at, folders })
+            } else if !folders.contains(at) {
+                // Its other drive is gone for good. It goes on in the folder where its episodes are. Others there are shows of their own.
+                let id = job.secret.id("Series", at)
+                let n = folders.find_index({ p => job.homes.get_cloned(p) is .Some(h) && h == id }) ?? 0
+                out.push(Spread { at, folders: [folders[n].clone()] })
+            }
         }
     }
     out.sort_by { x, y => x.at.cmp(y.at) }

@@ -115,20 +115,38 @@ fn App.list_anew(mut a: App) {
     a.enter()
 }
 
-/// The two buttons above a library, and the choices of the one that is open.
+/// Sort and Filter above a library, and the choices of the one that is open.
 fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let (by, down) = a.order(id)
     let p = a.part(id)
     let n = p.count()
-    v.row("choose", ui.Box { gap: BESIDE }) { mut v =>
-        let sort = "Sort: ${by.label()}"
-        shown_button(mut v, "sort", sort, sort, a.choices == .Sorting, if a.choices == .Sorting { "open" } else { "" }, .Choices(.Sorting))
-        let filter = if n == 0 { "Filter" } else { "Filter ($n)" }
-        shown_button(mut v, "filter", filter, filter, a.choices == .Filtering || n > 0, if a.choices == .Filtering { "open" } else { "" }, .Choices(.Filtering))
-        if n > 0 { button(mut v, "everything", "Show all", .Only(.Everything)) }
+    // Leave room for the longest sort name and a count, so changing the order never moves Filter.
+    let labels: Vec<str> = ["Sort: Last watched", if n < 10 { "Filter (0)" } else { "Filter ($n)" }]
+    if n > 0 { labels.push("Show all") }
+    let room = v.width() - 2.0 * EDGE
+    let narrow = v.width() < NARROW
+    let rows = action_rows(mut v, labels, room, narrow)
+    labels[0] = "Sort: ${by.label()}"
+    labels[1] = if n == 0 { "Filter" } else { "Filter ($n)" }
+    let below = false
+    for row in rows {
+        // A new line for Show all goes below the open choices, so they stay under the finger.
+        if row.first == 2 { below = true; break }
+        // Home's arrow keys know the first row as "choose".
+        v.row(if row.first == 0 { "choose" } else { "choose-${row.first}" }, ui.Box { gap: row.gap }) { mut v =>
+            for i in 0..row.widths.len() {
+                let b = row.first + i
+                let (key, click): (str, Msg) = if b == 0 { ("sort", .Choices(.Sorting)) }
+                    else if b == 1 { ("filter", .Choices(.Filtering)) }
+                    else { ("everything", .Only(.Everything)) }
+                let open = b == 0 && a.choices == .Sorting || b == 1 && a.choices == .Filtering
+                let on = open || b == 1 && n > 0
+                action_face(mut v, key, labels[b], labels[b], if open { "open" } else { "" }, .Fixed(std.num.min(row.widths[i], room)),
+                    if narrow { 44.0 } else { TALL }, if on { .Chosen } else { .Quiet }, move click)
+            }
+        }
     }
-    if a.choices == .Closed { return }
-    v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
+    if a.choices != .Closed { v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
         if a.choices == .Sorting {
             let all: Vec<Chip> = []
             for b in BYS { all.push(Chip { label: b.label(), on: b == by, does: Does.Sort(b, b.ways()[0].1) }) }
@@ -143,7 +161,6 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
         chips(mut v, "seen", [Chip { label: "Unwatched", on: p.seen == .Unwatched, does: Does.Unwatched }, Chip { label: "Watched", on: p.seen == .Watched, does: Does.Watched }, Chip { label: "Favourites", on: p.favourites, does: Does.Favourites }])
         if a.genres_of != id || a.genres.is_empty() { return }
         let all: Vec<Chip> = []
-        let room = v.width() - 2.0 * EDGE
         // The Tab key only goes to what is in the window, so the rest is behind a button and not further down.
         let most: u64 = if v.height() >= 600.0 { 3 } else { 1 }
         let on = on_lines(mut v, a.genres, room)
@@ -151,7 +168,8 @@ fn choices(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
         for l in first..std.num.min(first + most, on.len()) { for n in on[l].0..on[l].1 { all.push(Chip { label: a.genres[n].clone(), on: p.genres.contains(a.genres[n]), does: Does.Genre }) } }
         chips(mut v, "genres", all)
         if on.len() > most { button(mut v, "more", "More genres", .MoreGenres(first + most)) }
-    }
+    } }
+    if below { action_button(mut v, "everything", labels[2], .Fill, 44.0, .Quiet, .Only(.Everything)) }
 }
 
 /// A choice, and whether it is taken.

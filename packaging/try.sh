@@ -44,7 +44,15 @@ cp peebee good; printf '#!/bin/sh\n[ "$1" = --version ] && echo "peebee 9.9.9" &
 /opt/peebee.old/peebee --version >/dev/null || fail 'the old one is gone'; mv good peebee; systemctl reset-failed peebee; ./install.sh >/dev/null; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'not well again'; [ ! -e /opt/peebee.old ] || fail 'left the old one'
 
 systemctl is-enabled --quiet peebee || fail 'does not start with the computer'
-systemctl kill -s KILL peebee; sleep 7; [ "$(code $at/System/Ping)" = 200 ] || fail 'does not come back after a crash'
+# Crash the server itself. In a container, signalling the whole control group can fail even after the server died.
+before="$(systemctl show -p MainPID --value peebee)"
+[ "$before" -gt 1 ] || fail 'no server to crash'
+systemctl kill --kill-whom=main -s KILL peebee
+sleep 7
+after="$(systemctl show -p MainPID --value peebee)"
+[ "$after" -gt 1 ] || fail 'no server after a crash'
+[ "$after" != "$before" ] || fail 'the server did not restart'
+[ "$(code "$at/System/Ping")" = 200 ] || fail 'does not come back after a crash'
 systemd-analyze security --no-pager peebee 2>/dev/null | tail -1
 ./install.sh --remove; [ ! -e /opt/peebee ] && [ -s /var/lib/peebee/peebee.db ] || fail 'removed too much or too little'
 ./install.sh >/dev/null; [ "$(code "$at/Users/Me?ApiKey=$token")" = 200 ] || fail 'the data did not come back'
