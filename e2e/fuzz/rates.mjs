@@ -33,7 +33,7 @@ async function viewer(n) {
   for (let walk = 0; Date.now() < until_; walk++) {
     const { Id, Name } = pick(films), info = (await me.post(`/Items/${Id}/PlaybackInfo?userId=${me.userId}`, { MaxStreamingBitrate: 1500000, DeviceProfile: { MaxStreamingBitrate: 1500000, DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac', MaxAudioChannels: '2' }], CodecProfiles: [{ Type: 'Video', Conditions: [{ Condition: 'LessThanEqual', Property: 'Width', Value: '320', IsRequired: false }] }] } })).json
     const read = async p => { const { text } = await me.get(p), base = new URL(p, 'http://x'); return text.split('\n').filter(l => l && !l.startsWith('#')).map(l => { const u = new URL(l, base); return u.pathname + u.search }) }
-    const all = await read((await read(info.MediaSources[0].TranscodingUrl))[0]), did = [], got = []
+    const main = (await read(info.MediaSources[0].TranscodingUrl))[0], long = [...(await me.get(main)).text.matchAll(/#EXTINF:([\d.]+)/g)].map(m => +m[1]), all = await read(main), did = [], got = []
     let at = below(all.length - 14), rate = pick(RATES); const from = at, had = new Set([rate]), length = 4 + below(9)
     const ask = async (i, joined) => {
       const u = new URL(all[i], 'http://x'); u.searchParams.set('VideoBitrate', rate); if (joined && !plain) u.searchParams.set('Joined', '1'); const began = Date.now(), r = await me.get(u.pathname + u.search)
@@ -55,7 +55,7 @@ async function viewer(n) {
       const f = join(dir, `walk-${n}.ts`); writeFileSync(f, Buffer.concat(got))
       const times = kind => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', kind, '-show_entries', 'packet=pts_time', '-of', 'json', f], { maxBuffer: 1 << 28 })).packets.map(p => +p.pts_time).sort((a, b) => a - b), v = times('v'), a = times('a'); rmSync(f)
       const wrong = v.findIndex((t, i) => Math.abs(t - v[0] - i / 24) > 0.012); if (wrong >= 0) fault(`picture ${wrong} of ${v.length} is at ${(v[wrong] - v[0]).toFixed(3)} s, not ${(wrong / 24).toFixed(3)}`)
-      const holes = a.slice(1).map((t, i) => [t, t - a[i]]).filter(([, gap]) => gap > 0.03); if (holes.length) fault(`${holes.length} holes in the sound`, holes.slice(0, 4).map(([t, g]) => `${(g * 1000).toFixed(0)} ms at piece ${(from + (t - v[0]) / 3).toFixed(1)}`).join(', '))
+      const holes = a.slice(1).map((t, i) => [t, t - a[i]]).filter(([, gap]) => gap > 0.03); if (holes.length) fault(`${holes.length} holes in the sound`, holes.slice(0, 4).map(([t, g]) => (() => { let i = from, left = t - v[0] + 0.05; while (left > long[i]) left -= long[i++]; return `${(g * 1000).toFixed(0)} ms where ${i} begins` })()).join(', '))
       if (Math.abs(a[0] - v[0]) > 0.3) fault(`the sound begins ${(a[0] - v[0]).toFixed(2)} s beside the picture`)
       walks++
     } catch (e) { fault(e.message) }
