@@ -965,6 +965,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
+| APP-6930 | If a film runs out of data twice within a minute of playback, "Try lower quality" opens the Quality choices when a smaller one is available. Nothing changes until a choice is made. A stop counts after a second of film has played since starting, pausing, jumping or the last stop. |
 | APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
