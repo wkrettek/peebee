@@ -1257,7 +1257,10 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
   await app.click('Back', 'button'); await app.click('Back', 'button'); await app.see('Movies', { role: 'heading' })
   await app.click('Deep Trench', 'button')
   await app.click('Play', 'button'); await app.see('Hello from the trench', { ms: 20000 })
-  await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button')
+  // The server is slow with the news that they are off. It hears that the film was left only after that, or a Jellyfin writes the old choice last.
+  const n = door.log.length, told = () => door.log.slice(n).filter(l => l.startsWith('POST /Sessions/Playing/')).map(l => l.split('/').at(-1)); door.holdReply = /Playing.Progress/
+  await app.click('Subtitles', 'button'); await app.gone('Hello from the trench', 2000); await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); await sleep(300) // sleep: nothing may come
+  assert.equal(told().at(-1), 'Progress'); for (const answer of door.queue.splice(0)) answer(); await until('the server to hear that it was left', () => told().at(-1) === 'Stopped', 3000)
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   // Deep Trench has words at 1–3 s and 5–7 s. Check the same screen for the time and the words.
   let first = false, subtitle

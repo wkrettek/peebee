@@ -443,6 +443,9 @@ pub struct App {
     moved: bool = true
     waiting: Vec<Waiting> = []
     last_id: u64 = 0
+    /// What the server is told about playing, while it hasn't answered what it was told before. A Jellyfin that hears
+    /// two at the same time can write the older one last: subtitles just turned off are on again the next time.
+    turn: Vec<Do> = []
     todo: Vec<Do> = []
     report: Complaint = Complaint {}
     /// The film's page that has been open since the last press or longer, or empty, and its number.
@@ -501,7 +504,11 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
         }
         .FullScreen { on } => a.full = on
-        .Closing => a.closing()
+        .Closing => {
+            a.closing()
+            // There is no time left to wait for an answer.
+            for d in std.mem.take(mut a.turn) { a.todo.push(d.clone()) }
+        }
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
@@ -598,9 +605,13 @@ fn App.post(mut a: App, move w: Waiting) {
     let h = a.host
     let token = if a.me.token.is_empty() { "" } else { ", Token=\"${a.me.token}\"" }
     let auth = "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
-    a.todo.push(.Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() })
+    let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() }
+    if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
     a.waiting.push(w)
 }
+
+/// Whether it tells the server about playing.
+fn Waiting.tells(w: Waiting) -> bool { w.path.starts_with("/Sessions/Playing") }
 
 /// The same request with a new number, because its answer will say how things are now.
 fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
@@ -668,6 +679,7 @@ fn App.leave(mut a: App, note: str) {
     a.search.set("")
     a.found_for = ""
     a.waiting = []
+    a.turn = []
     a.held = []
     a.known = false
     a.stop_hunting()
@@ -727,6 +739,7 @@ struct Credentials {
 fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let at = a.waiting.find_index({ w => w.id == id }) ?? return
     let w = a.waiting.remove(at) ?? return
+    if w.tells() && !a.turn.is_empty() { a.todo.push(a.turn.remove(0) ?? return) }
     if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
     if w.want is .Check { return a.checked(status, body) }
     // Whoever answers next at this address may be another.
