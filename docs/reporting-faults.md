@@ -19,7 +19,8 @@ It becomes a ticket at [github.com/wkrettek/peebee](https://github.com/wkrettek/
 The optional details come only from the app. Jellyfin receives no report and needs no GitHub token.
 
 **Send** opens a draft on GitHub. If your browser blocks it, choose **Open GitHub**. For a long report,
-paste the copied text into the draft. Review it there. It becomes public when you submit it with your GitHub account.
+paste the copied text into the draft and review it there. If copying fails, your words stay in the form.
+Allow copying or shorten the text and choose **Send** again. Your report becomes public when you submit it on GitHub.
 
 ## Letting your Peebee server send it
 

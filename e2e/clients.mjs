@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { sleep, until } from './lib.mjs'
 
@@ -124,12 +124,14 @@ class Web extends Client {
   close() { return this.ctx.close() }
 }
 
+/// The app writes what is on the screen between two pictures of the film. A busy disk took up to 33 ms for that.
+const MEMORY = existsSync('/dev/shm') ? '/dev/shm' : tmpdir()
 let display = Number(process.env.E2E_DISPLAY ?? 80)
 class Native extends Client {
   static async open(url, home, own = false) {
     const bin = process.env.PEEBEE_NATIVE ?? join(root, 'build/peebee-native')
     if (!existsSync(bin)) throw Error(`no native client at ${bin}: build it first, or set PEEBEE_NATIVE`)
-    const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(home, 'a11y.json'); rmSync(c.tree, { force: true })
+    const c = new Native(); c.dir = home; c.url = url; c.display = `:${display++}`; c.tree = join(MEMORY, `${basename(home)}.json`); rmSync(c.tree, { force: true })
     c.x = spawn('Xvfb', [c.display, '-screen', '0', '1920x1080x24', '-nolisten', 'tcp'], { stdio: 'ignore' })
     c.env = { ...process.env, DISPLAY: c.display, WAYLAND_DISPLAY: '', HOME: home, XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
     // The bus of a desktop, for the media keys.
@@ -203,5 +205,5 @@ export class Person {
   /// `own` leaves the size of the window to the client.
   async open(own) { this.app = await (CLIENT === 'web' ? Web : Native).open(this.url, this.home, own); return this.app }
   async reopen(own) { await this.app.close(); return this.open(own) }
-  async leave() { await this.app?.close().catch(() => {}); rmSync(this.home, { recursive: true, force: true }) }
+  async leave() { await this.app?.close().catch(() => {}); rmSync(this.home, { recursive: true, force: true }); if (this.app?.tree) rmSync(this.app.tree, { force: true }) }
 }

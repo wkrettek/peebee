@@ -6,7 +6,7 @@
 namespace peebee.source
 
 /// So much may lie there, the oldest goes first, and so much of one film. That is about ten seconds of the largest films.
-const ROOM: u64 = 1_000_000_000
+pub const ROOM: u64 = 1_000_000_000
 const MOST: u64 = 384
 const LINE_MAX: u64 = 65536
 
@@ -15,7 +15,7 @@ struct About { size: u64, stamp: str, blocks: Vec<u64>, sums: Vec<u32> }
 
 /// Where the pieces lie. `dir` is empty for somebody who keeps nothing.
 struct Shelf {
-    dir: str
+    dir: str, room: u64 = ROOM
     /// The film that is on, and what is known of it by its piece.
     film: u64 = 0, name: str = ""
     about: Option<About> = .None, lies: Map<u64, u64> = Map.new()
@@ -52,8 +52,9 @@ fn Shelf.forget(mut s: Shelf) needs { std.sys.Fs } {
 }
 
 /// Tells a damaged block from a whole one. Nobody has to be kept from forging it: who can write here can do anything as this user.
-fn sum(bytes: [u8]) -> u32 {
-    let (a, b): (u64, u64) = (1, 0)
+/// The block's number is in it, so that one block never passes for another.
+fn sum(block: u64, bytes: [u8]) -> u32 {
+    let (a, b): (u64, u64) = (1 + block, 0)
     for x in bytes {
         a += x.to_u64()
         b += a
@@ -93,7 +94,7 @@ fn Shelf.block(mut s: Shelf, block: u64) -> Option<Vec<u8>> needs { std.sys.Fs }
     let (size, right) = if s.about is .Some(a) { (a.size, a.sums[n]) } else { return .None }
     let bytes = bytes_at(s.name, n * peebee.film.BLOCK, peebee.film.BLOCK)
     let from = block * peebee.film.BLOCK
-    if bytes is .Some(b) && from < size && sum(b) == right { return .Some(b[..std.num.min(size - from, peebee.film.BLOCK)].to_vec()) }
+    if bytes is .Some(b) && from < size && sum(block, b) == right { return .Some(b[..std.num.min(size - from, peebee.film.BLOCK)].to_vec()) }
     s.forget()
     .None
 }
@@ -115,7 +116,7 @@ fn Shelf.note(mut s: Shelf, block: u64, bytes: [u8], fresh: bool) needs { std.sy
     while whole.len() < peebee.film.BLOCK { whole.push(0) }
     // Without room on the disk nothing is kept.
     if !add("${s.name}.new", if first { .Truncate } else { .Append }, whole) { return s.drop_draft() }
-    s.wrote.push((block, sum(whole)))
+    s.wrote.push((block, sum(block, whole)))
     s.fresh = s.fresh || fresh
 }
 /// The first picture stands, and enough lies after it. What came so far is the piece from now on, unless all of it was here.
@@ -134,6 +135,11 @@ fn Shelf.done(mut s: Shelf, size: u64, stamp: str) needs { std.sys.Fs } {
     }
     s.drop_draft()
 }
+/// Only the films at `urls` may still lie in `dir`. The others are watched, or this person can't see them any more.
+pub fn keep_only(dir: str, urls: Vec<str>) needs { std.sys.Fs } {
+    let names = urls.map { u => std.enc.hex_str(std.crypto.sha256(u)) }
+    for e in std.sys.Fs.list(dir) ?? [] { if !names.contains(e.name) { std.sys.Fs.remove("$dir/${e.name}") ?? () } }
+}
 /// The oldest go until the rest fits.
 fn Shelf.make_room(s: Shelf) needs { std.sys.Fs } {
     let all: Vec<(i64, u64, str)> = []
@@ -146,9 +152,14 @@ fn Shelf.make_room(s: Shelf) needs { std.sys.Fs } {
     }
     all.sort_by { x, y => x.0.cmp(y.0) }
     for (_, long, at) in all {
-        if lies <= ROOM { break }
+        if lies <= s.room { break }
         if at == s.name { continue }
         std.sys.Fs.remove(at) ?? ()
         lies -= std.num.min(lies, long)
     }
+}
+
+test "a block is only itself" {
+    let bytes: [u8] = "abcdefgh"
+    assert sum(3, bytes) == sum(3, bytes) && sum(3, bytes) != sum(4, bytes) && sum(3, bytes) != sum(3, "abcdefgi")
 }

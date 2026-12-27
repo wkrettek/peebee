@@ -4,7 +4,7 @@
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 const [from, to] = process.argv.slice(2)
-for (const f of ['abi.js', 'trap.js', 'editor.js']) copyFileSync(join(from, f), join(to, f))
+for (const f of ['abi.js', 'trap.js']) copyFileSync(join(from, f), join(to, f))
 function edit(file, edits) {
   let text = readFileSync(join(from, file), 'utf8')
   for (const [old, now] of edits) {
@@ -13,6 +13,14 @@ function edit(file, edits) {
   }
   writeFileSync(join(to, file), text)
 }
+// A frame can come between moving the caret and the browser's selectionchange.
+// Leave the browser's selection alone if the app has no change for this box.
+edit('editor.js', [
+  ['    applySync(c.value, focused, nextRev, nextAnchor, nextCaret, true)',
+   `    if (focused && b === document.activeElement && b.value === current && c.value === current &&
+        nextRev === rev && nextAnchor === anchor && nextCaret === caret) return
+    applySync(c.value, focused, nextRev, nextAnchor, nextCaret, true)`],
+])
 // Our own exports need the instance and the window's handle.
 edit('window.js', [
   // The page has the app compiled already.

@@ -8,7 +8,7 @@ const EDGE: f32 = 24.0
 
 /// The drawing, scrolling and arrow keys all need the same distance from row to row.
 @derive(Copy)
-struct PosterGrid { columns: u64, w: f32, h: f32, gap: f32, step: f32 }
+struct PosterGrid { columns: u64, w: f32, h: f32, poster_h: f32, gap: f32, step: f32 }
 
 /// Aim for the usual poster width. Two 128-point posters and a gap fit on a 320-point screen.
 fn poster_grid(width: f32) -> PosterGrid {
@@ -23,9 +23,10 @@ fn poster_grid(width: f32) -> PosterGrid {
         w = ((room + GAP) / columns.to_f32() - GAP).floor()
     }
     let gap = if columns > 1 { (room - w * columns.to_f32()) / (columns - 1).to_f32() } else { GAP }
-    let h = (w * 1.5).floor()
+    let poster_h = (w * 1.5).floor()
     // The title and year take 42 points below the picture.
-    PosterGrid { columns, w, h, gap, step: h + 42.0 + GAP }
+    let h = poster_h + 42.0
+    PosterGrid { columns, w, h, poster_h, gap, step: h + GAP }
 }
 
 fn across(width: f32) -> u64 { poster_grid(width).columns }
@@ -483,32 +484,26 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     if apart && held < first { drawn.push(held) }
     for line in first..last { drawn.push(line) }
     if apart && held >= last { drawn.push(held) }
-    // A button's own words don't wrap, so they are left clear and the title is drawn over it.
+    // One button under both the picture and the words. A second one would be another Tab stop.
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND })
     let faces = [card_face(false, t, mut v), card_face(true, t, mut v)]
-    let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
-    let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
             if line > next { v.spacer("above-$line", .Fill, .Fixed((line - next).to_f32() * grid.step - GAP)) }
             next = line + 1
-            v.row_ix(line, ui.Box { h: .Fixed(grid.step - GAP), gap: grid.gap }) { mut v =>
+            v.row_ix(line, ui.Box { h: .Fixed(grid.h), gap: grid.gap }) { mut v =>
                 for n in line * across..std.num.min((line + 1) * across, items.len()) {
                     let i = items[n]
-                    v.col(i.key(), ui.Box { w: .Fixed(grid.w), gap: 4.0 }) { mut v =>
+                    v.col(i.key(), ui.Box { w: .Fixed(grid.w) }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(grid.h) }) { mut v =>
                             let here = a.focus == v.scope_id().child("open")
-                            v.button_box("open", i.title, .Fill, .Fixed(grid.h), if here { faces[1] } else { faces[0] }, .Show(i.id.clone()))
+                            v.button_box("open", i.title, .Fill, .Fill, clear, .Show(i.id.clone()))
                             enter_opens(a, v.scope_id().child("open"), i.id, mut v)
-                            face_of(a, i, grid, font, t, mut v)
+                            v.col("over", ui.Box { gap: 4.0 }) { mut v =>
+                                face_of(a, i, grid, if here { faces[1] } else { faces[0] }, t, mut v)
+                            }
                         }
-                        // A film's poster may be a picture out of it, which says nothing of its name.
-                        let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
-                        say(mut v, "title", wrap(mut v, name, name_font, grid.w, 1)[0], ui.Style { color: .Some(t.text), font: lettered(name_font, name) })
-                        // The button says a film's name to a screen reader already.
-                        if i.series.is_empty() { v.decorative() }
-                        let under = below(i)
-                        if !under.is_empty() { say(mut v, "below", wrap(mut v, under, small_font, grid.w, 1)[0], ui.Style { color: .Some(t.muted), font: small_font }) }
                     }
                 }
             }
@@ -517,17 +512,26 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     }
 }
 
-/// What is on a card: the poster, or the title until there is one. The card's edge stays free, because
-/// that is what shows which one has the focus.
-fn face_of(a: App, i: Item, grid: PosterGrid, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(3.0) }) { mut v =>
-        if poster(a, i.poster, grid.w - 6.0, grid.h - 6.0, mut v) { return }
+/// The poster (or a title in its place) and the two lines below. Leave room around the picture
+/// for the edge that shows which card has the focus.
+fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.col("face", ui.Box { h: .Fixed(grid.poster_h), style: face, align: .Center, justify: .Center, pad: ui.Insets.all(3.0) }) { mut v =>
+        if poster(a, i.poster, grid.w - 6.0, grid.poster_h - 6.0, mut v) { return }
+        let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
         let words = wrap(mut v, i.title, font, grid.w - 24.0, 8)
         for w in 0..words.len() {
             v.text_box("words-$w", words[w], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
             v.decorative()
         }
     }
+    let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
+    // A film's poster may be a picture out of it, which says nothing of its name.
+    let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
+    say(mut v, "title", wrap(mut v, name, name_font, grid.w, 1)[0], ui.Style { color: .Some(t.text), font: lettered(name_font, name) })
+    // The button says a film's name to a screen reader already.
+    if i.series.is_empty() { v.decorative() }
+    let under = below(i)
+    if !under.is_empty() { say(mut v, "below", wrap(mut v, under, small_font, grid.w, 1)[0], ui.Style { color: .Some(t.muted), font: small_font }) }
 }
 
 /// The second line under a card.

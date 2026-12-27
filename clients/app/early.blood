@@ -8,13 +8,13 @@ const REMEMBERED: u64 = 40
 const LAID: u64 = 12
 
 /// How the server said that a film would be played here: its first source, and the sound it was asked for, or -1.
-struct Known { item: str, sound: i64, most: i64, source: str }
+struct Known { item: str, sound: i64, most: i64, source: str, url: str }
 
 /// A film can be played as it is. `source` is what the server said about it.
 fn App.remember_how(mut a: App, item: str, source: view std.json.Value) {
     a.how.retain { k => k.item != item }
     if a.how.len() >= REMEMBERED { let _ = try a.how.remove(0) }
-    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, source: std.json.encode<std.json.Value>(source.to_owned()) })
+    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, source: std.json.encode<std.json.Value>(source.to_owned()), url: a.file_of(item, text(source, "Id")) })
 }
 
 /// Plays the film that was just opened by what is known of it. Whether that was enough.
@@ -42,6 +42,12 @@ fn App.lay_next(mut a: App) {
         return a.ask_how(i.id)
     }
     a.laying = ""
+    // Home is up to date, and all of it is ready. What isn't on it any more is watched, or was taken from this person.
+    if a.shelf("resume") is .Some(_) && a.shelf("next") is .Some(_) {
+        let urls: Vec<str> = []
+        for k in a.how { if all.any({ i => i.id == k.item }) { urls.push(k.url.clone()) } }
+        a.todo.push(.Only { urls })
+    }
 }
 fn place_of(i: Item) -> str { "${i.id} ${i.position}" }
 /// The host is done with the film that it was getting ready, or there is nothing to keep of it. One that is left before
