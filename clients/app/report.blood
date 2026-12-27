@@ -263,7 +263,7 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     caption(mut v, "words-are", QUESTION, t)
                     v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
-                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Whoever can open that page can read it." } else { "Send opens a draft at github.com/${r.to}. You submit it there. Anyone with access can read it." }, small, room)
+                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Everybody can read it." } else { "Send opens a draft at github.com/${r.to}. Once you submit it, everybody can read it." }, small, room)
                     // Allow for the longer label so Cancel stays on the same line while sending.
                     let labels: Vec<str> = ["Sending…", "Show what is sent", "Cancel"]
                     let rows = on_lines(mut v, labels, room)
