@@ -209,7 +209,10 @@ if (CLIENT === 'native') {
   }
   scenario('APP-6073 no saved servers and the way back', async () => {
     await app.close(); person.url = ''; app = await person.open()
-    await app.see('Choose a server', { role: 'heading' }); await app.see('Add server', { role: 'button' })
+    await app.see('Choose a server', { role: 'heading' })
+    const { width, height } = await app.size(), add = await app.see('Add server', { role: 'button' })
+    near(add.x + add.w / 2, width / 2, 1, 'Add server centered')
+    assert.ok(add.h >= 44 && add.y >= height / 4 && add.y + add.h <= 3 * height / 4, JSON.stringify(add))
     assert.equal(await app.find('Server', 'textbox'), undefined); assert.equal(await app.find('Saved servers'), undefined)
     await app.click('Add server', 'button'); await ready('Server'); await backArrow()
     await app.click('Add server', 'button'); await ready('Server'); await app.key('escape')
