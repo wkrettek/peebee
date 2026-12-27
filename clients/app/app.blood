@@ -909,7 +909,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Readied { id: item } => a.got_ready(item, v)
             .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
-    } catch { _ => a.note = "Unexpected server response" }
+    } catch {
+        std.json.Bad { .. } => a.note = "Unexpected server response"
+        std.NotFound { .. } => a.note = "Unexpected server response"
+    }
 }
 
 /// A string in a JSON object, or empty.

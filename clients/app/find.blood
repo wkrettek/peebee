@@ -118,7 +118,7 @@ fn note_down(mut list: Vec<Found>, f: Found) {
 /// What is at `address`, if its answer is that of a server.
 fn server_in(address: str, status: u64, body: str) -> Option<Found> {
     if status != 200 { return .None }
-    let v = std.json.Value.parse(body) catch { _ => return .None }
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return .None }
     let id = text(v, "Id")
     if id.is_empty() || text(v, "ProductName") != "Jellyfin Server" { return .None }
     .Some(Found { address: address.clone(), id, name: short(text(v, "ServerName")), version: short(text(v, "Version")) })
