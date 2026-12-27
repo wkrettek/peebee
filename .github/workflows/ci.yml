@@ -10,8 +10,9 @@ on:
   workflow_dispatch: {}
 permissions: { contents: read }
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # What goes to main is tested each time. Elsewhere the newest is enough: GitHub gives us twenty machines at a time.
+  group: ci-${{ github.event.pull_request.number || (github.ref == 'refs/heads/main' && github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   changes:

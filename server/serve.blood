@@ -109,7 +109,7 @@ priv enum Watch { Nothing, Read, Write }
 
 /// A user's open app, and the sign-in it uses.
 @derive(Copy)
-priv struct Ear { user: peebee.Id, token: peebee.Id }
+priv struct Ear { user: peebee.Id, token: peebee.Id, ours: bool }
 
 /// One connection.
 priv struct Line {
@@ -135,6 +135,8 @@ priv struct Line {
     urged: bool = false
     /// Whose WebSocket this is, if it is one, and when the app last sent something on it.
     ear: Option<Ear> = .None, heard: u64 = 0
+    /// What it has open, if it speaks our own protocol. Then there is one.
+    talk: Vec<peebee.talk.Talk> = []
     /// Our last word is out.
     lingering: bool = false
     watch: Watch = .Nothing
@@ -244,17 +246,12 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
         let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
         let began = std.sys.Clock.now()
         s.tell_time()
+        let woken = false
         for e in events {
             match e.token.raw {
                 LISTENER => s.accept()
                 SIGNAL => if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { s.stop() }
-                WAKE => {
-                    Answers.woken(mut done, mut pieces, mut news)
-                    for p in move std.mem.take(mut pieces) { s.fetched(move p) }
-                    for d in move std.mem.take(mut done) { s.answered(move d) }
-                    for n in move std.mem.take(mut news) { s.tell(n) }
-                    s.look_out(false, false)
-                }
+                WAKE => woken = true
                 CHANGES => s.look_out(true, false)
                 MOUNTS => {
                     s.learn_drives()
@@ -273,6 +270,15 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
             }
         }
         s.send_all(mut ready)
+        // A wake can spend a turn saving part of a large scan. Give the answers that
+        // are ready now before starting that work.
+        if woken {
+            Answers.woken(mut done, mut pieces, mut news)
+            for p in move std.mem.take(mut pieces) { s.fetched(move p) }
+            for d in move std.mem.take(mut done) { s.answered(move d) }
+            for n in move std.mem.take(mut news) { s.tell(n) }
+            s.look_out(false, false)
+        }
         if s.now >= s.next_due { s.sweep() }
         // When we stop, the system closes them.
         for (slot, fd) in std.mem.take(mut s.unused) { if !s.stopping { let _ = Answers.read(peebee.far.Order { line: 0, slot, work: .Close(fd) }, false) } }
@@ -700,7 +706,7 @@ priv fn Loop.take(mut s: Loop, i: u64) needs { Answers, std.sys.Fs, std.sys.Cloc
 }
 
 /// Reads what an app says on its WebSocket.
-priv fn Loop.hear(mut s: Loop, i: u64) {
+priv fn Loop.hear(mut s: Loop, i: u64) needs { Answers, std.sys.Clock } {
     while s.lines[i].keep && !s.lines[i].input.is_empty() {
         let (frame, used) = match http.ws_decode_frame(s.lines[i].input.view_of(), MOST_SAID) {
             .Frame { frame, consumed } => (frame, consumed)
@@ -715,11 +721,29 @@ priv fn Loop.hear(mut s: Loop, i: u64) {
             http.WS_OPCODE_CLOSE => s.hang_up(i, 1000)
             http.WS_OPCODE_PING => http.ws_encode_frame_into(mut s.lines[i].out, true, http.WS_OPCODE_PONG, frame.payload, .None)
             // Nothing that needs an answer comes in parts.
+            // Ours come whole, and as bytes.
+            http.WS_OPCODE_BINARY if !s.lines[i].talk.is_empty() && frame.fin => if s.lines[i].talk[0].hear(frame.payload.view_of()) is .Wrong { why } { return s.hang_up(i, why) }
+            _ if !s.lines[i].talk.is_empty() && frame.opcode < 8 => return s.hang_up(i, 1003)
             http.WS_OPCODE_TEXT => if frame.fin && peebee.live.reply(std.text.from_utf8_slice(frame.payload) ?? "", s.now) is .Some(back) { s.whisper(i, back) }
             _ => {}
         }
         // Someone who asks and never reads.
         if s.lines[i].out.len() > MOST_UNREAD { return s.hang_up(i, 1008) }
+    }
+    while s.lines[i].keep && !s.lines[i].talk.is_empty() {
+        if s.lines[i].talk[0].question() is .Some((number, req)) {
+            // Nothing that may be asked is answered by another thread. If it ever were, its answer would find nobody waiting.
+            let a = s.ask(s.token(i), req, s.lines[i].peer, .None)
+            let r = match move a {
+                .Some(.Reply(r)) => move r
+                _ => http.Response.empty(500)
+            }
+            s.lines[i].talk[0].answer(number, move r)
+            continue
+        }
+        let ready = s.lines[i].out.len() - s.lines[i].sent
+        let part = s.lines[i].talk[0].next(ready) ?? break
+        http.ws_encode_frame_into(mut s.lines[i].out, true, http.WS_OPCODE_BINARY, part.view_of(), .None)
     }
 }
 
@@ -737,6 +761,8 @@ priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std
     for i in 0..s.lines.len() {
         let .Some(ear) = s.lines[i].ear else { continue }
         if !s.lines[i].keep { continue }
+        // One of ours hears nothing in Jellyfin's words.
+        if ear.ours && !(n is .HangUp { .. } | .HushOurs) { continue }
         match n {
             .Tell { user, text } => {
                 if user != ear.user { continue }
@@ -748,7 +774,7 @@ priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std
             }
             // The one that was heard from last.
             .One { token, text } => {
-                if token != ear.token || s.lines.any({ l => l.keep && l.ear is .Some(e) && e.token == token && l.heard > s.lines[i].heard }) { continue }
+                if token != ear.token || s.lines.any({ l => l.keep && l.ear is .Some(e) && !e.ours && e.token == token && l.heard > s.lines[i].heard }) { continue }
                 if s.lines[i].out.len() > MOST_UNREAD { s.hang_up(i, 1008) } else { s.whisper(i, text) }
                 s.push(i)
                 return
@@ -756,6 +782,10 @@ priv fn Loop.tell(mut s: Loop, n: peebee.live.News) needs { Answers, Kernel, std
             .HangUp { token } => {
                 if token != ear.token { continue }
                 s.hang_up(i, 1000)
+            }
+            .HushOurs => {
+                if !ear.ours { continue }
+                s.hang_up(i, 1001)
             }
         }
         s.push(i)
@@ -846,11 +876,19 @@ priv fn Loop.say(mut s: Loop, i: u64, move a: peebee.Answer, req: Option<http.Re
                 http.write_response(mut s.lines[i].out, http.Response.empty(503), s.date, !l_keep, if s.lines[i].head_only { .HeadOnly } else { .Full })
             }
         }
-        .Live { user, token, accept } => {
-            s.lines[i].out.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
-            s.lines[i].ear = .Some(Ear { user, token })
+        .Live { user, token, accept, ours } => {
+            let open: u64 = 0
+            for l in s.lines { if l.keep && l.ear is .Some(e) && e.ours && e.token == token { open += 1 } }
+            if ours is .Some(_) && open >= peebee.talk.SOCKETS { return s.refuse(i, 429) }
+            s.lines[i].out.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n${if ours is .Some(_) { "Sec-WebSocket-Protocol: ${peebee.talk.NAME}\r\n" } else { "" }}\r\n")
+            s.lines[i].ear = .Some(Ear { user, token, ours: ours is .Some(_) })
             s.lines[i].heard = s.now
-            s.whisper(i, peebee.live.hello(s.now))
+            if ours is .Some(t) {
+                let first = std.bytes.Bytes.new()
+                peebee.talk.hello(mut first)
+                http.ws_encode_frame_into(mut s.lines[i].out, true, http.WS_OPCODE_BINARY, first.view_of(), .None)
+                s.lines[i].talk.push(t)
+            } else { s.whisper(i, peebee.live.hello(s.now)) }
         }
         .Reply(r) => {
             // Any web page may call the API. That is safe because a token is never sent by itself, as a cookie would be.

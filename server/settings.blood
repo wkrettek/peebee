@@ -31,6 +31,8 @@ pub struct Settings {
     pub sends: bool = true
     /// Whether people can send reports of faults from their app.
     pub reports: bool = true
+    /// Whether our own apps may talk to this server in our own way, which is experimental: see `talk.blood`.
+    pub talks: bool = false
     /// Whether the sign-in page has its own picture.
     pub splash: bool = false
     /// The graphics chip that converts films, such as `/dev/dri/renderD128`, or empty for software.
@@ -46,6 +48,7 @@ pub fn load() -> Settings needs { sql.Db } fails { sql.Error } {
     let s = Settings {}
     for r in move sql"SELECT name, value FROM settings WHERE name LIKE 'saved/%'".query_as<Row>()? { s.saved.insert(r.name[KEPT.len()..r.name.len()].clone(), r.value) }
     s.reports = sql"SELECT value FROM settings WHERE name = 'reports'".scalar_opt<str>()? != .Some("off")
+    s.talks = sql"SELECT value FROM settings WHERE name = 'protocol'".scalar_opt<str>()? == .Some("on")
     s.apply()
     s
 }
