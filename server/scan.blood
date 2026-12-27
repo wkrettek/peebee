@@ -282,6 +282,8 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
         job.stumble.rest()
         // The server is stopping, so what was found is not the whole of it.
         if bell.is_closed() { return }
+        // This takes a moment, in which it can still be stopped.
+        let (left, kept) = sift(std.mem.take(mut haul.found), state)
         // Someone has stopped it. What it noticed on the way is of use, but it doesn't know what is gone.
         if std.sync.Shared.with_mutex(state, { mut st =>
             let halted = st.task.halted && job.only.is_empty()
@@ -296,7 +298,6 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
             peebee.finished(errands, 1, waker)
             continue
         }
-        let (left, kept) = sift(std.mem.take(mut haul.found), state)
         std.sync.Shared.with_mutex(state) { mut st =>
             st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut left), kept: std.mem.take(mut kept), unread: std.mem.take(mut haul.unread), only: job.only.clone(), again: haul.again })
             st.scanning = false
