@@ -1,5 +1,6 @@
 // Uses the app as a person would, against a real server that e2e/ios.mjs starts. It finds things the
 // way VoiceOver does, so it also checks that they can be found.
+import UIKit
 import XCTest
 
 final class PeebeeTests: XCTestCase {
@@ -19,11 +20,33 @@ final class PeebeeTests: XCTestCase {
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard for \(name)")
         app.typeText(text)
     }
-    private func picture(_ name: String) {
-        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    private func picture(_ name: String, _ shot: XCUIScreenshot = XCUIScreen.main.screenshot()) {
+        let a = XCTAttachment(screenshot: shot)
         a.name = name
         a.lifetime = .keepAlways
         add(a)
+    }
+
+    // A name in VoiceOver alone does not show a sign on the screen. In particular the
+    // two jumps can both read "10" with no arrows around them.
+    private func checkSigns() throws {
+        let shot = XCUIScreen.main.screenshot()
+        picture("5 controls", shot)
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
+        for name in ["Back", "Pause", "Back 10 seconds", "Forward 10 seconds"] {
+            let frame = thing(name).frame.applying(CGAffineTransform(scaleX: scale, y: scale))
+            let sign = try XCTUnwrap(image.cropping(to: frame), name)
+            var gray = [UInt8](repeating: 0, count: 44 * 44)
+            try gray.withUnsafeMutableBytes { bytes in
+                let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 44, height: 44, bitsPerComponent: 8,
+                    bytesPerRow: 44, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+                context.draw(sign, in: CGRect(x: 0, y: 0, width: 44, height: 44))
+            }
+            // Only the arrow reaches above or below the two digits.
+            let end = name.contains("10") ? 16 : 22
+            XCTAssertTrue(gray.prefix(44 * end).contains { $0 > 210 } || gray.suffix(44 * end).contains { $0 > 210 }, name)
+        }
     }
 
     func testSignInBrowseAndPlay() throws {
@@ -53,6 +76,7 @@ final class PeebeeTests: XCTestCase {
 
         tap("Play")
         see("Pause", 30)
+        try checkSigns()
         sleep(4)
         picture("5 playing")
 

@@ -7,8 +7,10 @@ final class Host {
     private var handle: UInt64 = 0
     private weak var surface: UIView?
     private let film = Film()
+    private let backdrop = UIImageView()
+    private let fade = CAGradientLayer()
     private let posters = UIView()
-    private var pictures: [UInt32: UIImage] = [:]
+    private var pictures: [UInt32: (image: UIImage, behind: Bool)] = [:]
     private var hung: [UIImageView] = []
     private var lastPicture: UInt32 = 0
     private var waking = false
@@ -34,6 +36,12 @@ final class Host {
         self.surface = surface
         surface.backgroundColor = .clear
         page.view.insertSubview(film, belowSubview: surface)
+        // Only the wide picture on a film's page lies under the words and Back.
+        backdrop.contentMode = .scaleAspectFill
+        backdrop.clipsToBounds = true
+        fade.colors = [UIColor.black.withAlphaComponent(0.36).cgColor, UIColor.clear.cgColor]
+        backdrop.layer.mask = fade
+        page.view.insertSubview(backdrop, belowSubview: film)
         posters.isUserInteractionEnabled = false
         posters.isAccessibilityElement = false
         page.view.addSubview(posters)
@@ -47,7 +55,7 @@ final class Host {
         let start: [String: Any] = [
             "server": "", "client": "Peebee iOS", "device": UIDevice.current.name, "device_id": Keep.device(),
             "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
-            "saved": Keep.saved(), "kept": Keep.kept(), "can": text(Film.abilities()), "overlays": true,
+            "saved": Keep.saved(), "kept": Keep.kept(), "can": text(Film.abilities()), "overlays": true, "under": true,
         ]
         give(app_start, start)
     }
@@ -164,10 +172,43 @@ final class Host {
 
     // MARK: Pictures
 
+    // On Home the poster is a view above Blood, so its play sign and progress line
+    // have to sit above it too. These four slots match SIGN_PLAY to SIGN_RESUME in home.blood.
+    private static let signs: [UInt32: UIImage] = {
+        func color(_ rgb: Int, _ alpha: CGFloat = 1) -> UIColor {
+            UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat(rgb >> 8 & 255) / 255,
+                    blue: CGFloat(rgb & 255) / 255, alpha: alpha)
+        }
+        func play(_ face: UIColor, _ ink: UIColor) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).image { draw in
+                face.setFill()
+                draw.cgContext.fillEllipse(in: CGRect(x: 0, y: 0, width: 40, height: 40))
+                let arrow = UIBezierPath()
+                arrow.move(to: CGPoint(x: 16, y: 12))
+                arrow.addLine(to: CGPoint(x: 29, y: 20))
+                arrow.addLine(to: CGPoint(x: 16, y: 28))
+                ink.setFill()
+                arrow.fill()
+            }
+        }
+        func line(_ ink: UIColor) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { draw in
+                ink.setFill()
+                draw.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+        }
+        return [2_000_000_002: play(color(0xdd2144), .white), 2_000_000_003: line(color(0x0f1d1d, 0.82)),
+                2_000_000_004: line(color(0xe0506b)), 2_000_000_005: play(color(0xecb263), color(0x2b1a16))]
+    }()
+
     private func picture(_ url: String, whole: Bool) {
         func answer(_ image: UIImage?) {
             DispatchQueue.main.async { [self] in
-                if image != nil { lastPicture += 1; pictures[lastPicture] = image }
+                if let image {
+                    lastPicture += 1
+                    // The same picture marked &wide is a card on Home.
+                    pictures[lastPicture] = (image, url.contains("/Images/Backdrop/") && !url.contains("&wide"))
+                }
                 hear(["Picture": ["url": url, "id": image == nil ? 0 : lastPicture]])
             }
         }
@@ -184,6 +225,7 @@ final class Host {
         guard let surface else { return }
         posters.frame = surface.frame
         var used = 0, showing = false
+        var behind: UIImage?
         for case let p as [String: Any] in take(app_places) {
             func n(_ key: String) -> CGFloat { CGFloat((p[key] as? NSNumber)?.doubleValue ?? 0) }
             let id = (p["id"] as? NSNumber)?.uint32Value ?? 0, rect = CGRect(x: n("x"), y: n("y"), width: n("w"), height: n("h"))
@@ -192,7 +234,13 @@ final class Host {
                 showing = true
                 continue
             }
-            guard let image = pictures[id] else { continue }
+            if let picture = pictures[id], picture.behind {
+                behind = picture.image
+                backdrop.frame = rect.offsetBy(dx: surface.frame.minX, dy: surface.frame.minY)
+                fade.frame = backdrop.bounds
+                continue
+            }
+            guard let image = pictures[id]?.image ?? Self.signs[id] else { continue }
             if used == hung.count {
                 let v = UIImageView()
                 v.contentMode = .scaleAspectFill
@@ -204,6 +252,7 @@ final class Host {
             used += 1
             v.isHidden = false
             if v.image !== image { v.image = image }
+            v.layer.cornerRadius = Self.signs[id] == nil ? 8 : 2.5
             v.frame = rect
             // An empty clip means none.
             let clip = CGRect(x: n("clip_x"), y: n("clip_y"), width: n("clip_w"), height: n("clip_h"))
@@ -215,6 +264,7 @@ final class Host {
             }
         }
         for v in hung[used...] { v.isHidden = true; v.image = nil }
+        if backdrop.image !== behind { backdrop.image = behind }
         film.isHidden = !showing
         // The screen stays on while a film is up.
         UIApplication.shared.isIdleTimerDisabled = showing

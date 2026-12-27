@@ -971,6 +971,31 @@ scenario('APP-25 pausing before it begins, jumping and leaving keeps your place'
   await sleep(1500); for (let i = 0; i < 6; i++) await app.key('right') // sleep: the film comes, and stays paused
   await until('the jump', async () => (await app.position()) >= 60, 8000); await sleep(500); await app.key('escape'); await until('the place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - 60) <= 2, 5000) // sleep: its picture
 })
+if (CLIENT === 'web') scenario('APP-25 closing one tab saves the jump, and changing your mind keeps playing', async () => {
+  const { Id } = await movie('Long Drift'); await home()
+  const other = await app.tab(); await other.see('Movies', { role: 'button' }); await app.page.bringToFront()
+  const watching = async () => (await api.get('/Sessions')).json.filter(s => s.NowPlayingItem?.Id === Id).map(s => s.Id)
+  const before = await watching(), playing = async () => (await watching()).some(id => !before.includes(id))
+  await play('Long Drift'); door.far = 500; const n = door.log.length
+  // The first time, choose to stay.
+  await app.page.evaluate(() => { window.onbeforeunload = () => 'Stay?' })
+  await skipToForty()
+  const ask = app.page.waitForEvent('dialog', { timeout: 5000 })
+  await Promise.all([ask.then(d => d.dismiss()), app.page.close({ runBeforeUnload: true })])
+  await app.page.evaluate(() => { window.onbeforeunload = null })
+  await moves(); assert.ok(await playing()); assert.ok(!door.log.slice(n).includes('POST /Sessions/Playing/Stopped'))
+  // The first jump has got through. Its answer and the next jump are still waiting.
+  door.holdReply = /Playing.Progress/; await app.key('right')
+  await until('the answer about the jump', () => door.queue.length, 5000)
+  const from = await app.position(), last = door.log.length
+  await app.key('right'); const at = await until('the last jump', async () => { const t = await app.position(); return t >= from + 9 && t }, 5000)
+  // Leave the other tab and the browser alone. Progress arriving after Stopped would start the session again.
+  const closed = app.page.waitForEvent('close', { timeout: 5000 })
+  await app.page.close({ runBeforeUnload: true }); await closed
+  await until('the last place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - at) <= 2, 10000)
+  await until('playback to end on the server', async () => !await playing(), 5000)
+  assert.deepEqual(door.log.slice(last).filter(l => l.startsWith('POST /Sessions/Playing/')), ['POST /Sessions/Playing/Stopped'])
+})
 // It takes this many ms to connect to a server that is far away. A browser may end with its last tab, before its last words are over so long a line.
 for (const far of CLIENT === 'native' ? [0, 500] : [0]) {
   scenario(`APP-25 closing the window keeps your place${far ? ', also far from the server' : ''}`, async () => {
