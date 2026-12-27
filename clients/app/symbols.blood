@@ -172,17 +172,19 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let tells = a.reports() && !p.failed
     let gap: f32 = 6.0
     let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if a.host.windowed { HIT + gap } else { 0.0 })
-    let room = std.num.max(v.width() - SIDE * 2.0 - used, 60.0)
+    let room = std.num.max(player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
-    let lines = wrap(mut v, p.title, font, room, 2)
+    let offer = p.offering() && offer_in_bar(v.width(), v.height())
+    let lines: Vec<str> = if offer { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
         v.key(.Escape, ui.Mods {}, if a.full { Msg.FullScreen } else { Msg.Back })
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
-        v.col("title", ui.Box { w: .Fill }) { mut v =>
-            if lines.len() > 1 {
+        v.col("title", ui.Box { w: .Fill, align: if offer { .Center } else { .Start } }) { mut v =>
+            if offer || lines.len() > 1 {
                 v.text_box("whole", p.title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
                 v.describe(0, HEADING)
             }
+            if offer { offer_quality(p, mut v) }
             for n in 0..lines.len() {
                 say(mut v, "title-$n", lines[n], ui.Style { font, color: .Some(paint(0xffffff)) })
                 if lines.len() > 1 { v.decorative() } else { v.describe(0, HEADING) }

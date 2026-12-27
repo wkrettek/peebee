@@ -47,13 +47,35 @@ function framed(url, id) {
     send()
   })
 }
+// In Firefox the tab can disappear before its last fetch even starts, despite keepalive.
+// A shared worker already listening when the tab closes can make that one request.
+let stop
+function prepareStop() {
+  if (stop || browser() !== 'Firefox') return
+  try {
+    if (!window.SharedWorker) return
+    const worker = new SharedWorker(new URL('./stopped.js', import.meta.url))
+    const channel = { port: worker.port, ready: false }
+    worker.onerror = () => { channel.ready = false }
+    channel.port.onmessage = ({ data }) => {
+      if (data === 'ready') channel.ready = true
+      else hear({ Reply: data }) // The browser may bring the page back.
+    }
+    stop = channel
+  } catch { /* If workers are blocked the tab can still try. */ }
+}
 const jobs = {
   ...film.jobs,
+  Play(data) { prepareStop(); return film.jobs.Play(data) },
   async Fetch({ id, method, url, auth, body, within }) {
     let status = 0, text = ''
     try {
       const signal = within && !leaving ? AbortSignal.timeout(within) : undefined
-      const res = await fetch(url, { method, signal, headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body || undefined, cache: 'no-store', keepalive: leaving })
+      const options = { method, signal, headers: { Authorization: auth, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body || undefined, cache: 'no-store', keepalive: leaving }
+      if (leaving && stop?.ready && url === location.origin + '/Sessions/Playing/Stopped') {
+        try { return stop.port.postMessage({ id, options }) } catch { /* Try from the tab. */ }
+      }
+      const res = await fetch(url, options)
       text = await res.text()
       status = res.status
     } catch { status = 0 }
@@ -72,7 +94,12 @@ const jobs = {
   Forget() { if (read('peebee.saved') === mine) { mine = ''; write('peebee.saved', null) } },
   // Sheets of previews may have to be made first. Those of a film that was left are of no use any more, and a browser only has six
   // connections to a server.
-  Stop() { film.jobs.Stop(); for (const img of ahead) { img.onload = img.onerror = null; img.src = '' } ahead.clear() },
+  Stop() {
+    stop?.port.close(); stop = null
+    film.jobs.Stop()
+    for (const img of ahead) { img.onload = img.onerror = null; img.src = '' }
+    ahead.clear()
+  },
   Picture({ url, whole }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
     if (whole) ahead.add(img)
@@ -186,8 +213,13 @@ function mirror(all) {
     if (!e) {
       e = document.createElement(TAGS[s.role]); shown.set(key, e)
       if (s.role === 'text') { e.setAttribute('role', 'paragraph'); e.textContent = s.name }
-      // An alert is read out by itself. For the other, the host has a place whose changes are read out.
-      else if (s.role === 'alert' || s.role === 'status') { e.setAttribute('role', s.role); e.textContent = s.name; if (s.role === 'status') announce(s.name) }
+      else if (s.role === 'alert') { e.setAttribute('role', s.role); e.textContent = s.name }
+      else if (s.role === 'status') {
+        // A status is itself a live region. Put it on the page before filling it so a screen
+        // reader hears the change. A copy in the page announcer would outlive Undo.
+        e.setAttribute('role', s.role)
+        setTimeout(() => { if (e.isConnected) e.textContent = s.name }, 0)
+      }
       else if (s.role === 'img') { e.setAttribute('role', 'img'); e.setAttribute('aria-label', s.name) } else e.textContent = s.name
     }
     if (s.value) e.setAttribute('aria-valuetext', s.value); else e.removeAttribute('aria-valuetext')

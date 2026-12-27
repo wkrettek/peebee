@@ -406,6 +406,8 @@ pub struct State {
     pub scripts: Map<Id, scripts.Key> = Map.new()
     /// The devices that show a code and wait for somebody to confirm it.
     pub quick: Vec<quick.Request> = []
+    /// See `talk.blood`.
+    pub tickets: Vec<talk.Ticket> = []
     /// The scan of everything, as people see it.
     pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
