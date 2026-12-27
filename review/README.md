@@ -32,6 +32,20 @@ These two views show the same film at 320 pixels wide. Once you’ve started wat
 
 Even a long saved time stays readable. [At 300 pixels](532/long-time-300.png), Play moves down a row. [At 320 pixels](532/long-time-320.png) and [in landscape](532/long-time-568.png), both buttons fit side by side.
 
+### Turning a phone sideways
+
+This [preview for `next-0.2`](https://github.com/wkrettek/peebee/commit/8848233c49347b8ac2db8f6bc3f7632fdb9f3e9ae9d128f6dd8a1faf5fd6e408) is separate from the 0.1.0 candidate. At 520 × 300, the web app now leaves 44 pixels for each button in the bottom row. It used to show only 28.
+
+| Before | After |
+|---|---|
+| ![The bottom row is cut off at the lower edge](532/short-before.png) | ![Both rows fit above the bottom edge](532/short-after.png) |
+
+At 750 × 381 the [earlier layout](532/wide-before.png) switched to smaller desktop buttons. Both rows now line up with the red bar. Mark watched and Undo swap the labels without moving the targets.
+
+| Saved at 2:40 | Marked watched |
+|---|---|
+| ![Resume and Play in a row above three full height buttons](532/wide-resume.png) | ![The red Play button and Undo in the same two places](532/wide-watched.png) |
+
 ### Undo a watched film
 
 Mark watched replaces the progress bar with your saved time. Play takes the place of Resume and Undo goes where Play was. Tap Undo and you can pick up at 2:40.
