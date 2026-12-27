@@ -70,6 +70,15 @@ pub enum Choosing { Nothing, Sound, Quality }
 const QUALITIES: [i64; 7] = [20_000_000, 10_000_000, 6_000_000, 4_000_000, 2_000_000, 1_000_000, 420_000]
 fn rate_name(rate: i64) -> str { if rate == 0 { "Original" } else if rate < 1_000_000 { "${rate / 1000} kbps" } else { "${rate / 1_000_000} Mbps" } }
 
+/// Two interruptions close together can mean the film is too big for the connection.
+/// Times are positions in the film, so a long wait never takes away the offer.
+@derive(Copy)
+struct Stalls {
+    count_from: f64 = -1.0
+    last: f64 = -1.0
+    offer_until: f64 = -1.0
+}
+
 /// Only means something while `open`, which is while the screen is [[Screen.Player]].
 pub struct Player {
     pub open: bool = false
@@ -83,6 +92,7 @@ pub struct Player {
     /// Whether it should be moving. What the button offers is the opposite.
     pub going: bool = true
     waiting: bool = false
+    stalls: Stalls = Stalls {}
     pub failed: bool = false
     /// Its file isn't on the server any more, or not now.
     pub missing: bool = false
@@ -205,6 +215,7 @@ fn App.most(a: App) -> str {
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
+    a.player.stalls = Stalls {}
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let as_it_is = !a.player.converted
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
@@ -418,6 +429,23 @@ fn App.play_again(mut a: App) {
     a.ask_stream()
 }
 
+/// Count a wait only after the film has played. Offer the existing choices without
+/// switching streams or deciding whether a slow connection caused the interruption.
+fn App.stalled(mut a: App) {
+    let p = a.player
+    if !p.going || p.song || p.drag is .Some(_) { return }
+    let (at, last) = (p.at, p.stalls.last)
+    if p.stalls.count_from < 0.0 || at < p.stalls.count_from { return }
+    a.player.stalls.count_from = -1.0
+    a.player.stalls.last = at
+    if last < 0.0 || at <= last || at - last > 60.0 { return }
+    let rate = a.likes.quality
+    if !a.rates().any({ r => r > 0 && (rate == 0 || r < rate) }) { return }
+    // Keep the target still and tappable while the first pictures come back.
+    a.player.stalls.offer_until = at + STAY
+    a.player.awake = at + STAY
+}
+
 /// What the host's player says.
 fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
@@ -439,12 +467,15 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     a.player.waiting = now is .Waiting
     match now {
         .Playing => {
+            // A few pictures at startup or while refilling the buffer are still part of the same wait.
+            if a.player.stalls.count_from < 0.0 { a.player.stalls.count_from = a.player.at + 1.0 }
             a.player.going = true
             // Not before, so that nothing slows down the start.
             a.ask_previews()
             a.ask_next()
         }
-        .Paused => a.player.going = false
+        .Paused => { a.player.stalls = Stalls {}; a.player.going = false }
+        .Waiting => a.stalled()
         .Ended => {
             if a.player.song {
                 if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
@@ -457,7 +488,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             else if !a.queue.is_empty() { a.play_queued() } else if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
             return
         }
-        .Waiting | .Failed => {}
+        .Failed => {}
     }
     a.show_line()
     a.tell()
@@ -653,6 +684,7 @@ fn App.remote(mut a: App, press: Remote) {
 fn App.toggle(mut a: App) {
     if !a.player.open { return }
     if a.player.failed { return }
+    a.player.stalls = Stalls {}
     a.player.going = !a.player.going
     a.player.awake = a.player.at + STAY
     if a.player.started { a.todo.push(if a.player.going { .Resume } else { .Pause }) }
@@ -669,6 +701,7 @@ fn App.jump(mut a: App, to: f64) { a.jump_near(to, 0.0) }
 fn App.jump_near(mut a: App, to: f64, loose: f64) {
     if !a.player.open { return }
     if a.player.failed { return }
+    a.player.stalls = Stalls {}
     a.player.at = a.player.within(to)
     a.player.awake = a.player.at + STAY
     a.player.drag = .None
@@ -816,7 +849,10 @@ fn stream_of(tongues: Vec<Tongue>, index: i64) -> i64 {
 }
 
 /// Opens this list, or closes it.
-fn Player.choose(mut p: Player, what: Choosing) { p.choosing = if p.choosing == what { .Nothing } else { what } }
+fn Player.choose(mut p: Player, what: Choosing) {
+    p.stalls = Stalls {}
+    p.choosing = if p.choosing == what { .Nothing } else { what }
+}
 
 /// Goes on in another quality, from where the film is. The next films have it too.
 fn App.choose_quality(mut a: App, rate: i64) {
@@ -1024,6 +1060,14 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                 }
                 player_middle(a, t, mut v)
+                if p.offering() && !offer_in_bar(v.width(), v.height()) {
+                    // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
+                    let below = SIDE + 12.0 + (if p.track.is_some() { 2.0 * CAPTION } else { 0.0 })
+                    v.col("offer", ui.Box { h: .Fill, align: .Center, justify: .End }) { mut v =>
+                        offer_quality(p, mut v)
+                        v.spacer("below", .Fill, .Fixed(below))
+                    }
+                }
             }
             if !p.failed { v.col("below", ui.Box { gap: ROW_GAP, style: bar(shown, false, mut v) }) { mut v => controls(a, t, mut v) } }
         }
@@ -1055,7 +1099,7 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             button(mut v, "once more", "Try again", .PlayAgain)
             if a.reports() { button(mut v, "tell", BUTTON, .WriteReport) }
             v.space()
-        } else if p.waiting { {
+        } else if p.waiting && !p.offering() && p.choosing == .Nothing { {
             say(mut v, "wait", "Loading", ui.Style { color: .Some(t.text) })
             v.describe(0, STATUS)
         } }
@@ -1068,6 +1112,31 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         let lines = p.line.split("\n")
         if !p.line.is_empty() { for i in 0..lines.len() { subtitle(mut v, "line$i", lines[i]) } }
         if !p.failed { match p.choosing { .Sound => sounds(p, mut v), .Quality => qualities(a, mut v), .Nothing => {} } }
+    }
+}
+
+/// One line of subtitles including the gap above it.
+const CAPTION: f32 = 48.0
+
+fn Player.offering(p: Player) -> bool {
+    !p.failed && p.going && p.at < p.stalls.offer_until && p.choosing == .Nothing && p.looked_at() is .None
+}
+
+/// On a phone turned sideways the space above the controls belongs to the subtitles.
+fn offer_in_bar(w: f32, h: f32) -> bool { h < 432.0 && w >= 440.0 }
+
+/// Keep the hint legible on any frame, with the same width as the film resumes.
+fn offer_quality(p: Player, mut v: ui.View<Msg>) {
+    let in_bar = offer_in_bar(v.width(), v.height())
+    let style = if in_bar { ui.Style {} } else { ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.93)), radius: 16.0 } }
+    let title = "Try lower quality"
+    let need = width(mut v, title, BUTTON_FONT).ceil() + 28.0
+    let font = ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center)
+    let label = std.num.max(width(mut v, "Loading", font), width(mut v, "Playing", font)).ceil() + 8.0
+    v.row("slow", ui.Box { w: .Hug, gap: 8.0, align: .Center, pad: ui.Insets.xy(8.0, if in_bar { 0.0 } else { 6.0 }), style: v.style(style) }) { mut v =>
+        v.text_box("state", if p.waiting { "Loading" } else { "Playing" }, .Fixed(label), .Fixed(20.0), v.style(ui.Style { font, color: .Some(paint(0xffffff)) }))
+        if p.waiting { v.describe(0, STATUS) }
+        action_button(mut v, "lower", title, .Fixed(need), HIT, .Primary, .Qualities)
     }
 }
 
@@ -1264,7 +1333,7 @@ fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let each = p.across * p.down
     let picture = if p.count > 0 { p.picture(n / each) } else { Option<u32>.None }
     // On a short phone reserve room for the title, controls, time stamp and any captions.
-    let captions = if a.player.line.is_empty() { 0.0 } else { 48.0 * a.player.line.split("\n").len().to_f32() }
+    let captions = if a.player.line.is_empty() { 0.0 } else { CAPTION * a.player.line.split("\n").len().to_f32() }
     let high = std.num.max(44.0, v.height() - 128.0 - captions - a.controls_height(v.width()))
     let w = if picture is .Some(_) {
         let fit = high * p.w.to_f32() / std.num.max(p.h.to_f32(), 1.0)
