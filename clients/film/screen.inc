@@ -20,8 +20,9 @@ typedef struct {
     uint32_t turn;                 // quarters clockwise to turn it before it is shown
     uint32_t shown_w, shown_h;     // its shape on the screen, once it is turned
     uint32_t field;                // 0 one picture, or two halves of alternate rows: 1 the first has row 0, 2 row 1
+    uint32_t light;                // 0 for an ordinary screen. HDR: 1 PQ, as in HDR10, 2 HLG
 } ScreenPicture;
-_Static_assert(sizeof(ScreenPicture) == 64, "screen.blood counts on this");
+_Static_assert(sizeof(ScreenPicture) == 68, "screen.blood counts on this");
 
 typedef struct {
     uint8_t *yuv;                  // the three planes, one after the other, without gaps
@@ -30,6 +31,9 @@ typedef struct {
     float shift_x, shift_y;        // where to sample the colours, in their own grid
     uint32_t shown_w, shown_h;
     int32_t  mat[6];               // y, r-v, g-u, g-v, b-u in 1/8192, and what black is
+    uint32_t light;                // as in ScreenPicture
+    uint32_t table_of;             // which light `table` is for
+    uint64_t *table;               // what the colours of an HDR film are here, see screen_table
     bool     here;                 // there is a film
     // Without a chip: the window as it goes out.
     uint8_t *out;
@@ -42,6 +46,9 @@ typedef struct {
     WGPUSampler         sampler;
     WGPUBuffer          uni;
     WGPUTexture         tex[3][3];
+    WGPUTexture         table_tex; // `table` once more
+    WGPUTextureView     table_view;
+    uint32_t            table_sent;
     WGPUBindGroup       group[3];
     uint32_t tex_w, tex_h, tex_cw, tex_ch, at;
     bool     sent;
@@ -121,9 +128,74 @@ static void screen_fields(uint8_t *plane, uint32_t w, uint32_t h, uint32_t first
     }
 }
 
+// --- the light of HDR films ---------------------------------------------------------------------
+// Such a film says how many nits each point gives off, up to 1,000 and more, in more colours than most screens have.
+// Shown as it is, it looks grey and washed out. This is the same sum as in `server/light.blood`, so that a film looks
+// the same whether the server converts it or not. What changes there has to change here.
+
+/// Steps for each of red, green and blue.
+#define SCREEN_STEPS 33u
+static const double screen_white = 203.0, screen_peak = 1000.0; // ordinary white, and the brightest that differs, in nits
+
+static double screen_nits(double code) {
+    double e = pow(code, 1.0 / 78.84375);
+    return 10000.0 * pow(fmax(e - 0.8359375, 0.0) / (18.8515625 - 18.6875 * e), 1.0 / 0.1593017578125);
+}
+static double screen_code(double nits) {
+    double y = pow(nits / 10000.0, 0.1593017578125);
+    return pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);
+}
+static double screen_scene(double v) { return v <= 0.5 ? v * v / 3.0 : (exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12.0; }
+
+/// Light up to about 90 nits stays as it is, and what is above is pressed together until the peak is white (BT.2390).
+static double screen_soft(double l) {
+    double top = screen_code(screen_peak), e = fmin(screen_code(l) / top, 1.0), most = screen_code(screen_white) / top, knee = 1.5 * most - 0.5;
+    if (e < knee) return l;
+    double t = (e - knee) / (1.0 - knee), t2 = t * t, t3 = t2 * t;
+    return screen_nits(((2.0 * t3 - 3.0 * t2 + 1.0) * knee + (t3 - 2.0 * t2 + t) * (1.0 - knee) + (3.0 * t2 - 2.0 * t3) * most) * top);
+}
+
+/// What red, green and blue in the film's own numbers, from 0 to 1, are for an ordinary screen.
+static void screen_seen(double c[3], uint32_t light) {
+    double l[3], n[3];
+    if (light == 2u) {
+        for (int i = 0; i < 3; i++) l[i] = screen_scene(c[i]);
+        double y = 0.2627 * l[0] + 0.678 * l[1] + 0.0593 * l[2], by = y > 0.0 ? 1000.0 * pow(y, 0.2) : 0.0;
+        for (int i = 0; i < 3; i++) l[i] *= by;
+    } else for (int i = 0; i < 3; i++) l[i] = screen_nits(c[i]);
+    // All three by the same, or a bright colour would turn into another.
+    double most = fmax(fmax(l[0], l[1]), fmax(l[2], 0.000001)), by = screen_soft(most) / most / screen_white;
+    for (int i = 0; i < 3; i++) l[i] *= by;
+    // From BT.2020's colours to BT.709's.
+    n[0] = 1.6605 * l[0] - 0.5876 * l[1] - 0.0728 * l[2];
+    n[1] = 1.1329 * l[1] - 0.1246 * l[0] - 0.0083 * l[2];
+    n[2] = 1.1187 * l[2] - 0.0182 * l[0] - 0.1006 * l[1];
+    // One that the screen doesn't have moves towards grey until it does.
+    double grey = 0.2126 * n[0] + 0.7152 * n[1] + 0.0722 * n[2], low = fmin(n[0], fmin(n[1], n[2])), high = fmax(n[0], fmax(n[1], n[2])), keep = 1.0;
+    if (low < 0.0) keep = fmin(keep, grey / (grey - low));
+    if (high > 1.0) keep = fmin(keep, (1.0 - grey) / (high - grey));
+    keep = fmax(keep, 0.0);
+    for (int i = 0; i < 3; i++) c[i] = pow(fmin(fmax(grey + (n[i] - grey) * keep, 0.0), 1.0), 1.0 / 2.2);
+}
+
+/// Works out what a grid of colours becomes, once for each kind of film. Red changes first. Red, green and blue lie in
+/// the lowest three of four 16 bit parts, so that all of them can be mixed at once.
+static bool screen_table(Screen *s, uint32_t light) {
+    if (s->table_of == light) return true;
+    const uint32_t n = SCREEN_STEPS;
+    if (!s->table && !(s->table = malloc((size_t)n * n * n * sizeof *s->table))) return false;
+    for (uint32_t b = 0; b < n; b++) for (uint32_t g = 0; g < n; g++) for (uint32_t r = 0; r < n; r++) {
+        double c[3] = { r / (n - 1.0), g / (n - 1.0), b / (n - 1.0) };
+        screen_seen(c, light);
+        s->table[(b * n + g) * n + r] = (uint64_t)lround(c[0] * 255.0) | (uint64_t)lround(c[1] * 255.0) << 16 | (uint64_t)lround(c[2] * 255.0) << 32 | (uint64_t)255u << 48;
+    }
+    s->table_of = light;
+    return true;
+}
+
 /// Takes a copy of the picture in `bytes`. False, and nothing changed, if it doesn't lie inside them.
 static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const ScreenPicture *p) {
-    if (!bytes || p->w == 0u || p->h == 0u || p->w > 16384u || p->h > 16384u || p->shape > 3u || p->bits < 8u || p->bits > 16u || p->matrix > 2u || p->turn > 3u || p->field > 2u) return false;
+    if (!bytes || p->w == 0u || p->h == 0u || p->w > 16384u || p->h > 16384u || p->shape > 3u || p->bits < 8u || p->bits > 16u || p->matrix > 2u || p->turn > 3u || p->field > 2u || p->light > 2u) return false;
     if (p->shown_w == 0u || p->shown_h == 0u || p->shown_w > 65535u || p->shown_h > 65535u) return false;
     uint32_t cw = p->shape == 3u ? p->w : (p->w + 1u) / 2u, ch = p->shape < 2u ? (p->h + 1u) / 2u : p->h, wide = p->bits > 8u ? 2u : 1u;
     bool pairs = p->shape == 1u;
@@ -165,6 +237,8 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
     const double m[5] = { y, 2.0 * (1.0 - r) * c, -2.0 * b * (1.0 - b) / g * c, -2.0 * r * (1.0 - r) / g * c, 2.0 * (1.0 - b) * c };
     for (int i = 0; i < 5; i++) s->mat[i] = (int32_t)lround(m[i] * 8192.0);
     s->mat[5] = p->full ? 0 : 16;
+    // Without room for the table it is shown as it is.
+    s->light = p->light && screen_table(s, p->light) ? p->light : 0u;
     s->here = true;
     s->made = s->sent = false;
     return true;
@@ -229,6 +303,29 @@ static void screen_colours(uint8_t *restrict o, const uint8_t *restrict y, const
     }
 }
 
+/// The same points as an ordinary screen shows them. Between the colours of the table lie tetrahedra, and each point is
+/// mixed from the four corners of its own.
+static void screen_light(uint8_t *restrict o, uint32_t n, const uint64_t *restrict table, bool rgb) {
+    // For each value of red, green and blue: where its cell starts, and how far it is to the next one, from 0 to 256, above
+    // the way there in the table. So the largest of three comes with its way, and nothing has to be guessed.
+    static const uint32_t go[3] = { 1u, SCREEN_STEPS, SCREEN_STEPS * SCREEN_STEPS };
+    uint32_t cell[3][256], part[3][256];
+    for (uint32_t v = 0; v < 256u; v++) {
+        uint32_t at = (v * (SCREEN_STEPS - 1u) * 256u + 127u) / 255u, c = at >> 8, p = at & 255u;
+        if (c == SCREEN_STEPS - 1u) { c--; p = 256u; }
+        for (int k = 0; k < 3; k++) { cell[k][v] = c * go[k]; part[k][v] = p << 16 | go[k]; }
+    }
+    uint32_t red = rgb ? 0u : 2u, blue = 2u - red;
+    for (uint32_t i = 0; i < n; i++, o += 4) {
+        uint32_t r = o[red], g = o[1], b = o[blue], x = part[0][r], y = part[1][g], z = part[2][b];
+        uint32_t up = x > y ? x : y, low = x > y ? y : x, most = up > z ? up : z, least = low < z ? low : z, mid = x ^ y ^ z ^ most ^ least;
+        const uint64_t *c = table + cell[0][r] + cell[1][g] + cell[2][b], *d = c + (most & 0xffffu), *e = d + (mid & 0xffffu), *f = e + (least & 0xffffu);
+        most >>= 16; mid >>= 16; least >>= 16;
+        uint64_t m = c[0] * (256u - most) + d[0] * (most - mid) + e[0] * (mid - least) + f[0] * least + 0x0080008000800080u;
+        o[red] = (uint8_t)(m >> 8); o[1] = (uint8_t)(m >> 24); o[blue] = (uint8_t)(m >> 40);
+    }
+}
+
 /// The whole window as it goes out, the black around the film too.
 static bool screen_make(Screen *s, uint32_t w, uint32_t h, bool rgb) {
     if (s->made && s->out_w == w && s->out_h == h) return true;
@@ -264,6 +361,7 @@ static bool screen_make(Screen *s, uint32_t w, uint32_t h, bool rgb) {
         const uint8_t *lu = screen_line(up, s->cw, down_c[f], across_c, fw, row[2], row[3]);
         const uint8_t *lv = screen_line(vp, s->cw, down_c[f], across_c, fw, row[4], row[5]);
         screen_colours((uint8_t *)(o + at[0]), ly, lu, lv, fw, s->mat, rgb);
+        if (s->light) screen_light((uint8_t *)(o + at[0]), fw, s->table, rgb);
     }
     free(spare);
     s->out_w = w; s->out_h = h;
@@ -273,25 +371,40 @@ static bool screen_make(Screen *s, uint32_t w, uint32_t h, bool rgb) {
 
 // --- with one -----------------------------------------------------------------------------------
 static const char screen_wgsl[] =
-    "struct U { place: vec4<f32>, a: vec4<f32>, b: vec4<f32> }\n"
+    "struct U { place: vec4<f32>, a: vec4<f32>, b: vec4<f32>, light: vec4<f32> }\n"
     "@group(0) @binding(0) var ty: texture_2d<f32>;\n"
     "@group(0) @binding(1) var tu: texture_2d<f32>;\n"
     "@group(0) @binding(2) var tv: texture_2d<f32>;\n"
     "@group(0) @binding(3) var s: sampler;\n"
     "@group(0) @binding(4) var<uniform> u: U;\n"
+    "@group(0) @binding(5) var table: texture_3d<f32>;\n"
     "struct O { @builtin(position) p: vec4<f32>, @location(0) uv: vec2<f32> }\n"
     "@vertex fn vs(@builtin(vertex_index) i: u32) -> O {\n"
     "  let q = vec2<f32>(f32(i & 1u), f32(i >> 1u));\n"
     "  let p = u.place.xy + q * u.place.zw;\n"
     "  return O(vec4<f32>(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), q);\n"
     "}\n"
-    // u.a: y, r-v, g-u, g-v. u.b: b-u, black, colour shift in x and y.
+    "fn at(p: vec3<f32>) -> vec3<f32> { return textureLoad(table, vec3<i32>(p), 0).rgb; }\n"
+    // u.a: y, r-v, g-u, g-v. u.b: b-u, black, colour shift in x and y. u.light: whether it is HDR, the last of the table.
     "@fragment fn fs(o: O) -> @location(0) vec4<f32> {\n"
     "  let c = o.uv + u.b.zw;\n"
     "  let y = (textureSampleLevel(ty, s, o.uv, 0.0).r - u.b.y) * u.a.x;\n"
     "  let cu = textureSampleLevel(tu, s, c, 0.0).r - 0.50196078;\n"
     "  let cv = textureSampleLevel(tv, s, c, 0.0).r - 0.50196078;\n"
-    "  return vec4<f32>(y + u.a.y * cv, y + u.a.z * cu + u.a.w * cv, y + u.b.x * cu, 1.0);\n"
+    "  let c0 = vec4<f32>(y + u.a.y * cv, y + u.a.z * cu + u.a.w * cv, y + u.b.x * cu, 1.0);\n"
+    "  if (u.light.x < 0.5) { return c0; }\n"
+    // An HDR film's colours are looked up, as in screen_light: `d` and `e` are the way over the largest part, and then the next.
+    "  let p = clamp(c0.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * u.light.y;\n"
+    "  let i = min(floor(p), vec3<f32>(u.light.y - 1.0));\n"
+    "  let f = p - i;\n"
+    "  let g = step(f.yzx, f.xyz);\n"
+    "  let h = 1.0 - g.zxy;\n"
+    "  let d = min(g, h);\n"
+    "  let e = max(g, h);\n"
+    "  let most = max(f.x, max(f.y, f.z));\n"
+    "  let least = min(f.x, min(f.y, f.z));\n"
+    "  let mid = f.x + f.y + f.z - most - least;\n"
+    "  return vec4<f32>(at(i) * (1.0 - most) + at(i + d) * (most - mid) + at(i + e) * (mid - least) + at(i + 1.0) * least, 1.0);\n"
     "}\n";
 
 static Screen the_screen; // The app has one window.
@@ -355,6 +468,9 @@ static void screen_forget(void) {
     if (s->bgl) wgpuBindGroupLayoutRelease(s->bgl);
     if (s->sampler) wgpuSamplerRelease(s->sampler);
     if (s->uni) wgpuBufferRelease(s->uni);
+    if (s->table_view) wgpuTextureViewRelease(s->table_view);
+    if (s->table_tex) wgpuTextureRelease(s->table_tex);
+    free(s->table);
     free(s->yuv);
     free(s->out);
     memset(s, 0, sizeof *s);
@@ -367,18 +483,19 @@ static bool screen_pipeline(UiGpu *g, Screen *s) {
     WGPUShaderModuleDescriptor md = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
     md.nextInChain = &src.chain;
     WGPUShaderModule m = wgpuDeviceCreateShaderModule(g->device, &md);
-    WGPUBindGroupLayoutEntry e[5];
+    WGPUBindGroupLayoutEntry e[6];
     memset(e, 0, sizeof e);
-    for (uint32_t i = 0; i < 5u; i++) {
+    for (uint32_t i = 0; i < 6u; i++) {
         e[i].binding = i;
         e[i].visibility = i == 4u ? WGPUShaderStage_Vertex | WGPUShaderStage_Fragment : WGPUShaderStage_Fragment;
         if (i < 3u) { e[i].texture.sampleType = WGPUTextureSampleType_Float; e[i].texture.viewDimension = WGPUTextureViewDimension_2D; }
     }
     e[3].sampler.type = WGPUSamplerBindingType_Filtering;
     e[4].buffer.type = WGPUBufferBindingType_Uniform;
-    e[4].buffer.minBindingSize = 48;
+    e[4].buffer.minBindingSize = 64;
+    e[5].texture.sampleType = WGPUTextureSampleType_Float; e[5].texture.viewDimension = WGPUTextureViewDimension_3D;
     WGPUBindGroupLayoutDescriptor ld = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    ld.entryCount = 5; ld.entries = e;
+    ld.entryCount = 6; ld.entries = e;
     s->bgl = wgpuDeviceCreateBindGroupLayout(g->device, &ld);
     WGPUPipelineLayoutDescriptor pd = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
     pd.bindGroupLayoutCount = 1; pd.bindGroupLayouts = &s->bgl;
@@ -401,9 +518,34 @@ static bool screen_pipeline(UiGpu *g, Screen *s) {
     sd.magFilter = sd.minFilter = WGPUFilterMode_Linear;
     s->sampler = wgpuDeviceCreateSampler(g->device, &sd);
     WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
-    bd.size = 48; bd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+    bd.size = 64; bd.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     s->uni = wgpuDeviceCreateBuffer(g->device, &bd);
-    return s->pso && s->sampler && s->uni;
+    WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    td.dimension = WGPUTextureDimension_3D;
+    td.format = WGPUTextureFormat_RGBA8Unorm;
+    td.size = (WGPUExtent3D){ SCREEN_STEPS, SCREEN_STEPS, SCREEN_STEPS };
+    s->table_tex = wgpuDeviceCreateTexture(g->device, &td);
+    if (s->table_tex) s->table_view = wgpuTextureCreateView(s->table_tex, NULL);
+    return s->pso && s->sampler && s->uni && s->table_view;
+}
+
+/// The table for this film, if the chip has another one.
+static bool screen_send_table(UiGpu *g, Screen *s) {
+    if (!s->light || s->table_sent == s->table_of) return true;
+    const uint32_t n = SCREEN_STEPS;
+    uint8_t *to = malloc((size_t)n * n * n * 4u);
+    if (!to) return false;
+    for (uint32_t i = 0; i < n * n * n; i++) for (uint32_t k = 0; k < 4u; k++) to[4u * i + k] = (uint8_t)(s->table[i] >> (16u * k));
+    WGPUTexelCopyTextureInfo at = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    at.texture = s->table_tex;
+    WGPUTexelCopyBufferLayout l = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+    l.bytesPerRow = n * 4u; l.rowsPerImage = n;
+    WGPUExtent3D x = { n, n, n };
+    wgpuQueueWriteTexture(g->queue, &at, to, (size_t)n * n * n * 4u, &l, &x);
+    free(to);
+    s->table_sent = s->table_of;
+    return true;
 }
 
 /// Three sets of textures in turn: one that a frame on its way still reads is never written.
@@ -414,7 +556,7 @@ static bool screen_send(UiGpu *g, Screen *s) {
     if (s->tex_w != s->w || s->tex_h != s->h || s->tex_cw != s->cw || s->tex_ch != s->ch) {
         screen_drop_textures(s);
         for (int k = 0; k < 3; k++) {
-            WGPUBindGroupEntry e[5];
+            WGPUBindGroupEntry e[6];
             memset(e, 0, sizeof e);
             for (int i = 0; i < 3; i++) {
                 WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
@@ -425,11 +567,12 @@ static bool screen_send(UiGpu *g, Screen *s) {
                 if (!s->tex[k][i]) return false;
                 e[i].textureView = wgpuTextureCreateView(s->tex[k][i], NULL);
             }
-            for (uint32_t i = 0; i < 5u; i++) e[i].binding = i;
+            for (uint32_t i = 0; i < 6u; i++) e[i].binding = i;
             e[3].sampler = s->sampler;
-            e[4].buffer = s->uni; e[4].size = 48;
+            e[4].buffer = s->uni; e[4].size = 64;
+            e[5].textureView = s->table_view;
             WGPUBindGroupDescriptor bd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-            bd.layout = s->bgl; bd.entryCount = 5; bd.entries = e;
+            bd.layout = s->bgl; bd.entryCount = 6; bd.entries = e;
             s->group[k] = wgpuDeviceCreateBindGroup(g->device, &bd);
             for (int i = 0; i < 3; i++) wgpuTextureViewRelease(e[i].textureView);
             if (!s->group[k]) return false;
@@ -485,13 +628,14 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
         wgpuQueueWriteTexture(g->queue, &to, s->out, (size_t)g->px_w * g->px_h * 4u, &l, &x);
         return true;
     }
-    if (!screen_pipeline(g, s) || !screen_send(g, s)) return false;
+    if (!screen_pipeline(g, s) || !screen_send_table(g, s) || !screen_send(g, s)) return false;
     uint32_t at[4];
     screen_place(s, g->px_w, g->px_h, at);
-    const float u[12] = {
+    const float u[16] = {
         (float)at[0] / (float)g->px_w, (float)at[1] / (float)g->px_h, (float)at[2] / (float)g->px_w, (float)at[3] / (float)g->px_h,
         (float)s->mat[0] / 8192.0f, (float)s->mat[1] / 8192.0f, (float)s->mat[2] / 8192.0f, (float)s->mat[3] / 8192.0f,
         (float)s->mat[4] / 8192.0f, (float)s->mat[5] / 255.0f, s->shift_x / (float)s->cw, s->shift_y / (float)s->ch,
+        s->light ? 1.0f : 0.0f, (float)(SCREEN_STEPS - 1u), 0.0f, 0.0f,
     };
     wgpuQueueWriteBuffer(g->queue, s->uni, 0, u, sizeof u);
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
