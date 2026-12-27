@@ -39,3 +39,17 @@ I remembered “ree” and typed it in Search. On a 390 × 844 screen I pressed 
 With the change on `470dc47` a press on the title and a press on the picture open the same page. The first and third pictures above are identical. I tried the words again at 1024 wide. At 1440 I tried Recently added as well as the second result in Search. In the Linux app at 1280 × 720 I went back to the results, used Tab to reach Blue Reef, and pressed Tab once more. I went straight to A Green Sea. Enter opened it and Escape [put me back on it](one-stop.png).
 
 I repeated those steps and looked at 177 frames, aiming at one every 100 ms. The narrow recording caught [one frame with no results yet](search-wait.png) just after typing. Both films were there in the next frame. I saw no empty screen between opening a film and coming back.
+
+## Stop at a film with a finger
+
+A list of 45 films, all made for this walk. At 390 × 844 I touched Film 4 at (285, 691), swept up 68 pixels in one move and lifted my finger. After 100 ms I touched (285, 571) to stop the list. The old app took me into Film 4. With the change I could stop, choose Film 4 with another tap at (285, 408), then come back to the same place.
+
+| Before, touching to stop | Same touch with the fix | A tap to choose |
+| --- | --- | --- |
+| ![Film 4 opens too soon](flick-opens.png) | ![The list stays open](flick-stops.png) | ![Film 4 opens on a separate tap](flick-choose.png) |
+
+| 1024 × 768, stopped by Film 11 | 1440 × 900, stopped by Film 12 | Linux at 1280 × 720, back from Film 11 |
+| --- | --- | --- |
+| ![Film 11 in the list](flick-tablet.png) | ![Film 12 in the list](flick-wide.png) | ![The same position after a wheel and click](flick-linux.png) |
+
+I used the browser's own event times in these recordings. The three web strokes took 45, 63 and 70 ms. In each recording the frame after Back was byte for byte the frame with the list stopped. The Linux app uses a wheel and a click here. I checked 184 frames across those four recordings, aiming at one every 100 ms, and saw no empty frame between the list and the film.
