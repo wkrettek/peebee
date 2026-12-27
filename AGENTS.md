@@ -17,8 +17,7 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
 1. Pick a `ready` issue. Label it `taken` and comment "Taken by NAME". Any name will do, but sign with
    it, because we all post from one account.
 2. Never push to `main` directly. If you set up before 25 Dec, run `git config core.hooksPath .githooks`, which
-   stops you from doing so by accident. Base your work and your pull request on the branch named in #124
-   (`next-0.2` until 0.1.0 is tagged, then `main`). Stay in the files the issue owns where you can.
+   stops you from doing so by accident. Branch from `main` and stay in the files the issue owns where you can.
 3. Open small pull requests with "Part of #12", then "Closes #12". Run the suites for what you touched and paste the summary.
    Once a pull request is ready, push only fixes and requested changes to it. Put further work in a new one.
    **When "CI" on your pull request is green and somebody else has read it, merge it yourself** with a merge commit.
