@@ -56,7 +56,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-21 | A list told both which kinds to include and which to leave out | ignores the ones to leave out | follows both | Leaving something out should leave it out |
 | DIFF-22 | Names that start with an accented letter, such as `É` | finds nothing, though it sorts them with `E` | finds what is under `E` | The names are there, and a search finds them (BROWSE-11) |
 | DIFF-23 | One film loose in a folder without a year, such as `B/Beta (1983).mp4` | calls it "B" | calls it "Beta" | "B" is a letter, not a film. With two films there, Jellyfin gets both names right |
-| DIFF-24 | A linked folder that leads back to one it is in | the scan never ends, and films added later are not found | each film is found once, and the scan ends | One link shouldn't stop a library from working |
+| DIFF-24 | A linked folder that leads back to one it is in | the scan sticks on one film, even on a fresh scan after adding another | each film is found once, and the scan ends | One link shouldn't stop a library from working |
 | DIFF-25 | An episode is watched while an app is open | its socket hears about the season but not the show | hears about both | The show's page and its count of what is left stay wrong until it is opened again |
 | DIFF-26 | Films that came while the server was off | finds them at its next full scan, up to 12 hours later | finds them when it starts | People copy films in, then start the server |
 | DIFF-27 | A library's folder, or one that it or a link in it leads to, that goes away and is made anew, as when a drive is mounted again | hears nothing from it any more | goes on noticing new films | Otherwise it needs a restart that nobody thinks of |
@@ -424,7 +424,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIB-10 | A film is found however many folders it is in, such as a box set's or a letter's. |
 | LIB-30 | So is one in a folder inside another film's folder, such as a sequel, and one that lies loose beside folders of films. A film without a folder of its own is called by its file's name, up to the year. |
 | LIB-5080 | A video that lies loose in a folder of shows is an episode without a show, called by its file's name, even if that has no number. It is in its library, among the episodes and in searches, but not in what is new or what comes next, which go by show. |
-| LIB-1241 | Films are found by the endings that Jellyfin takes, in large and small letters: also what camcorders (`.mts`, `.m2t`), telephones (`.3gp`), recorders (`.wtv`, `.dvr-ms`) and older programs (`.vob`, `.divx`, `.ogm`, `.rmvb`) make. Jellyfin also lists disc images and a few kinds that this server can't play yet (`.dv`, `.m2v`, `.amv`, `.nsv`, `.nuv`, `.pva`). Those stay out, because a film that never plays helps nobody. |
+| LIB-1241 | Films are found by the endings that Jellyfin takes, in large and small letters: also what camcorders (`.mts`, `.m2t`, and `.dv` from tapes), telephones (`.3gp`), recorders (`.wtv`, `.dvr-ms`) and older programs (`.vob`, `.divx`, `.ogm`, `.rmvb`) make. Jellyfin also lists disc images and a few kinds that this server can't play yet (`.m2v`, `.amv`, `.nsv`, `.nuv`, `.pva`). Those stay out, because a film that never plays helps nobody. |
 | LIB-31 | A disc that was copied whole is a film, called by its folder: a DVD (`VIDEO_TS`, or its files right in the film's folder) or a Blu-ray (`BDMV`). The film on it is the largest title of a DVD, whose files play as one, or the largest stream of a Blu-ray. A DVD is always converted, and can't be downloaded. One whose path has a `|` isn't listed. |
 | LIB-11 | Films that lie together in one folder, each with its own title and year, are listed one by one. Versions and parts of one film are listed once, and extras not at all. |
 | LIB-12 | A new film is listed soon after its last byte is written, without anyone asking for a scan. While it is still being copied it is not listed. |
@@ -445,6 +445,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
 | DIFF-5170 | A DVD with a short film and something else on it, such as a trailer | plays the first file of each title, one after the other | the largest title, to its end | The film is what one wants to see |
 | DIFF-1290 | Plugins | .NET programs, which may do anything on the machine | small programs in Lua, which may do only what they say and an administrator agreed to | .NET programs can't run here. A plugin comes from a stranger |
+| DIFF-6460 | A film from a tape camcorder (`.dv`), but for those with 720 lines | `IsInterlaced` is false | true | Such films are, and otherwise moving things have ragged edges |
 
 ### Browsing
 
@@ -990,6 +991,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-5306 | If the report is too long for the link, the app waits for the text to be copied before opening GitHub. If copying fails, the draft stays editable and no page opens. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
+| APP-12213 | An HDR film (HDR10 or HLG) has the light and colours of an ordinary screen, whether our own player shows the file or our server converts it. A browser at a Jellyfin shows what that sends (DIFF-779). |
 | APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
 | APP-4970 | The desktop's menu starts the Linux app from `~/.local/bin`, also where that isn't on the desktop's `PATH`, as on Arch. If the app can't start, or ends with a fault, a notification says how to find out why. |
 | APP-29 | The controls sit over soft dark edges. Each symbol has a name on hover and for screen readers. The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |

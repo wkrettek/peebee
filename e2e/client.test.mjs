@@ -10,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { bars, lights } from './boxes.mjs'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, talking, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
 import { openDoor } from './door.mjs'
@@ -939,8 +940,8 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
     await app.click('East Wind', 'button')
     await app.see('East Wind', { role: 'heading' }); await moves()
     await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
-    if (CLIENT === 'web') assert.equal(audioPlans.length, 5)
-    assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
+    // A song ignores the saved film quality. Jellyfin needs an explicit limit to play above 8 Mbit/s.
+    if (CLIENT === 'web') assert.deepEqual(audioPlans.map(p => p.MaxStreamingBitrate), Array(5).fill(TARGET === 'jellyfin' ? 1_000_000_000 : undefined))
   } finally { await api.del('/Library/VirtualFolders?name=Records') }
 })
 
@@ -1216,6 +1217,34 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     // Somebody who presses on at once gets the last one.
     for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
+}, 90000)
+scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
+  // A browser gets such a film converted, and a Jellyfin sends its light as it is stored (DIFF-779). The client can't put that right.
+  if (CLIENT === 'web' && TARGET === 'jellyfin') return
+  // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue. The same numbers as for the server's streams (DIFF-779).
+  const dir = mkdtempSync(join(tmpdir(), 'light-')), raw = join(dir, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
+  for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
+    writeFileSync(raw, lights(kind, 640, 360, colours)); mkdirSync(join(dir, 'films', name), { recursive: true })
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-stream_loop', '-1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', '640x360', '-r', '24', '-i', raw, '-t', '40', '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '10', '-x265-params', `log-level=error:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc`, '-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc', join(dir, 'films', name, `${name}.mkv`)])
+  }
+  try {
+    assert.equal((await addLibrary(api, 'Light', 'movies', join(dir, 'films'))).status, 204); await scan(api, 'the films', async () => (await api.items('recursive=true&searchTerm=Br')).Items.filter(i => /^(Bright|Broadcast)/.test(i.Name) && i.RunTimeTicks).length === 2)
+    await home()
+    // Our own player has two ways to the screen. The one for a graphics chip runs without one too, only slower.
+    for (const way of CLIENT === 'native' ? ['', 'draw'] : ['']) {
+      if (way) { process.env.PEEBEE_SCREEN = way; app = await person.reopen() }
+      await library('Light')
+      for (const name of ['Bright', 'Broadcast']) {
+        await app.click(name, 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+        const f = join(dir, 'now.png'), seen = async () => { await app.screenshot(f); return bars(f, 8, 'crop=iw:20:0:ih/3,') }; let got
+        await until('the picture', async () => { got = await seen(); return got[4][0] > 60 }, 10000)
+        const grey = (n, low, high) => assert.ok(got[n].every(c => c >= low && c <= high), `${name} ${way}: ${got[n]} is not from ${low} to ${high}, of ${got.join(' ')}`)
+        grey(0, 0, 4); grey(1, 78, 98); grey(2, 170, 194); grey(3, 238, 254); grey(4, 250, 255)
+        for (const n of [0, 1, 2]) { const c = got[5 + n]; assert.ok(c[n] > 220 && c.every((x, i) => i === n || x < 140), `${name} ${way}: ${c}`) }
+        await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Light', { role: 'heading' })
+      }
+    }
+  } finally { delete process.env.PEEBEE_SCREEN; await api.del('/Library/VirtualFolders?name=Light'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
 scenario('APP-34954 a jump before the stream is there', async () => {
   // Deep Trench has to be converted for a browser.

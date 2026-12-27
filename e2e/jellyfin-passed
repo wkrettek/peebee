@@ -250,7 +250,7 @@ def55b34d38113a6 LIMIT-10 only certain devices
 0baa96e0767e231e DIFF-807 wrong passwords lock nobody out
 0394829bb02fb56e LIMIT-2 switching someone off
 302bc3922cad3657 LIMIT-6 films without a rating
-ec45c67bd134707a LIST-1 LIST-2 making and changing a playlist
+1bb75cabc2caf9df LIST-1 LIST-2 making and changing a playlist
 e8ae30b5fc9874ba LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it
 dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
 bc23c010d7bb4584 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
@@ -287,7 +287,7 @@ c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 8e28df28f13e6299 LIB-30 DIFF-1165 films inside and beside the folders of others
 9762c7ba6d0a575f LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows
-531d5efb5ee35459 LIB-1241 films with rarer endings
+05867edf9bedce07 LIB-1241 DIFF-6460 films with rarer endings
 2f40d1cf0405fc58 LIB-31 DIFF-5170 whole discs
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
 9b03cbfba2ad037d LIB-757 LIB-758 DIFF-7503 DIFF-7504 DIFF-7505 DIFF-7506 deleting films and shows
@@ -314,5 +314,5 @@ bb2aa7a08183290e UPDATE-1090 UPDATE-1091 from every older version
 e3f1031c25b0429a UPDATE-1096 UPDATE-1097 IMG-767 a copy a day while it runs
 7afc6ad2203d2e7b UPDATE-1097 damage that nobody noticed does not drive the good copies out
 0ff656621ad1a11a UPDATE-1092 back to how it was
-f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
+f5721101f695baf8 DIFF-24 a link to a folder that it is in
 ae71b06b4d027949 PLUG-1 the list, as Jellyfin gives its own
