@@ -107,7 +107,7 @@ jobs:
       - run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh ${{ matrix.suite }}
       # The player's smaller parts. Together they take as long as one suite.
       - if: matrix.suite == 'player' && !cancelled()
-        run: . ~/.peebee/env && e2e/run.sh loans && e2e/run.sh film --for 60 && e2e/run.sh source && e2e/run.sh sound
+        run: . ~/.peebee/env && (cd clients && blood pkg fetch) && e2e/run.sh loans && e2e/run.sh film --for 60 && e2e/run.sh source && e2e/run.sh sound
       - if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with: { name: "shots-${{ matrix.suite }}", path: shots, if-no-files-found: ignore, retention-days: 5 }
