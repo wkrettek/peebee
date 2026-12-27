@@ -86,6 +86,8 @@ test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, 
   await app.click('screen recording', 'button'); eye.seen.length = 0; const n = door.log.length; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
   // The first piece is enough for the first picture.
   await until('a picture', () => eye.seen.some(s => s.top >= 0), 10000); assert.ok(!door.log.slice(n).filter(l => /hls1/.test(l.path))[1]?.status, 'it waited for the second piece')
+  // For two hours it is 1.8 MB, and compressed 23 KB.
+  assert.match(door.packed, /gzip/, 'the list of the pieces may come compressed')
   await until('pictures, one after another', () => new Set(eye.seen.filter(s => s.top >= 0).map(s => s.top)).size > 10, 10000); ours()
   await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 })
