@@ -939,8 +939,8 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
     await app.click('East Wind', 'button')
     await app.see('East Wind', { role: 'heading' }); await moves()
     await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
-    if (CLIENT === 'web') assert.equal(audioPlans.length, 5)
-    assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
+    // A song ignores the saved film quality. Jellyfin needs an explicit limit to play above 8 Mbit/s.
+    if (CLIENT === 'web') assert.deepEqual(audioPlans.map(p => p.MaxStreamingBitrate), Array(5).fill(TARGET === 'jellyfin' ? 1_000_000_000 : undefined))
   } finally { await api.del('/Library/VirtualFolders?name=Records') }
 })
 
