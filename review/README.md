@@ -124,6 +124,22 @@ At 520 × 300, you can read both lines of subtitles while you change quality. Th
 |---|---|
 | ![The shortcut sits above the captions and timeline](693/wide.png) | ![Two subtitle lines above two rows of quality buttons](693/wide-choices.png) |
 
+### Styled subtitles
+
+Same MP4, same separate ASS subtitle file, same Jellyfin 12.4 server. In the 0.1.0 browser, Jellyfin draws faint words at the top of the picture and the Subtitles button is disabled. With the [new subtitle setting](https://github.com/wkrettek/peebee/pull/726) in the preview for `next-0.2`, the film plays directly. The app shows both lines as plain text and you can turn them off.
+
+| 0.1.0 | Subtitles on | Subtitles off |
+|---|---|---|
+| ![Faint text at the upper edge and an inactive Subtitles button](119/before.png) | ![Two lines of white text on a dark background above the controls](119/wide-on.png) | ![The same paused film with the text switched off](119/wide-off.png) |
+
+The [quality buttons](https://github.com/wkrettek/peebee/pull/723) fit in [two equal rows at 320 × 568](119/rates-320.png) or [one row at 520 × 300](119/rates-520.png). Both lines of text stay in view. These screenshots are from Chromium.
+
+The [native iPhone 16 Pro simulator run](https://github.com/wkrettek/peebee/actions/runs/52114086257/job/161155283977) used Peebee as the server. The test paused the blue sample video, found each subtitle line by its accessibility label, then turned both off. Only the two lines and the gold indicator under the Subtitles button changed.
+
+| iPhone with subtitles | After tapping Subtitles |
+|---|---|
+| ![Two centered lines below the blue frame, above the timeline](119/iphone-on.png) | ![The same paused frame at 0:02 with both lines hidden](119/iphone-off.png) |
+
 ## First launch
 
 On a new install, Add server stays under your finger as servers appear below it. These Linux windows are 390 pixels wide.
