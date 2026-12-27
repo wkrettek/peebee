@@ -64,6 +64,7 @@ class Door {
     if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
     if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: this.desk.preview ?? `This goes out\n${body}` })
     this.desk.got.push(body)
+    if (this.holdReply?.test(req.url)) await new Promise(go => this.queue.push(go))
     if (this.desk.refuse) { res.writeHead(this.desk.refuse); return res.end() }
     say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
   }
@@ -1276,8 +1277,14 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
   }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
   // A refusal leaves the draft where it can be changed and sent again.
-  door.desk = { got: [], refuse: 413 }
+  door.desk = { got: [], refuse: 413 }; door.holdReply = /\/Peebee\/Report$/
   await app.key('F8'); await feedbackForm('A long sentence'); await app.click('Send', 'button')
+  try {
+    await until('the pending report', () => door.queue.length, 5000)
+    await app.see('Sending feedback…', { role: 'heading' })
+    assert.equal(await app.find(QUESTION, 'textbox'), undefined)
+    assert.deepEqual(await app.buttons(), ['Close'])
+  } finally { door.open() }
   await app.see('The report is too long. Shorten it and try again.')
   assert.equal((await app.find(QUESTION, 'textbox')).value, 'A long sentence')
   door.desk.refuse = 429; await app.fill(QUESTION, 'Shorter'); await app.click('Send', 'button')
