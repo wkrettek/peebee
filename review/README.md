@@ -4,6 +4,14 @@
 
 [Phone layout](591/readme-phone-home.png) · [Narrow layout](591/after-home-web-320.png) · [Settings](591/after-settings-web-390.png)
 
+## iPhone simulator
+
+These screens come from the [native iOS test on main](https://github.com/wkrettek/peebee/actions/runs/52072271090). On an iPhone 16 Pro simulator, the test added a server, signed in, opened a film, played it and reopened the app. The [Movies library](63/3-library.png) uses sample titles, and the [test film](63/5-playing.png) shows a solid blue frame.
+
+| First launch | First play |
+|---|---|
+| ![Choose a server with the gold Add server button](63/0-servers.png) | ![Long Drift with a centered red Play button and the three actions below it](63/4-film.png) |
+
 ## Play and resume
 
 These two views show the same film at 320 pixels wide. Once you’ve started watching, the gold button shows your position. The smaller Play button starts from the beginning.
