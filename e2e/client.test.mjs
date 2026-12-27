@@ -771,7 +771,8 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     const names = ['Play', 'Mark watched', 'Favourite', 'Add to a list'], widths = new Map()
     if (resume) names.unshift('Resume from 1:40')
     await app.see(names[0], { role: 'button' })
-    for (const size of [null, CLIENT === 'web' ? [320, 568] : [480, 640]]) {
+    const sizes = CLIENT === 'web' ? [null, [320, 568], [520, 300], [750, 381]] : [null, [480, 640]]
+    for (const size of sizes) {
       if (size) await app.resize(...size)
       const { width, height } = await app.size(); await app.screenshot(f)
       if (!size && resume) { assert.ok(await face('Resume from 1:40') > 180); assert.ok(await face('Play') < 60) }
@@ -783,6 +784,7 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
       const gray = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: width * height * 2 })
       for (const name of names) {
         const c = await app.see(name, { role: 'button' })
+        if (size && CLIENT === 'web') assert.ok(c.h >= 44, `${name} has only ${c.h} pixels to tap at ${width} × ${height}`)
         // Resume has dark letters on gold. Stay inside its rounded corners.
         const dark = name.startsWith('Resume'), inset = dark ? 6 : 3
         let left = width, right = 0, top = height, bottom = 0
