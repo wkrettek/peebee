@@ -52,6 +52,8 @@ pub struct Line {
     ended: Option<(u64, End)> = .None
     /// Of a film in pieces: all of them, where those lie that came, and from which block to which there is nothing any more.
     pieces: Vec<Piece> = [], marks: Vec<Mark> = [], over: Option<(u64, u64)> = .None
+    /// Whether the quality follows the line, which rate that is, and where the film is being watched.
+    follows: bool = false, rate: Rate = Rate {}, watched: i64 = 0
     closing: bool = false
     /// Which film and place the thread asks the server for, or nothing.
     busy: Option<(u64, u64)> = .None
@@ -81,6 +83,7 @@ pub fn begin(line: std.sync.Shared<std.sync.Mutex<Line>>, film: u64) needs { std
         l.done.clear()
         l.pieces.clear()
         l.marks.clear()
+        l.rate = Rate {}
         l.over = .None
         l.here.clear()
         l.rings()
@@ -121,8 +124,8 @@ fn wants(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order) -> bool { std.sy
 fn is_busy(line: std.sync.Shared<std.sync.Mutex<Line>>, with: Option<(u64, u64)>) { std.sync.Shared.with_mutex(line, { mut l => l.busy = with }) }
 
 /// Takes orders until `orders` closes. A byte goes to `ring` whenever there is news. Starts of films are kept in the folder
-/// `starts`, or nowhere if that is empty.
-pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str)
+/// `starts`, up to `room` bytes, or nowhere if that is empty.
+pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str, room: u64 = ROOM)
     needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory }
 {
     let Ok(pair) = try std.sys.Unix.pair_nonblocking() else { return }
@@ -135,7 +138,7 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
     provide { http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         scope {
             let watching = fork { watch(inner, line, nudges) }
-            let shelf = Shelf { dir: starts.clone() }
+            let shelf = Shelf { dir: starts.clone(), room }
             // Orders that let others pass.
             let queue: Vec<Order> = []
             let next = (try orders.recv()).ok()

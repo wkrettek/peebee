@@ -5,7 +5,7 @@ namespace peebee.app
 /// Where a report is.
 @derive(Eq)
 enum Stage {
-    Writing, Sending
+    Writing, Sending, Copying
     Sent { number: i64 }
     /// The server couldn't send it. `words` say why. The page in the browser has everything filled in.
     Open { words: str, long: bool }
@@ -175,6 +175,7 @@ fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move
     match after {
         .Show => a.ask(.Preview { turn }, "POST", "/Peebee/Report/Preview", body)
         .Send => {
+            a.report.said = ""
             a.report.stage = .Sending
             a.ask(.Reported { turn }, "POST", "/Peebee/Report", body)
         }
@@ -223,6 +224,12 @@ fn App.reported(mut a: App, turn: u64, body: str, status: u64, answer: str) {
     let state = text(v, "State")
     if status == 0 || status >= 500 || state == "Later" { a.keep_report(body) }
     if !a.report.open || a.report.turn != turn { return }
+    if status == 413 || status == 429 {
+        a.report.stage = .Writing
+        a.report.said = if status == 413 { "The report is too long. Shorten it and try again." } else { "Too many reports this hour. Try again later." }
+        a.aim = ui.key("report").child("form").child("words")
+        return
+    }
     // Nothing else is ever opened in the browser.
     let url = text(v, "Url")
     a.report.url = if url.starts_with("https://github.com/") { url } else { "" }
@@ -231,15 +238,32 @@ fn App.reported(mut a: App, turn: u64, body: str, status: u64, answer: str) {
         "Sent" => .Sent { number: number(v, "Number") }
         "Open" => .Open { words: "Review the draft in your browser and submit it on GitHub.", long: truth(v, "Copy") }
         "Token" => .Open { words: "GitHub rejected the server’s token. An administrator can replace it. You can still submit your report in the browser.", long: truth(v, "Copy") }
-        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else if status == 429 { .Open { words: "Too many reports this hour. Try again later.", long: false } } else { .Open { words: "The server didn't take it ($status).", long: false } }
+        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else { .Open { words: "The server didn't take it ($status).", long: false } }
     }
     if state == "Open" { a.open_page() }
 }
 /// To GitHub's own page, with everything filled in.
 fn App.open_page(mut a: App) {
     if a.report.url.is_empty() { return }
-    if a.report.stage is .Open { long: true, .. } { a.todo.push(.Copy { text: a.report.copy.clone() }) }
+    if a.report.stage is .Open { long: true, .. } {
+        a.report.stage = .Copying
+        a.todo.push(.Copy { id: a.report.id.clone(), text: a.report.copy.clone() })
+        return
+    }
     a.todo.push(.Browse { url: a.report.url.clone() })
+}
+
+/// A clipboard permission prompt can outlive the report.
+fn App.copied(mut a: App, id: str, ok: bool) {
+    if !a.report.open || a.report.stage != .Copying || a.report.id != id { return }
+    if !ok {
+        a.report.stage = .Writing
+        a.report.said = "Could not copy the report. Allow copying or shorten the text."
+        a.aim = ui.key("report").child("form").child("words")
+        return
+    }
+    a.report.stage = .Open { words: "Paste the copied report into the draft and review it before submitting.", long: false }
+    a.open_page()
 }
 
 /// The box, in place of the screen that it is about.
@@ -316,10 +340,13 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     lines(mut v, "why", "Your report is saved on this device. Peebee will try sending it again the next time you open the app.", font, room)
                     button(mut v, "close", "Close", .CloseReport)
                 }
-                .Open { words, long } => {
+                .Copying => {
+                    heading(mut v, "title", "Copying the report…")
+                    button(mut v, "close", "Cancel", .CloseReport)
+                }
+                .Open { words, .. } => {
                     heading(mut v, "title", "Almost there")
                     lines(mut v, "why", words, font, room)
-                    if long { lines(mut v, "long", "The text is too long for the address. It is copied: paste it there.", font, room) }
                     v.row("do", ui.Box { gap: BESIDE }) { mut v =>
                         if !r.url.is_empty() { button(mut v, "open", "Open GitHub", .OpenReport) }
                         button(mut v, "close", "Close", .CloseReport)

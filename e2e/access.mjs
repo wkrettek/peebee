@@ -192,6 +192,8 @@ export const CALLS = {
   'GET peebee/report': row('user', '/Peebee/Report', { jellyfin: 'anyone' }),
   'POST peebee/report': row('user', '/Peebee/Report', { jellyfin: 'anyone' }),
   'POST peebee/report/preview': row('user', '/Peebee/Report/Preview', { jellyfin: 'anyone' }),
+  'GET peebee/protocol': row('admin', '/Peebee/Protocol', { jellyfin: 'anyone' }),
+  'POST peebee/protocol': row('admin', '/Peebee/Protocol', { jellyfin: 'anyone' }),
   'POST peebee/report/settings': row('admin', '/Peebee/Report/Settings', { jellyfin: 'anyone' }),
   'GET peebee/videos/*/key': row('user', c => `/Peebee/Videos/${c.film}/Key?at=0`, { jellyfin: 'anyone' }),
   'GET videos/*/trickplay/#/': row('user', video('/Trickplay/320/tiles.m3u8')),
