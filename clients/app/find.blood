@@ -13,6 +13,9 @@ const SAFE_PORT: str = "8920"
 /// How long a place has to answer, and the server that this client knows, in milliseconds.
 const SOON: u64 = 2000
 const PATIENT: u64 = 5000
+/// How long to wait before asking a server that went away whether it is back: at first, and at most.
+const FIRST_WAIT: u64 = 1000
+const LONGEST_WAIT: u64 = 30000
 const ABOUT: str = "/System/Info/Public"
 /// How many answers from the network are looked at, so that nobody there can keep us busy.
 const MOST_NEAR: u64 = 20
@@ -215,6 +218,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
                 a.failed.push(a.held[0].clone())
+                a.away = true
             }
             a.found = []
         }
@@ -276,6 +280,47 @@ fn App.trust(mut a: App) {
     a.failed.retain { w => !(w.want is .SignIn) && !held.any({ h => h.id == w.id }) }
     if a.failed.is_empty() { a.note = "" }
     for w in held { a.post(a.renewed(w.clone())) }
+}
+
+/// Whether the server went away while something was to be shown. What was changed is never sent again by itself, because
+/// nobody knows whether it arrived. Requests that are held were never sent.
+fn App.misses(a: App) -> bool {
+    a.away && !a.failed.is_empty() && !a.hunting && (!a.held.is_empty() || a.failed.any({ w => w.method == "GET" }))
+}
+
+/// Has the host wake the app when it is time to ask whether the server is back. Each wait is longer than the one before,
+/// and none is quite like another's, so that not everybody comes at once.
+fn App.doze(mut a: App) {
+    if a.dozing || !a.misses() || a.waiting.any({ w => w.want is .Back }) { return }
+    a.dozing = true
+    let wait = FIRST_WAIT
+    for _ in 0..std.num.min(a.tries, 5) { wait = std.num.min(wait * 2, LONGEST_WAIT) }
+    a.todo.push(.Wake { after: wait + a.last_id * 97 % 500 })
+}
+
+/// One small question for all that failed.
+fn App.awake(mut a: App) {
+    a.dozing = false
+    if !a.misses() { return }
+    a.tries += 1
+    a.knock(.Back, a.me.server, PATIENT)
+}
+
+fn App.came_back(mut a: App, status: u64, body: str) {
+    let got = server_in(a.me.server, status, body)
+    if !a.misses() || !(got is .Some(f) && (!a.asks_server() || a.me.id.is_empty() || a.servers.matches(a.me, f))) { return }
+    a.away = false
+    let missing = std.mem.take(mut a.failed)
+    a.note = ""
+    for w in missing {
+        // These go out by themselves.
+        if a.held.any({ h => h.id == w.id }) { continue }
+        if w.method == "GET" { a.send(a.renewed(Waiting { again: false, ..w.clone() })) } else {
+            a.failed.push(w.clone())
+            a.note = "Can't reach the server"
+        }
+    }
+    if !a.held.is_empty() { a.check() }
 }
 
 test "what people type" {

@@ -280,7 +280,8 @@ describe('hard days', { concurrency: false }, () => {
       // All of them come at once, and the scan counts as going on until they do.
       assert.equal(first, 20000)
       assert.ok((await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
-      assert.ok(worst < 150, `somebody waited ${Math.round(worst)} ms`)
+      const said = server.log.match(/everybody waited \d+ ms/g) ?? []
+      assert.ok(worst < 150, `somebody waited ${Math.round(worst)} ms (${said.join(', ') || 'no long turn in the server log'})`)
       await server.restart(); assert.equal(await count(), 20000)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
@@ -767,6 +768,24 @@ describe('the sound of our own player', { concurrency: false }, () => {
       chirps(f, 60); room = await new Room(kind).open()
       try { await room.listen(); await room.further(200); const p = play(room, f, [...what, `${at + 100}:go`, `${at + 200}:at=30.5`, `${at + 5200}:end`]); await p.done; await room.further(200); near(room.marks(), p, at + 200) } finally { room.close() }
     })
+  test('APP-3230 the quality goes up again when the line is better, and not too early', { skip: !existsSync(join(import.meta.dirname, '../build/peebee-film')) && 'run clients/film/build.sh first' }, async t => {
+    const { Eye } = await import('./eye.mjs'), films = join(dir, 'follows'), room = await new Room().open(); let server, door, person, eye
+    // One that our player can't decode, so that the server converts it.
+    mkdirSync(join(films, 'Line'), { recursive: true }); chirps(f, 240); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', numbered('long.mp4'), '-f', 'f32le', '-ar', '48000', '-ac', '2', '-i', f, '-map', '0:v', '-map', '1:a', '-c:v', 'wmv2', '-b:v', '3M', '-g', '120', '-c:a', 'libopus', '-b:a', '192k', join(films, 'Line/Line.mkv')])
+    process.env.PULSE_SERVER = room.env.PULSE_SERVER
+    try {
+      server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('follows'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
+      door = await openDoor(server.url); person = new Person(door.url); process.env.PEEBEE_FOLLOW = '1'; const app = await person.open(); delete process.env.PEEBEE_FOLLOW
+      await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.click('Line', 'button')
+      eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720'); await room.listen(); await room.further(100); await app.click('Play', 'button'); const shown = () => eye.seen.filter(s => s.top >= 0); await until('it plays', () => shown().length > 72, 10000)
+      const pieces = () => door.log.filter(l => /hls1/.test(l.path) && l.status === 200), first = pieces()[0].rate
+      door.always({ rate: 80000 }); await sleep(25000); door.always({}); await sleep(50000) // sleep: it is watched, slow and then good
+      const all = pieces(), changes = all.filter((l, i) => i && l.rate !== all[i - 1].rate), size = l => l.rate || Infinity, up = changes.findIndex((l, i) => size(l) > (i ? size(changes[i - 1]) : first || Infinity)), said = changes.map(l => `${l.rate} at ${Math.round((l.t - all[0].t) / 1000)} s`)
+      t.diagnostic(`from ${first}: ${said}`); assert.ok(up > 0, `it goes down and up again: ${said}`); assert.ok(changes[up].t - changes[up - 1].t >= 30000, `not within half a minute: ${said}`); assert.ok(changes.length <= 4, `${said}`)
+      const seen = shown(), odd = seen.slice(1).map((s, i) => [s.top - seen[i].top, Math.round(s.t - seen[i].t)]).filter(([step, ms]) => step < 1 || step > 3 || ms > 400); assert.deepEqual(odd, [], 'every picture in its turn, and it never stands still')
+      const heard = room.marks().map(m => m.second); assert.ok(heard.length > 70, `${heard}`); assert.ok(heard.slice(1).every((n, i) => n === heard[i] + 1), `${heard}`)
+    } finally { eye?.close(); await person?.leave(); await door?.close(); await server?.close(); room.close() }
+  })
   test('HARD-34943 random keys while a film plays in the app', { skip: !existsSync(join(import.meta.dirname, '../build/peebee-film')) && 'run clients/film/build.sh first' }, async t => {
     // eye.mjs builds the eye when it is loaded, and needs more of the system than the other tests here.
     const { Eye } = await import('./eye.mjs')

@@ -11,6 +11,8 @@ pub enum Do {
     /// `within` is how many milliseconds it may take, or 0 for as long as usual. GETs with a
     /// limit look for servers. Many come at once, and none may wait for another.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
+    /// Answer with [[Event.Awake]] in `after` milliseconds, but not while nobody can see the app: then when they can again.
+    Wake { after: u64 }
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
     LookAround
@@ -58,15 +60,18 @@ pub enum Do {
     /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
     /// that said they can.
     Gather { details: bool }
-    /// Open this page in the person's browser, and put this text on the clipboard.
+    /// Open this page in the person's browser.
     Browse { url: str }
-    Copy { text: str }
+    /// Copy a long report and answer with [[Event.Copied]] before opening its draft.
+    Copy { id: str, text: str }
 }
 
 /// Something the host tells the app. As JSON, [[event_in]] reads it.
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
+    /// The time of a [[Do.Wake]] is over.
+    Awake
     /// The addresses that servers on the network gave.
     Nearby { addresses: Vec<str> }
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
@@ -88,6 +93,8 @@ pub enum Event {
     Remote { press: Remote }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
+    /// Whether the long report reached the clipboard.
+    Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
     Gathered { id: str, name: str, system: str, screen: str, driver: str }
 }
@@ -177,6 +184,8 @@ enum Want {
     Probe { round: u64, address: str }
     /// Whether the saved server is still where it was.
     Check
+    /// Whether a server that went away is back.
+    Back
     Inspect { address: str }, CheckLogout { profile: Saved }
     /// Whether the server is set up, making the first account, and the end of setup.
     About, FirstPerson, Account, Finish
@@ -386,6 +395,9 @@ pub struct App {
     pub note: str = ""
     /// The requests to repeat when "Try again" is pressed. While there are any, the note stays.
     failed: Vec<Waiting> = []
+    /// Whether some of them never got to the server, how often the server was asked since whether it is back, and whether
+    /// it is about to be asked again. See `find.blood`.
+    away: bool = false, tries: u64 = 0, dozing: bool = false
     /// Whether something came while a film was open that the page below has to ask about.
     missed: bool = false
     pub me: Saved = Saved { server: "", token: "", user: "", name: "" }
@@ -483,7 +495,10 @@ pub fn App.start(move host: Host) -> App {
 }
 
 /// What the host has to do now. Each is handed out once.
-pub fn App.take(mut a: App) -> Vec<Do> { std.mem.take(mut a.todo) }
+pub fn App.take(mut a: App) -> Vec<Do> {
+    a.doze()
+    std.mem.take(mut a.todo)
+}
 
 pub fn App.screen(a: App) -> Screen { a.screens.get(a.screens.len() - 1) ?? .SignIn }
 
@@ -494,6 +509,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
+        .Awake => a.awake()
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
@@ -513,6 +529,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             // There is no time left to wait for an answer.
             for d in std.mem.take(mut a.turn) { a.todo.push(d.clone()) }
         }
+        .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
@@ -782,6 +799,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.tells() && !a.turn.is_empty() { a.todo.push(a.turn.remove(0) ?? return) }
     if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
     if w.want is .Check { return a.checked(status, body) }
+    if w.want is .Back { return a.came_back(status, body) }
     if w.want is .Inspect { address } { return a.inspected(address, status, body) }
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
@@ -835,6 +853,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed.push(w)
+        a.away = true
         return
     }
     if status == 401 && w.want is .Account | .Finish {
@@ -880,10 +899,13 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else {
             a.note = "Server error ($status)"
             a.failed.push(w)
+            // A proxy in front says so while the server starts again.
+            if status >= 502 && status <= 504 { a.away = true }
         }
         return
     }
     if !(w.want is .About | .People | .Folders) && a.failed.is_empty() { a.note = "" }
+    if a.failed.is_empty() && a.waiting.is_empty() { a.tries = 0 }
     if w.want is .Cues {
         a.got_cues(body)
         return
@@ -963,7 +985,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
@@ -1080,6 +1102,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .PlayAgain => a.play_again()
         .Retry => {
+            a.tries = 0
+            a.away = false
             let again = std.mem.take(mut a.failed)
             if !again.is_empty() { a.note = "" }
             for w in again {
