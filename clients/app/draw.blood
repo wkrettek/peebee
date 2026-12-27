@@ -237,7 +237,8 @@ fn brand(a: App, words: str, mut v: ui.View<Msg>) {
         }
         return
     }
-    let big = v.height() >= (if a.screen() is .Welcome { 740.0 } else { 640.0 }) && !a.busy_first()
+    let room = if a.servers.open { width(mut v, words, ui.Font.sized(34.0, ui.FACE_BOLD)) <= v.width() - 2.0 * EDGE } else { !a.busy_first() }
+    let big = v.height() >= (if a.screen() is .Welcome { 740.0 } else { 640.0 }) && room
     v.col("brand", ui.Box { w: .Fill, align: .Center, gap: if big { 14.0 } else { 8.0 }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if big { 14.0 } else { 4.0 }, specified: true } }) { mut v =>
         logo(a, mut v, "logo", if big { 96.0 } else { 56.0 })
         say(mut v, "title", words, ui.Style { font: ui.Font.aligned(if big { 34.0 } else { 26.0 }, ui.FACE_BOLD, .Center), color: .Some(look().text) })

@@ -99,6 +99,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-756 | Sharing a private playlist | 500 | shares it | That is what sharing is for |
 | DIFF-757 | Someone who was taken off a playlist that they could edit | can still edit it | can't any more (403) | The owner took them off |
 | DIFF-758 | A collection, by its ID, for someone who may not see collections | sends it, though no list has it | 404 | As for films (DIFF-800) |
+| DIFF-5310 | Marking a playlist or a collection as watched | says that all of it is, and leaves the films in it as they were | marks the films too | That is what it says |
 | DIFF-759 | Putting a playlist into another | sorts its films by name | keeps their order | Somebody chose it |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
@@ -488,7 +489,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |
 | LIST-5 | A playlist is deleted by its owner or an administrator, and a collection by an administrator. For others that is 401. The films stay. |
 | LIST-6 | Playlists and collections are on the home screen as soon as there is one to see, and lists of these kinds (`Playlist`, `BoxSet`) have them. A film names the collections that it is in (`/Items/ID/Collections`). |
-| LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, or in the order that was asked for. With an ID that isn't there it is 400. |
+| LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, those of one year in the order in which they were put in, or in the order that was asked for. With an ID that isn't there it is 400. |
+| LIST-5310 | A playlist and a collection can be a favourite, and be marked as watched or not: that marks all that is in it. They say how much in them is not watched yet, and lists of them can be narrowed by both. |
 
 ### Shows
 
@@ -540,7 +542,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
 | IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other, also when the film was away for a while. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
-| IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. Each shows the film as it is then, or the last picture before that which stands on its own. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
+| IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. Each shows the film as it is then, or the last picture before that which stands on its own. If only the first picture stands on its own, it supplies all the previews. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 | IMG-15 | A picture taken from an HDR film has the light and colours of an ordinary screen. |
 | IMG-760 | A film or a show may have more pictures: backdrops, a logo, a thumb, a banner, clear art and a disc. They are found by the names that Kodi and others give them, such as `fanart.jpg`, `logo.png` and `landscape.jpg`, or with the film's name in front. There can be several backdrops, also in a folder `extrafanart`, and they keep one order. Each has a tag, needs no sign-in and can be had in a size, as the poster can. |
 | IMG-761 | A film's poster may be called like its file, with or without `-poster`, and so may an episode's picture, with or without `-thumb`. That one comes before `poster.jpg`. A season has the pictures called `season01-poster.jpg` and the like in the show's folder, or else those in its own. |
@@ -883,7 +885,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-6070 | The native client remembers every server used to sign in. Signing out keeps the name and address. It opens on the last server used, even when several are saved. A valid session goes straight to Home. Otherwise the server is named, the last user name is filled in and Password has focus. The web client always uses its own server. |
 | APP-6071 | The native client can switch between saved servers without signing out. Each server keeps its own sign-in, even with Jellyfin and its migrated Peebee copy running together. A saved server that is offline stays available for another try. One that got a new address can be signed in to there, whatever the old one was called. Removing one clears only its local sign-in and ends its session if the same server can be reached. |
 | APP-6072 | A previous version’s sign-in still works. An unreadable list leaves the sign-in screen usable. Saved sign-ins are private to this user and contain no passwords. Before restoring a session, check the server’s identity and preserve HTTPS, also after switching. |
-| APP-6073 | With no saved servers the native app starts on nearby servers and "Add server". "Add server" stays in place as nearby servers appear. On sign-in, a back arrow at the top left, named "Back" for screen readers, opens the list. Escape does the same. |
+| APP-6073 | With no saved servers the native app starts on nearby servers and "Add server". "Add server" is centered across the window, within easy reach, and stays in place as nearby servers appear. On sign-in, a back arrow at the top left, named "Back" for screen readers, opens the list. Escape does the same. |
 | APP-6078 | In the native client, "Switch server" in Settings opens the server list. Saved servers come before nearby servers. Each row shows a name and the full address, even in a narrow window. The current server and a server that cannot be reached are identified in words. "Add server" opens the address field. Removing a saved server is separate from choosing it and asks for confirmation. |
 
 ### Setting up a server
@@ -944,7 +946,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place, also of a film that was paused before it began. The film's page then offers to resume, at once, also when the server is slow to answer. |
-| APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. Whoever marks it as unwatched right then is heard, also when the server is slow. |
+| APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. If the film was started or resumed from that page with the keyboard, Play has the focus. Whoever marks it as unwatched right then is heard, also when the server is slow. |
 | APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |

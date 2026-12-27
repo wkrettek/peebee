@@ -133,9 +133,10 @@ priv fn shelf(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { 
     }
     if !ours { return .None }
     let term = term(a)
-    // Nobody can watch or like a list as such.
     let narrow = Narrow.of(a, st.secret)?
-    if narrow.none || narrow.credits() || peebee.watch.Wanted.of(a).any() { found = [] }
+    if narrow.none || narrow.credits() { found = [] }
+    let state = peebee.watch.Wanted.of(a)
+    if state.any() { found.retain { l => state.has_list(l, user, st) } }
     found.retain { l => peebee.names.fold(l.name).contains(term) }
     found.sort_by { x, y => peebee.names.sort_name(x.name).cmp(peebee.names.sort_name(y.name)) }
     if a.q_all("sortOrder").any({ o => std.text.ascii_lower_str(o).starts_with("desc") }) { found.reverse() }
@@ -498,9 +499,17 @@ priv fn inside(a: peebee.Ask, l: peebee.lists.List, user: peebee.Id, st: peebee.
         st.leave_seen(user, mut out)
     } else { out.retain { n => kinds.contains(st.items[n].kind) && st.items[n].search.contains(term) } }
     out.retain { n => narrow.has(n, st) && (!state.any() || state.has(st.items[n], user, st)) }
-    if !a.q_all("sortBy").is_empty() { sort(a, mut out, out.len(), term, user, st) } else if l.set { rank(mut out, out.len(), [(.Year, false)], 0, user, st) }
+    if !a.q_all("sortBy").is_empty() { sort(a, mut out, out.len(), term, user, st) } else if l.set {
+        // By year, and those of one year as somebody put them in.
+        let at: Map<peebee.Id, i64> = Map.new()
+        for i in l.items { if peebee.Id.parse(i) is .Some(id) && !at.contains(id) { at.insert(id, at.len().to_i64()) } }
+        out.sort_by { x, y => (st.items[x].year ?? 0).cmp(st.items[y].year ?? 0).then_with({ => put_at(at, st.items[x]).cmp(put_at(at, st.items[y])) }) }
+    }
     out
 }
+
+/// Where an item was put in a collection. An episode is where its show is.
+priv fn put_at(at: Map<peebee.Id, i64>, i: peebee.Item) -> i64 { at.get_cloned(i.id) ?? at.get_cloned(i.series ?? i.id) ?? 0 }
 
 /// What a list can be sorted by.
 @derive(Copy)
