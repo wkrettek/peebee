@@ -58,5 +58,11 @@ final class PeebeeTests: XCTestCase {
         app.launch()
         see("Movies", 20)
         picture("6 started again")
+
+        tap("Movies")
+        tap("Blue Reef")
+        see("Play")
+        sleep(1)
+        picture("7 first play")
     }
 }
