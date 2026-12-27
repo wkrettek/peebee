@@ -254,6 +254,8 @@ struct Job {
     versions: Map<str, peebee.Version>
     /// The shows that are there already.
     shows: Set<peebee.Id>
+    /// Which show the episodes in a folder belong to, and what its folders are called. Only if a library has several folders.
+    homes: Map<str, peebee.Id> = Map.new(), called: Map<peebee.Id, Vec<str>> = Map.new()
     notes: Map<str, peebee.nfo.File>
     pictures: peebee.art.Known
     /// The films, shows and letters to look at, or nothing for everything. Whether someone asked for this.
@@ -374,7 +376,17 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
     }
     let shows: Set<peebee.Id> = Set.new()
     for i in st.items { if i.kind is .Series { let _ = shows.insert(i.id) } }
-    .Some(Job { shows, secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, notes, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
+    let homes: Map<str, peebee.Id> = Map.new()
+    let called: Map<peebee.Id, Vec<str>> = Map.new()
+    if st.libraries.any({ l => l.kind == "tvshows" && l.folders.len() > 1 }) {
+        for i in st.items { if i.kind is .Episode && i.series is .Some(s) {
+            let home = top_of(i.path, st.libraries)
+            if homes.contains(home) { continue }
+            called.push_entry(s, std.path.file_name(home) ?? "")
+            homes.insert(home, s)
+        } }
+    }
+    .Some(Job { shows, homes, called, secret: st.secret.clone(), libraries: st.libraries.clone(), known, subtitles, versions, notes, pictures: peebee.art.Known { seen: pictures }, only, asked, now: std.sys.Clock.wall().ns, stumble: st.stumble.clone() })
 }
 
 /// Whether `path` is in what is to be looked at.
@@ -397,6 +409,7 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
         // What was looked at last was in another library.
         job.stumble.rest()
         out.seen.fd = if l.watched { fd } else { -1 }
+        let spread = if l.kind == "tvshows" && l.folders.len() > 1 { spread(l, job) } else { [] }
         for root in l.folders {
             if !job.only.is_empty() && !job.only.any({ o => peebee.notice.within(o, root) }) { continue }
             let inside = listing(root, mut out)
@@ -424,6 +437,7 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
             for e in inside {
                 if ends(job, bell, state) { return }
                 if joined.contains(e.name) { continue }
+                if !spread.is_empty() && spread.any({ s => s.folders.any({ p => p == std.path.join(root, e.name) }) }) { continue }
                 if !wanted(std.path.join(root, e.name), job.only) { continue }
                 if l.kind == "music" {
                     artist(l.id, root, e, job, bell, state, mut out)
@@ -431,6 +445,17 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
                 }
                 let _ = scan_entry(l, root, e, inside, texts, art, top, job, bell, state, mut out)
             }
+        }
+        for s in spread {
+            if ends(job, bell, state) { return }
+            if !s.folders.any({ p => wanted(p, job.only) }) { continue }
+            if s.folders.any({ p => job.stumble.passes(p) }) {
+                for p in s.folders { out.unread.push(p.clone()) }
+                continue
+            }
+            let folders: Vec<Folder> = []
+            for p in s.folders { folders.push(Folder { path: p.clone(), name: std.path.file_name(p) ?? "", inside: listing(p, mut out) }) }
+            show(l, s.at, folders, job, bell, state, mut out)
         }
     }
 }
@@ -977,6 +1002,52 @@ priv fn by_season(inside: Vec<std.sys.DirEntry>) -> Vec<Vec<std.sys.DirEntry>> {
     out
 }
 priv fn season_in(folder: str) -> i64 { if peebee.names.season_of_show(folder) is .Some((_, n)) { n } else { -1 } }
+
+/// A show with a folder in several of a library's folders, such as on two drives. It is known by the path `at`.
+priv struct Spread { at: str, folders: Vec<str> }
+
+/// The shows in `lib` that are spread like that: folders of the same name, if they don't say different years. A name without a
+/// year goes with the only one that has it. While a drive is away, its shows stay known as they were.
+priv fn spread(lib: peebee.Library, job: Job) -> Vec<Spread> needs { std.sys.Fs } {
+    let all: Map<str, Vec<(u64, str)>> = Map.new()
+    let seasons: Set<str> = Set.new()
+    for n in 0..lib.folders.len() {
+        let inside = std.sys.Fs.list(lib.folders[n]) catch { std.sys.IoError { .. } => continue }
+        inside.sort_by { x, y => x.name.cmp(y.name) }
+        for e in inside {
+            if e.name.starts_with(".") || e.kind is .File { continue }
+            // Those belong together in a way of their own: see [[by_season]].
+            if peebee.names.season_of_show(e.name) is .Some((name, _)) { let _ = seasons.insert(peebee.names.show_key(name)) } else { all.push_entry(peebee.names.show_key(peebee.names.show_name(e.name)), (n, e.name.clone())) }
+        }
+    }
+    let out: Vec<Spread> = []
+    for (key, found) in move all.into_entries() {
+        if key.is_empty() || seasons.contains(key) { continue }
+        let years: Vec<Option<i64>> = []
+        for (_, name) in found { let y = peebee.names.year_in(name); if !years.contains(y) { years.push(y) } }
+        let dated = years.filter({ y => y is .Some(_) })
+        let one = dated.len() == 1
+        if one { years = dated }
+        for year in years {
+            let mine = found.filter({ f => let y = peebee.names.year_in(f.1); y == year || y is .None && one })
+            let folders = mine.map({ f => std.path.join(lib.folders[f.0], f.1) })
+            // The first by which it was known before, wherever that is. A folder that is away may have had another name.
+            let names = mine.map({ f => f.1.clone() })
+            for p in folders { if job.homes.get_cloned(p) is .Some(id) { names.append_move(job.called.get_cloned(id) ?? []) } }
+            let at = ""
+            for root in lib.folders { for name in names {
+                let p = std.path.join(root, name)
+                if at.is_empty() && job.shows.contains(job.secret.id("Series", p)) { at = p }
+            } }
+            if at.is_empty() { at = folders[0].clone() }
+            let drives: Set<u64> = Set.new()
+            for (n, _) in mine { let _ = drives.insert(n) }
+            if drives.len() > 1 || !folders.contains(at) { out.push(Spread { at, folders }) }
+        }
+    }
+    out.sort_by { x, y => x.at.cmp(y.at) }
+    out
+}
 
 /// Goes through a show's folders. It is known by its name, as if it had one folder, so that what was watched stays when a
 /// season's folder goes. A show that was here before, known by one of its folders, stays known by that.

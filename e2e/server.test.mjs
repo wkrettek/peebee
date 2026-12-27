@@ -2748,6 +2748,30 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       const called = (await api.items('recursive=true&includeItemTypes=Series&fields=Path')).Items.filter(s => s.Path.startsWith(shows)).map(s => s.Name); for (const n of ['Hotel Bravo', 'Hotel Charlie', 'Hotel D.E.L.T.A']) assert.ok(called.includes(n), `${n} in ${called}`)
     } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
   })
+  test('SHOW-18 a show on two drives', async () => {
+    const root = join(tmp, 'drives'), clip = file('A Green Sea (2005)'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(clip, join(root, `${f}.mp4`)) }, inside = d => i => i.Path.startsWith(join(root, d))
+    for (const f of ['a/Newt (2010)/Season 1/Newt S01E01', 'a/Newt (2010)/Season 1/Newt S01E02', 'b/Newt (2010)/Season 1/Newt S01E03', 'b/Newt (2010)/Season 2/Newt S02E01', 'a/Toad (1999)/Season 1/Toad S01E01', 'b/toad/Season 1/Toad S01E02', 'b/Only Here/Season 1/Only Here S01E01']) put(f)
+    assert.equal((await addLibrary(api, 'Drives', 'tvshows', join(root, 'a'))).status, 204); assert.equal((await api.post('/Library/VirtualFolders/Paths?refreshLibrary=false', { Name: 'Drives', PathInfo: { Path: join(root, 'b') } })).status, 204)
+    const shows = async () => (await api.items('recursive=true&includeItemTypes=Series&fields=Path&sortBy=SortName')).Items.filter(inside('')), eps = async s => (await api.get(`/Shows/${s.Id}/Episodes?userId=${api.userId}&fields=Path`)).json.Items
+    const here = async () => { const out = []; for (const s of await shows()) out.push(`${s.Name.toLowerCase()} ${(await eps(s)).map(e => `${e.ParentIndexNumber}x${e.IndexNumber}`)}`); return out.join('; ') }, is = async (what, want) => { let now; try { await scan(api, what, async () => (now = await here()) === want) } catch { assert.equal(now, want) } }
+    const all = 'newt 1x1,1x2,1x3,2x1; only here 1x1; toad 1x1,1x2'
+    try {
+      await is('the shows', all); const newt = (await shows())[0], third = (await eps(newt))[2]
+      await api.watched(third.Id); await api.favourite(newt.Id); assert.deepEqual((await api.get(`/Shows/NextUp?userId=${api.userId}&seriesId=${newt.Id}`)).json.Items.map(e => [e.ParentIndexNumber, e.IndexNumber]), [[2, 1]])
+      put('b/Newt (2010)/Season 2/Newt S02E02'); await is('one more', all.replace('2x1', '2x1,2x2'))
+      if (TARGET !== 'peebee') return
+      const same = async () => { const [s] = await shows(), e = (await eps(s))[2]; assert.deepEqual([s.Id, s.UserData.IsFavorite, e.Id, e.UserData.Played], [newt.Id, true, third.Id, true]) }
+      assert.equal((await api.item(newt.Id)).CanDelete, false)
+      // Each of the drives goes, and leaves an empty folder where it was. Then something new comes on the other one.
+      for (const [away, other] of [['b', 'a'], ['a', 'b']]) {
+        renameSync(join(root, away), join(root, 'away')); mkdirSync(join(root, away)); put(`${other}/Newt (2010)/Season 3/Newt S03E0${away === 'b' ? 1 : 2}`)
+        await is(`the show without ${away}`, all.replace('2x1', away === 'b' ? '2x1,2x2,3x1' : '2x1,2x2,3x1,3x2')); await same()
+        rmSync(join(root, away), { recursive: true }); renameSync(join(root, 'away'), join(root, away)); await is(`${away} again`, all.replace('2x1', away === 'b' ? '2x1,2x2,3x1' : '2x1,2x2,3x1,3x2')); await same()
+      }
+      // For good, one is a show of its own again.
+      rmSync(join(root, 'a/Newt (2010)'), { recursive: true }); await is('half of it', 'newt 1x3,2x1,2x2,3x2; only here 1x1; toad 1x1,1x2'); const [s] = await shows(); assert.deepEqual([s.UserData.IsFavorite, (await eps(s))[0].UserData.Played], [true, true])
+    } finally { await api.del('/Library/VirtualFolders?name=Drives&refreshLibrary=true') }
+  })
   test('SHOW-17 DIFF-1167 a show with a folder for each season', async () => {
     const root = join(tmp, 'season-folders'), clip = file('A Green Sea (2005)'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(clip, join(root, `${f}.mp4`)) }
     for (const f of ['Lynx.S02.720p/Lynx.S02E01', 'Lynx.S01.720p/Lynx.S01E01', 'Lynx.S01.720p/Lynx.S01E02', 'Otter/Season 1/Otter S01E01', 'Otter Season 2/Otter S02E02', 'Remade (1980)/Season 1/Remade S01E01', 'Remade (2010)/Season 1/Remade S01E02']) put(f)

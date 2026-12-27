@@ -359,7 +359,7 @@ priv fn libraries(root: str, renamed: Vec<Renamed>, secret: peebee.Secret, mut n
             notes.push("the library ${l.name} stays behind, because Peebee doesn't support $kind libraries yet")
             continue
         }
-        for f in folders { if !(std.sys.Fs.exists(f) ?? false) { fail Cannot { why: "the library ${l.name} is in $f, which isn't here. If that folder has another name on this computer, add for example: --folder ${std.path.parent(f) ?? f}=/mnt/films" } } }
+        for f in folders { if !(std.sys.Fs.exists(f) ?? false) { fail Cannot { why: "the library ${l.name} is in $f, which isn't here. If that folder has another name on this computer, add for example: --folder ${std.path.parent(f) ?? f}=/mnt/films. If it is gone for good, start Jellyfin, take the folder out of the library and stop it again" } } }
         let options = std.sys.Fs.read_text("$root/${l.name}/options.xml") ?? ""
         out.push(peebee.Library {
             id: secret.id("Library", std.text.lower(l.name)), name: l.name.clone(), kind, folders
