@@ -259,7 +259,7 @@ fn App.copied(mut a: App, id: str, ok: bool) {
     if !a.report.open || a.report.stage != .Copying || a.report.id != id { return }
     if !ok {
         a.report.stage = .Writing
-        a.report.said = "Could not copy the report. Allow copying or shorten the text."
+        a.report.said = "Could not copy. Allow copying or shorten the text."
         a.aim = ui.key("report").child("form").child("words")
         return
     }
@@ -271,15 +271,18 @@ fn App.copied(mut a: App, id: str, ok: bool) {
 fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let r = a.report
     let (font, small) = (ui.Font.sized(15.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_REGULAR))
-    let room = std.num.min(v.width() - 2.0 * EDGE, 560.0)
     v.key(.Escape, ui.Mods {}, .CloseReport)
     let writing = r.stage is .Writing
+    // Keep the buttons in the tab order when a refusal adds a line below the field.
+    let compact = writing && low(mut v)
+    let edge = if compact { 16.0 } else { EDGE }
+    let room = std.num.min(v.width() - 2.0 * edge, 560.0)
     // Center the form with room for a short preview. A longer one grows down the page.
     // Ticking the box clears the preview and mustn't move Show what is sent under the pointer.
-    let pad = ui.Insets.xy((v.width() - room) / 2.0, EDGE)
-    if writing { pad.top = std.num.max(EDGE, (v.height() - 480.0) / 2.0) }
+    let pad = ui.Insets.xy((v.width() - room) / 2.0, edge)
+    if compact { pad.top = 6.0 } else if writing { pad.top = std.num.max(EDGE, (v.height() - 480.0) / 2.0) }
     v.scroll("report", ui.Box { h: .Fill, pad, style: page }) { mut v =>
-        v.col("form", ui.Box { min_h: if writing { 0.0 } else { v.height() - 2.0 * EDGE }, justify: .Center, gap: 12.0 }) { mut v =>
+        v.col("form", ui.Box { min_h: if writing { 0.0 } else { v.height() - 2.0 * EDGE }, justify: .Center, gap: if compact { 3.0 } else { 12.0 } }) { mut v =>
             match r.stage {
                 .Writing => {
                     heading(mut v, "title", BUTTON)
@@ -287,6 +290,10 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     caption(mut v, "words-are", QUESTION, t)
                     v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
                     v.on_key(.Enter, ui.Mods {}, .SendReport)
+                    if !r.said.is_empty() {
+                        say(mut v, "kept", r.said, ui.Style { font: small })
+                        v.describe(0, STATUS)
+                    }
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
                     lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Everybody can read it." } else { "Send opens a draft at github.com/${r.to}. Once you submit it, everybody can read it." }, small, room)
                     let labels: Vec<str> = ["Send", "Show what is sent", "Cancel"]
@@ -303,10 +310,6 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         }
                     }
                     if a.ours && a.me.admin { named_button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, room, .SetUpReports) }
-                    if !r.said.is_empty() {
-                        say(mut v, "kept", r.said, ui.Style { font: small })
-                        v.describe(0, STATUS)
-                    }
                     if !r.preview.is_empty() { v.col("preview", ui.Box { gap: 2.0 }) { mut v =>
                         // The preview must include even the end of a long paragraph.
                         let all = r.preview.split("\n")

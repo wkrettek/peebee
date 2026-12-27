@@ -4,8 +4,8 @@ namespace peebee.film
 
 /// How much of the film is fetched ahead of a reader, in seconds, and at least and at most in blocks.
 const AHEAD_S: u64 = 10
-const LEAST: u64 = 4
-const MOST: u64 = 160
+const LEAST: u64 = 16
+const MOST: u64 = 640
 /// A reader needs one block at a time. A helper that keeps more than this many has lost count.
 const HOLDS: u64 = 8
 /// So many helpers may end within so much of the film before it counts as one that can't be played.
@@ -203,7 +203,7 @@ pub fn Core.heard(mut c: Core) {
 /// that no reader can take all the room and keep the film from going on.
 fn Core.ahead(c: Core) -> u64 {
     // On the way to a place only what is needed at once. The rest would take the processor from the decoder.
-    if c.state == .Seeking { return 2 }
+    if c.state == .Seeking { return 8 }
     if c.shape.ahead is .Some(n) { return std.num.min(n, std.num.max((c.shape.blocks - std.num.min(c.shape.blocks, 2)) / 2, 1)) }
     let lasts: i64 = 0
     for t in c.tracks { lasts = std.num.max(lasts, t.lasts_us) }
@@ -219,22 +219,28 @@ fn Core.beyond(c: Core, block: u64) -> bool { block >= c.blocks() || c.none_from
 pub fn Core.has(c: Core, block: u64) -> bool { if c.places.lookup(block) is .Some(i) { c.slots[i].here } else { false } }
 fn index(cursor: Cursor) -> u64 { if cursor == .Picture { 0 } else { 1 } }
 
+/// Whether `block` is wanted before the one that is `ahead` of reader `i`.
+fn Core.sooner(c: Core, block: u64, ahead: u64, i: u64) -> bool {
+    for j in 0..2 { if c.readers[j] is .Some(r) && block >= r.next && (block - r.next < ahead || block - r.next == ahead && j < i) { return true } }
+    false
+}
+
 /// Which block has to be fetched next, and into which slot. It counts as on its way from now on.
 pub fn Core.want(mut c: Core) -> Option<(u64, u64)> { c.want_of([]) }
 /// The same, but only one of `these`, if there are any. They are had at once, whatever the others wait for.
 pub fn Core.want_of(mut c: Core, these: [u64]) -> Option<(u64, u64)> {
-    let wanted: Vec<u64> = []
-    for ahead in 0..c.ahead() { for i in 0..2 { if c.readers[i] is .Some(r) { if !c.beyond(r.next + ahead) { wanted.push(r.next + ahead) } } } }
+    let wanted: Vec<(u64, u64, u64)> = []
+    for ahead in 0..c.ahead() { for i in 0..2 { if c.readers[i] is .Some(r) { if !c.beyond(r.next + ahead) { wanted.push((r.next + ahead, ahead, i)) } } } }
     // Soonest first. What is needed later has to make room for what is needed now, or a small store would stand still.
     for n in 0..wanted.len() {
-        let block = wanted[n]
+        let (block, ahead, reader) = wanted[n]
         if c.places.contains(block) || these.len > 0 && !these.any({ n => n == block }) { continue }
         let best: Option<u64> = .None
         for i in 0..c.slots.len() {
             let s = c.slots[i]
             // One that is lent is being read, and one that is on its way is being written.
             if s.lent > 0 || s.block is .Some(_) && !s.here { continue }
-            if s.block is .Some(b) && wanted.slice(0, n).contains(b) { continue }
+            if s.block is .Some(b) && c.sooner(b, ahead, reader) { continue }
             if s.block.is_none() { best = .Some(i); break }
             if best is .Some(j) && c.slots[j].used <= s.used { continue }
             best = .Some(i)

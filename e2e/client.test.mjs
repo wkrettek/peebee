@@ -1263,6 +1263,9 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     await app.click('Subtitles', 'button'); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
     // Somebody who presses on at once gets the last one.
     for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
+    // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
+    door.cut(); await app.click('Subtitles', 'button'); await app.see('Try again', { role: 'button', ms: 15000 }); await app.click('Subtitles', 'button'); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
+    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, 1, 'asked for more than the last one')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
 scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
@@ -1373,20 +1376,35 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
     return JSON.parse(kept).unsent.length === 0
   }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
-  // A refusal leaves the draft where it can be changed and sent again.
+  // A refusal and the draft should be visible together, even on a phone turned sideways.
+  if (CLIENT === 'web') await app.resize(390, 270)
+  const refusal = async (message, words) => {
+    const reason = await app.see(message), field = await app.see(QUESTION, { role: 'textbox' })
+    assert.equal(field.value, words)
+    if (CLIENT !== 'web') return
+    const { height } = app.page.viewportSize()
+    const visible = c => assert.ok(c.y >= 0 && c.y + c.h <= height, `${c.name} at y=${c.y}–${c.y + c.h} must fit without scrolling`)
+    visible(field); visible(reason)
+    for (const name of ['Send', 'Show what is sent', 'Cancel']) {
+      const button = await tabTo(name)
+      visible(button)
+      // A browser can report just the visible part of a 36-point button.
+      assert.ok(button.h >= 36, `${name} is clipped to ${button.h}`)
+    }
+  }
   door.desk = { got: [], refuse: 413 }; door.holdReply = /\/Peebee\/Report$/
-  await app.key('F8'); await feedbackForm('A long sentence'); await app.click('Send', 'button')
+  await app.key('F8'); await feedbackForm('A long sentence'); await app.key('enter')
   try {
     await until('the pending report', () => door.queue.length, 5000)
     await app.see('Sending feedback…', { role: 'heading' })
     assert.equal(await app.find(QUESTION, 'textbox'), undefined)
     assert.deepEqual(await app.buttons(), ['Close'])
   } finally { door.open() }
-  await app.see('The report is too long. Shorten it and try again.')
-  assert.equal((await app.find(QUESTION, 'textbox')).value, 'A long sentence')
+  await refusal('The report is too long. Shorten it and try again.', 'A long sentence')
+  if (CLIENT === 'web') await app.resize(520, 300)
   door.desk.refuse = 429; await app.fill(QUESTION, 'Shorter'); await app.click('Send', 'button')
-  await app.see('Too many reports this hour. Try again later.')
-  assert.equal((await app.find(QUESTION, 'textbox')).value, 'Shorter')
+  await refusal('Too many reports this hour. Try again later.', 'Shorter')
+  if (CLIENT === 'web') await app.resize(360, 270)
   delete door.desk.refuse; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
   assert.deepEqual(door.desk.got.map(b => JSON.parse(b).Text), ['A long sentence', 'Shorter', 'Shorter'])
   await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })
@@ -1398,8 +1416,7 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
     door.desk.says = { ...later, State: 'Open', Copy: true, Text: 'The whole report' }
     await app.page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } }))
     await app.click(FEEDBACK, 'button'); await feedbackForm('Keep these words'); await app.click('Send', 'button')
-    await app.see('Could not copy the report. Allow copying or shorten the text.')
-    assert.equal((await app.find(QUESTION, 'textbox')).value, 'Keep these words')
+    await refusal('Could not copy. Allow copying or shorten the text.', 'Keep these words')
     assert.equal(await what(), undefined)
     await app.page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text } })
     await app.click('Send', 'button'); await until('the draft after copying', async () => await what() === later.Url, 5000)
