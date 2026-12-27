@@ -1216,6 +1216,9 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     await app.click('Subtitles', 'button'); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
     // Somebody who presses on at once gets the last one.
     for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
+    // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
+    door.cut(); await app.click('Subtitles', 'button'); await app.see('Try again', { role: 'button', ms: 15000 }); await app.click('Subtitles', 'button'); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
+    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, 1, 'asked for more than the last one')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
 scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
