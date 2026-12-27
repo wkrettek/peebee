@@ -157,9 +157,7 @@ async function watch() {
       split: () => {
         const shows = below(lib).filter(e => e.folder && !e.link && /^Shows( 2)?\/[^/]+$/.test(e.path) && !e.path.includes('Anchor')); if (!shows.length) return 'nothing'
         const { path } = pick(shows), [drive, name] = path.split('/'), other = drive === 'Shows' ? 'Shows 2' : 'Shows', bare = name.replace(/ \(\d{4}\)$/, '')
-        const key = n => n.replace(/ \(\d{4}\)$/, '').toLowerCase()
-        // Nobody has it there twice, in capitals and without.
-        const as = readdirSync(join(lib, other)).find(n => key(n) === key(name)) ?? pick([name, name, name.toLowerCase(), bare, `${bare} (${year()})`]), files = below(join(lib, path)).filter(e => !e.folder && !e.link); if (!files.length) return 'nothing'
+        const as = pick([name, name, name.toLowerCase(), bare, `${bare} (${year()})`]), files = below(join(lib, path)).filter(e => !e.folder && !e.link); if (!files.length) return 'nothing'
         const f = pick(files).path, q = join(other, as, f); mkdirSync(dirname(join(lib, q)), { recursive: true }); if (maybe(2)) renameSync(join(lib, path, f), join(lib, q)); else put(join(lib, q.replace(/(\d)(\.\w+)$/, (_, d, e) => `${9 - d}${e}`)))
         return `${path}/${f} -> ${q}`
       },
