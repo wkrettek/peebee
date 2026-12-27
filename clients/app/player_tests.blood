@@ -141,13 +141,14 @@ test "the server hears of the start, every ten seconds, each pause and jump, and
     assert wishes(mut a) == ["pause", "http://s/Sessions/Playing/Progress 100000000"]
     press(mut a, .Toggle)
     heard(mut a)
-    for _ in 0..3 { press(mut a, .Skip(10.0)) }
-    assert a.player.at == 40.0
-    assert wishes(mut a) == ["seek 20.0", "http://s/Sessions/Playing/Progress 200000000", "seek 30.0", "seek 40.0"]
-    // One after the other, and of what waited only the newest.
+    press(mut a, .Skip(10.0))
+    press(mut a, .Skip(10.0))
+    assert a.player.at == 30.0
+    assert wishes(mut a) == ["seek 20.0", "http://s/Sessions/Playing/Progress 200000000", "seek 30.0"]
+    // One after the other, in the order in which it happened.
     let first = a.waiting.find_index({ w => w.tells() }) ?? 0
     a.hear(.Reply { id: a.waiting[first].id, status: 204, body: "" })
-    assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 400000000"]
+    assert wishes(mut a) == ["http://s/Sessions/Playing/Progress 300000000"]
     heard(mut a)
     a.hear(.Media { now: .Ended, at: 399.9 })
     assert a.screen() == .Home && wishes(mut a) == ["stop", "http://s/Sessions/Playing/Stopped 4000000000"]

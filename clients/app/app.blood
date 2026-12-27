@@ -612,19 +612,9 @@ fn App.authorization(a: App, key: str) -> str {
 fn App.post(mut a: App, move w: Waiting) {
     let auth = a.authorization(a.me.token)
     let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() }
-    if w.tells() && a.waiting.any({ x => x.tells() }) {
-        // Of several places in a row only the newest is worth the way.
-        if w.path == PROGRESS && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, url, .. } && url.ends_with(PROGRESS) {
-            let old = id
-            a.waiting.retain { x => x.id != old }
-            a.turn.truncate(a.turn.len() - 1)
-        }
-        a.turn.push(d)
-    } else { a.todo.push(d) }
+    if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
     a.waiting.push(w)
 }
-
-const PROGRESS: str = "/Sessions/Playing/Progress"
 
 /// Whether it tells the server about playing, or changes what that leaves behind: a film's end marks it as watched, and
 /// whoever takes that back at once must be heard after it.

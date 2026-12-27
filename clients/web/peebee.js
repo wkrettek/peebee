@@ -33,8 +33,6 @@ const screenSize = () => `${innerWidth}x${innerHeight} of ${window.screen.width}
 const hear = event => { if (!ui.dead) { give('app_hear', event); send() } }
 let mine = read('peebee.saved') // The sign-in that this tab has.
 let leaving = false // A request made while the page closes has to outlive it.
-// `ui` ends the app when it hears this. So it is listened to here, before `ui` begins to.
-addEventListener('pagehide', () => { leaving = true; if (ui) hear('Closing') }, true)
 const film = player(document.getElementById('picture'), hear)
 // Pictures come in many at a time, so they are told together, once a frame.
 let arrived = []
@@ -307,6 +305,7 @@ try {
     // Held down, it goes on through a list, and louder, but a film moves once.
     if (!playing || !e.repeat || /Up|Down/.test(e.key)) send(EV.key, 0, key)
   }, true)
+  addEventListener('pagehide', () => { leaving = true; hear('Closing') })
   addEventListener('pageshow', () => { leaving = false })
   // Another tab signed out or in. Tabs are one device to the server, so that ended this tab's sign-in too.
   addEventListener('storage', () => { if (read('peebee.saved') !== mine) location.reload() })
