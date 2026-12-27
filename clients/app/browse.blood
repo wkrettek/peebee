@@ -49,9 +49,10 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let line = (std.num.max(at, 0.0) / tall).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     let upto = line + (scene.vp().h / tall).to_u64() + 6
-    let same = from == a.from && upto == a.upto
+    let same = from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
     if same && !a.moved { return redraw }
     a.moved = false
+    a.large_cover = large_cover(scene.vp().w, scene.vp().h)
     a.from = from
     a.upto = upto
     a.want_posters(a.across)
@@ -291,6 +292,9 @@ const KEPT: u64 = 150
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
+    // Those say already how large they are to be.
+    let wide: Vec<str> = []
+    let size = CARD_W
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
         .Home => {
@@ -305,19 +309,24 @@ fn App.want_posters(mut a: App, across: u64) {
                 for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
             }
         }
-        .Page { id } => {
-            if a.item(id) is .Some(i) { for path in [i.poster.clone(), i.cover(), i.wide.clone()] { need.push(path.clone()) } }
+        .Page { id } => if a.item(id) is .Some(i) {
+            if a.large_cover && i.kind is "Movie" | "Episode" | "Series" { size = COVER_W }
+            need.push(i.poster)
+            wide.push(i.wide)
             if a.shelf("show/$id") is .Some(s) {
                 let end = std.num.min(a.upto, s.items.len())
-                for n in std.num.min(a.from, end)..end { need.push(s.items[n].still.clone()) }
+                for n in std.num.min(a.from, end)..end { wide.push(s.items[n].still.clone()) }
             }
         }
     }
     need.retain { p => !p.is_empty() }
+    let end = a.poster_size(size)
+    for path in mut need { path.push(end) }
+    for path in wide { if !path.is_empty() { need.push(path.clone()) } }
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
-        a.todo.push(.Picture { url: "${a.me.server}$path${a.size_of(path)}", whole: false })
+        a.todo.push(.Picture { url: "${a.me.server}$path", whole: false })
     }
     if a.pictures.len() > KEPT { a.keep_pictures(need) }
 }
@@ -342,27 +351,27 @@ pub fn App.sharpen(mut a: App, dots: f64) {
 }
 
 /// The end of a poster's address. More dots than the screen has only cost time and memory.
-fn App.poster_size(a: App) -> str {
-    let w = (CARD_W.to_f64() * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0) + 0.5).to_u64()
+fn App.poster_size(a: App, width: f32) -> str {
+    let w = (width.to_f64() * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0) + 0.5).to_u64()
     "&fillWidth=$w&fillHeight=${w * 3 / 2}&quality=90"
 }
-
-/// Some pictures are always asked for in the same size, which their path says already.
-fn App.size_of(a: App, path: str) -> str { if path.contains("&fill") { "" } else { a.poster_size() } }
 
 /// A picture came in, or there is none.
 fn App.framed(mut a: App, url: str, id: u32) {
     if a.got_sheet(url, id) { return }
-    let size = a.poster_size()
-    let path = if url.starts_with(a.me.server) { url[a.me.server.len()..].clone() } else { "" }
-    if path.ends_with(size) { path = path[0..path.len() - size.len()].clone() }
+    let path = if url.starts_with(a.me.server) { url[a.me.server.len()..url.len()].clone() } else { "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
     else if id > 0 { a.todo.push(.Drop { id }) }
 }
 
 /// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
 fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
-    let .Some(.Here(id)) = a.pictures.get_cloned(path) else { return false }
+    if path.is_empty() { return false }
+    let size = if w > CARD_W { COVER_W } else { CARD_W }
+    let picture = a.pictures.get_cloned(if path.contains("&fill") { path.clone() } else { "$path${a.poster_size(size)}" })
+    // While the full poster arrives keep the card's picture in its place.
+    if size > CARD_W && !(picture is .Some(.Here(_))) { picture = a.pictures.get_cloned("$path${a.poster_size(CARD_W)}") }
+    let .Some(.Here(id)) = picture else { return false }
     if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image("poster", ui.Size { w, h }, ui.ImageId { raw: id }) }
     v.decorative()
     true

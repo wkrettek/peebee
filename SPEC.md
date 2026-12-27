@@ -917,11 +917,11 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-791 | Next song starts the following track at its beginning without leaving the player. It is offered only when another song remains in the album. Automatic advance keeps the same player open too. A film's saved quality limit does not apply to songs. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type: films and shows first, and episodes after them. With none, it says "Nothing found". |
-| APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
+| APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40" and shows how far along it is. Films and episodes show the genres, a few lines of the plot and the main cast when the server has them. |
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
 | APP-16 | A show's page lists its seasons and episodes in order, each with its picture, number and running time, and with a tick and "Watched" or how far it is. Only the pictures near the window are fetched. Choosing an episode opens its page. |
 | APP-12207 | Above them, "Play" goes on with the show: with the episode begun last ("Resume from 1:40"), or the one after the last that was watched, or else the first. Its name is beside it. |
-| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. |
+| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. On a wide screen a film or episode uses the card’s picture until the larger poster arrives. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
 ### Playing

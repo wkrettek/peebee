@@ -10,6 +10,8 @@ pub struct Item {
     /// Without the year.
     pub title: str
     pub kind: str, pub year: Option<i64> = .None
+    /// Only an item opened on its own has these. Keep whole libraries small.
+    credits: Option<std.Box<Credits>> = .None
     /// The running time, and where to go on from. A tick is a tenth of a microsecond.
     pub ticks: i64 = 0, pub position: i64 = 0
     pub played: bool = false, pub favourite: bool = false
@@ -27,8 +29,6 @@ pub struct Item {
     wide: str = "", still: str = ""
     /// Where an episode is in its season.
     number: Option<i64> = .None
-    /// What it is about, for whom, of what kind, and who plays whom.
-    plot: str = "", rated: str = "", genres: Vec<str> = [], cast: Vec<(str, str)> = []
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -139,20 +139,12 @@ fn item_in(v: std.json.Value) -> Item {
     }
     let (from, first) = if first_of(v, "BackdropImageTags") is .Some(tag) { (i.id.clone(), tag) } else { (text(v, "ParentBackdropItemId"), first_of(v, "ParentBackdropImageTags") ?? "") }
     if !from.is_empty() && !first.is_empty() { i.wide = "/Items/$from/Images/Backdrop/0?tag=$first&fillWidth=1280&fillHeight=720&quality=80" }
-    i.plot = text(v, "Overview")
-    i.rated = text(v, "OfficialRating")
-    if v.get_view("Genres") is .Some(list) { for n in 0..std.num.min(list.len(), 4) { if list.at_view(n) is .Some(g) { i.genres.push(g.as_str() ?? "") } } }
-    if v.get_view("People") is .Some(list) {
-        for n in 0..list.len() { if list.at_view(n) is .Some(p) && text(p, "Type") is "Actor" | "GuestStar" && i.cast.len() < 12 { i.cast.push((text(p, "Name"), text(p, "Role"))) } }
-    }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }
 
 fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
 
-/// The poster as large as its page shows it, on a screen with small pixels too.
-fn Item.cover(i: Item) -> str { if i.poster.is_empty() { "" } else { "${i.poster}&fillWidth=440&fillHeight=660&quality=90" } }
 
 fn Item.watch(mut i: Item, u: std.json.Value) {
     i.played = truth(u, "Played")
@@ -168,7 +160,9 @@ fn items_in(v: std.json.Value) -> Vec<Item> {
     if v.get_view("Items") is .Some(list) {
         for n in 0..list.len() { if list.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     } else if !text(v, "Id").is_empty() {
-        out.push(item_in(v))
+        let i = item_in(v)
+        i.credits = .Some(std.Box.new(credits(v)))
+        out.push(i)
     } else {
         for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     }
