@@ -36,15 +36,7 @@ fn any_button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: M
 }
 /// The one that a whole form is for, as wide as the form.
 fn wide_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
-    // On Linux the words of a button that fills its place aren't in its middle, so they are put there.
-    let face = v.style(ui.Style { bg: .Some(paint(PEANUT)), color: .Some(ui.Color.clear()), radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(paint(PEANUT), paint(0xffffff), 0.18)), pressed_bg: .Some(ui.Color.over_srgb(paint(PEANUT), paint(INK), 0.16)), focus_for: v.scope_id().child(key).child("open") })
-    v.stack(key, ui.Box { w: .Fill, h: .Fixed(FIELD_H) }) { mut v =>
-        v.button_box("open", label, .Fill, .Fill, face, move msg)
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            say(mut v, "words", label, ui.Style { color: .Some(paint(INK)), font: ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center) })
-            v.decorative()
-        }
-    }
+    action_button(mut v, key, label, .Fill, FIELD_H, .Primary, move msg)
 }
 fn button_look(label: str, main: bool, id: ui.Id, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
     let (face, words, over) = if main { (paint(PEANUT), paint(INK), paint(0xffffff)) } else { (t.surface, t.text, paint(BREAD)) }
@@ -117,18 +109,8 @@ fn short_button(mut v: ui.View<Msg>, key: str, label: str, short: str, move msg:
 
 /// A button called `label` that shows `short`. `lit` makes it stand out, and `says` is its state for a screen reader.
 fn shown_button(mut v: ui.View<Msg>, key: str, label: str, short: str, lit: bool, says: str, move msg: Msg) {
-    let t = look()
-    let ground = if lit { paint(PEANUT) } else { t.surface }
-    let face = v.style(ui.Style { bg: .Some(ground), hover_bg: .Some(ui.Color.over_srgb(ground, paint(BREAD), 0.1)), color: .Some(ui.Color.clear()), border: .Some(if lit { ground } else { t.border }), border_w: 1.0, radius: ROUND, focus_for: v.scope_id().child(key).child("open") })
-    let wide = button_width(mut v, short)
-    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(TALL) }) { mut v =>
-        v.button_box("open", label, .Fill, .Fill, face, move msg)
-        if !says.is_empty() { v.describe(0, says) }
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            say(mut v, "words", short, ui.Style { color: .Some(if lit { paint(INK) } else { t.text }), font: BUTTON_FONT })
-            v.decorative()
-        }
-    }
+    let w = button_width(mut v, short)
+    action_face(mut v, key, label, short, says, .Fixed(w), TALL, if lit { .Primary } else { .Quiet }, move msg)
 }
 /// Narrower than this, a window is one of a phone.
 const NARROW: f32 = 520.0
@@ -149,20 +131,7 @@ fn button_width(mut v: ui.View<Msg>, label: str) -> f32 { width(mut v, label, BU
 
 /// Which of the buttons `labels` go on each line of a window `room` wide, as ranges.
 pub fn on_lines(mut v: ui.View<Msg>, labels: Vec<str>, room: f32) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
-    let from: u64 = 0
-    let used: f32 = 0.0
-    for n in 0..labels.len() {
-        let w = button_width(mut v, labels[n])
-        if n > from && used + BESIDE + w > room {
-            out.push((from, n))
-            from = n
-            used = 0.0
-        }
-        used += w + (if n > from { BESIDE } else { 0.0 })
-    }
-    if from < labels.len() { out.push((from, labels.len())) }
-    out
+    action_rows(mut v, labels, room, false).map({ r => (r.first, r.first + r.widths.len()) })
 }
 
 /// A button named by something from outside, which can be any length. `ui` squeezes words that don't
