@@ -1112,6 +1112,8 @@ scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
 })
 scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
+  // A browser gets such a film converted, and a Jellyfin sends its light as it is stored (DIFF-779). The client can't put that right.
+  if (CLIENT === 'web' && TARGET === 'jellyfin') return
   // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue. The same numbers as for the server's streams (DIFF-779).
   const dir = mkdtempSync(join(tmpdir(), 'light-')), raw = join(dir, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
   for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
