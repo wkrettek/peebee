@@ -238,6 +238,7 @@ fn App.stock_page(mut a: App, key: str, move items: Vec<Item>, asked: u64, total
     if a.screen() is .Player && key.starts_with("page/") && a.shelves[a.shelves.len() - 1].items.any({ i => i.kind == "Series" }) { a.missed = true }
     if !a.whole.is_empty() { a.start_whole() }
     if again { a.enter() }
+    if key == "next" || key == "resume" { a.lay_next() }
 }
 
 /// What is known about an item: its own page's answer if that is in, or else any list it is in.

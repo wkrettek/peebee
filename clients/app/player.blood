@@ -38,7 +38,7 @@ pub enum Playback {
 @derive(Eq, Show)
 pub struct Cue { pub from: f64, pub to: f64, pub words: str }
 
-/// A subtitle that can be shown.
+/// A subtitle that can be shown. One without an `url` is a picture, as on a Blu-ray, which the server draws into the film.
 @derive(Eq, Show)
 struct Track { index: i64, name: str, url: str, language: str }
 
@@ -102,6 +102,8 @@ pub struct Player {
     before: Option<Lost> = .None
     /// Whether the host has been given something to play.
     started: bool = false
+    /// It plays by what was known, and the server's answer is still on its way.
+    early: bool = false
     song: bool = false
     /// Set when the server was asked not to send the file as it is.
     converted: bool = false
@@ -120,6 +122,8 @@ pub struct Player {
     track: Option<u64> = .None
     /// The film's sounds, and the index of the one that is on, or -1. `wish` is one that the person picked.
     tongues: Vec<Tongue> = [], tongue: i64 = -1, wish: i64 = -1
+    /// The picture subtitle that the server was asked to draw, -1 for none, or nothing if it chooses.
+    drawn: Option<i64> = .None
     pub choosing: Choosing = .Nothing
     /// How many bits a second the film's file takes.
     bitrate: i64 = 0
@@ -199,7 +203,10 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
         a.player.source = a.usual.source.clone()
         a.player.wish = a.usual.sound
     }
+    // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
+    let early = a.host.readies && a.start_known()
     a.ask_stream()
+    a.player.early = early
 }
 
 
@@ -215,11 +222,16 @@ fn App.most(a: App) -> str {
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
+    // An answer that is still on its way is for something else.
+    a.player.early = false
+    a.waiting.retain { w => !(w.want is .Stream) }
     a.player.stalls = Stalls {}
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let as_it_is = !a.player.converted
     let body = "{\"UserId\":\"${a.me.user}\",\"StartTimeTicks\":${ticks(a.player.at)},\"EnableDirectPlay\":$as_it_is,\"EnableDirectStream\":$as_it_is,\"AllowVideoStreamCopy\":${!a.player.encoded}${a.most()},\"DeviceProfile\":$can}"
-    if a.player.wish >= 0 { body = "{\"MediaSourceId\":\"${a.player.source}\",\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
+    if a.player.drawn is .Some(n) { body = "{\"SubtitleStreamIndex\":$n,${body[1..body.len()]}" }
+    if a.player.wish >= 0 { body = "{\"AudioStreamIndex\":${a.player.wish},${body[1..body.len()]}" }
+    if a.player.wish >= 0 || a.player.drawn is .Some(_) { body = "{\"MediaSourceId\":\"${a.player.source}\",${body[1..body.len()]}" }
     let path = "/Items/${a.player.item}/PlaybackInfo?userId=${a.me.user}"
     a.ask(.Stream, "POST", path, body)
 }
@@ -272,7 +284,7 @@ fn App.turned_page(mut a: App) -> bool {
 /// The film that the host gets ready isn't wanted once its page is left, except for the film itself.
 fn App.tidy_ready(mut a: App) {
     if a.ready.is_empty() { return }
-    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready, _ => false }
+    let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
     a.todo.push(.Unready)
@@ -282,30 +294,37 @@ fn App.ask_ready(mut a: App) {
     let .Page { id } = a.screen() else { return }
     let .Some(i) = a.item(id) else { return }
     if i.kind == "Series" || i.kind == "Season" || i.kind == "MusicAlbum" || i.ticks == 0 { return }
+    a.ask_how(id)
+}
+fn App.ask_how(mut a: App, id: str) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
     a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false${a.most()},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
-    if !(a.screen() is .Page { id } && id == item) { return }
+    // On its page, or on Home when it is this one's turn.
+    let lays = a.screen() is .Home && a.laying == item
+    if !lays && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") { return }
+    if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } }
     if !a.ours && a.usual.item != item && unsure_of_sound(s) {
         a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: number(s, "DefaultAudioStreamIndex") }
-        return a.ask_ready()
+        return a.ask_how(item)
     }
+    a.remember_how(item, s)
     // The first button goes on from there, if there is such a place.
-    let from = if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
+    let from = if lays { a.laying_at.to_f64() / 10000000.0 } else if a.item(item) is .Some(i) { i.position.to_f64() / 10000000.0 } else { 0.0 }
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
     a.ready = item.clone()
-    a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound })
+    a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound, keep: lays || from > 0.0 })
 }
 
 /// The server's answer about how to play it.
 fn App.got_stream(mut a: App, v: std.json.Value) {
     let server = a.me.server.clone()
     if !a.player.open { return }
+    let (early, was, heard) = (std.mem.take(mut a.player.early), a.player.source.clone(), a.player.tongue)
     let list = v.get_view("MediaSources")
     let .Some(all) = list else { a.cannot_play(); return }
     let .Some(s) = all.at_view(0) else { a.cannot_play(); return }
@@ -321,6 +340,8 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
     let stream = text(s, "TranscodingUrl")
     a.player.repacked = !a.player.direct && text(s, "TranscodingContainer") == "mp4"
     if !a.player.direct && stream.is_empty() { a.cannot_play(); return }
+    // It plays already, just like this.
+    if early && a.player.direct && a.player.source == was && a.player.tongue == heard && (s.get_view("DefaultAudioStreamIndex") is .None || number(s, "DefaultAudioStreamIndex") == heard) { return }
     let url = if a.player.direct && a.player.song {
         "$server/Audio/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}&ApiKey=${a.me.token}"
     } else if a.player.direct { a.file_of(a.player.item, a.player.source) } else { "$server$stream" }
@@ -332,14 +353,14 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
             for i in 0..streams.len() {
                 let .Some(t) = streams.at_view(i) else { continue }
                 let from = words_of(t)
-                if from.is_empty() { continue }
+                if from.is_empty() && !(text(t, "Type") == "Subtitle" && text(t, "DeliveryMethod") == "Encode") { continue }
                 let track = Track { index: number(t, "Index"), name: text(t, "DisplayTitle"), url: from, language: text(t, "Language") }
                 // The button turns on the one the film is marked with first, then the others.
                 if track.index == usual { first.push(track) } else { others.push(track) }
             }
         }
         // The server's choice comes first: it knows this film's last time, and the person's own rules.
-        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
+        let on: Option<u64> = if !first.is_empty() { .Some(0u64) } else { others.find_index({ t => !t.url.is_empty() && !a.likes.subtitles.is_empty() && likes_of(t) == a.likes.subtitles }) }
         for t in others { first.push(t.clone()) }
         a.player.tracks = first
         a.player.track = on
@@ -400,6 +421,10 @@ fn App.looked_for_file(mut a: App, item: str, status: u64) {
 
 fn App.cannot_play(mut a: App) {
     if !a.player.open { return }
+    // Whatever was known of it, the server is asked first from now on.
+    let item = a.player.item.clone()
+    a.how.retain { k => k.item != item }
+    a.player.early = false
     a.player.failed = true
     a.player.going = false
     a.player.waiting = false
@@ -882,6 +907,7 @@ fn App.choose_sound(mut a: App, index: i64) {
 
 fn App.next_subtitle(mut a: App) {
     if !a.player.open || a.player.tracks.is_empty() { return }
+    let was = a.picture()
     let next: u64 = if a.player.track is .Some(i) { i + 1 } else { 0 }
     a.player.track = if next < a.player.tracks.len() { .Some(next) } else { .None }
     a.player.cues = []
@@ -892,7 +918,18 @@ fn App.next_subtitle(mut a: App) {
     a.keep_likes()
     a.fetch_cues()
     a.tell_now(.Ignored)
+    if a.picture() == was || a.player.failed { return }
+    // The film goes on from here, with the other one drawn in or with none. Somebody who presses on wants the last.
+    a.player.drawn = .Some(a.picture())
+    a.player.started = false
+    a.player.waiting = true
+    a.waiting.retain({ w => !(w.want is .Stream) })
+    a.held.retain({ w => !(w.want is .Stream) })
+    a.ask_stream()
 }
+
+/// The picture subtitle that is on, or -1.
+fn App.picture(a: App) -> i64 { if a.player.track is .Some(i) && a.player.tracks[i].url.is_empty() { a.player.tracks[i].index } else { -1 } }
 
 /// Where the words of a subtitle are, or empty if it has none. One with styles, such as ASS, is asked for without them.
 fn words_of(t: view std.json.Value) -> str {

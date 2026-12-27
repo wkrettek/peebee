@@ -58,6 +58,7 @@ function odd() {
   // Pictures.
   both('b-frames', ...V, ...x264, '-bf', '3'); both('uneven', ...V, ...x264, '-vf', "select='not(mod(n,3))+lt(n,100)'", '-fps_mode', 'vfr'); both('wide-pixels', ...V, ...x264, '-vf', 'setsar=4/3')
   both('interlaced', ...picture('720x480', '30000/1001', 6), ...x264, '-flags', '+ildct+ilme', '-x264opts', 'tff=1'); both('one-a-second', ...picture('320x180', 1, 30), ...x264); both('120-a-second', ...picture('320x180', 120, 4), ...x264); both('15-a-second', ...picture('320x180', '15000/1001', 6), ...x264)
+  ff('tape.dv', ...picture('720x576', 25, 3), '-f', 'lavfi', '-i', 'sine=440:r=48000:d=3', '-target', 'pal-dv')
   ff('422.mp4', ...V, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv422p'); ff('ten-bits.mkv', ...V, '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le')
   const hevc = (name, transfer) => both(name, ...V, '-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le', '-tag:v', 'hvc1', ...(transfer ? ['-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc'] : []), '-x265-params', `log-level=none${transfer ? `:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc` : ''}`)
   hevc('hevc'); hevc('hdr10', 'smpte2084'); hevc('hlg', 'arib-std-b67')

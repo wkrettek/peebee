@@ -1,4 +1,5 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
+import { sup } from './boxes.mjs'
 import { test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -9,6 +10,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { bars, lights } from './boxes.mjs'
 import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, talking, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
 import { openDoor } from './door.mjs'
@@ -75,6 +77,7 @@ class Door {
     if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
     if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: this.desk.preview ?? `This goes out\n${body}` })
     this.desk.got.push(body)
+    if (this.holdReply?.test(req.url)) await new Promise(go => this.queue.push(go))
     if (this.desk.refuse) { res.writeHead(this.desk.refuse); return res.end() }
     say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
   }
@@ -971,8 +974,8 @@ scenario('APP-790 APP-791 play an album, skip a song and start on a song', async
     await app.click('East Wind', 'button')
     await app.see('East Wind', { role: 'heading' }); await moves()
     await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
-    if (CLIENT === 'web') assert.equal(audioPlans.length, 5)
-    assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
+    // A song ignores the saved film quality. Jellyfin needs an explicit limit to play above 8 Mbit/s.
+    if (CLIENT === 'web') assert.deepEqual(audioPlans.map(p => p.MaxStreamingBitrate), Array(5).fill(TARGET === 'jellyfin' ? 1_000_000_000 : undefined))
   } finally { await api.del('/Library/VirtualFolders?name=Records') }
 })
 
@@ -1229,6 +1232,54 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
     }
   } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }
 })
+scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
+  // A black film, and white boxes in its middle for a subtitle, which the film is marked with. There is a new one every 2 s,
+  // because Jellyfin leaves out one that already shows where the film goes on (DIFF-774).
+  const dir = mkdtempSync(join(tmpdir(), 'disc-')), d = join(dir, 'films/White Box (2015)'); mkdirSync(d, { recursive: true })
+  writeFileSync(join(dir, 'box.sup'), sup(320, 180, Array.from({ length: 29 }, (_, i) => [2 * i + 0.1, 2 * i + 2, 100, 70, 120, 40]))); writeFileSync(join(dir, 'words.srt'), '1\n00:00:01,000 --> 00:00:58,000\nIn words\n')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=24:d=60', '-i', join(dir, 'box.sup'), '-i', join(dir, 'words.srt'), '-map', '0', '-map', '1', '-map', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s:0', 'copy', '-c:s:1', 'srt', '-disposition:s:0', 'default', '-disposition:s:1', '0', join(d, 'White Box (2015).mkv')])
+  const middle = async () => { const f = join(dir, 'now.png'); await app.screenshot(f); return execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', f, '-vf', 'crop=20:20', '-pix_fmt', 'gray', '-f', 'rawvideo', '-']).reduce((a, b) => a + b, 0) / 400 }
+  // Between two boxes it is dark for a moment only.
+  let dark = 0; const drawn = on => { dark = 0; return until(on ? 'the box' : 'no box', async () => { const v = await middle(); if (v >= 60) dark = 0; else dark ||= Date.now(); return on ? v > 180 : dark && Date.now() - dark > 1000 }, 15000) }
+  const how = way => CLIENT === 'web' || until(way, async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Name.startsWith('White Box'))?.PlayState.PlayMethod === way, 15000)
+  try {
+    assert.equal((await addLibrary(api, 'Discs', 'movies', join(dir, 'films'))).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=White Box')).Items.some(i => i.RunTimeTicks))
+    await home(); await library('Discs'); await app.click('White Box', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await drawn(true); await how('Transcode')
+    const at = await app.position(); await app.click('Subtitles', 'button'); await app.see('In words', { ms: 10000 }); await drawn(false); await how('DirectPlay')
+    await app.click('Subtitles', 'button'); await app.gone('In words', 3000); await drawn(false); await moves()
+    await app.click('Subtitles', 'button'); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
+    // Somebody who presses on at once gets the last one.
+    for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
+  } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
+}, 90000)
+scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
+  // A browser gets such a film converted, and a Jellyfin sends its light as it is stored (DIFF-779). The client can't put that right.
+  if (CLIENT === 'web' && TARGET === 'jellyfin') return
+  // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue. The same numbers as for the server's streams (DIFF-779).
+  const dir = mkdtempSync(join(tmpdir(), 'light-')), raw = join(dir, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
+  for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
+    writeFileSync(raw, lights(kind, 640, 360, colours)); mkdirSync(join(dir, 'films', name), { recursive: true })
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-stream_loop', '-1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', '640x360', '-r', '24', '-i', raw, '-t', '40', '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '10', '-x265-params', `log-level=error:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc`, '-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc', join(dir, 'films', name, `${name}.mkv`)])
+  }
+  try {
+    assert.equal((await addLibrary(api, 'Light', 'movies', join(dir, 'films'))).status, 204); await scan(api, 'the films', async () => (await api.items('recursive=true&searchTerm=Br')).Items.filter(i => /^(Bright|Broadcast)/.test(i.Name) && i.RunTimeTicks).length === 2)
+    await home()
+    // Our own player has two ways to the screen. The one for a graphics chip runs without one too, only slower.
+    for (const way of CLIENT === 'native' ? ['', 'draw'] : ['']) {
+      if (way) { process.env.PEEBEE_SCREEN = way; app = await person.reopen() }
+      await library('Light')
+      for (const name of ['Bright', 'Broadcast']) {
+        await app.click(name, 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+        const f = join(dir, 'now.png'), seen = async () => { await app.screenshot(f); return bars(f, 8, 'crop=iw:20:0:ih/3,') }; let got
+        await until('the picture', async () => { got = await seen(); return got[4][0] > 60 }, 10000)
+        const grey = (n, low, high) => assert.ok(got[n].every(c => c >= low && c <= high), `${name} ${way}: ${got[n]} is not from ${low} to ${high}, of ${got.join(' ')}`)
+        grey(0, 0, 4); grey(1, 78, 98); grey(2, 170, 194); grey(3, 238, 254); grey(4, 250, 255)
+        for (const n of [0, 1, 2]) { const c = got[5 + n]; assert.ok(c[n] > 220 && c.every((x, i) => i === n || x < 140), `${name} ${way}: ${c}`) }
+        await app.click('Back', 'button'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Light', { role: 'heading' })
+      }
+    }
+  } finally { delete process.env.PEEBEE_SCREEN; await api.del('/Library/VirtualFolders?name=Light'); rmSync(dir, { recursive: true, force: true }) }
+}, 90000)
 scenario('APP-34954 a jump before the stream is there', async () => {
   // Deep Trench has to be converted for a browser.
   await home(); await film('Deep Trench'); door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
@@ -1310,8 +1361,14 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
   }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
   // A refusal leaves the draft where it can be changed and sent again.
-  door.desk = { got: [], refuse: 413 }
+  door.desk = { got: [], refuse: 413 }; door.holdReply = /\/Peebee\/Report$/
   await app.key('F8'); await feedbackForm('A long sentence'); await app.click('Send', 'button')
+  try {
+    await until('the pending report', () => door.queue.length, 5000)
+    await app.see('Sending feedback…', { role: 'heading' })
+    assert.equal(await app.find(QUESTION, 'textbox'), undefined)
+    assert.deepEqual(await app.buttons(), ['Close'])
+  } finally { door.open() }
   await app.see('The report is too long. Shorten it and try again.')
   assert.equal((await app.find(QUESTION, 'textbox')).value, 'A long sentence')
   door.desk.refuse = 429; await app.fill(QUESTION, 'Shorter'); await app.click('Send', 'button')
@@ -1402,7 +1459,7 @@ scenario('APP-1112 a smaller quality', async () => {
     await app.click('Heavy', 'button'); await app.see('Back', { role: 'button' }); await app.click('Much To See', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('DirectPlay'); await is('Original')
     await app.click('Forward 10 seconds', 'button'); await until('the jump', async () => (await app.position()) >= 11, 8000); const n = door.log.length
     await app.click('Quality', 'button'); await app.see('2 Mbps', { role: 'button' }); assert.equal(await app.find('4 Mbps'), undefined, 'larger than the film'); await app.click('420 kbps', 'button'); await app.gone('2 Mbps', 2000)
-    await plays('Transcode'); await is('420 kbps'); const at = await app.position(); assert.ok(at >= 11 && at < 30, `it is at ${at} s`); assert.ok(door.log.slice(n).some(l => /master\.m3u8\?.*VideoBitrate=\d{6}(?!\d)/i.test(l)), 'a small stream')
+    await plays('Transcode'); await is('420 kbps'); const at = await app.position(); assert.ok(at >= 11 && at < 30, `it is at ${at} s`); assert.ok(door.log.slice(n).some(l => /(master|main)\.m3u8\?.*VideoBitrate=\d{6}(?!\d)/i.test(l)), 'a small stream')
     // The next time too, until it is taken back.
     app = await person.reopen(); await library('Heavy'); await app.click('Much To See', 'button'); await app.see('Play', { role: 'button' }); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('Transcode'); await is('420 kbps')
     if (CLIENT === 'web') await app.resize(320, 568)
