@@ -52,7 +52,8 @@ pub enum Do {
     /// Fetch all of `url` into the file `to` of the folder for films that are taken along, whatever happens on the way, and
     /// tell [[Event.Carried]] about four times a second. A later one replaces it. An address `along:FILE` in [[Do.Play]] or
     /// [[Do.Ready]] is such a file. Only for hosts that said they can.
-    Take { url: str, to: str }
+    /// With `parts` the address leads to a list of pieces (HLS), and the file is all of them together.
+    Take { url: str, to: str, parts: bool = false }
     /// Don't fetch it any more. What came stays.
     Halt
     /// Remove this file, or folder, from there.
@@ -231,7 +232,7 @@ enum Want {
     /// The same, for the item whose page is open.
     Readied { id: str }
     /// What a film is that is taken along, how it plays here, whether it is still theirs, and the server knowing its place.
-    Packs { id: str, serial: str }, PacksHow { id: str }, PacksAfter { id: str }, PacksOn, Serial { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
+    Packs { id: str, serial: str }, PacksHow { id: str }, PacksSmaller { id: str }, PacksAfter { id: str }, PacksOn, Serial { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
     /// Which previews there are of the film that is playing.
     Previews
     /// The episode after the one that is playing, and whether the person wants it to start by itself.
@@ -310,6 +311,8 @@ pub enum Msg {
     Show(str)
     /// Takes a film along, tries again, or removes it from this device.
     TakeAlong(str), CarryOn(str), LeaveBehind(str)
+    /// How many bits a second films may take from now on that are taken along, or 0 for the files as they are.
+    AlongSize(i64)
     /// The next episodes of a series come along by themselves from now on, or don't any more.
     Follow(str), Unfollow(str)
     /// Plays everything in a playlist or a collection, one after the other.
@@ -868,6 +871,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
     if w.want is .Settled { id: item } && status != 401 { return a.settled(item, status, body) }
     if w.want is .PlaceTold { id: item, date } && status != 401 { return if fine { a.place_told(item, date) } }
+    if w.want is .PacksSmaller { id: item } && !fine && status != 401 {
+        // The next contact asks again.
+        if a.carrying == item { a.carrying = "" }
+        return
+    }
     if w.want is .PacksHow { id: item } && !fine && status != 401 { a.leave_behind(item) }
     // It plays from this device, and goes on without the server.
     if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return }
@@ -1055,6 +1063,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item } else { a.player.next = "" }
             .Readied { id: item } => a.got_ready(item, v)
             .Packs { id: item, serial } => a.got_packs(item, v, serial)
+            .PacksSmaller { id: item } => a.got_smaller(item, v)
             .PacksAfter { id: item } => if a.packed(item) is .Some(n) && v.get_view("Items") is .Some(all) && all.at_view(1) is .Some(x) {
                 a.bag[n].after = text(x, "Id")
                 a.save_bag()
@@ -1228,6 +1237,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .CarryOn(id) => a.carry_on(id)
         .LeaveBehind(id) => a.remove_along(id)
         .Follow(id) => a.follow_serial(id)
+        .AlongSize(most) => {
+            a.likes.along = most
+            a.keep_likes()
+        }
         .Unfollow(id) => a.unfollow_serial(id)
         .Back if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Back => if a.screen() is .Player { a.stop_playing() } else {

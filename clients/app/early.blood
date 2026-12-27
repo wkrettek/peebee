@@ -24,7 +24,7 @@ fn App.start_known(mut a: App) -> bool {
     if a.own_file(a.player.item) is .Some(_) && a.packed(a.player.item) is .Some(n) {
         let source = a.bag[n].source.clone()
         let v = std.json.Value.parse("{\"MediaSources\":[$source]}") catch { std.json.Bad { .. } => return false }
-        if a.player.wish < 0 && v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && s.get_view("DefaultAudioStreamIndex") is .Some(_) { a.player.wish = number(s, "DefaultAudioStreamIndex") }
+        if a.bag[n].most == 0 && a.player.wish < 0 && v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && s.get_view("DefaultAudioStreamIndex") is .Some(_) { a.player.wish = number(s, "DefaultAudioStreamIndex") }
         a.got_stream(v)
         return a.player.started
     }

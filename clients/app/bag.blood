@@ -7,6 +7,8 @@ namespace peebee.app
 @derive(std.Json)
 pub struct Packed {
     pub id: str, folder: str, film: str, source: str
+    /// How many bits a second it may take, or 0 for the file as it is.
+    pub most: i64 = 0
     pub got: u64 = 0, pub size: u64 = 0, pub whole: bool = false
     /// Why it doesn't come any more, for the person: the disk is full, say.
     pub note: str = ""
@@ -104,19 +106,20 @@ fn App.got_packs(mut a: App, id: str, v: std.json.Value, serial: str = "") {
         if serial.is_empty() { a.note = "You can't download this" }
         return
     }
-    a.bag.push(Packed { id: id.clone(), folder: folder_of(a.me), film: std.json.encode<std.json.Value>(v.clone()), source: "", serial: serial.clone() })
+    a.bag.push(Packed { id: id.clone(), folder: folder_of(a.me), film: std.json.encode<std.json.Value>(v.clone()), source: "", serial: serial.clone(), most: a.likes.along })
     if !text(v, "SeriesId").is_empty() { a.ask(.PacksAfter { id: id.clone() }, "GET", "/Shows/${text(v, "SeriesId")}/Episodes?userId=${a.me.user}&startItemId=$id&limit=2", "") }
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     a.ask(.PacksHow { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false,\"MaxStreamingBitrate\":1000000000,\"DeviceProfile\":$can}")
 }
 fn App.got_packs_how(mut a: App, id: str, v: std.json.Value) {
     let n = a.packed(id) ?? return
-    // One that the server would have to convert is of no use on a plane.
     let plays = false
-    if v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && truth(s, "SupportsDirectPlay") {
-        plays = true
+    if v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) {
+        // Nothing is won by making a small one again.
+        if truth(s, "SupportsDirectPlay") && (a.bag[n].most == 0 || number(s, "Bitrate") <= a.bag[n].most) { a.bag[n].most = 0 }
+        plays = a.bag[n].most > 0 || truth(s, "SupportsDirectPlay")
         a.bag[n].source = std.json.encode<std.json.Value>(s.to_owned())
-        a.bag[n].size = std.num.max(number(s, "Size"), 0).to_u64()
+        a.bag[n].size = std.num.max(if a.bag[n].most > 0 { number(s, "RunTimeTicks") / 10_000_000 * a.bag[n].most / 8 } else { number(s, "Size") }, 0).to_u64()
     }
     if !plays {
         let alone = a.bag[n].serial.is_empty()
@@ -166,9 +169,33 @@ fn App.fetch_next(mut a: App) {
     for p in a.bag {
         if p.folder != mine || p.whole || !p.note.is_empty() || p.source.is_empty() { continue }
         a.carrying = p.id.clone()
+        if p.most > 0 { return a.ask_smaller(p.id) }
         a.todo.push(.Take { url: "${a.me.server}/Items/${p.id}/Download?ApiKey=${a.me.token}", to: p.file() })
         return
     }
+}
+/// Asks the server to make it smaller. Its address is only good for a while, so it is asked for again after each break.
+fn App.ask_smaller(mut a: App, id: str) {
+    let n = a.packed(id) ?? return
+    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
+    a.ask(.PacksSmaller { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableDirectPlay\":false,\"EnableDirectStream\":false,\"AllowVideoStreamCopy\":false,\"MaxStreamingBitrate\":${a.bag[n].most},\"DeviceProfile\":$can}")
+}
+fn App.got_smaller(mut a: App, id: str, v: std.json.Value) {
+    if a.carrying != id { return }
+    let n = a.packed(id) ?? return
+    let from = if v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) { text(s, "TranscodingUrl") } else { "" }
+    if from.is_empty() {
+        a.carrying = ""
+        a.bag[n].note = "The server can't make this one smaller"
+        a.save_bag()
+        return a.fetch_next()
+    }
+    a.todo.push(.Take { url: "${a.me.server}$from", to: a.bag[n].file(), parts: true })
+}
+/// The film that plays is a smaller one from this device. Its sound and picture aren't numbered like the server's.
+fn App.own_smaller(a: App) -> bool {
+    let n = a.packed(a.player.item) ?? return false
+    a.bag[n].whole && a.bag[n].most > 0
 }
 /// News of the file that is on its way.
 fn App.carried(mut a: App, to: str, got: u64, size: u64, how: Carried) {
@@ -184,7 +211,12 @@ fn App.carried(mut a: App, to: str, got: u64, size: u64, how: Carried) {
         .Here => a.bag[n].whole = true
         .Full => a.bag[n].note = "Not enough room on this device"
         // It is gone, or isn't theirs any more. The sign-in itself is somebody else's to look after.
-        .Refused { status } => if status == 401 { return } else { return a.leave_behind(id) }
+        .Refused { status } => {
+            if status == 401 { return }
+            // The server forgets how it made pieces, which says nothing about the film. Whether it is still theirs is asked for by itself.
+            if a.bag[n].most > 0 { return a.ask(.Settled { id: id.clone() }, "GET", "/Users/${a.me.user}/Items/$id", "") }
+            return a.leave_behind(id)
+        }
         .Coming => {}
     }
     a.save_bag()

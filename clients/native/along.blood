@@ -10,11 +10,11 @@ fn fits(to: str) -> bool {
     for i in 0..bytes.len { let b = bytes[i]; if !(b >= 47 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45) { return false } }
     true
 }
-fn Loads.take(mut l: Loads, url: str, to: str, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net } {
+fn Loads.take(mut l: Loads, url: str, to: str, parts: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net } {
     l.halt(line)
     if !fits(to) { return }
     l.to = to.clone()
-    let _ = orders.send(peebee.source.Order { film: l.film, turn: 0, url: url.clone(), joint: 0, block: 0, slot: 0, from: .Whole, to: "${l.dir}/$to" })
+    let _ = orders.send(peebee.source.Order { film: l.film, turn: 0, url: url.clone(), joint: 0, block: 0, slot: 0, from: if parts { .Parts } else { .Whole }, to: "${l.dir}/$to" })
 }
 fn Loads.halt(mut l: Loads, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net } {
     l.film += 1

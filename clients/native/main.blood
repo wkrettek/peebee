@@ -280,7 +280,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Unpeek => film.unpeek()
                 .Ready { url, at, sound, keep: stays } => film.ready(loads.path(url), at, sound, stays, orders, source)
                 .Only { urls } => peebee.source.keep_only(keep.starts, urls)
-                .Take { url, to } => loads.take(url, to, cargo, way)
+                .Take { url, to, parts } => loads.take(url, to, parts, cargo, way)
                 .Halt => loads.halt(way)
                 .Leave { to } => loads.leave(to, cargo)
                 .Pack { text: bag } => keep.pack(bag)
