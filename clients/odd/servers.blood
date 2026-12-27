@@ -51,7 +51,7 @@ fn token_in(s: str) -> str {
     if halves.len() < 2 { return "" }
     "tok${halves[1].split("z")[0]}z"
 }
-fn issuer(token: str) -> i64 { (std.num.parse_u64(token.replace("tok", "").split("x")[0]) ?? 99).to_i64() }
+fn issuer(token: str) -> i64 { (std.num.parse_u64(token_in(token).replace("tok", "").split("x")[0]) ?? 99).to_i64() }
 
 fn World.info(w: World, who: i64) -> str {
     let r = w.all[who.to_u64()]
@@ -181,7 +181,11 @@ fn World.deliver(mut w: World, mut a: peebee.app.App, n: u64, mut r: Round) need
     if l.place >= 0 {
         if l.status == 0 { if l.turn == w.turn { w.proof[l.place.to_u64()] = -1 } } else if l.tells { w.proof[l.place.to_u64()] = l.who }
     }
-    if l.status == 401 { w.ended.push(l.token.clone()) }
+    // A damaged one looks like nothing that a server gave.
+    if l.status == 401 {
+        w.ended.push(l.token.clone())
+        w.ended.push(a.me.token.clone())
+    }
     a.hear(.Reply { id: l.id, status: l.status, body: l.body.clone() })
 }
 
@@ -269,7 +273,7 @@ fn Round.servers(mut r: Round) -> str needs { std.sys.Stdio } {
                         press_on(mut a, .SignOut)
                     }
                     1 => { r.tell("retry"); press_on(mut a, .Retry) }
-                    2 => { r.tell("back"); press_on(mut a, .Back) }
+                    2 => { r.tell("back"); w.turn += 1; press_on(mut a, .Back) }
                     // Only what somebody who is signed in can see.
                     3 => if !(a.screen() is .SignIn | .Welcome | .Player) { r.tell("open"); press_on(mut a, .Show(r.pick(["m0", "f1", "m2", "f3"]))) }
                     4 => {
