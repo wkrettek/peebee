@@ -45,21 +45,21 @@ export function player(v, hear) {
   const at = () => v.readyState ? v.currentTime : start
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
   const state = () => v.ended ? 'Ended' : v.paused ? 'Paused' : late === -1 ? 'Waiting' : 'Playing'
-  let dry = 0, stopped = -1
-  const cancel = () => { clearTimeout(dry); dry = 0 }
-  const ready = () => { cancel(); stopped = -1; clearTimeout(late); late = 0 }
+  let stallTimer = 0, waitingAt = -1
+  const cancelStall = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0 } }
+  const ready = () => { cancelStall(); waitingAt = -1; clearTimeout(late); late = 0 }
   const running = () => on && !v.paused && !v.seeking && !v.ended && !v.error
   // Firefox sometimes says only "stalled", while there is still film in hand.
   // Give the last pictures time to play. A slow download alone isn't a wait.
   function stalled() {
     if (hls || late || !running()) return
-    cancel()
-    dry = setTimeout(() => {
-      dry = 0
+    cancelStall()
+    stallTimer = setTimeout(() => {
+      stallTimer = 0
       if (late || !running()) return
       const t = v.currentTime, b = v.buffered
       for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) > t + 0.25) return
-      stopped = t; late = -1; say('Waiting')
+      waitingAt = t; late = -1; say('Waiting')
     }, 1000)
   }
   // A short gap, as after a jump, isn't worth a word on the screen.
@@ -78,13 +78,13 @@ export function player(v, hear) {
   const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
   v.addEventListener('playing', () => { ready(); say('Playing'); ring() })
   v.addEventListener('stalled', stalled)
-  v.addEventListener('progress', cancel)
-  for (const e of ['pause', 'seeking']) v.addEventListener(e, () => { if (stopped >= 0) ready(); else cancel() })
+  v.addEventListener('progress', cancelStall)
+  for (const e of ['pause', 'seeking']) v.addEventListener(e, () => { if (waitingAt >= 0) ready(); else cancelStall() })
   v.addEventListener('timeupdate', () => {
     if (!running()) return
-    if (dry) stalled()
+    if (stallTimer) stalled()
     // There needn't be a "playing" either. Bytes arriving aren't enough.
-    if (stopped >= 0 && v.currentTime > stopped) { ready(); ring() }
+    if (waitingAt >= 0 && v.currentTime > waitingAt) { ready(); ring() }
     if (late !== -1) say('Playing')
   })
   v.addEventListener('pause', () => { if (!v.ended) say('Paused') })
