@@ -300,12 +300,20 @@ test('APP-34953 another sound track while the film plays', { timeout: 30000 }, a
   const [german, english] = (await api.items('recursive=true&searchTerm=Tongues&fields=MediaStreams')).Items[0].MediaStreams.filter(m => m.Type === 'Audio').map(m => m.DisplayTitle), at = () => Number(process.hrtime.bigint())
   await app.click('Tongues', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
-    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button'); const tone = at(); await room.further(1700)
+    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button')
+    const tone = at(), recording = 1700
+    // A freeze on the last switch has no next picture to measure the gap against.
+    await room.further(recording)
+    await until('a picture past the English recording', () => eye.seen.findLast(s => s.top >= 0)?.t >= tone / 1e6 + recording, 5000)
     // The number that the change cut off can't be understood.
     const seen = eye.seen.filter(s => s.top >= 0), marks = room.marks().filter(m => m.at < tone - 6e8 || m.at > tone + 5e8), off = marks.map(m => { const s = seen.find(s => s.top === m.second * 24); return s ? Math.round(m.at / 1e6 - s.t) : NaN })
     assert.ok(files > 0 && marks.length >= 3 && marks[0].at < says + 1.6e9 && marks.at(-1).at < tone + 5e8, JSON.stringify(marks.map(m => [m.second, (m.at - says) / 1e6]))); assert.deepEqual(off.filter(o => !(Math.abs(o) < 60)), [], `${off}`)
     const x = room.heard(), quiet = t => { const i = Math.round((t - room.zero) / 1e9 * 48000); return !x.slice(i, i + 4800).some(v => Math.abs(v) > .02) }; assert.ok(!quiet(says + 5e8), 'German is late'); assert.ok(!quiet(tone + 5e8), 'English is late')
-    const from = seen.findIndex(s => s.t > says / 1e6 - 500), gaps = seen.slice(from + 1).map((s, i) => s.t - seen[from + i].t); assert.ok(Math.max(...gaps) < 150, `the picture stood still for ${Math.max(...gaps).toFixed(0)} ms`)
+    for (let i = 1; i < seen.length; i++) {
+      const a = seen[i - 1], b = seen[i], gap = b.t - a.t
+      if (a.t <= says / 1e6 - 500) continue
+      assert.ok(gap < 150, `the picture stood still for ${gap.toFixed(0)} ms between ${a.top} and ${b.top}, starting ${Math.round(a.t - says / 1e6)} ms from German and ${Math.round(a.t - tone / 1e6)} ms from English`)
+    }
   } finally { await leave() }
 })
 
