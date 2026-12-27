@@ -554,17 +554,17 @@ scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await app.key('escape'); await app.see('Shows', { role: 'button' })
 })
 
-if (CLIENT === 'web') {
-  scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
-    const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
-    assert.equal((await api.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
-      LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
-        TypeOptions: types.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
-    })).status, 204)
-    try {
-      const songs = async () => (await api.items('recursive=true&includeItemTypes=Audio')).Items
-      await scan(api, 'four songs', async () => (await songs()).filter(i => i.RunTimeTicks > 0).length === 4)
-      const audioPlans = []
+scenario('APP-790 APP-791 play an album, skip a song and start on a song', async () => {
+  const types = ['MusicArtist', 'MusicAlbum', 'Audio', 'MusicVideo']
+  assert.equal((await api.post('/Library/VirtualFolders?name=Records&collectionType=music&refreshLibrary=false', {
+    LibraryOptions: { EnableRealtimeMonitor: false, PathInfos: [{ Path: join(MEDIA, 'music') }],
+      TypeOptions: types.map(Type => ({ Type, MetadataFetchers: [], ImageFetchers: [] })) }
+  })).status, 204)
+  try {
+    const songs = async () => (await api.items('recursive=true&includeItemTypes=Audio')).Items
+    await scan(api, 'four songs', async () => (await songs()).filter(i => i.RunTimeTicks > 0).length === 4)
+    const audioPlans = []
+    if (CLIENT === 'web') {
       await app.page.route('**/PlaybackInfo?*', async route => {
         const req = route.request(), body = req.postDataJSON()
         if (body?.DeviceProfile?.DirectPlayProfiles?.some(profile => profile.Type === 'Audio')) audioPlans.push(body)
@@ -572,29 +572,29 @@ if (CLIENT === 'web') {
       })
       await app.page.evaluate(() => localStorage.setItem('peebee.kept', JSON.stringify({ quality: 420000 })))
       await app.page.reload()
-      await home(); await library('Records')
-      await app.click('Low Water', 'button')
-      await app.click('Play album', 'button')
-      await app.see('Sand Flats', { role: 'heading' }); await moves()
-      await app.see('Next song', { role: 'button' })
-      await app.see('The Ferry', { role: 'heading', ms: 15000 }); await moves()
-      assert.equal(await app.find('Next song', 'button'), undefined)
-      await app.see('Play album', { role: 'button', ms: 15000 })
-      await app.click('Play album', 'button')
-      await app.see('Sand Flats', { role: 'heading' }); await moves()
-      await app.click('Pause', 'button')
-      await app.click('Next song', 'button')
-      await app.see('The Ferry', { role: 'heading' }); await moves()
-      await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
-      await app.click('Back', 'button'); await app.click('Wind Map', 'button')
-      await app.click('East Wind', 'button')
-      await app.see('East Wind', { role: 'heading' }); await moves()
-      await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
-      assert.equal(audioPlans.length, 5)
-      assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
-    } finally { await api.del('/Library/VirtualFolders?name=Records') }
-  })
-}
+    }
+    await home(); await library('Records')
+    await app.click('Low Water', 'button')
+    await app.click('Play album', 'button')
+    await app.see('Sand Flats', { role: 'heading' }); await moves()
+    await app.see('Next song', { role: 'button' })
+    await app.see('The Ferry', { role: 'heading', ms: 15000 }); await moves()
+    assert.equal(await app.find('Next song', 'button'), undefined)
+    await app.see('Play album', { role: 'button', ms: 15000 })
+    await app.click('Play album', 'button')
+    await app.see('Sand Flats', { role: 'heading' }); await moves()
+    await app.click('Pause', 'button')
+    await app.click('Next song', 'button')
+    await app.see('The Ferry', { role: 'heading' }); await moves()
+    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+    await app.click('Back', 'button'); await app.click('Wind Map', 'button')
+    await app.click('East Wind', 'button')
+    await app.see('East Wind', { role: 'heading' }); await moves()
+    await app.click('Back', 'button'); await app.see('Play album', { role: 'button' })
+    if (CLIENT === 'web') assert.equal(audioPlans.length, 5)
+    assert.ok(audioPlans.every(plan => !('MaxStreamingBitrate' in plan)))
+  } finally { await api.del('/Library/VirtualFolders?name=Records') }
+})
 
 // --- playing ----------------------------------------------------------------------------------
 scenario('APP-20 Play shows the film and the time moves', async () => {
@@ -648,6 +648,11 @@ for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape'
     await until('the place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - at) <= 2)
   })
 }
+scenario('APP-25 pausing before it begins, jumping and leaving keeps your place', async () => {
+  const { Id } = await movie('Long Drift'); await home(); await film('Long Drift'); door.hold(/PlaybackInfo/i); await app.click('Play', 'button'); await app.see('Position'); await app.key('space'); await app.see('Play', { role: 'button' }); door.open()
+  await sleep(1500); for (let i = 0; i < 6; i++) await app.key('right') // sleep: the film comes, and stays paused
+  await until('the jump', async () => (await app.position()) >= 60, 8000); await sleep(500); await app.key('escape'); await until('the place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - 60) <= 2, 5000) // sleep: its picture
+})
 scenario('APP-25 closing the window keeps your place', async () => {
   const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
   await skipToForty(); const at = await app.position(); app = await person.reopen()

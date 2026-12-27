@@ -25,7 +25,9 @@ fn wishes(mut a: App) -> Vec<str> {
             .Seek { at } => out.push("seek $at")
             .Alert { at } => out.push("alert $at")
             .Stop => out.push("stop")
-            .Fetch { url, body, .. } => {
+            .Fetch { method, url, body, .. } => {
+                // Whether the file is there is asked beside the rest.
+                if method == "HEAD" { continue }
                 let v = std.json.Value.parse(body) catch { _ => { out.push(url.clone()); continue } }
                 out.push("$url ${number(v, "PositionTicks")}")
             }

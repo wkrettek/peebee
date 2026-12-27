@@ -178,7 +178,7 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
     let next = if song { a.song_after(i.id) } else { "" }
     a.player = Player {
         open: true, item: i.id.clone(), title: i.title.clone(), song, next
-        length: i.ticks.to_f64() / 10000000.0, at: from, awake: from + STAY
+        length: i.ticks.to_f64() / 10000000.0, at: from, told_at: from, awake: from + STAY
         before: if from == 0.0 { i.to_lose("Started from the beginning.") } else { .None }
     }
     a.lost = .None
@@ -437,7 +437,9 @@ fn App.tell(mut a: App) {
     if !a.player.open { return }
     if a.player.waiting { return }
     let path = if !a.player.told {
-        if !a.player.going { return }
+        // Paused before it began, it isn't playing yet. But someone may jump then, and leave.
+        let moved = a.player.at - a.player.told_at
+        if !a.player.going && moved < 1.0 && moved > -1.0 { return }
         "/Sessions/Playing"
     } else if a.player.at - a.player.told_at >= TELL { "/Sessions/Playing/Progress" } else { return }
     a.player.told = true
@@ -531,6 +533,7 @@ fn App.closing(mut a: App) {
     if !a.player.open { return }
     if !a.player.told { return }
     a.player.told = false
+    a.player.told_at = a.player.at
     a.player.going = false
     let body = a.player.report()
     a.todo.push(.Pause)

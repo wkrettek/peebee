@@ -2,7 +2,7 @@
 // again, another film, all in a hurry. The pictures carry their number (films.mjs). Whenever the hands rest, the picture
 // has to be the one of the time that the app shows, a hand on the slider has to have got where it pointed, and whoever
 // comes back finds the film where it was left.
-//   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N]
+//   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N]      (TARGET=jellyfin to use real Jellyfin as its server)
 // With --visits somebody only opens and leaves films, N times, some of them before the first picture. Afterwards the app
 // needs no more memory, files and threads than after the fiftieth.
 // Needs build/peebee-film (clients/film/build.sh). Without it the app would have every film converted, and play none.
@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-Object.assign(process.env, { CLIENT: 'native', TARGET: 'peebee' })
+Object.assign(process.env, { CLIENT: 'native', TARGET: process.env.TARGET || 'peebee' })
 const { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } = await import('../lib.mjs')
 const { Person } = await import('../clients.mjs'), { Server } = await import('../server.mjs'), { film } = await import('../films.mjs')
 
@@ -26,7 +26,7 @@ for (const [t, kind] of Object.entries(TITLES)) { mkdirSync(join(dir, t)); execF
 const server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('hands'); await addLibrary(api, 'Films', 'movies', dir)
 await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === Object.keys(TITLES).length)
 const person = new Person(server.url), app = await person.open(); await app.manage()
-await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see('Swift', { role: 'button' })
+await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see('Sort: Name', { role: 'button' }); await app.see('Swift', { role: 'button' })
 
 /// Which second the picture on the screen belongs to, in its round, or -1 if there is no whole one.
 const picture = async () => {
