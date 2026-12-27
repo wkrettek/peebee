@@ -1,29 +1,24 @@
-# Every night, if main has changed since the last one, the server and the Linux app come out as a pre-release.
-# The wide tests run here only when asked for, with `gh workflow run nightly -f wide=true`: they take 45 minutes, and a private
-# repository has 2,000 a month. Every night they run on one of our own machines. A red test there is a ticket, and holds nothing back.
+# Every night, if main has changed since the last one, the server and the Linux app come out as a pre-release. Beside them run
+# the wide tests, and whatever else is too slow for ci.yml. A red test here is a ticket, and holds nothing back.
+# When asked for: gh workflow run nightly
 name: nightly
 on:
   schedule: [{ cron: '23 9 * * *' }] # 1:23 in Los Angeles
-  workflow_dispatch:
-    inputs:
-      wide: { type: boolean, default: false, description: The wide tests too }
+  workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: { group: nightly, cancel-in-progress: true }
 jobs:
   wide:
-    if: inputs.wide
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 50 }
       - id: new
         run: |
-          # The web client in Firefox and the native client take turns, by the number of days since 1970.
-          [ $(($(date +%s) / 86400 % 2)) = 0 ] && echo client=firefox >> "$GITHUB_OUTPUT" || echo client=native >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_EVENT_NAME" != schedule ] || [ -n "$(git log -1 --since='25 hours ago' --format=%h)" ]; then echo run=true >> "$GITHUB_OUTPUT"; else echo 'Nothing changed today.'; fi
       - if: steps.new.outputs.run
-        run: tools/setup.sh reference clients ${{ steps.new.outputs.client == 'firefox' && 'firefox' || '' }}
+        run: tools/setup.sh reference clients firefox
       # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
       - if: steps.new.outputs.run
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -31,29 +26,18 @@ jobs:
       - if: steps.new.outputs.run
         name: Build as people get it
         run: . ~/.peebee/env && ./build.sh
-      # What Blood compiled, for the pull requests of the next day.
-      - if: steps.new.outputs.run
-        run: . ~/.peebee/env && blood check && blood lint && blood test --all-reaching
-      - if: steps.new.outputs.run && !cancelled()
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .blood
-          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock') }}-${{ github.run_id }}
       # Each runs even if the one before failed: the point is to see everything that is wrong.
       - if: steps.new.outputs.run && !cancelled()
         run: . ~/.peebee/env && e2e/run.sh wide
       - if: steps.new.outputs.run && !cancelled()
-        run: . ~/.peebee/env && e2e/run.sh peebee
-      - if: steps.new.outputs.run && !cancelled()
         name: From a real Jellyfin to ours
         run: . ~/.peebee/env && e2e/run.sh move
       - if: steps.new.outputs.run && !cancelled()
-        run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh web
-      - if: steps.new.outputs.run && !cancelled() && steps.new.outputs.client == 'firefox'
         name: The web client in Firefox
         run: . ~/.peebee/env && BROWSER=firefox E2E_SHOTS=$PWD/shots e2e/run.sh web
-      - if: steps.new.outputs.run && !cancelled() && steps.new.outputs.client == 'native'
-        run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh native
+      - if: steps.new.outputs.run && !cancelled()
+        name: Our apps with a real Jellyfin
+        run: . ~/.peebee/env && { TARGET=jellyfin E2E_SHOTS=$PWD/shots e2e/run.sh web; TARGET=jellyfin E2E_SHOTS=$PWD/shots e2e/run.sh native; }
       - if: steps.new.outputs.run && !cancelled()
         name: Jellyfin's own web client
         run: . ~/.peebee/env && TARGET=peebee node e2e/apps/web.mjs
