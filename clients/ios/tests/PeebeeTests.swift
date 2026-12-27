@@ -18,6 +18,14 @@ final class PeebeeTests: XCTestCase {
     private func fill(_ name: String, _ text: String) {
         tap(name)
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard for \(name)")
+        // A fresh simulator can put the QuickPath lesson over the first keyboard.
+        // Use its own copy to identify it before ever pressing Continue.
+        let lesson = app.staticTexts["Speed up your typing by sliding your finger across the letters to compose a word."]
+        if lesson.waitForExistence(timeout: name == "Server" ? 2 : 1) {
+            app.buttons["Continue"].firstMatch.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: lesson)
+            wait(for: [gone], timeout: 5)
+        }
         app.typeText(text)
     }
     private func picture(_ name: String, _ shot: XCUIScreenshot = XCUIScreen.main.screenshot()) {
