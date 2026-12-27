@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } from './lib.mjs'
@@ -85,13 +85,50 @@ test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, 
   await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 })
 
+// Linux counts the time a runnable thread waits for a CPU in nanoseconds. Sample the
+// main threads when we already check the film. A missing counter says nothing about delay.
+function cpuWait(pid) {
+  try { return Number(readFileSync(`/proc/${pid}/schedstat`, 'utf8').trim().split(/\s+/)[1]) / 1e6 }
+  catch { return NaN }
+}
+
+function sampleWait(count) {
+  return { at: Number(process.hrtime.bigint()) / 1e6, count, wait: [app.proc.pid, app.x.pid, eye.kid.pid, process.pid].map(cpuWait) }
+}
+function showWait(ctx, samples, pictures) {
+  // The eye and hrtime both use CLOCK_MONOTONIC. Lines group pictures by when we received them.
+  const start = samples[0].at
+  ctx.diagnostic('ms since test start | CPU wait since previous check in ms (app Xvfb eye test, - unavailable) | picture@ms')
+  for (const [i, sample] of samples.entries()) {
+    const prev = samples[i - 1], wait = sample.wait.map((w, j) => {
+      const ms = w - prev?.wait[j]
+      return Number.isFinite(ms) ? Math.round(ms) : '-'
+    })
+    const frames = pictures.slice(prev?.count ?? 0, sample.count).map(s => `${s.top}@${Math.round(s.t - start)}`)
+    ctx.diagnostic(`${Math.round(sample.at - start)} | ${wait.join(' ')} | ${frames.join(' ')}`)
+  }
+}
+
 for (const name of ['opengop.mkv', 'vfr.mkv']) {
-  test(`APP-3494 a film shows each picture once, whole, and when it is due: ${name}`, { timeout: 30000 }, () => watching(name, async t => {
-    const seen = () => eye.seen.filter((s, i, a) => s.top >= 0 && (s.top !== a[i - 1]?.top || s.bottom !== a[i - 1]?.bottom)); await until('three seconds of film', () => seen().length > 72, 6000)
-    // The first ones may wait for the start.
-    const all = seen().slice(2), from = all[0].top; assert.deepEqual(all.map(s => [s.top, s.bottom]), t.numbers.slice(t.numbers.indexOf(from)).slice(0, all.length).map(n => [n, n]))
-    const late = all.map(s => s.t - t.times[t.numbers.indexOf(s.top)] * 1000), usual = [...late].sort((a, b) => a - b)[late.length >> 1], off = late.map(l => Math.round(l - usual)); assert.ok(off.filter(o => Math.abs(o) > 25).length <= 1, `off by ${off} ms`)
-  }))
+  test(`APP-3494 a film shows each picture once, whole, and when it is due: ${name}`, { timeout: 30000 }, ctx => {
+    const samples = [sampleWait(0)]
+    return watching(name, async t => {
+      const seen = () => eye.seen.filter((s, i, a) => s.top >= 0 && (s.top !== a[i - 1]?.top || s.bottom !== a[i - 1]?.bottom))
+      try {
+        await until('three seconds of film', () => {
+          const pictures = seen()
+          samples.push(sampleWait(pictures.length))
+          return pictures.length > 72
+        }, 6000)
+        // The first ones may wait for the start.
+        const all = seen().slice(2), from = all[0].top; assert.deepEqual(all.map(s => [s.top, s.bottom]), t.numbers.slice(t.numbers.indexOf(from)).slice(0, all.length).map(n => [n, n]))
+        const late = all.map(s => s.t - t.times[t.numbers.indexOf(s.top)] * 1000), usual = [...late].sort((a, b) => a - b)[late.length >> 1], off = late.map(l => Math.round(l - usual)); assert.ok(off.filter(o => Math.abs(o) > 25).length <= 1, `off by ${off} ms`)
+      } catch (error) {
+        showWait(ctx, samples, seen())
+        throw error
+      }
+    })
+  })
 }
 
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
