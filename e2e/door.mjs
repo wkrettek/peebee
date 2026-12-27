@@ -15,7 +15,7 @@
 //   door.log                                    { n, method, path, range, status, from, given, ended } of each. `given` is what was handed to
 //                                               the system for sending, and `ended` is whole, cut or left
 //   door.told                                   { path, body } of what the server hears about playing
-//   door.packed                                 how the last list of a converted film's pieces may be compressed
+//   door.lists                                  { path, packed } of each list of a converted film's pieces, and how it may be compressed
 //   await door.close()
 //
 // As a program, for players without a test around them: node e2e/door.mjs FILM-OR-URL [--seed N] [--port N]
@@ -56,7 +56,7 @@ const listen = (s, port) => new Promise((ok, no) => { s.once('error', no); s.lis
 export async function openDoor(target, { port = 0 } = {}) {
   const own = /^https?:/.test(target) ? null : film(target), to = new URL(own ? `http://127.0.0.1:${await listen(own, 0)}` : target)
   const lines = new Set(), log = [], told = [], planned = []; let usual = () => ({}), shut = false
-  const door = { log, told, next: how => { planned.push(how) }, always: how => { usual = typeof how === 'function' ? how : () => how } }
+  const door = { log, told, lists: [], next: how => { planned.push(how) }, always: how => { usual = typeof how === 'function' ? how : () => how } }
   const ask = (q, done) => (to.protocol === 'https:' ? secure : request)({ hostname: to.hostname, port: to.port, method: q.method, path: q.url, headers: { ...q.headers, host: to.host }, agent: false }, done)
   const wait = (r, ms) => new Promise(ok => { const done = () => { clearTimeout(t); r.off('close', done); ok() }, t = ms === Infinity ? null : setTimeout(done, ms); r.on('close', done) })
 
@@ -65,7 +65,7 @@ export async function openDoor(target, { port = 0 } = {}) {
     // Without what follows the `?`, because a token can be in there.
     const line = { n: log.length, t: performance.now(), method: q.method, path, rate: +(/[?&]VideoBitrate=(\d+)/.exec(q.url)?.[1] ?? 0), joined: /&Joined=1/.test(q.url), range: q.headers.range, status: 0, from: 0, given: 0, ended: 'left' }
     if (isFilm) log.push(line)
-    else if (/\.m3u8$/.test(path)) door.packed = q.headers['accept-encoding'] ?? ''
+    else if (/\.m3u8$/.test(path)) door.lists.push({ path, packed: q.headers['accept-encoding'] ?? '' })
     else if (/^\/sessions\/playing/i.test(path)) { const t = { path, body: '' }; told.push(t); q.on('data', d => { t.body += d }) }
     if (how.late) await wait(r, how.late)
     if (r.destroyed) return

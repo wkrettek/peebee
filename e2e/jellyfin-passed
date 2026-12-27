@@ -32,7 +32,7 @@ b60bf09bf983c8b2 PORT-5 no port is left
 635523bda2e94ade FOUND-2 not when nobody else could open it
 5d625d87968e1a79 FOUND-4 another program answers already
 2d71075348295b54 DIFF-1541 a question from the internet
-393629595ab2fadd LIB-12 DIFF-28 a film is noticed once it is whole
+54dc9e9d59c2bd84 LIB-12 DIFF-28 a film is noticed once it is whole
 d015c42040e41476 LIB-13 renamed, replaced and removed
 5419fcec46632c1d DIFF-19 a film stays listed while a better copy of it is written
 b0430bc2bd4fa6bd LIB-13 a new version stays listed after a restart
@@ -285,8 +285,8 @@ c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 205f1359399557f3 LIB-10 films in folders within folders
 93cde96960f48595 LIB-11 DIFF-23 films together in one folder
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
-efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
-8a478da57acb7787 LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows
+8e28df28f13e6299 LIB-30 DIFF-1165 films inside and beside the folders of others
+9762c7ba6d0a575f LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows
 05867edf9bedce07 LIB-1241 DIFF-6460 films with rarer endings
 2f40d1cf0405fc58 LIB-31 DIFF-5170 whole discs
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
@@ -299,7 +299,7 @@ efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 36a2193d6ab74714 IMG-760 IMG-761 IMG-762 DIFF-767 DIFF-768 DIFF-769 backdrops, logos and the pictures of episodes
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
-95244e3751117c77 IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
+204ad74af30b4014 IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
 b1afee04174f7837 IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page
 d2a79db16749f673 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
