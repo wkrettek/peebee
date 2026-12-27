@@ -2188,14 +2188,14 @@ describe('watching together', 60000, ({ test, before, after }) => {
 })
 
 describe('our own protocol', 60000, ({ test, before, after }) => {
-  let film, show, guest, admin, open = [], libraries
+  let film, show, guest, admin, open = [], libraries, theirs
   before(async () => {
     if (TARGET !== 'peebee') return
     await filled(); admin = await api.as('talker'); film = (await api.movie('Long Drift')).Id; show = (await api.items('recursive=true&includeItemTypes=Series')).Items[0].Id; assert.equal((await api.post('/Peebee/Protocol', { On: true })).status, 204)
-    const { json: { Id, Policy } } = await api.post('/Users/New', { Name: 'talks', Password: 'talk-Pass' }); libraries = async EnabledFolders => assert.equal((await api.post(`/Users/${Id}/Policy`, { ...Policy, EnableAllFolders: false, EnabledFolders })).status, 204)
+    const { json: { Id, Policy } } = await api.post('/Users/New', { Name: 'talks', Password: 'talk-Pass' }); theirs = Id; libraries = async EnabledFolders => assert.equal((await api.post(`/Users/${Id}/Policy`, { ...Policy, EnableAllFolders: false, EnabledFolders })).status, 204)
     await libraries([(await api.get('/UserViews')).json.Items.find(v => v.Name === 'Movies').Id]); guest = await api.as('talks-tv', 'talks', 'talk-Pass')
   })
-  after(async () => { for (const t of open) t.close(); if (TARGET === 'peebee') await api.post('/Peebee/Protocol', { On: false }) })
+  after(async () => { for (const t of open) t.close(); if (TARGET === 'peebee') { await api.post('/Peebee/Protocol', { On: false }); await api.del(`/Users/${theirs}`) } })
   const talk = async who => { const t = await Talk.open(who); open.push(t); return t }, LARGE = '/Items?recursive=true&fields=Overview,MediaSources,MediaStreams,Path,People,Genres,Chapters,ProviderIds'
   test('PROTO-5 PROTO-6 a question gets the same answer as by HTTP, with the same rights', { skip: TARGET !== 'peebee' }, async () => {
     for (const who of [admin, guest]) {
@@ -2238,6 +2238,8 @@ describe('our own protocol', 60000, ({ test, before, after }) => {
     } finally { await says(own.Overview ?? '') }
   })
   test('PROTO-8 whoever breaks the rules is hung up on, and nobody else', { skip: TARGET !== 'peebee' }, async () => {
+    // Those of the tests before count as well.
+    for (const t of open.splice(0)) { t.close(); await t.over() }
     const well = await talk(admin), M = 1048576, ends = async (why, ...said) => { const t = await talk(guest); for (const s of said) t.say(s); assert.equal(await t.over(), why, `${said.map(s => s.length)}`) }
     await ends(1002, Buffer.alloc(0)); await ends(1002, Buffer.from([9, 0, 0, 0, 0])); await ends(1002, Buffer.from([2, 1, 0, 0, 0])); await ends(1002, ask(1, 9, '/Users/Me')); await ends(1002, ask(1, 'GET', '/Users/Me').subarray(0, 12)); await ends(1002, Buffer.concat([drop(1), Buffer.from([0])])); await ends(1002, Buffer.from([1, 1, 0]))
     await ends(1002, ask(5, 'GET', '/Users/Me'), ask(5, 'GET', '/Users/Me')); await ends(1002, ask(5, 'GET', '/Users/Me'), ask(4, 'GET', '/Users/Me')); await ends(1002, ask(0, 'GET', '/Users/Me'))
