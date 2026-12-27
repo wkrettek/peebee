@@ -1,6 +1,6 @@
 // Whether two builds of the server give the same answers, byte for byte. For what must change nothing, such as a new
 // protocol that is off.
-//   e2e/run.sh same OLD [NEW] [--for SECONDS] [--seed N] [--but WORDS]
+//   e2e/run.sh same OLD [NEW] [--for SECONDS] [--seed N] [--but WORDS] [--on] [--as NAME]
 // OLD and NEW are programs, and NEW is build/peebee if it isn't given. Both get a copy of the same data and the same port,
 // one after the other, and hear the same questions: every call in access.mjs by an administrator, a guest and a stranger,
 // many of them with odd values and heads, some films, and the socket. Only what has to differ is made alike first: the
@@ -18,6 +18,8 @@ const { NOWHERE, PASS, readyServer, sleep } = await import('../lib.mjs')
 
 const args = process.argv.slice(2), take = (name, usual) => { const i = args.indexOf(`--${name}`); return i < 0 ? usual : args.splice(i, 2)[1] }
 const seconds = +take('for', 60), seed = +take('seed', Date.now() % 1e9), but = take('but', '').split(',').filter(Boolean), from = process.env.FROM ?? '.'
+// --on turns our own protocol on in the new one, and --as says what the app is called that asks.
+const on = args.includes('--on') && args.splice(args.indexOf('--on'), 1).length > 0, called = take('as', 'same')
 const programs = [args[0], args[1] ?? join(import.meta.dirname, '../../build/peebee')].map(p => p && resolve(from, p))
 for (const p of programs) if (!p || !existsSync(p)) { console.error('say which programs: e2e/run.sh same OLD [NEW]'); process.exit(2) }
 let state = seed
@@ -51,7 +53,7 @@ for (const p of [`/Videos/${film}/stream?static=true`, `/Items/${film}/Images/Pr
 /// One question on a connection of its own, and all that comes back.
 const tell = (port, q) => new Promise(done => {
   const got = [], s = net.connect(port, '127.0.0.1'), body = q.body === undefined ? '' : typeof q.body === 'string' ? q.body : JSON.stringify(q.body), api = who[q.n]
-  const head = { Host: 'peebee.example', Connection: 'close', ...api ? { Authorization: `MediaBrowser Client="same", Device="same", DeviceId="same-${q.n}", Version="1", Token="${api.token}"` } : {}, ...body || q.method !== 'GET' ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}, ...q.head }
+  const head = { Host: 'peebee.example', Connection: 'close', ...api ? { Authorization: `MediaBrowser Client="${called}", Device="same", DeviceId="same-${q.n}", Version="1", Token="${api.token}"` } : {}, ...body || q.method !== 'GET' ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {}, ...q.head }
   const end = () => { clearTimeout(timer); s.destroy(); done(Buffer.concat(got)) }, timer = setTimeout(() => { got.push(Buffer.from('(no end within 5 s)')); end() }, 5000)
   s.on('data', d => got.push(d)); s.on('close', end); s.on('error', end); s.end === undefined || s.write(`${q.method} ${q.path} HTTP/1.1\r\n${Object.entries(head).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n${body}`)
 })
@@ -78,6 +80,7 @@ const alike = (b, q) => {
 const answers = []; let spent = 0
 async function hear(program, list) {
   rmSync(server.dir, { recursive: true, force: true }); cpSync(join(kept, 'data'), server.dir, { recursive: true }); process.env.PEEBEE = program; await server.start(); await sleep(1500) // sleep: the first scan
+  if (on && program === programs[1]) { await admin.post('/Peebee/Protocol', { On: true }); if (!(await admin.get('/Peebee/Protocol')).json?.On) throw Error('the protocol is not on') }
   const port = +new URL(server.url).port, out = [await socket(port)], t = Date.now(); for (const q of list) { out.push(await tell(port, q)); if (!server.running) break }
   spent = Date.now() - t; const alive = server.running; if (alive) await server.stop(); return { out, alive }
 }
