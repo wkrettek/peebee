@@ -652,7 +652,7 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
     .None
 }
 
-fn App.reset_account(mut a: App, note: str) {
+fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -686,7 +686,8 @@ fn App.reset_account(mut a: App, note: str) {
     a.search.set("")
     a.found_for = ""
     // An independent logout must finish even if another saved server is chosen right away.
-    a.waiting.retain { w => w.want is .CheckLogout { .. } }
+    // Only the first Add server form shares the chooser's public requests for nearby names.
+    a.waiting.retain { w => w.want is .CheckLogout { .. } || keep_near && w.want is .Probe { round: 0, .. } }
     a.turn = []
     a.held = []
     a.known = false
@@ -711,7 +712,7 @@ fn App.reset_account(mut a: App, note: str) {
 }
 
 fn App.leave(mut a: App, note: str) {
-    a.reset_account(note)
+    a.reset_account(note, false)
     if a.asks_server() && a.servers.index(a.me.server) is .Some(n) {
         a.servers.saved[n].profile = a.me.clone()
         a.save_servers(true)
@@ -992,10 +993,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 if a.screen() is .SignIn { a.aim = a.empty_box() ?? ui.Id.none() }
             }
         }
-        .AddServer => if a.servers.open {
-            a.change_server()
-            if a.servers.saved.is_empty() { a.look_around() }
-        }
+        .AddServer => if a.servers.open { a.change_server(a.servers.saved.is_empty()) }
         .PickServer(address) => if a.servers.open { a.pick_server(address) }
         .RemoveServer(address) => if a.servers.open && a.servers.index(address).is_some() { a.servers.removing = address }
         .ConfirmServer(address) => if a.servers.open { a.remove_server(address) }

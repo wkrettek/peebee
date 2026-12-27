@@ -132,8 +132,8 @@ fn App.open_servers(mut a: App) {
 }
 
 /// Leave the account on screen without ending its session. Discard its replies and navigation history.
-fn App.change_server(mut a: App) {
-    a.reset_account("")
+fn App.change_server(mut a: App, keep_near: bool) {
+    a.reset_account("", keep_near)
     a.me = Saved { server: "", token: "", user: "", name: "" }
     a.server.set("")
     a.name.set("")
@@ -162,11 +162,11 @@ fn App.use_server(mut a: App, move p: Saved) {
 fn App.pick_server(mut a: App, address: str) {
     if a.servers.index(address) is .Some(n) {
         let profile = a.servers.saved[n].profile.clone()
-        a.change_server()
+        a.change_server(false)
         a.use_server(profile)
         a.remember()
     } else if a.near.any({ f => f.address == address }) {
-        a.change_server()
+        a.change_server(false)
         a.choose(address)
     }
 }
@@ -178,7 +178,7 @@ fn App.remove_server(mut a: App, address: str) {
     let s = a.servers.saved.remove(n) ?? return
     a.servers.removing = ""
     if address == a.me.server {
-        a.change_server()
+        a.change_server(false)
         a.open_servers()
     }
     a.save_servers(true)
