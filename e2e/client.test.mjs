@@ -1398,7 +1398,17 @@ scenario('APP-1112 a smaller quality', async () => {
     await plays('Transcode'); await is('420 kbps'); const at = await app.position(); assert.ok(at >= 11 && at < 30, `it is at ${at} s`); assert.ok(door.log.slice(n).some(l => /master\.m3u8\?.*VideoBitrate=\d{6}(?!\d)/i.test(l)), 'a small stream')
     // The next time too, until it is taken back.
     app = await person.reopen(); await library('Heavy'); await app.click('Much To See', 'button'); await app.see('Play', { role: 'button' }); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('Transcode'); await is('420 kbps')
-    await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
+    if (CLIENT === 'web') await app.resize(320, 568)
+    await app.click('Quality', 'button')
+    if (CLIENT === 'web') {
+      // Three choices fit, but two pairs leave none alone on the last row.
+      const choices = []
+      for (const name of ['Original', '2 Mbps', '1 Mbps', '420 kbps']) choices.push(await app.see(name, { role: 'button' }))
+      const [a, b, c, d] = choices
+      assert.ok(a.y === b.y && c.y === d.y && a.y + a.h <= c.y, 'two pairs of rates')
+      for (const [l, r] of [[a, b], [c, d]]) assert.ok(l.x >= 0 && l.x + l.w <= r.x && r.x + r.w <= 320, 'both rates within reach')
+    }
+    await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
   } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
 // The Linux app has its own in player.test.mjs, where each picture is looked at.
