@@ -1,0 +1,89 @@
+/// Films with more than 8 bits on a screen that has 8.
+namespace peebee.native
+
+/// A pattern of 4 by 4 by which samples are rounded, so that a sky doesn't fall into bands.
+priv const PATTERN: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+priv const AT_ONCE: u64 = 16
+
+/// What is added to sample `x` of row `y` before its lowest bits go.
+priv fn rounding(x: u64, y: u32, bits: u32) -> u32 { ((PATTERN[(y & 3).to_u64() * 4 + (x & 3)].to_u32() * 2 + 1) << (bits - 8)) >> 5 }
+
+priv fn one_sample(from: [u8], at: u64, x: u64, y: u32, bits: u32) -> u8 {
+    let most: u32 = (1u32 << bits) - 1
+    let v = std.num.min(from[at].to_u32() | from[at + 1].to_u32() << 8, most)
+    std.num.min((v + rounding(x, y, bits)) >> (bits - 8), 255).to_u8()
+}
+
+/// Row `y` of a plane with 9 to 16 `bits` as 8 bits, for `clients/film/screen.inc`. `step` is how many samples lie between
+/// two that belong to it: 2 where two colours take turns, or else 1.
+@export("peebee_row") pub fn row(from: [u8], mut to: [u8], step: u32, bits: u32, y: u32) {
+    if bits < 9 || bits > 16 || step < 1 || step > 2 || to.is_empty() || from.len() < ((to.len() - 1) * step.to_u64() + 1) * 2 { return }
+    let x: u64 = 0
+    if step == 1 {
+        let add: [u16; 16] = [0; 16]
+        for i in 0..AT_ONCE { add[i] = rounding(i, y, bits).to_u16() }
+        let f = Rounder.of(add, bits)
+        while x + AT_ONCE <= to.len() {
+            // Two bytes hold a number up to 255, so the higher one is empty.
+            let (a, b) = f.halves(from, x * 2)
+            let even = std.simd.u8x16.from_array([0, 2, 4, 6, 8, 10, 12, 14, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE])
+            let after = std.simd.u8x16.from_array([NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, 0, 2, 4, 6, 8, 10, 12, 14])
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(a, even) | std.simd.u8x16.swizzle(b, after), mut to, x)
+            x += AT_ONCE
+        }
+    } else {
+        let add: [u16; 16] = [0; 16]
+        for i in 0..AT_ONCE { add[i] = rounding(i / 2, y, bits).to_u16() }
+        let f = Rounder.of(add, bits)
+        // The very last pair may lack its second half.
+        while (x + AT_ONCE) * 4 <= from.len() && x + AT_ONCE <= to.len() {
+            let (a, b) = f.halves(from, x * 4)
+            let (c, d) = f.halves(from, x * 4 + 32)
+            let e0 = std.simd.u8x16.from_array([0, 4, 8, 12, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE])
+            let e1 = std.simd.u8x16.from_array([NONE, NONE, NONE, NONE, 0, 4, 8, 12, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE])
+            let e2 = std.simd.u8x16.from_array([NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, 0, 4, 8, 12, NONE, NONE, NONE, NONE])
+            let e3 = std.simd.u8x16.from_array([NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, 0, 4, 8, 12])
+            std.simd.u8x16.store(std.simd.u8x16.swizzle(a, e0) | std.simd.u8x16.swizzle(b, e1) | std.simd.u8x16.swizzle(c, e2) | std.simd.u8x16.swizzle(d, e3), mut to, x)
+            x += AT_ONCE
+        }
+    }
+    while x < to.len() {
+        to[x] = one_sample(from, x * step.to_u64() * 2, x, y, bits)
+        x += 1
+    }
+}
+/// Picks nothing.
+priv const NONE: u8 = 255
+
+/// Rounds 16 samples at once.
+@derive(Copy)
+priv struct Rounder { most: simd<u16, 16>, add: simd<u16, 16>, down: simd<u16, 16>, high: simd<u16, 16> }
+priv fn Rounder.of(add: [u16; 16], bits: u32) -> Rounder {
+    Rounder { most: std.simd.u16x16.splat(((1u32 << bits) - 1).to_u16()), add: std.simd.u16x16.from_array(add), down: std.simd.u16x16.splat((bits - 8).to_u16()), high: std.simd.u16x16.splat(255) }
+}
+priv fn Rounder.halves(r: Rounder, from: [u8], at: u64) -> (simd<u8, 16>, simd<u8, 16>) {
+    let v = std.simd.u16x16.load(from, at)
+    // With 16 bits the sum may not fit. Then it is the most there is, which becomes 255 as well.
+    let s = std.simd.u16x16.sat_add(std.simd.u16x16.select(v > r.most, r.most, v), r.add) >> r.down
+    let spare: [u8; 32] = [0; 32]
+    std.simd.u16x16.store(std.simd.u16x16.select(s > r.high, r.high, s), mut spare, 0)
+    (std.simd.u8x16.load(spare, 0), std.simd.u8x16.load(spare, 16))
+}
+
+// A fault here is a picture with wrong dots, which nobody would see in the few spots that the end-to-end tests look at.
+test "sixteen samples at once are the same as one after the other" {
+    let state: u64 = 88172645463325252
+    for bits in 9..17u32 { for step in 1..3u64 { for n in [1u64, 15, 16, 17, 47, 64] { for y in 0..4u32 {
+        // Any number, so some are above the most that there should be.
+        let from: Vec<u8> = []
+        for _ in 0..((n - 1) * step + 1) * 2 {
+            state = state ^ state << 13
+            state = state ^ state >> 7
+            state = state ^ state << 17
+            from.push((state & 255).to_u8())
+        }
+        let to: Vec<u8> = Vec.filled(n, 0)
+        row(from.view_of(), mut to, step.to_u32(), bits, y)
+        for x in 0..n { assert to[x] == one_sample(from.view_of(), x * step * 2, x, y, bits) }
+    } } } }
+}

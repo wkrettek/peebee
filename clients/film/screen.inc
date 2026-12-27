@@ -59,6 +59,9 @@ typedef struct {
 } Screen;
 
 // --- the copy -----------------------------------------------------------------------------------
+/// In `clients/native/row.blood`: a row with more than 8 bits, sixteen samples at a time.
+void peebee_row(const uint8_t *from, size_t from_len, uint8_t *to, size_t to_len, uint32_t step, uint32_t bits, uint32_t y);
+
 /// One row of a plane as 8 bits. `step` is how many samples lie between two that belong to it. More than 8 bits
 /// are rounded with a pattern, so that a sky doesn't fall into bands.
 static void screen_row(uint8_t *restrict to, const uint8_t *restrict from, uint32_t n, uint32_t step, uint32_t bits, uint32_t y) {
@@ -67,16 +70,7 @@ static void screen_row(uint8_t *restrict to, const uint8_t *restrict from, uint3
         for (uint32_t i = 0; i < n; i++) to[i] = from[i * 2u];
         return;
     }
-    static const uint8_t bayer[4][4] = { { 0, 8, 2, 10 }, { 12, 4, 14, 6 }, { 3, 11, 1, 9 }, { 15, 7, 13, 5 } };
-    uint32_t down = bits - 8u;
-    uint32_t most = (1u << bits) - 1u;
-    for (uint32_t i = 0; i < n; i++) {
-        uint16_t v;
-        memcpy(&v, from + (size_t)i * step * 2u, 2);
-        uint32_t s = v > most ? most : v;
-        s = (s + ((((uint32_t)bayer[y & 3u][i & 3u] * 2u + 1u) << down) >> 5)) >> down;
-        to[i] = (uint8_t)(s > 255u ? 255u : s);
-    }
+    peebee_row(from, ((size_t)(n - 1u) * step + 1u) * 2u, to, n, step, bits, y);
 }
 
 /// A plane of `w` by `h`, turned by `turn` quarters, without gaps.
