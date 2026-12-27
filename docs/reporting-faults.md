@@ -11,8 +11,7 @@ helps to find the fault goes along: the system, ffmpeg, how the film is stored, 
 is gathered in that moment, not before. It names no films, files, folders, people or devices. **Show what is sent** shows
 all of it first.
 
-It becomes a ticket at [github.com/wkrettek/peebee](https://github.com/wkrettek/peebee/issues). Whoever can open that page
-can read it.
+It becomes a ticket at [github.com/wkrettek/peebee](https://github.com/wkrettek/peebee/issues). **Everybody can read it.**
 
 ## When the server is Jellyfin
 
@@ -20,8 +19,7 @@ can read it.
 The optional details come only from the app. Jellyfin receives no report and needs no GitHub token.
 
 **Send** opens a draft on GitHub. If your browser blocks it, choose **Open GitHub**. For a long report,
-paste the copied text into the draft. Check it there and submit it with a GitHub account that can open
-the repository.
+paste the copied text into the draft. Review it there. It becomes public when you submit it with your GitHub account.
 
 ## Letting your Peebee server send it
 

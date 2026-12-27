@@ -681,6 +681,18 @@ scenario('APP-1114 filtering a library', async () => {
     // Two genres that nobody else has.
     for (const [film, genre] of [[blue, 'Sea & Sand'], [red, 'Nordic']]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; assert.equal((await api.post(`/Items/${film.Id}`, { ...d, Genres: [genre], GenreItems: [{ Name: genre }] })).status, 204) }
     await app.click('Back', 'button'); await library('Movies'); await app.click('Filter', 'button'); await app.click('Sea & Sand', 'button'); await order('one genre', ['Blue Reef']); await app.click('Nordic', 'button'); await order('either', ['Blue Reef', 'Red Tide'])
+    // The longest sort name beside a filter count used to push Show all past the edge.
+    await app.resize(...CLIENT === 'web' ? [320, 568] : [480, 640])
+    await app.click('Sort: Name', 'button')
+    const last = () => app.see('Last watched', { role: 'button' }), before = await last()
+    const filter = () => app.see('Filter (2)', { role: 'button' }), left = (await filter()).x
+    await app.click('Last watched', 'button')
+    const { width } = await app.size(), sort = await app.see('Sort: Last watched', { role: 'button' })
+    const clear = await app.see('Show all', { role: 'button' })
+    assert.ok(clear.x + clear.w <= width - sort.x + 1, 'Show all fits inside the library')
+    near((await last()).y, before.y, 1, 'the choices stay under the finger')
+    near((await filter()).x, left, 1, 'the longer sort name leaves Filter in place')
+    await app.click('Show all', 'button'); await app.see('Filter', { role: 'button' })
   } finally { for (const film of [blue, red]) { const d = (await api.get(`/Items/${film.Id}?userId=${api.userId}`)).json; await api.post(`/Items/${film.Id}`, { ...d, Genres: [], GenreItems: [] }) } await api.watched(blue.Id, false); await api.del(`/UserFavoriteItems/${red.Id}?userId=${api.userId}`) }
 })
 scenario('APP-12 titles leave out the year', async () => {
@@ -729,34 +741,48 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
   // The left edge, where there are no letters. Play is strawberry red until Resume takes its place.
   const f = join(person.home, 'main.png'), face = async (name, format = 'gray') => {
-    const b = await app.see(name, { role: 'button' }); await app.screenshot(f)
+    const b = await app.see(name, { role: 'button' })
     const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:8:${Math.round(b.x + 5)}:${Math.round(b.y + b.h / 2 - 4)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', format, '-'])
     return format === 'gray' ? pixels[0] : pixels
   }
-  const [r, g, b] = await face('Play', 'rgb24')
-  assert.ok(r >= 210 && r <= 230 && g < 45 && b > g + 20 && b < 80, `expected strawberry red, got ${r},${g},${b}`)
-  assert.ok(await face('Mark watched') < 60)
-  await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); assert.ok(await face('Resume from 1:40') > 180); assert.ok(await face('Play') < 60)
   // The button's name stays whole even when the visible words are cut short.
   // Compare the lettering itself with the wide window, and the space on either side of it.
-  const widths = new Map()
-  for (const size of [null, CLIENT === 'web' ? [320, 568] : [480, 640]]) {
-    if (size) await app.resize(...size)
-    const { width, height } = await app.size(); await app.screenshot(f)
-    const gray = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: width * height * 2 })
-    for (const name of ['Play', 'Mark watched', 'Favourite', 'Add to a list']) {
-      const c = await app.see(name, { role: 'button' })
-      let left = width, right = 0, top = height, bottom = 0
-      for (let y = Math.ceil(c.y + 3); y < c.y + c.h - 3; y++) for (let x = Math.ceil(c.x + 3); x < c.x + c.w - 3; x++) {
-        if (gray[y * width + x] > 150) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y) }
+  const actions = async resume => {
+    const names = ['Play', 'Mark watched', 'Favourite', 'Add to a list'], widths = new Map()
+    if (resume) names.unshift('Resume from 1:40')
+    await app.see(names[0], { role: 'button' })
+    for (const size of [null, CLIENT === 'web' ? [320, 568] : [480, 640]]) {
+      if (size) await app.resize(...size)
+      const { width, height } = await app.size(); await app.screenshot(f)
+      if (!size && resume) { assert.ok(await face('Resume from 1:40') > 180); assert.ok(await face('Play') < 60) }
+      if (!size && !resume) {
+        const [r, g, b] = await face('Play', 'rgb24')
+        assert.ok(r >= 210 && r <= 230 && g < 45 && b > g + 20 && b < 80, `expected strawberry red, got ${r},${g},${b}`)
+        assert.ok(await face('Mark watched') < 60)
       }
-      assert.ok(right > left, `no lettering on ${name}`)
-      near((left + right + 1) / 2, c.x + c.w / 2, 2, `${name} across`)
-      near((top + bottom + 1) / 2, c.y + c.h / 2, 3, `${name} down`)
-      if (size) near(right - left, widths.get(name), 2, `all of ${name}`)
-      else widths.set(name, right - left)
+      const gray = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: width * height * 2 })
+      for (const name of names) {
+        const c = await app.see(name, { role: 'button' })
+        // Resume has dark letters on gold. Stay inside its rounded corners.
+        const dark = name.startsWith('Resume'), inset = dark ? 6 : 3
+        let left = width, right = 0, top = height, bottom = 0
+        for (let y = Math.ceil(c.y + inset); y < c.y + c.h - inset; y++) for (let x = Math.ceil(c.x + inset); x < c.x + c.w - inset; x++) {
+          const pixel = gray[y * width + x]
+          if (dark ? pixel < 100 : pixel > 150) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y) }
+        }
+        assert.ok(right > left, `no lettering on ${name}`)
+        near((left + right + 1) / 2, c.x + c.w / 2, 2, `${name} across`)
+        near((top + bottom + 1) / 2, c.y + c.h / 2, 3, `${name} down`)
+        if (size) near(right - left, widths.get(name), 2, `all of ${name}`)
+        else widths.set(name, right - left)
+      }
     }
   }
+  const wide = await app.size()
+  await actions(false)
+  await app.resize(wide.width, wide.height)
+  await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button')
+  await actions(true)
 })
 scenario('APP-15 watched and favourite change at once', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await film('Blue Reef')
@@ -923,12 +949,21 @@ scenario('APP-25 closing the window keeps your place', async () => {
   await skipToForty(); const at = await app.position(); app = await person.reopen()
   await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
 })
-scenario('APP-26 the end of a film marks it watched', async () => {
-  const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
-  // Most of it is skipped, but the end is really played.
-  await app.key('right')
-  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
-})
+for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Resume from 5:50', 350]]) {
+  scenario(`APP-26 ${name} is marked watched and Play has focus at the end`, async () => {
+    const { Id } = await movie(name)
+    if (from) await api.watchTo(Id, from)
+    await home(); await film(name); await tabTo(button); await app.key('enter')
+    await app.see('Pause', { role: 'button', ms: 20000 }); await shows(name); await tabTo('Back')
+    // Most of it is skipped, but the end is really played.
+    if (from) for (const at of [360, 370, 380, 390]) {
+      await app.key('right'); await until(`the jump to ${at} s`, async () => (await app.position()) >= at, 5000)
+    }
+    await app.key('right')
+    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
+    await until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+  })
+}
 scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
   // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
