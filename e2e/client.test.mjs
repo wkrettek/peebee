@@ -1580,7 +1580,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
     await app.resize(...sizes.at(-1))
   }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  const playerSizes = CLIENT === 'web' ? [...sizes, [320, 568], [568, 320]] : sizes
+  const playerSizes = CLIENT === 'web' ? [...sizes, [280, 520], [320, 568], [568, 320]] : sizes
   for (const s of playerSizes) {
     await app.resize(...s)
     await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player')
