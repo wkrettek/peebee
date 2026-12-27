@@ -1571,8 +1571,16 @@ scenario('APP-1990 a film that failed can be tried again', async () => {
 })
 scenario('APP-1991 a list that did not come is not passed over', async () => {
   await home(); await app.see('Recently added', { role: 'heading' }); door.loses = /\/Items\/Latest/; app = await person.reopen(); await app.see('Movies', { role: 'button' })
-  await app.see("Can't reach the server", { ms: 20000 }); await sleep(1000); await app.see("Can't reach the server"); assert.equal(await app.find('Recently added'), undefined)
-  door.mend(); await app.click('Try again', 'button'); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
+  await app.see("Can't reach the server", { ms: 20000 })
+  // Keep the automatic check (APP-2860) from winning the race with the button.
+  door.holdReply = /\/System\/Info\/Public/
+  await until('the check for the server', () => door.queue.length, 10000)
+  await app.see("Can't reach the server"); assert.equal(await app.find('Recently added'), undefined)
+  const n = door.log.length
+  // Linux checks the server's identity on the same line before sending the new request.
+  door.mend(); await app.click('Try again', 'button'); await app.gone('Try again', 3000)
+  door.open(); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
+  assert.ok(door.log.slice(n).some(l => /\/Items\/Latest/.test(l)))
 })
 /// Whether there are light words in the bar at the bottom, against a dark blue film.
 const words = async () => {
