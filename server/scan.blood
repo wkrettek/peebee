@@ -491,6 +491,10 @@ priv fn listing(dir: str, mut out: Haul) -> Vec<std.sys.DirEntry> needs { peebee
         let path = std.path.join(dir, e.name)
         e.kind = kind_of(path)
         // It leads nowhere, or to something that is neither a file nor a folder.
+        if e.kind is .Other {
+            out.seen.await_link(path)
+            e.kind = kind_of(path)
+        }
         if e.kind is .Other { out.unread.push(path) }
     }
     all

@@ -380,6 +380,12 @@ describe('noticing changes', 60000, ({ test, before, after }) => {
     mkdirSync(away); put(away, 'First away (2001)'); await sleep(wait); put(away, 'Second away (2002)')
     const seen = await sees('Second away', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
   })
+  test('DIFF-27 a linked folder that goes away and is made anew', async () => {
+    const wait = TARGET === 'jellyfin' ? 2500 : 1300, far = join(tmp, 'far'), linked = join(far, 'in/linked'); put(linked, 'First linked (2001)'); symlinkSync(linked, join(root, 'linked')); await sees('First linked', 30000)
+    // What it is in goes too.
+    rmSync(far, { recursive: true }); await sleep(wait); put(linked, 'Second linked (2002)')
+    const seen = await sees('Second linked', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
+  })
   test('DIFF-26 films that came while it was off', async () => {
     await s.stop(); put(root, 'Night Shift (2005)'); await s.start()
     const seen = await sees('Night Shift', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
