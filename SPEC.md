@@ -722,7 +722,7 @@ Our own apps can talk to our own server in our own way. Jellyfin's way stays who
 | ID | Behaviour |
 |---|---|
 | PROTO-1 | It is off until an administrator turns it on, and stays as it was set after a restart. Only administrators see or change that (`/Peebee/Protocol`). |
-| PROTO-2 | When it is on, the answer to `/UserViews`, which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
+| PROTO-2 | When it is on, the answer to `/UserViews` (or `/Users/ID/Views`, its older address), which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
 
 ## Speed
 
