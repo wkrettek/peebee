@@ -313,7 +313,14 @@ describe('noticing changes', 60000, ({ test, before, after }) => {
     const n = 'Slow (2002)', whole = readFileSync(clip), part = Math.ceil(whole.length / 10), at = Date.now(); mkdirSync(join(root, n))
     const f = openSync(join(root, n, `${n}.mp4`), 'w')
     for (let i = 0; i < 10; i++) { writeSync(f, whole, i * part, Math.min(part, whole.length - i * part)); await sleep(250); assert.ok(!(await listed()).includes('Slow'), 'listed too early') }
-    closeSync(f); await sees('Slow'); assert.ok((await a.movie('Slow')).RunTimeTicks > 0)
+    closeSync(f)
+    // Jellyfin lists the title before it knows the length. Peebee knows both at once.
+    const slow = await until('Slow to be noticed', async () => {
+      const m = await a.movie('Slow')
+      return (TARGET === 'peebee' || m.RunTimeTicks > 0) && m
+    }, 12000)
+    assert.ok(slow.RunTimeTicks > 0)
+    assert.equal(slow.RunTimeTicks, (await a.movie('First watched')).RunTimeTicks)
     // With Jellyfin the wait was cut to a second in `before`. It is a minute unless someone changes it.
     if (TARGET === 'peebee') assert.ok(Date.now() - at < 5500, `${Date.now() - at} ms`)
   })

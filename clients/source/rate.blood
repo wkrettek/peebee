@@ -6,8 +6,9 @@
 /// film of 40 minutes on a home line with dips.
 namespace peebee.source
 
-/// Fewer bits in a second than this aren't worth looking at.
-const LEAST_RATE: i64 = 420000
+/// Fewer bits in a second than this aren't worth looking at. On recordings of real lines, twice as many meant that the film
+/// stood still about four times as long, or longer.
+const LEAST_RATE: i64 = 210000
 /// With less film in hand than this, in microseconds, it goes down if the line is slow. With as much as `PLENTY` it may go up.
 const TIGHT: i64 = 4000000
 const PLENTY: i64 = 7000000
