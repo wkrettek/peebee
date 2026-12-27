@@ -31,12 +31,25 @@ fn action_face(mut v: ui.View<Msg>, key: str, label: str, words: str, says: str,
         pressed_bg: .Some(ui.Color.over_srgb(face, if tone == .Quiet { paint(BREAD) } else { paint(INK) }, 0.18))
         focus_for: v.scope_id().child(key).child("open")
     })
-    v.stack(key, ui.Box { w, h: .Fixed(h) }) { mut v =>
+    // A library, song, genre or folder name can be wider than a line by itself.
+    let lines: Vec<str> = []
+    let height = h
+    if w is .Fixed(room) && width(mut v, words, font) > room - 4.0 {
+        lines = wrap(mut v, words, font, std.num.max(room - AROUND, room * 0.7), words.len() + 1)
+        height += (lines.len().to_f32() - 1.0) * (font.effective_pt() * 1.25).ceil()
+    }
+    v.stack(key, ui.Box { w, h: .Fixed(height) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, style, move msg)
         if !says.is_empty() { v.describe(0, says) }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            say(mut v, "words", words, ui.Style { font, color: .Some(ink) })
-            v.decorative()
+            if lines.is_empty() {
+                say(mut v, "words", words, ui.Style { font, color: .Some(ink) })
+                v.decorative()
+            }
+            for n in 0..lines.len() {
+                say(mut v, "words-$n", lines[n], ui.Style { font, color: .Some(ink) })
+                v.decorative()
+            }
         }
     }
 }

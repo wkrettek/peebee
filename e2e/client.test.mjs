@@ -1480,6 +1480,8 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   await app.resize(480, 640); const { width } = await app.size()
   for (const n of ['Documentaries', 'Films For Children', 'Concerts And Music']) { const c = await app.see(n, { role: 'button' }); assert.ok(c.w > 6 * n.length && c.x + c.w <= width, `"${n}" is ${c.w} wide, at ${c.x}`) }
   const c = await app.see(LONG, { role: 'button' }); assert.ok(c.x >= 0 && c.x + c.w <= width, `the long name is ${c.w} wide, at ${c.x}`)
+  const short = await app.see('Documentaries', { role: 'button' })
+  assert.ok(c.h > short.h + 12, `no room to wrap the name in ${c.h} points`)
 }), 180000)
 scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async () => {
   // The one with the focus can be out of the window until the list has moved.

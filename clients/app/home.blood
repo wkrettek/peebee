@@ -126,22 +126,22 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         // The logo says where one is, and this says it to who can't see that.
         v.text_box("title", "Home", .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
         v.describe(0, HEADING)
-        if fits && !names.is_empty() { libraries(a, names, beside, t, mut v) }
+        if fits && !names.is_empty() { libraries(a, names, beside, mut v) }
         v.space()
         if roomy { search_box(a, search, t, mut v) }
         if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
         button(mut v, "settings", "Settings", .OpenSettings)
     }
     if !roomy { search_box(a, width, t, mut v) }
-    if !fits && !names.is_empty() { libraries(a, names, width, t, mut v) }
+    if !fits && !names.is_empty() { libraries(a, names, width, mut v) }
 }
 
-fn libraries(a: App, names: Vec<str>, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
     let lines = on_lines(mut v, names, room)
     v.col("views", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
         for n in 0..lines.len() {
             v.row_ix(n, ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, t, .Open(i)) }
+                for i in lines[n].0..lines[n].1 { named_button(mut v, a.views[i].id, a.views[i].name, room, .Open(i)) }
             }
         }
     }

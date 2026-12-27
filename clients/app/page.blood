@@ -166,7 +166,7 @@ fn songs(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
             let song = s.items[n]
             v.row(song.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
                 quiet(mut v, "number", "${n + 1}", t)
-                named_button(mut v, "name", song.title, room - 110.0, t, .Play { id: song.id.clone(), from: 0 })
+                named_button(mut v, "name", song.title, room - 110.0, .Play { id: song.id.clone(), from: 0 })
                 quiet(mut v, "duration", clock(song.ticks), t)
             }
         }

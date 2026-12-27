@@ -87,7 +87,12 @@ fn say(mut v: ui.View<Msg>, key: str, words: str, look: ui.Style) {
 /// A button of `ui.kit` in another colour, or one that can't be pressed. `says` is for a screen reader.
 fn kind_button(mut v: ui.View<Msg>, key: str, label: str, look_of: ui.kit.ButtonStyle, says: str, move msg: Msg) {
     // A name from a film can be longer than a phone is wide.
-    let wide = std.num.min(button_width(mut v, label), v.width() - 48.0)
+    let room = v.width() - 2.0 * EDGE
+    let wide = std.num.min(button_width(mut v, label), room)
+    if wide == room && !look_of.disabled {
+        action_face(mut v, key, label, label, says, .Fixed(room), TALL, if look_of.kind == .Primary { .Primary } else { .Quiet }, move msg)
+        return
+    }
     v.row(key, ui.Box { w: .Fixed(wide) }) { mut v =>
         let t = look()
         if look_of.disabled {
@@ -109,7 +114,7 @@ fn short_button(mut v: ui.View<Msg>, key: str, label: str, short: str, move msg:
 
 /// A button called `label` that shows `short`. `lit` makes it stand out, and `says` is its state for a screen reader.
 fn shown_button(mut v: ui.View<Msg>, key: str, label: str, short: str, lit: bool, says: str, move msg: Msg) {
-    let w = button_width(mut v, short)
+    let w = std.num.min(button_width(mut v, short), v.width() - 2.0 * EDGE)
     action_face(mut v, key, label, short, says, .Fixed(w), TALL, if lit { .Chosen } else { .Quiet }, move msg)
 }
 /// Narrower than this, a window is one of a phone.
@@ -134,26 +139,10 @@ pub fn on_lines(mut v: ui.View<Msg>, labels: Vec<str>, room: f32) -> Vec<(u64, u
     action_rows(mut v, labels, room, false).map({ r => (r.first, r.first + r.widths.len()) })
 }
 
-/// A button named by something from outside, which can be any length. `ui` squeezes words that don't
-/// fit, so then they are cut short, but a screen reader still gets all of them.
-/// The button is `open` inside `key`.
-fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, t: ui.Theme, move msg: Msg) {
-    if button_width(mut v, label) <= room {
-        v.row(key, ui.Box { w: .Hug }) { mut v =>
-            button(mut v, "open", label, move msg)
-        }
-        return
-    }
-    let font = BUTTON_FONT
-    let words = wrap(mut v, label, font, room - AROUND, 1)
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08)) })
-    v.stack(key, ui.Box { w: .Fixed(room), h: .Fixed(TALL) }) { mut v =>
-        v.button_box("open", label, .Fill, .Fill, face, move msg)
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            say(mut v, "words", words[0], ui.Style { color: .Some(t.text), font })
-            v.decorative()
-        }
-    }
+/// Give a long name its own row. The button remains one focus stop inside `key`.
+fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, move msg: Msg) {
+    let wide = std.num.min(button_width(mut v, label), room)
+    action_button(mut v, key, label, .Fixed(wide), TALL, .Quiet, move msg)
 }
 
 const TITLE_FONT: ui.Font = ui.Font.sized(22.0, ui.FACE_BOLD)

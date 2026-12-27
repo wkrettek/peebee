@@ -301,11 +301,11 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             let typed = d.sift.value.trim().clone()
             if typed.starts_with("/") {
                 v.key(.Enter, ui.Mods {}, .Into(typed.clone()))
-                named_button(mut v, "typed", "Open $typed", room, t, .Into(typed))
+                named_button(mut v, "typed", "Open $typed", room, .Into(typed))
                 return
             }
             let shown = d.shown()
-            for f in shown { named_button(mut v, f.path, f.name, room, t, .Into(f.path.clone())) }
+            for f in shown { named_button(mut v, f.path, f.name, room, .Into(f.path.clone())) }
             if shown.is_empty() { quiet(mut v, "none", if d.sift.value.trim().is_empty() { "No folders in here" } else { "No folder with that name" }, t) }
         }
     }
