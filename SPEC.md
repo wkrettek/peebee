@@ -460,7 +460,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-11 | Search ignores accents, and finds `ß` by `ss`. Names in any script are found. |
 | BROWSE-12 | Names sort the way people read them: "Film 2" before "Film 10", and "É" with "E". |
 | BROWSE-10 | "Latest" lists films and shows, the newest first, and respects `limit`. |
-| BROWSE-24 | "Recently added" leaves out what this user has watched, unless their settings say otherwise or `isPlayed` asks for it. A show with one new episode shows that episode, and one with more shows itself. `groupItems=false` gives every episode. |
+| BROWSE-24 | "Recently added" leaves out what this user has watched, unless their settings say otherwise or `isPlayed` asks for it. A show with one new episode shows that episode, and one with more shows itself. `groupItems=false` gives every episode. A show says how many new episodes it has (`ChildCount`). |
 | BROWSE-13 | Without a sort, a search gives names that start with the text first. |
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
@@ -469,6 +469,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
 | BROWSE-19 | A parameter with nothing after it, such as `limit=`, or nothing but spaces, counts as not given. |
 | BROWSE-20 | A list asked for something that nothing here has, such as a genre, an actor or a rating, is empty. It never ignores the question. |
+| BROWSE-5310 | Lists can be narrowed by what was said about a film or a show: `tags`, `officialRatings`, `hasOfficialRating`, `minCommunityRating`, `minPremiereDate`, `maxPremiereDate` and `seriesStatus`. Of several tags or ratings, with `\|` between them, any will do. `/Items/Filters` says which tags and ratings there are, only of what this user may see. |
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. A show or a season has the size, the subtitles and the languages that any of its episodes has. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
 | BROWSE-23 | Counts can be limited to favourites. |
