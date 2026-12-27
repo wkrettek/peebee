@@ -121,9 +121,19 @@ scenario('APP-2 the password is never shown', async () => {
   const box = await app.find('Password'); assert.equal(box.secret, true); assert.ok(!JSON.stringify(await app.controls()).includes(PASS))
 })
 scenario('APP-3 a wrong password says so and keeps the name', async () => {
+  const button = () => app.see('Sign in', { role: 'button' }), y = (await button()).y
   await signIn(USER, 'wrong'); await app.see('Wrong name or password')
   assert.equal((await app.find('Name', 'textbox')).value, USER)
-  await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
+  near((await button()).y, y, 1, 'Sign in after a mistake')
+  await app.fill('Password', PASS); await app.gone('Wrong name or password', 2000)
+  door.hold(/AuthenticateByName/i)
+  try {
+    await app.click('Sign in', 'button')
+    await app.see('Signing in')
+    assert.ok(!await app.find('Wrong name or password'))
+    near((await button()).y, y, 1, 'Sign in while waiting')
+  } finally { door.open() }
+  await app.see('Movies', { role: 'button' })
 })
 scenario('APP-4 a server that cannot be reached can be tried again', async () => {
   await app.fill('Name', USER); await app.fill('Password', PASS); door.cut()

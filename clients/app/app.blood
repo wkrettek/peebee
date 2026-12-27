@@ -723,6 +723,8 @@ fn App.leave(mut a: App, note: str) {
     }
 }
 
+const WRONG_CREDENTIALS: str = "Wrong name or password"
+
 fn App.sign_in(mut a: App) {
     a.note = ""
     a.failed = []
@@ -842,7 +844,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.screens = [.SignIn]
                 a.first = false
             }
-            a.note = "Wrong name or password"
+            a.note = WRONG_CREDENTIALS
             a.pass.set("")
             a.aim = a.empty_box() ?? ui.Id.none()
             // Or nobody has an account yet.
@@ -1008,8 +1010,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Choose(address) => if a.screen() is .SignIn { a.choose(address) }
         .Further(n) => a.further = n
-        .Name(c) => { let _ = a.name.apply_change(c) }
-        .Pass(c) => { let _ = a.pass.apply_change(unmask(a.pass.value, c)) }
+        // The old answer belongs to the name and password that were tried.
+        .Name(c) => if a.name.apply_change(c) is .Changed && a.note == WRONG_CREDENTIALS { a.note = "" }
+        .Pass(c) => if a.pass.apply_change(unmask(a.pass.value, c)) is .Changed && a.note == WRONG_CREDENTIALS { a.note = "" }
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
         // On to what is still empty. Enter in an empty box itself has the app say what is missing.
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
