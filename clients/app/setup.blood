@@ -19,6 +19,8 @@ pub struct Adding {
     pub drives: Vec<Folder> = []
     /// Only folders with this in their names are shown.
     pub sift: ui.TextField = ui.TextField {}
+    /// What was typed there when the folder that is on its way was opened. Only that goes when it comes.
+    used: str = ""
     /// A home folder that the server may not look into, once somebody tried.
     pub closed: str = ""
     /// It was sent, so pressing the button again must not send another.
@@ -99,13 +101,18 @@ fn App.got_drives(mut a: App, v: std.json.Value) {
     a.adding.drives = folders_in(v)
     for d in mut a.adding.drives { if d.path == "/" { d.name = WHOLE.clone() } }
     // With only one there is nothing to choose.
-    if a.adding.drives.len() == 1 { a.open_folder(a.adding.drives[0].path.clone()) } else { a.show_folders("", a.adding.drives.clone()) }
+    if a.adding.drives.len() == 1 {
+        a.open_folder(a.adding.drives[0].path.clone())
+        // Nobody pressed anything, so what they are typing stays.
+        a.adding.used = ""
+    } else { a.show_folders("", a.adding.drives.clone()) }
 }
 fn App.got_folder(mut a: App, path: str, v: std.json.Value) { a.show_folders(path, folders_in(v)) }
 fn App.show_folders(mut a: App, path: str, move folders: Vec<Folder>) {
     a.adding.path = path.clone()
     a.adding.folders = move folders
-    a.adding.sift.set("")
+    if a.adding.sift.value == a.adding.used { a.adding.sift.set("") }
+    a.adding.used = ""
     a.adding.closed = ""
 }
 
@@ -118,6 +125,7 @@ fn folders_in(v: std.json.Value) -> Vec<Folder> {
 }
 
 fn App.open_folder(mut a: App, path: str) {
+    a.adding.used = a.adding.sift.value.clone()
     let part = ""
     std.url.encode_component(mut part, path)
     a.ask(.Folder { path: path.clone() }, "GET", "/Environment/DirectoryContents?path=$part&includeDirectories=true", "")
@@ -135,7 +143,10 @@ fn App.open_above(mut a: App) {
     let path = a.adding.path.clone()
     let top = a.adding.drives.any({ d => d.path == path })
     if path.is_empty() || top && a.adding.drives.len() == 1 { return }
-    if top { a.show_folders("", a.adding.drives.clone()) } else {
+    if top {
+        a.adding.used = a.adding.sift.value.clone()
+        a.show_folders("", a.adding.drives.clone())
+    } else {
         let at = path.rfind("/") ?? return
         a.open_folder(if at == 0 { "/" } else { path[..at].clone() })
     }

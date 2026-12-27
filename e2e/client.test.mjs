@@ -431,16 +431,19 @@ scenario('APP-1310 installed plugins and what they may do', async () => {
     assert.equal(door.log.filter(s => /POST .*\/Disable$/i.test(s)).length, 1); assert.equal(await app.find("Couldn't change the plugin"), undefined)
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(folder + '.json', { force: true }) }
 })
-scenario('APP-792 add a music library from Home', async () => {
+scenario('APP-792 APP-1240 add a music library from Home', async () => {
   const path = join(MEDIA, 'music')
   await home()
   if (await app.find('Settings', 'button')) await app.click('Settings', 'button')
-  await app.click('Add library', 'button')
+  // A server can take a while to say which folders it has. Nobody waits for that with typing.
+  door.hold(/Environment\/(Drives|DirectoryContents)/i); await app.click('Add library', 'button')
   await app.click('Music', 'button')
   assert.equal((await app.find('Library name', 'textbox')).value, 'Music')
   await app.fill('Library name', 'Records')
   await app.fill('Find a folder', path)
-  await until('the folder field to contain the path', async () => (await app.find('Find a folder', 'textbox')).value === path)
+  await until('the folder field to contain the path', async () => (await app.find('Find a folder', 'textbox')).value === path, 5000)
+  door.open(); await sleep(600) // sleep: long enough for the folders to come and take it away
+  assert.equal((await app.find('Find a folder', 'textbox')).value, path, 'what was typed is still there')
   if (await app.find(`Open ${path}`, 'button')) {
     await app.click(`Open ${path}`, 'button')
     await app.see(`Folder: ${path}`)
