@@ -1,12 +1,19 @@
 // Runs the iPhone tests in a simulator against our server. On a Mac, after clients/build.sh ios:
 //   node e2e/ios.mjs SIMULATOR_ID [RESULT_FOLDER]
 import { spawnSync } from 'node:child_process'
-import { rmSync } from 'node:fs'
+import { copyFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PASS, USER, readyServer } from './lib.mjs'
+import { MEDIA, PASS, USER, readyServer } from './lib.mjs'
 const [phone, out = '/tmp/peebee-ios'] = process.argv.slice(2), ios = join(dirname(fileURLToPath(import.meta.url)), '../clients/ios')
-const { server } = await readyServer()
+// This review branch exercises the same poster and position as the web and desktop review.
+console.log('The sample films are ready.')
+copyFileSync(new URL('./ios-drift.jpg', import.meta.url), join(MEDIA, 'movies/Long Drift (2010)/poster.jpg'))
+copyFileSync(new URL("./ios-wide.jpg", import.meta.url), join(MEDIA, "movies/Long Drift (2010)/backdrop.jpg"))
+const { server, admin } = await readyServer()
+console.log('The server has scanned the sample films.')
+await admin.watchTo((await admin.movie('Long Drift')).Id, 160)
+console.log('Long Drift is ready to resume at 2:40.')
 rmSync(`${out}.xcresult`, { recursive: true, force: true })
 // Signed for this Mac only: without any signature, iOS keeps the Keychain from the app.
 // What starts with TEST_RUNNER_ reaches the test without it.
