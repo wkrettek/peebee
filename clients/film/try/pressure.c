@@ -489,8 +489,8 @@ int main(int argc, char **argv) {
         jump(1, 60000000);
         FilmMessage m = until(FILM_PICTURE, &loan);
         assert(!interrupt && !stall && m.run == 2 && m.picture.at_us == 61000000);
-        // Reaching 61 s by scanning this file takes over 20 blocks.
-        assert(loan - before <= 12);
+        // Reaching 61 s by scanning this file takes over 5 MB.
+        assert((loan - before) * FILM_BLOCK_BYTES <= 3 << 20);
         send_message((FilmMessage){ .kind = FILM_FREE, .run = 2, .release.picture = m.picture.picture });
     } else {
         if (!room) {
