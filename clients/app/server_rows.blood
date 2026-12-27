@@ -146,6 +146,29 @@ fn server_back(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
     }
 }
 
+/// Keep Add server above the results. A nearby server may turn up while someone is pressing it.
+fn server_heading(a: App, room: f32, mut v: ui.View<Msg>) {
+    let title = "Choose a server"
+    let add = "Add server"
+    let wide = button_width(mut v, add)
+    if 40.0 + width(mut v, title, TITLE_FONT) + 3.0 * BESIDE + wide <= room {
+        v.row("head", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+            logo(a, mut v, "logo", 40.0)
+            heading(mut v, "title", title)
+            v.space()
+            action_button(mut v, "add", add, .Fixed(wide), HIT, .Primary, .AddServer)
+        }
+    } else {
+        v.col("head", ui.Box { gap: BESIDE }) { mut v =>
+            v.row("name", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+                logo(a, mut v, "logo", 40.0)
+                heading(mut v, "title", title)
+            }
+            wide_button(mut v, "add", add, .AddServer)
+        }
+    }
+}
+
 /// A list can be longer than the window. Keep its way back above it and the two groups clearly named.
 fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = std.num.min(v.width() - 2.0 * EDGE, SERVER_W)
@@ -161,10 +184,7 @@ fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     confirm_server(a, room, mut v)
                     return
                 }
-                v.row("head", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-                    logo(a, mut v, "logo", 40.0)
-                    heading(mut v, "title", "Choose a server")
-                }
+                server_heading(a, room, mut v)
                 if !a.servers.saved.is_empty() {
                     settings_heading(mut v, "saved", "Saved servers", "", t)
                     for s in a.servers.saved {
@@ -186,8 +206,6 @@ fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                v.spacer("before", .Fill, .Fixed(4.0))
-                wide_button(mut v, "add", "Add server", .AddServer)
             }
         } }
     }

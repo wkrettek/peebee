@@ -180,12 +180,12 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         if !a.servers.removing.is_empty() {
             return [[menu.child("actions").child("cancel").child("open"), menu.child("actions").child("remove").child("open")]]
         }
+        out.push([menu.child("head").child("add").child("open")])
         for s in a.servers.saved {
             let row = menu.child(s.profile.server)
             out.push([row.child("choice").child("open"), row.child("remove").child("open")])
         }
         for f in a.other_servers() { out.push([menu.child(f.address).child("choice").child("open")]) }
-        out.push([menu.child("add").child("open")])
         return out
     }
     match a.screen() {

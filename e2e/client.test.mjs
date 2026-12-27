@@ -301,8 +301,16 @@ if (CLIENT === 'native') {
     await app.close(); const d = await at(8098), far = await other(0, 'attic'), port = await new Promise(r => { const s = createSocket('udp4'); s.on('error', () => r(null)); s.bind(7359, () => r(s)) })
     port?.on('message', (m, r) => { if (/who is JellyfinServer\?/i.test(m)) port.send(JSON.stringify({ Address: door.url, Id: 'x', Name: 'x' }), r.port, r.address) })
     try {
-      // Nothing is saved, so this is a first start. `open` fills in "Server", which leaves the list alone.
-      const at = () => app.buttons().then(all => all.find(b => b.endsWith('localhost:8098'))); app = await person.open(); await until('the server here', at, 8000)
+      // APP-6073. A reply can arrive just as the person is about to press Add server.
+      const at = () => app.buttons().then(all => all.find(b => b.endsWith('localhost:8098')))
+      d.hold(/System\/Info\/Public/); door.hold(/System\/Info\/Public/)
+      person.url = ''; app = await person.open()
+      const add = () => app.see('Add server', { role: 'button' })
+      const { x, y, w, h } = await add()
+      d.open(); door.open(); await until('the server here', at, 8000)
+      assert.deepEqual(await add().then(b => [b.x, b.y, b.w, b.h]), [x, y, w, h])
+      await app.clickAt(x + w / 2, y + h / 2); await ready('Server')
+      await app.fill('Server', door.url); await until('the server here', at, 8000)
       await app.click(await at(), 'button'); await ready('Name')
       assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
       if (!port) return
