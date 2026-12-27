@@ -9,8 +9,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
+import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, talking, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
+import { openDoor } from './door.mjs'
 import { Server, TARGET } from './server.mjs'
 import { screenSaver } from './saver.mjs'
 
@@ -1327,6 +1328,27 @@ scenario('APP-1112 a smaller quality', async () => {
     await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
   } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
+// The Linux app has its own in player.test.mjs, where each picture is looked at.
+if (CLIENT === 'web' && TARGET === 'peebee') scenario('APP-3230 the quality follows the line in a browser', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'follows-')), d = join(dir, 'Rough Sea (2004)'); mkdirSync(d); let line, other, mine
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=60,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=d=60', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-c:a', 'aac', join(d, 'Rough Sea (2004).mp4')])
+  try {
+    assert.equal((await addLibrary(api, 'Waves', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Rough Sea')).Items.some(i => i.RunTimeTicks))
+    await talking(api, async () => {
+      line = await openDoor(server.url); other = new Person(line.url); mine = await other.open(); await mine.fill('Name', USER); await mine.fill('Password', PASS); await mine.click('Sign in', 'button'); await mine.click('Waves', 'button'); await mine.click('Rough Sea', 'button'); await mine.click('Play', 'button'); await mine.see('Pause', { role: 'button', ms: 20000 })
+      // From here on the film takes twice what the line gives.
+      line.always({ rate: 150000 }); const n = line.log.length, pieces = () => line.log.slice(n).filter(l => /hls1/.test(l.path) && l.status === 200)
+      await mine.click('Quality', 'button'); await mine.click('2 Mbps', 'button'); await until('it is converted', () => pieces().length > 3, 20000)
+      const look = () => mine.page.evaluate(() => { const v = document.querySelector('video'); return { at: v.currentTime, parts: v.buffered.length, have: v.buffered.length ? v.buffered.end(v.buffered.length - 1) - v.currentTime : 0, stops: window.stops } })
+      await mine.page.evaluate(() => { window.stops = 0; document.querySelector('video').addEventListener('waiting', () => window.stops++) })
+      const from = await look(); await sleep(12000) // sleep: the film goes on for so long
+      const to = await look(), all = pieces(), changes = all.filter((l, i) => i && l.rate !== all[i - 1].rate)
+      assert.ok(all[0].rate > 1500000, 'the first piece as it was chosen'); assert.equal(changes.length, 1, `${all.map(l => l.rate)}`); assert.ok(changes[0].joined && changes[0].rate < 700000)
+      // What is loaded is one stretch without a hole, and it never waited for the line.
+      assert.deepEqual([to.parts, to.stops], [1, 0]); assert.ok(to.at - from.at > 10, `${from.at} to ${to.at}`)
+    })
+  } finally { await other?.leave(); await line?.close(); await api.del('/Library/VirtualFolders?name=Waves'); rmSync(dir, { recursive: true, force: true }) }
+}, 150000)
 scenario('APP-12210 a film or a song with many bits a second plays as it is', async () => {
   // A Jellyfin that isn't told a limit takes 8 Mbit/s for one.
   const dir = mkdtempSync(join(tmpdir(), 'rate-')), films = join(dir, 'films'), d = join(films, 'Full Rate (2004)'), album = join(dir, 'music/Band/Wide Album'); mkdirSync(d, { recursive: true }); mkdirSync(album, { recursive: true })
