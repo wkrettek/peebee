@@ -880,14 +880,16 @@ describe('transcoding', 120000, ({ test, before }) => {
     const pictures = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'json', f])).streams[0].nb_read_frames
     assert.ok(Math.abs(pictures - 14 * 24) <= 2, `${pictures} pictures`)
   })
-  test('HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens', async () => {
+  test('HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens', async t => {
     // Greys of 0, 20, 100, 400 and 1,000 nits, then a strong red, green and blue.
     const dir = mkdtempSync(join(tmp, 'light-')), raw = join(tmp, 'light.yuv'), colours = [0, 20, 100, 400, 1000].map(n => [n, n, n]).concat([[300, 30, 30], [30, 300, 30], [30, 30, 300]])
     for (const [name, kind, transfer] of [['Bright (2001)', 'pq', 'smpte2084'], ['Broadcast (2002)', 'hlg', 'arib-std-b67']]) {
       writeFileSync(raw, lights(kind, 640, 64, colours)); mkdirSync(join(dir, name))
       execFileSync('ffmpeg', ['-v', 'error', '-y', '-stream_loop', '-1', '-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', '640x64', '-r', '24', '-i', raw, '-f', 'lavfi', '-i', 'sine', '-t', '12', '-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '10', '-x265-params', `log-level=error:colorprim=bt2020:transfer=${transfer}:colormatrix=bt2020nc`, '-color_primaries', 'bt2020', '-color_trc', transfer, '-colorspace', 'bt2020nc', '-c:a', 'aac', join(dir, name, `${name}.mkv`)])
     }
-    assert.equal((await api.post('/Library/VirtualFolders?name=Light&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableTrickplayImageExtraction: true, PathInfos: [{ Path: dir }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204); const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the HDR films', async () => await find('Bright') && await find('Broadcast'))
+    assert.equal((await api.post('/Library/VirtualFolders?name=Light&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableTrickplayImageExtraction: true, PathInfos: [{ Path: dir }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: ['Screen Grabber'] }] } })).status, 204)
+    t.after(async () => { await api.del('/Library/VirtualFolders?name=Light') })
+    const find = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0); await scan(api, 'the HDR films', async () => await find('Bright') && await find('Broadcast'))
     if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => { for (const n of ['Bright', 'Broadcast']) if (!Object.keys((await api.item((await find(n)).Id)).Trickplay).length) return false; return true }) }
     for (const [name, type] of [['Bright', 'HDR10'], ['Broadcast', 'HLG']]) {
       const { Id } = await find(name), from = async (at, crop) => { const r = await api.get(at), f = join(tmp, 'light.jpg'); assert.equal(r.status, 200, at); writeFileSync(f, r.buf); return bars(f, 8, crop) }
@@ -901,7 +903,6 @@ describe('transcoding', 120000, ({ test, before }) => {
       grey(dark, 78, 98); grey(middle, 170, 194); grey(light, 238, 254); grey(white, 250, 255)
       for (const [n, c] of [red, green, blue].entries()) assert.ok(c[n] > 220 && c.every((x, i) => i === n || x < 140), `${name}: ${c}`)
     }
-    await api.del('/Library/VirtualFolders?name=Light')
   })
   test('PLAY-3490 DIFF-3490 where to begin reading a recording', async () => {
     const root = join(tmp, 'keys'), path = (n, end) => join(root, n, `${n}.${end}`), ff = (to, ...how) => execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=64x64:r=10:d=40', '-f', 'lavfi', '-i', 'sine=300:d=40', '-pix_fmt', 'yuv420p', '-c:a', 'mp2', ...how, to])
@@ -3171,10 +3172,10 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
   })
   test('IMG-10 DIFF-765 previews for seeking', async () => {
     // Red, then green from 5 s and blue from 15 s, so that what belongs to 0, 10 and 20 s is told apart.
-    const root = mkdtempSync(join(tmp, 'seek-')), name = 'Seek Me (2001)', path = join(root, name, `${name}.mp4`), clip = (c, t) => ['-f', 'lavfi', '-t', `${t}`, '-i', `color=${c}:size=480x200:rate=5`]; mkdirSync(join(root, name))
+    const root = mkdtempSync(join(tmp, 'seek-')), name = 'Seek Me (2001)', path = join(root, name, `${name}.mp4`), clip = (c, t, rate = 5) => ['-f', 'lavfi', '-t', `${t}`, '-i', `color=${c}:size=480x200:rate=${rate}`]; mkdirSync(join(root, name))
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('red', 5), ...clip('green', 10), ...clip('blue', 10), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '5', '-pix_fmt', 'yuv420p', path])
-    // One that can only be cut at its start, in the other common kind of file.
-    const still = "Seek That's White (2001)"; mkdirSync(join(root, still)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('white', 35), '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '1000', '-pix_fmt', 'yuv420p', join(root, still, `${still}.mkv`)])
+    // Only its first picture stands on its own. At 25 fps that picture lasts less than a tenth of a second.
+    const still = "Seek That's White (2001)"; mkdirSync(join(root, still)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('white', 35, 25), '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '1000', '-pix_fmt', 'yuv420p', join(root, still, `${still}.mkv`)])
     // One whose pictures that stand on their own are at 0, 10 and 20 s to the point. With its sound, ffmpeg says a hair more.
     const point = 'Seek To The Point (2001)'; if (TARGET === 'peebee') { mkdirSync(join(root, point)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('red', 10), ...clip('green', 10), ...clip('blue', 5), '-f', 'lavfi', '-t', '25', '-i', 'sine', '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '50', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', join(root, point, `${point}.mp4`)]) }
     const add = on => api.post('/Library/VirtualFolders?name=Seek&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: on, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })
