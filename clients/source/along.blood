@@ -1,0 +1,155 @@
+/// A film that is taken along: the whole file, as the server has it. It comes into `to.part`, and is `to` only once all of it
+/// is there. Beside it, `to.about` says of which file at the server it is, and how much of it is sure to be on the disk, so
+/// that it goes on from there after any break, even if the power failed.
+namespace peebee.source
+
+/// So often what came is made sure of.
+const SURE: u64 = 16_777_216
+
+@derive(std.Json)
+struct Taken { size: u64, stamp: str, sure: u64 }
+
+/// How far a film is that is taken along.
+@derive(Copy, Eq, Show)
+pub enum Along {
+    Coming { got: u64, size: u64 }
+    /// All of it is here.
+    Here { size: u64 }
+    /// The server won't give it, and this is its answer.
+    Refused { status: u64 }
+    /// Nothing more can be written.
+    Full
+}
+
+fn say_along(line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Order, how: Along) needs { std.sys.Net } {
+    std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.along = .Some((o.film, how)) } })
+    wake(ring)
+}
+/// How far film `film` is, if that has changed since the last time.
+pub fn along_news(line: std.sync.Shared<std.sync.Mutex<Line>>, film: u64) -> Option<Along> {
+    std.sync.Shared.with_mutex(line) { mut l => if std.mem.take(mut l.along) is .Some((f, how)) && f == film { .Some(how) } else { .None } }
+}
+
+fn read_taken(to: str) -> Option<Taken> needs { std.sys.Fs } {
+    let words = std.sys.Fs.read_text("$to.about") ?? return .None
+    .Some(std.json.decode<Taken>(words) ?? return .None)
+}
+fn note_taken(to: str, t: Taken) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.remove("$to.about.new") ?? ()
+    let words: [u8] = std.json.encode<Taken>(t)
+    if !add("$to.about.new", .CreateNew, words) { return false }
+    (try std.sys.Fs.rename("$to.about.new", "$to.about")).is_ok()
+}
+fn long_of(path: str) -> u64 needs { std.sys.Fs } { if (try std.sys.Fs.lstat(path)) is .Ok(s) { s.len } else { 0 } }
+/// Nothing of it is on the disk any more.
+pub fn drop_along(to: str) needs { std.sys.Fs } { for end in ["", ".part", ".about", ".about.new"] { std.sys.Fs.remove("$to$end") ?? () } }
+
+/// Makes sure of the first `got` bytes.
+fn make_sure(fd: std.os.Fd, to: str, mut t: Taken, got: u64) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.sync(fd, .Ordered)).is_err() { return false }
+    t.sure = got
+    note_taken(to, t)
+}
+
+/// Writes what comes to the end of the part. Gives how much is there now, or nothing if the disk takes no more.
+fn write_on(mut body: http.BodyHandle, to: str, mut t: Taken, from: u64, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, o: Order) -> Option<u64> needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$to.part"), .Append, 384) ?? return .None
+    let (got, fine) = (from, true)
+    let told = std.sys.Clock.now()
+    while got < t.size && wants(line, o) {
+        let piece = http.Client.read_body(mut body, std.num.min(PIECE, t.size - got)) catch { _ => break }
+        if piece.data.is_empty() { break }
+        if (try std.sys.Fs.write_all(fd, piece.data)).is_err() { fine = false; break }
+        got += piece.data.len()
+        if got - t.sure >= SURE && !make_sure(fd, to, mut t, got) { fine = false; break }
+        if std.sys.Clock.now() - told > 250_000_000 {
+            told = std.sys.Clock.now()
+            say_along(line, ring, o, .Coming { got, size: t.size })
+        }
+    }
+    fine = fine && make_sure(fd, to, mut t, got)
+    std.sys.Fs.close_quiet(move fd)
+    if fine { .Some(got) } else { .None }
+}
+
+/// Cuts the part to what is sure, and gives that. What came after it may be holes, if the power failed.
+fn go_on_from(to: str, sure: u64) -> Option<u64> needs { std.sys.Fs } {
+    if long_of("$to.part") < sure { return .None }
+    let fd = std.sys.Fs.open_os(std.path.OsPath.from_str("$to.part"), .ReadWrite) ?? return .None
+    let fine = (try std.sys.Fs.truncate(fd, sure)).is_ok()
+    std.sys.Fs.close_quiet(move fd)
+    if fine { .Some(sure) } else { .None }
+}
+
+/// Fetches all of the film of `o` into `o.to`, however often the line breaks, until it is here, or isn't wanted any more.
+fn take_along(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    if long_of(o.to) > 0 { return say_along(line, ring, o, .Here { size: long_of(o.to) }) }
+    std.sys.Fs.make_dir_all(std.path.parent(o.to) ?? return) ?? return say_along(line, ring, o, .Full)
+    let known = read_taken(o.to)
+    let got: u64 = 0
+    if known is .Some(t) { if go_on_from(o.to, t.sure) is .Some(n) { got = n } else { known = .None } }
+    let (wait, hush) = (AGAIN_MS, HUSH_MS)
+    while wants(line, o) {
+        is_busy(line, .Some((o.film, o.turn)))
+        if known is .None {
+            drop_along(o.to)
+            got = 0
+        }
+        let asked = http.ClientRequest.get(o.url).with_header("Range", "bytes=$got-") ?? return
+        let (size, stamp) = if known is .Some(t) { (Option<u64>.Some(t.size), t.stamp.clone()) } else { (Option<u64>.None, "") }
+        if size is .Some(n) && got == n {
+            // It was whole already, but hadn't got its name.
+            if finish(o.to) { say_along(line, ring, o, .Here { size: n }) } else { say_along(line, ring, o, .Full) }
+            return
+        }
+        if !stamp.is_empty() { asked = asked.with_header("If-Range", stamp) ?? return }
+        if (try http.Client.open(patient(move asked, hush))) is .Ok(answer) {
+            let (status, headers, body) = answer.into_parts()
+            defer http.Client.close_body_quiet(move body)
+            let dated = (headers.get("Last-Modified") ?? "").clone()
+            match judge(status, headers.get("Content-Range") ?? "", dated, got, size, stamp, false) {
+                .Later => {}
+                // Another file is there now. All of it is fetched anew.
+                .Over { how: .Changed } => {
+                    known = .None
+                    continue
+                }
+                .Over { how: .Refused { status: s } } => return say_along(line, ring, o, .Refused { status: s })
+                .Bytes { size: n } => {
+                    let first = known is .None
+                    let t = if known is .Some(k) { k.clone() } else { Taken { size: n, stamp: dated, sure: 0 } }
+                    if first && !note_taken(o.to, t) { return say_along(line, ring, o, .Full) }
+                    let now = write_on(mut body, o.to, mut t, got, line, ring, o) ?? return say_along(line, ring, o, .Full)
+                    known = .Some(t)
+                    if now > got {
+                        wait = AGAIN_MS
+                        hush = HUSH_MS
+                    }
+                    got = now
+                    if got == n { continue }
+                }
+            }
+        }
+        rest(line, o, nudges, wait)
+        // Nobody watches it, so there is no hurry.
+        wait = std.num.min(wait * 2, 60_000)
+        hush = std.num.min(hush * 2, SILENCE_MS)
+    }
+}
+/// It is whole, and gets its name.
+fn finish(to: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.rename("$to.part", to)).is_err() { return false }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(std.path.parent(to) ?? ".")) ?? ()
+    true
+}
+
+/// Block `o.block` of a film that lies here whole, at the path `o.url`.
+fn put_own(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd) needs { std.sys.Fs, std.sys.Net, peebee.film.JointMemory } {
+    let (size, from) = (long_of(o.url), o.block * peebee.film.BLOCK)
+    let bytes = if from < size { bytes_at(o.url, from, std.num.min(size - from, peebee.film.BLOCK)) } else { Option<Vec<u8>>.None }
+    std.sync.Shared.with_mutex(line) { mut l => if l.film == o.film {
+        if bytes is .None { l.ended = .Some((o.film, .Refused { status: 404 })) } else if l.size is .None { l.size = .Some((o.film, size)) }
+    } }
+    if bytes is .Some(b) { let _ = peebee.film.JointMemory.put(o.joint, o.slot, 0, b) }
+    say_done(line, ring, o, bytes is .Some(_))
+}

@@ -4,7 +4,7 @@
 import { test, before, after, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -92,5 +92,24 @@ describe('the film\'s bytes', { concurrency: false }, () => {
     // It gets another date with each piece, from the moment when the player knows how long it is.
     let more; const grow = () => { appendFileSync(at, all.subarray(n, n + piece)); n += piece; const t = Date.now() / 1000 + n / 1e5; utimesSync(at, t, t) }
     try { await through(at, async door => { door.always(() => { if (more) return { late: 60 }; more = setTimeout(() => { more = setInterval(grow, 50) }, 30); return {} }); const r = await jumps(at, `${door.url}/film`, '--jumps 30 --seed 4'); right(r); assert.doesNotMatch(r.said, /Another film/); assert.ok(n > all.length / 2 + 20 * piece && n < all.length, `it grew all the time: ${n} of ${all.length}`); assert.ok(door.log.length < 150, `${door.log.length} requests`) }) } finally { clearInterval(more) }
+  })
+  test('APP-3280 a film to take along is whole, whatever happens on the way', async () => {
+    const at = join(dir, 'home.mp4'), to = join(dir, 'along/film'), all = readFileSync(mp4), half = Math.floor(all.length / 2), left = () => readdirSync(join(dir, 'along')).sort(); copyFileSync(mp4, at); utimesSync(at, 1e9, 1e9)
+    const take = (door, args = []) => new Promise(ok => { let said = ''; const p = spawn(program, [to, '--along', `${door.url}/film`, ...args], { stdio: ['ignore', 'ignore', 'pipe'] }); p.stderr.on('data', d => { said += d }); p.on('close', code => ok({ code, said: said.trim() })) }), gone = () => rmSync(join(dir, 'along'), { recursive: true, force: true })
+    const whole = r => { assert.deepEqual([r.code, r.said], [0, `here ${all.length}`]); assert.ok(readFileSync(to).equals(all), 'not the same bytes') }
+    await through(at, async door => {
+      // The line breaks, the server has no time, and the line breaks again. Nothing is fetched twice.
+      door.next({ after: 100000, cut: true }); door.next({ refuse: 503 }); door.next({ after: half, cut: true }); whole(await take(door)); assert.deepEqual(door.log.filter(l => l.status === 206).map(l => l.from), [0, 100000, 100000 + half])
+      // It is here. The server isn't asked for it again.
+      const n = door.log.length; whole(await take(door)); right(await jumps(mp4, to, '--jumps 100 --seed 3')); right(await jumps(mp4, to, '--jumps 30 --press 3 --hurry 2000 --kill 7 --blocks 12 --seed 4')); assert.equal(door.log.length, n); gone()
+      // The app is closed in the middle, and goes on later.
+      door.next({ after: half, hang: Infinity }); assert.deepEqual(await take(door, ['--away', '1500']), { code: 4, said: 'stopped' }); assert.deepEqual(left(), ['film.about', 'film.part']); whole(await take(door)); assert.equal(door.log.at(-1).from, half); gone()
+      // The power fails: what came after the last sure byte is a hole.
+      door.next({ after: half, hang: Infinity }); await take(door, ['--away', '1500']); appendFileSync(`${to}.part`, Buffer.alloc(50000)); whole(await take(door)); assert.equal(door.log.at(-1).from, half); gone()
+      // Another file is there now. Nothing of the old one is in the new one.
+      door.next({ after: half, hang: Infinity }); await take(door, ['--away', '1500']); copyFileSync(other, at); utimesSync(at, 1.1e9, 1.1e9); const r = await take(door); assert.equal(r.code, 0, r.said); assert.ok(readFileSync(to).equals(readFileSync(other)), 'a mix of two files'); gone()
+      // No more than one question, if the server says no.
+      for (const refuse of [401, 403, 404]) { const n = door.log.length; door.next({ refuse }); assert.deepEqual(await take(door), { code: 2, said: `refused ${refuse}` }); assert.equal(door.log.length, n + 1) }
+    })
   })
 })
