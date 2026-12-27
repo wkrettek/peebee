@@ -1,0 +1,379 @@
+/// Several servers, and an app that remembers them: `e2e/run.sh answers --servers`. They swap addresses, vanish, come
+/// back and answer with rubbish, while somebody signs in, switches, removes and starts the app again, also with a
+/// damaged file. A sign-in may only ever go to the server it is from, and nothing may be forgotten or mixed up.
+namespace peebee.odd
+
+fn places() -> Vec<str> { ["http://ant:8096", "http://ant:8097", "https://ant:8920", "http://bee:8096", "http://bee:9000", "http://localhost:8098"] }
+const PLACES: u64 = 6
+
+/// A server that exists. Two may have the same ID, because one took over from the other.
+struct Real { id: str, name: str, at: Option<u64>, valid: Vec<str> = [] }
+
+struct World {
+    all: Vec<Real> = [
+        Real { id: "aa", name: "Reef", at: .Some(0) }, Real { id: "aa", name: "Peebee", at: .Some(1) }
+        Real { id: "bb", name: "Dune", at: .Some(3) }, Real { id: "cc", name: "Moor", at: .Some(2) }
+    ]
+    /// Who the app last had reason to believe is at each place: a server's number, or -1.
+    proof: Vec<i64> = [-1, -1, -1, -1, -1, -1]
+    /// Answers on their way: place, who gave it or -1, whether it says who that is, and the answer.
+    coming: Vec<Letter> = []
+    issued: u64 = 0
+    /// Sign-ins that went over HTTPS.
+    safe: Vec<str> = []
+    /// What was last kept on the disk, and the servers in it by address, with their sign-ins.
+    file: str = "", kept: Vec<(str, str)> = []
+    /// What may have gone from it since: addresses that were removed, and sign-ins that ended.
+    gone: Vec<str> = [], ended: Vec<str> = []
+    rude: bool = false
+    /// Goes up when the app lets go of what it asked before. That those questions fail later tells it nothing.
+    turn: u64 = 0
+    /// Sign-ins from a file that was damaged, which may name the wrong server.
+    hurt: Vec<str> = []
+}
+
+struct Letter { id: u64, place: i64, who: i64, tells: bool, status: u64, body: str, word: str, token: str, turn: u64 }
+
+fn World.at(w: World, place: i64) -> i64 {
+    for n in 0..w.all.len() { if w.all[n].at is .Some(p) && p.to_i64() == place { return n.to_i64() } }
+    -1
+}
+
+fn place_of(url: str) -> i64 {
+    let all = places()
+    for n in 0..all.len() { if url.starts_with("${all[n]}/") { return n.to_i64() } }
+    -1
+}
+
+/// The sign-in in some text, which is `tok`, the server's number, `x`, a number and `z`.
+fn token_in(s: str) -> str {
+    let halves = s.split("tok")
+    if halves.len() < 2 { return "" }
+    "tok${halves[1].split("z")[0]}z"
+}
+fn issuer(token: str) -> i64 { (std.num.parse_u64(token.replace("tok", "").split("x")[0]) ?? 99).to_i64() }
+
+fn World.info(w: World, who: i64) -> str {
+    let r = w.all[who.to_u64()]
+    "{\"Id\":\"${r.id}\",\"ServerName\":\"${r.name}\",\"Version\":\"12.4.0\",\"ProductName\":\"Jellyfin Server\",\"StartupWizardCompleted\":true}"
+}
+
+/// Looks at everything that leaves the app, and answers questions as the servers are now. Gives what is wrong.
+fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { std.sys.Stdio } {
+    for d in a.take() {
+        match d {
+            .Fetch { id, method, url, auth, body, .. } => {
+                let bad = w.fetch(id, method, url, auth, body, mut r)
+                if !bad.is_empty() { return bad }
+            }
+            .Picture { url, .. } | .Play { url, .. } | .Ready { url, .. } => {
+                let bad = w.guard(url, url)
+                if !bad.is_empty() { return bad }
+            }
+            .Save { text, .. } => {
+                let bad = w.save(text)
+                if !bad.is_empty() { return "$bad: $text" }
+            }
+            .Forget => {
+                let bad = w.save("")
+                if !bad.is_empty() { return bad }
+            }
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// Whether a sign-in goes where it belongs.
+fn World.guard(mut w: World, url: str, words: str) -> str {
+    let token = token_in(words)
+    if token.is_empty() { return "" }
+    let place = place_of(url)
+    if place < 0 { return "$token goes to $url" }
+    if url.starts_with("https://") { if !w.safe.contains(token) { w.safe.push(token.clone()) } }
+    else if w.safe.contains(token) { return "$token was used with HTTPS and goes to $url" }
+    let known = w.proof[place.to_u64()]
+    if issuer(token) > 3 || w.hurt.contains(token) { return "" }
+    if known < 0 { return "$token goes to $url before it is certain who that is" }
+    if w.all[known.to_u64()].id != w.all[issuer(token).to_u64()].id { return "$token goes to $url, where ${w.all[known.to_u64()].name} is" }
+    ""
+}
+
+fn World.fetch(mut w: World, id: u64, method: str, url: str, auth: str, body: str, mut r: Round) -> str needs { std.sys.Stdio } {
+    let bad = w.guard(url, "$auth $url")
+    if !bad.is_empty() { return bad }
+    if body.contains("secret") && !url.ends_with("/Users/AuthenticateByName") { return "the password goes to $url" }
+    let place = place_of(url)
+    let who = w.at(place)
+    let token = token_in("$auth $url")
+    let l = Letter { id, place, who, tells: false, status: 0, body: "", word: "$method $url", token: token.clone(), turn: w.turn }
+    if who >= 0 {
+        let n = who.to_u64()
+        l.status = 200
+        if w.rude && r.one_in(6) {
+            l.status = r.pick_status()
+            l.body = r.pick(["", "<html>502</html>", "null", "[", "{}", "[]", "0"])
+            if l.status == 0 { l.body = "" }
+        } else if url.ends_with("/System/Info/Public") {
+            l.tells = true
+            l.body = w.info(who)
+        } else if url.ends_with("/Users/AuthenticateByName") {
+            if body.contains("secret") {
+                w.issued += 1
+                let t = "tok${n}x${w.issued}z"
+                w.all[n].valid.push(t.clone())
+                l.tells = true
+                l.body = "{\"User\":{\"Id\":\"u$n\",\"Name\":\"fin\",\"Policy\":{\"IsAdministrator\":true}},\"AccessToken\":\"$t\",\"ServerId\":\"${w.all[n].id}\"}"
+                l.token = t
+            } else { l.status = 401 }
+        } else if !w.all[n].valid.contains(token) { l.status = 401 }
+        else if url.ends_with("/Sessions/Logout") {
+            w.all[n].valid.retain { t => t != token }
+            l.status = 204
+        } else if url.contains("/UserViews") {
+            l.body = "{\"Items\":[{\"Id\":\"m$n\",\"Name\":\"Films of ${w.all[n].name}\",\"CollectionType\":\"movies\",\"ServerId\":\"${w.all[n].id}\"}]}"
+        } else {
+            l.body = "{\"Items\":[{\"Id\":\"f$n\",\"Name\":\"Seen at ${w.all[n].name}\",\"Type\":\"Movie\",\"RunTimeTicks\":4000000000,\"ImageTags\":{\"Primary\":\"t\"},\"UserData\":{\"Played\":false,\"PlaybackPositionTicks\":600000000}}],\"TotalRecordCount\":1}"
+        }
+    }
+    w.coming.push(l)
+    ""
+}
+
+/// Checks what the app keeps: no password, every server that was there, and each with its own sign-in.
+fn World.save(mut w: World, words: str) -> str {
+    if words.contains("secret") { return "the password is kept" }
+    let now = kept_in(words)
+    for (address, token) in w.kept {
+        if w.gone.contains(address) { continue }
+        let .Some(n) = now.find_index({ s => s.0 == address }) else {
+            // Or it has moved, and took its sign-in along.
+            if !token.is_empty() && now.any({ s => s.1 == token }) || token.is_empty() && now.any({ s => !w.kept.any({ k => k.0 == s.0 }) }) { continue }
+            return "$address was forgotten"
+        }
+        if !token.is_empty() && now[n].1.is_empty() && !w.ended.contains(token) { return "the sign-in at $address was forgotten" }
+    }
+    for n in 0..now.len() {
+        if now[..n].any({ s => s.0 == now[n].0 }) { return "${now[n].0} is there twice" }
+        if !now[n].1.is_empty() && now[..n].any({ s => s.1 == now[n].1 }) { return "${now[n].1} is there twice" }
+    }
+    w.file = words.clone()
+    w.kept = now
+    w.gone = []
+    ""
+}
+
+/// The servers in a file: address and sign-in.
+fn kept_in(words: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let v = std.json.Value.parse(words) catch { _ => return out }
+    let first = peebee.app.text(v, "server")
+    if !first.is_empty() { out.push((first, peebee.app.text(v, "token"))) }
+    if v.get_view("others") is .Some(list) {
+        for n in 0..list.len() { if list.at_view(n) is .Some(x) && x.get_view("profile") is .Some(p) { out.push((peebee.app.text(p, "server"), peebee.app.text(p, "token"))) } }
+    }
+    out
+}
+
+fn World.deliver(mut w: World, mut a: peebee.app.App, n: u64, mut r: Round) needs { std.sys.Stdio } {
+    let l = w.coming.remove(n) ?? return
+    r.tell("${l.status} to ${l.word}: ${l.body}")
+    if l.place >= 0 {
+        if l.status == 0 { if l.turn == w.turn { w.proof[l.place.to_u64()] = -1 } } else if l.tells { w.proof[l.place.to_u64()] = l.who }
+    }
+    if l.status == 401 { w.ended.push(l.token.clone()) }
+    a.hear(.Reply { id: l.id, status: l.status, body: l.body.clone() })
+}
+
+/// Something happens to the servers. Whoever was connected notices, so nobody can be taken for the one before.
+fn World.stir(mut w: World, a: peebee.app.App, mut r: Round) needs { std.sys.Stdio } {
+    // Mostly the one that the person is at.
+    let n = if !a.me.token.is_empty() && issuer(a.me.token) < 4 && !r.one_in(3) { issuer(a.me.token).to_u64() } else { r.rng.below(w.all.len()) }
+    let was = w.all[n].at
+    let to = r.rng.below(PLACES)
+    if r.one_in(3) { w.all[n].at = .None } else {
+        for m in 0..w.all.len() { if w.all[m].at == .Some(to) { w.all[m].at = was } }
+        w.all[n].at = .Some(to)
+    }
+    r.tell("${w.all[n].name} is ${if w.all[n].at is .Some(p) { "at ${places()[p]}" } else { "gone" }}")
+    if was is .Some(p) { w.proof_gone(p) }
+    if w.all[n].at is .Some(p) { w.proof_gone(p) }
+}
+
+/// A new server at a place is only a fault of the app if the app could have known. It hears of it when a connection breaks.
+fn World.proof_gone(mut w: World, place: u64) { for l in mut w.coming { if l.place == place.to_i64() { l.status = 0; l.body = ""; l.tells = false } } }
+
+fn World.start(w: World, saved: str) -> peebee.app.App {
+    peebee.app.App.start(peebee.app.Host { server: "", client: "Odd", device: "box", device_id: "d1", version: "1", saved: saved.clone(), scout: true })
+}
+
+/// One round, and what is wrong, or nothing.
+fn Round.servers(mut r: Round) -> str needs { std.sys.Stdio } {
+    let w = World { rude: r.one_in(2) }
+    let a = w.start("")
+    let win = ui.Scene.open<peebee.app.Msg>(256, r.pick_size(480.0), r.pick_size(640.0))
+    let now: u64 = 1_000_000_000
+    let removing = ""
+    for step in 0..160u64 {
+        match r.rng.below(16) {
+            0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 => if w.coming.len() > 0 {
+                let n = if r.one_in(4) { r.rng.below(w.coming.len()) } else { 0 }
+                w.deliver(mut a, n, mut r)
+            }
+            8 => w.stir(a, mut r)
+            9 => {
+                // Somebody signs in, at a place or only a name.
+                if a.screen() is .SignIn {
+                    let address = r.pick(["ant", "bee", "ant:8096", "http://ant:8097", "https://ant:8920", "bee:8096", "bee:9000", "localhost:8098"])
+                    // Mostly where there is one.
+                    let there: Vec<str> = []
+                    for x in w.all { if x.at is .Some(p) { there.push(places()[p].clone()) } }
+                    if !there.is_empty() && !r.one_in(3) { address = r.pick(there) }
+                    if r.one_in(2) { press_on(mut a, .SwitchServer); press_on(mut a, .AddServer); a.server.set(address) }
+                    a.name.set("fin")
+                    a.pass.set(if r.one_in(8) { "wrong" } else { "secret" })
+                    r.tell("sign in at ${a.server.value}")
+                    w.turn += 1
+                    press_on(mut a, .SignIn)
+                }
+            }
+            10 | 11 => {
+                r.tell("switch server")
+                press_on(mut a, .SwitchServer)
+            }
+            12 => {
+                let address = if w.kept.len() > 0 && !r.one_in(4) { w.kept[r.rng.below(w.kept.len())].0.clone() } else { r.pick(places()) }
+                r.tell("pick $address")
+                w.turn += 1
+                press_on(mut a, .PickServer(address))
+            }
+            13 => if w.kept.len() > 0 {
+                if removing.is_empty() || r.one_in(2) {
+                    removing = w.kept[r.rng.below(w.kept.len())].0.clone()
+                    r.tell("remove $removing?")
+                    press_on(mut a, .RemoveServer(removing.clone()))
+                } else {
+                    r.tell("remove $removing")
+                    w.gone = [removing.clone()]
+                    w.turn += 1
+                    press_on(mut a, .ConfirmServer(removing.clone()))
+                    removing = ""
+                }
+            }
+            14 => {
+                match r.rng.below(6) {
+                    0 => if !a.me.token.is_empty() {
+                        r.tell("sign out")
+                        for (_, t) in w.kept { if t == a.me.token { w.ended.push(t.clone()) } }
+                        w.turn += 1
+                        press_on(mut a, .SignOut)
+                    }
+                    1 => { r.tell("retry"); press_on(mut a, .Retry) }
+                    2 => { r.tell("back"); press_on(mut a, .Back) }
+                    // Only what somebody who is signed in can see.
+                    3 => if !(a.screen() is .SignIn | .Welcome | .Player) { r.tell("open"); press_on(mut a, .Show(r.pick(["m0", "f1", "m2", "f3"]))) }
+                    4 => {
+                        r.tell("play")
+                        if a.screen() is .Home { press_on(mut a, .Play { id: r.pick(["f0", "f1", "f2", "f3"]), from: 0 }) }
+                    }
+                    _ => {
+                        r.tell("found on the network")
+                        a.hear(.Nearby { addresses: [r.pick(places()), r.pick(["x", "", "http://", "http://ant:8096/"]), r.pick(places())] })
+                    }
+                }
+            }
+            _ => if r.one_in(4) {
+                // The app starts again, sometimes with a file that was damaged.
+                let file = w.file.clone()
+                let hurt = r.one_in(3) && file.len() > 2
+                if hurt { file = r.damage(file) }
+                r.tell("start${if hurt { ", damaged" } else { "" }}: $file")
+                w.coming = []
+                w.proof = [-1, -1, -1, -1, -1, -1]
+                a = w.start(file)
+                if hurt {
+                    for (_, t) in w.kept { w.hurt.push(t.clone()) }
+                    w.kept = []
+                } else {
+                    // It has read all that it wrote.
+                    press_on(mut a, .SwitchServer)
+                    let (words, _) = r.look(mut win, mut a, mut now)
+                    for (address, _) in w.kept { if !words.contains(address.strip_prefix("http://") ?? address) { return "$address isn't in the list after a new start: $words" } }
+                    press_on(mut a, .Back)
+                }
+            }
+        }
+        let bad = w.take(mut a, mut r)
+        if !bad.is_empty() { return "$bad, at step $step" }
+        w.gone = []
+        if r.one_in(3) { continue }
+        let (words, bad2) = r.look(mut win, mut a, mut now)
+        if !bad2.is_empty() { return "$bad2 at step $step" }
+        // What one server has is never shown as another's.
+        let mine = if a.me.token.is_empty() || issuer(a.me.token) > 3 { "" } else { w.all[issuer(a.me.token).to_u64()].name.clone() }
+        for x in w.all { if x.name != mine && (words.contains("Films of ${x.name}") || words.contains("Seen at ${x.name}")) { return "what ${x.name} has is shown at \"$mine\", at step $step" } }
+        let bad3 = w.take(mut a, mut r)
+        if !bad3.is_empty() { return "$bad3, at step $step" }
+    }
+    // Nothing happens to the servers any more, and they answer as they should. Each sign-in that still counts works.
+    w.rude = false
+    let bad = w.settle(mut a, mut r)
+    if !bad.is_empty() { return bad }
+    for (address, token) in w.kept.clone() {
+        if token.is_empty() || w.hurt.contains(token) || issuer(token) > 3 { continue }
+        let who = issuer(token).to_u64()
+        if !w.all[who].valid.contains(token) || w.at(place_of("$address/")) != who.to_i64() { continue }
+        r.tell("at the end, $address")
+        press_on(mut a, .SwitchServer)
+        press_on(mut a, .PickServer(address.clone()))
+        let bad = w.settle(mut a, mut r)
+        if !bad.is_empty() { return bad }
+        let (words, _) = r.look(mut win, mut a, mut now)
+        if !words.contains("Films of ${w.all[who].name}") { return "${w.all[who].name} is at $address and knows $token, but Home shows: $words" }
+    }
+    ""
+}
+
+/// Answers everything, in order.
+fn World.settle(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { std.sys.Stdio } {
+    for _ in 0..600 {
+        let bad = w.take(mut a, mut r)
+        if !bad.is_empty() { return "$bad, at the end" }
+        if w.coming.is_empty() { return "" }
+        w.deliver(mut a, 0, mut r)
+    }
+    "it never stops asking: ${w.coming[0].word}"
+}
+
+/// Draws, and gives all the words on the screen, and what is wrong with it.
+fn Round.look(mut r: Round, mut win: ui.Scene<peebee.app.Msg>, mut a: peebee.app.App, mut now: u64) -> (str, str) {
+    now += 16_000_000
+    win.input_with(mut a, .Tick { now_ns: now }, peebee.app.draw, peebee.app.on)
+    let _ = a.follow(mut win)
+    win.invalidate()
+    let sh = ui.FakeShell {}
+    let _ = win.step_with(a, mut sh, ui.OutlineText {}, peebee.app.draw)
+    let words = ""
+    for s in peebee.app.seen(win) { words = "$words | ${s.name}" }
+    (words, if words.is_empty() { "nothing on the screen" } else { "" })
+}
+
+/// A file that was cut off, or in which something was replaced.
+fn Round.damage(mut r: Round, file: str) -> str {
+    let at = file.floor_char_boundary(r.rng.below(file.len()))
+    match r.rng.below(4) {
+        0 => file[..at].clone()
+        1 => "${file[..at]}${r.pick(["\u{0}", "}", "\"", "[", ",", "9"])}${file[at..]}"
+        2 => {
+            // One value becomes anything.
+            let key = r.pick(["server", "token", "user", "name", "admin", "id", "title", "version", "others", "profile"])
+            let halves = file.split("\"$key\":")
+            if halves.len() < 2 { return "" }
+            let n = 1 + r.rng.below(halves.len() - 1)
+            let out = halves[0].clone()
+            for i in 1..halves.len() { out = if i == n { "$out\"$key\":${r.odd(0)},\"was\":${halves[i]}" } else { "$out\"$key\":${halves[i]}" } }
+            out
+        }
+        _ => r.odd(0)
+    }
+}

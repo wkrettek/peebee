@@ -180,6 +180,8 @@ fn App.nearby(mut a: App, addresses: Vec<str>) {
 fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
     let got = server_in(address, status, body)
     if round == 0 {
+        // Whoever answers there next may be another.
+        if status == 0 && address == a.me.server { a.known = false }
         if got is .Some(f) { note_down(mut a.near, f) }
         return
     }

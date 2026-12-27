@@ -257,6 +257,19 @@ if (CLIENT === 'native') {
       await switcher(); await savedAction(d.url); assert.ok(!(await app.buttons()).some(b => b.includes(door.url.slice(7))))
     } finally { await d.close(); await second.server.close() }
   }, 90000)
+  scenario('APP-6071 APP-6 a server with a new address, and signing out right after it was away', async () => {
+    const d = await Door.open(server.url)
+    try {
+      // It is saved at its old address too, with the same name and ID.
+      const { ServerName } = await (await fetch(server.url + '/System/Info/Public')).json()
+      await home(); await switcher(); await until('its name', async () => (await savedAction(door.url)).startsWith(ServerName), 5000); await app.click('Add server', 'button')
+      await app.fill('Server', d.url); await home(); await library('Movies')
+      app = await person.reopen(); await library('Movies'); await app.see('Red Tide', { role: 'button' }); await app.click('Back', 'button')
+      // The app doesn't know yet that the server is back, and ends the sign-in all the same.
+      d.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); d.mend(); const from = d.log.length; await app.click('Back', 'button'); await out()
+      await until('the server to be told', () => d.log.slice(from).some(l => /^POST \/Sessions\/Logout/i.test(l)), 5000)
+    } finally { await d.close() }
+  })
   scenario('APP-6078 saved servers fit a small window', async () => {
     await home(); await settings(); await app.click('Switch server', 'button')
     await app.see('Saved servers')
