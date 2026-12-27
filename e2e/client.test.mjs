@@ -989,16 +989,29 @@ scenario('APP-21 a file the client cannot decode still plays', async () => {
   if (CLIENT === 'web') assert.ok(door.log.slice(from).some(l => /\.m3u8/.test(l)), 'expected an HLS request')
 })
 scenario('APP-60 an AV1 film keeps its picture when only its sound has to be converted', async () => {
-  const dir = join(person.home, 'newer'), name = 'Aurora (2024)', { execFileSync } = await import('node:child_process'); mkdirSync(join(dir, name), { recursive: true })
-  // No browser has AC-3, so the file can't be played as it is.
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=green:s=320x180:r=24:d=40', '-f', 'lavfi', '-i', 'sine=d=40', '-c:v', 'libsvtav1', '-preset', '12', '-g', '48', '-pix_fmt', 'yuv420p10le', '-c:a', 'ac3', join(dir, name, `${name}.mkv`)], { stdio: 'ignore' })
+  const dir = join(person.home, 'newer')
+  // AC-3 sound needs converting in a browser. Only one of the two pictures does.
+  const make = (name, colour, more = []) => {
+    const d = join(dir, name); mkdirSync(d, { recursive: true })
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${colour}:s=320x180:r=24:d=40`, '-f', 'lavfi', '-i', 'sine=d=40', '-c:v', 'libsvtav1', '-preset', '12', '-g', '48', '-pix_fmt', 'yuv420p10le', '-c:a', 'ac3', ...more, join(d, `${name}.mkv`)], { stdio: 'ignore' })
+  }
+  make('Aurora (2024)', 'green')
+  // On an ordinary screen, a grey of 100 nits in HDR10 (129) becomes about 183. A Jellyfin leaves it as it is (DIFF-779).
+  const hdr = CLIENT === 'web' && TARGET === 'peebee'
+  if (hdr) make('Northern Lights (2023)', '0x818181', ['-t', '12', '-bsf:v', 'av1_metadata=color_primaries=9:transfer_characteristics=16:matrix_coefficients=9'])
   assert.equal((await addLibrary(api, 'Newer', 'movies', dir)).status, 204)
   try {
-    await scan(api, 'Aurora', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Aurora' && i.RunTimeTicks > 0))
+    await scan(api, 'Aurora', async () => (await api.movies()).Items.filter(i => ['Aurora', 'Northern Lights'].includes(plain(i.Name)) && i.RunTimeTicks > 0).length === (hdr ? 2 : 1))
     await home(); app = await person.reopen(); await app.see('Newer', { role: 'button' }); const from = door.log.length; await library('Newer'); await app.click('Aurora', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
     const green = () => until('the picture', async () => { const c = await app.picture(); return c.g > 90 && c.r < 60 && c.b < 60 }, 20000); await green(); await moves()
     for (let i = 0; i < 2; i++) await app.key('right'); await until('the jump', async () => await app.position() > 19, 10000); await green(); await moves()
     if (CLIENT === 'web') { const asked = door.log.slice(from).filter(l => /\/hls1\//.test(l)); assert.ok(asked.length > 1); for (const l of asked) assert.match(l, /\/hls1\/main\/-?\d+\.mp4\?/) }
+    if (hdr) {
+      await app.click('Back', 'button'); await app.click('Back', 'button')
+      await app.click('Northern Lights', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+      const grey = await until('the grey picture', async () => { const c = await app.picture(); return c.r > 60 && c }, 10000)
+      assert.ok(Object.values(grey).every(c => c >= 170 && c <= 194), JSON.stringify(grey))
+    }
   } finally { await api.del('/Library/VirtualFolders?name=Newer&refreshLibrary=true') }
 })
 scenario('APP-22 pausing holds the picture and the time', async () => {
