@@ -1,0 +1,43 @@
+# Peebee 0.1.0 screen review
+
+![Home with four films and episodes to continue, followed by a row of recently added titles](591/readme-home.png)
+
+[Phone layout](591/readme-phone-home.png) · [Narrow layout](591/after-home-web-320.png) · [Settings](591/after-settings-web-390.png)
+
+## Play and resume
+
+These two views show the same film at 320 pixels wide. Once you’ve started watching, the gold button shows your position. The smaller Play button starts from the beginning.
+
+| First play | Coming back |
+|---|---|
+| ![Copper Sky with a centered strawberry red Play button](532/play-320.png) | ![Copper Sky with a red progress line, Resume from 0:20 and a separate Play button](532/resume-320.png) |
+
+[Resume at 390 pixels](532/resume-390.png) · [Linux at 480 pixels](532/linux-resume-480.png) · [Widescreen](591/after-native-film-1280.png) · [Episode](591/after-web-episode-1024.png)
+
+## Find a film
+
+| Before | After |
+|---|---|
+| ![A single poster in a row on a 320 pixel screen](532/before-320.png) | ![Two equally spaced posters on the same screen](532/films-320.png) |
+
+[390 pixels](532/films-390.png) · [Linux at 480 pixels](532/linux-480.png) · [1024 pixels](532/films-1024.png) · [1440 pixels](532/films-1440.png)
+
+## Watch
+
+![Playback controls in the Linux app](591/after-player-native-1280.png)
+
+[Phone controls](591/after-player-web-390.png) · [Seek preview](591/after-player-web-seek-568.png) · [Captions](591/after-player-web-cc-390.png)
+
+## Sign in
+
+| Choose a saved server | Sign in on Linux |
+|---|---|
+| ![Linux server list with one offline server and an Add server button](607/linux-choose.png) | ![Sign-in form for a saved server](607/linux-login.png) |
+
+| After a mistake | First corrected letter | Waiting for the reply |
+|---|---|---|
+| ![A wrong password clears the password field and keeps the name](578/error-320.png) | ![The message clears when the password changes](578/edit-320.png) | ![Signing in appears without moving the button](578/again-320.png) |
+
+[Previous warning behavior](578/before-320.png) · [Small server list](607/shared-choose-320.png) · [Landscape](607/shared-choose-568.png) · [Remove a server](607/linux-remove.png) · [First setup](591/after-setup-welcome-390.png)
+
+The library and accounts are fictional. Phone layouts were captured in the web app and the shared client renderer. Linux views were captured in the desktop app. An iPhone device check is still outstanding.
