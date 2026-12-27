@@ -254,7 +254,6 @@ fn App.sign_in_list(a: App) -> ui.Id {
 }
 
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.key(.Enter, ui.Mods {}, .Enter)
     if !a.asks_server() { return sign_in_form(a, t, page, mut v) }
     // The way back to the other servers stays above the form, also while it scrolls.
     v.key(.Escape, ui.Mods {}, .SwitchServer)
@@ -276,13 +275,16 @@ fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 else {
                     caption(mut v, "server-is", "Server", t)
                     v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
+                    v.on_key(.Enter, ui.Mods {}, .Enter)
                     servers(a, t, mut v)
                 }
             }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             v.spacer("before", .Fill, .Fixed(6.0))
             wide_button(mut v, "go", "Sign in", .SignIn)
             // Leave room for an answer, including Try again, so the fields and button stay put.

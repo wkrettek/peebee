@@ -209,7 +209,7 @@ enum Want {
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
     /// Whether reports can be sent, what one would look like, and one that was sent now, or had waited.
-    Reports, Preview, Reported { body: str }, Resent { body: str }, Token { gone: bool }
+    Reports, Preview { turn: u64 }, Reported { turn: u64 }, Resent { body: str }, Token { gone: bool }
     /// A place that was given back.
     Returned
 }
@@ -772,8 +772,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .Ignored { return }
     if status != 401 { match w.want {
         .Reports => return a.got_reports(status, body)
-        .Preview => return a.got_preview(status, body)
-        .Reported { body: sent } => return a.reported(sent, status, body)
+        .Preview { turn } => return a.got_preview(turn, status, body)
+        .Reported { turn } => return a.reported(turn, w.body, status, body)
         .Resent { body: sent } => return a.resent(sent, status, body)
         .Token { gone } => return a.token_kept(gone, status)
         _ => {}
@@ -946,7 +946,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
@@ -1167,10 +1167,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Subtitles => a.next_subtitle()
         .WriteReport => a.open_report()
         .CloseReport => a.close_report()
-        .ReportWords(c) => { let _ = a.report.words.apply_change(c); a.report.preview = "" }
+        .ReportWords(c) => { let _ = a.report.words.apply_change(c); a.report.edited() }
         .ReportDetails => {
             a.likes.details = !a.likes.details
-            a.report.preview = ""
+            a.report.edited()
             a.keep_likes()
         }
         .ShowReport => a.gather(.Show)
