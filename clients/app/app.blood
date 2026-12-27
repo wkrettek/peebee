@@ -449,6 +449,8 @@ pub struct App {
     page: str = "", pages: u64 = 0
     /// The film that the host is getting ready, or empty.
     ready: str = ""
+    /// The sound that a film without a usual one is played with, by a server that has to be told.
+    usual: Usual = Usual {}
 }
 
 pub fn App.start(move host: Host) -> App {

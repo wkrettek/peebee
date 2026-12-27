@@ -43,10 +43,12 @@ fn App.order(a: App, library: str) -> (By, bool) {
 fn App.part(a: App, library: str) -> Part { if a.parts.find_index({ p => p.library == library }) is .Some(n) { a.parts[n].clone() } else { Part { library: library.clone() } } }
 fn Part.count(p: Part) -> u64 { p.genres.len() + (if p.seen == .All { 0 } else { 1 }) + (if p.favourites { 1 } else { 0 }) }
 
-/// Where a library's list is asked for.
+/// Where a library's list is asked for. Without the kinds, Jellyfin gives the folders that films are kept in, as in
+/// `Films/Marvel/Iron (2008)`, and not the films.
 fn App.library_path(a: App, library: str) -> str {
     let (by, down) = a.order(library)
-    let of = if library == EVERYTHING { "&recursive=true&includeItemTypes=Movie,Series" } else { "&parentId=$library" }
+    let lists = a.views.any({ v => v.id == library && (v.kind == "playlists" || v.kind == "boxsets") })
+    let of = if library == EVERYTHING { "&recursive=true&includeItemTypes=Movie,Series" } else { "&parentId=$library${if lists { "" } else { "&recursive=true&includeItemTypes=Movie,Series,Video,MusicVideo" }}" }
     let out = "/Items?userId=${a.me.user}$of&sortBy=${by.asked()}"
     // Those that are equal are by name, from A on.
     if by != .Name && by != .Random { out.push(",SortName") }
@@ -68,12 +70,12 @@ fn App.open_choices(mut a: App, which: Choices) {
     let .Some(id) = a.sorted() else { return }
     a.choices = if a.choices == which { .Closed } else { which }
     a.more_genres = 0
-    if a.choices == .Filtering { a.ask(.Genres { library: id.clone() }, "GET", "/Genres?userId=${a.me.user}${if id == EVERYTHING { "&includeItemTypes=Movie,Series" } else { "&parentId=$id" }}&sortBy=SortName", "") }
+    if a.choices == .Filtering { a.ask(.Genres { library: id.clone() }, "GET", "/Items/Filters?userId=${a.me.user}${if id == EVERYTHING { "&includeItemTypes=Movie,Series" } else { "&parentId=$id" }}", "") }
 }
 
 fn App.got_genres(mut a: App, library: str, v: std.json.Value) {
     let names: Vec<str> = []
-    for i in items_in(v) { names.push(i.title.clone()) }
+    if v.get_view("Genres") is .Some(all) { for n in 0..all.len() { if all.at_view(n) is .Some(g) && g.as_str() is .Some(name) { names.push(name.clone()) } } }
     a.genres_of = library.clone()
     a.genres = names
 }

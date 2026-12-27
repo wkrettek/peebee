@@ -723,6 +723,13 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
 })
+scenario('APP-5317 films in folders of folders', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nested-')), put = (at, n) => { mkdirSync(join(dir, at, n), { recursive: true }); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), join(dir, at, n, `${n}.mp4`)) }; put('Space ones', 'Iron Moon (2008)'); put('', 'Plain Moon (2001)')
+  try {
+    assert.equal((await addLibrary(api, 'Nested', 'movies', dir)).status, 204); await scan(api, 'the films', async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=Moon')).Items.filter(i => i.RunTimeTicks > 0).length === 2)
+    await home(); await library('Nested'); await app.see('Plain Moon', { role: 'button' }); assert.equal(await app.find('Space ones'), undefined); await app.click('Iron Moon', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
+  } finally { await api.del('/Library/VirtualFolders?name=Nested'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-5160 a film in two files', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'halves-')), d = join(dir, 'Two Reels (2004)'), names = ['Red Tide (2019)', 'Long Drift (2010)']; let list; mkdirSync(d); names.forEach((n, i) => copyFileSync(join(MEDIA, 'movies', n, `${n}.mp4`), join(d, `Two Reels (2004) CD${i + 1}.mp4`)))
   try {
