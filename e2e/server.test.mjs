@@ -881,8 +881,8 @@ describe('transcoding', 120000, ({ test, before }) => {
     await segment(a, at(0, 900000)); assert.equal(mine(), 1); await segment(a, at(1, 300000, '&Follows=1&Joined=1')); await segment(a, at(2, 600000, '&Follows=1&Joined=1')); assert.equal(mine(), 1)
     await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=hls-3230&playSessionId=${s.session}`)
   }))
-  test('PROTO-3 only our own apps hear that the quality may follow the line, and only when our protocol is on', { skip: TARGET !== 'peebee' }, async () => {
-    const a = await api.as('proto-3'), asks = async client => (await a.post(`/Items/${deep.Id}/PlaybackInfo?userId=${a.userId}`, { MaxStreamingBitrate: 1000000, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] }, EnableDirectPlay: false, AllowVideoStreamCopy: false }, { headers: { Authorization: `MediaBrowser Client="${client}", Device="node", DeviceId="${a.device}", Version="1", Token="${a.token}"` } })).json.MediaSources[0].TranscodingUrl
+  test('PROTO-3230 only our own apps hear that the quality may follow the line, and only when our protocol is on', { skip: TARGET !== 'peebee' }, async () => {
+    const a = await api.as('proto-3230'), asks = async client => (await a.post(`/Items/${deep.Id}/PlaybackInfo?userId=${a.userId}`, { MaxStreamingBitrate: 1000000, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] }, EnableDirectPlay: false, AllowVideoStreamCopy: false }, { headers: { Authorization: `MediaBrowser Client="${client}", Device="node", DeviceId="${a.device}", Version="1", Token="${a.token}"` } })).json.MediaSources[0].TranscodingUrl
     const tells = async client => /[?&]Follows=1(&|$)/.test(await asks(client)), all = async () => [await tells('Peebee'), await tells('Peebee Web'), await tells('Jellyfin Web')]
     assert.deepEqual(await all(), [false, false, false]); await talking(api, async () => {
       assert.deepEqual(await all(), [true, true, false]); const p = await open(a, await asks('Peebee')); assert.ok(p.segments.every(s => s.includes('&Follows=1')), 'each piece says it too')
@@ -1732,6 +1732,46 @@ describe('watch state', 60000, ({ test, before }) => {
       for (const b of [{}, { On: 'yes' }, { On: null }, [], 7]) assert.equal((await admin.post(at, b)).status, 400, JSON.stringify(b)); assert.equal((await admin.get(at)).json.On, true)
       assert.equal((await set(false)).status, 204); for (const c of [...OURS, ...OTHERS]) assert.deepEqual(says(await as(c)), before, c)
     } finally { await s.close() }
+  })
+  test('PROTO-3 PROTO-4 a socket that speaks our own protocol, and the ticket for it', { skip: TARGET !== 'peebee' }, async () => {
+    const s = await Server.fresh(), open = []
+    try {
+      await finishSetup(s.url); const admin = await new Api(s.url).as('proto'), set = On => admin.post('/Peebee/Protocol', { On })
+      const { json: { Id } } = await admin.post('/Users/New', { Name: 'ann', Password: 'Reef-Pass' }), ann = await new Api(s.url).as('anns', 'ann', 'Reef-Pass')
+      // Somebody who may only see some libraries is asked of every ID in an address whether it is one of theirs.
+      const { json: { Policy } } = await admin.get(`/Users/${Id}`); assert.equal((await admin.post(`/Users/${Id}/Policy`, { ...Policy, EnableAllFolders: false, EnabledFolders: [] })).status, 204)
+      /// What a socket is told: which protocol it speaks, or the status of the refusal.
+      const socket = (query, words = 'peebee.1', headers = {}) => new Promise((yes, no) => {
+        const r = request(`${s.url}/socket${query}`, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': 13, 'sec-websocket-key': randomBytes(16).toString('base64'), ...words && { 'sec-websocket-protocol': words }, ...headers } })
+        r.on('response', a => { a.resume(); yes({ status: a.statusCode }) }); r.on('error', no); r.end()
+        r.on('upgrade', (a, line, first) => { const me = { says: a.headers['sec-websocket-protocol'] ?? '', heard: Buffer.from(first), over: false, line }; open.push(line); line.on('data', d => { me.heard = Buffer.concat([me.heard, d]) }); line.on('error', () => {}); line.on('close', () => { me.over = true }); line.on('end', () => { me.over = true }); yes(me) })
+      })
+      const ticket = async who => { const r = await who.post('/Peebee/Ticket'); assert.equal(r.status, 200); assert.match(r.json.Ticket, /^t[0-9a-f]{32}$/); return `?ticket=${r.json.Ticket}` }, jellyfins = w => until('its first words', () => /ForceKeepAlive/.test(w.heard), 2000)
+      // Off: no tickets, and Jellyfin's socket whatever is asked for.
+      for (const who of [admin, ann]) assert.equal((await who.post('/Peebee/Ticket')).status, 404); assert.equal((await socket(`?ticket=t${'0'.repeat(32)}`)).status, 401)
+      const off = await socket(`?ApiKey=${ann.token}`); assert.equal(off.says, ''); await jellyfins(off)
+      assert.equal((await set(true)).status, 204); assert.equal((await admin.anon().post('/Peebee/Ticket')).status, 401)
+      // The key of a script is nobody's, so it gets no ticket, and it doesn't turn this off.
+      assert.equal((await admin.post('/Auth/Keys?app=script')).status, 204); const key = new Api(s.url, 'script', (await admin.get('/Auth/Keys')).json.Items[0].AccessToken)
+      assert.deepEqual([(await key.post('/Peebee/Ticket')).status, (await key.post('/Peebee/Protocol', { On: false })).status, (await admin.get('/Peebee/Protocol')).json.On], [400, 400, true])
+      // On: once, and only for this.
+      const first = await ticket(ann), a = await socket(first, 'x, peebee.1'); assert.equal(a.says, 'peebee.1'); assert.equal((await socket(first)).status, 401, 'used twice')
+      for (const path of ['/Users/Me', '/UserViews', '/Items', '/socket']) { const t = await ticket(ann); assert.equal((await admin.anon().get(path + t)).status, 401, path) }
+      const plain = await ticket(ann); assert.equal((await socket(plain, '')).status, 401, "not for Jellyfin's socket")
+      // It counts instead of any other sign-in, and a wrong one isn't helped by a right one beside it.
+      assert.equal((await socket(`?ticket=t${'0'.repeat(32)}&ApiKey=${admin.token}`)).status, 401); assert.equal((await socket('?ticket=', undefined, { authorization: deviceHeader('proto', admin.token) })).status, 401)
+      // Our Linux app sends its sign-in as with any call. Without the word the socket is Jellyfin's.
+      const linux = await socket('', undefined, { authorization: deviceHeader('proto', admin.token) }); assert.equal(linux.says, 'peebee.1'); const other = await socket(`?ApiKey=${admin.token}`, 'peebee.2'); assert.equal(other.says, ''); await jellyfins(other)
+      // The fifth takes the place of the first, and nobody else's.
+      const theirs = await ticket(admin), five = []; for (let i = 0; i < 5; i++) five.push(await ticket(ann)); assert.equal((await socket(five[0])).status, 401); const last = await socket(five[4]), hers = await socket(theirs); assert.deepEqual([last.says, hers.says], ['peebee.1', 'peebee.1'])
+      // A ticket of a sign-in that is over opens nothing, and its sockets end. Nobody else's do.
+      const late = await ticket(ann); assert.equal((await ann.post('/Sessions/Logout')).status, 204); assert.equal((await socket(late)).status, 401); await until('her sockets to end', () => a.over && last.over, 3000); assert.ok(!hers.over && !linux.over)
+      // One that may not sign in any more, or not from here, gets no further with a ticket than without.
+      const again = await new Api(s.url).as('anns', 'ann', 'Reef-Pass'), barred = await ticket(again); assert.equal((await admin.post(`/Users/${Id}/Policy`, { ...Policy, IsDisabled: true })).status, 204); assert.ok([401, 403].includes((await socket(barred)).status))
+      // Ours heard nothing in Jellyfin's words. Off, they end, and the others stay.
+      const kept = await ticket(admin); assert.equal((await set(false)).status, 204); await until('ours to end', () => hers.over && linux.over, 3000); assert.ok(!other.over); for (const w of [a, last, hers, linux]) assert.doesNotMatch(w.heard.toString(), /MessageType/)
+      assert.equal((await socket(kept)).status, 401)
+    } finally { for (const l of open) l.destroy(); await s.close() }
   })
   test('SYS-740 SYS-741 SYS-742 SYS-743 DIFF-740 DIFF-741 DIFF-742 DIFF-745 the settings', async () => {
     const at = '/System/Configuration', stranger = api.anon(), read = async (path = at) => (await api.get(path)).json, save = (body, path = at) => api.post(path, body), usual = await read(), status = async p => (await p).status

@@ -627,7 +627,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
 | HLS-1341 | When an administrator chooses VA-API as hardware acceleration, in the settings as in Jellyfin (`HardwareAccelerationType` and `VaapiDevice` in `encoding`), a picture that has to be encoded is read, made smaller and encoded on that graphics chip, from the next film on. As in Jellyfin it is off until then. HDR and drawn-in subtitles are done in software for now, and so is everything with the other kinds of acceleration. |
 | HLS-1342 | If the chip isn't there, refuses a film, stops in the middle, or keeps a viewer waiting for 10 s, the film goes on in software at the same place, with every second right, and the log says so. |
-| HLS-3230 | Experimental, for our own apps, and only when our own protocol is on (PROTO-3): a piece may be asked for with another `VideoBitrate` than the one before it. With `Joined=1` it goes on where that one ended, with every picture once and no gap in the sound, and what still made pieces at the old rate ends at once. |
+| HLS-3230 | Experimental, for our own apps, and only when our own protocol is on (PROTO-3230): a piece may be asked for with another `VideoBitrate` than the one before it. With `Joined=1` it goes on where that one ended, with every picture once and no gap in the sound, and what still made pieces at the old rate ends at once. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-14 | Whoever asks for a piece gets it, also when somebody else has waited for another one in vain, or has long gone. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
@@ -724,7 +724,9 @@ Our own apps can talk to our own server in our own way. Jellyfin's way stays who
 |---|---|
 | PROTO-1 | It is off until an administrator turns it on, and stays as it was set after a restart. Only administrators see or change that (`/Peebee/Protocol`). |
 | PROTO-2 | When it is on, the answer to `/UserViews` (or `/Users/ID/Views`, its older address), which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
-| PROTO-3 | When it is on, the address of a film that has to be encoded says `Follows=1` to our own apps, and so do its pieces. Then each piece may be asked for at another rate (HLS-3230). Off, `Follows` and `Joined` mean nothing. |
+| PROTO-3 | A socket that speaks it is asked for at `/socket` with `Sec-WebSocket-Protocol: peebee.1`, and the server says so in its answer. When it is off, or for any other word, the socket is Jellyfin's, as ever. Turning it off closes the sockets that speak it, and no others. |
+| PROTO-4 | A browser opens such a socket with a ticket (`POST /Peebee/Ticket`), so that no sign-in stands in an address. A ticket opens one socket, once, within 30 s, and nothing else. The socket counts as the sign-in that asked for the ticket: it has the same rights and ends with it. A sign-in can have four tickets at a time. When it is off, there are none. |
+| PROTO-3230 | When it is on, the address of a film that has to be encoded says `Follows=1` to our own apps, and so do its pieces. Then each piece may be asked for at another rate (HLS-3230). Off, `Follows` and `Joined` mean nothing. |
 
 ## Speed
 
