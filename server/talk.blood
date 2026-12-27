@@ -1,6 +1,17 @@
 /// Our own way for our own apps to talk to this server. It is experimental, and off until an administrator turns it on.
 ///
 /// Off, the server says nothing about it. On, only our own apps hear of it, in the answer that each asks for first.
+///
+/// Each message is one binary message of the socket. Numbers have their smallest byte first.
+///
+///     1 Hello  server   version u16
+///     2 Ask    app      number u32, flags u8 (1: may be packed), method u8 (1 GET, 2 POST, 3 DELETE), length of the path u16, path, body in JSON
+///     3 Part   server   number u32, flags u8 (1: the first, 2: the last, 4: packed with gzip), and in the first one:
+///                       status u16, length of the kind u8, kind; then as much of the answer as is in this part
+///     4 Drop   app      number u32: this answer isn't wanted any more
+///     5 More   app      bytes u32: so many more may come, in all answers together
+///
+/// A question goes through the same door as one by HTTP, each time anew. So it has the same rights, and the same answer.
 namespace peebee.talk
 
 /// What this server speaks. It may change as long as this is experimental.
@@ -66,11 +77,13 @@ pub fn wanted(a: peebee.Ask, req: http.Request, st: peebee.State) -> bool {
     st.settings.talks && a.route == "GET socket" && (req.header("Sec-WebSocket-Protocol") ?? "").split(",").any({ p => p.trim() == NAME })
 }
 
+pub fn in_address(query: Vec<(str, str)>) -> Option<str> { peebee.param(query, "ticket") }
+
 /// Who a ticket is from is who asks. That counts instead of any other sign-in, and only for a socket of ours. It is used up
 /// even if nothing comes of it.
 pub fn show(mut a: peebee.Ask, req: http.Request, mut st: peebee.State) needs { std.sys.Clock } {
     if !wanted(a, req, st) { return }
-    let word = a.q("ticket") ?? return
+    let word = in_address(a.query) ?? return
     a.caller.token = use_up(mut st.tickets, word, std.sys.Clock.now())
 }
 
@@ -88,6 +101,172 @@ test "a ticket that comes too late opens nothing, and none does it twice" {
     assert use_up(mut all, "a", 99 + LASTS_NS) == .Some(who) && use_up(mut all, "a", 101) == .None
     assert use_up(mut all, "b", 100 + LASTS_NS) == .None && use_up(mut all, "b", 101) == .None && all.is_empty()
 }
+
+/// What may be asked this way. Whatever isn't here goes by HTTP, so a new call isn't open by accident: nothing that another
+/// thread answers, no files, no pictures, and nothing about signing in or setting up. `e2e/access.mjs` has the same list.
+priv const ASKED: [str; 26] = ["GET userviews", "GET items", "GET items/*", "GET items/latest", "GET items/filters", "GET items/*/collections", "GET useritems/resume", "GET shows/nextup",
+    "GET shows/*/episodes", "GET shows/*/seasons", "GET genres", "GET playlists/*", "GET playlists/*/items", "GET playlists/*/users/*", "GET users", "GET users/me", "GET users/*",
+    "GET videos/*/additionalparts", "POST useritems/*/userdata", "POST userplayeditems/*", "DELETE userplayeditems/*", "POST userfavoriteitems/*", "DELETE userfavoriteitems/*",
+    "POST sessions/playing", "POST sessions/playing/progress", "POST sessions/playing/stopped"]
+
+/// How many questions may be open at once, how long a path may be, and how much of an answer is in one part: at 1 Mbit/s that
+/// takes 130 ms, the least that a small answer waits for a large one.
+priv const MOST_OPEN: u64 = 32
+priv const LONGEST: u64 = 8192
+priv const PART: u64 = 16384
+/// How much may come before the app says [[MORE]], and how much it may say.
+priv const ROOM: u64 = 1048576
+priv const MOST_ROOM: u64 = 16777216
+/// So much of answers may wait on a socket. Above that the next question isn't answered until some of it was fetched.
+priv const WAITING: u64 = 8388608
+/// How many sockets of ours a sign-in can have.
+pub const SOCKETS: u64 = 4
+/// So much lies ready for the line. What comes later can still go in between.
+priv const READY: u64 = 32768
+
+priv const HELLO: u8 = 1
+priv const ASK: u8 = 2
+priv const SAYS: u8 = 3
+priv const DROP: u8 = 4
+priv const MORE: u8 = 5
+
+/// An answer that is on its way.
+priv struct Going { number: u32, status: u16, kind: str, packed: bool, body: Vec<u8>, at: u64 = 0 }
+
+priv struct Held { number: u32, req: http.Request }
+
+/// What one socket of ours has open.
+pub struct Talk {
+    /// Who asks, as in the head of a request.
+    priv who: str
+    priv going: Vec<Going> = [], priv last: u32 = 0,
+    /// Questions that aren't answered yet, in the order in which they came.
+    priv held: Vec<Held> = [], priv turn: u64 = 0, priv room: u64 = ROOM
+}
+
+/// What a message of an app comes to.
+pub enum Said {
+    Fine
+    /// It is against the rules, so the socket ends with this.
+    Wrong { why: u32 }
+}
+
+/// Begins to talk with whoever opened the socket. Everything about them comes from there, and nothing from a message.
+pub fn Talk.begin(req: http.Request, token: peebee.Id, st: peebee.State) -> Talk {
+    let (client, device, id, version) = if st.sessions.get_view(token) is .Some(s) { (s.client.clone(), s.device.clone(), s.device_id.clone(), s.version.clone()) } else { ("", "", "", "") }
+    let through = peebee.guard.forwarded(req)
+    let who = "Host: peebee\r\nAuthorization: MediaBrowser Client=\"${plain(client)}\", Device=\"${plain(device)}\", DeviceId=\"${plain(id)}\", Version=\"${plain(version)}\", Token=\"${token.hex()}\"\r\n"
+    if req.header("X-Forwarded-For") is .Some(_) { who = "${who}X-Forwarded-For: ${plain(through)}\r\n" }
+    Talk { who }
+}
+/// Without what could end a line or a word in the head of a request.
+priv fn plain(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let all: [u8] = s
+    for c in all { if c >= ' ' && c != 127 && c != '"' && c != '\\' { out.push_byte(c) } }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn hello(mut out: std.bytes.Bytes) {
+    out.push_byte(HELLO)
+    out.push_u16_le(VERSION.to_u16())
+}
+
+/// Reads one message of the app.
+pub fn Talk.hear(mut t: Talk, said: [u8]) -> Said {
+    if said.len() < 5 { return .Wrong { why: 1002 } }
+    let n = said[1].to_u32() | said[2].to_u32() << 8 | said[3].to_u32() << 16 | said[4].to_u32() << 24
+    match said[0] {
+        ASK => t.asked(n, said[5..])
+        DROP if said.len() == 5 => {
+            if t.going.find_index({ g => g.number == n }) is .Some(i) { let _ = try t.going.remove(i) }
+            if t.held.find_index({ h => h.number == n }) is .Some(i) { let _ = try t.held.remove(i) }
+            .Fine
+        }
+        MORE if said.len() == 5 => {
+            t.room += n.to_u64()
+            if t.room > MOST_ROOM { .Wrong { why: 1008 } } else { .Fine }
+        }
+        _ => .Wrong { why: 1002 }
+    }
+}
+
+priv fn Talk.asked(mut t: Talk, number: u32, rest: [u8]) -> Said {
+    // Each number is higher than the one before, so a late part can't pass for the answer to another question.
+    if number <= t.last || rest.len() < 4 { return .Wrong { why: 1002 } }
+    t.last = number
+    if t.going.len() + t.held.len() >= MOST_OPEN { return .Wrong { why: 1008 } }
+    let long = rest[2].to_u64() | rest[3].to_u64() << 8
+    if rest.len() < 4 + long { return .Wrong { why: 1002 } }
+    let (path, body) = (rest[4..4 + long], rest[4 + long..])
+    let method = match rest[1] { 1 => "GET", 2 => "POST", 3 => "DELETE", _ => return .Wrong { why: 1002 } }
+    if long == 0 || long > LONGEST || path[0] != '/' { return t.refuse(number, 400) }
+    for c in path { if c <= ' ' || c >= 127 { return t.refuse(number, 400) } }
+    let whole = std.bytes.Bytes.with_capacity(512 + path.len() + body.len())
+    whole.push_str("$method ")
+    whole.push_bytes(path)
+    whole.push_str(" HTTP/1.1\r\n${t.who}${if rest[0] & 1 == 1 { "Accept-Encoding: gzip\r\n" } else { "" }}")
+    if !body.is_empty() { whole.push_str("Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n") }
+    whole.push_str("\r\n")
+    whole.push_bytes(body)
+    let scan: u64 = 0
+    let limits = http.ConnLimits { max_head: 32768, max_headers: 20, max_body: 1048576 }
+    let .Whole { req: wire } = http.next_request_with_limits(whole.view_of(), mut scan, limits) else { return t.refuse(number, 400) }
+    let req = http.Request.from_wire(wire, move whole)
+    if !peebee.listed(ASKED, peebee.route_of(req)) { return t.refuse(number, 421) }
+    // The connection has one sign-in, and speaks for nobody else.
+    if peebee.carries_token(req) { return t.refuse(number, 400) }
+    t.held.push(Held { number, req: move req })
+    .Fine
+}
+/// The next question to be asked like any request, and then given to [[Talk.answer]]. None while too much waits.
+pub fn Talk.question(mut t: Talk) -> Option<(u32, http.Request)> {
+    if t.held.is_empty() { return .None }
+    let waiting: u64 = 0
+    for g in t.going { waiting += g.body.len() - g.at }
+    if waiting >= WAITING { return .None }
+    let h = t.held.remove(0) ?? return .None
+    .Some((h.number, h.req))
+}
+priv fn Talk.refuse(mut t: Talk, number: u32, status: u16) -> Said {
+    t.going.push(Going { number, status, kind: "", packed: false, body: [] })
+    .Fine
+}
+
+/// The answer to a question that [[Talk.question]] gave.
+pub fn Talk.answer(mut t: Talk, number: u32, move r: http.Response) {
+    let packed = std.text.ascii_lower_str(r.headers).contains("content-encoding: gzip")
+    let body: Vec<u8> = match move r.body { .Bytes(b) => move b, .Text(s) => std.bytes.of_str(s), .Empty | .SizedEmpty(_) => [] }
+    t.going.push(Going { number, status: r.status, kind: r.content_type.clone(), packed, body: move body })
+}
+
+/// The next part that may go, if any. `ready` is how much lies there for the line already. Answers take turns, whatever their size.
+pub fn Talk.next(mut t: Talk, ready: u64) -> Option<std.bytes.Bytes> {
+    if t.going.is_empty() || ready >= READY || t.room == 0 { return .None }
+    if t.turn >= t.going.len() { t.turn = 0 }
+    let i = t.turn
+    let left = t.going[i].body.len() - t.going[i].at
+    let n = std.num.min(std.num.min(left, PART), t.room)
+    let (first, last) = (t.going[i].at == 0, n == left)
+    let out = std.bytes.Bytes.with_capacity(n + 80)
+    out.push_byte(SAYS)
+    out.push_u32_le(t.going[i].number)
+    out.push_byte((if first { 1u8 } else { 0 }) | (if last { 2u8 } else { 0 }) | (if t.going[i].packed { 4u8 } else { 0 }))
+    if first {
+        let kind = plain(t.going[i].kind)
+        if kind.len() > 200 { kind = "" }
+        out.push_u16_le(t.going[i].status)
+        out.push_byte(kind.len().to_u8())
+        out.push_str(kind)
+    }
+    out.push_bytes(t.going[i].body.slice(t.going[i].at, t.going[i].at + n))
+    t.going[i].at += n
+    t.room -= n
+    if last { let _ = try t.going.remove(i) } else { t.turn += 1 }
+    .Some(out)
+}
+
+/// Tells one of our own apps that it may talk this way.
 
 /// Whether one of our own apps asks, and may talk this way.
 pub fn with_ours(a: peebee.Ask, st: peebee.State) -> bool { st.settings.talks && a.caller.client.starts_with(OURS) }
