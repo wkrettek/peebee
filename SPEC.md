@@ -445,7 +445,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | DIFF-5160 | Deleting only a later part of a film, such as `cd2` | deletes the file | 401 | What is left would be half a film |
 | DIFF-5170 | A DVD with a short film and something else on it, such as a trailer | plays the first file of each title, one after the other | the largest title, to its end | The film is what one wants to see |
 | DIFF-1290 | Plugins | .NET programs, which may do anything on the machine | small programs in Lua, which may do only what they say and an administrator agreed to | .NET programs can't run here. A plugin comes from a stranger |
-| DIFF-6460 | A film from a tape camcorder (`.dv`) | `IsInterlaced` is false | true | Such films are, and otherwise moving things have ragged edges |
+| DIFF-6460 | A film from a tape camcorder (`.dv`), but for those with 720 lines | `IsInterlaced` is false | true | Such films are, and otherwise moving things have ragged edges |
 
 ### Browsing
 
