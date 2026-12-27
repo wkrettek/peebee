@@ -6,7 +6,7 @@
 
 ## iPhone simulator
 
-These screens come from the [native iOS test on main](https://github.com/wkrettek/peebee/actions/runs/52072271090). On an iPhone 16 Pro simulator, the test added a server, signed in, opened a film, played it and reopened the app. The [Movies library](63/3-library.png) uses sample titles, and the [test film](63/5-playing.png) shows a solid blue frame.
+These screens come from the [native iOS test on the 0.1.0 candidate](https://github.com/wkrettek/peebee/actions/runs/52091904335/job/161098060225) at `8f17ac4`. On an iPhone 16 Pro simulator, the test added a server, signed in, opened a film, played it and reopened the app. The [Movies library](63/3-library.png) uses sample titles, and the [test film](63/5-playing.png) shows a solid blue frame.
 
 | First launch | First play |
 |---|---|
