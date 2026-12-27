@@ -119,7 +119,8 @@ priv fn drawn(from: Vec<str>, count: u64, s: Strip, light: str, range: str, over
     for a in from { cmd.args.push(a.clone()) }
     // `fps` repeats a picture where the next is far away, and `tpad` does so at the end of the film. A picture that is due at
     // 20 s often says 20.0001 s. It is let through a little early, or it would be the one for 30 s.
-    for a in ["-map", "0:V:0", "-vf", "setpts=PTS-0.1/TB,fps=1/$SECONDS:start_time=0:round=up:eof_action=pass,${peebee.light.scaled("scale=${s.width}:${s.height}", range)},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
+    // Keep at least one tick. If the only picture ends at or before zero, fps drops it and the sheet is empty.
+    for a in ["-map", "0:V:0", "-vf", "setpts='max(1,PTS-0.1/TB)',fps=1/$SECONDS:start_time=0:round=up:eof_action=pass,${peebee.light.scaled("scale=${s.width}:${s.height}", range)},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
         "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
     if range != "SDR" {
         peebee.light.prepare(light, range)?
