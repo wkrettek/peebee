@@ -154,7 +154,7 @@ fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move
         let p = a.player
         let page = match a.screen() { .Player => "player", .SignIn | .Welcome | .Moving => "sign-in", .Home => "home", .Library { .. } => "library", .Page { .. } | .InLists { .. } => "film", .People | .Person { .. } => "people", .AddLibrary | .Plugins | .Settings => "settings" }
         let item = match a.screen() { .Player => p.item.clone(), .Page { id: of } => of.clone(), _ => "" }
-        let doing = if !p.open { "" } else { "${if p.failed { "can't play" } else if p.waiting { "loading" } else if a.report.was { "playing" } else { "paused" }} at ${p.at.to_i64()} s of ${p.length.to_i64()}" }
+        let doing = if !p.open { "" } else { "${if p.missing { "file missing" } else if p.failed { "can't play" } else if p.waiting { "loading" } else if a.report.was { "playing" } else { "paused" }} at ${p.at.to_i64()} s of ${p.length.to_i64()}" }
         let method = if !p.open || !p.started { "" } else if p.direct { "as it is" } else if p.repacked { "repacked" } else { "converted" }
         let facts = Facts { name, build, system, screen, driver, page, player: doing, method, crash: if a.report.crash { "ended by itself" } else { "" } }
         if !a.ours { return a.draft(after, words, .Some(facts)) }
