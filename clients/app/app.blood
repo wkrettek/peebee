@@ -9,8 +9,9 @@ namespace peebee.app
 pub enum Do {
     /// Make an HTTP request, and answer with [[Event.Reply]] using the same `id`.
     /// `within` is how many milliseconds it may take, or 0 for as long as usual. GETs with a
-    /// limit look for servers. Many come at once, and none may wait for another.
-    Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
+    /// limit look for servers. Many come at once, and none may wait for another. But with `keep` the next request goes to
+    /// the same server, so the connection should stay open for it.
+    Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0, keep: bool = false }
     /// Answer with [[Event.Awake]] and the same `id` in `after` milliseconds, but not while nobody can see the app: then when
     /// they can again. It replaces an earlier one with that `id`, which is below 2.
     Wake { id: u64, after: u64 }
