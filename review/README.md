@@ -16,11 +16,11 @@ The first screen below shows that initial launch. The four views of *Long Drift*
 
 ### Coming back to a film
 
-Resume picked up at 2:40. Play started at the beginning. All five buttons kept their positions through Mark watched and Undo. The restored screen matched the original pixel for pixel. Tap a screenshot to see it at full size.
+Resume picked up at 2:40. Play started at the beginning. All five buttons kept their positions through Mark watched and Undo. The restored screen matched the original pixel for pixel.
 
-| Saved at 2:40 | Marked watched | After Undo |
-|---|---|---|
-| ![Gold Resume from 2:40 beside a separate Play button](63/resume.png) | ![Strawberry red Play beside Undo, with the saved time above them](63/watched.png) | ![Gold Resume and the progress line restored at 2:40](63/restored.png) |
+![The iPhone controls at first play, with a saved time, after marking the film watched and after Undo. The gold Resume and Play buttons change to strawberry-red Play and Undo, then change back.](63/film-controls.png)
+
+Full iPhone screens · [First play](63/play.png) · [Saved at 2:40](63/resume.png) · [Marked watched](63/watched.png) · [After Undo](63/restored.png)
 
 ### iPhone player preview
 
