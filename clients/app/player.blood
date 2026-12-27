@@ -104,6 +104,8 @@ pub struct Player {
     started: bool = false
     /// It plays by what was known, and the server's answer is still on its way.
     early: bool = false
+    /// It plays by the answer from its page, which may be too old.
+    prepared: bool = false
     song: bool = false
     /// Set when the server was asked not to send the file as it is.
     converted: bool = false
@@ -204,6 +206,7 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
         a.player.wish = a.usual.sound
     }
     // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
+    if a.start_prepared() { return }
     let early = a.host.readies && a.start_known()
     a.ask_stream()
     a.player.early = early
@@ -287,9 +290,11 @@ fn App.tidy_ready(mut a: App) {
     let stays = match a.screen() { .Page { id } => id == a.ready, .Player => a.player.item == a.ready, .Home => a.laying == a.ready, _ => false }
     if stays { return }
     a.ready = ""
+    a.prepared = .None
     a.todo.push(.Unready)
 }
-/// Asks how the film would be played. The server mustn't convert anything for somebody who only looks.
+/// Asks how the film would be played. The server mustn't convert anything for somebody who only looks. It only says how
+/// it would, and begins with the first piece that is asked for.
 fn App.ask_ready(mut a: App) {
     let .Page { id } = a.screen() else { return }
     let .Some(i) = a.item(id) else { return }
@@ -299,7 +304,7 @@ fn App.ask_ready(mut a: App) {
 fn App.ask_how(mut a: App, id: str) {
     let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
     let sound = if a.usual.item == id { "\"MediaSourceId\":\"${a.usual.source}\",\"AudioStreamIndex\":${a.usual.sound}," } else { "" }
-    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false${a.most()},\"DeviceProfile\":$can}")
+    a.ask(.Readied { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{$sound\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":${a.screen() is .Page { .. }}${a.most()},\"DeviceProfile\":$can}")
 }
 fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     // On its page, or on Home when it is this one's turn.
@@ -307,7 +312,7 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     if !lays && !(a.screen() is .Page { id } && id == item) { return }
     let .Some(all) = v.get_view("MediaSources") else { return }
     let .Some(s) = all.at_view(0) else { return }
-    if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } }
+    if !truth(s, "SupportsDirectPlay") { return if lays { a.laid_one() } else { a.prepare(item, s, v) } }
     if !a.ours && a.usual.item != item && unsure_of_sound(s) {
         a.usual = Usual { item: item.clone(), source: text(s, "Id"), sound: number(s, "DefaultAudioStreamIndex") }
         return a.ask_how(item)
@@ -318,6 +323,27 @@ fn App.got_ready(mut a: App, item: str, v: std.json.Value) {
     let sound = if s.get_view("DefaultAudioStreamIndex") is .Some(_) { stream_of(tongues_in(s), number(s, "DefaultAudioStreamIndex")) } else { -1 }
     a.ready = item.clone()
     a.todo.push(.Ready { url: a.file_of(item, text(s, "Id")), at: from, sound, keep: lays || from > 0.0 })
+}
+
+/// A film as the server would convert it, at the quality `quality`, and the whole `answer` that said so.
+struct Prepared { item: str, quality: i64, answer: str }
+
+/// Has the host fetch the list of the pieces, so that Play only has to wait for the first of them.
+fn App.prepare(mut a: App, item: str, source: view std.json.Value, v: view std.json.Value) {
+    let stream = text(source, "TranscodingUrl")
+    if stream.is_empty() { return }
+    a.prepared = .Some(Prepared { item: item.clone(), quality: a.likes.quality, answer: std.json.encode<std.json.Value>(v.to_owned()) })
+    a.ready = item.clone()
+    a.todo.push(.Ready { url: "${a.me.server}$stream", at: 0.0, sound: -1, hls: true })
+}
+/// Plays the film that was just opened by the answer from its page. Whether there was one.
+fn App.start_prepared(mut a: App) -> bool {
+    let p = std.mem.take(mut a.prepared) ?? return false
+    if a.player.song || p.item != a.player.item || p.quality != a.likes.quality { return false }
+    let v = std.json.Value.parse(p.answer) catch { std.json.Bad { .. } => return false }
+    a.got_stream(v)
+    a.player.prepared = a.player.started
+    a.player.started
 }
 
 /// The server's answer about how to play it.
@@ -476,7 +502,10 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
     if now is .Failed {
-        if a.player.direct || a.player.repacked && !a.player.encoded {
+        if std.mem.take(mut a.player.prepared) {
+            a.player.started = false
+            a.ask_stream()
+        } else if a.player.direct || a.player.repacked && !a.player.encoded {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
             // Jellyfin's streams with the film's own picture don't begin where their list says, so no jump finds its place.
