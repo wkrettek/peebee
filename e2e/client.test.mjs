@@ -435,6 +435,7 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal((await app.find('Confirm password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Reef-Pa'))
   assert.equal((await (await fetch(`${s.url}/System/Info/Public`)).json()).StartupWizardCompleted, false)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+  await app.see('Add a library in Settings.')
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
   await out(); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
@@ -523,7 +524,7 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Add library', 'button'); await chooseKind('Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
-scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
+scenario('APP-710 APP-10 an administrator adds someone and chooses their libraries', async () => {
   await home(); await settings(); await app.click('Users', 'button'); await app.see(USER, { role: 'button' })
   await app.click('Add user', 'button')
   await create('guppy', 'Guppy-Pass', 'wrong'); await app.see("The passwords don't match")
@@ -539,6 +540,15 @@ scenario('APP-710 an administrator adds someone and chooses their libraries', as
     await app.click('Back', 'button'); await app.see('guppy', { role: 'button' }); await app.click('Back', 'button')
     await out(); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
     assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('Users', 'button'), undefined)
+    // With every library off, distinguish waiting for the answer from having nothing to show.
+    await out()
+    await api.post(`/Users/${made.Id}/Policy`, { ...made.Policy, EnableAllFolders: false, EnabledFolders: [] })
+    door.hold(/^\/UserViews/); await signIn('guppy', 'Guppy-Pass')
+    await until('the request for libraries', () => door.queue.length === 1, 5000)
+    await app.see('Loading libraries…'); assert.equal(await app.find('No libraries available'), undefined)
+    door.open(); await app.see('No libraries available'); assert.equal(await app.find('Loading libraries…'), undefined)
+    await app.see('Ask the server administrator for access.')
+    await app.fill('Search', 'Blue Reef'); await app.see('Nothing found'); assert.equal(await app.find('No libraries available'), undefined)
   } finally { await api.del(`/Users/${made.Id}`) }
 })
 scenario('APP-713 only a confirmed removal signs someone out', async () => {
@@ -785,7 +795,8 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     const names = ['Play', 'Mark watched', 'Favourite', 'Add to a list'], widths = new Map()
     if (resume) names.unshift('Resume from 1:40')
     await app.see(names[0], { role: 'button' })
-    const sizes = CLIENT === 'web' ? [null, [320, 568], [520, 300], [750, 381]] : [null, [480, 640]]
+    // At 320 × 620 the poster used to grow over the last row. At 280 Play needs a row of its own.
+    const sizes = CLIENT === 'web' ? [null, [320, 568], [320, 620], [280, 520], [520, 300], [750, 381]] : [null, [480, 640]]
     for (const size of sizes) {
       if (size) await app.resize(...size)
       const { width, height } = await app.size(); await app.screenshot(f)
@@ -1327,6 +1338,21 @@ scenario('APP-1112 a smaller quality', async () => {
     await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
   } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
+scenario('APP-12210 a film or a song with many bits a second plays as it is', async () => {
+  // A Jellyfin that isn't told a limit takes 8 Mbit/s for one.
+  const dir = mkdtempSync(join(tmpdir(), 'rate-')), films = join(dir, 'films'), d = join(films, 'Full Rate (2004)'), album = join(dir, 'music/Band/Wide Album'); mkdirSync(d, { recursive: true }); mkdirSync(album, { recursive: true })
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=12,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=d=12', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-b:v', '12M', '-minrate', '12M', '-maxrate', '12M', '-bufsize', '12M', '-c:a', 'aac', join(d, 'Full Rate (2004).mp4')])
+  try {
+    // A song in surround, 24 bits at 96 kHz.
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'anoisesrc=r=96000:d=12:a=0.5', '-af', 'pan=5.1|c0=c0|c1=0.9*c0|c2=0.8*c0|c3=0.7*c0|c4=0.6*c0|c5=0.5*c0', '-sample_fmt', 's32', '-c:a', 'flac', '-metadata', 'title=Wide Open', '-metadata', 'album=Wide Album', '-metadata', 'artist=Band', join(album, '01 Wide Open.flac')])
+    assert.equal((await addLibrary(api, 'Loud', 'music', join(dir, 'music'))).status, 204); const song = async () => (await api.items('recursive=true&includeItemTypes=Audio&searchTerm=Wide Open&fields=MediaSources')).Items.find(i => i.RunTimeTicks);
+    assert.equal((await addLibrary(api, 'Full', 'movies', films)).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Full Rate&fields=MediaSources')).Items.find(i => i.RunTimeTicks); await scan(api, 'both', async () => await film() && await song()); const rate = (await song()).MediaSources[0].Bitrate; assert.ok(rate > 9e6, `the song has only ${rate}`); const { Id, MediaSources: [m] } = await film(); assert.ok(m.Bitrate > 10e6, `it has only ${m.Bitrate}`)
+    await home(); await library('Full'); await app.click('Full Rate', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+    const s = await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000); assert.equal(s.PlayState.PlayMethod, 'DirectPlay', JSON.stringify(s.TranscodingInfo?.TranscodeReasons))
+    for (let i = 0; i < 3; i++) await app.click('Back', 'button')
+    await library('Loud'); await app.click('Wide Album', 'button'); await app.click('Play album', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+  } finally { await api.del('/Library/VirtualFolders?name=Full'); await api.del('/Library/VirtualFolders?name=Loud'); rmSync(dir, { recursive: true, force: true }) }
+})
 scenario('APP-1190 a film from television has its shape and clean edges', async () => {
   // 16 by 9 in 720 by 576 dots, 50 moments a second in 25 pictures, and white bars that move across.
   const dir = mkdtempSync(join(tmpdir(), 'television-')); mkdirSync(join(dir, 'Televised (2004)'))
@@ -1667,11 +1693,19 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
 scenario('APP-1226 a lost place comes back', async () => {
   const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }
   await api.watchTo(Id, 100); await home(); await film('Long Drift'); await app.see('Resume from 1:40', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
-  if (CLIENT === 'web') await app.resize(390, 844)
   const box = name => app.see(name, { role: 'button' }).then(b => [b.x, b.y, b.w, b.h].map(Math.round))
+  // At this width the confirmation takes two lines. It must still replace the progress bar in place.
+  const narrow = async (first, second) => {
+    await app.resize(276, 520)
+    const buttons = [await box(first), await box(second), await box('Add to a list')]
+    await app.resize(390, 844)
+    return buttons
+  }
+  const small = CLIENT === 'web' ? await narrow('Resume from 1:40', 'Play') : null
   const resume = await box('Resume from 1:40'), play = await box('Play'), mark = await box('Mark watched')
   await app.click('Mark watched', 'button'); await app.see('Marked as watched. You were at 1:40.'); await until('the server to have it', async () => (await at())[0])
   assert.deepEqual(await box('Play'), resume); assert.deepEqual(await box('Undo'), play); assert.deepEqual(await box('Mark unwatched'), mark)
+  if (small) assert.deepEqual(await narrow('Play', 'Undo'), small)
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   if (CLIENT === 'web') await app.resize(1280, 720)
   // "Play" where "Resume" was meant.
@@ -1940,9 +1974,33 @@ scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
   // Held still before it lets go, so the list ends where the finger does.
   await app.touch([{ x: 300, y: 600 }, { x: 300, y: 300 }], 200); near(await still(), 300, 2, 'after 300 up')
   await app.touch([{ x: 300, y: 300 }, { x: 300, y: 500 }], 200); near(await still(), 100, 2, 'and 200 down')
+  // The list is still moving while the tap travels to the browser. Take the last card's
+  // position when the finger actually touches down. It must stay there.
+  const stop = async () => {
+    await app.page.evaluate(() => {
+      window.touched = null
+      window.beforeTouch = () => {
+        window.beforeTouch = null
+        const card = [...document.querySelectorAll('button[aria-label^="Film "]')].at(-1)
+        window.touched = [card.getAttribute('aria-label'), card.getBoundingClientRect().y]
+      }
+    })
+    await app.touch([{ x: 300, y: 400 }]); const stopped = await still()
+    await app.see('Documentaries', { role: 'heading' })
+    const [name, y] = await app.page.evaluate(() => window.touched)
+    near((await app.see(name, { role: 'button' })).y, y, 2, name)
+    return stopped
+  }
   // A flick glides on. The touch that stops it opens nothing, and nor did any swipe.
-  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 350 }]); await sleep(100); const gliding = await at(); await app.touch([{ x: 300, y: 400 }]); const stopped = await still()
-  assert.ok(gliding > 360, `a flick of 250 went ${gliding - 100}`); near(stopped, gliding, 150, 'stopped at'); await app.see('Documentaries', { role: 'heading' })
+  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 350 }])
+  await sleep(100) // sleep: how far a flick carries the list in the first tenth of a second
+  const gliding = await at()
+  assert.ok(gliding > 360, `a flick of 250 went ${gliding - 100}`)
+  const stopped = await stop()
+  // A finger that rests before moving can still flick, even if the browser reports just one move.
+  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 532 }], 0, { steps: 1, before: 140 })
+  await until('the list to glide beyond the short flick', async () => await at() > stopped + 78, 5000)
+  await stop()
   for (let i = 0; i < 6; i++) await app.touch([{ x: 300, y: 650 }, { x: 300, y: 150 }])
   await app.see('Film 45', { role: 'button' }); await still(); const c = await app.find('Film 45', 'button'); await app.touch([{ x: c.x + 40, y: c.y + 40 }]); await app.see('Film 45', { role: 'heading' })
 }), 180000)
@@ -1982,4 +2040,11 @@ scenario('APP-36 the arrow keys move through a list, and End and Home scroll it'
 scenario('APP-35 a screen reader hears what went wrong', async () => {
   await signIn(USER, 'wrong'); await app.see('Wrong name or password', { role: 'alert' })
   await home(); await app.fill('Search', 'zzzz'); await app.see('Nothing found', { role: 'status' })
+  if (CLIENT === 'web') {
+    // A second copy in a live region would still tell a screen reader there was no result.
+    const notice = app.page.getByText('Nothing found', { exact: true })
+    assert.equal(await notice.count(), 1)
+    await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
+    assert.equal(await notice.count(), 0)
+  }
 })

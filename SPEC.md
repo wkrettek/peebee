@@ -244,7 +244,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts.json` has every way in which the database was ever laid out, and each is tried. |
+| UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts/` has one file for each way the database was ever laid out, and each is tried. |
 | UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three of these are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
 | UPDATE-1092 | The version before starts with such a copy, put back in its place: see `docs/updating.md`. |
 | UPDATE-1093 | A damaged database is never served. The server says that it is damaged, from when the newest copy is, and the command that puts it back, and stops. |
@@ -724,6 +724,8 @@ Our own apps can talk to our own server in our own way. Jellyfin's way stays who
 |---|---|
 | PROTO-1 | It is off until an administrator turns it on, and stays as it was set after a restart. Only administrators see or change that (`/Peebee/Protocol`). |
 | PROTO-2 | When it is on, the answer to `/UserViews` (or `/Users/ID/Views`, its older address), which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
+| PROTO-3 | A socket that speaks it is asked for at `/socket` with `Sec-WebSocket-Protocol: peebee.1`, and the server says so in its answer. When it is off, or for any other word, the socket is Jellyfin's, as ever. Turning it off closes the sockets that speak it, and no others. |
+| PROTO-4 | A browser opens such a socket with a ticket (`POST /Peebee/Ticket`), so that no sign-in stands in an address. A ticket opens one socket, once, within 30 s, and nothing else. The socket counts as the sign-in that asked for the ticket: it has the same rights and ends with it. A sign-in can have four tickets at a time. When it is off, there are none. |
 
 ## Speed
 
@@ -929,7 +931,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 
 | ID | Behaviour |
 |---|---|
-| APP-10 | Home has a button for each library, then "Continue watching", "Recently added" and "Everything". A row with nothing in it is not shown. "Continue watching" has what was begun, and after it the next episodes. An episode that was begun is in it once. "Recently added" takes a single row. "Playlists" and "Collections" have a button as soon as there is one to see. |
+| APP-10 | Home has a button for each library, then "Continue watching", "Recently added" and "Everything". A row with nothing in it is not shown. With no libraries or titles to show, Home says "Loading libraries…" while it waits and "No libraries available" once the server has answered. "Continue watching" has what was begun, and after it the next episodes. An episode that was begun is in it once. "Recently added" takes a single row. "Playlists" and "Collections" have a button as soon as there is one to see. |
 | APP-1115 | "Playlists" and "Collections" list them by name. Opening one lists what is in it, in its own order, with a film as often as it is in there. It has an address in a browser, and "Back" returns to the others. There is nothing to sort or filter here. |
 | APP-1116 | "Play all" plays a playlist or a collection from its first film to its last, each from its beginning, and a full screen stays full. A show in it stands for all its episodes. After the last one, or after "Back", the list returns. |
 | APP-1117 | "Add to a list" on the page of a film or an episode shows the playlists that this person may change, and for administrators the collections, each with a tick if it is in there. Pressing one puts it in or takes it out at once, and a refusal brings the tick back and says so. A new playlist can be made there, with the film in it. Everybody here can see it, unless "Only I can see it" is on. |
@@ -964,6 +966,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
 | APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
+| APP-12210 | On "Original" a film plays as the file it is, however many bits a second it has, also from a Jellyfin server. So does a song, whatever the quality for films. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
 | APP-28 | If playback fails, "Can't play this" appears with "Back". A black screen is never the only sign. |
 | APP-5321 | If playback fails because the film's file is gone, it says so at once: "This film's file is missing", or the episode's or the song's, and that it may have been moved or deleted, or its drive isn't connected. Every other fault says "Can't play this". "Try again" is there as well, for when the drive is back. |
@@ -1028,7 +1031,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-53 | The browser's Back does what "Back" does, on every screen and out of the player, and Forward undoes it. "Back" in the app also goes back in the browser, so the two never disagree. |
 | APP-54 | Reloading stays on the same library or page, with Back as before. In the player it leads to the film's page, which offers to resume at the last jump even if the server has yet to answer the first. |
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
-| APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
+| APP-56 | On a touch screen, a list follows the finger and glides on after even a short flick until it is touched again. A finger held still before lifting leaves the list where it is. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
 | APP-57 | In the player, a tap brings the controls back. |
 | APP-58 | The first empty box has the focus when a screen that asks who you are opens. After a wrong password the password box has the focus, also on returning to a saved server. In a box, Enter goes on to an empty password, and otherwise signs in. On a button, Enter presses that button, also on the welcome screen. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |

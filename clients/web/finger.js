@@ -16,7 +16,9 @@ export function finger(surface, scrolls, at) {
     const gliding = glide
     halt()
     if (e.pointerType === 'mouse' || !e.isPrimary || !surface.contains(e.target) || e.target.tagName === 'INPUT' || !scrolls()) return
-    down = { id: e.pointerId, x: e.clientX, y: e.clientY, moves: [], going: false }
+    // A short flick can have just one move. Count the starting point towards its speed.
+    const x = e.clientX, y = e.clientY
+    down = { id: e.pointerId, x, y, moves: [{ t: e.timeStamp, x, y }], going: false }
     // It only stops the list.
     if (gliding) { e.stopPropagation(); e.preventDefault() }
   })
@@ -39,18 +41,26 @@ export function finger(surface, scrolls, at) {
     const { going, moves, x, y } = down
     down = null
     if (!going) return
-    // Its speed over the last tenth of a second. A finger that rests first has none.
-    const from = moves.find(m => e.timeStamp - m.t < 100), time = e.timeStamp - from?.t
-    if (!(time > 0)) return
+    // Its speed over the last tenth of a second. A finger that rested before lifting has none.
+    const first = moves.findIndex(m => e.timeStamp - m.t < 100)
+    if (first < 0) return
+    // If only the last move falls in that time, measure it from the point it came from.
+    const from = moves[Math.min(first, moves.length - 2)], time = e.timeStamp - from.t
+    if (time <= 0) return
     let vx = (from.x - x) / time, vy = (from.y - y) / time, last = performance.now()
+    if (Math.hypot(vx, vy) <= SLOW) return
     const step = now => {
-      const by = Math.max(0, Math.min(now - last, 50)), fade = Math.exp(-by / FADE)
+      const by = Math.min(now - last, 50)
+      // The first frame can come at once. Even at SLOW, 2 ms is enough for the wheel
+      // to register a move in sixteenths of a dot, so rounding can't look like the end.
+      if (by < 2) { glide = requestAnimationFrame(step); return }
+      const fade = Math.exp(-by / FADE)
       last = now
       const was = at()
       wheel({ x, y }, vx * by, vy * by)
       vx *= fade; vy *= fade
       // At the end of the list it is over, or the next tap would only stop what nobody sees.
-      glide = Math.hypot(vx, vy) > SLOW && scrolls() && (!by || at() !== was) ? requestAnimationFrame(step) : 0
+      glide = Math.hypot(vx, vy) > SLOW && scrolls() && at() !== was ? requestAnimationFrame(step) : 0
     }
     glide = requestAnimationFrame(step)
   })
