@@ -266,8 +266,6 @@ pub fn Talk.next(mut t: Talk, ready: u64) -> Option<std.bytes.Bytes> {
     .Some(out)
 }
 
-/// Tells one of our own apps that it may talk this way.
-
 /// Whether one of our own apps asks, and may talk this way.
 pub fn with_ours(a: peebee.Ask, st: peebee.State) -> bool { st.settings.talks && a.caller.client.starts_with(OURS) }
 /// Tells it so.
