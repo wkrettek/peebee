@@ -405,6 +405,21 @@ describe('hard days', { concurrency: false }, () => {
     await sleep(58500) // sleep: a minute is how long the server lets anyone wait
     const said = []; for (let n = 60; Date.now() - left < 62000; n = n > 300 ? 20 : n + 41) said.push((await get(all[n])).status); assert.ok(said.length > 4 && said.every(s => s === 200), said.join())
   }))
+  test('HLS-14 who asks for two pieces at once gets both, also when all the ffmpegs were busy', { timeout: 60000 }, () => withServer(async (api, server) => {
+    await scan(api, 'the films', async () => (await api.movie('Long Drift'))?.RunTimeTicks > 0)
+    const { Id } = await api.movie('Long Drift'), DeviceProfile = { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }] }
+    const busy = () => { try { return execFileSync('pgrep', ['-P', `${server.proc.pid}`, 'ffmpeg'], { encoding: 'utf8' }).trim().split('\n').map(Number) } catch { return [] } }, lines = (t, base) => t.split('\n').filter(l => l && l[0] !== '#').map(l => new URL(l, base))
+    const viewer = async () => {
+      const { json } = await api.post(`/Items/${Id}/PlaybackInfo?userId=${api.userId}`, { DeviceProfile, EnableDirectPlay: false, AllowVideoStreamCopy: false }), master = new URL(json.MediaSources[0].TranscodingUrl, api.url), [main] = lines(await (await fetch(master)).text(), master)
+      return { session: json.PlaySessionId, all: lines(await (await fetch(main)).text(), main) }
+    }
+    // Six viewers whose ffmpegs stand still, so that none has a piece to spare.
+    const six = [], gone = new AbortController()
+    for (let i = 0; i < 6; i++) { const v = await viewer(), before = new Set(busy()); six.push(v); fetch(v.all[100], { signal: gone.signal }).catch(() => {}); process.kill(await until('its ffmpeg', () => busy().find(p => !before.has(p)), 5000), 'SIGSTOP') }
+    const { all } = await viewer(), asked = []; for (const n of [200, 201]) { asked.push(within(10000, fetch(all[n]))); await sleep(100) } // sleep: in this order
+    await api.call('DELETE', `/Videos/ActiveEncodings?deviceId=${api.device}&playSessionId=${six[0].session}`)
+    assert.deepEqual((await Promise.all(asked)).map(r => r.status), [200, 200]); gone.abort()
+  }))
   test('HLS-1340 the check of what the graphics chip can do', async () => {
     const [bin] = Server.prototype.command.call({ dir: tmpdir(), port: 1 }), left = () => readdirSync('/tmp').filter(n => n.includes('peebee-check')), before = left()
     const p = spawn(bin, ['--check-video'], { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', bad = ''; p.stdout.on('data', d => { out += d }); p.stderr.on('data', d => { bad += d })
