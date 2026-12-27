@@ -69,3 +69,17 @@ I changed the password in Settings, signed out and tried the old one. The name s
 | ![Password changed](family-changed.png) | ![Old password refused](family-old.png) | ![The new password works](family-new.png) | ![The same two films in the app](family-linux.png) |
 
 I recorded the 40 steps again, aiming at ten frames a second. Across the 851 frames I saw [a moment with nothing below the top bar](family-wait.png) on the way back in at 1024. The titles were in the next frame. When I repeated the phone walk without giving Junior any library, [the blank screen stayed](family-none.png). I could not tell whether to keep waiting. This was a local development build with #677, #682 and #686 together. All the accounts, films and passwords were made for this walk.
+
+## A home with no libraries
+
+I repeated the walk with all three library switches off. With the change the app says when it is still waiting for the libraries, then explains why there are none. Junior is told whom to ask. An administrator with a new server sees where to add the first library. The same Search as before still has its own answer.
+
+| Before | After, same account and size |
+| --- | --- |
+| ![Blank under the top bar](family-none.png) | ![No libraries available and whom to ask](home-help.png) |
+
+| 1024 × 768 | 1440 × 900 | Linux 1280 × 720 |
+| --- | --- | --- |
+| ![Narrow browser](home-help-tablet.png) | ![Wide browser](home-help-wide.png) | ![Linux app](home-help-linux.png) |
+
+I looked through 521 frames at the same four widths as before. No title from the administrator's library showed up for Junior.
