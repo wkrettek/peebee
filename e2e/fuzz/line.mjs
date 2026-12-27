@@ -63,7 +63,8 @@ while (Date.now() < end && finds < 5) {
   rounds++; did.length = 0; bad = 0
   person = new Person(url); let app
   try {
-    app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
+    app = await person.open(); app.ctx?.on('page', p => p.close().catch(() => {})) // GitHub's page would lie over the app.
+    await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
     bad = pick([2, 4, 10])
     if (inFilm) {
       await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Deep Trench', 'button'); await app.click('Play', 'button'); await sleep(pick([300, 3000]))
@@ -95,11 +96,11 @@ while (Date.now() < end && finds < 5) {
     bad = 0; note('the line is good again'); await sleep(3500)
     // Home, from wherever this is, and a film that plays.
     for (let n = 0; n < 12 && !(await app.find('Movies', 'button')); n++) {
-      await app.check(); const all = await app.controls(), b = all.find(c => c.name === 'Back' && c.role === 'button'), again = all.find(c => c.name === 'Try again')
+      await app.check(); const all = await app.controls(), b = all.find(c => ['Back', 'Cancel', 'Close'].includes(c.name) && c.role === 'button'), again = all.find(c => c.name === 'Try again')
       if (all.some(c => c.name === 'Password')) { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button') } else if (b ?? again) await app.clickAt((b ?? again).x + 5, (b ?? again).y + 5)
       await sleep(700)
     }
-    await app.see('Movies', { role: 'button' }); await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click(inFilm ? 'Deep Trench' : 'Red Tide', 'button'); await app.click((await app.see('Play', { role: 'button' })).name, 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    await app.see('Movies', { role: 'button' }); await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click(inFilm ? 'Deep Trench' : 'Red Tide', 'button'); await app.click((await app.see('Play', { role: 'button' })).name, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); note('the last film plays')
     const from = await app.position(); await sleep(3000); if (await app.position() <= from) wrong('a film stands still on a good line')
     await app.check()
   } catch (e) { wrong(`${e.message}\n  on the screen: ${(await app?.text().catch(() => []))?.join(' | ').slice(0, 400)}`) } finally { await person.leave() }

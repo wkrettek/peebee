@@ -257,7 +257,8 @@ fn Round.play(mut r: Round) -> str needs { std.sys.Stdio } {
             if !(s.y > -1.0e9 && s.y < 1.0e9 && s.h >= 0.0) { return "\"${short(s.name)}\" (${s.role}) is at ${s.y} and ${s.h} high at step $step on ${where_in(a)}" }
         }
         let out = a.screen() is .SignIn | .Welcome | .Home
-        if !out && !seen.any({ s => s.name == "Back" }) { return "no way back at step $step from ${where_in(a)}" }
+        // A question over the screen is left with "Cancel" or "Close".
+        if !out && !seen.any({ s => s.name == "Back" || s.name == "Cancel" || s.name == "Close" }) { return "no way back at step $step from ${where_in(a)}: ${std.text.join(seen.map({ s => s.name.clone() }), " | ")}" }
     }
     // Once everything has been answered, it has to come to rest.
     let left: u64 = 400 + r.asked.len()
