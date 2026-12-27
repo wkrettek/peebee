@@ -1059,7 +1059,7 @@ scenario('APP-2020 a film that breaks off is over, and not watched', async () =>
   const dir = mkdtempSync(join(tmpdir(), 'broken-')), d = join(dir, 'Half Moon (2004)'), f = join(d, 'Half Moon (2004).mkv'); mkdirSync(d)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=12:d=400', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=400', '-c:v', 'mpeg4', '-c:a', 'aac', f]); const b = readFileSync(f); writeFileSync(f, b.subarray(0, Math.floor(b.length * 0.45)))
   try {
-    assert.equal((await addLibrary(api, 'Broken', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Half Moon')).TotalRecordCount === 1); const { Id } = (await api.items('recursive=true&searchTerm=Half Moon')).Items[0]
+    assert.equal((await addLibrary(api, 'Broken', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Half Moon')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Half Moon')).Items[0]
     await api.watchTo(Id, 160); await home(); await app.click('Broken', 'button'); await app.see('Back', { role: 'button' }) // The first page has a Half Moon too.
     await app.click('Half Moon', 'button'); await app.click('Resume from 2:40', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button')
     await app.gone('Pause', 25000); await until('the server to know', async () => (await api.state(Id)).PlaybackPositionTicks > 171e7, 5000); const s = await api.state(Id); assert.equal(s.Played, false); assert.ok(s.PlaybackPositionTicks < 200e7, `${s.PlaybackPositionTicks / 1e7} s`)
