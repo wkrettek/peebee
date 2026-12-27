@@ -162,7 +162,8 @@ test "long titles break into lines, and none is lost without a sign" {
         assert std.text.join(wrap(mut v, "東京の長い一日東京の長い一日東京の長い一日", f, room, 9), "") == "東京の長い一日東京の長い一日東京の長い一日"
         let cut = wrap(mut v, "one of the longest names there ever was", f, room, 2)
         assert cut.len() == 2 && cut[1].ends_with("…")
-        for l in cut { assert v.measure_text(l, f) <= room }
+        // By our own letters: here `ui` only counts them, and takes each for as wide as the next.
+        for l in cut { assert width(mut v, l, f) <= room }
     })
 }
 

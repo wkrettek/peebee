@@ -86,6 +86,8 @@ pub struct Player {
     pub failed: bool = false
     /// Its file isn't on the server any more, or not now.
     pub missing: bool = false
+    /// Whether the server was asked for it.
+    looked: bool = false
     /// The place that is lost by starting over.
     before: Option<Lost> = .None
     /// Whether the host has been given something to play.
@@ -349,7 +351,12 @@ fn App.mute(mut a: App, on: bool) {
 fn App.file_path(a: App) -> str { "/${if a.player.song { "Audio" } else { "Videos" }}/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}" }
 
 /// Asks whether the file is there, as a player only says that something went wrong.
-fn App.look_for_file(mut a: App) { a.ask(.There { item: a.player.item.clone() }, "HEAD", a.file_path(), "") }
+/// Once is enough. What the player needs goes first.
+fn App.look_for_file(mut a: App) {
+    if a.player.looked { return }
+    a.player.looked = true
+    a.ask(.There { item: a.player.item.clone() }, "HEAD", a.file_path(), "")
+}
 fn App.looked_for_file(mut a: App, item: str, status: u64) {
     if status != 404 || !a.player.open || a.player.item != item { return }
     a.player.missing = true
@@ -377,6 +384,7 @@ fn App.play_again(mut a: App) {
     a.player.told = false
     a.player.failed = false
     a.player.missing = false
+    a.player.looked = false
     a.player.started = false
     a.player.converted = false
     a.player.encoded = false
@@ -394,7 +402,6 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
     if now is .Failed {
-        a.look_for_file()
         if a.player.direct || a.player.repacked && !a.player.encoded {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
@@ -404,6 +411,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             a.player.started = false
             a.ask_stream()
         } else { a.cannot_play() }
+        a.look_for_file()
         return
     }
     if at >= 0.0 { a.player.at = at }
@@ -1060,7 +1068,7 @@ fn tongue(p: Player, mut v: ui.View<Msg>) {
 fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     // Beside the other buttons, or in a narrow window below them.
-    let wide = v.width() >= 720.0
+    let wide = v.width() >= 780.0
     let at = p.drag ?? p.at
     v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         time(mut v, "now", clock(ticks(at)), t)
