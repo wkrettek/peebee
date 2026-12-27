@@ -14,6 +14,8 @@ These two views show the same film at 320 pixels wide. Once you’ve started wat
 
 [Resume at 390 pixels](532/resume-390.png) · [Linux at 480 pixels](532/linux-resume-480.png) · [Widescreen](591/after-native-film-1280.png) · [Episode](591/after-web-episode-1024.png)
 
+Even a long saved time stays readable. [At 300 pixels](532/long-time-300.png), Play moves down a row. [At 320 pixels](532/long-time-320.png) and [in landscape](532/long-time-568.png), both buttons fit side by side.
+
 ### Undo a watched film
 
 Mark watched replaces the progress bar with your saved time. Play takes the place of Resume and Undo goes where Play was. Tap Undo and you can pick up at 2:40.
