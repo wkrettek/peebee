@@ -392,7 +392,7 @@ pub struct App {
     pub note: str = ""
     /// The requests to repeat when "Try again" is pressed. While there are any, the note stays.
     failed: Vec<Waiting> = []
-    /// Whether some of them got no answer at all, how often the server was asked since whether it is back, and whether
+    /// Whether some of them never got to the server, how often the server was asked since whether it is back, and whether
     /// it is about to be asked again. See `find.blood`.
     away: bool = false, tries: u64 = 0, dozing: bool = false
     /// Whether something came while a film was open that the page below has to ask about.
@@ -894,6 +894,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else {
             a.note = "Server error ($status)"
             a.failed.push(w)
+            // A proxy in front says so while the server starts again.
+            if status >= 502 && status <= 504 { a.away = true }
         }
         return
     }
