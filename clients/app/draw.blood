@@ -283,39 +283,38 @@ fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
 
 /// The line across the top of every screen after signing in.
 pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
-    // Beside "Back".
-    let font = TITLE_FONT
+    let first = a.screens.len() == 1
     let fills = a.player.open && a.host.windowed
     let (full, full_short) = if a.full { ("Leave full screen", "Leave") } else { ("Full screen", "Full screen") }
-    let taken = if fills { button_width(mut v, if v.width() < NARROW { full_short } else { full }) + BESIDE } else { 0.0 }
-    // Beside a film that failed it is under the message.
     let tells = a.reports() && !a.player.failed
-    if tells { taken += button_width(mut v, if v.width() < NARROW { FEEDBACK } else { BUTTON }) + BESIDE }
-    if a.screens.len() == 1 { taken += button_width(mut v, "Settings") + BESIDE }
-    let back = if a.screens.len() > 1 { button_width(mut v, "Back") + BESIDE } else { 0.0 }
-    // Over a film, a long title may not hide the picture.
-    let lines = wrap(mut v, title, font, std.num.max(v.width() - 2.0 * EDGE - back - taken - 4.0, 60.0), if a.player.open && v.width() < NARROW { 2 } else { 5 })
-    let first = a.screens.len() == 1
-    v.row("top", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+    let gap: f32 = if v.width() < 360.0 { 8.0 } else { BESIDE }
+    let room = v.width() - 2.0 * EDGE
+    let beside = room - 2.0 * gap - button_width(mut v, if first { "Settings" } else { "Back" })
+    if tells { beside -= button_width(mut v, if v.width() < NARROW { FEEDBACK } else { BUTTON }) + gap }
+    if fills { beside -= button_width(mut v, if v.width() < NARROW { full_short } else { full }) + gap }
+    let below = !title.is_empty() && width(mut v, title, TITLE_FONT) > beside
+    v.row("top", ui.Box { gap, align: .Center }) { mut v =>
         if a.screens.len() > 1 {
             v.key(.Escape, ui.Mods {}, if a.full && a.player.open { Msg.FullScreen } else { Msg.Back })
             button(mut v, "back", "Back", .Back)
         }
-        if title.is_empty() {} else if lines.len() == 1 { heading(mut v, "title", title) } else {
-            v.col("title", ui.Box { w: .Hug }) { mut v =>
-                // The whole of it is the heading, and the lines are only how it looks.
-                v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-                v.describe(0, HEADING)
-                for n in 0..lines.len() {
-                    say(mut v, "line-$n", lines[n], ui.Style { font })
-                    v.decorative()
-                }
-            }
-        }
+        if !title.is_empty() && !below { heading(mut v, "title", title) }
         v.space()
         if tells { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
         if fills { short_button(mut v, "full", full, full_short, .FullScreen) }
         if first { button(mut v, "settings", "Settings", .OpenSettings) }
+    }
+    if below {
+        // A long name gets the full width instead of breaking between the two buttons.
+        let lines = wrap(mut v, title, TITLE_FONT, room, 5)
+        v.col("title", ui.Box { w: .Fill }) { mut v =>
+            v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, HEADING)
+            for n in 0..lines.len() {
+                say(mut v, "line-$n", lines[n], ui.Style { font: TITLE_FONT })
+                v.decorative()
+            }
+        }
     }
 }
 

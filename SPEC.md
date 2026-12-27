@@ -971,7 +971,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-31 | Every control has a name and a role that a screen reader can read. |
 | APP-32 | It is usable from 480 × 640 to 1920 × 1080: no control is cut off or out of reach. |
 | APP-33 | However long a list is, the Tab key reaches all of it, and the list moves along so that the focused control is in view. "Back" returns the focus to the control that was used to leave. |
-| APP-34 | Keep the whole label on a button. Move buttons that do not fit to the next row. If one label is wider than the window, wrap it inside the button and keep its full name for screen readers. |
+| APP-34 | Keep the whole label on a button. Move buttons that do not fit to the next row. If one label is wider than the window, wrap it inside the button and keep its full name for screen readers. A page title that cannot fit beside Back moves below the controls. |
 | APP-35 | A screen reader is told when something goes wrong or a search finds nothing, without having to look for it. |
 | APP-36 | In a list, the arrow keys move the focus to the film above, below or beside it, across the headings between rows, as in Jellyfin's TV layout. End and Home scroll to the end and the start and leave the focus where it is, as in both its layouts. The next arrow or Tab goes on from there and brings it back into view. In the search box these keys move the caret. |
 

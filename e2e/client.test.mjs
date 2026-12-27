@@ -1482,6 +1482,9 @@ scenario('APP-34 names on controls keep their shape', manyFilms(async () => {
   const c = await app.see(LONG, { role: 'button' }); assert.ok(c.x >= 0 && c.x + c.w <= width, `the long name is ${c.w} wide, at ${c.x}`)
   const short = await app.see('Documentaries', { role: 'button' })
   assert.ok(c.h > short.h + 12, `no room to wrap the name in ${c.h} points`)
+  await app.click(LONG, 'button')
+  const title = await app.see(LONG, { role: 'heading' }), back = await app.see('Back', { role: 'button' })
+  assert.ok(title.y >= back.y + back.h, 'a long title should have its own row')
 }), 180000)
 scenario('APP-36 the arrow keys move through a list, and End and Home scroll it', manyFilms(async () => {
   // The one with the focus can be out of the window until the list has moved.
