@@ -1,5 +1,5 @@
-/// "Something is wrong": two presses and a sentence, from any screen. The server passes it on, as `/Peebee/Report` in SPEC.md
-/// says. Without the tick only the sentence and the version go out, and nothing else is even gathered.
+/// "Something is wrong": two presses and a sentence, from any screen. At a Jellyfin the app prepares a GitHub draft.
+/// At Peebee the server passes it on. Without the tick only the sentence and the version go out, and nothing else is even gathered.
 namespace peebee.app
 
 /// Where a report is.
@@ -62,16 +62,21 @@ fn App.ask_reports(mut a: App) {
     a.report.asked = true
     a.ask(.Reports, "GET", "/Peebee/Report", "")
 }
-/// A server without this, such as Jellyfin, says 404. Then there is no button, and nobody is told.
+/// Jellyfin has no report endpoint. A Peebee administrator switching reports off is different.
 fn App.got_reports(mut a: App, status: u64, body: str) {
     a.report.to = ""
-    if status == 0 { a.report.asked = false } else { a.ours = status == 200 }
-    if status != 200 { return }
-    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
-    if !truth(v, "On") { return }
-    a.report.to = text(v, "To")
-    a.report.able = truth(v, "Token")
-    for old in a.likes.unsent { a.ask(.Resent { body: old.clone() }, "POST", "/Peebee/Report", old) }
+    if status == 0 { a.report.asked = false; return }
+    a.ours = status == 200
+    if status == 404 {
+        a.report.to = "wkrettek/peebee"
+    } else {
+        if !a.ours { return }
+        let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
+        if !truth(v, "On") { return }
+        a.report.to = text(v, "To")
+        a.report.able = truth(v, "Token")
+        for old in a.likes.unsent { a.ask(.Resent { body: old.clone() }, "POST", "/Peebee/Report", old) }
+    }
     if a.host.crashed && !a.report.to.is_empty() && !a.player.open {
         a.host.crashed = false
         a.open_report()
@@ -107,7 +112,7 @@ fn App.close_report(mut a: App) {
 }
 
 fn App.set_up_reports(mut a: App) {
-    if !a.report.open || !a.me.admin { return }
+    if !a.ours || !a.report.open || !a.me.admin { return }
     a.report.stage = if a.report.stage is .Token { .Writing } else { .Token }
     a.report.token.set("")
     a.report.said = ""
@@ -116,7 +121,7 @@ fn App.set_up_reports(mut a: App) {
 /// Gives the token to the server, which never shows it again. The app forgets it at once.
 fn App.keep_token(mut a: App, gone: bool) {
     let token = a.report.token.value.trim().clone()
-    if a.report.stage != .Token || !gone && token.is_empty() { return }
+    if !a.ours || a.report.stage != .Token || !gone && token.is_empty() { return }
     a.report.token.set("")
     a.ask(.Token { gone }, "POST", "/Peebee/Report/Settings", "{\"Token\":${std.json.encode<str>(if gone { "" } else { token })}}")
 }
@@ -138,17 +143,22 @@ fn App.gather(mut a: App, after: After) {
 /// The host's part is here, and the rest is gathered now.
 fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move screen: str, move driver: str) {
     let after = std.mem.replace(mut a.report.after, .Nothing)
-    if !a.report.open { return }
+    if !a.report.open || after == .Nothing { return }
     // The same one until it is sent, so that it can't become two.
     if a.report.id.is_empty() { a.report.id = id }
     let (id, words, build) = (a.report.id.clone(), a.report.words.value.trim().clone(), a.host.version.clone())
-    let body = if !a.likes.details { std.json.encode<Short>(Short { id, text: words, details: false, app: Build { build } }) } else {
+    let body = if !a.likes.details {
+        if !a.ours { return a.draft(after, words, .None) }
+        std.json.encode<Short>(Short { id, text: words, details: false, app: Build { build } })
+    } else {
         let p = a.player
         let page = match a.screen() { .Player => "player", .SignIn | .Welcome | .Moving => "sign-in", .Home => "home", .Library { .. } => "library", .Page { .. } | .InLists { .. } => "film", .People | .Person { .. } => "people", .AddLibrary | .Plugins | .Settings => "settings" }
         let item = match a.screen() { .Player => p.item.clone(), .Page { id: of } => of.clone(), _ => "" }
         let doing = if !p.open { "" } else { "${if p.missing { "file missing" } else if p.failed { "can't play" } else if p.waiting { "loading" } else if a.report.was { "playing" } else { "paused" }} at ${p.at.to_i64()} s of ${p.length.to_i64()}" }
         let method = if !p.open || !p.started { "" } else if p.direct { "as it is" } else if p.repacked { "repacked" } else { "converted" }
-        std.json.encode<Long>(Long { id, text: words, details: true, item, app: Facts { name, build, system, screen, driver, page, player: doing, method, crash: if a.report.crash { "ended by itself" } else { "" } } })
+        let facts = Facts { name, build, system, screen, driver, page, player: doing, method, crash: if a.report.crash { "ended by itself" } else { "" } }
+        if !a.ours { return a.draft(after, words, .Some(facts)) }
+        std.json.encode<Long>(Long { id, text: words, details: true, item, app: facts })
     }
     match after {
         .Show => a.ask(.Preview, "POST", "/Peebee/Report/Preview", body)
@@ -158,6 +168,29 @@ fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move
         }
         .Nothing => {}
     }
+}
+/// A draft has no item ID, report ID or server data. Preview and Send use the same text.
+fn App.draft(mut a: App, after: After, words: str, facts: Option<Facts>) {
+    let body = if words.is_empty() { "" } else { "$words\n\n" }
+    body.push("Peebee app ${a.host.version}")
+    if facts is .Some(f) {
+        body.push("\nPage: ${f.page}\nScreen: ${f.screen}")
+        // The browser's full user agent can include a device name.
+        if f.name == "Linux" { body.push("\nSystem: ${f.system}\nDriver: ${f.driver}") } else { body.push("\nWeb") }
+        if !f.player.is_empty() { body.push("\nPlayer: ${f.player} ${f.method}") }
+        if !f.crash.is_empty() { body.push("\n${f.crash}") }
+    }
+    if after == .Show { a.report.preview = body; return }
+    let title = if words.is_empty() { BUTTON } else { words[0..words.floor_char_boundary(std.num.min(80, words.len()))].clone() }
+    let url = "https://github.com/wkrettek/peebee/issues/new?labels=from%20the%20app&title="
+    std.url.encode_component(mut url, title)
+    let full = "$url&body="
+    std.url.encode_component(mut full, body)
+    let long = full.len() > 8000
+    a.report.url = if long { url } else { full }
+    if long { a.report.copy = body }
+    a.report.stage = .Open { words: "Review the draft in your browser and submit it on GitHub.", long }
+    a.open_page()
 }
 fn App.got_preview(mut a: App, status: u64, body: str) {
     if !a.report.open { return }
@@ -213,13 +246,13 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     caption(mut v, "words-are", "What went wrong?", t)
                     v.text_field("words", "What went wrong?", r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
-                    lines(mut v, "goes", "It goes to github.com/${r.to}. Whoever can open that page can read it.", small, room)
+                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Whoever can open that page can read it." } else { "Send opens a draft at github.com/${r.to}. You submit it there. Anyone with access can read it." }, small, room)
                     v.row("do", ui.Box { gap: BESIDE }) { mut v =>
                         kind_button(mut v, "send", if r.stage is .Sending { "Sending…" } else { "Send" }, ui.kit.ButtonStyle { kind: .Primary, disabled: r.stage is .Sending }, "", .SendReport)
                         button(mut v, "show", "Show what is sent", .ShowReport)
                         button(mut v, "close", "Cancel", .CloseReport)
                     }
-                    if a.me.admin { button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, .SetUpReports) }
+                    if a.ours && a.me.admin { button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, .SetUpReports) }
                     if !r.said.is_empty() {
                         say(mut v, "kept", r.said, ui.Style { font: small })
                         v.describe(0, STATUS)

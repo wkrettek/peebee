@@ -1090,7 +1090,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Subtitles => a.next_subtitle()
         .WriteReport => a.open_report()
         .CloseReport => a.close_report()
-        .ReportWords(c) => { let _ = a.report.words.apply_change(c) }
+        .ReportWords(c) => { let _ = a.report.words.apply_change(c); a.report.preview = "" }
         .ReportDetails => {
             a.likes.details = !a.likes.details
             a.report.preview = ""
