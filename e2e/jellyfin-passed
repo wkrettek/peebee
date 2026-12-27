@@ -250,7 +250,7 @@ def55b34d38113a6 LIMIT-10 only certain devices
 0baa96e0767e231e DIFF-807 wrong passwords lock nobody out
 0394829bb02fb56e LIMIT-2 switching someone off
 302bc3922cad3657 LIMIT-6 films without a rating
-ec45c67bd134707a LIST-1 LIST-2 making and changing a playlist
+1bb75cabc2caf9df LIST-1 LIST-2 making and changing a playlist
 e8ae30b5fc9874ba LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it
 dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
 bc23c010d7bb4584 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting

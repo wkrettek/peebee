@@ -2571,7 +2571,10 @@ describe('playlists and collections', 60000, ({ test, before, after }) => {
     assert.equal((await kid.del(`/Playlists/${list}/Items?entryIds=${red},${eps.map(x => x.Id)}`)).status, 204); assert.deepEqual(await inside(kid), ['A Green Sea', 'Blue Reef', 'Long Drift'])
     const move = async to => { assert.equal((await kid.post(`/Playlists/${list}/Items/${blue}/Move/${to}`)).status, 204); return (await inside(kid)).indexOf('Blue Reef') }; assert.deepEqual([await move(0), await move(2), await move(1), await move(3)], [0, 2, 1, 2])
     assert.deepEqual([(await kid.post(`/Playlists/${list}/Items/${NOWHERE}/Move/0`)).status, (await kid.post(`/Playlists/${NOWHERE}/Items?ids=${red}`)).status, (await kid.post('/Playlists', { Ids: [red] })).status, (await kid.post('/Playlists', { Name: 'x', Ids: [NOWHERE], UserId: kid.userId })).status, (await kid.post('/Playlists', { Name: 'x', Ids: [red], UserId: pal.userId })).status], [204, 404, 400, 400, 403])
-    const quick = (await kid.post(`/Playlists?name=Quick&ids=${red},${eps[0].SeasonId}&mediaType=Video`)).json.Id; assert.deepEqual(await inside(kid, quick), ['Red Tide', ...e.slice(0, 2)]); assert.equal((await kid.del(`/Items/${quick}`)).status, 204)
+    const quick = (await kid.post(`/Playlists?name=Quick&ids=${red},${eps[0].SeasonId}&mediaType=Video`)).json.Id; assert.deepEqual(await inside(kid, quick), ['Red Tide', ...e.slice(0, 2)])
+    // Jellyfin can write the playlist back after deleting it if it is still making its picture.
+    if (TARGET === 'jellyfin') await until('the playlist picture', async () => (await kid.item(quick)).ImageTags?.Primary)
+    assert.equal((await kid.del(`/Items/${quick}`)).status, 204); assert.ok(!(await lists(kid)).includes('Quick'))
   })
   test('LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it', async () => {
     assert.deepEqual([await inside(pal), await add(pal, red), await add(api, red), await share(pal, pal, true), (await pal.get(`/Playlists/${list}/Users`)).status, (await pal.post(`/Playlists/${list}`, { Name: 'x' })).status], [await inside(kid), 403, 403, 403, 403, 403])
