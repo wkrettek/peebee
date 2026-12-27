@@ -4,7 +4,7 @@
 /// must never stop, never show nothing, always leave a way on, and never ask without end.
 namespace peebee.odd
 
-priv const USAGE: str = "usage: odd [--seed N] [--for SECONDS] [--round N] [--truth 1]   (--round repeats one, and says what happens; --truth has a server that is slow, but honest)"
+priv const USAGE: str = "usage: odd [--seed N] [--for SECONDS] [--round N] [--truth 1] [--servers 1]   (--round repeats one, and says what happens; --truth has a server that is slow, but honest; --servers has several)"
 
 struct Asked { id: u64, url: str }
 
@@ -345,6 +345,7 @@ pub fn main() -> u8 {
         let args = std.os.args()
         let (seed, seconds, only): (u64, u64, Option<u64>) = (1, 10, .None)
         let truth = false
+        let servers = false
         let i: u64 = 0
         while i + 1 < args.len() {
             let n = std.num.parse_u64(args[i + 1]) ?? 0
@@ -353,6 +354,7 @@ pub fn main() -> u8 {
                 "--for" => seconds = n
                 "--round" => only = .Some(n)
                 "--truth" => truth = n == 1
+                "--servers" => servers = n == 1
                 _ => {
                     std.sys.Stdio.eprintln(USAGE)
                     return 2
@@ -366,7 +368,7 @@ pub fn main() -> u8 {
             // Before it starts, because one that stops the program can't say so afterwards.
             std.sys.Stdio.eprintln("round $n")
             let r = Round { rng: std.rand.seeded(seed * 1_000_003 + n), say: only is .Some(_) }
-            let wrong = if truth { r.truth() } else { r.play() }
+            let wrong = if servers { r.servers() } else if truth { r.truth() } else { r.play() }
             if !wrong.is_empty() {
                 bad += 1
                 std.sys.Stdio.eprintln("wrong $wrong")

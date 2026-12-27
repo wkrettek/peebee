@@ -1085,11 +1085,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.password.open => a.password = PasswordForm {}
         .SignOut => {
             // The token goes from here at once, whether or not the server can be told.
-            a.ask(.Ignored, "POST", "/Sessions/Logout", "")
+            let (sure, who) = (a.trusts(), a.me.clone())
+            if sure { a.ask(.Ignored, "POST", "/Sessions/Logout", "") }
             let told = std.mem.take(mut a.todo)
             a.host.trail = []
             a.leave("")
             for d in told { a.todo.push(d.clone()) }
+            // The connection broke just now. The server hears of it if it is still the same one.
+            if !sure { a.knock(.CheckLogout { profile: who.clone() }, who.server, PATIENT) }
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
