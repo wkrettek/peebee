@@ -613,9 +613,10 @@ fn App.authorization(a: App, key: str) -> str {
 /// Sends a request to the server, with the sign-in if there is one.
 fn App.post(mut a: App, move w: Waiting) {
     let auth = a.authorization(a.me.token)
-    // A missing answer must not hold up the next place. A jump can go ahead of an ordinary
+    // A missing answer must not hold up the next place for long. But what takes longer than this is broken off, so a
+    // server far away needs time to be reached and to answer. A jump can go ahead of an ordinary
     // report. Ignore the old answer so it cannot let another request through too soon.
-    let within: u64 = if w.place() { 300 } else { 0 }
+    let within: u64 = if w.place() { 2000 } else { 0 }
     let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone(), within }
     if w.want is .Jumped && a.turn.is_empty() { a.waiting.retain { x => !(x.want is .Playing) } }
     // Of two places waiting their turn, only the last matters. Otherwise a window that
