@@ -295,7 +295,7 @@ fn App.doze(mut a: App) {
     a.dozing = true
     let wait = FIRST_WAIT
     for _ in 0..std.num.min(a.tries, 5) { wait = std.num.min(wait * 2, LONGEST_WAIT) }
-    a.todo.push(.Wake { after: wait + a.last_id * 97 % 500 })
+    a.todo.push(.Wake { id: WAKE_BACK, after: wait + a.last_id * 97 % 500 })
 }
 
 /// One small question for all that failed.

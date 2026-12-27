@@ -223,7 +223,7 @@ test "a change that got no answer isn't sent again by itself" {
     for _ in 0..12 {
         for d in a.take() { match d {
             .Fetch { id, method, .. } => { a.hear(.Reply { id, status: 0, body: "" }); if method == "POST" { sent += 1 } }
-            .Wake { after } => { waits.push(after); a.hear(.Awake) }
+            .Wake { after, .. } => { waits.push(after); a.hear(.Awake { id: 0 }) }
             _ => {}
         } }
     }
@@ -238,7 +238,7 @@ test "a change that got no answer isn't sent again by itself" {
                 if url.ends_with("/Mine") { read += 1 }
                 a.hear(.Reply { id, status: 200, body: if url.ends_with(ABOUT) { r#"{"Id":"x","ProductName":"Jellyfin Server","ServerName":"s","Version":"1"}"# } else { "{\"Items\":[]}" } })
             }
-            .Wake { .. } => a.hear(.Awake)
+            .Wake { .. } => a.hear(.Awake { id: 0 })
             _ => {}
         } }
     }
