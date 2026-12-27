@@ -320,8 +320,8 @@ fn App.got_stream(mut a: App, v: std.json.Value) {
         if s.get_view("MediaStreams") is .Some(streams) {
             for i in 0..streams.len() {
                 let .Some(t) = streams.at_view(i) else { continue }
-                let from = text(t, "DeliveryUrl")
-                if text(t, "Type") != "Subtitle" || from.is_empty() { continue }
+                let from = words_of(t)
+                if from.is_empty() { continue }
                 let track = Track { index: number(t, "Index"), name: text(t, "DisplayTitle"), url: from, language: text(t, "Language") }
                 // The button turns on the one the film is marked with first, then the others.
                 if track.index == usual { first.push(track) } else { others.push(track) }
@@ -858,6 +858,11 @@ fn App.next_subtitle(mut a: App) {
     a.tell_now(.Ignored)
 }
 
+/// Where the words of a subtitle are, or empty if it has none. One with styles, such as ASS, is asked for without them.
+fn words_of(t: view std.json.Value) -> str {
+    if text(t, "Type") == "Subtitle" { text(t, "DeliveryUrl").replace("/Stream.ass?", "/Stream.vtt?").replace("/Stream.ssa?", "/Stream.vtt?") } else { "" }
+}
+
 /// Asks for the words of the subtitle that is on.
 fn App.fetch_cues(mut a: App) {
     let url = if a.player.track is .Some(i) { a.player.tracks[i].url.clone() } else { "" }
@@ -905,7 +910,7 @@ pub fn read_vtt(body: str) -> Vec<Cue> {
             inside = false
         } else if inside {
             let more = plain(l)
-            if !more.is_empty() { words = if words.is_empty() { more } else { "$words\n$more" } }
+            if !more.is_empty() && !is_drawing(more) { words = if words.is_empty() { more } else { "$words\n$more" } }
         } else {
             let sides = l.split("-->")
             if sides.len() != 2 { continue }
@@ -921,6 +926,21 @@ pub fn read_vtt(body: str) -> Vec<Cue> {
         }
     }
     out
+}
+
+/// Whether a line only says how to draw a shape, as in ASS: "m 0 0 l 100 0 100 100". The servers leave those between the words.
+fn is_drawing(l: str) -> bool {
+    let words: i64 = 0
+    for p in l.split(" ") {
+        if p.is_empty() { continue }
+        words += 1
+        if words == 1 && p != "m" { return false }
+        match p {
+            "m" | "n" | "l" | "b" | "s" | "p" | "c" => {}
+            _ => { let _ = std.num.parse_f64(p) catch { _ => return false } }
+        }
+    }
+    words > 2
 }
 
 /// "01:02:03.500" or "02:03.500" in seconds.
