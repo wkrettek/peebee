@@ -1,0 +1,58 @@
+/// Until there is a button to press, nothing else tests this (#328). It guards people's rights and places.
+namespace peebee.app
+
+/// Somebody who took `f1` along, and another person who did too.
+fn traveller() -> App {
+    let film = "{\"Id\":\"f1\",\"Type\":\"Movie\",\"RunTimeTicks\":36000000000,\"CanDownload\":true}"
+    let one = Packed { id: "f1", folder: "s1-u1", film, source: "{\"Id\":\"f1\",\"SupportsDirectPlay\":true}", whole: true }
+    let other = Packed { folder: "s1-u2", ..one.clone() }
+    let a = App.start(Host { server: "", client: "Test", device: "box", device_id: "d1", version: "1", saved: "", readies: true, along: true, bag: std.json.encode<Bag>(Bag { films: [one, other] }) })
+    a.me = Saved { server: "http://s", token: "t", user: "../u1", name: "fin", id: "s1" }
+    a.known = true
+    let _ = a.take()
+    a
+}
+/// What `a` sends and wants from the disk, in short.
+fn does(mut a: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in a.take() { match d {
+        .Fetch { method, url, body, .. } => out.push("$method $url $body")
+        .Leave { to } => out.push("leave $to")
+        .Take { to, .. } => out.push("take $to")
+        _ => {}
+    } }
+    out
+}
+
+test "what is taken along belongs to one person, and a server names no path" {
+    let a = traveller()
+    assert folder_of(a.me) == "s1-u1" && a.along().len() == 1 && a.own_file("f1") == .Some("along:s1-u1/f1")
+    // A server that wants out of the folder.
+    a.got_packs("../../x", std.json.Value.parse("{\"Id\":\"../../x\",\"CanDownload\":true}")?)
+    a.got_packs_how("../../x", std.json.Value.parse("{\"MediaSources\":[{\"Id\":\"x\",\"SupportsDirectPlay\":true}]}")?)
+    assert does(mut a).contains("take s1-u1/x")
+    // The server says no, however it does that. What the other person has stays.
+    for (status, body) in [(403u64, ""), (404, ""), (200, "{\"CanDownload\":false}")] {
+        let b = traveller()
+        b.settled("f1", status, body)
+        assert b.along().is_empty() && b.bag.len() == 1 && does(mut b).contains("leave s1-u1/f1")
+    }
+    // A server that has no time says nothing about that.
+    a.settled("f1", 503, "")
+    a.settled("f1", 0, "")
+    assert a.packed("f1") is .Some(_)
+    a.leave("")
+    assert a.bag.len() == 1 && a.bag[0].folder == "s1-u2" && does(mut a).contains("leave s1-u1")
+}
+test "the later place counts" {
+    let there = "{\"CanDownload\":true,\"UserData\":{\"PlaybackPositionTicks\":200000000,\"LastPlayedDate\":\"2026-12-27T10:00:00.0000000Z\"}}"
+    for (date, told) in [("2026-12-27T09:59:59.5Z", false), ("2026-12-27T10:00:01Z", true)] {
+        let a = traveller()
+        a.bag[0].place = 400000000
+        a.bag[0].date = date.clone()
+        a.bag[0].owed = true
+        a.settled("f1", 200, there)
+        assert does(mut a).any({ s => s.starts_with("POST") && s.contains("400000000") }) == told
+        assert a.bag[0].owed == told && a.bag[0].place == (if told { 400000000i64 } else { 200000000 })
+    }
+}
