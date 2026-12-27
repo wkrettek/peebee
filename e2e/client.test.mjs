@@ -18,7 +18,7 @@ let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
 class Door {
   static async open(target, port = 0) {
-    const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = 0
+    const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
       d.log.push(`${req.method} ${req.url}`)
@@ -45,7 +45,10 @@ class Door {
         })
         up.on('error', () => res.destroy()); res.on('close', () => up.destroy()); req.pipe(up)
       }
-      if (d.held?.test(req.url)) d.queue.push(pass); else pass()
+      if (d.held?.test(req.url)) d.queue.push(pass)
+      // It takes that long to connect. Whoever gives up before has said nothing.
+      else if (d.far && /^\/Sessions\/Playing/.test(req.url)) setTimeout(() => { if (!req.socket.destroyed) pass() }, d.far)
+      else pass()
     })
     d.http.on('connection', s => { d.met++; d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
@@ -65,7 +68,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.loses = this.grows = this.desk = this.dropReply = null }
+  mend() { this.shut = this.lost = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -432,6 +435,8 @@ unset('APP-1240 a folder behind a closed one', async () => {
   // What is asked for a home folder that the server may not look into. This server may look everywhere, but there is no such one.
   const films = realpathSync(join(MEDIA, 'movies')); await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
   await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); await app.fill('Find a folder', '/home/nobody-lives-here/Videos'); await app.click('Open /home/nobody-lives-here/Videos', 'button'); await app.see("Check the server’s access to this folder"); await until('the command', async () => (await app.text()).join(' ').includes('sudo setfacl -m u:peebee:x /home/nobody-lives-here'), 3000)
+  const add = await app.find('Add library', 'button')
+  assert.ok(!add || add.disabled, 'a path that could not be opened must not leave the previous folder ready to add')
   await app.fill('Find a folder', films); await app.see(`Open ${films}`, { role: 'button' }); await app.key('enter'); await app.see(`Folder: ${films}`); assert.ok(!(await app.text()).join(' ').includes('setfacl')); await app.click('Add library', 'button'); await app.see('Red Tide', { role: 'button', ms: 20000 })
 })
 unset('APP-1230 setting up goes on from where it stopped', async s => {
@@ -572,7 +577,7 @@ scenario('APP-1310 installed plugins and what they may do', async () => {
     assert.equal(door.log.filter(s => /POST .*\/Disable$/i.test(s)).length, 1); assert.equal(await app.find("Couldn't change the plugin"), undefined)
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(folder + '.json', { force: true }) }
 })
-scenario('APP-792 APP-1240 add a music library from Home', async () => {
+scenario('APP-792 APP-1240 APP-42 add a music library from Home', async () => {
   const path = join(MEDIA, 'music')
   await home()
   if (await app.find('Settings', 'button')) await app.click('Settings', 'button')
@@ -592,6 +597,17 @@ scenario('APP-792 APP-1240 add a music library from Home', async () => {
     await app.fill('Find a folder', '')
     await walk(path)
   }
+  // A quick press while opening a folder mustn't add its parent. An older answer may come last.
+  await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`)
+  const add = await app.see('Add library', { role: 'button' }), from = door.log.length
+  door.holdReply = /Environment\/DirectoryContents/i
+  await app.click('shows', 'button')
+  await until('the folder waiting at the door', () => door.queue.length > 0, 5000)
+  await app.see(`Opening ${join(MEDIA, 'shows')}…`)
+  await app.clickAt(add.x + add.w / 2, add.y + add.h / 2)
+  await app.click('music', 'button'); await app.see(`Folder: ${path}`)
+  assert.ok(!door.log.slice(from).some(l => l.startsWith('POST /Library/VirtualFolders')))
+  door.open()
   await app.click('Add library', 'button')
   try {
     await app.see('Home', { role: 'heading' })
@@ -600,6 +616,7 @@ scenario('APP-792 APP-1240 add a music library from Home', async () => {
     await app.see('Sand Flats', { role: 'button' })
     const libraries = (await api.get('/Library/VirtualFolders')).json
     assert.equal(libraries.find(l => l.Name === 'Records')?.CollectionType, 'music')
+    assert.deepEqual(libraries.find(l => l.Name === 'Records').Locations, [path])
   } finally { await api.del('/Library/VirtualFolders?name=Records') }
 })
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
@@ -950,19 +967,22 @@ scenario('APP-25 pausing before it begins, jumping and leaving keeps your place'
   await sleep(1500); for (let i = 0; i < 6; i++) await app.key('right') // sleep: the film comes, and stays paused
   await until('the jump', async () => (await app.position()) >= 60, 8000); await sleep(500); await app.key('escape'); await until('the place on the server', async () => Math.abs((await api.state(Id)).PlaybackPositionTicks / 1e7 - 60) <= 2, 5000) // sleep: its picture
 })
-scenario('APP-25 closing the window keeps your place', async () => {
-  const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-  await skipToForty(); const at = await app.position(), n = door.log.length
-  // Close the tab first. Killing the whole browser skips pagehide, like a crash.
-  if (CLIENT === 'web') await app.page.close()
-  app = await person.reopen()
-  await until(`the server to have the place at ${at} s`, async () => {
-    const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
-    const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
-    assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
-    return true
-  }, 10000)
-})
+// It takes this many ms to connect to a server that is far away. A browser may end with its last tab, before its last words are over so long a line.
+for (const far of CLIENT === 'native' ? [0, 500] : [0]) {
+  scenario(`APP-25 closing the window keeps your place${far ? ', also far from the server' : ''}`, async () => {
+    const { Id } = await movie('Long Drift'); await home(); await play('Long Drift'); door.far = far
+    await skipToForty(); const at = await app.position(), n = door.log.length
+    // Close the tab first. Killing the whole browser skips pagehide, like a crash.
+    if (CLIENT === 'web') await app.page.close()
+    app = await person.reopen()
+    await until(`the server to have the place at ${at} s`, async () => {
+      const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
+      const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
+      assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
+      return true
+    }, 10000)
+  })
+}
 for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Resume from 5:50', 350]]) {
   scenario(`APP-26 ${name} is marked watched and Play has focus at the end`, async () => {
     const { Id } = await movie(name)
