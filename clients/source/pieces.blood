@@ -132,7 +132,11 @@ fn fill(o: Order, got: u64, from: u64) needs { peebee.film.JointMemory } {
     let _ = peebee.film.JointMemory.put(o.joint, o.slot, got, bytes.view_of())
 }
 
-/// Fetches the block `first` and what follows it in its stretch. Gives the order that isn't the next one, if there is one.
+/// How far into the block `o` its first whole packet begins. One begins at byte `from` too.
+fn lead(o: Order, from: u64) -> u64 { (PACKET - (o.block * peebee.film.BLOCK - from) % PACKET) % PACKET }
+
+/// Fetches the block `first` and what follows it in its stretch. The stretch's first piece doesn't wait for the one after it:
+/// its last block is filled up, and the next piece begins with the next block, after the packet that lies across. Gives the order that isn't the next one, if there is one.
 fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) -> Option<Order>
     needs { http.Client, std.sys.Net, std.sys.Clock, peebee.film.JointMemory }
 {
@@ -154,8 +158,10 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
     std.sync.Shared.with_mutex(line) { mut l =>
         count = l.pieces.len()
         for m in l.marks { if m.byte >= from && m.byte <= at && at - m.byte <= skip { n = m.piece; skip = at - m.byte } }
+        for m in l.marks { if m.piece == start + 1 && m.byte >= from && m.byte == at + lead(o, from) { n = m.piece; skip = 0; got = m.byte - at } }
         if l.over is .Some((a, b)) && o.block >= a && o.block < b { count = 0 }
     }
+    if got > 0 { fill(o, 0, from) }
     loop {
         if !wants(line, o) || n >= count && got == 0 {
             if n >= count { ends(line, o, stretch) }
@@ -182,6 +188,8 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
             if l.marks.find_index({ m => m.byte + skip == byte }) is .Some(i) && l.marks[i].rate > 0 { url = with_rate(url, l.marks[i].rate, l.marks[i].joined) }
         }
         let whole = false
+        // Whether this block lies behind the end of the piece.
+        let behind = false
         let asked = http.ClientRequest.get(url)
         let refused: Option<u64> = .None
         // Jellyfin says 500 once when a film is gone, and doesn't answer when it is asked again.
@@ -202,6 +210,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
                     let piece = http.Client.read_body(mut body, most) catch { _ => break }
                     if piece.data.is_empty() {
                         whole = long is .None || long == .Some(read)
+                        behind = read < skip
                         if whole && !waited { came(line, o, read, std.sys.Clock.now() - begun) }
                         break
                     }
@@ -230,6 +239,17 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         if whole {
             n += 1
             skip = 0
+            if n != start + 1 || n >= count || got == 0 && !behind { continue }
+            if got > 0 {
+                fill(o, got, from)
+                say_done(line, ring, o, true)
+                is_busy(line, .None)
+                let next = (try orders.recv()).ok() ?? return .None
+                if next.film != o.film || next.block != o.block + 1 { return .Some(next) }
+                o = next
+            }
+            got = lead(o, from)
+            if got > 0 { fill(o, 0, from) }
             continue
         }
         if sick is .Some(then) && std.sys.Clock.now() - then > HOPE_NS { refused = .Some(500) }
