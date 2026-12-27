@@ -2235,6 +2235,12 @@ describe('our own protocol', 60000, ({ test, before, after }) => {
     // A small question is asked last, and is through before any of them.
     const small = n + 1; t.say(ask(small, 'GET', '/Users/Me', '', false)); t.say(more(8 * M)); const rest = [...Array(n - 1)].map((_, i) => i + 2).filter(k => k !== gone)
     await until('the rest', () => rest.every(k => t.answers.get(k)?.done), 10000); assert.ok(half.slice(1).every(k => t.order.lastIndexOf(small) < t.order.lastIndexOf(k)), `${t.order.slice(-60)}`); assert.equal(t.answers.get(gone).done, false); for (const k of rest) assert.equal(t.answers.get(k).text.length, t.answers.get(1).text.length)
+    // Four sockets with 31 answers of a megabyte each, that nobody fetches: they are made only as there is room, and yet all come in the end.
+    await says('Deep water. '.repeat(75000)); const hog = await api.as('hog'), all = [], own4 = () => +readFileSync(`/proc/${server.proc.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
+    for (let i = 0; i < 4; i++) all.push(await talk(hog)); const before = own4(); for (const s of all) for (let i = 1; i <= 31; i++) s.say(ask(i, 'GET', `/Items/${film}`, '', false)); await until('a megabyte for each', () => all.every(s => s.bytes === M), 10000); await sleep(200) // sleep: whatever else it would make
+    const grown = own4() - before; assert.ok(grown < 70, `the server grew by ${Math.round(grown)} MB`); assert.equal((await admin.get('/Users/Me')).status, 200)
+    const s = all[0]; s.say(ask(32, 'GET', '/Users/Me')); let got = 0; await until('all 31', () => { if (s.bytes >= got + M) { got = s.bytes; s.say(more(4 * M)) } return s.answers.get(31)?.done && s.answers.get(32)?.done }, 15000)
+    for (let i = 1; i <= 31; i++) assert.ok(s.answers.get(i).text.length > 9e5)
     } finally { await says(own.Overview ?? '') }
   })
   test('PROTO-8 whoever breaks the rules is hung up on, and nobody else', { skip: TARGET !== 'peebee' }, async () => {

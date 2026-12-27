@@ -77,11 +77,13 @@ pub fn wanted(a: peebee.Ask, req: http.Request, st: peebee.State) -> bool {
     st.settings.talks && a.route == "GET socket" && (req.header("Sec-WebSocket-Protocol") ?? "").split(",").any({ p => p.trim() == NAME })
 }
 
+pub fn in_address(query: Vec<(str, str)>) -> Option<str> { peebee.param(query, "ticket") }
+
 /// Who a ticket is from is who asks. That counts instead of any other sign-in, and only for a socket of ours. It is used up
 /// even if nothing comes of it.
 pub fn show(mut a: peebee.Ask, req: http.Request, mut st: peebee.State) needs { std.sys.Clock } {
     if !wanted(a, req, st) { return }
-    let word = a.q("ticket") ?? return
+    let word = in_address(a.query) ?? return
     a.caller.token = use_up(mut st.tickets, word, std.sys.Clock.now())
 }
 
@@ -115,6 +117,8 @@ priv const PART: u64 = 16384
 /// How much may come before the app says [[MORE]], and how much it may say.
 priv const ROOM: u64 = 1048576
 priv const MOST_ROOM: u64 = 16777216
+/// So much of answers may wait on a socket. Above that the next question isn't answered until some of it was fetched.
+priv const WAITING: u64 = 8388608
 /// How many sockets of ours a sign-in can have.
 pub const SOCKETS: u64 = 4
 /// So much lies ready for the line. What comes later can still go in between.
@@ -129,18 +133,20 @@ priv const MORE: u8 = 5
 /// An answer that is on its way.
 priv struct Going { number: u32, status: u16, kind: str, packed: bool, body: Vec<u8>, at: u64 = 0 }
 
+priv struct Held { number: u32, req: http.Request }
+
 /// What one socket of ours has open.
 pub struct Talk {
     /// Who asks, as in the head of a request.
     priv who: str
-    priv going: Vec<Going> = [], priv last: u32 = 0, priv turn: u64 = 0, priv room: u64 = ROOM
+    priv going: Vec<Going> = [], priv last: u32 = 0,
+    /// Questions that aren't answered yet, in the order in which they came.
+    priv held: Vec<Held> = [], priv turn: u64 = 0, priv room: u64 = ROOM
 }
 
 /// What a message of an app comes to.
 pub enum Said {
-    Nothing
-    /// To be asked like any request, and then given to [[Talk.answer]].
-    Ask { number: u32, req: http.Request }
+    Fine
     /// It is against the rules, so the socket ends with this.
     Wrong { why: u32 }
 }
@@ -174,11 +180,12 @@ pub fn Talk.hear(mut t: Talk, said: [u8]) -> Said {
         ASK => t.asked(n, said[5..])
         DROP if said.len() == 5 => {
             if t.going.find_index({ g => g.number == n }) is .Some(i) { let _ = try t.going.remove(i) }
-            .Nothing
+            if t.held.find_index({ h => h.number == n }) is .Some(i) { let _ = try t.held.remove(i) }
+            .Fine
         }
         MORE if said.len() == 5 => {
             t.room += n.to_u64()
-            if t.room > MOST_ROOM { .Wrong { why: 1008 } } else { .Nothing }
+            if t.room > MOST_ROOM { .Wrong { why: 1008 } } else { .Fine }
         }
         _ => .Wrong { why: 1002 }
     }
@@ -188,7 +195,7 @@ priv fn Talk.asked(mut t: Talk, number: u32, rest: [u8]) -> Said {
     // Each number is higher than the one before, so a late part can't pass for the answer to another question.
     if number <= t.last || rest.len() < 4 { return .Wrong { why: 1002 } }
     t.last = number
-    if t.going.len() >= MOST_OPEN { return .Wrong { why: 1008 } }
+    if t.going.len() + t.held.len() >= MOST_OPEN { return .Wrong { why: 1008 } }
     let long = rest[2].to_u64() | rest[3].to_u64() << 8
     if rest.len() < 4 + long { return .Wrong { why: 1002 } }
     let (path, body) = (rest[4..4 + long], rest[4 + long..])
@@ -209,14 +216,24 @@ priv fn Talk.asked(mut t: Talk, number: u32, rest: [u8]) -> Said {
     if !peebee.listed(ASKED, peebee.route_of(req)) { return t.refuse(number, 421) }
     // The connection has one sign-in, and speaks for nobody else.
     if peebee.carries_token(req) { return t.refuse(number, 400) }
-    .Ask { number, req: move req }
+    t.held.push(Held { number, req: move req })
+    .Fine
+}
+/// The next question to be asked like any request, and then given to [[Talk.answer]]. None while too much waits.
+pub fn Talk.question(mut t: Talk) -> Option<(u32, http.Request)> {
+    if t.held.is_empty() { return .None }
+    let waiting: u64 = 0
+    for g in t.going { waiting += g.body.len() - g.at }
+    if waiting >= WAITING { return .None }
+    let h = t.held.remove(0) ?? return .None
+    .Some((h.number, h.req))
 }
 priv fn Talk.refuse(mut t: Talk, number: u32, status: u16) -> Said {
     t.going.push(Going { number, status, kind: "", packed: false, body: [] })
-    .Nothing
+    .Fine
 }
 
-/// The answer to a question that [[Talk.hear]] gave.
+/// The answer to a question that [[Talk.question]] gave.
 pub fn Talk.answer(mut t: Talk, number: u32, move r: http.Response) {
     let packed = std.text.ascii_lower_str(r.headers).contains("content-encoding: gzip")
     let body: Vec<u8> = match move r.body { .Bytes(b) => move b, .Text(s) => std.bytes.of_str(s), .Empty | .SizedEmpty(_) => [] }

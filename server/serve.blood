@@ -722,7 +722,7 @@ priv fn Loop.hear(mut s: Loop, i: u64) needs { Answers, std.sys.Clock } {
             http.WS_OPCODE_PING => http.ws_encode_frame_into(mut s.lines[i].out, true, http.WS_OPCODE_PONG, frame.payload, .None)
             // Nothing that needs an answer comes in parts.
             // Ours come whole, and as bytes.
-            http.WS_OPCODE_BINARY if !s.lines[i].talk.is_empty() && frame.fin => s.spoken(i, frame.payload.view_of())
+            http.WS_OPCODE_BINARY if !s.lines[i].talk.is_empty() && frame.fin => if s.lines[i].talk[0].hear(frame.payload.view_of()) is .Wrong { why } { return s.hang_up(i, why) }
             _ if !s.lines[i].talk.is_empty() && frame.opcode < 8 => return s.hang_up(i, 1003)
             http.WS_OPCODE_TEXT => if frame.fin && peebee.live.reply(std.text.from_utf8_slice(frame.payload) ?? "", s.now) is .Some(back) { s.whisper(i, back) }
             _ => {}
@@ -730,25 +730,20 @@ priv fn Loop.hear(mut s: Loop, i: u64) needs { Answers, std.sys.Clock } {
         // Someone who asks and never reads.
         if s.lines[i].out.len() > MOST_UNREAD { return s.hang_up(i, 1008) }
     }
-    while s.lines[i].keep {
-        let ready = s.lines[i].out.len() - s.lines[i].sent
-        if s.lines[i].talk.is_empty() { break }
-        let .Some(part) = s.lines[i].talk[0].next(ready) else { break }
-        http.ws_encode_frame_into(mut s.lines[i].out, true, http.WS_OPCODE_BINARY, part.view_of(), .None)
-    }
-}
-
-/// One message of our own protocol.
-priv fn Loop.spoken(mut s: Loop, i: u64, said: [u8]) needs { Answers, std.sys.Clock } {
-    match s.lines[i].talk[0].hear(said) {
-        .Nothing => {}
-        .Wrong { why } => s.hang_up(i, why)
-        .Ask { number, req } => {
+    while s.lines[i].keep && !s.lines[i].talk.is_empty() {
+        if s.lines[i].talk[0].question() is .Some((number, req)) {
             // Nothing that may be asked is answered by another thread. If it ever were, its answer would find nobody waiting.
             let a = s.ask(s.token(i), req, s.lines[i].peer, .None)
-            let r = if a is .Some(.Reply(r)) { r } else { http.Response.empty(500) }
+            let r = match move a {
+                .Some(.Reply(r)) => move r
+                _ => http.Response.empty(500)
+            }
             s.lines[i].talk[0].answer(number, move r)
+            continue
         }
+        let ready = s.lines[i].out.len() - s.lines[i].sent
+        let part = s.lines[i].talk[0].next(ready) ?? break
+        http.ws_encode_frame_into(mut s.lines[i].out, true, http.WS_OPCODE_BINARY, part.view_of(), .None)
     }
 }
 
