@@ -49,6 +49,10 @@ export const KNOWN = [
   { path: /^\/Items$/, where: /^\.Items\[\]/, ask: /(min|max)OfficialRating|minCriticRating|albumIds|nameStartsWith=é/ },
   // Whoever may not see something hears that it isn't there, and not that nothing is in it.
   { where: /^status$/, what: /^(200|401) \| 404$/, ask: /@/ },
+  // Seasons and episodes in one list that nobody sorted.
+  { path: /^\/Items$/, where: /order$|^\.Items\[\]$/, what: /Season:.*Episode:|Episode:.*Season:/ },
+  // Kinds, places and languages that nothing has, and a library that isn't there.
+  { path: /^\/Items$/, where: /^\.Items\[\]$/, ask: /locationTypes=|hasSubtitles=false.*subtitleLanguages|subtitleLanguages.*hasSubtitles=false/ }, { where: /./, ask: /parentId=0123456789abcdef/ },
   // Libraries are asked for what only films have.
   { path: /^\/Items$/, where: /^\.Items\[\]$/, what: /CollectionFolder/ }, { path: /UserItems\/@CollectionFolder/, where: /./ },
 ]
@@ -67,6 +71,8 @@ export const CHANGED = [
 export const LISTED = [
   // It counts a film that is in a list twice once. An empty one is watched there.
   { where: /^\.@[01]\.(ChildCount|UnplayedItemCount)$/ }, { where: /^\.@\d\.Played$/, what: /^true \| false$/ },
+  // A list made anew under the name of a deleted one has its ID there. A move beyond the end is none.
+  { where: /^\.@[01]$/, what: /\| 404$/, done: /DELETE \/Items\/@/ }, { where: /^\.@[01]\.inside$/, done: /Move\/[2-9]/ },
   // DIFF-5310.
   { where: /Played|Unplayed/, done: /UserPlayedItems\/@\d/ },
   // A place that isn't there is a server fault there. What it sorts by has fewer signs.

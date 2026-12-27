@@ -1,0 +1,59 @@
+/// Films that are taken along: their files lie in one folder, which only this user can read.
+namespace peebee.native
+
+struct Loads { dir: str, film: u64 = 0, to: str = "" }
+
+/// Whether `to` is a name that the app makes. Anything else could lead out of the folder.
+fn fits(to: str) -> bool {
+    let bytes: [u8] = to
+    if bytes.len == 0 || bytes[0] == 47 { return false }
+    for i in 0..bytes.len { let b = bytes[i]; if !(b >= 47 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45) { return false } }
+    true
+}
+fn Loads.take(mut l: Loads, url: str, to: str, parts: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net } {
+    l.halt(line)
+    if !fits(to) { return }
+    l.to = to.clone()
+    let _ = orders.send(peebee.source.Order { film: l.film, turn: 0, url: url.clone(), joint: 0, block: 0, slot: 0, from: if parts { .Parts } else { .Whole }, to: "${l.dir}/$to" })
+}
+fn Loads.halt(mut l: Loads, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net } {
+    l.film += 1
+    l.to = ""
+    peebee.source.begin(line, l.film)
+}
+/// The thread that writes them removes them too, or it could still be writing.
+fn Loads.leave(l: Loads, to: str, orders: std.sync.Channel<peebee.source.Order>) {
+    if fits(to) { let _ = orders.send(peebee.source.Order { film: 0, turn: 0, url: "", joint: 0, block: 0, slot: 0, from: .Drop, to: "${l.dir}/$to" }) }
+}
+fn Loads.news(l: Loads, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> Option<peebee.app.Event> {
+    if l.to.is_empty() { return .None }
+    let (got, size, how): (u64, u64, peebee.app.Carried) = match peebee.source.along_news(line, l.film) ?? return .None {
+        .Coming { got, size } => (got, size, .Coming)
+        .Here { size } => (size, size, .Here)
+        .Full => (0, 0, .Full)
+        .Refused { status } => (0, 0, .Refused { status })
+    }
+    .Some(.Carried { to: l.to.clone(), got, size, how })
+}
+/// Small files beside a film: its subtitles.
+fn Loads.put(l: Loads, to: str, text: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if !fits(to) { return }
+    let at = "${l.dir}/$to"
+    std.sys.Fs.make_dir_all(std.path.parent(at) ?? return) ?? ()
+    write_private(at, text) catch { e => std.sys.Stdio.eprintln("peebee: could not keep a subtitle: ${e.kind}") }
+}
+fn Loads.read(l: Loads, to: str) -> str needs { std.sys.Fs } { if fits(to) { std.sys.Fs.read_text("${l.dir}/$to") ?? "" } else { "" } }
+/// Removes what belongs to nothing, because the app was ended while it tidied up.
+fn Loads.sweep(l: Loads, bag: str) needs { std.sys.Fs } {
+    let known = peebee.app.known_files(bag) ?? return
+    for f in std.sys.Fs.list(l.dir) ?? [] { if fits(f.name) {
+        for e in std.sys.Fs.list("${l.dir}/${f.name}") ?? [] { if !known.contains("${f.name}/${e.name}") { std.sys.Fs.remove("${l.dir}/${f.name}/${e.name}") ?? () } }
+    } }
+}
+/// Where a film lies that the app plays by the address `along:FILE`.
+fn Loads.path(l: Loads, url: str) -> str { if url.starts_with("along:") && fits(url[6..url.len()]) { "${l.dir}/${url[6..url.len()]}" } else { url.clone() } }
+
+test "only names that the app makes" {
+    for bad in ["", "/etc/passwd", "../x", "a/../b", "a b", "a\0b", "~"] { assert !fits(bad) }
+    assert fits("ab12-cd/34ef") && fits("ab12-cd")
+}
