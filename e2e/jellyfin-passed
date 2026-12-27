@@ -259,7 +259,7 @@ dd233ea73e9d8ccf DIFF-1183 a film that is swapped for a list of other files
 a8efa0a807cdafdb SYS-7403 SYS-7404 DIFF-749 a backup, and back to it
 2840d81da200543e SYS-7405 DIFF-748 restart and shutdown
 02d200eec101a297 SYS-7406 DIFF-7400 an app sends its log
-717b2cccaa999e53 AUTH-11 every call, by everybody
+2733c5caf07db1ab AUTH-11 every call, by everybody
 e2b53b11d25e1311 DIFF-1181 an administrator repeating a setup call
 fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 9b4dffd38da815d3 BROWSE-11 BROWSE-12 DIFF-9 names in every script

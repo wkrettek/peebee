@@ -2592,7 +2592,12 @@ describe('backup, restart and shutdown', 60000, ({ test, before, after }) => {
 
 describe('who may call what', 60000, ({ test, before }) => {
   before(filled)
-  test('AUTH-11 every call, by everybody', async () => {
+  test('AUTH-11 every call, by everybody', async t => {
+    // Posting {} puts Jellyfin back on 8096 at the next restart (SYS-5).
+    if (TARGET === 'jellyfin') {
+      const path = '/System/Configuration/network', settings = (await api.get(path)).json
+      t.after(async () => assert.equal((await api.post(path, settings)).status, 204))
+    }
     const password = 'caller-Pass', { status, json: made } = await api.post('/Users/New', { Name: 'caller', Password: password }); assert.equal(status, 200)
     const user = await api.as('caller', 'caller', password), admin = await api.as('caller-admin'), ended = await api.as('caller-ended')
     assert.equal((await ended.post('/Sessions/Logout')).status, 204)
