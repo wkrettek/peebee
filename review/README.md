@@ -22,6 +22,16 @@ These two views show the same film at 320 pixels wide. Once you’ve started wat
 
 [390 pixels](532/films-390.png) · [Linux at 480 pixels](532/linux-480.png) · [1024 pixels](532/films-1024.png) · [1440 pixels](532/films-1440.png)
 
+### Sort and filter
+
+On a small screen, Show all gets its own line. When the choices are open, the new line appears below them so you can tap the same option again to turn it off.
+
+| Before at 320 pixels | After at 320 pixels | At 390 pixels |
+|---|---|---|
+| ![Show all runs off the right edge](532/filters-before-320.png) | ![The full Show all button below Sort and Filter](532/filters-320.png) | ![All three buttons fit on one line](532/filters-390.png) |
+
+[Before selecting Unwatched](532/filters-idle-320.png) · [After selecting Unwatched](532/filters-open-320.png)
+
 ## Watch
 
 ![Playback controls in the Linux app](591/after-player-native-1280.png)
