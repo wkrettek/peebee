@@ -8,6 +8,7 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if low(mut v) { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
             settings_heading(mut v, "me", "Account", a.me.name, t)
             door(mut v, "password", "Change password", "", "", t, .EditPassword)
+            if a.asks_server() { door(mut v, "switch", "Switch server", a.me.server, "", t, .SwitchServer) }
             door(mut v, "out", "Sign out", "", "", t, .SignOut)
             if a.me.admin {
                 settings_heading(mut v, "server", "Server", "", t)

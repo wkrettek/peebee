@@ -226,6 +226,14 @@ pub fn Item.said(i: Item, key: str) -> Option<str> {
     .None
 }
 
+/// The same as a text, or nothing.
+pub fn Item.word(i: Item, key: str) -> str {
+    let v = std.json.Value.parse(i.said(key) ?? "") catch { std.json.Bad { .. } => return "" }
+    v.as_str() ?? ""
+}
+/// All the tags of an item.
+pub fn Item.tags(i: Item) -> Vec<str> { std.json.decode<Vec<str>>(i.said("Tags") ?? return []) ?? [] }
+
 /// A plot beside a film comes before the description inside it.
 pub fn Item.overview(i: Item) -> view str from { i } {
     if i.told is .Some(e) { return e.plot[..] }
@@ -553,6 +561,7 @@ pub fn State.load() -> State needs { sql.Db, std.sys.Random } fails { sql.Error,
     for r in move sql"SELECT item, json FROM edits".query_as<EditRow>()? { st.edits.insert(stored(r.item)?, std.json.decode<edits.Edit>(r.json) ?? fail sql.Error.Decode) }
     for i in mut st.items { if st.edits.get_cloned(i.id) is .Some(e) { i.told = .Some(e) } }
     st.arrange()
+    st.moving = sql"SELECT value FROM settings WHERE name = 'moving'".scalar_opt<str>()? is .Some(_)
     // Films may have come while it was off, and an older version's items have to be read again.
     if !st.libraries.is_empty() {
         st.scan_wanted = true
@@ -1056,6 +1065,8 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
         for c in old.cards { let _ = tx.exec(sql"INSERT INTO jellyfin_cards(id, path, kind) VALUES(${c.id}, ${c.path}, ${c.kind})")? }
         for (path, f) in old.facts { let _ = tx.exec(sql"INSERT OR REPLACE INTO facts(path, age, finer, tags) VALUES($path, ${f.age}, ${f.finer}, ${std.json.encode<Vec<str>>(f.tags)})")? }
         for l in old.lists { let _ = tx.exec(sql"INSERT OR REPLACE INTO lists(id, json) VALUES(${l.id}, ${std.json.encode<lists.List>(l)})")? }
+        // Until somebody was told what is missing, which may be after another start.
+        if !old.seen.is_empty() { let _ = tx.exec(sql"INSERT OR REPLACE INTO settings(name, value) VALUES('moving', '1')")? }
         for s in old.seen { let _ = tx.exec(sql"INSERT OR REPLACE INTO awaited(user, path, played, position, plays, favourite, last) VALUES(${s.user.hex()}, ${s.path}, ${bit(s.watch.played)}, ${s.watch.position}, ${s.watch.plays}, ${bit(s.watch.favourite)}, ${s.watch.last})")? }
         for path in old.details.keys_view() {
             let .Some(d) = old.details.get_view(path) else { continue }
@@ -1076,7 +1087,7 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
     st.libraries = std.mem.take(mut old.libraries)
     st.libraries.sort_by { a, b => a.name.cmp(b.name) }
     st.ready = true
-    st.moving = true
+    st.moving = !old.seen.is_empty()
     st.bar()
     st.scan_all()
 }
@@ -1084,11 +1095,16 @@ pub fn State.move_in(mut st: State, move old: move_in.Old) needs { sql.Db } fail
 /// Gives the files that have been found what users did with them in Jellyfin. What someone did here since wins.
 priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.Error } {
     st.recall_lists()?
-    if st.awaited.is_empty() { return }
+    if st.awaited.is_empty() && !st.moving { return }
     let found: Vec<(str, Id)> = []
     for i in st.items {
         // A season has its show's folder, and that is the show's.
         if i.kind != .Season && st.awaited.contains(i.path) { found.push((i.path.clone(), i.id)) }
+        // A show can have a folder in several of its library's.
+        if i.kind is .Series { for l in st.libraries { if l.id == i.library && l.folders.len() > 1 { for f in l.folders {
+            let other = std.path.join(f, std.path.file_name(i.path) ?? "")
+            if other != i.path && st.awaited.contains(other) { found.push((other, i.id)) }
+        } } } }
         for v in i.versions { if st.awaited.contains(v.path) { found.push((v.path.clone(), i.id)) } }
     }
     for (path, id) in found {
@@ -1101,6 +1117,7 @@ priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.
     }
     if !st.moving { return }
     st.moving = false
+    defer { let _ = sql"DELETE FROM settings WHERE name = 'moving'".exec() ?? 0 }
     if st.awaited.is_empty() {
         std.sys.Stdio.eprintln("peebee: every film and episode that someone watched in Jellyfin is here")
         return
@@ -1644,7 +1661,10 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         st.look_at_database()
         return
     } }
-    if !gone.is_empty() || !changed.is_empty() { st.saving = .Some(Saving { only: only.clone(), gone, changed }) }
+    if !gone.is_empty() || !changed.is_empty() { st.saving = .Some(Saving { only: only.clone(), gone, changed }) } else if only.is_empty() {
+        // The server may have ended when the last scan was saved, and before this.
+        st.recall() catch { e => std.sys.Stdio.eprintln("peebee: could not save what was watched in Jellyfin: $e") }
+    }
 }
 
 /// An episode is known by its show's folder and its number, so a file can get another ID without being touched, such as when

@@ -224,12 +224,19 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             match d {
                 .Wake { after } => wake_at = std.sys.Clock.now() + after * 1000000
                 .LookAround => places.push(d.clone())
-                .Fetch { within, .. } if within > 0 => places.push(d.clone())
+                .Fetch { method: "GET", within, .. } if within > 0 => places.push(d.clone())
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
                 .Picture { url, whole: true } => look_ahead(want, url, nudges, ends)
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
-                .Save { text: saved } => keep.save(saved) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}") }
+                .Save { text: saved, clear_posters } => {
+                    if clear_posters { keep.clear_posters() }
+                    keep.save(saved) catch { e => {
+                        // A sign-out must not leave a usable sign-in behind if the write failed.
+                        if clear_posters { keep.forget() }
+                        std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}")
+                    } }
+                }
                 .Forget => keep.forget()
                 .Keep { text: kept } => keep.keep(kept) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the volume and subtitles: ${e.kind}") }
                 .Speed { rate } => film.hurry(rate)
@@ -284,13 +291,14 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             scene.invalidate()
         }
         if !keys.dead && knock is .Some(k) { let _ = k.rearm() }
-        if app.follow(mut scene) { scene.invalidate() }
         // With the widths of the font that it draws with, and not a guess from how many letters there are.
         if hold.draws(std.sys.Clock.now(), drawn) {
             let kind = scene.step_host_with(app, mut window, peebee.app.draw)
             if !(kind is .Idle) {
                 let _ = window.present(mut scene, kind, scene.wants_frame())
                 film.note("presented")
+                // The next box only has a place after layout. Give it the focus before the first key.
+                if app.follow(mut scene) { scene.invalidate(); again = true }
             }
         }
         if !o.tree.is_empty() {

@@ -1,7 +1,7 @@
 // Drives the web and native clients the way a person would: real pointer, real keys, and what is on
 // screen. Both drivers offer the same few verbs, so client.test.mjs has one set of steps.
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -143,8 +143,12 @@ class Native extends Client {
     await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000)
     c.win = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', `${c.proc.pid}`], { env: c.env }).toString().trim().split('\n').at(-1)
     c.x11('windowmove', c.win, '0', '0'); c.x11('windowfocus', c.win)
-    // A window has no saved server on its first start, so the tests give it one, as a person would.
-    if (await c.find('Server', 'textbox')) await c.fill('Server', url)
+    // The tests give a new window their server. An empty URL leaves the first screen as it is.
+    if (url && await c.find('Add server', 'button')) {
+      await c.click('Add server', 'button')
+      await c.see('Server', { role: 'textbox' })
+    }
+    if (url && await c.find('Server', 'textbox')) await c.fill('Server', url)
     return c
   }
   x11(...args) { execFileSync('xdotool', args.map(String), { env: this.env, stdio: 'ignore' }) }
@@ -167,7 +171,12 @@ class Native extends Client {
   async release() { this.x11('mouseup', 1) }
   async type(text) { this.x11('type', '--delay', '15', text) }
   async key(k) { this.x11('key', { space: 'space', left: 'Left', right: 'Right', up: 'Up', down: 'Down', home: 'Home', end: 'End', escape: 'Escape', enter: 'Return', tab: 'Tab', 'shift+tab': 'shift+Tab', '>': 'greater', '<': 'less', ']': 'bracketright', '[': 'bracketleft' }[k] ?? k) }
-  async screenshot(path) { const { width, height } = await this.size(); execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`, '-i', `${this.display}.0+0,0`, '-frames:v', '1', path], { env: this.env }) }
+  async screenshot(path) {
+    const { width, height } = await this.size()
+    // Playwright makes the folder for the first failure picture. FFmpeg needs it to exist.
+    mkdirSync(dirname(path), { recursive: true })
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'x11grab', '-video_size', `${width}x${height}`, '-i', `${this.display}.0+0,0`, '-frames:v', '1', path], { env: this.env })
+  }
   async resize(width, height) { this.x11('windowsize', '--sync', this.win, width, height); await sleep(500) }
   async size() {
     const g = Object.fromEntries(execFileSync('xdotool', ['getwindowgeometry', '--shell', this.win], { env: this.env }).toString().trim().split('\n').map(l => l.split('=')))

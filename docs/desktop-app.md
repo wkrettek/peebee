@@ -24,7 +24,6 @@ sha256sum -c peebee-app-0.1.0-linux-x86-64.tar.gz.sha256
 tar xzf peebee-app-0.1.0-linux-x86-64.tar.gz
 cd peebee-app-0.1.0-linux-x86-64
 mkdir -p ~/.local
-mkdir -p ~/.local
 cp -r bin lib share ~/.local/
 ```
 
@@ -36,9 +35,19 @@ It is in the menu as Peebee. From a terminal, it is
 
 If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
 
+## Choose a server
+
+On the first start, choose a nearby server. If yours is missing, choose **Add server** and enter
+its address. Once you sign in, Peebee remembers the server and opens it next time.
+
+Use **Settings** → **Switch server** to go to another server. Each keeps its own sign-in.
+**Sign out** keeps the server and your name. From the sign-in page, use the arrow at the top
+left or press Escape to go back to the list. **Remove** forgets that server on this device and
+signs you out of it if it can be reached. Its libraries stay where they are.
+
 ## Report a playback problem
 
-Check the [open issues](https://github.com/wkrettek/peebee/issues) for the same problem or
+The easiest way is "Give feedback" in the app, or F8. If the app doesn't open, or for more detail, check the [open issues](https://github.com/wkrettek/peebee/issues) for the same problem or
 [open an issue](https://github.com/wkrettek/peebee/issues/new) with the details below.
 
 - The app's release tag or source commit, your Linux distribution and version, and the server type and version if you know them.

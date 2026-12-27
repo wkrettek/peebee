@@ -141,7 +141,8 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
     if i.year is .Some(y) { facts.push("$y") }
     if i.ticks > 0 && i.kind != "Series" { facts.push(length(i.ticks)) }
     if i.credits is .Some(c) && !c.view().genres.is_empty() { facts.push(c.view().genres.clone()) }
-    v.col("about", ui.Box { gap, align }) { mut v =>
+    let place = if i.position > 0 { i.position } else if a.lost is .Some(l) && l.id == i.id { l.position } else { 0 }
+    v.col("about", ui.Box { align }) { mut v =>
         v.col("head", ui.Box { gap: 5.0, align }) { mut v =>
             let kind = if !source.is_empty() { std.text.join(source, " · ") } else if i.kind == "Episode" { "EPISODE" } else if i.kind == "Series" { "SHOW" } else if i.kind == "MusicAlbum" { "ALBUM" } else { "MOVIE" }
             let label = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
@@ -153,20 +154,29 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
                 for n in 0..words.len() { say(mut v, "facts-$n", words[n], ui.Style { font: small, color: .Some(t.muted) }) }
             }
         }
-        if i.position > 0 && i.ticks > 0 {
-            let done = room * std.num.min(1.0, i.position.to_f32() / i.ticks.to_f32())
-            v.stack("progress", ui.Box { h: .Fixed(5.0) }) { mut v =>
-                v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.text.with_alpha(0.16)) }) })
-                v.rect("done", ui.Box { w: .Fixed(done), h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.accent) }) })
+        // The confirmation uses the space of the bar and its margins, so no button jumps.
+        if place > 0 {
+            v.col("place", ui.Box { min_h: 2.0 * gap + 5.0, justify: .Center, align }) { mut v =>
+                if i.position == 0 && a.lost is .Some(l) {
+                    say(mut v, "words", l.words, ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+                    v.describe(0, STATUS)
+                } else if i.ticks > 0 {
+                    let done = room * std.num.min(1.0, i.position.to_f32() / i.ticks.to_f32())
+                    v.stack("progress", ui.Box { h: .Fixed(5.0) }) { mut v =>
+                        v.rect("all", ui.Box { h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.text.with_alpha(0.16)) }) })
+                        v.rect("done", ui.Box { w: .Fixed(done), h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.accent) }) })
+                    }
+                }
             }
-        }
-        if i.kind == "Series" { next(a, i.id, room, t, mut v) } else if i.kind != "MusicAlbum" || !a.music { actions(a, i, room, wide && room >= 400.0, t, mut v) }
-        if i.credits is .Some(c) { description(c.view(), room, align, t, mut v) }
+        } else { v.spacer("before", .Fill, .Fixed(gap)) }
+        if i.kind == "Series" { next(a, i.id, room, t, mut v) } else if i.kind != "MusicAlbum" || !a.music { actions(a, i, place, room, wide && room >= 400.0, t, mut v) }
+        if i.credits is .Some(c) { description(c.view(), room, gap, align, t, mut v) }
     }
 }
 
-fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
+fn description(c: Credits, room: f32, gap: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
     if !c.plot.is_empty() {
+        v.spacer("before-plot", .Fill, .Fixed(gap))
         let font = ui.Font.sized(17.0, ui.FACE_REGULAR)
         let words = wrap(mut v, c.plot, font, room, 80)
         v.col("plot", ui.Box { gap: 3.0, align }) { mut v =>
@@ -174,6 +184,7 @@ fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vi
         }
     }
     if !c.cast.is_empty() || !c.director.is_empty() {
+        v.spacer("before-credits", .Fill, .Fixed(gap))
         let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
         v.col("credits", ui.Box { gap: 5.0, align }) { mut v =>
             for (who, names) in [("Starring", c.cast.clone()), ("Directed by", c.director.clone())] {
@@ -185,37 +196,35 @@ fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vi
     }
 }
 
-/// The first line is for watching. A long time can put Play on the next line.
-fn actions(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+/// Keep the same two places even if a long time puts the second button on its own line.
+fn actions(a: App, i: Item, place: i64, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let resume = i.position > 0
-    // When a place has just been lost, use the space beside Play to get it back.
-    let undo = !wide && !resume && a.lost is .Some(l) && l.id == i.id
-    let title = if resume { "Resume from ${clock(i.position)}" } else { "Play" }
+    let pair = place > 0
+    let title = if pair { "Resume from ${clock(place)}" } else { "Play" }
     let gap: f32 = if wide { BESIDE } else { 8.0 }
     let play: f32 = 76.0
     let need = width(mut v, title, WATCH_FONT).ceil() + (if wide { AROUND } else { 20.0 })
-    let split = resume && need + gap + play > room
-    let available = if undo || resume && !split { room - play - gap } else { room }
-    let first = if wide { std.num.min(available, std.num.max(need, if resume { 212.0 } else { 176.0 })) } else { available }
+    let split = pair && need + gap + play > room
+    let available = if pair && !split { room - play - gap } else { room }
+    let first = if wide { std.num.min(available, std.num.max(need, if pair { 212.0 } else { 176.0 })) } else { available }
     v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
         v.row("watch", ui.Box { gap }) { mut v =>
-            action_button(mut v, if resume { "resume" } else { "play" }, title, .Fixed(first), FIELD_H, if resume { .Resume } else { .Play }, .Play { id: i.id.clone(), from: i.position })
-            if resume && !split { action_button(mut v, "play", "Play", .Fixed(play), FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
-            if undo { action_button(mut v, "undo", "Undo", .Fixed(play), FIELD_H, .Quiet, .Undo) }
+            action_button(mut v, if resume { "resume" } else { "play" }, if resume { title } else { "Play" }, .Fixed(first), FIELD_H, if resume { .Resume } else { .Play }, .Play { id: i.id.clone(), from: i.position })
+            if pair && !split { second_action(i, .Fixed(play), mut v) }
         }
-        if split { action_button(mut v, "play", "Play", .Fill, FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
-        if a.lost is .Some(l) && l.id == i.id {
-            if undo {
-                v.col("lost", ui.Box { align: .Center }) { mut v =>
-                    say(mut v, "words", l.words, ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-                    v.describe(0, STATUS)
-                }
-            } else if room < 440.0 { v.col("lost", ui.Box { gap: 8.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
+        if split { second_action(i, .Fill, mut v) }
+        if resume && a.lost is .Some(l) && l.id == i.id {
+            if room < 440.0 { v.col("lost", ui.Box { gap: 8.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
             else { v.row("lost", ui.Box { gap: BESIDE, align: .Center }) { mut v => way_back(l, t, mut v) } }
         }
         if a.shelf("parts/${i.id}") is .Some(s) { further_parts(s.items, room, mut v) }
         library_buttons(i, room, wide, mut v)
     }
+}
+
+fn second_action(i: Item, w: ui.Sizing, mut v: ui.View<Msg>) {
+    if i.position > 0 { action_button(mut v, "play", "Play", w, FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
+    else { action_button(mut v, "undo", "Undo", w, FIELD_H, .Quiet, .Undo) }
 }
 
 /// Reserve the longer of each pair so toggling a button never moves its neighbours.

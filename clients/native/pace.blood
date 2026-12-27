@@ -46,6 +46,7 @@ fn Pace.grid(mut p: Pace, base: u64, every: u64) {
 /// A jump or a pause: nothing of before counts any more.
 fn Pace.start(mut p: Pace) {
     p.last = 0
+    p.edge = 0.5
     p.falls.clear()
     p.at = 0
 }
@@ -224,6 +225,10 @@ test "more pictures than refreshes, and a window that was held up" {
     assert p.turn(1_991_000_000, 2_000_000_000, .None) == .At(2_005_000_000)
     p.start()
     assert p.turn(1_991_000_000, 2_000_000_000, .None) == .Now
+    // Learning where one film falls must not put the next film a refresh late.
+    assert p.turn(2_048_000_000, 2_050_400_000, .None) == .Now
+    p.start()
+    assert p.turn(2_094_000_000, 2_108_000_000, .None) == .Now
     // A screen that says nonsense is no screen.
     p.grid(5, 12)
     assert p.every == 0

@@ -1,0 +1,197 @@
+/// The native app keeps one sign-in per server. The first one is the last one used.
+namespace peebee.app
+
+@derive(std.Json, Eq)
+struct Remembered { profile: Saved, title: str = "", version: str = "" }
+
+/// Keep the last sign-in where an older app will find it. The web app still uses Saved alone.
+@derive(std.Json)
+struct ServerFile {
+    server: str, token: str, user: str, name: str, admin: bool, id: str
+    title: str, version: str, others: Vec<Remembered>
+}
+
+struct ServerMenu {
+    saved: Vec<Remembered> = []
+    open: bool = false
+    removing: str = ""
+    offline: Vec<str> = []
+}
+
+fn Remembered.entry(s: Remembered) -> Found {
+    let name = if s.title.is_empty() { parts_of(s.profile.server).host } else { s.title.clone() }
+    Found { address: s.profile.server.clone(), id: s.profile.id.clone(), name, version: s.version.clone() }
+}
+
+fn ServerMenu.index(m: ServerMenu, address: str) -> Option<u64> {
+    m.saved.find_index({ s => s.profile.server == address })
+}
+
+/// Skip a damaged entry on its own. Only the original single sign-in can predate server IDs.
+fn ServerMenu.read(mut m: ServerMenu, v: std.json.Value, profile: std.json.Value, first: bool) {
+    let p = saved_value(profile)
+    if p.server.is_empty() || tidy_server(p.server) != p.server || m.index(p.server).is_some() { return }
+    if p.id.is_empty() && (!first || p.token.is_empty()) { return }
+    if !p.token.is_empty() && p.user.is_empty() { return }
+    m.saved.push(Remembered { profile: p, title: short(text(v, "title")), version: short(text(v, "version")) })
+}
+
+fn servers_in(kept: str) -> ServerMenu {
+    let m = ServerMenu {}
+    let v = std.json.Value.parse(kept) catch { std.json.Bad { .. } => return m }
+    m.read(v, v, v.get_view("others").is_none())
+    if v.get_view("others") is .Some(list) {
+        for n in 0..list.len() {
+            if list.at_view(n) is .Some(x) && x.get_view("profile") is .Some(p) { m.read(x, p, false) }
+        }
+    }
+    m
+}
+
+fn App.save_servers(mut a: App, clear_posters: bool) {
+    if a.servers.saved.is_empty() { return a.todo.push(.Forget) }
+    let s = a.servers.saved[0]
+    let p = s.profile
+    let others: Vec<Remembered> = []
+    for n in 1..a.servers.saved.len() { others.push(a.servers.saved[n].clone()) }
+    let file = ServerFile {
+        server: p.server.clone(), token: p.token.clone(), user: p.user.clone(), name: p.name.clone(), admin: p.admin, id: p.id.clone()
+        title: s.title.clone(), version: s.version.clone(), others
+    }
+    a.todo.push(.Save { text: std.json.encode<ServerFile>(file), clear_posters })
+}
+
+/// Update just this server. A sign-out keeps its name and address.
+fn App.remember(mut a: App) {
+    if !a.asks_server() { return a.todo.push(.Save { text: std.json.encode<Saved>(a.me) }) }
+    let s = Remembered { profile: a.me.clone() }
+    if a.servers.index(a.me.server) is .Some(n) {
+        let old = a.servers.saved.remove(n) ?? return
+        s.title = old.title.clone()
+        s.version = old.version.clone()
+    }
+    if a.near.find_index({ f => f.address == a.me.server && f.id == a.me.id }) is .Some(n) {
+        s.title = a.near[n].name.clone()
+        s.version = a.near[n].version.clone()
+    }
+    a.servers.saved.insert(0, s) ?? ()
+    a.save_servers(false)
+}
+
+fn App.signed_in(a: App) -> bool { !a.me.token.is_empty() }
+
+fn App.other_servers(a: App) -> Vec<Found> {
+    let list: Vec<Found> = []
+    for f in a.near {
+        if !a.servers.saved.any({ s => s.profile.server == f.address || s.profile.id == f.id && s.title == f.name }) {
+            list.push(f.clone())
+        }
+    }
+    list
+}
+
+/// A migrated Peebee can run alongside the Jellyfin it came from. They share an ID, but neither
+/// the address nor the name of the other saved server is a new place to send this sign-in. One that is where
+/// somebody signed in to it, and is called what it was, is itself. It may be saved at an older address too, by the same name.
+fn ServerMenu.matches(m: ServerMenu, p: Saved, f: Found) -> bool {
+    if p.id != f.id { return false }
+    if p.server == f.address && m.index(p.server) is .Some(n) && (m.saved[n].title.is_empty() || m.saved[n].title == f.name) { return true }
+    !m.saved.any({ s =>
+        s.profile.server != p.server && (s.profile.server == f.address ||
+            s.profile.id == p.id && !s.title.is_empty() && s.title == f.name)
+    })
+}
+
+/// The public information never needs a sign-in. It also gives a server that was typed in its name.
+fn App.inspect(mut a: App, address: str) {
+    a.knock(.Inspect { address: address.clone() }, address, PATIENT)
+}
+
+fn App.inspected(mut a: App, address: str, status: u64, body: str) {
+    let .Some(n) = a.servers.index(address) else { return }
+    let s = a.servers.saved[n]
+    if server_in(address, status, body) is .Some(f) && a.servers.matches(s.profile, f) {
+        a.servers.offline.retain { x => x != address }
+        if s.title != f.name || s.version != f.version {
+            a.servers.saved[n].title = f.name.clone()
+            a.servers.saved[n].version = f.version.clone()
+            a.save_servers(false)
+        }
+    } else {
+        if address == a.me.server { a.known = false }
+        if !a.servers.offline.contains(address) { a.servers.offline.push(address.clone()) }
+    }
+}
+
+fn App.open_servers(mut a: App) {
+    a.servers.open = true
+    a.servers.removing = ""
+    a.servers.offline = []
+    a.look_around()
+    let addresses: Vec<str> = []
+    for s in a.servers.saved { addresses.push(s.profile.server.clone()) }
+    for address in addresses { a.inspect(address) }
+}
+
+/// Leave the account on screen without ending its session. Discard its replies and navigation history.
+fn App.change_server(mut a: App, keep_near: bool) {
+    a.reset_account("", keep_near)
+    a.me = Saved { server: "", token: "", user: "", name: "" }
+    a.server.set("")
+    a.name.set("")
+    a.picked = ""
+    a.host.trail = []
+    a.whose = ""
+    a.servers.open = false
+    a.servers.removing = ""
+    a.aim = a.empty_box() ?? ui.Id.none()
+}
+
+fn App.use_server(mut a: App, move p: Saved) {
+    a.me = p
+    a.server.set(a.me.server)
+    a.picked = a.me.server.clone()
+    a.name.set(a.me.name)
+    if a.signed_in() {
+        a.go_home()
+        a.go_on()
+    } else {
+        a.screens = [.SignIn]
+        a.aim = a.empty_box() ?? ui.Id.none()
+    }
+}
+
+fn App.pick_server(mut a: App, address: str) {
+    if a.servers.index(address) is .Some(n) {
+        let profile = a.servers.saved[n].profile.clone()
+        a.change_server(false)
+        a.use_server(profile)
+        a.remember()
+    } else if a.near.any({ f => f.address == address }) {
+        a.change_server(false)
+        a.choose(address)
+    }
+}
+
+/// Forget locally even when the server is down. Check its identity again before sending a logout.
+fn App.remove_server(mut a: App, address: str) {
+    if address != a.servers.removing { return }
+    let .Some(n) = a.servers.index(address) else { return }
+    let s = a.servers.saved.remove(n) ?? return
+    a.servers.removing = ""
+    if address == a.me.server {
+        a.change_server(false)
+        a.open_servers()
+    }
+    a.save_servers(true)
+    if !s.profile.token.is_empty() && !s.profile.id.is_empty() {
+        a.knock(.CheckLogout { profile: s.profile.clone() }, address, PATIENT)
+    }
+}
+
+fn App.end_session(mut a: App, p: Saved, status: u64, body: str) {
+    if server_in(p.server, status, body) is .Some(f) && a.servers.matches(p, f) {
+        a.last_id += 1
+        a.todo.push(.Fetch { id: a.last_id, method: "POST", url: "${p.server}/Sessions/Logout", auth: a.authorization(p.token), body: "" })
+    }
+}

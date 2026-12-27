@@ -76,7 +76,7 @@ Peebee stays in Peebee's data folder. The two servers don't keep their histories
 | `moved in from Jellyfin: 4 users, 2 libraries, ...` | Nothing. It worked, and Peebee is looking for your films. |
 | `every film and episode that someone watched in Jellyfin is here` | Nothing. All that was watched has been matched. |
 | `12 that someone watched in Jellyfin have not been found` | Look at the list below it. These files are gone or on a drive that isn't mounted. They get their history back when they turn up. |
-| `the library Films is in /media/films, which isn't here` | The folder has another name on this computer, as is usual after a container. Add `--folder /media=/mnt/films`, once for each such folder. |
+| `the library Films is in /media/films, which isn't here` | The folder has another name on this computer, as is usual after a container. Add `--folder /media=/mnt/films`, once for each such folder. If the folder is gone for good, take it out of the library in Jellyfin first. |
 | `Jellyfin is still running, or it was killed` | Stop it. If it is stopped already, start it once more and stop it. |
 | `there is no data/jellyfin.db in ...` | It is another folder. See "What you need". |
 | `NAME has no password that Peebee can use` | They can't sign in yet. An administrator has to give them a new password. |
