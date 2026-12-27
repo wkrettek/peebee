@@ -118,3 +118,8 @@ export async function readyServer() {
   await fillLibraries(admin)
   return { server, admin }
 }
+/// Does `f` while our own protocol is on, which only an administrator can turn on.
+export const talking = async (admin, f) => {
+  const set = async On => { const r = await admin.post('/Peebee/Protocol', { On }); if (r.status !== 204) throw Error(`the switch said ${r.status}`) }
+  await set(true); try { return await f() } finally { await set(false) }
+}

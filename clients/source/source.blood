@@ -55,8 +55,8 @@ pub struct Line {
     pieces: Vec<Piece> = [], marks: Vec<Mark> = [], over: Option<(u64, u64)> = .None
     /// How far a film is that is taken along.
     along: Option<(u64, Along)> = .None
-    /// Whether the quality follows the line, which rate that is, and where the film is being watched.
-    follows: bool = false, rate: Rate = Rate {}, watched: i64 = 0
+    /// Which quality it has while that follows the line, and where the film is being watched.
+    rate: Rate = Rate {}, watched: i64 = 0
     closing: bool = false
     /// Which film and place the thread asks the server for, or nothing.
     busy: Option<(u64, u64)> = .None
@@ -174,7 +174,8 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
                         Option<Order>.None
                     }
                     .List => {
-                        read_lists(first, line, ring, nudges)
+                        // Each line has the film's whole address again, so a long film's list is megabytes. Compressed it is a hundredth.
+                        provide { http.Client.DecompressWith(http.DecompressConfig { max_bytes: LIST_MAX }) } { read_lists(first, line, ring, nudges) }
                         Option<Order>.None
                     }
                     .Pieces { stretch, piece } => read_pieces(move first, stretch, piece, orders, line, ring, nudges)

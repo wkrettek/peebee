@@ -9,8 +9,9 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpat
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, until } from './lib.mjs'
+import { MEDIA, PASS, USER, addLibrary, plain, readyServer, scan, sleep, talking, until } from './lib.mjs'
 import { CLIENT, Person } from './clients.mjs'
+import { openDoor } from './door.mjs'
 import { Server, TARGET } from './server.mjs'
 import { screenSaver } from './saver.mjs'
 
@@ -1057,15 +1058,25 @@ for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Re
       await app.key('right'); await until(`the jump to ${at} s`, async () => (await app.position()) >= at, 5000)
     }
     await app.key('right')
-    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
-    await until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined)
+    // The page can show the mark before the server hears where the film stopped.
+    await Promise.all([
+      until('the server to mark the film watched', async () => (await api.state(Id)).Played === true, 3000),
+      until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+    ])
   })
 }
 scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
   // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
   door.hold(/Sessions\/Playing/i); await app.key('right'); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.click('Mark unwatched', 'button'); await app.see('Mark watched', { role: 'button' }); await sleep(500); door.open() // sleep: long enough to overtake
-  await sleep(1500); assert.equal((await api.state(Id)).Played, false); await app.see('Mark watched', { role: 'button' }) // sleep: the last of it arrives
+  // The film starts unwatched. Check that the end reached the server before undoing it.
+  door.hold(/^\/UserPlayedItems\//i)
+  await until('the request to mark the film unwatched', () => door.queue.length, 3000)
+  assert.ok(door.log.includes('POST /Sessions/Playing/Stopped'))
+  assert.equal((await api.state(Id)).Played, true); door.open()
+  await until('the server to mark the film unwatched', async () => (await api.state(Id)).Played === false, 3000)
+  await app.see('Mark watched', { role: 'button' })
 })
 scenario('APP-1110 the next episode starts by itself', async () => {
   const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
@@ -1167,6 +1178,22 @@ scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); await boxed('Hello from the trench'); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
+})
+scenario('APP-12211 the words of subtitles with styles, and not their drawings', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'styles-')), d = join(dir, 'films/Drawn Words (2016)'); mkdirSync(d, { recursive: true })
+  const styled = (f, words) => writeFileSync(f, `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${['{\\p1\\pos(9,9)}m 0 0 l 100 0 100 100 b 1.5 -2 3 4 5 6{\\p0}', `{\\an8\\i1}${words}{\\i0}`].map(w => `Dialogue: 0,0:00:01.00,0:00:38.00,Default,,0,0,0,,${w}\n`).join('')}`)
+  styled(join(dir, 'inside.ass'), 'Mind the step'); styled(join(d, 'Drawn Words (2016).en.ass'), 'From the side')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', join(d, 'Drawn Words (2016).mkv')])
+  try {
+    assert.equal((await addLibrary(api, 'Styles', 'movies', join(dir, 'films'))).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Drawn Words')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id } = await film()
+    await home(); await library('Styles'); await app.click('Drawn Words', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+    if (CLIENT === 'native') assert.equal((await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000)).PlayState.PlayMethod, 'DirectPlay')
+    // The button goes on to the next one, and to none after the last.
+    for (const words of ['Mind the step', 'From the side']) {
+      for (let i = 0; i < 3 && !await app.see(words, { ms: 2500 }).catch(() => {}); i++) await app.click('Subtitles', 'button')
+      await app.see(words, { ms: 2500 }); assert.deepEqual((await app.text()).filter(x => /^m |100 0/.test(x)), [])
+    }
+  } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-34954 a jump before the stream is there', async () => {
   // Deep Trench has to be converted for a browser.
@@ -1347,6 +1374,27 @@ scenario('APP-1112 a smaller quality', async () => {
     await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
   } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
+// The Linux app has its own in player.test.mjs, where each picture is looked at.
+if (CLIENT === 'web' && TARGET === 'peebee') scenario('APP-3230 the quality follows the line in a browser', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'follows-')), d = join(dir, 'Rough Sea (2004)'); mkdirSync(d); let line, other, mine
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=60,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=d=60', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-b:v', '3M', '-minrate', '3M', '-maxrate', '3M', '-bufsize', '3M', '-c:a', 'aac', join(d, 'Rough Sea (2004).mp4')])
+  try {
+    assert.equal((await addLibrary(api, 'Waves', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Rough Sea')).Items.some(i => i.RunTimeTicks))
+    await talking(api, async () => {
+      line = await openDoor(server.url); other = new Person(line.url); mine = await other.open(); await mine.fill('Name', USER); await mine.fill('Password', PASS); await mine.click('Sign in', 'button'); await mine.click('Waves', 'button'); await mine.click('Rough Sea', 'button'); await mine.click('Play', 'button'); await mine.see('Pause', { role: 'button', ms: 20000 })
+      // From here on the film takes twice what the line gives.
+      line.always({ rate: 150000 }); const n = line.log.length, pieces = () => line.log.slice(n).filter(l => /hls1/.test(l.path) && l.status === 200)
+      await mine.click('Quality', 'button'); await mine.click('2 Mbps', 'button'); await until('it is converted', () => pieces().length > 3, 20000)
+      const look = () => mine.page.evaluate(() => { const v = document.querySelector('video'); return { at: v.currentTime, parts: v.buffered.length, have: v.buffered.length ? v.buffered.end(v.buffered.length - 1) - v.currentTime : 0, stops: window.stops } })
+      await mine.page.evaluate(() => { window.stops = 0; document.querySelector('video').addEventListener('waiting', () => window.stops++) })
+      const from = await look(); await sleep(12000) // sleep: the film goes on for so long
+      const to = await look(), all = pieces(), changes = all.filter((l, i) => i && l.rate !== all[i - 1].rate)
+      assert.ok(all[0].rate > 1500000, 'the first piece as it was chosen'); assert.equal(changes.length, 1, `${all.map(l => l.rate)}`); assert.ok(changes[0].joined && changes[0].rate < 700000)
+      // What is loaded is one stretch without a hole, and it never waited for the line.
+      assert.deepEqual([to.parts, to.stops], [1, 0]); assert.ok(to.at - from.at > 10, `${from.at} to ${to.at}`)
+    })
+  } finally { await other?.leave(); await line?.close(); await api.del('/Library/VirtualFolders?name=Waves'); rmSync(dir, { recursive: true, force: true }) }
+}, 150000)
 scenario('APP-12210 a film or a song with many bits a second plays as it is', async () => {
   // A Jellyfin that isn't told a limit takes 8 Mbit/s for one.
   const dir = mkdtempSync(join(tmpdir(), 'rate-')), films = join(dir, 'films'), d = join(films, 'Full Rate (2004)'), album = join(dir, 'music/Band/Wide Album'); mkdirSync(d, { recursive: true }); mkdirSync(album, { recursive: true })
