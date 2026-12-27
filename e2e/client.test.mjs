@@ -289,7 +289,8 @@ if (CLIENT === 'native') {
     await home(); await settings(); await app.click('Switch server', 'button')
     await app.see('Saved servers')
     const address = door.url.slice(7)
-    const chosen = await until('this server', async () => (await app.buttons()).find(n => n.includes(address) && !n.startsWith('Remove')))
+    // It goes by its address until it has said its name.
+    const chosen = await until('this server by its name', async () => (await app.buttons()).find(n => n.includes(address) && !n.startsWith('Remove') && !n.startsWith(address.split(':')[0])))
     const remove = await until('a separate remove action', async () => (await app.buttons()).find(n => n.startsWith('Remove') && n.includes(address)))
     await app.resize(480, 640)
     const server = await app.see(chosen, { role: 'button' }), button = await app.see(remove, { role: 'button' })
