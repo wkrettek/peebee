@@ -715,6 +715,15 @@ moment to do it, so they show the same picture without talking to each other.
 | SYNC-7 | Closing the app, with its last connection, or signing out leaves the group. |
 | SYNC-8 | `/GetUtcTime` gives the server's time to anyone, so that devices can set their clocks by it. |
 
+### Our own protocol, experimental (#320)
+
+Our own apps can talk to our own server in our own way. Jellyfin's way stays whole beside it, and is what everybody else uses.
+
+| ID | Behaviour |
+|---|---|
+| PROTO-1 | It is off until an administrator turns it on, and stays as it was set after a restart. Only administrators see or change that (`/Peebee/Protocol`). |
+| PROTO-2 | When it is on, the answer to `/UserViews`, which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
+
 ## Speed
 
 Speed is a requirement, not a hope. `perf/bench.mjs` measures a server holding 2,000 films, pinned to
