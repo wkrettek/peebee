@@ -43,7 +43,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
     let large = large_cover(v.width(), v.height()) && (i.kind == "Movie" || i.kind == "Episode")
     let room = std.num.min(v.width() - 2.0 * EDGE, 980.0)
     let sides = (v.width() - 2.0 * EDGE - room) / 2.0
-    let above = if wide { std.num.max((v.height() - 540.0) * 0.36, 0.0) } else { 0.0 }
+    let above = if wide { std.num.max((v.height() - 540.0) * 0.38, 0.0) } else { 0.0 }
     let tint = ui.Color.over_srgb(t.bg, paint(PLATE), 0.24)
     let page = v.style(ui.Style { pad: ui.Insets.all(EDGE), gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) })
     v.col("page", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
@@ -105,7 +105,7 @@ fn jacket(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// A heading may take several lines. A screen reader gets the whole title, even if it is cut short.
 fn film_title(title: str, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
-    let font = ui.Font.sized(if v.width() >= 900.0 && v.height() >= 540.0 { 46.0 } else { 32.0 }, ui.FACE_SEMIBOLD)
+    let font = ui.Font.sized(if large_cover(v.width(), v.height()) { 46.0 } else { 32.0 }, ui.FACE_BOLD)
     let lines = wrap(mut v, title, font, room, 3)
     v.col("title", ui.Box { align }) { mut v =>
         if lines.len() > 1 {
@@ -124,15 +124,17 @@ fn about_film(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let align: ui.Align = if wide { .Start } else { .Center }
     let gap: f32 = if v.height() < 620.0 { 10.0 } else { 18.0 }
     let facts: Vec<str> = []
-    if !i.series.is_empty() { facts.push(i.series.clone()) }
-    if !i.season.is_empty() { facts.push(i.season.clone()) }
+    let source: Vec<str> = []
+    if !i.series.is_empty() { source.push(i.series.clone()) }
+    if !i.season.is_empty() { source.push(i.season.clone()) }
     if i.year is .Some(y) { facts.push("$y") }
     if i.ticks > 0 { facts.push(length(i.ticks)) }
     if i.credits is .Some(c) && !c.view().genres.is_empty() { facts.push(c.view().genres.clone()) }
     v.col("about", ui.Box { gap, align }) { mut v =>
         v.col("head", ui.Box { gap: 5.0, align }) { mut v =>
-            let kind = if i.kind == "Episode" { "EPISODE" } else { "MOVIE" }
-            say(mut v, "kind", kind, ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(t.muted) })
+            let kind = if !source.is_empty() { std.text.join(source, " · ") } else if i.kind == "Episode" { "EPISODE" } else { "MOVIE" }
+            let label = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
+            say(mut v, "kind", wrap(mut v, kind, label, room, 1)[0], ui.Style { font: label, color: .Some(t.muted) })
             film_title(i.title, room, align, t, mut v)
             if !facts.is_empty() {
                 let small = ui.Font.sized(15.0, ui.FACE_MEDIUM)
@@ -179,23 +181,42 @@ fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vi
 /// Play and Resume always come first. The other actions wrap as a group.
 fn actions(i: Item, room: f32, wide: bool, mut v: ui.View<Msg>) {
     let labels: Vec<str> = [if i.played { "Mark unwatched" } else { "Mark watched" }, if i.favourite { "Unfavourite" } else { "Favourite" }, "Add to a list"]
-    let lines = on_lines(mut v, labels, room)
+    let compact = !wide && room >= 3.0 * 106.0
+    let lines = on_lines(mut v, labels, if compact { room + 44.0 } else { room })
     let play = if i.position > 0 { "Resume from ${clock(i.position)}" } else { "Play" }
     v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
         v.row("watch", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-            v.row("primary", ui.Box { max_w: if wide { 212.0 } else { 0.0 } }) { mut v =>
-                wide_button(mut v, "start", play, .Play { id: i.id.clone(), from: i.position })
+            let max_w: f32 = if wide { 212.0 } else { 0.0 }
+            let key = if i.position > 0 { "resume" } else { "play" }
+            let ink = paint(INK)
+            let face = ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18)
+            let style = v.style(ui.Style {
+                bg: .Some(face), color: .Some(ui.Color.clear()), radius: ROUND, focus_for: v.scope_id().child(key).child("open")
+                hover_bg: .Some(ui.Color.over_srgb(face, paint(BREAD), 0.18)), pressed_bg: .Some(ui.Color.over_srgb(face, ink, 0.16))
+            })
+            v.stack(key, ui.Box { h: .Fixed(FIELD_H), max_w }) { mut v =>
+                v.button_box("open", play, .Fill, .Fill, style, .Play { id: i.id.clone(), from: i.position })
+                v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 9.0 }) { mut v =>
+                    say(mut v, "symbol", "▶", ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(ink) })
+                    v.decorative()
+                    say(mut v, "words", play, ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+                    v.decorative()
+                }
             }
-            if i.position > 0 { button(mut v, "play", "Play", .Play { id: i.id.clone(), from: 0 }) }
+            if i.position > 0 { v.button_box("play", "Play", .Fixed(76.0), .Fixed(FIELD_H), button_look("Play", false, v.scope_id().child("play"), look(), mut v), .Play { id: i.id.clone(), from: 0 }) }
         }
         for n in 0..lines.len() {
-            v.row_ix(n, ui.Box { gap: BESIDE, justify: if wide { .Start } else { .Center } }) { mut v =>
+            v.row_ix(n, ui.Box { gap: if compact { 6.0 } else { BESIDE }, justify: if wide { .Start } else { .Center } }) { mut v =>
                 for b in lines[n].0..lines[n].1 {
-                    match b {
-                        0 => button(mut v, "played", labels[b], .Flip { id: i.id.clone(), what: .Played })
-                        1 => button(mut v, "favourite", labels[b], .Flip { id: i.id.clone(), what: .Favourite })
-                        _ => button(mut v, "lists", labels[b], .Lists(i.id.clone()))
+                    let key = if b == 0 { "played" } else if b == 1 { "favourite" } else { "lists" }
+                    let click: Msg = match b {
+                        0 => .Flip { id: i.id.clone(), what: .Played }
+                        1 => .Flip { id: i.id.clone(), what: .Favourite }
+                        _ => .Lists(i.id.clone())
                     }
+                    let width = button_width(mut v, labels[b]) - (if compact { 11.0 } else { 0.0 })
+                    let face = button_look(labels[b], false, v.scope_id().child(key), look(), mut v)
+                    v.button_box(key, labels[b], .Fixed(width), .Fixed(if wide { TALL } else { 42.0 }), face, move click)
                 }
             }
         }
