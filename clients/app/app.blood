@@ -177,6 +177,7 @@ enum Want {
     Probe { round: u64, address: str }
     /// Whether the saved server is still where it was.
     Check
+    Inspect { address: str }, CheckLogout { profile: Saved }
     /// Whether the server is set up, making the first account, and the end of setup.
     About, FirstPerson, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
@@ -224,6 +225,7 @@ pub enum Msg {
     Pass(ui.FieldChange)
     SignIn
     SignOut
+    SwitchServer, AddServer, PickServer(str), RemoveServer(str), ConfirmServer(str)
     EditPassword, SavePassword
     CurrentPassword(ui.FieldChange), NewPassword(ui.FieldChange), RepeatPassword(ui.FieldChange)
     /// Goes on with the server at this address.
@@ -343,6 +345,7 @@ pub struct App {
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
     password: PasswordForm = PasswordForm {}
+    servers: ServerMenu = ServerMenu {}
     pub server: ui.TextField = ui.TextField {}
     pub name: ui.TextField = ui.TextField {}
     pub pass: ui.TextField = ui.TextField {}
@@ -459,13 +462,14 @@ pub fn App.start(move host: Host) -> App {
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
-    if saved_in(a.host.saved) is .Some(s) && !s.token.is_empty() {
-        a.me = s.clone()
-        a.name.set(a.me.name)
-        a.server.set(a.me.server)
-        a.picked = a.me.server.clone()
-        a.go_home()
-        a.go_on()
+    if a.asks_server() { a.servers = servers_in(a.host.saved) }
+    if !a.servers.saved.is_empty() {
+        a.use_server(a.servers.saved[0].profile.clone())
+        if !a.signed_in() {
+            if a.servers.saved.len() > 1 { a.open_servers() } else { a.inspect(a.me.server.clone()) }
+        }
+    } else if !a.asks_server() && saved_in(a.host.saved) is .Some(s) && !s.token.is_empty() {
+        a.use_server(s.clone())
     } else {
         a.screens = [.SignIn]
         a.aim = a.empty_box() ?? ui.Id.none()
@@ -593,11 +597,15 @@ fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     a.send(Waiting { id: a.last_id, want, method: method.clone(), path: path.clone(), body: body.clone() })
 }
 
+fn App.authorization(a: App, key: str) -> str {
+    let h = a.host
+    let token = if key.is_empty() { "" } else { ", Token=\"${key}\"" }
+    "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
+}
+
 /// Sends a request to the server, with the sign-in if there is one.
 fn App.post(mut a: App, move w: Waiting) {
-    let h = a.host
-    let token = if a.me.token.is_empty() { "" } else { ", Token=\"${a.me.token}\"" }
-    let auth = "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
+    let auth = a.authorization(a.me.token)
     a.todo.push(.Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() })
     a.waiting.push(w)
 }
@@ -634,7 +642,7 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
     .None
 }
 
-fn App.leave(mut a: App, note: str) {
+fn App.reset_account(mut a: App, note: str) {
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -688,8 +696,15 @@ fn App.leave(mut a: App, note: str) {
     a.behind = []
     a.aim = a.empty_box() ?? ui.Id.none()
     a.note = note.clone()
+}
+
+fn App.leave(mut a: App, note: str) {
+    a.reset_account(note)
     a.todo.push(.Forget)
-    a.look_around()
+    if a.asks_server() && a.servers.index(a.me.server).is_some() {
+        a.remember()
+        if a.servers.saved.len() > 1 && note.is_empty() { a.open_servers() }
+    } else { a.look_around() }
 }
 
 fn App.sign_in(mut a: App) {
@@ -729,6 +744,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let w = a.waiting.remove(at) ?? return
     if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
     if w.want is .Check { return a.checked(status, body) }
+    if w.want is .Inspect { address } { return a.inspected(address, status, body) }
+    if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
     if w.want is .Ignored { return }
@@ -854,7 +871,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.me.admin = user.get_view("Policy") is .Some(p) && p.get_view("IsAdministrator") is .Some(.Bool(true))
                 a.pass.set("")
                 a.again.set("")
-                a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                a.remember()
+                if a.asks_server() { a.inspect(a.me.server.clone()) }
                 a.go_home()
                 if std.mem.take(mut a.first) { a.new_library() } else { a.go_on() }
             }
@@ -887,7 +905,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 if a.asks_server() && a.me.id.is_empty() && items.at_view(0) is .Some(x) && !text(x, "ServerId").is_empty() {
                     a.me.id = text(x, "ServerId")
                     a.known = true
-                    a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                    a.remember()
                 }
                 for i in 0..items.len() {
                     if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
@@ -907,7 +925,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
@@ -949,11 +967,21 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         return move cmds
     }
     match move msg {
+        .SwitchServer => if a.asks_server() { a.open_servers() }
+        .Back if a.servers.open => {
+            if !a.servers.removing.is_empty() { a.servers.removing = "" }
+            else { a.servers.open = false }
+        }
+        .AddServer => if a.servers.open { a.change_server() }
+        .PickServer(address) => if a.servers.open { a.pick_server(address) }
+        .RemoveServer(address) => if a.servers.open && a.servers.index(address).is_some() { a.servers.removing = address }
+        .ConfirmServer(address) => if a.servers.open { a.remove_server(address) }
         .Server(c) => {
             // Neither the old server's error nor its retry belongs to the new address.
             if a.server.apply_change(c) is .Changed {
                 a.note = ""
                 a.failed = []
+                a.me.id = ""
                 a.stop_hunting()
             }
         }

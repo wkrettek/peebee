@@ -169,7 +169,7 @@ fn App.meet(mut a: App, address: str) { a.knock(.Probe { round: 0, address: addr
 
 /// Servers that say they are at these addresses. Anyone on the network can say so, so each is asked.
 fn App.nearby(mut a: App, addresses: Vec<str>) {
-    if !(a.screen() is .SignIn) { return }
+    if !a.servers.open && !(a.screen() is .SignIn) { return }
     for n in 0..std.num.min(addresses.len(), MOST_NEAR) {
         let address = tidy_server(addresses[n])
         if !address.is_empty() { a.meet(address) }
@@ -198,10 +198,14 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
             // Wherever it is, it has to be the same one.
             let same = a.found.find_index({ f => f.id == a.me.id })
             if same is .Some(n) {
+                a.servers.saved.retain { s => s.profile.server != a.me.server }
                 a.me.server = a.found[n].address.clone()
                 a.server.set(a.me.server)
                 a.picked = a.me.server.clone()
-                a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                a.remember()
+                a.servers.saved[0].title = a.found[n].name.clone()
+                a.servers.saved[0].version = a.found[n].version.clone()
+                a.save_servers()
                 a.trust()
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
@@ -229,7 +233,7 @@ fn App.choose(mut a: App, address: str) {
 
 /// Whether requests may carry the sign-in: the server has shown that it is the one it was before. The web
 /// client can only reach the server that it came from. Sign-ins saved by older versions have no ID yet.
-fn App.trusts(a: App) -> bool { a.known || !a.asks_server() || a.me.token.is_empty() || a.me.id.is_empty() }
+fn App.trusts(a: App) -> bool { a.known || !a.asks_server() || a.me.id.is_empty() }
 
 /// Sends a request, or keeps it until it is certain who gets it.
 fn App.send(mut a: App, move w: Waiting) {
@@ -251,7 +255,10 @@ fn App.checked(mut a: App, status: u64, body: str) {
     let got = server_in(a.me.server, status, body)
     a.stranger = false
     if got is .Some(f) {
-        if f.id == a.me.id { return a.trust() }
+        if f.id == a.me.id {
+            a.inspected(a.me.server.clone(), status, body)
+            return a.trust()
+        }
         a.stranger = true
     }
     a.hunt_for(.Moved, a.me.server, a.me.server)
