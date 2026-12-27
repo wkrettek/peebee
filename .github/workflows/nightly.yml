@@ -1,13 +1,17 @@
-# The wide tests: every night if main has changed, and when asked for with `gh workflow run nightly`.
-# Beside them, the server and the Linux app come out as a pre-release. A red test here is a ticket, and holds nothing back.
+# Every night, if main has changed since the last one, the server and the Linux app come out as a pre-release.
+# The wide tests run here only when asked for, with `gh workflow run nightly -f wide=true`: they take 45 minutes, and a private
+# repository has 2,000 a month. Every night they run on one of our own machines. A red test there is a ticket, and holds nothing back.
 name: nightly
 on:
   schedule: [{ cron: '23 9 * * *' }] # 1:23 in Los Angeles
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      wide: { type: boolean, default: false, description: The wide tests too }
 permissions: { contents: read }
 concurrency: { group: nightly, cancel-in-progress: true }
 jobs:
   wide:
+    if: inputs.wide
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

@@ -1,25 +1,23 @@
-# A quick look at each pull request, once, when it is opened. After more pushes, ask for it again if you
-# want: gh workflow run checks --ref BRANCH
+# A quick look at a pull request, when somebody gives it the label `check`, or with gh workflow run checks --ref BRANCH
 #
-# This repository is private, so minutes are few, and GitHub rounds each job up to a whole one. The tests
-# run on our own machines: whoever opens a pull request runs those of the change, and the maintainer runs all
-# of them on main with tools/review.sh. `nightly` runs them there too. So nothing runs here for main, or for
-# the maintainer's branch `batch`, which has been through that already.
+# This repository is private, so minutes are few, and GitHub rounds each job up to a whole one. With a check for each pull
+# request, 584 of them used up most of a month's 2,000. The tests run on our own machines: whoever opens a pull request runs
+# those of the change, and the maintainer runs all of them on what goes to main with tools/review.sh, this check too.
+# In a public repository the minutes are free. Then this can go back to `types: [opened, synchronize]`.
 name: checks
 on:
   pull_request:
-    types: [opened]
-    paths-ignore: ['**.md']
+    types: [labeled]
   workflow_dispatch: {}
 permissions:
   contents: read
 concurrency:
-  group: checks-${{ github.head_ref || github.ref }}
+  group: checks-${{ github.event_name == 'pull_request' && github.event.label.name != 'check' && github.run_id || github.head_ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
-    if: github.head_ref != 'batch'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'check'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
