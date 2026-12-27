@@ -14,6 +14,16 @@ These two views show the same film at 320 pixels wide. Once you’ve started wat
 
 [Resume at 390 pixels](532/resume-390.png) · [Linux at 480 pixels](532/linux-resume-480.png) · [Widescreen](591/after-native-film-1280.png) · [Episode](591/after-web-episode-1024.png)
 
+### Undo a watched film
+
+Mark watched replaces the progress bar with your saved time. Play takes the place of Resume and Undo goes where Play was. Tap Undo and you can pick up at 2:40.
+
+| Before tapping Mark watched | After tapping Mark watched |
+|---|---|
+| ![Gold Resume from 2:40 and a separate Play button on Long Drift](532/undo-resume.png) | ![Strawberry red Play and Undo directly above the same three library buttons](532/undo-play.png) |
+
+These are from the web app at 390 pixels wide with touch enabled. [The earlier layout moved the buttons up](532/undo-before.png). [Playback after Undo and Resume](532/undo-playing.png) starts at the saved time.
+
 ## Find a film
 
 | Before | After |
