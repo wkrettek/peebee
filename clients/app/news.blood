@@ -24,6 +24,8 @@ struct Tuned {
     opened: bool = false, ended: u64 = 0, gone: bool = false
     /// Something is new, and the page was looked at anew not long ago.
     stale: bool = false, resting: bool = false
+    /// The page is being asked for anew by itself, without anybody's doing.
+    itself: bool = false
     /// A [[Do.Wake]] is out for one of these.
     napping: bool = false
 }
@@ -70,7 +72,9 @@ fn App.rested(mut a: App) {
     // Other screens don't show films, and each asks when it is opened. Below a film the page asks when that is closed.
     if a.screen() is .Home | .Library { .. } | .Page { .. } | .Player {
         a.tuned.resting = true
+        a.tuned.itself = true
         a.enter()
+        a.tuned.itself = false
     }
 }
 

@@ -72,7 +72,13 @@ function tune() {
   const token = /Token="([^"]*)"/.exec(tuned.auth)?.[1] ?? '', device = /DeviceId="([^"]*)"/.exec(tuned.auth)?.[1] ?? ''
   let s; try { s = new WebSocket(`${tuned.url.replace(/^http/, 'ws')}?ApiKey=${encodeURIComponent(token)}&deviceId=${encodeURIComponent(device)}`) } catch { return hear('Deaf') }
   socket = s
-  s.onmessage = ({ data }) => { if (typeof data === 'string') hear({ Told: { text: data } }) }
+  let held = false
+  s.onmessage = ({ data }) => {
+    if (typeof data !== 'string') return
+    const beat = data.length < 200 && data.includes('"KeepAlive"')
+    if (!beat || !held) hear({ Told: { text: data } })
+    held ||= beat
+  }
   s.onclose = () => { clearInterval(s.beat); socket = null; hear('Deaf') }
   s.onopen = () => { s.beat = setInterval(() => s.send('{"MessageType":"KeepAlive"}'), 30000) }
 }

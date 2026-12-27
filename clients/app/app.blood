@@ -77,7 +77,8 @@ pub enum Event {
     Reply { id: u64, status: u64, body: str }
     /// The time of a [[Do.Wake]] is over.
     Awake { id: u64 }
-    /// A message that came by the socket of [[Do.Listen]].
+    /// A message that came by the socket of [[Do.Listen]]. Of those that only say that the server is there (`KeepAlive`), the
+    /// first is enough: each has the page drawn again.
     Told { text: str }
     /// That socket ended by itself, or didn't open.
     Deaf

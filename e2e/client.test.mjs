@@ -170,6 +170,10 @@ scenario('APP-2861 APP-2862 what comes or goes at the server shows on the open p
     rmSync(join(dir, 'First Wave (2004)'), { recursive: true }); await look(); await app.gone('First Wave', SLOW)
     // The line breaks, and something comes meanwhile.
     const n = door.lines; door.lost = true; door.line.destroy(); add('Third Wave'); await scan(api, 'the third film', known('Third Wave')); door.lost = false; await until('the socket again', () => door.lines > n, 15000); await app.see('Third Wave', { role: 'button', ms: SLOW })
+    // In random order each answer is another one, and would shuffle the films under somebody who did nothing.
+    await app.click('Sort: Name', 'button'); await app.click('Random', 'button'); await until('a random list', () => door.log.some(l => /sortBy=Random/.test(l)), 5000); const lists = () => door.log.filter(l => /sortBy=Random/.test(l)).length; await sleep(500); const had = lists() // sleep: a second question
+    add('Last Wave'); await look(); await scan(api, 'the last film', known('Last Wave')); await sleep(SLOW - 3000); assert.equal(lists(), had); assert.equal(await app.find('Last Wave'), undefined) // sleep: it would come within this
+    await app.click('Name', 'button'); await app.see('Last Wave', { role: 'button' })
     // Whoever signs out hears nothing any more.
     const line = door.line; await app.click('Back', 'button'); await out(); await until('it to end', () => line.destroyed, 5000)
     // Something comes before the socket could be opened for the first time.
