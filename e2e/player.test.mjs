@@ -41,8 +41,11 @@ after(async () => { eye?.close(); await person?.leave(); await door?.close(); aw
 const ours = () => { const children = execFileSync('ps', ['-o', 'comm=', '--ppid', `${app.proc.pid}`], { encoding: 'utf8' }); assert.match(children, /peebee-film/); assert.doesNotMatch(children, /ffmpeg/) }
 /// Goes from a film back to the list.
 const leave = async () => {
+  // The paused player also has Play and Back. Wait for a button that belongs to the film's page.
+  const page = ms => until('Play on the film page', async () => await app.find('Add to a list', 'button') && await app.find('Play', 'button'), ms)
   // The first press may only leave the full screen. A second one too early would leave the film's page as well.
-  await app.key('Escape'); await app.see('Play', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
+  await app.key('Escape'); await page(1500).catch(() => app.key('Escape')); await page(10000)
+  await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 }
 /// Opens a film, does something in it, and goes back to the list.
 let began = 0

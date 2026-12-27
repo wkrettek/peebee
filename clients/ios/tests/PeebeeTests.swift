@@ -30,6 +30,9 @@ final class PeebeeTests: XCTestCase {
         continueAfterFailure = false
         let env = ProcessInfo.processInfo.environment
         app.launch()
+        see("Choose a server")
+        picture("0 servers")
+        tap("Add server")
         fill("Server", try XCTUnwrap(env["PEEBEE_SERVER"]))
         fill("Name", try XCTUnwrap(env["PEEBEE_USER"]))
         fill("Password", try XCTUnwrap(env["PEEBEE_PASS"]))
