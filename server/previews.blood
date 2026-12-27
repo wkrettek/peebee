@@ -103,9 +103,10 @@ priv fn jumps(path: str) -> bool {
 priv fn stops(path: str, from: u64, count: u64) -> str {
     let out = "ffconcat version 1.0\n"
     let name = path.replace("'", "'\\''")
-    for i in from..from + count {
+    // One more than asked for: `fps` only lets a picture go when it has seen the next.
+    for i in from..from + count + 1 {
         let at = i.to_i64() * SECONDS
-        out.push("file 'file:$name'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint $at\noutpoint $at.001\nduration $SECONDS\n")
+        out.push("file 'file:$name'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint $at\noutpoint $at.1\nduration $SECONDS\n")
     }
     out
 }
@@ -116,8 +117,9 @@ priv fn drawn(from: Vec<str>, count: u64, s: Strip, light: str, range: str, over
     // Only pictures that stand on their own are read, as `still` in `pictures.blood` does.
     cmd.args = ["-n", "19", "ffmpeg", "-nostdin", "-v", "error", "-threads", "1", "-skip_frame", "nokey"]
     for a in from { cmd.args.push(a.clone()) }
-    // `fps` repeats a picture where the next is far away, and `tpad` does so at the end of the film.
-    for a in ["-map", "0:V:0", "-vf", "fps=1/$SECONDS:start_time=0:round=up,${peebee.light.scaled("scale=${s.width}:${s.height}", range)},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
+    // `fps` repeats a picture where the next is far away, and `tpad` does so at the end of the film. A picture that is due at
+    // 20 s often says 20.0001 s. It is let through a little early, or it would be the one for 30 s.
+    for a in ["-map", "0:V:0", "-vf", "setpts=PTS-0.1/TB,fps=1/$SECONDS:start_time=0:round=up:eof_action=pass,${peebee.light.scaled("scale=${s.width}:${s.height}", range)},tpad=stop_mode=clone:stop=$count,tile=${SIDE}x$SIDE:nb_frames=$count"
         "-frames:v", "1", "-threads", "1", "-q:v", "4", "-f", "mjpeg", "pipe:1"] { cmd.args.push(a.clone()) }
     if range != "SDR" {
         peebee.light.prepare(light, range)?
@@ -127,6 +129,7 @@ priv fn drawn(from: Vec<str>, count: u64, s: Strip, light: str, range: str, over
 }
 
 test "a film's name can't add anything to the list" {
-    assert stops("/f/It's.mkv", 100, 1) == "ffconcat version 1.0\nfile 'file:/f/It'\\''s.mkv'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\ninpoint 1000\noutpoint 1000.001\nduration 10\n"
+    let one = "file 'file:/f/It'\\''s.mkv'\noption format_whitelist ${peebee.probe.CONTAINERS}\noption probesize 32768\noption analyzeduration 0\n"
+    assert stops("/f/It's.mkv", 100, 1) == "ffconcat version 1.0\n${one}inpoint 1000\noutpoint 1000.1\nduration 10\n${one}inpoint 1010\noutpoint 1010.1\nduration 10\n"
     assert jumps("/f/a.MKV") && jumps("/f/a.mp4") && !jumps("/f/a.ts") && !jumps("/f/a\nfile x.mkv")
 }

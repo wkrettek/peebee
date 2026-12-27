@@ -219,6 +219,11 @@ if (CLIENT === 'native') {
     const info = await (await fetch(door.url + '/System/Info/Public')).json()
     await app.see(info.ServerName); assert.ok(!readFileSync(file, 'utf8').includes(token))
     await backArrow(); await app.click(await savedAction(door.url), 'button'); await ready('Password')
+    // Coming back after a mistake must not eat the first letter while waiting for another event.
+    await app.type('wrong'); await app.key('enter'); await app.see('Wrong name or password'); await ready('Password')
+    await backArrow(); await app.click(await savedAction(door.url), 'button'); await ready('Password')
+    await app.type(PASS); await app.key('enter'); await app.see('Movies', { role: 'button' })
+    await out(); await ready('Password')
     await app.key('escape'); await app.see('Saved servers'); await app.see('Add server', { role: 'button' })
     await app.close(); writeFileSync(file, '{'); person.url = ''
     app = await person.open(); await app.see('Add server', { role: 'button' })
