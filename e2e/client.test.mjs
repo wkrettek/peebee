@@ -613,6 +613,27 @@ const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tid
 scenario('APP-11 a library lists its films by name', async () => {
   await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
+  for (const [width, height, columns] of CLIENT === 'web' ? [[390, 844, 2], [320, 568, 2]] : [[480, 640, 3]]) {
+    await app.resize(width, height)
+    const films = (await app.controls()).filter(b => b.role === 'button' && FILMS.includes(b.name))
+    const row = films.filter(b => b.y === films[0].y)
+    assert.equal(row.length, columns, `posters across at ${width}`)
+    near(row[0].x, width - row.at(-1).x - row.at(-1).w, 2, 'equal margins')
+    for (const [i, b] of row.entries()) {
+      near(b.h, b.w * 1.5, 1, 'poster shape')
+      if (i) assert.ok(b.x > row[i - 1].x + row[i - 1].w, 'gap between posters')
+    }
+  }
+  const last = () => app.find('Red Tide', 'button'), { height } = await app.size()
+  // The picture itself can already fit while the year below it is still out of view.
+  const before = (await last())?.y ?? height
+  await app.key('end')
+  const y = await until('the last row to scroll into view', async () => {
+    const b = await last()
+    return b && b.y < before && b.y >= 0 && b.y + b.h <= height && b.y
+  }, 5000)
+  await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button')
+  await until('the same place in the grid', async () => Math.abs((await last())?.y - y) <= 1, 5000)
 })
 const shown = async () => (await app.buttons()).filter(b => FILMS.includes(b)).join(), order = (what, films) => until(`${what}: ${films}`, async () => await shown() === films.join())
 scenario('APP-1113 sorting a library', async () => {
@@ -758,6 +779,11 @@ scenario('APP-17 a poster is shown when there is one', async () => {
   assert.ok(poster.w > card.w && poster.h > card.h)
   assert.deepEqual([...new Set(sizes)], [pixels(card), pixels(poster)])
   assert.equal(sizes.filter(s => s === pixels(poster)).length, 1)
+  await app.click('Back', 'button'); await app.see('Red Tide', { role: 'button' })
+  await app.resize(...CLIENT === 'web' ? [320, 568] : [480, 640])
+  const small = await app.see('Blue Reef', { role: 'button' })
+  assert.ok(small.w < card.w)
+  await until('a poster sized for the narrow grid', () => asked().includes(pixels(small)), 5000)
 })
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })

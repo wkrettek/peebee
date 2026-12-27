@@ -407,8 +407,8 @@ pub struct App {
     lost: Option<Lost> = .None, returning: Option<Lost> = .None
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
-    /// How many cards fit side by side.
-    across: u64 = 1
+    /// How many cards fit side by side and the width of the picture to ask for.
+    across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
     wide: u64 = 1, more: bool = false, wholly: bool = false
     /// Set while the list has to go to its end once all films are in.
