@@ -56,3 +56,24 @@ test "the later place counts" {
         assert a.bag[0].owed == told && a.bag[0].place == (if told { 400000000i64 } else { 200000000 })
     }
 }
+test "only what belongs to nothing may be swept away" {
+    // A list that can't be read says nothing about the files.
+    for text in ["", "{", "{\"films\":7}", "null"] { assert known_files(text) is .None }
+    let one = Packed { id: "f1", folder: "s1-u1", film: "{}", source: "{}", words: [3] }
+    let names = known_files(std.json.encode<Bag>(Bag { films: [one, Packed { id: "f2", source: "", ..one.clone() }] })) ?? []
+    assert names.contains("s1-u1/f1") && names.contains("s1-u1/f1.part") && names.contains("s1-u1/f1-3") && !names.contains("s1-u1/f2")
+}
+test "the three episodes after the last one that was watched" {
+    // S0E1 is a special, S1E3 is only announced. A place in `f1` that the server doesn't know yet keeps it here.
+    let list = "{\"Items\":[{\"Id\":\"s0\",\"ParentIndexNumber\":0},{\"Id\":\"f1\",\"ParentIndexNumber\":1,\"UserData\":{\"Played\":true}},{\"Id\":\"e2\",\"ParentIndexNumber\":1},{\"Id\":\"e3\",\"ParentIndexNumber\":1,\"LocationType\":\"Virtual\"},{\"Id\":\"e4\",\"ParentIndexNumber\":1},{\"Id\":\"e5\",\"ParentIndexNumber\":2},{\"Id\":\"e6\",\"ParentIndexNumber\":2}]}"
+    for owed in [true, false] {
+        let a = traveller()
+        a.serials = [Serial { id: "show", folder: "s1-u1", without: ["e4"] }]
+        a.bag[0].serial = "show"
+        a.bag[0].owed = owed
+        a.got_serial("show", std.json.Value.parse(list)?)
+        let did = does(mut a)
+        assert did.contains("leave s1-u1/f1") != owed
+        for (id, comes) in [("e2", true), ("e5", true), ("e6", true), ("e4", false), ("e3", false), ("s0", false)] { assert did.any({ d => d.contains("/Items/$id") }) == comes }
+    }
+}
