@@ -436,6 +436,7 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal((await app.find('Confirm password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Reef-Pa'))
   assert.equal((await (await fetch(`${s.url}/System/Info/Public`)).json()).StartupWizardCompleted, false)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+  await app.see('Add a library in Settings.')
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
   await out(); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
@@ -524,7 +525,7 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Add library', 'button'); await chooseKind('Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
-scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
+scenario('APP-710 APP-10 an administrator adds someone and chooses their libraries', async () => {
   await home(); await settings(); await app.click('Users', 'button'); await app.see(USER, { role: 'button' })
   await app.click('Add user', 'button')
   await create('guppy', 'Guppy-Pass', 'wrong'); await app.see("The passwords don't match")
@@ -540,6 +541,15 @@ scenario('APP-710 an administrator adds someone and chooses their libraries', as
     await app.click('Back', 'button'); await app.see('guppy', { role: 'button' }); await app.click('Back', 'button')
     await out(); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
     assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('Users', 'button'), undefined)
+    // With every library off, distinguish waiting for the answer from having nothing to show.
+    await out()
+    await api.post(`/Users/${made.Id}/Policy`, { ...made.Policy, EnableAllFolders: false, EnabledFolders: [] })
+    door.hold(/^\/UserViews/); await signIn('guppy', 'Guppy-Pass')
+    await until('the request for libraries', () => door.queue.length === 1, 5000)
+    await app.see('Loading libraries…'); assert.equal(await app.find('No libraries available'), undefined)
+    door.open(); await app.see('No libraries available'); assert.equal(await app.find('Loading libraries…'), undefined)
+    await app.see('Ask the server administrator for access.')
+    await app.fill('Search', 'Blue Reef'); await app.see('Nothing found'); assert.equal(await app.find('No libraries available'), undefined)
   } finally { await api.del(`/Users/${made.Id}`) }
 })
 scenario('APP-713 only a confirmed removal signs someone out', async () => {
@@ -786,7 +796,8 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     const names = ['Play', 'Mark watched', 'Favourite', 'Add to a list'], widths = new Map()
     if (resume) names.unshift('Resume from 1:40')
     await app.see(names[0], { role: 'button' })
-    const sizes = CLIENT === 'web' ? [null, [320, 568], [520, 300], [750, 381]] : [null, [480, 640]]
+    // At 320 × 620 the poster used to grow over the last row. At 280 Play needs a row of its own.
+    const sizes = CLIENT === 'web' ? [null, [320, 568], [320, 620], [280, 520], [520, 300], [750, 381]] : [null, [480, 640]]
     for (const size of sizes) {
       if (size) await app.resize(...size)
       const { width, height } = await app.size(); await app.screenshot(f)
@@ -1704,11 +1715,19 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
 scenario('APP-1226 a lost place comes back', async () => {
   const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }
   await api.watchTo(Id, 100); await home(); await film('Long Drift'); await app.see('Resume from 1:40', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
-  if (CLIENT === 'web') await app.resize(390, 844)
   const box = name => app.see(name, { role: 'button' }).then(b => [b.x, b.y, b.w, b.h].map(Math.round))
+  // At this width the confirmation takes two lines. It must still replace the progress bar in place.
+  const narrow = async (first, second) => {
+    await app.resize(276, 520)
+    const buttons = [await box(first), await box(second), await box('Add to a list')]
+    await app.resize(390, 844)
+    return buttons
+  }
+  const small = CLIENT === 'web' ? await narrow('Resume from 1:40', 'Play') : null
   const resume = await box('Resume from 1:40'), play = await box('Play'), mark = await box('Mark watched')
   await app.click('Mark watched', 'button'); await app.see('Marked as watched. You were at 1:40.'); await until('the server to have it', async () => (await at())[0])
   assert.deepEqual(await box('Play'), resume); assert.deepEqual(await box('Undo'), play); assert.deepEqual(await box('Mark unwatched'), mark)
+  if (small) assert.deepEqual(await narrow('Play', 'Undo'), small)
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   if (CLIENT === 'web') await app.resize(1280, 720)
   // "Play" where "Resume" was meant.
@@ -2023,4 +2042,11 @@ scenario('APP-36 the arrow keys move through a list, and End and Home scroll it'
 scenario('APP-35 a screen reader hears what went wrong', async () => {
   await signIn(USER, 'wrong'); await app.see('Wrong name or password', { role: 'alert' })
   await home(); await app.fill('Search', 'zzzz'); await app.see('Nothing found', { role: 'status' })
+  if (CLIENT === 'web') {
+    // A second copy in a live region would still tell a screen reader there was no result.
+    const notice = app.page.getByText('Nothing found', { exact: true })
+    assert.equal(await notice.count(), 1)
+    await app.fill('Search', 'tren'); await app.see('Deep Trench', { role: 'button' })
+    assert.equal(await notice.count(), 0)
+  }
 })

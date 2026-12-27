@@ -186,8 +186,13 @@ function mirror(all) {
     if (!e) {
       e = document.createElement(TAGS[s.role]); shown.set(key, e)
       if (s.role === 'text') { e.setAttribute('role', 'paragraph'); e.textContent = s.name }
-      // An alert is read out by itself. For the other, the host has a place whose changes are read out.
-      else if (s.role === 'alert' || s.role === 'status') { e.setAttribute('role', s.role); e.textContent = s.name; if (s.role === 'status') announce(s.name) }
+      else if (s.role === 'alert') { e.setAttribute('role', s.role); e.textContent = s.name }
+      else if (s.role === 'status') {
+        // A status is itself a live region. Put it on the page before filling it so a screen
+        // reader hears the change. A copy in the page announcer would outlive Undo.
+        e.setAttribute('role', s.role)
+        setTimeout(() => { if (e.isConnected) e.textContent = s.name }, 0)
+      }
       else if (s.role === 'img') { e.setAttribute('role', 'img'); e.setAttribute('aria-label', s.name) } else e.textContent = s.name
     }
     if (s.value) e.setAttribute('aria-valuetext', s.value); else e.removeAttribute('aria-valuetext')
