@@ -24,6 +24,8 @@ struct Tuned {
     opened: bool = false, ended: u64 = 0, gone: bool = false
     /// Something is new, and the page was looked at anew not long ago.
     stale: bool = false, resting: bool = false
+    /// What there is to go on with may be something else now.
+    onward: bool = false
     /// The page is being asked for anew by itself, without anybody's doing.
     itself: bool = false
     /// A [[Do.Wake]] is out for one of these.
@@ -47,7 +49,7 @@ fn App.tune(mut a: App) {
         let wait = GATHER
         for _ in 1..std.num.min(t.ended, 10) { wait = std.num.min(wait * 2, longest) }
         wait + a.last_id * 97 % 500
-    } else if t.resting { REST } else if t.stale { GATHER } else { return }
+    } else if t.resting { REST } else if t.stale || t.onward { GATHER } else { return }
     a.tuned.napping = true
     a.todo.push(.Wake { id: WAKE_NEWS, after: wait })
 }
@@ -62,13 +64,21 @@ fn App.rested(mut a: App) {
     if !std.mem.replace(mut a.tuned.napping, false) || a.tuned.to.is_empty() { return }
     if a.tuned.gone { if a.trusts() { a.listen() } else { a.tuned.ended += 1 } }
     a.tuned.resting = false
-    if !a.tuned.stale { return }
+    if !a.tuned.stale && !a.tuned.onward { return }
     // What is on its way may be older than the news.
     if a.waiting.any({ w => w.want is .Shelf { .. } }) {
         a.tuned.resting = true
         return
     }
-    a.tuned.stale = false
+    let stale = std.mem.replace(mut a.tuned.stale, false)
+    a.tuned.onward = false
+    if !stale {
+        if a.screen() is .Home {
+            a.tuned.resting = true
+            a.ask_onward()
+        }
+        return
+    }
     // Other screens don't show films, and each asks when it is opened. Below a film the page asks when that is closed.
     if a.screen() is .Home | .Library { .. } | .Page { .. } | .Player {
         a.tuned.resting = true
@@ -92,8 +102,27 @@ fn App.told(mut a: App, text: str) {
         // It has held for a while.
         "KeepAlive" => a.tuned.ended = 0
         "LibraryChanged" => a.tuned.stale = true
+        // Watched, begun or made a favourite, here or on another device.
+        "UserDataChanged" => if v.get_view("Data") is .Some(d) && d.get_view("UserDataList") is .Some(list) {
+            for n in 0..list.len() { if list.at_view(n) is .Some(u) { a.watched_elsewhere(u) } }
+        }
         _ => {}
     }
+}
+
+/// What the server now knows of one item. What this app said itself is on the screen already, so nothing comes of it.
+priv fn App.watched_elsewhere(mut a: App, u: std.json.Value) {
+    let id = text(u, "ItemId").replace("-", "")
+    // The film that is on, and what the server hasn't answered yet, are known better here.
+    if id.is_empty() || a.player.open && a.player.item == id || a.changes.any({ c => c.id == id && c.upto == std.u64.MAX }) || a.unsaid() { return }
+    let (begun, played) = (number(u, "PlaybackPositionTicks") > 0, truth(u, "Played"))
+    let (seen, other) = (false, false)
+    for s in mut a.shelves { for i in mut s.items { if i.id == id {
+        seen = true
+        other = other || i.position > 0 != begun || i.played != played
+        i.watch(u)
+    } } }
+    if a.screen() is .Home && (other || !seen && (begun || played)) { a.tuned.onward = true }
 }
 
 /// The socket ended, or couldn't be opened.

@@ -184,6 +184,17 @@ scenario('APP-2861 APP-2862 what comes or goes at the server shows on the open p
     door.mute = false; await app.see('Fourth Wave', { role: 'button', ms: SLOW + 10000 })
   } finally { await api.del('/Library/VirtualFolders?name=News'); rmSync(dir, { recursive: true, force: true }) }
 }, 240000)
+scenario('APP-2863 what is watched on another device shows on the open page', async () => {
+  door.lines = 0; await home(); await until('the socket', () => door.lines, 5000); await sleep(1500) // sleep: until home has all its lists
+  const { Id } = await movie('Long Drift'), asked = n => door.log.slice(n).filter(l => !/Images/.test(l))
+  // Home gets what there is to go on with, and loses it.
+  assert.equal(await app.find('Resume Long Drift'), undefined); await api.watchTo(Id, 60); await app.see('Resume Long Drift', { role: 'button', ms: 15000 }); await api.watched(Id, true); await app.gone('Resume Long Drift', 25000)
+  // A film's page needs to ask nothing.
+  await film('Long Drift'); await app.see('Mark unwatched', { role: 'button' }); await sleep(1000); const n = door.log.length // sleep: until the page has all it asks for
+  await api.watched(Id, false); await app.see('Mark watched', { role: 'button', ms: 5000 }); await api.favourite(Id, true); await app.see('Unfavourite', { role: 'button', ms: 5000 }); await api.watchTo(Id, 60); await app.see('Resume from 1:00', { role: 'button', ms: 5000 }); assert.deepEqual(asked(n), [])
+  // What is pressed here stays as it was pressed, though the server tells of that too.
+  await app.click('Unfavourite', 'button'); await app.click('Favourite', 'button'); await app.click('Unfavourite', 'button'); await sleep(1500); await app.see('Favourite', { role: 'button' }) // sleep: every answer and what the server tells
+})
 scenario('APP-2860 a page goes on by itself when the server is back', async () => {
   await home(); door.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); await app.see('Try again', { role: 'button' })
   const goes = async words => { door.mend(); await app.see('Red Tide', { role: 'button' }); await until('the note to go', async () => !await app.find(words) && !await app.find('Try again'), 5000) }

@@ -306,8 +306,7 @@ fn App.enter(mut a: App) {
             a.shelves.retain { s => !s.key.contains("/") }
             a.ask(.Views, "GET", "/UserViews?$user", "")
             a.ask_reports()
-            a.ask_for("resume", "/UserItems/Resume?$user&limit=12&mediaTypes=Video")
-            a.ask_for("next", "/Shows/NextUp?$user&limit=12&enableResumable=false")
+            a.ask_onward()
             // Jellyfin counts episodes here before it puts them together into shows, so one new season would fill 24.
             a.ask_for("latest", "/Items/Latest?$user&limit=100")
             a.ask_grid(EVERYTHING, false)
@@ -323,6 +322,12 @@ fn App.enter(mut a: App) {
             if show { a.ask_for("show/$id", "/Shows/$id/Episodes?$user") }
         }
     }
+}
+
+/// What there is to go on with.
+fn App.ask_onward(mut a: App) {
+    a.ask_for("resume", "/UserItems/Resume?userId=${a.me.user}&limit=12&mediaTypes=Video")
+    a.ask_for("next", "/Shows/NextUp?userId=${a.me.user}&limit=12&enableResumable=false")
 }
 
 /// Searches for what is in the box. Only one search is on its way at a time, so typing quickly
