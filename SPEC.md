@@ -99,6 +99,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-756 | Sharing a private playlist | 500 | shares it | That is what sharing is for |
 | DIFF-757 | Someone who was taken off a playlist that they could edit | can still edit it | can't any more (403) | The owner took them off |
 | DIFF-758 | A collection, by its ID, for someone who may not see collections | sends it, though no list has it | 404 | As for films (DIFF-800) |
+| DIFF-5310 | Marking a playlist or a collection as watched | says that all of it is, and leaves the films in it as they were | marks the films too | That is what it says |
 | DIFF-759 | Putting a playlist into another | sorts its films by name | keeps their order | Somebody chose it |
 | DIFF-760 | A picture in a smaller size, when the app says nothing about `quality` | quality 100 | quality 90 | The file is less than half as large, and nobody sees the difference |
 | DIFF-761 | A picture in a smaller size, for an app that says it takes WebP | WebP | JPEG, or PNG with transparent parts | Every app that takes WebP takes these too, so each size is made and kept once |
@@ -488,7 +489,8 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |
 | LIST-5 | A playlist is deleted by its owner or an administrator, and a collection by an administrator. For others that is 401. The films stay. |
 | LIST-6 | Playlists and collections are on the home screen as soon as there is one to see, and lists of these kinds (`Playlist`, `BoxSet`) have them. A film names the collections that it is in (`/Items/ID/Collections`). |
-| LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, or in the order that was asked for. With an ID that isn't there it is 400. |
+| LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, those of one year in the order in which they were put in, or in the order that was asked for. With an ID that isn't there it is 400. |
+| LIST-5310 | A playlist and a collection can be a favourite, and be marked as watched or not: that marks all that is in it. They say how much in them is not watched yet, and lists of them can be narrowed by both. |
 
 ### Shows
 
