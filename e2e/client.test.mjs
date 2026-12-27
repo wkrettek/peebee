@@ -923,12 +923,21 @@ scenario('APP-25 closing the window keeps your place', async () => {
   await skipToForty(); const at = await app.position(); app = await person.reopen()
   await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
 })
-scenario('APP-26 the end of a film marks it watched', async () => {
-  const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
-  // Most of it is skipped, but the end is really played.
-  await app.key('right')
-  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
-})
+for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Resume from 5:50', 350]]) {
+  scenario(`APP-26 ${name} is marked watched and Play has focus at the end`, async () => {
+    const { Id } = await movie(name)
+    if (from) await api.watchTo(Id, from)
+    await home(); await film(name); await tabTo(button); await app.key('enter')
+    await app.see('Pause', { role: 'button', ms: 20000 }); await shows(name); await tabTo('Back')
+    // Most of it is skipped, but the end is really played.
+    if (from) for (const at of [360, 370, 380, 390]) {
+      await app.key('right'); await until(`the jump to ${at} s`, async () => (await app.position()) >= at, 5000)
+    }
+    await app.key('right')
+    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
+    await until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+  })
+}
 scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
   // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
