@@ -1520,6 +1520,11 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
     return first && at === '0:06'
   }, 9000)
   assert.equal(subtitle, undefined)
+  if (CLIENT === 'web') return
+  // Closing the window at once waits a moment for that too.
+  await app.click('Back', 'button'); await app.click('Play', 'button'); await app.see('Subtitles', { role: 'button' }); const m = door.log.length, heard = () => door.log.slice(m).filter(l => l.startsWith('POST /Sessions/Playing')).map(l => l.split('/').at(-1))
+  await moves(); door.holdReply = /Playing.Progress/; await app.click('Subtitles', 'button'); await until('the news', () => heard().at(-1) === 'Progress', 3000)
+  const closed = person.reopen(); await sleep(200); assert.equal(heard().at(-1), 'Progress'); for (const answer of door.queue.splice(0)) answer(); app = await closed; assert.equal(heard().at(-1), 'Stopped') // sleep: nothing may come
 })
 scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
   await home(); assert.equal(await app.outside(), undefined); await play('Red Tide'); await moves()
