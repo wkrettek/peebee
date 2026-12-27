@@ -42,7 +42,7 @@
 /* Inherited by peebee-film. Descriptors 0 to 2 are /dev/null. The app
  * starts the helper with an empty environment and no extra arguments. */
 enum { FILM_SOCKET_FD = 3, FILM_BLOCKS_FD = 4, FILM_PICTURES_FD = 5, FILM_SOUND_FD = 6 };
-enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 256 * 1024,
+enum { FILM_VERSION = 3, FILM_BYTES = 128, FILM_BLOCK_BYTES = 64 * 1024,
        FILM_MAX_TRACKS = 64, FILM_MAX_WIDTH = 8192, FILM_MAX_HEIGHT = 4320,
        FILM_MAX_STRIDE = 65536, FILM_POOL_BYTES = 512 * 1024 * 1024 };
 enum {

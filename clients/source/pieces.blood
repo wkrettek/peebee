@@ -11,7 +11,7 @@ const APART: u64 = 1048576
 /// The whole recording, in blocks. Room for a million jumps.
 const ENDLESS: u64 = 1099511627776
 /// The sound is looked for a little before the picture, and so there is nothing for some blocks before each stretch.
-const NOTHING: u64 = 8
+const NOTHING: u64 = 32
 /// A list of more than this is of no film.
 const LIST_MAX: u64 = 16777216
 /// A packet of MPEG-TS, and what one begins with that says nothing.

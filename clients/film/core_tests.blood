@@ -46,14 +46,14 @@ fn feed(mut c: Core) -> u64 {
     }
     n
 }
-/// On the way to a place only two blocks come, so that the decoder has the processor. Once the picture is there, some
+/// On the way to a place only half a megabyte comes, so that the decoder has the processor. Once the picture is there, some
 /// more are read ahead, and then a paused film asks for nothing.
 test "paused" {
     let c = at_rest()
     let _ = c.hear(.Need { run: 1, cursor: .Picture, file: 0, byte: 0 })
-    assert feed(mut c) == 2
+    assert feed(mut c) == 8
     assert c.hear(shot(1, 1, 0, 5_000_000, true)) is .Some(_)
-    assert feed(mut c) == 2
+    assert feed(mut c) == 8
     assert feed(mut c) == 0
 }
 
