@@ -6,15 +6,17 @@
 
 ## iPhone simulator
 
-These screens come from the [native iOS test on the 0.1.0 candidate](https://github.com/wkrettek/peebee/actions/runs/52091904335/job/161098060225) at `8f17ac4`. On an iPhone 16 Pro simulator, the test added a server, signed in, opened a film, played it and reopened the app. The [Movies library](63/3-library.png) uses sample titles, and the [test film](63/5-playing.png) shows a solid blue frame.
+The [native iOS test on 0.1.0](https://github.com/wkrettek/peebee/actions/runs/52091904335/job/161098060225) at `8f17ac4` added a server, signed in, opened the [Movies library](63/3-library.png), played [a film without artwork](63/4-film.png) and reopened the app. The [test film](63/5-playing.png) shows a solid blue frame.
+
+The first screen below shows that initial launch. The four views of *Long Drift* come from [a second run on an iPhone 16 Pro simulator](https://github.com/wkrettek/peebee/actions/runs/52119068281/job/161159474640). It used the same 0.1.0 app and server code with a sample poster and a saved position of 2:40.
 
 | First launch | First play |
 |---|---|
-| ![Choose a server with the gold Add server button](63/0-servers.png) | ![Long Drift with a centered red Play button and the three actions below it](63/4-film.png) |
+| ![Choose a server with the gold Add server button](63/0-servers.png) | ![Long Drift with a centered red Play button and the three actions below it](63/play.png) |
 
 ### Coming back to a film
 
-A [second simulator run](https://github.com/wkrettek/peebee/actions/runs/52083392647) used a sample poster and a saved position of 2:40. Only the test setup changed. The five buttons stay in place when you mark the film watched and undo it. Tap a screenshot to see it at full size.
+Resume picked up at 2:40. Play started at the beginning. All five buttons kept their positions through Mark watched and Undo. The restored screen matched the original pixel for pixel. Tap a screenshot to see it at full size.
 
 | Saved at 2:40 | Marked watched | After Undo |
 |---|---|---|
