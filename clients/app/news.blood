@@ -1,0 +1,132 @@
+/// Hearing from the server that films came, changed or went, so that the open page shows it by itself.
+///
+/// The host keeps one socket open, Jellyfin's own, and passes on what comes. All that is decided is decided here: when to
+/// look again, and when to connect again.
+namespace peebee.app
+
+/// What a [[Do.Wake]] is for: asking whether the server is back, or what is in this file.
+const WAKE_BACK: u64 = 0
+const WAKE_NEWS: u64 = 1
+
+/// How long the first news waits for more of it, and how long the page is left alone after it was looked at anew: a scan has
+/// news all the time, and a large library's list is large. In ms.
+priv const GATHER: u64 = 1000
+priv const REST: u64 = 10000
+/// The longest wait before connecting again to a server that let us listen before, and to one that never did.
+priv const LONGEST_DEAF: u64 = 30000
+priv const LONGEST_NEVER: u64 = 300000
+
+/// What is known of the socket.
+struct Tuned {
+    /// The server and the sign-in that the host listens for, or empty.
+    to: str = ""
+    /// Whether it was open for them, so that something may have been missed since, and how often in a row it ended.
+    opened: bool = false, ended: u64 = 0, gone: bool = false
+    /// Something is new, and the page was looked at anew not long ago.
+    stale: bool = false, resting: bool = false
+    /// What there is to go on with may be something else now.
+    onward: bool = false
+    /// The page is being asked for anew by itself, without anybody's doing.
+    itself: bool = false
+    /// A [[Do.Wake]] is out for one of these.
+    napping: bool = false
+}
+
+/// Has the host listen for whoever is signed in, and wake the app when there is something to do.
+fn App.tune(mut a: App) {
+    if !a.host.listens { return }
+    let to = if a.signed_in() { "${a.me.server} ${a.me.token}" } else { "" }
+    if to != a.tuned.to {
+        // Before the server has shown that it is the right one, it isn't given a sign-in.
+        if !to.is_empty() && !a.trusts() { return }
+        a.tuned = Tuned { to: to.clone() }
+        a.listen()
+    }
+    if a.tuned.napping || to.is_empty() { return }
+    let t = a.tuned.clone()
+    let wait = if t.gone {
+        let longest = if t.opened { LONGEST_DEAF } else { LONGEST_NEVER }
+        let wait = GATHER
+        for _ in 1..std.num.min(t.ended, 10) { wait = std.num.min(wait * 2, longest) }
+        wait + a.last_id * 97 % 500
+    } else if t.resting { REST } else if t.stale || t.onward { GATHER } else { return }
+    a.tuned.napping = true
+    a.todo.push(.Wake { id: WAKE_NEWS, after: wait })
+}
+
+priv fn App.listen(mut a: App) {
+    a.tuned.gone = false
+    if a.tuned.to.is_empty() { a.todo.push(.Listen { url: "", auth: "" }) } else { a.todo.push(.Listen { url: "${a.me.server}/socket", auth: a.authorization(a.me.token) }) }
+}
+
+/// The time of that [[Do.Wake]] is over.
+fn App.rested(mut a: App) {
+    if !std.mem.replace(mut a.tuned.napping, false) || a.tuned.to.is_empty() { return }
+    if a.tuned.gone { if a.trusts() { a.listen() } else { a.tuned.ended += 1 } }
+    a.tuned.resting = false
+    if !a.tuned.stale && !a.tuned.onward { return }
+    // What is on its way may be older than the news.
+    if a.waiting.any({ w => w.want is .Shelf { .. } }) {
+        a.tuned.resting = true
+        return
+    }
+    let stale = std.mem.replace(mut a.tuned.stale, false)
+    a.tuned.onward = false
+    if !stale {
+        if a.screen() is .Home {
+            a.tuned.resting = true
+            a.ask_onward()
+        }
+        return
+    }
+    // Other screens don't show films, and each asks when it is opened. Below a film the page asks when that is closed.
+    if a.screen() is .Home | .Library { .. } | .Page { .. } | .Player {
+        a.tuned.resting = true
+        a.tuned.itself = true
+        a.enter()
+        a.tuned.itself = false
+    }
+}
+
+/// One message of the server.
+fn App.told(mut a: App, text: str) {
+    let v = std.json.Value.parse(text) catch { std.json.Bad { .. } => return }
+    let kind = if v.get_view("MessageType") is .Some(x) { x.as_str() ?? "" } else { "" }
+    match kind {
+        // The first message.
+        "ForceKeepAlive" => {
+            // Something may have come while nobody listened.
+            if a.tuned.opened || a.tuned.ended > 0 { a.tuned.stale = true }
+            a.tuned.opened = true
+        }
+        // It has held for a while.
+        "KeepAlive" => a.tuned.ended = 0
+        "LibraryChanged" => a.tuned.stale = true
+        // Watched, begun or made a favourite, here or on another device.
+        "UserDataChanged" => if v.get_view("Data") is .Some(d) && d.get_view("UserDataList") is .Some(list) {
+            for n in 0..list.len() { if list.at_view(n) is .Some(u) { a.watched_elsewhere(u) } }
+        }
+        _ => {}
+    }
+}
+
+/// What the server now knows of one item. What this app said itself is on the screen already, so nothing comes of it.
+priv fn App.watched_elsewhere(mut a: App, u: std.json.Value) {
+    let id = text(u, "ItemId").replace("-", "")
+    // The film that is on, and what the server hasn't answered yet, are known better here.
+    if id.is_empty() || a.player.open && a.player.item == id || a.changes.any({ c => c.id == id && c.upto == std.u64.MAX }) || a.unsaid() { return }
+    let (begun, played) = (number(u, "PlaybackPositionTicks") > 0, truth(u, "Played"))
+    let (seen, other) = (false, false)
+    for s in mut a.shelves { for i in mut s.items { if i.id == id {
+        seen = true
+        other = other || i.position > 0 != begun || i.played != played
+        i.watch(u)
+    } } }
+    if a.screen() is .Home && (other || !seen && (begun || played)) { a.tuned.onward = true }
+}
+
+/// The socket ended, or couldn't be opened.
+fn App.deaf(mut a: App) {
+    a.tuned.gone = true
+    a.tuned.ended += 1
+}

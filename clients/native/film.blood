@@ -3,7 +3,7 @@
 namespace peebee.native
 
 /// 128 MB of film. It takes memory only as far as it is used.
-const BLOCKS: u64 = 512
+const BLOCKS: u64 = 2048
 /// A film in pieces ends when it has come so near to the length in its list.
 const NEARLY_OVER: i64 = 150_000
 /// A gap shorter than this isn't worth a word on the screen.
@@ -17,7 +17,7 @@ const MEND_APART: i64 = 10_000_000
 /// How long a jump may take to show something before a newer one ends it.
 const GLIMPSE_NS: u64 = 300_000_000
 /// How many blocks are fetched ahead of a film that nobody has started yet.
-const HIDDEN: u64 = 2
+const HIDDEN: u64 = 8
 
 struct Own {
     /// The memory and the helper. 0 before the first film.
@@ -429,7 +429,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         f.core = peebee.film.Core.new(peebee.film.Shape { size: bytes, blocks: BLOCKS })
         f.core.expect(0, 0)
         // A film in pieces is a recording without an end.
-        if f.hls { f.core.shape.ahead = .Some(8) }
+        if f.hls { f.core.shape.ahead = .Some(32) }
         if f.sound >= 0 { f.core.choose(.Some(f.sound.to_u64()), f.at) }
         if f.hidden {
             f.core.shape.ahead = .Some(HIDDEN)

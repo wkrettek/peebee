@@ -30,14 +30,14 @@ priv fn answer_some(line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared
     needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
 {
     while (try line.recv()) is .Ok(d) {
-        if d is .Fetch { id, method, url, auth, body, within } {
+        if d is .Fetch { id, method, url, auth, body, within, keep } {
             // The other side may have closed a connection that was kept. What only reads is then asked again, but
             // what changes something can't be, and would be lost. So that gets a connection of its own.
             // How to play something is only a question, though it is a POST, and saves the way there and back that a new
             // connection takes. If the kept one is closed, that shows at once, and it is asked again on a new one.
             let asks = method == "POST" && url.contains("/PlaybackInfo?")
             let began = std.sys.Clock.now()
-            let (status, text) = if method == "GET" || asks { fetch(method, url, auth, body, 0) catch { _ => (0u64, "") } } else { fetch_alone(method, url, auth, body, within) }
+            let (status, text) = if method == "GET" || asks { fetch(method, url, auth, body, if keep { within } else { 0 }) catch { _ => (0u64, "") } } else { fetch_alone(method, url, auth, body, within) }
             if asks && status == 0 && std.sys.Clock.now() < began + ONCE_MORE_NS {
                 let (now, said) = fetch_alone(method, url, auth, body, 0)
                 status = now
@@ -74,7 +74,7 @@ priv fn try_place(d: peebee.app.Do, desk: std.sync.Shared<std.sync.Mutex<Desk>>,
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.os.Libc, std.tasks.Tasks }
 {
     let news = match d {
-        .Fetch { id, method, url, auth, body, within } => {
+        .Fetch { id, method, url, auth, body, within, .. } => {
             let (status, text) = fetch_alone(method, url, auth, body, within)
             peebee.app.Event.Reply { id, status, body: text }
         }

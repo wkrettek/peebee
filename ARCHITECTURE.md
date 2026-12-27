@@ -212,6 +212,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `report.blood` | feedback and its delivery status |
 | `choices.blood` | sorting a library, and showing only part of it |
 | `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
+| `news.blood` | when to listen for what is new, and when the page looks again |
 | `secret.blood` | the password box |
 | `tree.blood` | what is on the screen, for screen readers and the tests |
 | `told.blood` | reads what a host says as JSON, in far less code than `std.Json` makes |
@@ -227,6 +228,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 |---|---|
 | `main.blood` | the options, the window and its loop |
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in, and looking for servers |
+| `news.blood` (native) | the socket by which a server says what is new, on a thread of its own |
 | `poster.blood` | fetching pictures and making them the right size |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 | `film.blood` | the player in the window: what the core decides, the helper decodes and the screen shows, by the film's clock |

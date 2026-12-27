@@ -7,7 +7,7 @@ namespace peebee.source
 
 /// So much may lie there, the oldest goes first, and so much of one film. That is about ten seconds of the largest films.
 pub const ROOM: u64 = 1_000_000_000
-const MOST: u64 = 384
+const MOST: u64 = 100_663_296 / peebee.film.BLOCK
 const LINE_MAX: u64 = 65536
 
 @derive(std.Json)

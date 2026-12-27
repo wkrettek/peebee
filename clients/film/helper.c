@@ -25,7 +25,7 @@
 #include "chip/chip.h"
 #endif
 
-enum { MAX_SLOTS = 64, MAX_BLOCKS = 512, RETURN_LIMIT = 2 * MAX_BLOCKS };
+enum { MAX_SLOTS = 64, MAX_BLOCKS = 2048, RETURN_LIMIT = 2 * MAX_BLOCKS };
 static FilmMessage limits;
 static uint8_t *blocks, *pixels;
 

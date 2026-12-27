@@ -24,7 +24,7 @@ class Door {
     const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
       if (d.shut || d.loses?.test(req.url)) return req.socket.destroy()
-      d.log.push(`${req.method} ${req.url}`)
+      d.log.push(`${req.method} ${req.url}`); (req.socket.asked ??= []).push(req.url.split('?')[0]); (d.by ??= {})[req.url.split('?')[0]] = req.socket.asked
       if (req.headers.authorization || req.headers['x-emby-authorization'] || req.headers['x-emby-token']) d.identified = true
       if (d.desk && /^\/Peebee\/Report/.test(req.url)) return d.report(req, res)
       // As a proxy does whose server is gone.
@@ -53,6 +53,17 @@ class Door {
       else if (d.far && /^\/Sessions\/Playing/.test(req.url)) setTimeout(() => { if (!req.socket.destroyed) pass() }, d.far)
       else pass()
     })
+    // The socket by which a server says what is new passes as it is.
+    d.http.on('upgrade', (req, near, first) => {
+      if (d.shut || d.lost || d.mute) return near.destroy()
+      const u = new URL(target), up = request({ host: u.hostname, port: u.port, path: req.url, headers: req.headers })
+      up.on('error', () => near.destroy()); up.on('response', r => { near.end(`HTTP/1.1 ${r.statusCode} No\r\nContent-Length: 0\r\n\r\n`); r.resume() })
+      up.on('upgrade', (r, far, rest) => {
+        d.line = near; d.lines = (d.lines ?? 0) + 1
+        near.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`); near.write(rest); far.write(first); far.pipe(near); near.pipe(far)
+        for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()) }
+      }); up.end()
+    })
     d.http.on('connection', s => { d.met++; d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
@@ -74,7 +85,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
+  mend() { this.shut = this.lost = this.mute = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -103,6 +114,8 @@ const library = async name => { await app.click(name, 'button'); await app.see(n
 const film = async name => { await library('Movies'); await app.click(name, 'button'); await app.see('Play', { role: 'button' }) }
 const play = async (name, button = 'Play') => { await film(name); await app.click(button, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
 const movie = name => api.movie(name)
+// Jellyfin gathers for a minute what is new before it tells anyone.
+const SLOW = TARGET === 'jellyfin' ? 100000 : 15000
 
 const COLOURS = { 'Red Tide': c => c.r > 150 && c.g < 90 && c.b < 90, 'Blue Reef': c => c.b > 150 && c.r < 90 && c.g < 90, 'Deep Trench': c => c.r > 150 && c.b > 150 && c.g < 90, 'Long Drift': c => c.b > 70 && c.r < 60 && c.g < 60 }
 const shows = (name, ms = 20000) => until(`the picture of ${name}`, async () => COLOURS[name](await app.picture()), ms)
@@ -149,6 +162,38 @@ scenario('APP-4 a server that cannot be reached can be tried again', async () =>
   await app.fill('Name', USER); await app.fill('Password', PASS); door.cut()
   await app.click('Sign in', 'button'); await app.see("Can't reach the server"); await app.check()
   door.mend(); await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
+})
+scenario('APP-2861 APP-2862 what comes or goes at the server shows on the open page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'news-')), add = n => { const d = join(dir, `${n} (2004)`); mkdirSync(d); copyFileSync(join(MEDIA, 'movies', 'Red Tide (2019)', 'Red Tide (2019).mp4'), join(d, `${n} (2004).mp4`)) }, look = () => api.post('/Library/Refresh'); add('First Wave')
+  assert.equal((await addLibrary(api, 'News', 'movies', dir)).status, 204)
+  try {
+    const known = n => async () => (await api.items(`recursive=true&searchTerm=${n}`)).Items.some(i => i.RunTimeTicks > 0); await scan(api, 'the first film', known('First Wave'))
+    door.lines = 0; await home(); await library('News'); await app.see('First Wave', { role: 'button' }); await until('the socket', () => door.lines, 5000)
+    add('Second Wave'); await look(); await app.see('Second Wave', { role: 'button', ms: SLOW })
+    rmSync(join(dir, 'First Wave (2004)'), { recursive: true }); await look(); await app.gone('First Wave', SLOW)
+    // The line breaks, and something comes meanwhile.
+    const n = door.lines; door.lost = true; door.line.destroy(); add('Third Wave'); await scan(api, 'the third film', known('Third Wave')); door.lost = false; await until('the socket again', () => door.lines > n, 15000); await app.see('Third Wave', { role: 'button', ms: SLOW })
+    // In random order each answer is another one, and would shuffle the films under somebody who did nothing.
+    await app.click('Sort: Name', 'button'); await app.click('Random', 'button'); await until('a random list', () => door.log.some(l => /sortBy=Random/.test(l)), 5000); const lists = () => door.log.filter(l => /sortBy=Random/.test(l)).length; await sleep(500); const had = lists() // sleep: a second question
+    add('Last Wave'); await look(); await scan(api, 'the last film', known('Last Wave')); await sleep(SLOW - 3000); assert.equal(lists(), had); assert.equal(await app.find('Last Wave'), undefined) // sleep: it would come within this
+    await app.click('Name', 'button'); await app.see('Last Wave', { role: 'button' })
+    // Whoever signs out hears nothing any more.
+    const line = door.line; await app.click('Back', 'button'); await out(); await until('it to end', () => line.destroyed, 5000)
+    // Something comes before the socket could be opened for the first time.
+    door.mute = true; await home(); await library('News'); await app.see('Third Wave', { role: 'button' }); add('Fourth Wave'); await look(); await scan(api, 'the fourth film', known('Fourth Wave')); assert.equal(await app.find('Fourth Wave'), undefined)
+    door.mute = false; await app.see('Fourth Wave', { role: 'button', ms: SLOW + 10000 })
+  } finally { await api.del('/Library/VirtualFolders?name=News'); rmSync(dir, { recursive: true, force: true }) }
+}, 240000)
+scenario('APP-2863 what is watched on another device shows on the open page', async () => {
+  door.lines = 0; await home(); await until('the socket', () => door.lines, 5000); await sleep(1500) // sleep: until home has all its lists
+  const { Id } = await movie('Long Drift'), asked = n => door.log.slice(n).filter(l => !/Images/.test(l))
+  // Home gets what there is to go on with, and loses it.
+  assert.equal(await app.find('Resume Long Drift'), undefined); await api.watchTo(Id, 60); await app.see('Resume Long Drift', { role: 'button', ms: 15000 }); await api.watched(Id, true); await app.gone('Resume Long Drift', 25000)
+  // A film's page needs to ask nothing.
+  await film('Long Drift'); await app.see('Mark unwatched', { role: 'button' }); await sleep(1000); const n = door.log.length // sleep: until the page has all it asks for
+  await api.watched(Id, false); await app.see('Mark watched', { role: 'button', ms: 5000 }); await api.favourite(Id, true); await app.see('Unfavourite', { role: 'button', ms: 5000 }); await api.watchTo(Id, 60); await app.see('Resume from 1:00', { role: 'button', ms: 5000 }); assert.deepEqual(asked(n), [])
+  // What is pressed here stays as it was pressed, though the server tells of that too.
+  await app.click('Unfavourite', 'button'); await app.click('Favourite', 'button'); await app.click('Unfavourite', 'button'); await sleep(1500); await app.see('Favourite', { role: 'button' }) // sleep: every answer and what the server tells
 })
 scenario('APP-2860 a page goes on by itself when the server is back', async () => {
   await home(); door.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); await app.see('Try again', { role: 'button' })
@@ -955,16 +1000,29 @@ scenario('APP-21 a file the client cannot decode still plays', async () => {
   if (CLIENT === 'web') assert.ok(door.log.slice(from).some(l => /\.m3u8/.test(l)), 'expected an HLS request')
 })
 scenario('APP-60 an AV1 film keeps its picture when only its sound has to be converted', async () => {
-  const dir = join(person.home, 'newer'), name = 'Aurora (2024)', { execFileSync } = await import('node:child_process'); mkdirSync(join(dir, name), { recursive: true })
-  // No browser has AC-3, so the file can't be played as it is.
-  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=green:s=320x180:r=24:d=40', '-f', 'lavfi', '-i', 'sine=d=40', '-c:v', 'libsvtav1', '-preset', '12', '-g', '48', '-pix_fmt', 'yuv420p10le', '-c:a', 'ac3', join(dir, name, `${name}.mkv`)], { stdio: 'ignore' })
+  const dir = join(person.home, 'newer')
+  // AC-3 sound needs converting in a browser. Only one of the two pictures does.
+  const make = (name, colour, more = []) => {
+    const d = join(dir, name); mkdirSync(d, { recursive: true })
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${colour}:s=320x180:r=24:d=40`, '-f', 'lavfi', '-i', 'sine=d=40', '-c:v', 'libsvtav1', '-preset', '12', '-g', '48', '-pix_fmt', 'yuv420p10le', '-c:a', 'ac3', ...more, join(d, `${name}.mkv`)], { stdio: 'ignore' })
+  }
+  make('Aurora (2024)', 'green')
+  // On an ordinary screen, a grey of 100 nits in HDR10 (129) becomes about 183. A Jellyfin leaves it as it is (DIFF-779).
+  const hdr = CLIENT === 'web' && TARGET === 'peebee'
+  if (hdr) make('Northern Lights (2023)', '0x818181', ['-t', '12', '-bsf:v', 'av1_metadata=color_primaries=9:transfer_characteristics=16:matrix_coefficients=9'])
   assert.equal((await addLibrary(api, 'Newer', 'movies', dir)).status, 204)
   try {
-    await scan(api, 'Aurora', async () => (await api.movies()).Items.some(i => plain(i.Name) === 'Aurora' && i.RunTimeTicks > 0))
+    await scan(api, 'Aurora', async () => (await api.movies()).Items.filter(i => ['Aurora', 'Northern Lights'].includes(plain(i.Name)) && i.RunTimeTicks > 0).length === (hdr ? 2 : 1))
     await home(); app = await person.reopen(); await app.see('Newer', { role: 'button' }); const from = door.log.length; await library('Newer'); await app.click('Aurora', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
     const green = () => until('the picture', async () => { const c = await app.picture(); return c.g > 90 && c.r < 60 && c.b < 60 }, 20000); await green(); await moves()
     for (let i = 0; i < 2; i++) await app.key('right'); await until('the jump', async () => await app.position() > 19, 10000); await green(); await moves()
     if (CLIENT === 'web') { const asked = door.log.slice(from).filter(l => /\/hls1\//.test(l)); assert.ok(asked.length > 1); for (const l of asked) assert.match(l, /\/hls1\/main\/-?\d+\.mp4\?/) }
+    if (hdr) {
+      await app.click('Back', 'button'); await app.click('Back', 'button')
+      await app.click('Northern Lights', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+      const grey = await until('the grey picture', async () => { const c = await app.picture(); return c.r > 60 && c }, 10000)
+      assert.ok(Object.values(grey).every(c => c >= 170 && c <= 194), JSON.stringify(grey))
+    }
   } finally { await api.del('/Library/VirtualFolders?name=Newer&refreshLibrary=true') }
 })
 scenario('APP-22 pausing holds the picture and the time', async () => {
@@ -1086,10 +1144,13 @@ scenario('APP-1110 the next episode starts by itself', async () => {
   const playing = async e => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === e.Id), seen = async e => (await api.state(e.Id)).Played, open = async e => { await app.click(e.Name, 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
   if (CLIENT === 'native') await app.manage()
   await home(); await library('Shows'); await app.click('Fin Tales', 'button')
+  // The line is gone in just the moment in which the app asks what comes next. It asks again once the
+  // server has heard where the film is, which it does every ten seconds and here because of the pause.
+  let lost = 0; door.loses = { test: u => /startItemId=/i.test(u) && !!++lost }; await open(one); await until('the question', () => lost, 5000); await sleep(1000); door.loses = null; await app.key('space'); await app.see('Play', { role: 'button' }); await app.key('space'); await until('the next one all the same', () => playing(two), 30000); await moves() // sleep: a lost question is sent once more at once
   // The last one of a season, and then the last one of all.
-  await open(two); await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
+  await app.click('Full screen', 'button'); await until('a full screen', () => app.full(), 5000)
   await until('the next one', () => playing(three), 25000); assert.equal(await seen(two), true); assert.equal(await app.full(), true); await moves()
-  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(two.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
+  await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await until('the server to know', () => seen(three), 5000); assert.equal(await app.full(), false)
   await auto(false); try { await app.click('Back', 'button'); await open(one); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.see(one.Name, { role: 'heading' }); await sleep(1000); assert.equal(await playing(two), false); assert.equal(await app.find('Pause'), undefined) } finally { await auto(true) } // sleep: long enough for the next one to begin
 })
 scenario('APP-5317 films in folders of folders', async () => {
@@ -1216,6 +1277,9 @@ scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
     await app.click('Subtitles', 'button'); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
     // Somebody who presses on at once gets the last one.
     for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
+    // Whoever changes his mind while the server is away gets the last one too, and nothing that was asked for before it.
+    door.cut(); await app.click('Subtitles', 'button'); await app.see('Try again', { role: 'button', ms: 15000 }); await app.click('Subtitles', 'button'); const n = door.log.length; door.mend(); await app.click('Try again', 'button').catch(() => {}); await app.see('In words', { ms: 10000 }); await drawn(false)
+    assert.equal(door.log.slice(n).filter(l => /PlaybackInfo/.test(l)).length, 1, 'asked for more than the last one')
   } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
 }, 90000)
 scenario('APP-12213 HDR films have the light of an ordinary screen', async () => {
@@ -1326,20 +1390,35 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
     return JSON.parse(kept).unsent.length === 0
   }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
-  // A refusal leaves the draft where it can be changed and sent again.
+  // A refusal and the draft should be visible together, even on a phone turned sideways.
+  if (CLIENT === 'web') await app.resize(390, 270)
+  const refusal = async (message, words) => {
+    const reason = await app.see(message), field = await app.see(QUESTION, { role: 'textbox' })
+    assert.equal(field.value, words)
+    if (CLIENT !== 'web') return
+    const { height } = app.page.viewportSize()
+    const visible = c => assert.ok(c.y >= 0 && c.y + c.h <= height, `${c.name} at y=${c.y}–${c.y + c.h} must fit without scrolling`)
+    visible(field); visible(reason)
+    for (const name of ['Send', 'Show what is sent', 'Cancel']) {
+      const button = await tabTo(name)
+      visible(button)
+      // A browser can report just the visible part of a 36-point button.
+      assert.ok(button.h >= 36, `${name} is clipped to ${button.h}`)
+    }
+  }
   door.desk = { got: [], refuse: 413 }; door.holdReply = /\/Peebee\/Report$/
-  await app.key('F8'); await feedbackForm('A long sentence'); await app.click('Send', 'button')
+  await app.key('F8'); await feedbackForm('A long sentence'); await app.key('enter')
   try {
     await until('the pending report', () => door.queue.length, 5000)
     await app.see('Sending feedback…', { role: 'heading' })
     assert.equal(await app.find(QUESTION, 'textbox'), undefined)
     assert.deepEqual(await app.buttons(), ['Close'])
   } finally { door.open() }
-  await app.see('The report is too long. Shorten it and try again.')
-  assert.equal((await app.find(QUESTION, 'textbox')).value, 'A long sentence')
+  await refusal('The report is too long. Shorten it and try again.', 'A long sentence')
+  if (CLIENT === 'web') await app.resize(520, 300)
   door.desk.refuse = 429; await app.fill(QUESTION, 'Shorter'); await app.click('Send', 'button')
-  await app.see('Too many reports this hour. Try again later.')
-  assert.equal((await app.find(QUESTION, 'textbox')).value, 'Shorter')
+  await refusal('Too many reports this hour. Try again later.', 'Shorter')
+  if (CLIENT === 'web') await app.resize(360, 270)
   delete door.desk.refuse; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
   assert.deepEqual(door.desk.got.map(b => JSON.parse(b).Text), ['A long sentence', 'Shorter', 'Shorter'])
   await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })
@@ -1351,8 +1430,7 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
     door.desk.says = { ...later, State: 'Open', Copy: true, Text: 'The whole report' }
     await app.page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } }))
     await app.click(FEEDBACK, 'button'); await feedbackForm('Keep these words'); await app.click('Send', 'button')
-    await app.see('Could not copy the report. Allow copying or shorten the text.')
-    assert.equal((await app.find(QUESTION, 'textbox')).value, 'Keep these words')
+    await refusal('Could not copy. Allow copying or shorten the text.', 'Keep these words')
     assert.equal(await what(), undefined)
     await app.page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text } })
     await app.click('Send', 'button'); await until('the draft after copying', async () => await what() === later.Url, 5000)
@@ -1537,8 +1615,16 @@ scenario('APP-1990 a film that failed can be tried again', async () => {
 })
 scenario('APP-1991 a list that did not come is not passed over', async () => {
   await home(); await app.see('Recently added', { role: 'heading' }); door.loses = /\/Items\/Latest/; app = await person.reopen(); await app.see('Movies', { role: 'button' })
-  await app.see("Can't reach the server", { ms: 20000 }); await sleep(1000); await app.see("Can't reach the server"); assert.equal(await app.find('Recently added'), undefined)
-  door.mend(); await app.click('Try again', 'button'); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
+  await app.see("Can't reach the server", { ms: 20000 })
+  // Keep the automatic check (APP-2860) from winning the race with the button.
+  door.holdReply = /\/System\/Info\/Public/
+  await until('the check for the server', () => door.queue.length, 10000)
+  await app.see("Can't reach the server"); assert.equal(await app.find('Recently added'), undefined)
+  const n = door.log.length
+  // Linux checks the server's identity on the same line before sending the new request.
+  door.mend(); await app.click('Try again', 'button'); await app.gone('Try again', 3000)
+  door.open(); await app.see('Recently added', { role: 'heading' }); await app.gone("Can't reach the server")
+  assert.ok(door.log.slice(n).some(l => /\/Items\/Latest/.test(l)))
 })
 /// Whether there are light words in the bar at the bottom, against a dark blue film.
 const words = async () => {
@@ -1927,6 +2013,8 @@ scenario('APP-12203 a very large library', async () => {
   assert.equal(lists.length, 1)
   assert.match(lists[0], /[?&]limit=[1-9]\d*\b/i)
   await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); assert.ok(door.packed); assert.ok(door.met - met <= 8, `${door.met - met} connections`)
+  // The first question of all, who the server is, opens the connection that one of the next takes. They go out together.
+  if (CLIENT === 'native') { app = await person.reopen(); await app.see('Movies', { role: 'button' }); assert.ok(door.by['/System/Info/Public'].length > 1, `only ${door.by['/System/Info/Public']}`) }
 })
 scenario('APP-12204 posters are kept for the next start', async () => {
   const posters = from => door.log.slice(from).filter(l => /Images.Primary/.test(l)).length, start = door.log.length

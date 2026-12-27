@@ -2,7 +2,7 @@
 namespace peebee.source
 
 /// So many blocks are asked for at once. More would keep a new place waiting.
-const ORDERED: u64 = 2
+const ORDERED: u64 = 8
 
 pub struct Supply {
     /// Which film this is, and which place it is fetched from. Both only grow.
@@ -119,7 +119,7 @@ fn Supply.learn(s: Supply, mut core: peebee.film.Core, line: std.sync.Shared<std
             if n > 1 && l.marks[n - 1].piece == l.marks[n - 2].piece + 1 && l.marks[n - 1].byte > l.marks[n - 2].byte {
                 let bytes = l.marks[n - 1].byte - l.marks[n - 2].byte
                 let ms = std.num.max(s.pieces[l.marks[n - 2].piece].lasts_us / 1000, 1).to_u64()
-                core.shape.ahead = .Some(std.num.clamp(bytes * 10000 / ms / peebee.film.BLOCK + 1, 4, 160))
+                core.shape.ahead = .Some(std.num.clamp(bytes * 10000 / ms / peebee.film.BLOCK + 1, 16, 640))
             }
         }
     }

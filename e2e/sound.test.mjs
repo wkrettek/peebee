@@ -146,8 +146,8 @@ describe('the sound that comes out of a film', { concurrency: 2, skip: !existsSy
     ffmpeg(...PICTURE, ...SOUND(), ...CODE, '-b:v', '4M', '-minrate', '4M', '-maxrate', '4M', '-bufsize', '1M', '-x264-params', 'nal-hrd=cbr', '-c:a', 'ac3', at('wide.ts'))
     const heard = hear('wide.ts', 1.2, 10e6, 20.5e6, 5013000, 26e6)
     assert.deepEqual(heard.map(h => [h.holes, h.from - h.picture < 50000]), heard.map(() => [0, true]))
-    // Blocks of 256 KiB, each asked of the app. It was 8 to 13, and the sound of a film that the server converts came half a second late.
-    assert.ok(heard.every(h => h.blocks <= 6), `blocks: ${heard.map(h => h.blocks)}`)
+    // 1.5 MiB in blocks of 64 KiB, each asked of the app. It was 2 to 3.25 MiB, and the sound of a film that the server converts came half a second late.
+    assert.ok(heard.every(h => h.blocks <= 24), `blocks: ${heard.map(h => h.blocks)}`)
   })
   test('APP-34944 low-rate PCM stays continuous when upsampled', () => {
     const name = 'lowrate.mkv'

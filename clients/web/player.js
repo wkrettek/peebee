@@ -17,6 +17,8 @@ export function abilities() {
   // More than 8 bits a colour is a different decoder.
   const deep = { h264: 'avc1.6e0028', hevc: 'hvc1.2.4.L120.90', av1: 'av01.0.08M.10', vp9: 'vp09.02.40.10' }
   const flat = Object.keys(deep).filter(c => !sure(`video/mp4; codecs="${deep[c]}"`)).join()
+  // A browser may decode 10 bits and still show an HDR film pale on an ordinary screen.
+  const hdr = matchMedia('(dynamic-range: high), (video-dynamic-range: high)').matches
   const h264 = sure('video/mp4; codecs="avc1.640034"') ? '52' : '41'
   // What a stream can bring as it is in the file, in pieces of MP4. `hls.js` hands them to the browser this way.
   const source = self.ManagedMediaSource ?? self.MediaSource, takes = c => source?.isTypeSupported(`video/mp4; codecs="${c}"`)
@@ -27,6 +29,7 @@ export function abilities() {
     Name: 'Peebee Web', GoesByPieceTimes: !!source && !v.webkitSetPresentationMode, DirectPlayProfiles: direct,
     TranscodingProfiles: [...(newer ? [{ ...stream, Container: 'mp4', VideoCodec: newer, AudioCodec: sounds }] : []), { ...stream, Container: 'ts', VideoCodec: 'h264', AudioCodec: 'aac' }],
     CodecProfiles: [
+      ...(hdr ? [] : [{ Type: 'Video', Conditions: [{ Condition: 'Equals', Property: 'VideoRangeType', Value: 'SDR', IsRequired: false }] }]),
       // A browser plays a file's first sound and offers no other.
       { Type: 'VideoAudio', Conditions: [{ Condition: 'Equals', Property: 'IsSecondaryAudio', Value: 'false', IsRequired: false }] },
       { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: h264, IsRequired: false },
