@@ -1056,7 +1056,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
 | APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
 | APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
-| APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
+| APP-12203 | A library of 100,000 films opens too. A sorted film library shows its first titles without waiting for the rest, which follow as the viewer nears them or presses End. The client takes the list compressed, however long it is. Connections are used again, not opened for each request. |
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
 | APP-12206 | The main button stands out on each screen. It is "Sign in", "Create account", "Add library" once a folder is chosen, or a strawberry red "Play" with white letters on a film or episode. For a film or episode already begun, "Resume" is gold, "Play" is secondary and the bar shows progress in red. Each action's words are centered and shown in full. Whole buttons move to the next line when needed. |
