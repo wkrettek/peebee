@@ -798,8 +798,19 @@ pub fn State.watch_order(st: State, series: Id) -> [u64] from { st } {
     st.order[from..to]
 }
 
-/// Every show that has episodes.
-pub fn State.shows_with_episodes(st: State) -> [Id] from { st } { st.shows.keys_view() }
+/// Shows worth looking at for "Next up". When there is little history, skip the
+/// shows that have none. Keep the usual order for episodes watched at the same time.
+pub fn State.shows_to_check(st: State, user: Id) -> Vec<Id> {
+    let all = st.shows.keys_view()
+    if st.watches.len() >= all.len() { return all.to_vec() }
+    let seen: Set<Id> = Set.new()
+    for k in st.watches.keys_view() {
+        if k.user == user && st.item(k.item) is .Some(i) && i.series is .Some(show) { let _ = seen.insert(show) }
+    }
+    let out: Vec<Id> = []
+    if !seen.is_empty() { for show in all { if seen.contains(show) { out.push(show) } } }
+    out
+}
 
 /// Only for a signed-in viewer opening an old card. Check the limits on the item it names today.
 pub fn State.card(st: State, user: Id, id: Id) -> Id fails { Refuse } {

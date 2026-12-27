@@ -83,7 +83,11 @@ for (const name of FILMS) {
 }
 
 test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, async () => {
-  await app.click('screen recording', 'button'); eye.seen.length = 0; await app.click('Play', 'button')
+  await app.click('screen recording', 'button'); eye.seen.length = 0; const n = door.log.length; door.next({}); door.next({ late: 2000 }); await app.click('Play', 'button')
+  // The first piece is enough for the first picture.
+  await until('a picture', () => eye.seen.some(s => s.top >= 0), 10000); assert.ok(!door.log.slice(n).filter(l => /hls1/.test(l.path))[1]?.status, 'it waited for the second piece')
+  // For two hours it is 1.8 MB, and compressed 23 KB.
+  assert.match(door.packed, /gzip/, 'the list of the pieces may come compressed')
   await until('pictures, one after another', () => new Set(eye.seen.filter(s => s.top >= 0).map(s => s.top)).size > 10, 10000); ours()
   await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 })
@@ -200,7 +204,7 @@ test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
   const last = truth('h264.mp4').numbers.at(-1); assert.deepEqual(eye.seen.map(s => s.top).filter(n => n > last - 6), [5, 4, 3, 2, 1, 0].map(n => last - n))
 })
 
-test('APP-3497 the server goes away while a film plays, and comes back', { timeout: 60000 }, async () => {
+test('APP-3497 APP-6930 the server goes away while a film plays, and comes back', { timeout: 60000 }, async () => {
   // Hardly faster than the film, so that little of it is loaded ahead.
   door.always({ rate: 5e5 })
   try {
@@ -208,9 +212,15 @@ test('APP-3497 the server goes away while a film plays, and comes back', { timeo
       const shown = () => eye.seen.filter(s => s.top >= 0).map(s => s.top), stands = async () => { await eye.still(1000, 30000); await app.see('Loading'); return shown() }
       await until('it plays', () => shown().length > 24, 5000); eye.seen.length = 0; await door.shut()
       const loaded = await stands(), last = loaded.at(-1), steps = loaded.slice(1).map((n, i) => n - loaded[i])
+      assert.equal(await app.find('Try lower quality'), undefined, 'one stop is not enough')
       assert.ok(loaded.length > 24, `only ${loaded.length} pictures were loaded`); assert.ok(steps.every(n => n > 0 && n < 3), `never back, and never far: ${steps}`); assert.deepEqual(steps.slice(-8), Array(8).fill(1), 'the last ones too')
       eye.seen.length = 0; await door.open(); await until('it goes on', () => shown().length > 24, 10000); assert.ok(shown()[0] > last && shown()[0] < last + 3, `after ${last} came ${shown()[0]}`); assert.ok(!(await app.find('Loading')))
-      await door.shut(); const there = (await stands()).at(-1); eye.seen.length = 0; const at = await eye.press('key Left'); const back = Math.max(0, there - 240); await until('the part that is loaded', () => shown().some(n => n >= back + 12), 3000)
+      await door.shut(); const there = (await stands()).at(-1)
+      // The second stop offers a way to need less data, without changing the stream by itself.
+      await app.click('Try lower quality', 'button'); await app.see('1 Mbps', { role: 'button' })
+      assert.equal((await app.see('Original', { role: 'button' })).value, 'On')
+      await app.click('Original', 'button'); await app.gone('Try lower quality', 2000)
+      eye.seen.length = 0; const at = await eye.press('key Left'); const back = Math.max(0, there - 240); await until('the part that is loaded', () => shown().some(n => n >= back + 12), 3000)
       // The nearest keyframe may show first. There is one every 48 pictures.
       assert.ok(shown().every(n => n > back - 51 && n <= there), `ten seconds before ${there} came ${shown()}`); assert.ok(shown().some(n => Math.abs(n - back) < 3), `${back} is among ${shown()}`); assert.ok(eye.seen[0].t - at < 1000, 'at once')
       await stands(); await eye.press('key space'); eye.seen.length = 0; await door.open(); await until('it is loaded', async () => !(await app.find('Loading')), 10000); assert.deepEqual(shown(), [], 'it stays paused')
@@ -300,12 +310,20 @@ test('APP-34953 another sound track while the film plays', { timeout: 30000 }, a
   const [german, english] = (await api.items('recursive=true&searchTerm=Tongues&fields=MediaStreams')).Items[0].MediaStreams.filter(m => m.Type === 'Audio').map(m => m.DisplayTitle), at = () => Number(process.hrtime.bigint())
   await app.click('Tongues', 'button'); eye.seen.length = 0; await room.listen(); await room.further(100); const n = door.log.length; await app.click('Play', 'button'); await until('the first picture', () => eye.seen.some(s => s.top >= 0), 5000)
   try {
-    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button'); const tone = at(); await room.further(1700)
+    await room.further(1500); const files = door.log.slice(n).length; await app.click('Audio', 'button'); await app.click(german, 'button'); const says = at(); await room.further(4200); await app.click('Audio', 'button'); await app.click(english, 'button')
+    const tone = at(), recording = 1700
+    // A freeze on the last switch has no next picture to measure the gap against.
+    await room.further(recording)
+    await until('a picture past the English recording', () => eye.seen.findLast(s => s.top >= 0)?.t >= tone / 1e6 + recording, 5000)
     // The number that the change cut off can't be understood.
     const seen = eye.seen.filter(s => s.top >= 0), marks = room.marks().filter(m => m.at < tone - 6e8 || m.at > tone + 5e8), off = marks.map(m => { const s = seen.find(s => s.top === m.second * 24); return s ? Math.round(m.at / 1e6 - s.t) : NaN })
     assert.ok(files > 0 && marks.length >= 3 && marks[0].at < says + 1.6e9 && marks.at(-1).at < tone + 5e8, JSON.stringify(marks.map(m => [m.second, (m.at - says) / 1e6]))); assert.deepEqual(off.filter(o => !(Math.abs(o) < 60)), [], `${off}`)
     const x = room.heard(), quiet = t => { const i = Math.round((t - room.zero) / 1e9 * 48000); return !x.slice(i, i + 4800).some(v => Math.abs(v) > .02) }; assert.ok(!quiet(says + 5e8), 'German is late'); assert.ok(!quiet(tone + 5e8), 'English is late')
-    const from = seen.findIndex(s => s.t > says / 1e6 - 500), gaps = seen.slice(from + 1).map((s, i) => s.t - seen[from + i].t); assert.ok(Math.max(...gaps) < 150, `the picture stood still for ${Math.max(...gaps).toFixed(0)} ms`)
+    for (let i = 1; i < seen.length; i++) {
+      const a = seen[i - 1], b = seen[i], gap = b.t - a.t
+      if (a.t <= says / 1e6 - 500) continue
+      assert.ok(gap < 150, `the picture stood still for ${gap.toFixed(0)} ms between ${a.top} and ${b.top}, starting ${Math.round(a.t - says / 1e6)} ms from German and ${Math.round(a.t - tone / 1e6)} ms from English`)
+    }
   } finally { await leave() }
 })
 

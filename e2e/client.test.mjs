@@ -1058,15 +1058,25 @@ for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Re
       await app.key('right'); await until(`the jump to ${at} s`, async () => (await app.position()) >= at, 5000)
     }
     await app.key('right')
-    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
-    await until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined)
+    // The page can show the mark before the server hears where the film stopped.
+    await Promise.all([
+      until('the server to mark the film watched', async () => (await api.state(Id)).Played === true, 3000),
+      until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+    ])
   })
 }
 scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
   // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
   door.hold(/Sessions\/Playing/i); await app.key('right'); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.click('Mark unwatched', 'button'); await app.see('Mark watched', { role: 'button' }); await sleep(500); door.open() // sleep: long enough to overtake
-  await sleep(1500); assert.equal((await api.state(Id)).Played, false); await app.see('Mark watched', { role: 'button' }) // sleep: the last of it arrives
+  // The film starts unwatched. Check that the end reached the server before undoing it.
+  door.hold(/^\/UserPlayedItems\//i)
+  await until('the request to mark the film unwatched', () => door.queue.length, 3000)
+  assert.ok(door.log.includes('POST /Sessions/Playing/Stopped'))
+  assert.equal((await api.state(Id)).Played, true); door.open()
+  await until('the server to mark the film unwatched', async () => (await api.state(Id)).Played === false, 3000)
+  await app.see('Mark watched', { role: 'button' })
 })
 scenario('APP-1110 the next episode starts by itself', async () => {
   const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
@@ -1168,6 +1178,22 @@ scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); await boxed('Hello from the trench'); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
+})
+scenario('APP-12211 the words of subtitles with styles, and not their drawings', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'styles-')), d = join(dir, 'films/Drawn Words (2016)'); mkdirSync(d, { recursive: true })
+  const styled = (f, words) => writeFileSync(f, `[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n${['{\\p1\\pos(9,9)}m 0 0 l 100 0 100 100 b 1.5 -2 3 4 5 6{\\p0}', `{\\an8\\i1}${words}{\\i0}`].map(w => `Dialogue: 0,0:00:01.00,0:00:38.00,Default,,0,0,0,,${w}\n`).join('')}`)
+  styled(join(dir, 'inside.ass'), 'Mind the step'); styled(join(d, 'Drawn Words (2016).en.ass'), 'From the side')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=40', '-i', join(dir, 'inside.ass'), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s', 'copy', '-metadata:s:s:0', 'language=ger', join(d, 'Drawn Words (2016).mkv')])
+  try {
+    assert.equal((await addLibrary(api, 'Styles', 'movies', join(dir, 'films'))).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Drawn Words')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id } = await film()
+    await home(); await library('Styles'); await app.click('Drawn Words', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+    if (CLIENT === 'native') assert.equal((await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000)).PlayState.PlayMethod, 'DirectPlay')
+    // The button goes on to the next one, and to none after the last.
+    for (const words of ['Mind the step', 'From the side']) {
+      for (let i = 0; i < 3 && !await app.see(words, { ms: 2500 }).catch(() => {}); i++) await app.click('Subtitles', 'button')
+      await app.see(words, { ms: 2500 }); assert.deepEqual((await app.text()).filter(x => /^m |100 0/.test(x)), [])
+    }
+  } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-34954 a jump before the stream is there', async () => {
   // Deep Trench has to be converted for a browser.

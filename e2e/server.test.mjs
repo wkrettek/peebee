@@ -16,6 +16,7 @@ import { CALLS, verdict } from './access.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
 import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, talking, until } from './lib.mjs'
 import { layouts, now } from './layouts.mjs'
+import { Talk, ask, drop, more } from './talk.mjs'
 
 // A timeout on the suite cancels all the tests still waiting for their turn.
 // Give each test and each setup or cleanup hook its own clock.
@@ -1650,7 +1651,8 @@ describe('keeping sign-ins secret', 60000, ({ test, before }) => {
   test('AUTH-12 no sign-in or password in the log or in a program\'s arguments', async () => {
     const a = await api.as('auth-12'); await new Api(server.url, 'auth-12b').signIn(USER, 'wrong-secret-Pass')
     const film = await a.movie('Long Drift'), profile = { DirectPlayProfiles: [], TranscodingProfiles: [{ Type: 'Video', Container: 'ts', Protocol: 'hls', VideoCodec: 'h264', AudioCodec: 'aac' }] }
-    const r = await a.post(`/Items/${film.Id}/PlaybackInfo`, { MaxStreamingBitrate: 300000, DeviceProfile: profile }), at = r.json.MediaSources[0].TranscodingUrl.replace('master', 'main')
+    // Copying the two streams can finish before we get to read FFmpeg's arguments.
+    const r = await a.post(`/Items/${film.Id}/PlaybackInfo`, { MaxStreamingBitrate: 300000, AllowVideoStreamCopy: false, DeviceProfile: profile }), at = r.json.MediaSources[0].TranscodingUrl.replace('master', 'main')
     const list = await a.get(at), piece = list.text.split('\n').find(l => l && !l.startsWith('#')); assert.equal((await a.get(new URL(piece, server.url + at).href.slice(server.url.length))).status, 200)
     for (const p of ['/Items/not-an-id', '/No/Such/Thing', `/Items/${NOWHERE}`]) await a.get(`${p}?ApiKey=${a.token}`, { anonymous: true })
     // Everybody on the computer can read these. Only the server and what it starts: whoever runs the tests may have typed a password.
@@ -2186,7 +2188,13 @@ describe('watching together', 60000, ({ test, before, after }) => {
   })
   const anon = async () => [(await api.anon().get('/SyncPlay/List', { anonymous: true })).status]
   test('SYNC-7 whoever closes the app is out of the group', async () => {
-    const g = await playing(3, 50), more = await listen(guest); b.w.close()
+    const g = await playing(3, 50), more = await listen(guest)
+    // The socket may be open before the server has added it to the session.
+    let answered = false
+    more.w.addEventListener('message', m => { if (JSON.parse(m.data).MessageType === 'KeepAlive') answered = true })
+    more.w.send('{"MessageType":"KeepAlive"}')
+    await until('the second socket to answer', () => answered, 10000)
+    b.w.close()
     await sleep(500) // sleep: nothing says that he stayed, over his other connection
     assert.equal((await a.groups())[0].Participants.length, 2)
     b = more; await b.go('Join', { GroupId: g }); a.heard.length = 0; b.w.close(); assert.equal((await a.next('UserLeft')).Data, 'marlin'); assert.deepEqual((await a.groups())[0].Participants, [USER])
@@ -2197,6 +2205,77 @@ describe('watching together', 60000, ({ test, before, after }) => {
   })
 })
 
+describe('our own protocol', 60000, ({ test, before, after }) => {
+  let film, show, guest, admin, open = [], libraries, theirs
+  before(async () => {
+    if (TARGET !== 'peebee') return
+    await filled(); admin = await api.as('talker'); film = (await api.movie('Long Drift')).Id; show = (await api.items('recursive=true&includeItemTypes=Series')).Items[0].Id; assert.equal((await api.post('/Peebee/Protocol', { On: true })).status, 204)
+    const { json: { Id, Policy } } = await api.post('/Users/New', { Name: 'talks', Password: 'talk-Pass' }); theirs = Id; libraries = async EnabledFolders => assert.equal((await api.post(`/Users/${Id}/Policy`, { ...Policy, EnableAllFolders: false, EnabledFolders })).status, 204)
+    await libraries([(await api.get('/UserViews')).json.Items.find(v => v.Name === 'Movies').Id]); guest = await api.as('talks-tv', 'talks', 'talk-Pass')
+  })
+  after(async () => { for (const t of open) t.close(); if (TARGET === 'peebee') { await api.post('/Peebee/Protocol', { On: false }); await api.del(`/Users/${theirs}`) } })
+  const talk = async who => { const t = await Talk.open(who); open.push(t); return t }, LARGE = '/Items?recursive=true&fields=Overview,MediaSources,MediaStreams,Path,People,Genres,Chapters,ProviderIds'
+  test('PROTO-5 PROTO-6 a question gets the same answer as by HTTP, with the same rights', { skip: TARGET !== 'peebee' }, async () => {
+    for (const who of [admin, guest]) {
+      const t = await talk(who), u = `userId=${who.userId}`, paths = ['/UserViews', `/UserViews?${u}`, '/Items', LARGE, `/Items/${film}`, `/Items/${show}`, `/Items/${NOWHERE}`, `/Items/Latest?${u}&limit=100`, `/Items/Filters?${u}`, `/UserItems/Resume?${u}`, `/Shows/NextUp?${u}`, `/Shows/${show}/Episodes?${u}`, `/Shows/${show}/Seasons?${u}`, '/Genres', '/Users', '/Users/Me', `/Users/${who.userId}`, `/Users/${api.userId}`, `/Items?userId=${api.userId}`, `/Playlists/${NOWHERE}`, '/items?searchTerm=r%C3%A9d&recursive=TRUE', '/Items?limit=x']
+      await until('its hello', () => t.version === 1, 2000)
+      for (const p of paths) { const [a, b] = [await t.call('GET', p), await who.get(p)]; assert.deepEqual([a.status, a.text, a.type], [b.status, b.text, b.type], p); assert.equal((await t.call('GET', p, undefined, false)).packed, false) }
+      // Changes go this way too, and count at once.
+      for (const [m, p, what, to] of [['POST', 'UserFavoriteItems', 'IsFavorite', true], ['DELETE', 'UserFavoriteItems', 'IsFavorite', false], ['POST', 'UserPlayedItems', 'Played', true], ['DELETE', 'UserPlayedItems', 'Played', false]]) { assert.equal((await t.call(m, `/${p}/${film}?${u}`)).status, 200); assert.equal((await who.state(film))[what], to, `${m} ${p}`) }
+      assert.equal((await t.call('POST', `/UserItems/${film}/UserData?${u}`, { PlaybackPositionTicks: 50000000 })).status, 200); assert.equal((await who.state(film)).PlaybackPositionTicks, 50000000); await who.watched(film, false)
+      // Each question passes the door anew.
+      if (who === guest) { const had = await t.call('GET', '/UserViews'); await libraries([]); const has = await t.call('GET', '/UserViews'); assert.ok(JSON.parse(had.text).Items.length === 1 && !JSON.parse(has.text).Items.length); assert.equal((await t.call('GET', `/Items/${film}`)).status, 404) }
+    }
+  })
+  test('PROTO-6 what may not be asked this way', { skip: TARGET !== 'peebee' }, async () => {
+    const t = await talk(admin), other = guest.token
+    // `access.mjs` says of each call whether it may be. The server's own list has to be the same.
+    const calls = Object.entries(CALLS).filter(([c]) => /^(GET|POST|DELETE) /.test(c)); while (calls.length) await Promise.all(calls.splice(0, 30).map(async ([call, { talks }]) => {
+      const [method, path] = call.split(' '), a = await t.call(method, `/${path.replaceAll('*', NOWHERE).replaceAll('#', '1')}`, method === 'POST' ? {} : undefined); assert.equal(a.status === 421, !talks, `${call}: ${a.status}`)
+    }))
+    // Another sign-in, or a line that ends and goes on as another head.
+    for (const p of [`/Users/Me?ApiKey=${other}`, `/Users/Me?apikey=${other}`, `/Users/Me?x=1&ticket=t${other}`, 'Users/Me', '', 'http://elsewhere/Users/Me', '/Users/Me HTTP/1.1\r\nAuthorization: MediaBrowser Token="x"\r\nX: ', '/Users/Me\n', '/Üsers/Me', `/Items?x=${'a'.repeat(8200)}`]) assert.equal((await t.call('GET', p)).status, 400, p.slice(0, 60))
+    assert.equal((await t.call('GET', '/Users/Me')).status, 200); assert.equal(t.why, 0)
+  })
+  test('PROTO-7 a large answer holds up no small one, and no more comes than was asked for', { skip: TARGET !== 'peebee' }, async () => {
+    const own = (await admin.get(`/Items/${film}?userId=${admin.userId}`)).json, says = async Overview => assert.equal((await api.post(`/Items/${film}`, { ...own, Overview })).status, 204); await says('Deep water. '.repeat(12000))
+    try {
+    const t = await talk(admin), size = (await admin.get(LARGE)).buf.length, big = n => t.say(ask(n, 'GET', LARGE, '', false)); assert.ok(size > 60000, `${size}`)
+    big(1); await until('the first', () => t.answers.get(1)?.done, 5000)
+    // A megabyte at first, for all of them together. Then as much as is said, to the byte.
+    const M = 1048576, many = Math.min(30, Math.ceil(2 * M / size)); let n = 1; for (let i = 0; i < many; i++) big(++n)
+    await until('a megabyte', () => t.bytes >= M, 5000); await sleep(300); // sleep: to see that no more comes
+    assert.equal(t.bytes, M)
+    t.say(more(1000)); await until('a little more', () => t.bytes >= M + 1000, 2000); await sleep(100); // sleep: the same
+    assert.equal(t.bytes, M + 1000)
+    // One that isn't wanted any more takes nothing of what is let through, and what isn't there can't be dropped.
+    const half = [...t.answers].filter(([, a]) => !a.done).map(([k]) => k), gone = half[0]; assert.ok(half.length > 1); t.say(drop(gone)); t.say(drop(gone)); t.say(drop(999))
+    // A small question is asked last, and is through before any of them.
+    const small = n + 1; t.say(ask(small, 'GET', '/Users/Me', '', false)); t.say(more(8 * M)); const rest = [...Array(n - 1)].map((_, i) => i + 2).filter(k => k !== gone)
+    await until('the rest', () => rest.every(k => t.answers.get(k)?.done), 10000); assert.ok(half.slice(1).every(k => t.order.lastIndexOf(small) < t.order.lastIndexOf(k)), `${t.order.slice(-60)}`); assert.equal(t.answers.get(gone).done, false); for (const k of rest) assert.equal(t.answers.get(k).text.length, t.answers.get(1).text.length)
+    // Four sockets with 31 answers of a megabyte each, that nobody fetches: they are made only as there is room, and yet all come in the end.
+    await says('Deep water. '.repeat(75000)); const hog = await api.as('hog'), all = [], own4 = () => +readFileSync(`/proc/${server.proc.pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024
+    for (let i = 0; i < 4; i++) all.push(await talk(hog)); const before = own4(); for (const s of all) for (let i = 1; i <= 31; i++) s.say(ask(i, 'GET', `/Items/${film}`, '', false)); await until('a megabyte for each', () => all.every(s => s.bytes === M), 10000); await sleep(200) // sleep: whatever else it would make
+    const grown = own4() - before; assert.ok(grown < 70, `the server grew by ${Math.round(grown)} MB`); assert.equal((await admin.get('/Users/Me')).status, 200)
+    const s = all[0]; s.say(ask(32, 'GET', '/Users/Me')); let got = 0; await until('all 31', () => { if (s.bytes >= got + M) { got = s.bytes; s.say(more(4 * M)) } return s.answers.get(31)?.done && s.answers.get(32)?.done }, 15000)
+    for (let i = 1; i <= 31; i++) assert.ok(s.answers.get(i).text.length > 9e5)
+    } finally { await says(own.Overview ?? '') }
+  })
+  test('PROTO-8 whoever breaks the rules is hung up on, and nobody else', { skip: TARGET !== 'peebee' }, async () => {
+    // Those of the tests before count as well.
+    for (const t of open.splice(0)) { t.close(); await t.over() }
+    const well = await talk(admin), M = 1048576, ends = async (why, ...said) => { const t = await talk(guest); for (const s of said) t.say(s); assert.equal(await t.over(), why, `${said.map(s => s.length)}`) }
+    await ends(1002, Buffer.alloc(0)); await ends(1002, Buffer.from([9, 0, 0, 0, 0])); await ends(1002, Buffer.from([2, 1, 0, 0, 0])); await ends(1002, ask(1, 9, '/Users/Me')); await ends(1002, ask(1, 'GET', '/Users/Me').subarray(0, 12)); await ends(1002, Buffer.concat([drop(1), Buffer.from([0])])); await ends(1002, Buffer.from([1, 1, 0]))
+    await ends(1002, ask(5, 'GET', '/Users/Me'), ask(5, 'GET', '/Users/Me')); await ends(1002, ask(5, 'GET', '/Users/Me'), ask(4, 'GET', '/Users/Me')); await ends(1002, ask(0, 'GET', '/Users/Me'))
+    await ends(1003, 'Hello'); await ends(1008, more(15 * M), more(M)); await ends(1008, more(0xffffffff))
+    // More than 32 open at once. They stay open, because no more may come.
+    const t = await talk(admin); let n = 0; while (t.bytes < M) { if (t.why) throw Error('closed'); t.say(ask(++n, 'GET', LARGE, '', false)); await sleep(3); if ([...t.answers.values()].filter(a => !a.done).length > 1 && t.bytes >= M) break } // sleep: they come in between
+    for (let i = 0; i < 40; i++) t.say(ask(++n, 'GET', '/Users/Me')); assert.equal(await t.over(), 1008)
+    // A fifth socket of one sign-in isn't opened, until one of the four is closed.
+    const lone = await api.as('lone'), four = []; for (let i = 0; i < 4; i++) four.push(await talk(lone)); await assert.rejects(talk(lone), /refused/); four[0].close(); await until('room for another', () => talk(lone).catch(() => null), 3000)
+    assert.equal((await well.call('GET', '/Users/Me')).status, 200)
+  })
+})
 describe('live updates', 60000, ({ test, before, after }) => {
   let guest, film
   const all = []
@@ -3283,8 +3362,17 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     assert.equal(await move('Backdrop/2/Index?newIndex=0'), 204); if (!chance) assert.deepEqual(await order(), was)
     assert.equal(await del('Backdrop/1'), 204); await backs(100, 202); assert.equal(await del('Logo'), 204); assert.equal(await del('Logo'), 204); assert.equal(await del('Backdrop/9'), 204); assert.equal((await find()).ImageTags.Logo, undefined)
     // DIFF-7602: the film's own file.
-    assert.equal(await del('Backdrop'), 204); await backs(202); if (!chance) assert.ok(existsSync(join(root, name, 'backdrop.jpg'))); await again(); await backs(202)
-    await sleep(20); pic(106, 'backdrop.jpg', join(root, name)); await again(); await until('the new backdrop', async () => (await widths()).filter(w => /^B/.test(w)).length === 2)
+    const local = join(root, name, 'backdrop.jpg')
+    assert.equal(await del('Backdrop'), 204); await backs(202); if (!chance) assert.ok(own.equals(readFileSync(local))); await again(); await backs(202)
+    // Jellyfin may have deleted both uploads and kept the film's own file. Leave one upload either way.
+    if (chance && existsSync(local)) {
+      assert.equal(await del('Backdrop'), 204); await backs()
+      assert.equal(await send('Backdrop', b), 204); await backs(202)
+    }
+    assert.equal(existsSync(local), !chance)
+    const [kept] = await order()
+    pic(106, 'backdrop.jpg', join(root, name)); await again()
+    await until('the new backdrop', async () => { const now = await order(); return now.length === 2 && now.includes(kept) && now.includes(106) })
     await api.del(`/Users/${plainUser.userId}`)
   })
   test('IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page', async () => {

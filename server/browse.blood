@@ -651,7 +651,11 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
         }
         if whole {
             if kinds.contains(.Series) && (seen is .None || seen == .Some(peebee.watch.watched(i, me, st))) { found.push(n) }
-            if kinds.contains(.Season) { for s in 0..st.items.len() { if st.items[s].kind is .Season && st.items[s].series == .Some(i.id) && st.sees(me, st.items[s].id) && (seen is .None || seen == .Some(peebee.watch.watched(st.items[s], me, st))) { found.push(s) } } }
+            if kinds.contains(.Season) && st.made.seasons.get_view(i.id) is .Some(seasons) {
+                for s in seasons.view_of() {
+                    if st.sees(me, st.items[s].id) && (seen is .None || seen == .Some(peebee.watch.watched(st.items[s], me, st))) { found.push(s) }
+                }
+            }
             continue
         }
         if !shows { continue }
@@ -718,8 +722,7 @@ priv fn show(a: peebee.Ask, st: peebee.State) -> peebee.Id fails { peebee.Refuse
 /// Seasons and episodes sort by their numbers, so the order they are kept in is the right one.
 priv fn seasons(a: peebee.Ask, st: peebee.State) -> Vec<u64> fails { peebee.Refuse } {
     let show = show(a, st)?
-    let out: Vec<u64> = []
-    for n in 0..st.items.len() { if st.items[n].kind is .Season && st.items[n].series == .Some(show) { out.push(n) } }
+    let out = st.made.seasons.get_cloned(show) ?? []
     for on in [true, false] { if a.q_is("isSpecialSeason", if on { "true" } else { "false" }) { out.retain { n => (st.items[n].number == .Some(0)) == on } } }
     if a.q_id("adjacentTo")? is .Some(middle) { neighbours(mut out, middle, st) }
     out
