@@ -85,12 +85,14 @@ priv struct Change { folder: u32, what: u32, name: str }
 /// Whether `path` is `place`, or inside it.
 pub fn within(path: str, place: str) -> bool { path == place || (path.starts_with(place) && (place.ends_with("/") || path.byte(place.len()) == '/')) }
 
-/// Asks the system for a descriptor. Without one, only scans find changes.
-pub fn start() -> Notice needs { Kernel } { Notice { fd: Kernel.start(START) ?? -1 } }
+/// Asks Linux for a descriptor. The Mac that tests the iPhone app finds changes by scanning.
+pub fn start() -> Notice needs { Kernel } {
+    if std.os.linux() { Notice { fd: Kernel.start(START) ?? -1 } } else { Notice.none() }
+}
 
 /// Watches a folder. Call it before listing the folder, so that nothing falls between the two.
 pub fn Seen.watch(mut s: Seen, path: str) needs { Kernel } {
-    if s.fd < 0 { return }
+    if !std.os.linux() || s.fd < 0 { return }
     provide { std.mem.Arena } {
         let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return }
         let folder = Kernel.watch(s.fd, c, ALL) catch { std.os.Errno { code } => {
@@ -222,7 +224,7 @@ priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library
         }
         let Some(e) = entry(path, libraries) else {
             // The library is gone, or its folder came back and nobody needs to wait for it.
-            if entry(dir, libraries) is .None && !leads_to_library(dir, libraries) { let _ = Kernel.forget(n.fd, c.folder.to_i32()) ?? 0 }
+            if entry(dir, libraries) is .None && !leads_to_library(dir, libraries) { n.forget(c.folder) }
             continue
         }
         if c.name.starts_with(".") { continue }
@@ -246,6 +248,10 @@ priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library
     }
 }
 
+priv fn Notice.forget(n: Notice, folder: u32) needs { Kernel } {
+    if std.os.linux() { let _ = Kernel.forget(n.fd, folder.to_i32()) ?? 0 }
+}
+
 /// Forgets a folder that isn't at `path` any more, with those in it.
 priv fn Notice.drop_paths(mut n: Notice, path: str) needs { Kernel } {
     let gone: Vec<u32> = []
@@ -255,7 +261,7 @@ priv fn Notice.drop_paths(mut n: Notice, path: str) needs { Kernel } {
     }
     for folder in gone {
         let _ = n.paths.remove(folder)
-        let _ = Kernel.forget(n.fd, folder.to_i32()) ?? 0
+        n.forget(folder)
     }
 }
 
@@ -325,6 +331,7 @@ pub fn Notice.learn(mut n: Notice, s: Seen, all: bool, libraries: Vec<peebee.Lib
     for c in move std.mem.take(mut n.early) { n.take(move c, libraries, false, now) }
     if !(s.full || deaf) || n.said { return .None }
     n.said = true
+    if !std.os.linux() { return .Some("this system finds new films by scanning once an hour") }
     if deaf { return .Some("the system doesn't let us watch folders, so new films are only found once an hour. Raise fs.inotify.max_user_instances and start peebee again to change that") }
     .Some("the system lets us watch no more folders, so new films in some of them are only found once an hour. Raise fs.inotify.max_user_watches to change that")
 }
