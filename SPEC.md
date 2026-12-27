@@ -627,7 +627,7 @@ rules are Jellyfin's, measured on 12.4 with 15 films and 90 settings.
 | HLS-1340 | `peebee --check-video` tries what the graphics chip of this computer can do. It makes films of its own, one of each common kind, converts each in software and in every way that the chip might do it, and prints for each how fast it was and whether the right pictures came out, or why it failed. It names no files and no people, works without a chip too, and leaves nothing behind. |
 | HLS-1341 | When an administrator chooses VA-API as hardware acceleration, in the settings as in Jellyfin (`HardwareAccelerationType` and `VaapiDevice` in `encoding`), a picture that has to be encoded is read, made smaller and encoded on that graphics chip, from the next film on. As in Jellyfin it is off until then. HDR and drawn-in subtitles are done in software for now, and so is everything with the other kinds of acceleration. |
 | HLS-1342 | If the chip isn't there, refuses a film, stops in the middle, or keeps a viewer waiting for 10 s, the film goes on in software at the same place, with every second right, and the log says so. |
-| HLS-3230 | Experimental, for our own apps: a piece may be asked for with another `VideoBitrate` than the one before it. With `Joined=1` it goes on where that one ended, with every picture once and no gap in the sound, and what still made pieces at the old rate ends at once. |
+| HLS-3230 | Experimental, for our own apps, and only when our own protocol is on (PROTO-3230): a piece may be asked for with another `VideoBitrate` than the one before it. With `Joined=1` it goes on where that one ended, with every picture once and no gap in the sound, and what still made pieces at the old rate ends at once. |
 | HLS-13 | Playing starts and goes on with the right picture in films without an index too, such as recordings in MPEG-TS, and in old AVIs. |
 | HLS-14 | Whoever asks for a piece gets it, also when somebody else has waited for another one in vain, or has long gone. |
 | HLS-1190 | The stream ends where the film does, also with a subtitle drawn in that never says when it ends. |
@@ -731,6 +731,7 @@ Our own apps can talk to our own server in our own way. Jellyfin's way stays who
 | PROTO-7 | Several questions can be open at once, up to 32. Their answers come in parts of at most 16 KB, in turns, so that a large one holds up no small one. A megabyte comes unasked, in all answers together, and after that only as much as the app says it has room for. While 8 MB of answers wait on a socket, the next question waits too, so that nobody can fill the server's memory. An answer that isn't wanted any more can be dropped. |
 | PROTO-8 | A message that breaks the rules ends that socket, with a code that says why, and harms nobody else. |
 | PROTO-9 | Our Linux app uses it where the server offers it, for all that may be asked this way. People notice nothing but the speed: until the socket is open, and as soon as it breaks or is turned off, everything goes by HTTP. What only reads is then asked again. A change that may have arrived isn't sent twice. |
+| PROTO-3230 | When it is on, the address of a film that has to be encoded says `Follows=1` to our own apps, and so do its pieces. Then each piece may be asked for at another rate (HLS-3230). Off, `Follows` and `Joined` mean nothing. |
 
 ## Speed
 
@@ -800,13 +801,16 @@ and leaves saved results unchanged.
 The Peebee Chromium browse benchmark with its default 2,000 generated films
 checks these ceilings for the first navigation. Requests and encoded bytes
 are charged to the action that started the request, including any redirect.
-Home includes submitting sign-in. KiB are 1,024 bytes.
+Home includes submitting sign-in. Opening a film also fetches its larger poster
+(APP-17). The benchmark shows the whole page total and checks the two parts
+separately. KiB are 1,024 bytes.
 
 | Action | HTTP requests at most | Encoded response bytes at most |
 |---|---:|---:|
 | Sign-in through Home | 29 | 256 KiB |
 | Open the library | 33 | 448 KiB |
-| Open a film | 1 | 2 KiB |
+| Open a film, information | 1 | 2 KiB |
+| Open a film, larger poster | 1 | 32 KiB |
 | Back to the library | 1 | 128 KiB |
 
 A result more than 10% worse than our own best fails, even if it meets the target. When a target is
@@ -969,7 +973,9 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |
+| APP-12211 | A subtitle with styles (ASS) is offered like the others and shows its words, from inside the film or from a file beside it. The Linux client plays the film as it is all the same, also from a Jellyfin server, which would otherwise convert it to draw them in. The shapes that such a file draws never appear as text. |
 | APP-34952 | A film with several sound tracks has a button "Audio". It lists them by name and says which one is on. Pressing another one plays it, from the same place, and it is on again the next time. A film with one has no such button. |
+| APP-6930 | If a film runs out of data twice within a minute of playback, "Try lower quality" opens the Quality choices when a smaller one is available. Nothing changes until a choice is made. A stop counts after a second of film has played since starting, pausing, jumping or the last stop. |
 | APP-1112 | "Quality" lists "Original" and the sizes that are smaller than the film, from 20 Mbps to 420 kbps, and says which one is on. Another one goes on from the same place, made smaller by the server, and stays for the next films until "Original" is chosen. A film that is smaller than all of them has no such button. |
 | APP-12210 | On "Original" a film plays as the file it is, however many bits a second it has, also from a Jellyfin server. So does a song, whatever the quality for films. |
 | APP-34954 | A jump right after "Play", before the film's stream is there, plays from the new place. |
@@ -1061,7 +1067,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12206 | The main button stands out on each screen. It is "Sign in", "Create account", "Add library" once a folder is chosen, or a strawberry red "Play" with white letters on a film or episode. For a film or episode already begun, "Resume" is gold, "Play" is secondary and the bar shows progress in red. Each action's words are centered and shown in full. Whole buttons move to the next line when needed. |
 | APP-12208 | In "Continue watching", one press on the picture goes on playing where it was left. The name below it opens the page, and beside that is how much is left ("42 min left"). The picture is named "Resume" or "Play" with the full title. Episode captions show the series and episode number once. |
 | APP-12209 | "Everything" has all films and shows, A to Z, and can be sorted and filtered like a library. |
-| APP-5320 | Home has one "Settings" button. "Account" shows the signed-in name, "Change password" and "Sign out". Only administrators see "Server" with "Users", "Add library" and "Plugins". |
+| APP-5320 | Home has one "Settings" button. When "Give feedback" appears, Search and Settings stay put. "Account" shows the signed-in name, "Change password" and "Sign out". Only administrators see "Server" with "Users", "Add library" and "Plugins". |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-5160 | A film in several files (VER-7) plays them one after the other, in one go, also within a list, and a full screen stays full. Its page has a button for each later part, "Play part 2", or "Resume part 2 from 1:00" for whoever stopped in it. |
@@ -1071,7 +1077,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3492 | While an arrow key is held, the picture of our own player moves along, also when each jump takes longer than the key needs to come again. Once it is let go, the picture of the last place comes. |
 | APP-3493 | While the film is paused, our own player begins the jump as soon as the slider is pressed, and shows it when it is let go. Until then the picture stays. Let go somewhere else, it goes there. |
 | APP-3494 | While a film plays, our own player shows each of its pictures once, whole, in its turn and when it is due. |
-| APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. Jumps work in it, with a real Jellyfin too. |
+| APP-3495 | What our own player can't show, such as a screen recording in 4:4:4, plays converted instead. The screen never just stays black. Jumps work in it, with a real Jellyfin too. The first picture comes with the first piece that the server has made, and doesn't wait for the second. |
 | APP-4730 | Once a film's page has been open for 300 ms, our own player gets the film ready, up to the first picture that Play will show. Nothing is seen or heard of it, the server isn't told that anything plays, and it needn't convert anything. Leaving the page ends it, also while the server keeps it waiting, and the next film plays as ever. |
 | APP-3497 | When the server goes away while a film plays, our own player plays on, picture by picture, as far as the film is loaded. Then it says "Loading", and goes on by itself from there when the server is back. Meanwhile a jump to a part that is loaded shows it at once, and pause works. |
 | APP-3515 | Our own player shows a film to its very last picture, and leaves out none of the last ones. |
@@ -1088,7 +1094,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3516 | Our own player plays a recording (MPEG-TS) that was repacked from another file, where a note about the timing comes before the header it belongs to. Its first picture needs less than 2 MB of the file, whatever kind of sound it has. |
 | APP-3517 | A recording that is still going on plays, also on a slow line, as long as it was when it was opened, and jumps in it arrive. That its file grows doesn't open it anew. |
 | APP-3518 | A film that the server has to convert plays in our own player like any other: it begins and goes on where it was left, every jump shows the right picture, the sound is with it, and it ends with its last picture. The same goes for the pieces of a real Jellyfin, which don't always begin where their list says. If it breaks in the middle, it is opened anew at the same place by itself, once at each place. |
-| APP-3230 | Experimental, and off until it is switched on: the quality of a film that Peebee converts follows the line. When less than 4 s are in hand and the line is too slow, the next piece may take half as much or less. It goes up again only with plenty in hand, half a minute later at the earliest, and never above what the film was opened with. Nothing is skipped or shown twice, and the sound goes on. |
+| APP-3230 | Experimental, and only when the server's own protocol is on: the quality of a film that Peebee converts follows the line. When less than 4 s are in hand and the line is too slow, the next piece may take half as much or less. It goes up again only with plenty in hand, half a minute later at the earliest, and never above what the film was opened with. Nothing is skipped or shown twice, and the sound goes on. The same in a browser, except in Safari, which plays such films by itself. |
 | APP-3500 | The check of the graphics chip says for each of six kinds of film whether the processor and the chip give every picture right, and how fast. Its report has no names, addresses or paths in it. |
 | APP-3501 | A chip that gets one dot in one picture wrong, or shows a picture twice, is found out, and then wouldn't be used for any film. |
 | APP-3502 | A driver that doesn't start, can't do what it says, fails, crashes or hangs costs only its own line in the report. One that hung isn't asked again. |

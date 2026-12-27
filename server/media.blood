@@ -29,7 +29,7 @@ pub struct Plan {
     pub guessed: bool
     /// The graphics chip that may convert it, or empty.
     pub chip: str = ""
-    /// Whether a piece goes on where one with another rate ended (`Joined=1`), which only our own app says.
+    /// Whether a piece goes on where one with another rate ended (`Joined=1`), which only our own apps say.
     pub joined: bool = false
     /// What the addresses in a playlist end with.
     pub query: str
