@@ -18,6 +18,8 @@
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh libraries strange [--for SECONDS] [--seed N]   letters of every kind, and bytes that are none, in names
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
+#   e2e/run.sh same OLD [NEW] [--for SECONDS] [--seed N] [--but WORDS] [--on] [--as NAME]   whether two builds of the server answer alike, byte for byte
+#   e2e/run.sh same-app OLD [NEW] [--rounds N]   whether two builds of the Linux app ask the same
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
@@ -55,6 +57,8 @@ case "$what" in
       node fuzz/zoo.mjs --quick || status=1
     fi
     exit "$status" ;;
+  same-app) FROM="$OLDPWD" node fuzz/same-app.mjs "$@" ;;
+  same) FROM="$OLDPWD" TARGET=peebee node fuzz/same.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
