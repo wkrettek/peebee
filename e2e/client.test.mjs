@@ -517,9 +517,13 @@ scenario('APP-15 watched and favourite change at once', async () => {
   }
 })
 scenario('APP-16 a show lists its seasons and episodes', async () => {
-  await home(); await library('Shows'); await app.click('Fin Tales', 'button')
+  const [{ Id }] = await api.episodes(), pictures = door.log.length; await api.post(`/UserPlayedItems/${Id}?userId=${api.userId}`)
+  // High enough for all of them.
+  await app.resize(1000, 1060); await home(); await library('Shows'); await app.click('Fin Tales', 'button')
   const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
   assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
+  const watched = await app.see('Watched'), length = (await app.controls()).filter(c => /^\d+ min$/.test(c.name)); assert.ok(watched.y > ys[1] && watched.y < ys[2]); assert.equal(length.length, 3)
+  await until('its picture', async () => door.log.slice(pictures).some(l => l.includes(`/Items/${Id}/Images/Primary`)), 5000); await api.del(`/UserPlayedItems/${Id}?userId=${api.userId}`)
   await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
