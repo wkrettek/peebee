@@ -1,0 +1,126 @@
+# Tests every pull request and everything that goes to main. The repository is public, so GitHub's standard machines are free.
+# It builds once, then the suites run side by side. As at T3 Code: a newer push stops the older run, parts that a change can't
+# reach are skipped, and "CI" at the end is the one result that says whether all is well.
+#
+# A pull request from outside runs this too, so nothing here may write to the repository or know a secret.
+name: ci
+on:
+  pull_request:
+  push: { branches: [main] }
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.which.outputs.code }}
+      clients: ${{ steps.which.outputs.clients }}
+    steps:
+      # This repository has SHA-256 object names. Checkout before 6.0.3 can't fetch them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 2 } # a pull request's first parent is main
+      - id: which
+        run: |
+          code=true clients=true
+          # If it can't be told, everything runs.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && files="$(git diff --name-only HEAD^1 HEAD)"; then
+            echo "$files"
+            echo "$files" | grep -qvE '\.md$|^(design|packaging|perf)/' || code=false
+            # The server alone can't break how a film is drawn, but the apps need it to play. So only words, and tests of the server alone, spare the apps.
+            echo "$files" | grep -qvE '\.md$|^(design|packaging|perf)/|^e2e/(server\.test\.mjs|jellyfin-passed|layouts\.json|fuzz/)' || clients=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"; echo "clients=$clients" >> "$GITHUB_OUTPUT"
+
+  # Always, also if only words changed.
+  spec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Every behaviour has a test
+        run: e2e/run.sh spec
+      # e2e/jellyfin-passed says which tests real Jellyfin has passed. The nights look at all of them.
+      - name: Has Jellyfin passed these tests?
+        run: e2e/run.sh jellyfin --list || { echo 'Run e2e/run.sh jellyfin on your machine, and commit e2e/jellyfin-passed.'; exit 1; }
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: tools/setup.sh clients
+      # What Blood compiled for main, so that only the change is compiled here. A pull request reads it and never writes it.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .blood
+            clients/.blood
+          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-${{ github.sha }}
+          restore-keys: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-
+      # FFmpeg and dav1d for the Linux app's player, which take minutes to build and seldom change.
+      - id: film
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
+      - run: . ~/.peebee/env && ./build.sh
+      # A folder in an artifact forgets which files are programs.
+      - run: tar czf build.tar.gz build
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: build, path: build.tar.gz, retention-days: 3 }
+      - run: . ~/.peebee/env && blood check && blood lint && blood test --all-reaching
+      - run: . ~/.peebee/env && cd clients && blood test app
+      - if: github.event_name == 'push' && steps.film.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: { path: ~/.peebee/film-*, key: "film-${{ hashFiles('clients/film/build.sh') }}" }
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .blood
+            clients/.blood
+          key: compiled-${{ hashFiles('tools/setup.sh', 'package.lock', 'clients/package.lock') }}-${{ github.sha }}
+
+  test:
+    needs: [changes, build]
+    strategy:
+      fail-fast: false # to see everything that is wrong
+      matrix:
+        suite: ${{ fromJSON(needs.changes.outputs.clients == 'true' && '["peebee","web","native","player"]' || '["peebee"]') }}
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: tools/setup.sh ${{ matrix.suite != 'peebee' && 'clients' || '' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: build }
+      - run: tar xzf build.tar.gz
+      - run: . ~/.peebee/env && E2E_SHOTS=$PWD/shots e2e/run.sh ${{ matrix.suite }}
+      # The player's smaller parts. Together they take as long as one suite.
+      - if: matrix.suite == 'player' && !cancelled()
+        run: . ~/.peebee/env && e2e/run.sh loans && e2e/run.sh film --for 60 && e2e/run.sh source && e2e/run.sh sound
+      - if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "shots-${{ matrix.suite }}", path: shots, if-no-files-found: ignore, retention-days: 5 }
+
+  # The one to ask for before a merge. A part may only be skipped if `changes` said that it isn't needed.
+  ci:
+    name: CI
+    if: always()
+    needs: [changes, spec, build, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { RESULTS: '${{ toJSON(needs) }}' }
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e '.changes.outputs.code as $code | all(to_entries[]; .value.result == "success" or (.value.result == "skipped" and $code == "false"))' >/dev/null
