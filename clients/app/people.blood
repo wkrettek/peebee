@@ -206,5 +206,5 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 /// One of the ages, all as wide as fits on a phone.
 fn age(mut v: ui.View<Msg>, key: str, label: str, on: bool, id: str, most: Option<i64>) {
     let wide = std.num.min((sheet_room(mut v) - 36.0) / 7.0, 60.0)
-    pick(mut v, key, label, label, wide, on, if on { "chosen" } else { "" }, .Limit { id: id.clone(), what: .Age(most) })
+    action_face(mut v, key, label, label, if on { "chosen" } else { "" }, .Fixed(wide), TALL, if on { .Chosen } else { .Quiet }, .Limit { id: id.clone(), what: .Age(most) })
 }

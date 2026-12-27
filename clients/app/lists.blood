@@ -47,7 +47,10 @@ fn list_actions(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
     let .Some(s) = a.shelf("library/$id") else { return }
     let full = !s.items.is_empty()
     if full || mine { v.row("list-actions", ui.Box { gap: BESIDE }) { mut v =>
-        if full { main_button(mut v, "all", "Play all", .PlayAll(id.clone())) }
+        if full {
+            let w = button_width(mut v, "Play all") + 16.0
+            action_button(mut v, "all", "Play all", .Fixed(w), TALL, .Play, .PlayAll(id.clone()))
+        }
         if mine { button(mut v, "ask", "Delete $name", .AskDelete(id.clone())) }
     } }
 }
