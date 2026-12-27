@@ -152,7 +152,7 @@ fn App.open_folder(mut a: App, path: str) {
 /// run as a user of its own.
 fn home_in(path: str) -> str {
     let parts = path.split("/")
-    if path.starts_with("/home/") && parts.len() > 2 && !parts[2].is_empty() { "/home/${parts[2]}" } else { "" }
+    if path.starts_with("/home/") && parts.len() > 2 && !parts[2].is_empty() && parts[2] != "." && parts[2] != ".." { "/home/${parts[2]}" } else { "" }
 }
 
 /// Goes to the folder that this one is in, or to the drives from the top of one.
@@ -274,7 +274,6 @@ const STEPS: [(str, str); 3] = [
 fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = std.num.min(v.width() - 2.0 * EDGE, 520.0)
     let plain = ui.Font.sized(15.0, ui.FACE_REGULAR)
-    let strong = ui.Font.sized(15.0, ui.FACE_MEDIUM)
     v.col("moving", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "Import from Jellyfin", mut v)
         v.scroll("steps", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
@@ -282,12 +281,28 @@ fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 lines(mut v, "what", "Peebee copies your libraries, users, passwords, permissions and watch history. Jellyfin’s data stays unchanged.", plain, room)
                 for n in 0..STEPS.len() {
                     lines(mut v, "step-$n", "${n + 1}. ${STEPS[n].0}", plain, room)
-                    if !STEPS[n].1.is_empty() { lines(mut v, "type-$n", STEPS[n].1, strong, room) }
+                    if !STEPS[n].1.is_empty() { copyable_command(a, "type-$n", STEPS[n].1, room, t, mut v) }
                 }
                 wide_button(mut v, "done", "Check import", .Moved)
                 note(a, t, mut v)
             }
         } }
+    }
+}
+
+fn copyable_command(a: App, key: str, cmd: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let copied = a.copied_cmd is .Some((text, ok)) && text == cmd && ok
+    let label = if copied { "Copied" } else { "Copy" }
+    let btn_w = button_width(mut v, "Copied")
+    let text_room = std.num.max(room - btn_w - BESIDE - 24.0, 60.0)
+    let box_style = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(12.0, 8.0) })
+    v.row(key, ui.Box { w: .Fixed(room), gap: BESIDE, align: .Center, style: box_style }) { mut v =>
+        lines(mut v, "cmd", cmd, ui.Font.sized(14.0, ui.FACE_SEMIBOLD), text_room)
+        action_button(mut v, "copy", label, .Fixed(btn_w), TALL, if copied { .Chosen } else { .Quiet }, .CopyCommand(cmd.clone()))
+    }
+    if a.copied_cmd is .Some((text, ok)) && text == cmd && !ok {
+        quiet(mut v, "denied", "Couldn’t copy. Allow clipboard access and try again.", t)
+        v.describe(0, ALERT)
     }
 }
 
@@ -298,10 +313,11 @@ fn lines(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, room: f32) {
 }
 
 /// How to let the server through a home folder that is closed to it.
-fn let_through(home: str, room: f32, mut v: ui.View<Msg>) {
+fn let_through(a: App, home: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
     lines(mut v, "why", "To let Peebee enter this home folder, run this command on the server.", font, room)
-    lines(mut v, "command", "sudo setfacl -m u:peebee:x ${home}", ui.Font.sized(13.0, ui.FACE_SEMIBOLD), room)
+    let path = if home.starts_with("/home/") && is_id(home[6..]) { home.clone() } else { "'${home.replace("'", r"'\''")}'" }
+    copyable_command(a, "command", "sudo setfacl -m u:peebee:x $path", room, t, mut v)
     lines(mut v, "then", "In “Find a folder”, enter the full path, such as ${home}/Videos", font, room)
 }
 
@@ -356,7 +372,7 @@ fn library_folders(a: App, t: ui.Theme, room: f32, mut v: ui.View<Msg>) {
         }
     }
     note(a, t, mut v)
-    if !d.closed.is_empty() { let_through(d.closed, room, mut v) }
+    if !d.closed.is_empty() { let_through(a, d.closed, room, t, mut v) }
     v.scroll("folders", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
         // A whole path is taken as it is. The way there may be closed, and only the folder itself open.
         let typed = d.sift.value.trim().clone()

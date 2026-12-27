@@ -40,6 +40,30 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
                 if s.items.is_empty() { a.nothing(id, t, mut v) } else { cards(a, "films", s.items, a.from, a.upto, 0, t, mut v) }
+            } else if a.expects(.Shelf { key: "library/$id" }) && a.note.is_empty() {
+                library_skeleton(t, mut v)
+            }
+        }
+        mini_player(a, t, mut v)
+    }
+}
+
+/// Placeholder cards while a library's first page is loading.
+fn library_skeleton(t: ui.Theme, mut v: ui.View<Msg>) {
+    let grid = poster_grid(v.width())
+    let box_style = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND, opacity: 0.65 })
+    let line_style = v.style(ui.Style { bg: .Some(t.surface), radius: 4.0, opacity: 0.55 })
+    v.col("loading", ui.Box { gap: 16.0 }) { mut v =>
+        quiet(mut v, "status", "Loading…", t)
+        v.describe(0, STATUS)
+        v.row("row", ui.Box { gap: grid.gap }) { mut v =>
+            for n in 0..grid.columns {
+                v.col("sk-$n", ui.Box { w: .Fixed(grid.w), gap: 6.0 }) { mut v =>
+                    v.rect("poster", ui.Box { w: .Fixed(grid.w), h: .Fixed(grid.poster_h), style: box_style })
+                    v.decorative()
+                    v.rect("title", ui.Box { w: .Fixed(grid.w * 0.72), h: .Fixed(12.0), style: line_style })
+                    v.decorative()
+                }
             }
         }
     }
@@ -52,7 +76,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
 pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let aimed = a.take_aim(mut scene)
     let was = a.focus
-    let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
+    let scrolled = a.reveal_choice(mut scene) || a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let listed = a.in_list
     let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
@@ -96,6 +120,12 @@ fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     // without one. Try the old control on this frame only, since it may be gone.
     let previous = std.mem.replace(mut a.refocus, ui.Id.none())
     let id = a.aim
+    if a.searching_aim && a.screen() is .Home {
+        let top_search = ui.key("home").child("top").child("search-box").child("search")
+        let row_search = ui.key("home").child("search-box").child("search")
+        if scene.rect_of(top_search) is .Some(_) { id = top_search; a.searching_aim = false }
+        else if scene.rect_of(row_search) is .Some(_) { id = row_search; a.searching_aim = false }
+    }
     if id.is_none() && !previous.is_none() && previous != scene.focused() {
         id = previous
         // Play can replace Resume, and on a narrow screen the second Play moves up a row.
@@ -133,12 +163,13 @@ fn App.list(a: App) -> ui.Id {
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => page_list()
         .AddLibrary => ui.key("add-library").child("body").child("picker").child("folders")
-        .Settings => ui.key("settings").child("list")
+        .Settings => ui.key("settings").child(a.settings_list())
         .People => ui.key("people").child("list")
         .Plugins => ui.key("plugins").child("list")
         .Person { .. } => ui.key("person").child("limits")
         .InLists { .. } => ui.key("in-lists").child("lists")
-        .SignIn | .Welcome | .Moving | .Player => ui.Id.none()
+        .Player => a.player.menu_id()
+        .SignIn | .Welcome | .Moving => ui.Id.none()
     }
 }
 
@@ -184,6 +215,11 @@ pub enum Way { Up, Down, Left, Right }
 /// The keys that move through a list, while the focus is in one. In the search box they move the caret.
 /// They aren't tied to the control that has the focus, or a key pressed before the next frame is lost.
 fn list_keys(a: App, mut v: ui.View<Msg>) {
+    if !a.me.token.is_empty() && !(a.screen() is .Player) && !a.servers.open && !a.invite.open && !a.typing() {
+        v.key(.Char { ch: '/' }, ui.Mods {}, .FocusSearch)
+        v.key(.Char { ch: 'k' }, ui.Mods { ctrl: true }, .FocusSearch)
+        v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .FocusSearch)
+    }
     // The search box is the only place where they mean something else.
     if !a.list().is_none() && !a.typing() {
         v.key(.End, ui.Mods {}, .Far { end: true })
@@ -203,7 +239,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
     let add = ui.key("add-library").child("body")
-    a.searching() || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
+    a.searching() || a.here == new_list_box() || a.here == add.child("form").child("name") || a.here == add.child("form").child("sift")
 }
 
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
@@ -229,13 +265,27 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         return out
     }
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .Player => {}
+        .Player => {
+            let count = match a.player.choosing { .Subtitles => a.player.tracks.len() + 1, .Sound => a.player.tongues.len(), .Speed => 7u64, _ => 0 }
+            let list = a.player.menu_id()
+            for n in 0..count { out.push([list.child("option$n").child("open")]) }
+        }
+        .SignIn | .Welcome | .Moving => {}
         .Settings => {
-            let list = ui.key("settings").child("list").child("in")
-            out.push([list.child("password").child("open")])
-            if a.asks_server() { out.push([list.child("switch").child("open")]) }
-            out.push([list.child("out").child("open")])
-            if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
+            let list = a.list().child("in")
+            if a.confirming_out {
+                out.push([list.child("confirm-out").child("actions").child("cancel").child("open"), list.child("confirm-out").child("actions").child("sign-out").child("open")])
+            } else if a.preference is .Some(p) {
+                for i in 0..p.options().len() { out.push([list.child("option-$i").child("open")]) }
+            } else {
+                out.push([list.child("password").child("open")])
+                if a.asks_server() { out.push([list.child("switch").child("open")]) }
+                if a.host.chips { out.push([list.child("decoding").child("open")]) }
+                out.push([list.child("out").child("open")])
+                if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
+                for key in ["quality", "audio", "subtitles", "skip"] { out.push([list.child(key).child("open")]) }
+                out.push([list.child("pref-autoplay").child("action")])
+            }
         }
         .AddLibrary => for f in a.adding.shown() { out.push([a.list().child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child("in").child(p.id).child("open")]) }
@@ -255,7 +305,12 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         .Page { id } => for key in ["show/$id", "tracks/$id"] {
             if a.shelf(key) is .Some(s) {
                 let list = page_list().child(if key.starts_with("show/") { "parts" } else { "songs" })
-                for e in s.items { out.push([list.child(e.id).child("name").child("open")]) }
+                for e in s.items {
+                    let row = list.child(e.id)
+                    let name = row.child("name").child("open")
+                    if key.starts_with("show/") { out.push([row.child("still").child("picture").child("play"), name]) }
+                    else { out.push([name]) }
+                }
             }
         }
     }
@@ -365,14 +420,21 @@ fn App.want_posters(mut a: App, across: u64) {
     let size = a.card_w
     let other = ""
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .InLists { .. } => {}
+        .Player => if a.player.song {
+            let cover = a.song_poster()
+            if !cover.is_empty() { need.push(cover) }
+        }
         .Home => {
             if !a.search.value.trim().is_empty() {
-                if a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
+                if a.found_for == a.search.value.trim() && a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
             } else {
                 let all = a.going_on()
                 for n in 0..std.num.min(all.len(), a.going_shown(a.wide)) { need.push(all[n].glimpse()) }
-                if a.shelf("latest") is .Some(s) { for n in 0..std.num.min(across, s.items.len()) { need.push(s.items[n].poster.clone()) } }
+                if a.shelf("latest") is .Some(s) {
+                    let count = if a.more_latest { s.items.len() } else { std.num.min(across, s.items.len()) }
+                    for n in 0..count { need.push(s.items[n].poster.clone()) }
+                }
                 if a.shelf("all") is .Some(s) {
                     let end = std.num.min(a.upto * across, s.items.len())
                     for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
@@ -466,9 +528,16 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
 fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { say(mut v, key, words, ui.Style { color: .Some(t.muted) }) }
 
 /// What is behind a picture that can be pressed. The ring that `ui` draws for the keys is under the picture, so the card has a light
-/// edge itself, FRAME wide, while the keys are on it.
-fn card_face(here: bool, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
-    v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(if here { t.text } else { t.border }), border_w: if here { FRAME } else { 1.0 }, radius: ROUND })
+/// edge itself, FRAME wide, while the keys are on it, and a subtler highlight on hover.
+fn card_face(here: bool, hot: bool, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
+    let border = if here { t.text } else if hot { ui.Color.over_srgb(t.border, paint(BREAD), 0.35) } else { t.border }
+    let bg = if hot { ui.Color.over_srgb(t.surface, paint(BREAD), 0.08) } else { t.surface }
+    v.style(ui.Style {
+        bg: .Some(bg), color: .Some(ui.Color.clear())
+        border: .Some(border), border_w: if here { FRAME } else if hot { 2.0 } else { 1.0 }, radius: ROUND
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.16))
+    })
 }
 const FRAME: f32 = 3.0
 
@@ -487,8 +556,12 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     for line in first..last { drawn.push(line) }
     if apart && held >= last { drawn.push(held) }
     // One button under both the picture and the words. A second one would be another Tab stop.
-    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND })
-    let faces = [card_face(false, t, mut v), card_face(true, t, mut v)]
+    let clear = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND
+        hover_bg: .Some(ui.Color.over_srgb(t.bg, paint(BREAD), 0.05))
+        pressed_bg: .Some(ui.Color.over_srgb(t.bg, paint(BREAD), 0.11))
+    })
+    let faces = [card_face(false, false, t, mut v), card_face(true, false, t, mut v), card_face(false, true, t, mut v)]
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
@@ -499,11 +572,13 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
                     let i = items[n]
                     v.col(i.key(), ui.Box { w: .Fixed(grid.w) }) { mut v =>
                         v.stack("card", ui.Box { h: .Fixed(grid.h) }) { mut v =>
-                            let here = a.focus == v.scope_id().child("open")
+                            let open = v.scope_id().child("open")
+                            let here = a.focus == open
+                            let hot = v.is_hovered(open)
                             v.button_box("open", i.title, .Fill, .Fill, clear, .Show(i.id.clone()))
-                            enter_opens(a, v.scope_id().child("open"), i.id, mut v)
+                            enter_opens(a, open, i.id, mut v)
                             v.col("over", ui.Box { gap: 4.0 }) { mut v =>
-                                face_of(a, i, grid, if here { faces[1] } else { faces[0] }, t, mut v)
+                                face_of(a, i, grid, if here { faces[1] } else if hot { faces[2] } else { faces[0] }, t, mut v)
                             }
                         }
                     }
@@ -517,13 +592,29 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
 /// The poster (or a title in its place) and the two lines below. Leave room around the picture
 /// for the edge that shows which card has the focus.
 fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.col("face", ui.Box { h: .Fixed(grid.poster_h), style: face, align: .Center, justify: .Center, pad: ui.Insets.all(3.0) }) { mut v =>
-        if poster(a, i.poster, grid.w - 6.0, grid.poster_h - 6.0, mut v) { return }
-        let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
-        let words = wrap(mut v, i.title, font, grid.w - 24.0, 8)
-        for w in 0..words.len() {
-            v.text_box("words-$w", words[w], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
-            v.decorative()
+    v.stack("face", ui.Box { h: .Fixed(grid.poster_h), style: face, pad: ui.Insets.all(3.0) }) { mut v =>
+        v.col("pic", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if poster(a, i.poster, grid.w - 6.0, grid.poster_h - 6.0, mut v) { return }
+            let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
+            let words = wrap(mut v, i.title, font, grid.w - 24.0, 8)
+            for w in 0..words.len() {
+                v.text_box("words-$w", words[w], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
+                v.decorative()
+            }
+        }
+        if i.played {
+            v.row("badge-row", ui.Box { h: .Fill, align: .Start, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+                if a.host.overlays {
+                    v.surface("watched", SIGN_WATCHED, .Fixed(22.0), .Fixed(22.0))
+                    v.decorative()
+                } else { seen_mark(mut v) }
+            }
+        } else if i.position > 0 && i.ticks > 0 {
+            let bar_w = grid.w - 18.0
+            let part = std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0)
+            v.col("bar-wrap", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 6.0, specified: true } }) { mut v =>
+                progress(a, bar_w, part, t, mut v)
+            }
         }
     }
     let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
@@ -538,7 +629,7 @@ fn face_of(a: App, i: Item, grid: PosterGrid, face: ui.StyleId, t: ui.Theme, mut
 
 /// The second line under a card.
 fn below(i: Item) -> str {
-    if i.kind == "MusicAlbum" { return i.artist.clone() }
+    if i.kind is "MusicAlbum" | "Audio" { return i.artist.clone() }
     let at = if i.played { "Watched" } else if i.position > 0 { clock(i.position) } else { "" }
     // An episode's card shows its show's poster and name, so this has to say which episode it is. That is often too long for
     // the card, so it comes last.

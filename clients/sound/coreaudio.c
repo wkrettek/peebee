@@ -1,8 +1,10 @@
 // The default output unit pulls 48 kHz stereo. Its host timestamps use the same clock as the film.
 #include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
 #include <CoreAudio/HostTime.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,12 +26,51 @@ typedef struct {
     int bell, events, held, failed;
     int64_t written, given;     // Only the writer changes written, only the callback changes given.
     int64_t began;
+    unsigned output;
+    _Atomic int64_t latency;
     _Atomic(Queue) queue;
     float kept[KEPT * 2];
 } Ear;
 
 static int64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 static int smaller(int a, int b) { return a < b ? a : b; }
+
+// The listener can outlive an ear. Only the writer queries the hardware.
+static atomic_uint output_generation;
+static const AudioObjectPropertyAddress default_output = {
+    kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain
+};
+
+static OSStatus changed(AudioObjectID id, UInt32 count, const AudioObjectPropertyAddress *properties, void *context) {
+    (void)id; (void)count; (void)properties; (void)context;
+    atomic_fetch_add(&output_generation, 1);
+    return noErr;
+}
+
+static void watch_output(void) {
+    AudioObjectAddPropertyListener(kAudioObjectSystemObject, &default_output, changed, NULL);
+}
+
+static UInt32 first_value(AudioObjectID id, AudioObjectPropertySelector key, AudioObjectPropertyScope scope) {
+    AudioObjectPropertyAddress property = { key, scope, kAudioObjectPropertyElementMain };
+    UInt32 value, size = sizeof value;
+    if (AudioObjectGetPropertyData(id, &property, 0, NULL, &size, &value) || size != sizeof value) return 0;
+    return value;
+}
+
+static int64_t output_latency(void) {
+    AudioDeviceID device;
+    UInt32 size = sizeof device;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &default_output, 0, NULL, &size, &device)) return 0;
+    AudioObjectPropertyAddress property = { kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+    Float64 rate;
+    size = sizeof rate;
+    if (AudioObjectGetPropertyData(device, &property, 0, NULL, &size, &rate) || !(rate > 0)) return 0;
+    double frames = first_value(device, kAudioDevicePropertyLatency, kAudioObjectPropertyScopeOutput);
+    AudioStreamID stream = first_value(device, kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput);
+    if (stream) frames += first_value(stream, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+    return frames * 1e9 / rate;
+}
 
 static void take(Ear *e, float *out, int64_t frame, int n) {
     int at = frame % KEPT, first = smaller(n, KEPT - at);
@@ -43,6 +84,7 @@ static OSStatus render(void *context, AudioUnitRenderActionFlags *flags, const A
     Ear *e = context;
     float *out = buffers->mBuffers[0].mData;
     int64_t at = time->mFlags & kAudioTimeStampHostTimeValid ? (int64_t)AudioConvertHostTimeToNanos(time->mHostTime) : now();
+    at += atomic_load(&e->latency);
     Queue q = atomic_load(&e->queue), next;
     int n;
     do {
@@ -74,6 +116,10 @@ void *peebee_ear_open(int32_t bell) {
     AudioComponent component = AudioComponentFindNext(NULL, &desc);
     Ear *e = calloc(1, sizeof *e);
     if (!e) return NULL;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, watch_output);
+    e->output = atomic_load(&output_generation);
+    e->latency = output_latency();
     e->bell = bell;
     e->events = kqueue();
     struct kevent watch[2];
@@ -113,6 +159,11 @@ int32_t peebee_ear_step(Ear *e, int64_t wait_us, int64_t least, int64_t *out, si
     int64_t until = now() + wait_us * 1000;
     Queue q;
     for (int rung = 0;;) {
+        unsigned current = atomic_load(&output_generation);
+        if (current != e->output) {
+            e->output = current;
+            e->latency = output_latency();
+        }
         q = atomic_load(&e->queue);
         int64_t t = now(), left = until - t;
         if (!e->held && t - (q.at ? q.at : e->began) > 2000000000) return -1;

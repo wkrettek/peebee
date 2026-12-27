@@ -177,7 +177,33 @@ diff -ru a/package.blood b/package.blood
      atomic_store(&m->shader_shutdown, true);
 --- a/mac/shell_mac.m
 +++ b/mac/shell_mac.m
-@@ -2373,12 +2373,9 @@
+@@ -1123,6 +1123,7 @@
+
+ static NSCursor *ns_cursor_for(uint32_t kind) {
+     switch (kind) {
++        case 5u: return [[NSCursor alloc] initWithImage:[[NSImage alloc] initWithSize:NSMakeSize(1, 1)] hotSpot:NSZeroPoint];
+         case UI_CURSOR_POINTER:   return [NSCursor pointingHandCursor];
+         case UI_CURSOR_TEXT:      return [NSCursor IBeamCursor];
+         case UI_CURSOR_RESIZE_EW: return [NSCursor resizeLeftRightCursor];
+@@ -1935,7 +1936,17 @@
+ @end
+
+ @implementation UiWinDelegate
++// Fit the last complete frame while AppKit expands the window.
++- (void)windowWillEnterFullScreen:(NSNotification *)note {
++    BORROW_SHELL(s, self.shellHandle);
++    if (s) s->metal_view.layerContentsPlacement = NSViewLayerContentsPlacementScaleProportionallyToFit;
++}
++- (void)windowDidEnterFullScreen:(NSNotification *)note {
++    BORROW_SHELL(s, self.shellHandle);
++    if (s) s->metal_view.layerContentsPlacement = NSViewLayerContentsPlacementTopLeft;
++}
+ - (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
++    [self windowDidEnterFullScreen:nil];
+     notify_fullscreen_transition_failed(
+         self.shellHandle, window, @UI_MAC_WINDOW_DID_FAIL_TO_ENTER_FULLSCREEN_NOTIFICATION
+     );
+@@ -2373,12 +2384,9 @@
              win = panel;
          } else {
              NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -191,3 +217,64 @@ diff -ru a/package.blood b/package.blood
              if (unified_toolbar) {
                  NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"blood.unified"];
  #pragma clang diagnostic push
+@@ -3970,7 +3978,7 @@
+ }
+
+ uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
+-    if (kind > UI_CURSOR_RESIZE_NS) return 0u;
++    if (kind > 5u) return 0u;
+     bool has_win = false;
+     {
+         BORROW_SHELL(s, host);
+--- a/linux/shell_linux.c
++++ b/linux/shell_linux.c
+@@ -2080,10 +2080,36 @@
+ }
+
+ uint64_t blood_ui_set_cursor(uint64_t host, uint32_t kind) {
+-    if (kind > UI_CURSOR_RESIZE_NS) return 0u;
++    if (kind > 5u) return 0u;
+     BORROW_SHELL(s, host);
+     if (!s || s->dead) return 0u;
+     if (s->kind == UI_SURFACE_WAYLAND) return wayland_set_cursor(s, kind);
++    if (s->kind == UI_SURFACE_XCB) {
++        xcb_connection_t *c = s->xcb;
++        xcb_cursor_t cursor = XCB_NONE;
++        if (kind == 5u) {
++            xcb_pixmap_t mask = xcb_generate_id(c);
++            xcb_create_pixmap(c, 1, mask, s->xwin, 1, 1);
++            xcb_gcontext_t gc = xcb_generate_id(c);
++            xcb_create_gc(c, gc, mask, 0, NULL);
++            xcb_rectangle_t pixel = {0, 0, 1, 1};
++            xcb_poly_fill_rectangle(c, mask, gc, 1, &pixel);
++            cursor = xcb_generate_id(c);
++            xcb_create_cursor(c, cursor, mask, mask, 0, 0, 0, 0, 0, 0, 0, 0);
++            xcb_free_gc(c, gc);
++            xcb_free_pixmap(c, mask);
++        } else if (kind) {
++            static const uint16_t glyphs[] = {0, 60, 152, 108, 116};
++            xcb_font_t font = xcb_generate_id(c);
++            xcb_open_font(c, font, 6, "cursor");
++            cursor = xcb_generate_id(c);
++            xcb_create_glyph_cursor(c, cursor, font, font, glyphs[kind], glyphs[kind]+1, 0, 0, 0, 65535, 65535, 65535);
++            xcb_close_font(c, font);
++        }
++        xcb_change_window_attributes(c, s->xwin, XCB_CW_CURSOR, &cursor);
++        if (cursor) xcb_free_cursor(c, cursor);
++        return xcb_flush(c) > 0;
++    }
+     return s->kind == UI_SURFACE_HEADLESS ? 1u : 0u;
+ }
+
+--- a/linux/wayland_linux.c
++++ b/linux/wayland_linux.c
+@@ -522,7 +522,8 @@
+         s->cur_dev = wp_cursor_shape_manager_v1_get_pointer(s->cur_mgr, s->wl_ptr);
+         if (!s->cur_dev) return false;
+     }
+-    wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shapes[kind]);
++    if (kind == 5u) wl_pointer_set_cursor(s->wl_ptr, s->ptr_serial, NULL, 0, 0);
++    else wp_cursor_shape_device_v1_set_shape(s->cur_dev, s->ptr_serial, shapes[kind]);
+     if (wl_display_flush(s->wl_dpy) < 0 && errno != EAGAIN) { shell_die(s); return false; }
+     return true;
+ }

@@ -18,6 +18,8 @@ const SHRINK: u32 = 11
 const RETURN: u32 = 12
 const REPORT: u32 = 13
 const RATE: u32 = 14
+const PREVIOUS: u32 = 15
+const NEXT: u32 = 16
 
 pub fn player_mark(n: u32) -> Vec<Vec<f32>> {
     let out: Vec<Vec<f32>> = []
@@ -26,6 +28,10 @@ pub fn player_mark(n: u32) -> Vec<Vec<f32>> {
             let x = i.to_f32()
             out.push([2.8, 7.0 + x, 5.0 + x * 7.0 / 12.0, 7.0 + x, 19.0 - x * 7.0 / 12.0])
         }
+    } else if n == NEXT || n == PREVIOUS {
+        out.push([2.4, 5.0, 5.0, 15.0, 12.0, 5.0, 19.0, 5.0, 5.0])
+        out.push([2.4, 18.0, 5.0, 18.0, 19.0])
+        if n == PREVIOUS { for line in mut out { for i in 1..line.len() { if i % 2 == 1 { line[i] = 24.0 - line[i] } } } }
     } else if n == HOLD {
         out.push([4.5, 8.0, 5.8, 8.0, 18.2])
         out.push([4.5, 16.0, 5.8, 16.0, 18.2])
@@ -100,7 +106,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
     v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(side) }) { mut v =>
         v.button_box("open", sign.name, .Fill, .Fill, style, move msg)
         v.describe(if sign.disabled { ui.DISABLED } else { 0 }, sign.value)
-        if !a.controls_shown() { return }
+        if a.host.overlays && !a.host.under && !a.controls_shown() { return }
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             if icon == RATE {
                 say(mut v, "pace", sign.value, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(white) })
@@ -128,7 +134,7 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
                 v.decorative()
                 if icon == REWIND || icon == FORWARD {
                     v.col("by", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        say(mut v, "ten", "10", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })
+                        say(mut v, "seconds", "${a.likes.skip}", ui.Style { font: ui.Font.sized(10.0, ui.FACE_BOLD), color: .Some(white) })
                         v.decorative()
                     }
                 }
@@ -146,15 +152,16 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
 /// A hint above the time line, or below the title. Let longer names grow towards the middle.
 fn player_hint(a: App, sign: Sign, mut v: ui.View<Msg>) {
     let icon = sign.mark
-    let top = icon == RETURN || icon == REPORT || icon == EXPAND || icon == SHRINK
-    let sound = icon == SPEAKER || icon == MUTED || icon == QUALITY || icon == TRACKS
+    let top = icon == RETURN || icon == REPORT || icon == NEXT && !a.player.song
+    let full = icon == EXPAND || icon == SHRINK
+    let sound = icon == SPEAKER || icon == MUTED || icon == QUALITY || icon == TRACKS || full
     let below = sound && a.split_controls(v.width(), a.player.tongues.len() > 1, a.rates().len() > 1)
-    let left = icon == REWIND || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
-    let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS
+    let left = icon == REWIND || icon == PREVIOUS || icon == RETURN || (below && (icon == SPEAKER || icon == MUTED))
+    let right = (top && icon != RETURN) || icon == CAPTIONS || icon == QUALITY || icon == TRACKS || full
     let align: ui.Align = if left { .Start } else if right { .End } else { .Center }
     let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
-    let hint = if sign.disabled { "No subtitles" } else { sign.name.clone() }
-    let wide = width(mut v, hint, font).ceil() + 22.0
+    let hint = if sign.disabled { "No subtitles" } else if icon == CAPTIONS && !sign.value.is_empty() { "Subtitles · ${sign.value}" } else { sign.name.clone() }
+    let wide = std.num.min(width(mut v, hint, font).ceil() + 22.0, player_room(v.width()) - HIT - CONTROL_GAP)
     let style = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(paint(0x05090b).with_alpha(0.94)), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
     v.col("hint", ui.Box { align, h: .Fixed(0.0), justify: if top { .Start } else { .End } }) { mut v =>
         if top { v.spacer("above", .Fill, .Fixed(HIT + 6.0)) }
@@ -171,14 +178,15 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
     let p = a.player
     let tells = a.reports() && !p.failed
     let gap: f32 = 6.0
-    let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if a.host.windowed { HIT + gap } else { 0.0 })
+    let next = !p.song && !p.next.is_empty() && !p.failed
+    let used = HIT + gap + (if tells { HIT + gap } else { 0.0 }) + (if next { HIT + gap } else { 0.0 })
     let room = std.num.max(player_room(v.width()) - used, 60.0)
     let font = ui.Font.sized(if v.width() < NARROW { 16.0 } else { 20.0 }, ui.FACE_SEMIBOLD)
     let offer = p.offering() && offer_in_bar(v.width(), v.height())
     let captions = p.captions_in_bar(v.width(), v.height())
     let lines: Vec<str> = if offer || captions { [] } else { wrap(mut v, p.title, font, room, 2) }
     v.row("top", ui.Box { align: .Center, gap }) { mut v =>
-        v.key(.Escape, ui.Mods {}, if a.full { Msg.FullScreen } else { Msg.Back })
+        v.key(.Escape, ui.Mods {}, if a.full && p.choosing == .Nothing { Msg.FullScreen } else { Msg.Back })
         player_button(a, mut v, "back", Sign { name: "Back", mark: RETURN }, .Back)
         v.col("title", ui.Box { w: .Fill, align: if offer || captions { .Center } else { .Start } }) { mut v =>
             if offer || captions || lines.len() > 1 {
@@ -199,9 +207,6 @@ fn player_top(a: App, mut v: ui.View<Msg>) {
             }
         }
         if tells { player_button(a, mut v, "tell", Sign { name: BUTTON, mark: REPORT }, .WriteReport) }
-        if a.host.windowed {
-            let screen = if a.full { Sign { name: "Leave full screen", mark: SHRINK } } else { Sign { name: "Full screen", mark: EXPAND } }
-            player_button(a, mut v, "full", screen, .FullScreen)
-        }
+        if next { player_button(a, mut v, "next", Sign { name: "Next episode", mark: NEXT }, .NextEpisode) }
     }
 }

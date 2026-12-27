@@ -47,6 +47,14 @@ export function player(v, hear) {
   let on = false, hls = null, over = false, turn = 0, late = 0, alarm = 0, patience = 0, times = 0, alert = -1, start = 0
   // Until the film is open the element says 0, whatever was asked of it.
   const at = () => v.readyState ? v.currentTime : start
+  const buffered = () => {
+    if (!on) return
+    const ranges = v.buffered, t = at()
+    let end = 0
+    for (let i = 0; i < ranges.length; i++) if (ranges.start(i) <= t && t < ranges.end(i)) end = ranges.end(i)
+    hear({ Buffered: { end } })
+  }
+  for (const event of ['progress', 'seeked', 'playing']) v.addEventListener(event, buffered)
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
   const state = () => v.ended ? 'Ended' : v.paused ? 'Paused' : late === -1 ? 'Waiting' : 'Playing'
   let stallTimer = 0, waitingAt = -1
@@ -161,18 +169,13 @@ export function player(v, hear) {
   /// Puts the picture where the app left room for it.
   function place(surfaces) {
     const s = surfaces?.find(s => s.slotId === FILM && s.visible)
-    if (v.hidden !== !s) { v.hidden = !s; rest(false) }
+    if (v.hidden !== !s) v.hidden = !s
     if (s) { const [x, y, w, h] = s.rect, css = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`; if (v.style.cssText !== css) v.style.cssText = css }
   }
   let moved = 0
   // Browsers only allow it right after a press, and some never.
   jobs.FullScreen = ({ on }) => (on ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => hear({ FullScreen: { on: !!document.fullscreenElement } }))
   addEventListener('fullscreenchange', () => hear({ FullScreen: { on: !!document.fullscreenElement } }))
-  // The pointer goes when the controls do: `STAY` in app/player.blood.
-  let still = 0
-  const rest = on => { clearTimeout(still); document.documentElement.classList.toggle('still', on); if (!on && !v.hidden) still = setTimeout(() => { if (!v.hidden && !v.paused) rest(true) }, 3000) }
-  addEventListener('pointermove', () => rest(false))
-  v.addEventListener('playing', () => rest(false)); v.addEventListener('pause', () => rest(false))
   const stir = () => { const now = performance.now(); if (!v.hidden && now - moved > 500) { moved = now; hear('Moved') } }
   for (const e of ['pointermove', 'keydown']) addEventListener(e, stir)
   // A finger that taps doesn't move. The app has to know of it before the host does.

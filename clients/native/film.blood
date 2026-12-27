@@ -473,7 +473,8 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
     }
     let before = f.supply.ordered
     let _ = f.supply.take(mut f.core, line)
-    if f.supply.ordered < before { f.note("block here") }
+    let arrived = f.supply.ordered < before
+    if arrived { f.note("block here") }
     if f.unveil {
         f.unveil = false
         if !f.act_on(f.core.unveil(), line, mut news, mut drawn) { return (f.fail(mut news, line), true) }
@@ -557,6 +558,9 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         if !busy { break }
     }
     if f.go_on(mut news) { drawn = true }
+    if !f.hidden && f.veiled.is_none() && (arrived || !news.is_empty()) {
+        news.push(.Buffered { end: f.supply.buffered(f.core, f.newest, line) })
+    }
     // Pictures given back have to be heard of before the window sleeps.
     while !f.broken && f.core.speech() is .Some(words) {
         if peebee.film.JointHost.send(f.joint, words.view_of()) <= 0 { break }

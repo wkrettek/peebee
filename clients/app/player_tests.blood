@@ -212,7 +212,7 @@ test "closing the window keeps the place, and coming back starts again" {
     assert wishes(mut a) == ["resume", "http://s/Sessions/Playing 420000000"]
 }
 
-test "subtitles start with the usual one, show on time, and turn off after the last" {
+test "subtitles start with the usual one and change only when picked" {
     let a = watching(0.0, FILE)
     let (id, _, url, _, _) = request(mut a)
     assert url == "http://s/en.vtt"
@@ -225,12 +225,31 @@ test "subtitles start with the usual one, show on time, and turn off after the l
     a.hear(.Media { now: .Playing, at: 3.0 })
     assert a.player.line == "" && wishes(mut a) == ["alert 5.5"]
     press(mut a, .Subtitles)
+    assert a.player.choosing == .Subtitles && wishes(mut a).is_empty()
+    press(mut a, .Subtitle(.Some(1)))
     let (_, _, second, _, _) = request(mut a)
     assert second == "http://s/fr.vtt"
     heard(mut a)
     press(mut a, .Subtitles)
+    press(mut a, .Subtitle(.None))
     let last = wishes(mut a)
     assert last.len() == 2 && last[0].starts_with("keep ") && last[1] == "http://s/Sessions/Playing/Progress 30000000" && a.likes.subtitles.is_empty()
+}
+
+test "simultaneous subtitle layers show each line once and keep their own end times" {
+    let a = watching(0.0, FILE)
+    let body = "WEBVTT\n\n"
+    for _ in 0..8 { body.push("00:01.000 --> 00:03.000\n<i>Today's recipe</i>\n\n") }
+    for _ in 0..2 { body.push("00:01.000 --> 00:04.000\nMaitake Mushrooms\nPumpkin\n\n") }
+    a.player.at = 2.0
+    a.got_cues(body)
+    assert a.player.line == "Today's recipe\nMaitake Mushrooms\nPumpkin"
+    a.player.at = 3.0
+    a.show_line()
+    assert a.player.line == "Maitake Mushrooms\nPumpkin"
+    a.player.at = 4.0
+    a.show_line()
+    assert a.player.line.is_empty()
 }
 
 test "a damaged subtitle file gives the lines that can be read" {
@@ -259,12 +278,13 @@ test "two presses on the film fill the screen and leave it playing" {
     a.hear(.Media { now: .Playing, at: 1.0 })
     let _ = wishes(mut a)
     press(mut a, .Tap)
-    assert !a.player.going
+    assert a.player.going && wishes(mut a).is_empty()
     press(mut a, .Tap)
-    assert a.player.going && a.full && wishes(mut a).contains("full true")
-    // Long after, it is a press like any other.
+    assert a.player.going && a.full && wishes(mut a) == ["full true"]
     press(mut a, .Settle { nth: a.player.taps })
+    assert a.player.going && wishes(mut a).is_empty()
     press(mut a, .Tap)
+    press(mut a, .Settle { nth: a.player.taps })
     assert a.full && !a.player.going
     press(mut a, .Back)
     assert !a.full && wishes(mut a).contains("full false")
@@ -279,7 +299,10 @@ test "a finger on hidden controls only shows them" {
     assert a.player.open && a.player.going && a.controls_shown()
     a.hear(.Touched)
     press(mut a, .Tap)
-    assert !a.player.going
+    assert a.player.going && !a.controls_shown()
+    a.hear(.Touched)
+    press(mut a, .Tap)
+    assert a.player.going && a.controls_shown()
 }
 
 /// The numbers of the sheets that the app wants, and which pictures it is done with.
@@ -350,7 +373,7 @@ test "a sheet that can't be had is asked for once" {
 test "what someone looks at" {
     let a = previewed(THREE)
     assert a.player.looked_at() is .None
-    press(mut a, .Skip(SKIP))
+    press(mut a, .Skip(a.likes.skip.to_f64()))
     assert a.player.looked_at() == .Some(11.0)
     a.hear(.Media { now: .Playing, at: 11.0 + STAY })
     assert a.player.looked_at() is .None
@@ -414,6 +437,7 @@ test "subtitles start as the server says, or else in the language that was on la
     a.hear(.Reply { id, status: 200, body: plain.clone() })
     assert on_now(a) == "English"
     press(mut a, .Subtitles)
+    press(mut a, .Subtitle(.None))
     assert on_now(a) == "" && a.likes.subtitles == ""
 }
 

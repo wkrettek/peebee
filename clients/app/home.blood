@@ -13,6 +13,7 @@ const SIGN_PLAY: u32 = 2_000_000_002
 const SIGN_FAR: u32 = 2_000_000_003
 const SIGN_GONE: u32 = 2_000_000_004
 const SIGN_RESUME: u32 = 2_000_000_005
+const SIGN_WATCHED: u32 = 2_000_000_006
 
 /// The list of everything has no library, so its sorting and filters are kept under this name.
 const EVERYTHING: str = ""
@@ -22,6 +23,22 @@ const FIRST: u64 = 240
 /// What is in home's list, and in it the grid of everything.
 fn in_rows() -> ui.Id { ui.key("home").child("rows").child("in") }
 fn all_of_it() -> ui.Id { in_rows().child("all").child("films") }
+
+fn App.home_shortcut(mut a: App, search: bool) {
+    if a.me.token.is_empty() || a.screen() is .Player { return }
+    a.choices = .Closed
+    if !search { a.search.set("") }
+    if !(a.screen() is .Home) {
+        a.invite = Invite {}
+        a.removing = ""
+        a.note = ""
+        a.failed = []
+        a.lost = .None
+        a.going = ui.Id.none()
+        a.go_home()
+    }
+    a.searching_aim = search
+}
 
 /// What the choices above a list are for.
 fn App.sorted(a: App) -> Option<str> {
@@ -81,7 +98,7 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
     let out: Vec<Vec<ui.Id>> = []
     let rows = in_rows()
     if !a.search.value.trim().is_empty() {
-        a.lines_of("found", rows.child("found"), std.u64.MAX, mut out)
+        if a.found_for == a.search.value.trim() { a.lines_of("found", rows.child("found"), std.u64.MAX, mut out) }
         return (out, 0)
     }
     let all = a.going_on()
@@ -97,7 +114,9 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
         out.push(names)
     }
     if shown < all.len() { out.push([rows.child("resume").child("more")]) }
-    a.lines_of("latest", rows.child("latest").child("cards"), a.across, mut out)
+    let latest = rows.child("latest")
+    if a.shelf("latest") is .Some(s) && s.items.len() > a.across { out.push([latest.child("head").child("more-latest").child("open")]) }
+    a.lines_of("latest", latest.child("cards"), if a.more_latest { std.u64.MAX } else { a.across }, mut out)
     if a.shelf("all") is .Some(s) && !s.items.is_empty() { for key in ["sort", "filter"] { if key == "sort" { out.push([]) }
         let last = out.len() - 1
         out[last].push(rows.child("all").child("choose").child(key).child("open"))
@@ -108,6 +127,7 @@ fn App.home_lines(a: App) -> (Vec<Vec<ui.Id>>, u64) {
 }
 
 fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    if a.choices != .Closed { v.key(.Escape, ui.Mods {}, .Choices(.Closed)) }
     v.col("home", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
         home_top(a, t, mut v)
         note(a, t, mut v)
@@ -116,6 +136,7 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.describe(0, STATUS)
         }
         rows(a, t, mut v)
+        mini_player(a, t, mut v)
     }
 }
 
@@ -137,7 +158,12 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let search = std.num.min(220.0, room - (if fits { libs } else { 0.0 }))
     let beside = room - search - BESIDE
     v.row("top", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-        logo(a, mut v, "logo", LOGO)
+        if !a.search.value.is_empty() {
+            v.stack("logo-home", ui.Box { w: .Fixed(LOGO), h: .Fixed(LOGO) }) { mut v =>
+                v.button_box("open", "Home", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: LOGO * 0.223 }), .StopSearching)
+                logo(a, mut v, "logo", LOGO)
+            }
+        } else { logo(a, mut v, "logo", LOGO) }
         // The logo says where one is, and this says it to who can't see that.
         v.text_box("title", "Home", .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
         v.describe(0, HEADING)
@@ -169,20 +195,45 @@ fn libraries(a: App, names: Vec<str>, room: f32, mut v: ui.View<Msg>) {
 
 fn search_box(a: App, wide: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let s = a.search
+    let has_text = !s.value.is_empty()
+    let hover_surface = ui.Color.over_srgb(t.surface, paint(BREAD), 0.04)
     // `ui` draws an empty box's name in it on Linux only, so that one is hidden and drawn again.
-    let face = v.style(ui.Style { font: lettered(ui.Font.sized(14.0, ui.FACE_REGULAR), s.value), bg: .Some(t.surface), color: .Some(if s.value.is_empty() { t.surface } else { t.text }), caret_ink: .Some(t.text), border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(12.0, 8.0) })
+    let face = v.style(ui.Style {
+        font: lettered(ui.Font.sized(14.0, ui.FACE_REGULAR), s.value)
+        bg: .Some(t.surface), color: .Some(if has_text { t.text } else { t.surface }), caret_ink: .Some(t.text)
+        border: .Some(t.border), border_w: 1.0, radius: ROUND
+        hover_bg: .Some(hover_surface), hover_border: .Some(t.subtle)
+        pad: ui.Insets { left: 12.0, top: 8.0, right: if has_text { 34.0 } else { 12.0 }, bottom: 8.0, specified: true }
+    })
     v.stack("search-box", ui.Box { w: .Fixed(wide), h: .Fixed(TALL) }) { mut v =>
         v.text_field("search", "Search", s, ui.FieldSpec { h: .Fixed { pt: TALL }, style: face }, { move c => .Search(move c) })
-        if s.value.is_empty() { v.col("hint", ui.Box { w: .Hug, pad: ui.Insets.xy(13.0, 9.0) }) { mut v =>
+        if !has_text { v.col("hint", ui.Box { w: .Hug, pad: ui.Insets.xy(13.0, 9.0) }) { mut v =>
             say(mut v, "words", "Search", ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
             v.decorative()
         } }
+        if has_text {
+            v.row("clear-wrap", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: 4.0, bottom: 0.0, specified: true } }) { mut v =>
+                let clear_style = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), corners: .Circle
+                    hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.14))
+                    pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.24))
+                    focus_for: v.scope_id().child("clear").child("open")
+                })
+                v.stack("clear", ui.Box { w: .Fixed(26.0), h: .Fixed(26.0) }) { mut v =>
+                    v.button_box("open", "Clear search", .Fill, .Fill, clear_style, .StopSearching)
+                    v.col("x", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        say(mut v, "mark", "×", ui.Style { color: .Some(t.muted), font: ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center) })
+                        v.decorative()
+                    }
+                }
+            }
+        }
     }
-    if !s.value.is_empty() { v.key(.Escape, ui.Mods {}, .StopSearching) }
+    if has_text { v.key(.Escape, ui.Mods {}, .StopSearching) }
 }
 fn App.searching(a: App) -> bool {
     let home = ui.key("home")
-    a.focus == home.child("search-box").child("search") || a.focus == home.child("top").child("search-box").child("search")
+    a.here == home.child("search-box").child("search") || a.here == home.child("top").child("search-box").child("search")
 }
 
 /// The rows and the library buttons can arrive in either order.
@@ -205,10 +256,18 @@ fn no_libraries(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 /// What home has below its top: what was found, or the rows that have something in them, and everything.
 fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.scroll("rows", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
-        if !a.search.value.trim().is_empty() {
+        let term = a.search.value.trim()
+        if !term.is_empty() {
+            if a.found_for != term {
+                if a.note.is_empty() {
+                    quiet(mut v, "searching", "Searching…", t)
+                    v.describe(0, STATUS)
+                }
+                return
+            }
             if a.shelf("found") is .Some(s) {
                 if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, 0, t, mut v) }
-                else if a.found_for == a.search.value.trim() {
+                else {
                     quiet(mut v, "none", "Nothing found", t)
                     v.describe(0, STATUS)
                 }
@@ -218,9 +277,16 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         if a.views.is_empty() { no_libraries(a, t, mut v) }
         going_on(a, t, mut v)
         if a.shelf("latest") is .Some(s) && !s.items.is_empty() {
+            let one_row = across(v.width())
             v.col("latest", ui.Box { gap: 12.0 }) { mut v =>
-                heading(mut v, "title", "Recently added")
-                cards(a, "cards", first(s.items, across(v.width())), 0, std.u64.MAX, 0, t, mut v)
+                v.row("head", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+                    heading(mut v, "title", "Recently added")
+                    if s.items.len() > one_row {
+                        let label = if a.more_latest { "Show less" } else { "Show all" }
+                        shown_button(mut v, "more-latest", "$label recent", label, false, "", .MoreLatest)
+                    }
+                }
+                cards(a, "cards", first(s.items, if a.more_latest { s.items.len() } else { one_row }), 0, std.u64.MAX, 0, t, mut v)
             }
         }
         let .Some(s) = a.shelf("all") else { return }
@@ -261,10 +327,13 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
     v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
-            let here = a.focus == v.scope_id().child("open")
-            let face = card_face(here, t, mut v)
+            let open = v.scope_id().child("open")
+            let here = a.focus == open
+            let hot = v.is_hovered(open)
+            let face = card_face(here, hot, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
-            wide_picture(a, i, if here { w - 2.0 * FRAME } else { w }, if here { h - 2.0 * FRAME } else { h }, t, mut v)
+            let inset: f32 = if here { FRAME } else if hot { 2.0 } else { 0.0 }
+            wide_picture(a, i, w - 2.0 * inset, h - 2.0 * inset, t, mut v)
             v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
                 play_sign(a, 40.0, i.position > 0, mut v)
                 if i.position > 0 && i.ticks > 0 { progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v) }
@@ -273,11 +342,12 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
             // In a browser `ui` shows it here by itself.
             let here = !a.host.overlays && a.focus == v.scope_id().child("open")
-            v.button_box("open", i.title, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Show(i.id.clone()))
+            let target = if is_id(i.show) && !i.series.is_empty() { i.show.clone() } else { i.id.clone() }
+            v.button_box("open", name, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Show(target))
             v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                 let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
                 say(mut v, "title", wrap(mut v, name, big, w - 8.0, 1)[0], ui.Style { color: .Some(t.text), font: lettered(big, name) })
-                if i.series.is_empty() { v.decorative() }
+                v.decorative()
                 let under = going_words(i)
                 say(mut v, "below", wrap(mut v, under, small, w - 8.0, 1)[0], ui.Style { color: .Some(t.muted), font: lettered(small, under) })
             }

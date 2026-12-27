@@ -1,0 +1,204 @@
+namespace peebee.app
+
+/// The two- and three-letter spellings found in media files.
+fn language_code(code: str) -> str {
+    match std.text.lower(code) {
+        "ar" => "ara", "zh" | "chi" => "zho", "da" => "dan", "nl" | "dut" => "nld"
+        "en" => "eng", "fr" | "fre" => "fra", "de" | "ger" => "deu", "hi" => "hin"
+        "it" => "ita", "ja" => "jpn", "ko" => "kor", "pl" => "pol", "pt" => "por"
+        "ru" => "rus", "es" => "spa", "sv" => "swe", "tr" => "tur"
+        _ => code.clone()
+    }
+}
+
+/// Ask for another stream only if the sound changes or the server has to change the picture.
+fn App.preferences(mut a: App, source: view std.json.Value) -> bool {
+    let .Some(streams) = source.get_view("MediaStreams") else { return false }
+    let sound = if source.get_view("DefaultAudioStreamIndex").is_some() { number(source, "DefaultAudioStreamIndex") } else { -1 }
+    let usual = if source.get_view("DefaultSubtitleStreamIndex").is_some() { number(source, "DefaultSubtitleStreamIndex") } else { -1 }
+    let wanted = if a.likes.subtitles == "off" { -1i64 } else { usual }
+    let picture = false
+    let audio = -1i64
+    for i in 0..streams.len() {
+        let .Some(t) = streams.at_view(i) else { continue }
+        let index = number(t, "Index")
+        match text(t, "Type") {
+            "Video" => {
+                let rate = real(t, "AverageFrameRate")
+                if rate <= 0.0 { rate = real(t, "RealFrameRate") }
+                if rate >= 1.0 && rate <= 240.0 { a.player.fps = rate }
+            }
+            "Audio" => if audio < 0 && !a.likes.audio.is_empty() && language_code(text(t, "Language")) == a.likes.audio { audio = index }
+            "Subtitle" => {
+                if index == usual && text(t, "DeliveryMethod") == "Encode" { picture = true }
+                if wanted == usual && !a.likes.subtitles.is_empty() && !words_of(t).is_empty() && language_code(text(t, "Language")) == a.likes.subtitles {
+                    wanted = index
+                }
+            }
+            _ => {}
+        }
+    }
+    let changed = audio >= 0 && audio != sound
+    if changed { a.player.wish = audio }
+    if picture && wanted != usual { a.player.drawn = .Some(wanted) }
+    changed || picture && wanted != usual
+}
+
+fn App.play_next(mut a: App) {
+    if !a.player.next.is_empty() && a.item(a.player.next) is .Some(i) { a.play_on(i) }
+    else if a.player.countdown > 0 { a.stop_playing() }
+}
+
+fn App.count_down(mut a: App) {
+    if a.player.countdown == 0 { return }
+    if a.player.countdown == 1 { return a.play_next() }
+    a.player.countdown -= 1
+    a.todo.push(.Wake { id: WAKE_NEXT, after: 1000 })
+}
+
+fn up_next(a: App, mut v: ui.View<Msg>) {
+    let p = a.player
+    v.key(.Escape, ui.Mods {}, .Back)
+    v.key(.Space, ui.Mods {}, .NextEpisode)
+    v.col("up-next", ui.Box { h: .Fill, gap: 16.0, align: .Center, justify: .Center, pad: ui.Insets.all(SIDE), style: v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM)) }) }) { mut v =>
+        heading(mut v, "title", "Up Next")
+        if a.item(p.next) is .Some(i) {
+            let title = if i.spot.is_empty() { i.title.clone() } else { i.spot.clone() }
+            lines(mut v, "episode", title, ui.Font.aligned(18.0, ui.FACE_MEDIUM, .Center), player_room(v.width()))
+        }
+        say(mut v, "time", "Starting in ${p.countdown}…", ui.Style {})
+        v.row("actions", ui.Box { w: .Hug, gap: BESIDE }) { mut v =>
+            button(mut v, "cancel", "Cancel", .Back)
+            main_button(mut v, "play", "Play now", .NextEpisode)
+        }
+    }
+}
+
+fn App.album_tracks(mut a: App, song: Item) {
+    a.player.album = song.album.clone()
+    a.player.artist = song.artist.clone()
+    a.player.cover = song.poster.clone()
+    for s in a.shelves {
+        if !s.key.starts_with("tracks/") { continue }
+        let .Some(n) = s.items.find_index({ i => i.id == song.id }) else { continue }
+        if n > 0 { a.player.previous = s.items[n - 1].id.clone() }
+        if n + 1 < s.items.len() { a.player.next = s.items[n + 1].id.clone() }
+        if a.player.cover.is_empty() && a.item(s.key[7..]) is .Some(i) { a.player.cover = i.poster.clone() }
+        break
+    }
+}
+
+fn App.song_poster(a: App) -> str { a.player.cover.clone() }
+
+fn mini_player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let p = a.player
+    if !p.song || !p.open { return }
+    v.row("music", ui.Box { gap: 6.0, align: .Center, pad: ui.Insets.all(6.0), style: v.style(ui.Style { bg: .Some(t.surface), radius: ROUND }) }) { mut v =>
+        action_button(mut v, "song", p.title, .Fill, HIT, .Quiet, .ReopenSong)
+        if !p.failed {
+            player_button(a, mut v, "toggle", if p.going { Sign { mark: HOLD, name: "Pause" } } else { Sign { mark: GO, name: "Play" } }, .Toggle)
+        }
+        short_button(mut v, "stop", "Stop music", "Stop", .StopMusic)
+    }
+}
+
+fn track_name(t: view std.json.Value) -> str {
+    let name = text(t, "DisplayTitle")
+    let suffix = " - Default"
+    if name.ends_with(suffix) { name = name[..name.len() - suffix.len()].clone() }
+    if name.is_empty() { name = text(t, "Language") }
+    if name.is_empty() { "Track ${number(t, "Index")}" } else { name }
+}
+
+fn Player.menu_id(p: Player) -> ui.Id {
+    let name = match p.choosing { .Sound => "Audio", .Subtitles => "Subtitles", .Speed => "Speed", _ => return ui.Id.none() }
+    ui.key("player").child("over").child("between").child("middle").child("menu").child(name)
+}
+
+/// A long track list opens on the current choice, then leaves scrolling to the viewer.
+fn App.reveal_choice(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    if !a.player.reveal { return false }
+    let p = a.player
+    let list = p.menu_id()
+    let .Some(area) = scene.rect_of(list) else { return false }
+    let n = match p.choosing {
+        .Subtitles => if p.track is .Some(i) { i + 1 } else { 0u64 }
+        .Sound => p.tongues.find_index({ t => t.index == p.tongue }) ?? 0
+        .Speed => (a.likes.speed * 4.0 - 2.0).to_u64()
+        _ => return false
+    }
+    let id = list.child("option$n").child("open")
+    let .Some(it) = scene.rect_of(id) else { return false }
+    a.player.reveal = false
+    a.aim = id
+    let _ = scroll(mut scene, list, it.y - area.y - (area.h - it.h) / 2.0)
+    true
+}
+
+fn player_menu(a: App, mut v: ui.View<Msg>) {
+    let p = a.player
+    let choices: Vec<(str, bool, Msg)> = []
+    let title = match p.choosing {
+        .Subtitles => {
+            choices.push(("Off", p.track.is_none(), .Subtitle(.None)))
+            for n in 0..p.tracks.len() {
+                let t = p.tracks[n]
+                let duplicate = p.tracks.any({ other => other.index != t.index && other.name == t.name })
+                let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
+                choices.push((name, p.track == .Some(n), .Subtitle(.Some(n))))
+            }
+            "Subtitles"
+        }
+        .Sound => {
+            for t in p.tongues {
+                let duplicate = p.tongues.any({ other => other.index != t.index && other.name == t.name })
+                let name = if duplicate { "${t.name} · Track ${t.index}" } else { t.name.clone() }
+                choices.push((name, t.index == p.tongue, .Sound(t.index)))
+            }
+            "Audio"
+        }
+        .Speed => {
+            for n in 2..9 {
+                let rate = n.to_f64() / 4.0
+                choices.push((if rate == 1.0 { "1× Normal" } else { times(rate) }, rate == a.likes.speed, .Speed(rate)))
+            }
+            "Speed"
+        }
+        _ => return
+    }
+    let wide = std.num.min(player_room(v.width()), if p.choosing == .Speed { 240.0 } else { 392.0 })
+    let compact = v.height() < SHORT_PLAYER
+    let height = if compact { TALL } else { HIT }
+    let captions = if p.line.is_empty() || p.captions_in_bar(v.width(), v.height()) { 0.0 } else { CAPTION * p.line.split("\n").len().to_f32() }
+    let available = v.height() - a.controls_height(v.width()) - captions - (if compact { 108.0 } else { 204.0 })
+    let rows = std.num.max(height, std.num.min(available, choices.len().to_f32() * (height + 4.0) - 4.0))
+    let panel = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.96)), border: .Some(look().border), border_w: 1.0, radius: 16.0 })
+    v.col("menu", ui.Box { w: .Fixed(wide), gap: 8.0, pad: ui.Insets.all(10.0), style: panel }) { mut v =>
+        if !compact { say(mut v, "heading", title, ui.Style { font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD), color: .Some(look().text), pad: ui.Insets.xy(8.0, 2.0) }) }
+        v.scroll(title, ui.Box { h: .Fixed(rows), gap: 4.0 }) { mut v =>
+            for i in 0..choices.len() {
+                let (name, on, msg) = choices[i].clone()
+                let words = if on { "✓  $name" } else { name.clone() }
+                action_face(mut v, "option$i", name, words, if on { "On" } else { "" }, .Fixed(wide - 24.0), height, if on { .Primary } else { .Quiet }, move msg)
+            }
+        }
+    }
+}
+
+fn shortcuts(a: App, mut v: ui.View<Msg>) {
+    let keys: Vec<str> = ["Space or K    Play / pause", "J / L    Skip ${a.likes.skip} seconds", "0–9    Seek to 0–90%"]
+    if !a.player.song {
+        keys.push("C    Subtitles")
+        keys.push(", / .    Step while paused")
+        if a.host.quick { keys.push("< / >    Playback speed") }
+    }
+    if a.host.loud { keys.push("↑ / ↓ or wheel    Volume"); keys.push("M    Mute") }
+    if a.host.windowed { keys.push("F    Full screen") }
+    keys.push("? or Esc    Close shortcuts")
+    let room = std.num.clamp(v.height() - a.controls_height(v.width()) - 170.0, 64.0, 300.0)
+    let style = v.style(ui.Style { bg: .Some(paint(NIGHT_IN_FILM).with_alpha(0.96)), radius: 16.0 })
+    v.scroll("shortcuts", ui.Box { w: .Fixed(std.num.min(player_room(v.width()), 320.0)), h: .Fixed(room), pad: ui.Insets.all(14.0), gap: 6.0, style }) { mut v =>
+        heading(mut v, "keys", "Keyboard shortcuts")
+        for n in 0..keys.len() { say(mut v, "key$n", keys[n], ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }) }
+    }
+}

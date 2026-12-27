@@ -94,7 +94,7 @@ pub enum Do {
     Gather { details: bool }
     /// Open this page in the person's browser.
     Browse { url: str }
-    /// Copy a long report and answer with [[Event.Copied]] before opening its draft.
+    /// Copy text and answer with [[Event.Copied]].
     Copy { id: str, text: str }
 }
 
@@ -116,6 +116,8 @@ pub enum Event {
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
+    /// End of the continuous range loaded at the playhead, in seconds.
+    Buffered { end: f64 }
     /// What decodes the film that plays, whenever that is new. Only from hosts with `chips`.
     Decoded { by: Decoder }
     /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
@@ -140,7 +142,7 @@ pub enum Event {
     Remote { press: Remote }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
-    /// Whether the long report reached the clipboard.
+    /// Whether the text reached the clipboard.
     Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
     Gathered { id: str, name: str, system: str, screen: str, driver: str }
@@ -292,7 +294,8 @@ pub enum Msg {
     Name(ui.FieldChange)
     Pass(ui.FieldChange)
     SignIn
-    SignOut
+    SignOut, ConfirmSignOut
+    EditPreference(Preference), Prefer(Preference), Autoplay
     SwitchServer, AddServer, PickServer(str), RemoveServer(str), ConfirmServer(str)
     EditPassword, SavePassword
     CurrentPassword(ui.FieldChange), NewPassword(ui.FieldChange), RepeatPassword(ui.FieldChange)
@@ -306,6 +309,7 @@ pub enum Msg {
     CreateAccount
     /// Says how to move in from Jellyfin, and looks whether that has been done.
     FromJellyfin
+    CopyCommand(str)
     Moved
     /// Opens the screen that adds a library, and what is on it.
     NewLibrary
@@ -329,6 +333,7 @@ pub enum Msg {
     PlayAgain
     Open(u64)
     Back
+    GoHome, FocusSearch, MoreLatest
     Search(ui.FieldChange)
     /// Empties the search box.
     StopSearching
@@ -373,7 +378,8 @@ pub enum Msg {
     Undo
     /// Plays an item from this many ticks on.
     Play { id: str, from: i64 }
-    NextSong
+    NextSong, PreviousSong, ReopenSong, StopMusic
+    NextEpisode
     Toggle
     Skip(f64)
     Jump(f64)
@@ -385,7 +391,8 @@ pub enum Msg {
     /// The slider is held at this place.
     Drag { to: f64, dot: f64 }
     Undrag
-    Subtitles
+    Subtitles, Subtitle(Option<u64>)
+    Speeds, Speed(f64), Shortcuts
     /// The list of the film's sounds, there and gone again, and one of it by its number at the server.
     Sounds
     Sound(i64)
@@ -397,8 +404,7 @@ pub enum Msg {
     Louder(f64)
     /// This loud. `done` says that the slider was let go.
     Volume { to: f64, done: bool }
-    /// A step faster, or slower. `around` goes on from the fastest to the slowest.
-    Faster { up: bool, around: bool }
+    Faster(bool)
     /// "Give feedback", there and gone again, and what is on it.
     OpenReport
     NextDecoding, WriteReport, CloseReport, ReportWords(ui.FieldChange), ReportDetails, ShowReport, SendReport
@@ -474,6 +480,8 @@ pub struct App {
     /// The list that may be deleted next, if the person says so.
     doomed: str = ""
     pub search: ui.TextField = ui.TextField {}
+    searching_aim: bool = false, more_latest: bool = false
+    copied_cmd: Option<(str, bool)> = .None
     /// What the results on the shelf `found` are for.
     pub found_for: str = ""
     pub shelves: Vec<Shelf> = []
@@ -493,6 +501,7 @@ pub struct App {
     pub player: Player = Player {}
     /// What this person likes in the player, and whether the sound is off for now.
     pub likes: Likes = Likes {}, pub muted: bool = false
+    preference: Option<Preference> = .None, confirming_out: bool = false
     /// Whether the window fills the screen.
     pub full: bool = false
     /// The control that has the focus from the keyboard, and how far down its list it is.
@@ -592,13 +601,14 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
-        .Awake { id } => if id == WAKE_NEWS { a.rested() } else { a.awake() }
+        .Awake { id } => if id == WAKE_NEXT { a.count_down() } else if id == WAKE_NEWS { a.rested() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
         .Recalled { folder, key, path, text: kept } => a.recalled(folder, key, path, kept)
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Buffered { end } => if a.player.started { a.player.buffered = end }
         .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
         .Read { to, text: words } => if a.player.track is .Some(i) && a.own_words(a.player.tracks[i].index) == .Some(to.clone()) { a.got_cues(words) }
@@ -610,6 +620,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         }
         .Moved => a.player.awake = a.player.at + STAY
         .Touched => {
+            a.player.touch = true
             a.player.waking = !a.controls_shown()
             a.player.awake = a.player.at + STAY
         }
@@ -751,6 +762,8 @@ fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
 }
 
 fn App.go_home(mut a: App) {
+    a.preference = .None
+    a.confirming_out = false
     a.screens = [.Home]
     a.behind = []
     a.enter()
@@ -778,6 +791,8 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
 }
 
 fn App.reset_account(mut a: App, note: str, keep_near: bool) {
+    a.preference = .None
+    a.confirming_out = false
     // What was on its way goes on when they are back.
     if !a.carrying.is_empty() {
         a.carrying = ""
@@ -819,6 +834,9 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.returning = .None
     a.keep_pictures([])
     a.search.set("")
+    a.searching_aim = false
+    a.more_latest = false
+    a.copied_cmd = .None
     a.found_for = ""
     // An independent logout must finish even if another saved server is chosen right away.
     // Only the first Add server form shares the chooser's public requests for nearby names.
@@ -1117,7 +1135,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .RemovedPerson(_) => {}
             .Stream => a.got_stream(v)
             .Next => a.got_next(items_in(v), id)
-            .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item } else { a.player.next = "" }
+            .Follows { id: item } => {
+                a.player.next = item
+                a.player.auto = v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay")
+            }
             .Readied { id: item } => a.got_ready(item, v)
             .Packs { id: item, serial } => a.got_packs(item, v, serial)
             .PacksSmaller { id: item } => a.got_smaller(item, v)
@@ -1178,7 +1199,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     a.moved = true
     a.refocus = ui.Id.none()
     // Whoever touches a film without controls wants to see them, and can't know what is under the finger.
-    if a.player.waking && msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster { .. } | .FullScreen | .Back {
+    let touch = if msg is .Tap | .Toggle | .Skip(_) | .Jump(_) | .Slide { .. } | .Drag { .. } | .Undrag | .Subtitles | .Sounds | .Sound(_) | .Qualities | .Quality(_) | .Mute | .Volume { .. } | .Faster(_) | .Speeds | .FullScreen | .NextEpisode | .Back {
+        std.mem.take(mut a.player.touch)
+    } else { false }
+    if a.player.waking && (touch || msg is .Drag { .. } | .Slide { .. } | .Undrag | .Volume { .. }) {
         a.player.waking = msg is .Drag { .. } || msg is .Volume { done: false, .. }
         return move cmds
     }
@@ -1215,6 +1239,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             else if a.screen() is .SignIn { a.sign_in() } else if a.screen() is .Welcome { a.create_account() }
         .Again(c) => { let _ = a.again.apply_change(unmask(a.again.value, c)) }
         .FromJellyfin => if a.screen() is .Welcome { a.go(.Moving) }
+        .CopyCommand(cmd) => a.todo.push(.Copy { id: "cmd:$cmd", text: cmd })
         .Moved => if a.screen() is .Moving && !a.waiting.any({ w => w.want is .About }) {
             a.note = ""
             a.failed = []
@@ -1280,7 +1305,23 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .RepeatPassword(c) => { let _ = a.password.again.apply_change(unmask(a.password.again.value, c)) }
         .SavePassword => a.save_password()
         .Back if a.password.open => a.password = PasswordForm {}
-        .SignOut => {
+        .EditPreference(p) => {
+            a.preference = .Some(move p)
+            a.refocus = a.list().child("in").child("option-0").child("open")
+        }
+        .Prefer(p) => a.prefer(move p)
+        .Autoplay => {
+            a.likes.autoplay = !a.likes.autoplay
+            a.keep_likes()
+        }
+        .Back if a.preference.is_some() => a.preference = .None
+        .Back if a.confirming_out => a.confirming_out = false
+        .SignOut if a.has_downloads() => {
+            a.confirming_out = true
+            a.refocus = a.list().child("in").child("confirm-out").child("actions").child("cancel").child("open")
+        }
+        .ConfirmSignOut if !a.confirming_out => {}
+        .SignOut | .ConfirmSignOut => {
             // The token goes from here at once, whether or not the server can be told.
             let (sure, who) = (a.trusts(), a.me.clone())
             if sure { a.ask(.Ignored, "POST", "/Sessions/Logout", "") }
@@ -1293,7 +1334,6 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
-                a.choices = .Closed
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
@@ -1307,10 +1347,17 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Unfollow(id) => a.unfollow_serial(id)
         .Back if a.player.choosing != .Nothing => a.player.choosing = .Nothing
+        .Back if a.screen() is .Player && a.player.song && !a.player.failed => {
+            a.fill_screen(false)
+            let _ = try a.screens.pop()
+            a.come_back()
+        }
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {
                 a.invite = Invite {}
                 a.removing = ""
+                a.choices = .Closed
+                a.copied_cmd = .None
                 a.note = ""
                 a.failed = []
                 a.lost = .None
@@ -1320,8 +1367,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.enter()
             }
         }
+        .GoHome => a.home_shortcut(false)
+        .FocusSearch => a.home_shortcut(true)
+        .MoreLatest => a.more_latest = !a.more_latest
         .Search(c) => {
             let _ = a.search.apply_change(c)
+            a.choices = .Closed
             a.look()
         }
         .StopSearching => a.search.set("")
@@ -1358,7 +1409,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }
-        .NextSong => if a.player.song && a.item(a.player.next) is .Some(i) { a.play_on(i) }
+        .NextSong => if a.player.song { a.play_next() }
+        .PreviousSong => if a.player.song && a.item(a.player.previous) is .Some(i) { a.play_on(i) }
+        .ReopenSong => if a.player.song && !(a.screen() is .Player) {
+            a.leave_place()
+            a.screens.push(.Player)
+        }
+        .StopMusic => if a.player.song { a.stop_playing() }
+        .NextEpisode => if !a.player.song { a.play_next() }
         .Toggle => a.toggle()
         .Skip(by) => a.skip(by)
         .Jump(to) => a.jump(to)
@@ -1370,7 +1428,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.player.drag = .None
             if a.host.peeks { a.todo.push(.Unpeek) }
         }
-        .Subtitles => a.next_subtitle()
+        .Subtitles => if a.player.tracks.len() > 1 { a.player.choose(.Subtitles) }
+            else if !a.player.tracks.is_empty() { a.subtitle(if a.player.track.is_some() { .None } else { .Some(0) }) }
+        .Subtitle(which) => a.subtitle(which)
+        .Speeds => a.player.choose(.Speed)
+        .Speed(rate) => { a.player.choosing = .Nothing; a.set_speed(rate) }
+        .Shortcuts => a.player.choose(.Shortcuts)
         .WriteReport => a.open_report()
         .CloseReport => a.close_report()
         .ReportWords(c) => { let _ = a.report.words.apply_change(c); a.report.edited() }
@@ -1391,19 +1454,21 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Quality(rate) => a.choose_quality(rate)
         .Sound(n) => a.choose_sound(n)
         .Mute => a.mute(!a.muted)
-        .Faster { up, around } => a.faster(up, around)
+        .Faster(up) => a.faster(up)
         .Louder(by) => a.set_volume(a.volume() + by, true)
         .Volume { to, done } => a.set_volume(to, done)
         .Tap if a.player.choosing != .Nothing => a.player.choosing = .Nothing
+        .Tap if touch => a.player.awake = -1.0
         .Tap => if a.player.open {
-            // Pressed twice, it goes on as it was.
-            a.toggle()
-            if a.player.tapped && a.host.windowed { a.fill_screen(!a.full) }
-            a.player.tapped = !a.player.tapped
-            a.player.taps += 1
-            cmds.after(std.time.millis(DOUBLE_MS), .Settle { nth: a.player.taps })
+            if !a.host.windowed { a.toggle() }
+            else if std.mem.take(mut a.player.tapped) { a.fill_screen(!a.full) }
+            else {
+                a.player.tapped = true
+                a.player.taps += 1
+                cmds.after(std.time.millis(DOUBLE_MS), .Settle { nth: a.player.taps })
+            }
         }
-        .Settle { nth } => if nth == a.player.taps { a.player.tapped = false }
+        .Settle { nth } => if nth == a.player.taps && std.mem.take(mut a.player.tapped) { a.toggle() }
         .Stayed { nth } => if nth == a.pages { a.ask_ready() }
         .FullScreen => a.fill_screen(!a.full)
     }

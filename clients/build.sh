@@ -5,7 +5,6 @@ cd "$(dirname "$0")"
 [ -f pkg/.commit ] || { echo 'clients: run tools/setup.sh clients first' >&2; exit 1; }
 if [ "$(uname)" = Darwin ]; then
   [ $# -gt 0 ] || set -- mac
-  export MACOSX_DEPLOYMENT_TARGET=15.0
 else
   [ $# -gt 0 ] || set -- web native
 fi
@@ -38,6 +37,7 @@ for what in "$@"; do
         echo 'clients: mac needs an Apple Silicon Mac' >&2; exit 2
       fi
       [ -d native ] || continue
+      if [ "$(uname)" = Darwin ]; then export MACOSX_DEPLOYMENT_TARGET=15.0; fi
       mkdir -p "$out"
       blood build peebee.native.main -o "$out/peebee-native"
       # It decodes the films, and the app looks for it beside itself.

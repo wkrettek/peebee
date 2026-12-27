@@ -55,6 +55,7 @@ test "paused" {
     assert c.hear(shot(1, 1, 0, 5_000_000, true)) is .Some(_)
     assert feed(mut c) == 8
     assert feed(mut c) == 0
+    assert c.buffered() == .Some((0, 16 * BLOCK))
 }
 
 /// The sound still waits at the place before, and the new one takes a while. In a film that is converted, the two dropped

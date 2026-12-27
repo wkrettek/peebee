@@ -75,6 +75,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
                 }
                 parts(a, i, room, t, mut v)
             }
+            mini_player(a, t, mut v)
         }
     }
 }
@@ -165,7 +166,18 @@ fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.Vie
         v.col("head", ui.Box { gap: 5.0, align }) { mut v =>
             let kind = if !source.is_empty() { std.text.join(source, " · ") } else if i.kind == "Episode" { "EPISODE" } else if i.kind == "Series" { "SHOW" } else if i.kind == "MusicAlbum" { "ALBUM" } else { "MOVIE" }
             let label = ui.Font.sized(14.0, ui.FACE_SEMIBOLD)
-            say(mut v, "kind", wrap(mut v, kind, label, room, 1)[0], ui.Style { font: label, color: .Some(t.muted) })
+            let words = wrap(mut v, kind, label, room, 1)[0]
+            if i.kind == "Episode" && !i.series.is_empty() && is_id(i.show) {
+                let w = std.num.min(width(mut v, words, label).ceil() + 8.0, room)
+                v.stack("show", ui.Box { w: .Fixed(w), h: .Fixed(32.0) }) { mut v =>
+                    let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), pressed_bg: .Some(t.border), radius: 6.0 })
+                    v.button_box("open", i.series, .Fill, .Fill, face, .Show(i.show.clone()))
+                    v.col("link", ui.Box { h: .Fill, justify: .Center }) { mut v =>
+                        say(mut v, "kind", words, ui.Style { font: label, color: .Some(t.accent) })
+                        v.decorative()
+                    }
+                }
+            } else { say(mut v, "kind", words, ui.Style { font: label, color: .Some(t.muted) }) }
             film_title(i.title, room, align, t, mut v)
             if !facts.is_empty() {
                 let small = ui.Font.sized(15.0, ui.FACE_MEDIUM)

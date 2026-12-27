@@ -1,11 +1,104 @@
 /// Personal actions and, for administrators, server settings.
 namespace peebee.app
 
+@derive(Eq)
+pub enum Preference { Quality(i64), Audio(str), Subtitles(str), Skip(i64) }
+
+fn App.has_downloads(a: App) -> bool {
+    if a.bag.is_empty() { return false }
+    let mine = folder_of(a.me)
+    a.bag.any { p => p.folder == mine }
+}
+
+fn App.settings_list(a: App) -> str {
+    if a.preference.is_some() { "options" } else if a.confirming_out { "sign-out" } else { "list" }
+}
+
+const LANGUAGES: [(str, str); 18] = [
+    ("", "Server default"), ("ara", "Arabic"), ("zho", "Chinese"), ("dan", "Danish"),
+    ("nld", "Dutch"), ("eng", "English"), ("fra", "French"), ("deu", "German"),
+    ("hin", "Hindi"), ("ita", "Italian"), ("jpn", "Japanese"), ("kor", "Korean"),
+    ("pol", "Polish"), ("por", "Portuguese"), ("rus", "Russian"), ("spa", "Spanish"),
+    ("swe", "Swedish"), ("tur", "Turkish")
+]
+
+fn Preference.title(p: Preference) -> str {
+    match p {
+        .Quality(_) => "Streaming quality"
+        .Audio(_) => "Audio language"
+        .Subtitles(_) => "Subtitle language"
+        .Skip(_) => "Skip interval"
+    }
+}
+
+fn Preference.label(p: Preference) -> str {
+    match p {
+        .Quality(rate) => rate_name(rate)
+        .Skip(seconds) => "$seconds seconds"
+        .Audio(code) | .Subtitles(code) => {
+            if code == "off" { return "Off" }
+            for (key, name) in LANGUAGES { if key == code { return name.clone() } }
+            code.clone()
+        }
+    }
+}
+
+fn Preference.options(p: Preference) -> Vec<Preference> {
+    let choices: Vec<Preference> = []
+    match p {
+        .Quality(_) => {
+            choices.push(.Quality(0))
+            for rate in QUALITIES { choices.push(.Quality(rate)) }
+        }
+        .Skip(_) => for seconds in [10i64, 15, 30] { choices.push(.Skip(seconds)) }
+        .Audio(_) | .Subtitles(_) => {
+            if p is .Subtitles(_) { choices.push(.Subtitles("off")) }
+            for (code, _) in LANGUAGES {
+                choices.push(if p is .Audio(_) { Preference.Audio(code.clone()) } else { Preference.Subtitles(code.clone()) })
+            }
+        }
+    }
+    choices
+}
+
+fn App.prefer(mut a: App, move p: Preference) {
+    match move p {
+        .Quality(rate) => a.likes.quality = rate
+        .Audio(code) => a.likes.audio = move code
+        .Subtitles(code) => a.likes.subtitles = move code
+        .Skip(seconds) => a.likes.skip = seconds
+    }
+    a.preference = .None
+    a.keep_likes()
+}
+
 fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "Settings", mut v)
         note(a, t, mut v)
-        v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if low(mut v) { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
+        v.scroll(a.settings_list(), ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if low(mut v) { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
+            if a.confirming_out {
+                let room = sheet_room(mut v)
+                v.col("confirm-out", ui.Box { max_w: SHEET, gap: 12.0 }) { mut v =>
+                    heading(mut v, "title", "Sign out?")
+                    lines(mut v, "effect", "Signing out removes your downloads from this device.", ui.Font.sized(15.0, ui.FACE_REGULAR), room)
+                    v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
+                        button(mut v, "cancel", "Cancel", .Back)
+                        danger_button(mut v, "sign-out", "Sign out", .ConfirmSignOut)
+                    }
+                }
+                return
+            }
+            if a.preference is .Some(p) {
+                settings_heading(mut v, "choose", p.title(), "", t)
+                let options = p.options()
+                for i in 0..options.len() {
+                    let selected = options[i] == p
+                    let name = options[i].label()
+                    action_face(mut v, "option-$i", name, name, if selected { "Selected" } else { "" }, .Fixed(sheet_room(mut v)), TALL, if selected { .Chosen } else { .Quiet }, .Prefer(options[i].clone()))
+                }
+                return
+            }
             settings_heading(mut v, "me", "Account", a.me.name, t)
             door(mut v, "password", "Change password", "", "", t, .EditPassword)
             if a.asks_server() { door(mut v, "switch", "Switch server", a.me.server, "", t, .SwitchServer) }
@@ -17,6 +110,11 @@ fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 door(mut v, "add", "Add library", "", "", t, .NewLibrary)
                 door(mut v, "plugins", "Plugins", "", "", t, .OpenPlugins)
             }
+            settings_heading(mut v, "playback", "Playback", "", t)
+            for (key, p) in [("quality", Preference.Quality(a.likes.quality)), ("audio", Preference.Audio(a.likes.audio.clone())), ("subtitles", Preference.Subtitles(a.likes.subtitles.clone())), ("skip", Preference.Skip(a.likes.skip))] {
+                door(mut v, key, p.title(), p.label(), "", t, .EditPreference(p.clone()))
+            }
+            tick(mut v, "pref-autoplay", "Play next episode automatically", a.likes.autoplay, t, .Autoplay)
         } }
     }
 }

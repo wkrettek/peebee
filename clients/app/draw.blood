@@ -327,7 +327,12 @@ fn field(f: ui.TextField, t: ui.Theme, mut v: ui.View<Msg>) -> ui.FieldSpec {
     // `ui` draws an empty box's name inside it, in the text's colour, as if it had been typed. The
     // name is already above the box, so that one is drawn in the box's own colour.
     let ink = if f.value.is_empty() { t.surface } else { t.text }
-    ui.FieldSpec { h: .Fixed { pt: FIELD_H }, style: v.style(ui.Style { font: lettered(ui.Font.sized(15.0, ui.FACE_REGULAR), f.value), bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text), border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(14.0, 13.0) }) }
+    let hover_surface = ui.Color.over_srgb(t.surface, paint(BREAD), 0.04)
+    ui.FieldSpec { h: .Fixed { pt: FIELD_H }, style: v.style(ui.Style {
+        font: lettered(ui.Font.sized(15.0, ui.FACE_REGULAR), f.value), bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text)
+        border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(14.0, 13.0)
+        hover_bg: .Some(hover_surface), hover_border: .Some(t.subtle)
+    }) }
 }
 
 /// A box's name, for people who can see it. Screen readers get it from the box itself.
@@ -340,19 +345,22 @@ fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
 /// The line across the top of every screen after signing in.
 pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let first = a.screens.len() == 1
-    let fills = a.player.open && a.host.windowed
+    let deep = a.screens.len() > 2 && !(a.screen() is .Player) && !a.me.token.is_empty()
+    let fills = a.screen() is .Player && a.host.windowed
     let (full, full_short) = if a.full { ("Leave full screen", "Leave") } else { ("Full screen", "Full screen") }
     let tells = a.reports() && !a.player.failed
     let gap: f32 = if v.width() < 360.0 { 8.0 } else { BESIDE }
     let room = v.width() - 2.0 * EDGE
     let beside = room - 2.0 * gap - button_width(mut v, if first { "Settings" } else { "Back" })
+    if deep { beside -= button_width(mut v, "Home") + gap }
     if tells { beside -= button_width(mut v, if v.width() < NARROW { FEEDBACK } else { BUTTON }) + gap }
     if fills { beside -= button_width(mut v, if v.width() < NARROW { full_short } else { full }) + gap }
     let below = !title.is_empty() && width(mut v, title, TITLE_FONT) > beside
     v.row("top", ui.Box { gap, align: .Center }) { mut v =>
         if a.screens.len() > 1 {
-            v.key(.Escape, ui.Mods {}, if a.full && a.player.open { Msg.FullScreen } else { Msg.Back })
+            v.key(.Escape, ui.Mods {}, if a.choices != .Closed && a.screen() is .Library { .. } { Msg.Choices(.Closed) } else if a.full && a.screen() is .Player { Msg.FullScreen } else { Msg.Back })
             button(mut v, "back", "Back", .Back)
+            if deep { button(mut v, "home", "Home", .GoHome) }
         }
         if !title.is_empty() && !below { heading(mut v, "title", title) }
         v.space()

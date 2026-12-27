@@ -17,6 +17,10 @@ fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) 
     v.col("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
         top(a, "", mut v)
         note(a, t, mut v)
+        if a.note.is_empty() && a.expects(.Shelf { key: "page/$id" }) {
+            quiet(mut v, "loading", "Loading…", t)
+            v.describe(0, STATUS)
+        }
     }
 }
 
@@ -100,26 +104,26 @@ fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let wide = v.width() >= WIDE
     let across = if wide { STILL_W } else { STILL_W * 0.75 }
     let room = whole - across - 32.0 - (if e.played { 40.0 } else { 0.0 })
-    v.stack(e.id, ui.Box { h: .Fixed(EPISODE_H - BETWEEN) }) { mut v =>
-        v.col("name", ui.Box { h: .Fill }) { mut v =>
+    v.row(e.id, ui.Box { h: .Fixed(EPISODE_H - BETWEEN), align: .Center }) { mut v =>
+        still(a, e, across, t, mut v)
+        v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.button_box("open", e.title, .Fill, .Fill, face, .Show(e.id.clone()))
             enter_opens(a, v.scope_id().child("open"), e.id, mut v)
-        }
-        v.row("face", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
-            still(a, e, across, t, mut v)
-            v.col("words", ui.Box { gap: 4.0 }) { mut v =>
-                let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
-                let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
-                let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
-                for n in 0..lines.len() {
-                    say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
-                    // The button says it already.
-                    v.decorative()
+            v.row("face", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                    let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                    let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
+                    let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
+                    for n in 0..lines.len() {
+                        say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
+                        // The button says it already.
+                        v.decorative()
+                    }
+                    if e.ticks > 0 { quiet(mut v, "long", length(e.ticks), t) }
+                    if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
                 }
-                if e.ticks > 0 { quiet(mut v, "long", length(e.ticks), t) }
-                if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
+                if e.played { seen_mark(mut v) }
             }
-            if e.played { seen_mark(mut v) }
         }
     }
 }
@@ -128,11 +132,21 @@ fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let h = w * 9.0 / 16.0
     let box = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0 })
     v.col("still", ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
-        v.col("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: box }) { mut v =>
-            if !poster(a, e.still, w, h, mut v) && e.number is .Some(n) {
-                say(mut v, "number", "$n", ui.Style { color: .Some(t.subtle), font: ui.Font.sized(24.0, ui.FACE_BOLD) })
-                v.decorative()
+        v.stack("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), style: box }) { mut v =>
+            let play = v.scope_id().child("play")
+            let label = if e.position > 0 { "Resume" } else { "Play" }
+            let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: 6.0 })
+            v.button_box("play", "$label ${e.title}", .Fill, .Fill, face, .Play { id: e.id.clone(), from: e.position })
+            if a.adrift && a.focus == play { v.key(.Enter, ui.Mods {}, .Play { id: e.id.clone(), from: e.position }) }
+            let hot = v.is_hovered(play) || a.focus == play
+            let center = ui.Box { h: .Fill, align: .Center, justify: .Center }
+            if !poster(a, e.still, w, h, mut v) && !hot && e.number is .Some(n) {
+                v.col("fallback", center) { mut v =>
+                    say(mut v, "number", "$n", ui.Style { color: .Some(t.subtle), font: ui.Font.sized(24.0, ui.FACE_BOLD) })
+                    v.decorative()
+                }
             }
+            if hot { v.col("over", center) { mut v => play_sign(a, 40.0, e.position > 0, mut v) } }
         }
         if e.position > 0 && e.ticks > 0 {
             let far = std.num.min(e.position.to_f32() / e.ticks.to_f32(), 1.0) * w

@@ -256,6 +256,10 @@ fn App.open_page(mut a: App) {
 
 /// A clipboard permission prompt can outlive the report.
 fn App.copied(mut a: App, id: str, ok: bool) {
+    if id.starts_with("cmd:") {
+        if a.screen() is .Moving | .AddLibrary { a.copied_cmd = .Some((id[4..].clone(), ok)) }
+        return
+    }
     if !a.report.open || a.report.stage != .Copying || a.report.id != id { return }
     if !ok {
         a.report.stage = .Writing
