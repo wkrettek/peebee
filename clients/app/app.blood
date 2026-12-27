@@ -612,6 +612,12 @@ fn App.authorization(a: App, key: str) -> str {
 fn App.post(mut a: App, move w: Waiting) {
     let auth = a.authorization(a.me.token)
     let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() }
+    // Each Progress has the place and both track choices. Of two waiting their turn, only the last
+    // matters. Otherwise a window that closes sends both at once, and the older one may win.
+    if w.path == "/Sessions/Playing/Progress" && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, url, .. } && url.ends_with(w.path) {
+        a.waiting.retain { x => x.id != id }
+        a.turn.truncate(a.turn.len() - 1)
+    }
     if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
     a.waiting.push(w)
 }
