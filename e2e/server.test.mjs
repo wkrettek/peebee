@@ -380,6 +380,14 @@ describe('noticing changes', 60000, ({ test, before, after }) => {
     mkdirSync(away); put(away, 'First away (2001)'); await sleep(wait); put(away, 'Second away (2002)')
     const seen = await sees('Second away', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
   })
+  test('DIFF-27 a linked folder that goes away and is made anew', async () => {
+    const wait = TARGET === 'jellyfin' ? 2500 : 1300, far = join(tmp, 'far'), linked = join(far, 'in/linked'); put(linked, 'First linked (2001)'); symlinkSync(linked, join(root, 'linked'))
+    // A whole library may be such a link, too.
+    symlinkSync(linked, join(tmp, 'door')); assert.equal((await addLibrary(a, 'door', 'movies', join(tmp, 'door'), true)).status, 204); await a.post('/Library/Refresh'); const both = (n, ms) => until(`${n} in both`, async () => (await listed()).filter(x => x === n).length === 2, ms); await both('First linked', 30000)
+    // What it is in goes too.
+    rmSync(far, { recursive: true }); await sleep(wait); put(linked, 'Second linked (2002)')
+    const seen = await both('Second linked', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
+  })
   test('DIFF-26 films that came while it was off', async () => {
     await s.stop(); put(root, 'Night Shift (2005)'); await s.start()
     const seen = await sees('Night Shift', 6000).then(() => true, () => false); assert.equal(seen, differs({ jellyfin: false, peebee: true }))
@@ -2700,6 +2708,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     for (const [name, seconds] of [['Cut Short', 6], ['Late Words', 8]]) { const got = (await has(name)).RunTimeTicks / 1e7; assert.ok(Math.abs(got - seconds) < 0.2, `${name}: ${got}`) }
   })
   test('DIFF-19 a film replaced by a better copy', async () => {
+    await extraOne()
     put('Swap (2004)'); await scan(api, 'Swap', () => has('Swap')); const { Id } = await has('Swap'); await api.watched(Id); await api.favourite(Id)
     renameSync(join(dir, 'Swap (2004)/Swap (2004).mp4'), join(dir, 'Swap (2004)/Swap (2004) 4K.mp4'))
     const now = async () => { const m = await has('Swap'); return m && (await api.item(m.Id)).MediaSources[0].Path.endsWith('4K.mp4') && m }
@@ -2926,6 +2935,16 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       // One that goes takes nothing else with it.
       rmSync(join(root, 'S03E07.mp4')); await scan(api, 'it to go', async () => !(await all()).some(i => i.Name === 'S03E07')); assert.equal((await api.state(one.Id)).Played, true)
     } finally { await api.del('/Library/VirtualFolders?name=Loose%20shows&refreshLibrary=true') }
+  })
+  test('LIB-1241 films with rarer endings', async () => {
+    const root = join(tmp, 'endings'), ends = ['MTS', 'm2t', '3gp', 'vob', 'divx', 'ogm', 'rmvb', 'wtv', 'dvr-ms', 'mk3d']
+    for (const e of [...ends, 'txt']) { mkdirSync(join(root, `Ends ${e} (2001)`), { recursive: true }); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), join(root, `Ends ${e} (2001)`, `Ends ${e} (2001).${e}`)) }
+    assert.equal((await addLibrary(api, 'Endings', 'movies', root)).status, 204)
+    try {
+      const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root))
+      await scan(api, 'the films', async () => { const l = await here(); return l.length >= ends.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual((await here()).map(i => i.Path.split('.').at(-1)).sort(), ends.toSorted())
+    } finally { await api.del('/Library/VirtualFolders?name=Endings') }
   })
   test('LIB-31 DIFF-5170 whole discs', async () => {
     const root = join(tmp, 'discs'), dvd = (name, ...clips) => clips.forEach(([colour, seconds], n) => {
