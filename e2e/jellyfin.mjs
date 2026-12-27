@@ -29,9 +29,13 @@ if (mode === '--list') process.exit(1)
 const near = new Set(missing.map(t => groups.get(t))), run = [...now.keys()].filter(t => near.has(groups.get(t)))
 const args = ['--test', '--test-reporter=spec', ...(run.length < now.size ? run.map(t => `--test-name-pattern=${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) : []), 'server.test.mjs']
 const r = spawnSync(process.execPath, args, { cwd: here, env: { ...process.env, TARGET: 'jellyfin' }, encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'inherit'] })
+if (r.error) throw r.error
 process.stdout.write(r.stdout)
 const ok = new Set([...r.stdout.matchAll(/^\s*✔ (.*) \([\d.]+ms\)$/gm)].map(m => m[1]))
-writeFileSync(record, [...now].filter(([t, h]) => missing.includes(t) ? ok.has(t) : passed.get(t) === h).map(([t, h]) => `${h} ${t}\n`).join(''))
-const failed = missing.filter(t => !ok.has(t))
+// A changed test can break the next one in its group, even if that one passed before.
+const failed = run.filter(t => !ok.has(t))
+// A hook can fail after all the tests passed. Leave the record alone for the retry.
+if (r.status !== 0 && !failed.length) process.exit(1)
+writeFileSync(record, [...now].filter(([t]) => !failed.includes(t)).map(([t, h]) => `${h} ${t}\n`).join(''))
 if (failed.length) { console.log(`Jellyfin did not pass:\n${failed.map(t => `  ${t}`).join('\n')}`); process.exit(1) }
 console.log('Recorded in e2e/jellyfin-passed. Commit it with the tests.')

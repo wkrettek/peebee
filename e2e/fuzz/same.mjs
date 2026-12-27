@@ -75,6 +75,8 @@ const alike = (b, q) => {
   const chance = /BitrateTest|Suggestions/i.test(q?.path ?? '') && /^HTTP\/1\.1 200/.test(raw)
   // A task may still be running when one of them is asked.
   if (/^\/+ScheduledTasks/i.test(q?.path ?? '')) body = body.replace(/"State":"Running","CurrentProgressPercentage":[\d.]+/g, '"State":"Idle"')
+  // So may saving what a scan found.
+  if (/VirtualFolders/i.test(q?.path ?? '')) body = body.replaceAll('"RefreshStatus":"Active"', '"RefreshStatus":"Idle"')
   return { head: calm(head.replace(/^date: .*$/im, 'date: (now)')), body: chance ? '(chance)(now)' : inOrder(calm(body)).replace(/"Code":"\d{6}"/, '"Code":"(chance)"').replace(/_\d{14}_[0-9a-f]{32}\.log/, '_(now).log') }
 }
 const answers = []; let spent = 0
@@ -92,7 +94,7 @@ const [a, b] = answers, all = [{ n: 'admin', method: 'the', path: 'socket' }, ..
 for (let i = 0; i < Math.min(a.out.length, b.out.length); i++) {
   const q = all[i], [x, y] = [alike(a.out[i], q), alike(b.out[i], q)]
   // How long an answer is may follow from an ID or a time in it, but only when what is in it was made alike.
-  if (x.body === y.body) for (const z of [x, y]) if (/\((?:an ID|now)\)/.test(z.body)) z.head = z.head.replace(/^content-length: .*$/im, 'content-length: (alike)')
+  if (x.body === y.body) for (const z of [x, y]) if (/\((?:an ID|now)\)|"RefreshStatus"/.test(z.body)) z.head = z.head.replace(/^content-length: .*$/im, 'content-length: (alike)')
   if (x.head === y.head && x.body === y.body) { same++; continue }
   const key = `${q.method} ${q.path.split('?')[0].replace(/[0-9a-f]{32}/gi, '*')}`, at = x.head !== y.head ? ['head', x.head, y.head] : ['body', x.body, y.body], n = [...at[1]].findIndex((c, k) => c !== at[2][k]), k = Math.max(0, (n < 0 ? at[1].length : n) - 40)
   const f = finds.get(key) ?? { times: 0, first: `${q.n} ${q.method} ${q.path.slice(0, 160)} ${JSON.stringify(q.head ?? {})}\n    ${at[0]}, old: ${JSON.stringify(at[1].slice(k, k + 160))}\n    ${at[0]}, new: ${JSON.stringify(at[2].slice(k, k + 160))}` }; f.times++; finds.set(key, f)

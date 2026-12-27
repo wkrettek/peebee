@@ -112,7 +112,9 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     for x in a.views { names.push(x.name.clone()) }
     let width = v.width() - 2.0 * EDGE
     let tell = a.reports()
-    let right = button_width(mut v, "Settings") + (if tell { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
+    // While the server decides, leave room for the button. It would appear under a press on Search.
+    let waiting = !tell && a.expects(.Reports)
+    let right = button_width(mut v, "Settings") + (if tell || waiting { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
     // Search sits beside the logo whenever it has at least 150 points. Only wrap whole buttons.
     let room = width - LOGO - 1.0 - right - 4.0 * BESIDE
     let roomy = room >= 150.0
@@ -130,6 +132,11 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.space()
         if roomy { search_box(a, search, t, mut v) }
         if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
+        else if waiting {
+            let label = if v.width() < NARROW { FEEDBACK } else { BUTTON }
+            let w = button_width(mut v, label)
+            v.spacer("waiting", .Fixed(w), .Fixed(TALL))
+        }
         button(mut v, "settings", "Settings", .OpenSettings)
     }
     if !roomy { search_box(a, width, t, mut v) }
@@ -165,6 +172,23 @@ fn App.searching(a: App) -> bool {
     a.focus == home.child("search-box").child("search") || a.focus == home.child("top").child("search-box").child("search")
 }
 
+/// The rows and the library buttons can arrive in either order.
+fn no_libraries(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    if a.finding || !a.note.is_empty() || a.part(EVERYTHING).count() > 0 { return }
+    let waiting = a.expects(.Views)
+    for key in ["resume", "next", "latest", "all"] {
+        if a.shelf(key) is .Some(s) && !s.items.is_empty() { return }
+        if a.expects(.Shelf { key: key.clone() }) { waiting = true }
+    }
+    if waiting {
+        quiet(mut v, "waiting", "Loading libraries…", t)
+        v.describe(0, STATUS)
+    } else {
+        let hint = if a.me.admin { "Add a library in Settings." } else { "Ask the server administrator for access." }
+        empty(mut v, "No libraries available", hint, t)
+    }
+}
+
 /// What home has below its top: what was found, or the rows that have something in them, and everything.
 fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.scroll("rows", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
@@ -178,6 +202,7 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             }
             return
         }
+        if a.views.is_empty() { no_libraries(a, t, mut v) }
         going_on(a, t, mut v)
         if a.shelf("latest") is .Some(s) && !s.items.is_empty() {
             v.col("latest", ui.Box { gap: 12.0 }) { mut v =>

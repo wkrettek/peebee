@@ -55,6 +55,8 @@ class Web extends Client {
     c.page = c.ctx.pages()[0] ?? await c.ctx.newPage()
     c.errors = []; c.page.on('pageerror', e => c.errors.push(e.message))
     await c.ctx.addInitScript(() => {
+      // APP-56 needs the position at touch-down, before the app handles the press.
+      addEventListener('pointerdown', e => { if (e.pointerType === 'touch') window.beforeTouch?.() }, true)
       const s = navigator.mediaSession, keep = window.wanted = {}, set = s.setActionHandler.bind(s), at = s.setPositionState.bind(s)
       s.setActionHandler = (name, fn) => { set(name, fn); keep[name] = fn }; s.setPositionState = w => { at(w); keep.where = w }
     })
@@ -88,20 +90,28 @@ class Web extends Client {
   type(text) { return this.page.keyboard.type(text) }
   key(k) { return this.page.keyboard.press({ 'ctrl+a': 'Control+a', 'shift+tab': 'Shift+Tab', space: 'Space', left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown', home: 'Home', end: 'End', escape: 'Escape', enter: 'Enter', tab: 'Tab' }[k] ?? k) }
   screenshot(path) { return this.page.screenshot({ path }) }
-  async fingers() { this.cdp ??= await this.ctx.newCDPSession(this.page); return (type, ...touchPoints) => this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints }) }
   /// A finger that goes down at the first of `points`, along the others, and up. Two points are a tap if
   /// they are the same. It rests for `rest` ms before it lets go, and without a rest it is a flick.
-  async touch(points, rest = 0) {
-    const at = BROWSER === 'chromium' ? await this.fingers() : (type, point) => this.page.evaluate(([type, p]) => {
-      // Playwright can't move a finger in Firefox, so the page gets the same events from here.
-      const f = window.finger ??= {}; if (p) Object.assign(f, p); const on = type === 'touchStart' ? f.on = document.elementFromPoint(f.x, f.y) : f.on
-      on.dispatchEvent(new PointerEvent({ touchStart: 'pointerdown', touchMove: 'pointermove', touchEnd: 'pointerup' }[type], { bubbles: true, cancelable: true, composed: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: f.x, clientY: f.y, button: type === 'touchMove' ? -1 : 0, buttons: type === 'touchEnd' ? 0 : 1 }))
-    }, [type, point])
+  async touch(points, rest = 0, { steps = 8, before = 0 } = {}) {
+    // A busy browser can take longer to answer than a flick lasts. Give the events the finger's times.
+    if (BROWSER === 'chromium') this.cdp ??= await this.ctx.newCDPSession(this.page)
+    let time = Date.now()
+    const wait = ms => { time += ms; return sleep(ms) }
+    const at = (type, point) => this.cdp
+      ? this.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [point] : [], timestamp: time / 1000 })
+      : this.page.evaluate(([type, p, time]) => {
+        // Playwright can't move a finger in Firefox, so the page gets the same events from here.
+        const f = window.finger ??= {}; if (p) Object.assign(f, p); const on = type === 'touchStart' ? f.on = document.elementFromPoint(f.x, f.y) : f.on
+        const event = new PointerEvent({ touchStart: 'pointerdown', touchMove: 'pointermove', touchEnd: 'pointerup' }[type], { bubbles: true, cancelable: true, composed: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: f.x, clientY: f.y, button: type === 'touchMove' ? -1 : 0, buttons: type === 'touchEnd' ? 0 : 1 })
+        Object.defineProperty(event, 'timeStamp', { value: time - performance.timeOrigin })
+        on.dispatchEvent(event)
+      }, [type, point, time])
     await at('touchStart', points[0])
-    for (let i = 1; i < points.length; i++) for (let n = 1; n <= 8; n++) {
-      const [a, b] = [points[i - 1], points[i]]; await at('touchMove', { x: a.x + (b.x - a.x) * n / 8, y: a.y + (b.y - a.y) * n / 8 }); await sleep(12)
+    if (before) await wait(before)
+    for (let i = 1; i < points.length; i++) for (let n = 1; n <= steps; n++) {
+      const [a, b] = [points[i - 1], points[i]]; await at('touchMove', { x: a.x + (b.x - a.x) * n / steps, y: a.y + (b.y - a.y) * n / steps }); await wait(12)
     }
-    if (rest) { await sleep(rest); await at('touchMove', points.at(-1)) }
+    if (rest) { await wait(rest); await at('touchMove', points.at(-1)) }
     await at('touchEnd')
   }
   /// What the browser shows of the film, or undefined, and its media keys. Nothing can press those for real

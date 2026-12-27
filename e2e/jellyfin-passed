@@ -127,7 +127,10 @@ a6ac2cdc13ebab71 HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the righ
 0541917369811624 DIFF-4 a segment past the end
 44018c4dc8c0f94c DIFF-2020 a clock that starts late
 c84a038ab0ae1798 DIFF-2021 a film that breaks off ends there
-591e9e5618946154 PICK-8 AV1 is played as it is by a device that takes it
+ac2a00ac04b3aaf6 PICK-8 AV1 is played as it is by a device that takes it
+4535756f907c03d9 HLS-9 av1 is repacked, not encoded
+ef33db7518ecb7d9 HLS-9 hevc is repacked, not encoded
+962f875de993a5ff HLS-9 vp9 is repacked, not encoded
 d925f8dcdbb52728 HLS-9 a 4K film in HDR is repacked
 336d93742f366541 HLS-10 a late piece of a repacked film can be asked for first
 f01edebdcc7f8b78 HLS-10 no picture of a repacked film is early or late
@@ -168,7 +171,7 @@ fc307f565f29e31f TRACK-5 what was chosen last
 4dfa5e9990b5520e DIFF-773 remembering one of the two
 2b0c9495920d49a1 TRACK-6 TRACK-7 what an app asks for
 b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
-5798163ec088bed7 AUTH-12 no sign-in or password in the log or in a program's arguments
+2ce82e422076e684 AUTH-12 no sign-in or password in the log or in a program's arguments
 3b0e0c015f67a68c DIFF-1184 who may read the database
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
@@ -212,7 +215,7 @@ e1c058939a437d45 SYNC-4 the others wait for whoever has to load, joins or leaves
 9e9690e19696448d DIFF-730 someone whom the others needn't wait for has to load
 b270f9c22bfe1ced SYNC-5 DIFF-731 the list of a group
 dbcdb7f6d1117577 SYNC-6 who may watch together, and what
-a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
+fa3a5091dfd3b4b5 SYNC-7 whoever closes the app is out of the group
 efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 9db6fd1d08bf647d LIVE-2 keeping it open
@@ -296,7 +299,7 @@ efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 36a2193d6ab74714 IMG-760 IMG-761 IMG-762 DIFF-767 DIFF-768 DIFF-769 backdrops, logos and the pictures of episodes
 2bdaf899b01238a3 IMG-8 a picture from the film itself
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
-731f31b0983bacac IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
+95244e3751117c77 IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
 b1afee04174f7837 IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page
 d2a79db16749f673 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
@@ -305,15 +308,11 @@ b72e7973505f3865 MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 DIFF-1070 user
 b3985193c274cfaa MOVE-2 the server ends while it moves in
 9fa110b5cc1bf5cf MOVE-5 the port that Jellyfin had
 a6a4f19162f74eb1 MOVE-4 what can go wrong is said, and nothing is begun
-38a43a735be8870e UPDATE-1090 UPDATE-1091 from every older version
+bb2aa7a08183290e UPDATE-1090 UPDATE-1091 from every older version
 3dcac0663c16fe3b UPDATE-1091 the last three copies, and none means no change
 0b57c4a041892eba UPDATE-1093 UPDATE-1094 UPDATE-1095 a damaged or lost database, and a copy put back
 e3f1031c25b0429a UPDATE-1096 UPDATE-1097 IMG-767 a copy a day while it runs
 7afc6ad2203d2e7b UPDATE-1097 damage that nobody noticed does not drive the good copies out
 0ff656621ad1a11a UPDATE-1092 back to how it was
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
-9ed8ebd56d231eda PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished
-6b9cbb3e954300f1 PLUG-3 PLUG-4 it does only what an administrator agreed to
-a3a159b3ad5d6718 PLUG-6 no table and no answer is too deep for it
-8858b82900de0b40 PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices
-588361135a42e931 PLUG-2 what else it hears of
+ae71b06b4d027949 PLUG-1 the list, as Jellyfin gives its own

@@ -28,9 +28,12 @@ packages() {
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
   echo "installing$missing"
-  $sudo apt-get update -qq
+  # A package server that takes the connection and says nothing would hold it up for half an hour.
+  quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
   # shellcheck disable=SC2086
-  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing >/dev/null
+  $sudo apt-get update -qq $quick
+  # shellcheck disable=SC2086
+  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $quick $missing >/dev/null
 }
 blood() {
   v=0.0.22 dir="$HOME/.blood/toolchains/v0.0.22"
@@ -65,10 +68,23 @@ ui_library() {
   cp -r "$src/pkg/." "$to/"; cp "$src/LICENSE" "$to/LICENSE"
   echo "$commit" > "$to/.commit"
 }
+# One update and one install, also when setting up both the server and the clients.
+linux_packages() {
+  case " $* " in
+    " blood ") command -v clang >/dev/null || packages curl clang gcc; return ;;
+    *" clients "*)
+      set -- pulseaudio pulseaudio-utils libasound2-plugins pipewire pipewire-pulse wireplumber xvfb xdotool \
+        openbox dbus playerctl unzip patchelf clang-19 lld-19 nasm meson ninja-build pkg-config \
+        mesa-vulkan-drivers libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+        libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
+        libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
+        libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev mpv libx11-xcb-dev libfreetype-dev libharfbuzz-dev \
+        libfontconfig-dev fonts-dejavu-core esbuild ;;
+    *) set -- ;;
+  esac
+  packages ffmpeg curl xz-utils clang gcc wrk "$@"
+}
 clients() {
-  packages pulseaudio pulseaudio-utils libasound2-plugins pipewire pipewire-pulse wireplumber xvfb xdotool openbox dbus playerctl unzip patchelf clang-19 lld-19 nasm meson ninja-build pkg-config mesa-vulkan-drivers libvulkan-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
-    libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev \
-    libxcb-xinput-dev libxcb-xkb-dev libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev mpv libx11-xcb-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev fonts-dejavu-core
   fetch https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.0.0/wgpu-linux-x86_64-release.zip cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4 wgpu-29.zip
   # In /usr/local, because Blood lets a downloaded package use only its own headers and the system's.
   if ! cmp -s "$tools/wgpu/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so 2>/dev/null; then
@@ -102,7 +118,7 @@ if [ "$(uname)" = Darwin ]; then
   echo "ready. Now run:  . $tools/env && clients/build.sh ios"
   exit 0
 fi
-if [ "$*" = blood ]; then command -v clang >/dev/null || packages curl clang gcc; else packages ffmpeg curl xz-utils clang gcc wrk; fi
+linux_packages "$@"
 command -v node >/dev/null || { echo 'setup: install Node 22 first' >&2; exit 1; }
 blood
 for what in "$@"; do

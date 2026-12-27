@@ -11,12 +11,16 @@ out="$(cd .. && pwd)/build"
 for what in "$@"; do
   case "$what" in
     web)
-      rm -rf "$out/web.new"; mkdir -p "$out/web.new"
+      rm -rf "$out/web.new"; mkdir -p "$out/web.new/js"
       # Small comes first here: it has to be loaded and compiled before anything shows (PERF-11).
       blood build peebee.web --emit cdylib --opt z --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
-      node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new"
+      # One script until playback. HLS and the Firefox worker load only when needed.
+      node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new/js"
+      cp web/peebee.js web/player.js web/rate.js web/finger.js "$out/web.new/js/"
+      esbuild "$out/web.new/js/peebee.js" --bundle --format=esm --minify --external:./hls.js --outfile="$out/web.new/peebee.js"
+      rm -r "$out/web.new/js"
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
-      cp web/index.html web/peebee.js web/player.js web/finger.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png font/figtree.woff2 "$out/web.new/"
+      cp web/index.html web/stopped.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png font/figtree.woff2 "$out/web.new/"
       cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"; cp font/OFL.txt "$out/web.new/LICENSE-figtree.txt"
       # Browsers that take gzip get these, a third of the size.
       gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"

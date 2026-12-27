@@ -29,6 +29,9 @@ pub struct Recipe {
     pub mp4: bool = false
     /// The picture of a recording is copied, though its pieces begin a little after where the playlist says.
     pub rough: bool = false
+    /// The app may ask for each piece with another `video_rate` (#323), which only our own apps are told, and only when our
+    /// own protocol is on.
+    pub follows: bool = false
 }
 
 /// What an app asks for, apart from what its device can do.
