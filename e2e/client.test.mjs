@@ -53,6 +53,7 @@ class Door {
   /// Stands in for the part of the server that sends reports. `desk` is `{ on, says, got }`: what it answers, and what it was sent.
   async report(req, res) {
     const say = o => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
+    if (this.desk.missing) { res.writeHead(404); return res.end() }
     if (req.method === 'GET') return say({ On: this.desk.on ?? true, To: 'someone/peebee', Token: !!this.desk.token })
     const body = Buffer.concat(await req.toArray()).toString()
     if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
@@ -63,8 +64,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.loses = this.grows = this.desk = null }
-  mend() { this.shut = this.lost = false; this.loses = this.grows = this.dropReply = null }
+  mend() { this.shut = this.lost = false; this.loses = this.grows = this.desk = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -777,13 +777,41 @@ scenario('APP-5301 what a report has in it', async () => {
 })
 scenario('APP-5302 a report that can\'t go out now', async () => {
   const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(WRONG, 'button'); await wrong('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
-  app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen(); await until('the third', () => door.desk.got.length === 3, 10000)
+  app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen()
+  // The third request can reach the server before the app has saved its answer.
+  // Closing in that gap would correctly cause another try on the next start.
+  await until('the third try and the empty outbox', async () => {
+    if (door.desk.got.length !== 3) return false
+    const kept = CLIENT === 'web' ? await app.page.evaluate(() => localStorage.getItem('peebee.kept')) : readFileSync(join(person.home, 'config/peebee/likes.json'), 'utf8')
+    return JSON.parse(kept).unsent.length === 0
+  }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
   // Only GitHub's page is opened.
-  const opened = join(person.home, 'opened'); if (CLIENT === 'web') await app.page.evaluate(() => { window.open = u => { window.opened = u } }); const what = async () => CLIENT === 'web' ? await app.page.evaluate(() => window.opened) : existsSync(opened) ? readFileSync(opened, 'utf8').trim() : undefined
-  if (CLIENT === 'native') { const tools = join(person.home, 'tools'), path = process.env.PATH; mkdirSync(tools); writeFileSync(join(tools, 'xdg-open'), `#!/bin/sh\nprintf %s "$1" >'${opened}'\n`, { mode: 0o755 }); process.env.PATH = `${tools}:${path}`; try { app = await person.reopen() } finally { process.env.PATH = path } }
+  const what = await catchBrowser()
   door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(WRONG, 'button'); await wrong('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
   door.desk.says = { ...later, State: 'Open' }; await app.click(WRONG, 'button'); await wrong('Two'); await app.click('Send', 'button'); await app.see('Open GitHub', { role: 'button' }); await until('the page', async () => await what() === later.Url, 5000)
+})
+async function catchBrowser() {
+  const opened = join(person.home, 'opened'); if (CLIENT === 'web') await app.page.evaluate(() => { window.open = u => { window.opened = u } }); const what = async () => CLIENT === 'web' ? await app.page.evaluate(() => window.opened) : existsSync(opened) ? readFileSync(opened, 'utf8').trim() : undefined
+  if (CLIENT === 'native') { const tools = join(person.home, 'tools'), path = process.env.PATH; mkdirSync(tools); writeFileSync(join(tools, 'xdg-open'), `#!/bin/sh\nprintf %s "$1" >'${opened}'\n`, { mode: 0o755 }); process.env.PATH = `${tools}:${path}`; try { app = await person.reopen() } finally { process.env.PATH = path } }
+  return what
+}
+scenario('APP-5305 a GitHub draft at a Jellyfin stays on the device until Send', async () => {
+  door.desk = TARGET === 'jellyfin' ? null : { missing: true }
+  const what = await catchBrowser(), start = door.log.length, words = 'Jump & pause #2?'
+  await home(); await app.see(WRONG, { role: 'button' }); await app.key('F8'); await wrong(words)
+  assert.equal(await app.find('Let the server send reports by itself'), undefined)
+  await app.click('Show what is sent', 'button'); await app.see('Peebee app 0.1.0')
+  assert.ok(!(await app.text()).join(' ').includes('Page:'))
+  await app.click('Add anonymous technical details'); await app.click('Show what is sent', 'button'); await app.see('Page: home')
+  assert.equal(await what(), undefined)
+  await app.click('Add anonymous technical details'); await app.click('Send', 'button'); await app.see('Almost there')
+  await until('a draft', what, 5000)
+  const url = new URL(await what())
+  assert.equal(url.origin + url.pathname, 'https://github.com/wkrettek/peebee/issues/new')
+  assert.deepEqual([...url.searchParams], [['labels', 'from the app'], ['title', words], ['body', words + '\n\nPeebee app 0.1.0']])
+  assert.deepEqual(door.log.slice(start).filter(l => l.includes('/Peebee/Report')), ['GET /Peebee/Report'])
+  await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })
 })
 scenario('APP-5304 the server\'s token', async () => {
   const SET = 'Let the server send reports by itself', other = (await api.post('/Users/New', { Name: 'urchin', Password: 'Urchin-Pass' })).json; door.desk = { got: [] }
