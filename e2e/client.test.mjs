@@ -464,7 +464,12 @@ unset('APP-1230 someone else made the account', async s => {
 })
 scenario('APP-5320 Home begins with what there is to watch', async () => {
   // Whether faults can be reported is known a little later. Nobody may press the wrong button because of it.
-  door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see(FEEDBACK, { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  door.hold(/\/Peebee\/Report$/); await home()
+  const before = await app.see('Settings', { role: 'button' }), search = await app.see('Search', { role: 'textbox' })
+  door.open(); await app.see(FEEDBACK, { role: 'button' })
+  assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  const box = c => [c.x, c.y, c.w, c.h]
+  assert.deepEqual(box(await app.see('Search', { role: 'textbox' })), box(search))
   for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
   await settings(); for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(USER)
   for (const name of ['Account', 'Server']) await app.see(name, { role: 'heading' })
