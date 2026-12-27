@@ -221,7 +221,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         for d in app.take() {
             match d {
                 .LookAround => places.push(d.clone())
-                .Fetch { within, .. } if within > 0 => places.push(d.clone())
+                .Fetch { method: "GET", within, .. } if within > 0 => places.push(d.clone())
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
                 .Picture { url, whole: true } => look_ahead(want, url, nudges, ends)
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }

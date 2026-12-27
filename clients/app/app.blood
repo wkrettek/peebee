@@ -8,8 +8,8 @@ namespace peebee.app
 @derive(std.Json, Eq, Show)
 pub enum Do {
     /// Make an HTTP request, and answer with [[Event.Reply]] using the same `id`.
-    /// `within` is how many milliseconds it may take, or 0 for as long as usual. Many of those with a
-    /// limit come at once, and none may wait for another.
+    /// `within` is how many milliseconds it may take, or 0 for as long as usual. GETs with a
+    /// limit look for servers. Many come at once, and none may wait for another.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
@@ -192,6 +192,8 @@ enum Want {
     Moved { list: str, to: bool }, MadeList, DeletedList { list: str }
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
+    /// The ordinary news of where the film is, and where somebody just jumped to.
+    Playing, Jumped
     /// Whether the file of an item that can't be played is there.
     There { item: str }
     /// The same, for the item whose page is open.
@@ -611,16 +613,23 @@ fn App.authorization(a: App, key: str) -> str {
 /// Sends a request to the server, with the sign-in if there is one.
 fn App.post(mut a: App, move w: Waiting) {
     let auth = a.authorization(a.me.token)
-    let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() }
-    // Each Progress has the place and both track choices. Of two waiting their turn, only the last
-    // matters. Otherwise a window that closes sends both at once, and the older one may win.
-    if w.path == "/Sessions/Playing/Progress" && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, url, .. } && url.ends_with(w.path) {
+    // A missing answer must not hold up the next place. A jump can go ahead of an ordinary
+    // report. Ignore the old answer so it cannot let another request through too soon.
+    let within: u64 = if w.place() { 300 } else { 0 }
+    let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone(), within }
+    if w.want is .Jumped && a.turn.is_empty() { a.waiting.retain { x => !(x.want is .Playing) } }
+    // Of two places waiting their turn, only the last matters. Otherwise a window that
+    // closes sends both at once, and the older one may win.
+    if w.place() && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, .. } && a.waiting.any({ x => x.id == id && x.place() }) {
         a.waiting.retain { x => x.id != id }
         a.turn.truncate(a.turn.len() - 1)
     }
     if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
     a.waiting.push(w)
 }
+
+/// Just the place. A change of sound or subtitles goes to the same address, but must keep its turn.
+fn Waiting.place(w: Waiting) -> bool { w.want is .Playing | .Jumped }
 
 /// Whether it tells the server about playing, or changes what that leaves behind: a film's end marks it as watched, and
 /// whoever takes that back at once must be heard after it.
@@ -775,7 +784,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
-    if w.want is .Ignored { return }
+    if w.want is .Ignored | .Playing | .Jumped { return }
     if status != 401 { match w.want {
         .Reports => return a.got_reports(status, body)
         .Preview { turn } => return a.got_preview(turn, status, body)
@@ -952,7 +961,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
