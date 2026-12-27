@@ -34,9 +34,13 @@ describe('the film\'s bytes', { concurrency: false }, () => {
   test('APP-3509 each kind of trouble by itself, and all of them at random', async () => {
     for (const f of [mp4, mkv]) await through(f, async door => { right(await jumps(f, `${door.url}/film`, '--jumps 100 --seed 1')); assert.ok(door.log.length <= 101, `${door.log.length} requests for 100 jumps`) })
     // Nor does a press on the slider cost another place in the file, only to find out that no key frame is near enough. Each is the first jump, before anything is here.
-    for (const f of [mp4, mkv]) for (const to of [22_000_000, 37_900_000]) {
+    // With the index at the end, opening the same MP4 can take one request more or less
+    // depending on what came in before the trip to the index. Put it first for this comparison.
+    const front = film('front.mp4', '3M', ['-x264-params', 'nal-hrd=cbr', '-movflags', '+faststart'])
+    for (const f of [front, mkv]) for (const to of [22_000_000, 37_900_000]) {
       const asked = []
       for (const how of ['', ' --loose 1']) await through(f, async door => { right(await jumps(f, `${door.url}/film`, `--jumps 1 --to ${to} --seed 1${how}`)); asked.push(door.log.length) })
+      if (f === front) assert.ok(asked[0] <= 2, `${asked[0]} requests to open and jump`)
       assert.ok(asked[1] <= asked[0], `${asked[1]} requests for a press, and ${asked[0]} for a key`)
     }
     // It goes on from the byte where the line broke, and asks for nothing twice.
