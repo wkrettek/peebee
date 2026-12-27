@@ -3317,7 +3317,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     await stop(); port ||= await freePort(); log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
     const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
   }
-  const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
+  const stop = async () => { if (proc && proc.exitCode === null && proc.signalCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
   after(stop)
   const film = (to, name) => { mkdirSync(join(to, name), { recursive: true }); copyFileSync(file('Red Tide (2019)'), join(to, name, `${name}.mp4`)) }
   test('MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 DIFF-1070 users, limits, sign-ins, passwords and what was watched', async () => {
@@ -3358,6 +3358,17 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     assert.equal((await tv.item(oldTwo)).Id, hidden)
     assert.equal((await tv.item(oldFilm(2))).Id, (await tv.movie('Late')).Id)
     await stop()
+  })
+  test('MOVE-2 the server ends while it moves in', async () => {
+    if (!ours) return
+    // It ends as soon as it has moved in, before its first scan does.
+    const films = join(root, 'cut-films'); film(films, 'One (2001)'); await stop(); log = ''; const begun = start('cut', '--jellyfin', await leave('cut-jellyfin', films)); while (!/moved in/.test(log)) await new Promise(r => setImmediate(r))
+    proc.kill('SIGKILL'); await begun; const said = log, missing = /have not been found/
+    await start('cut'); await until('what is missing', async () => missing.test(said + log), 5000); await start('cut'); await sleep(500); assert.doesNotMatch(log, missing) // sleep: long enough for a scan
+    // This is what is left if it ends when the films are saved, and what was watched isn't theirs yet. No later scan finds anything new.
+    await stop(); const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(join(root, 'cut/peebee.db')); assert.equal(db.prepare('SELECT count(*) n FROM items').get().n, 1)
+    db.exec('DELETE FROM watches'); db.prepare('INSERT INTO awaited(user, path, played, position, plays, favourite, last) VALUES(?, ?, 1, 0, 3, 0, 0)').run(ids.guppy.toLowerCase(), join(films, 'One (2001)/One (2001).mp4')); db.close()
+    await start('cut'); const tv = new Api(`http://127.0.0.1:${port}`, 'tv', token, ids.guppy.toLowerCase()); await until('what was watched', async () => (await tv.movies()).Items[0].UserData.Played, 3000)
   })
   test('MOVE-5 the port that Jellyfin had', async () => {
     if (!ours) return
