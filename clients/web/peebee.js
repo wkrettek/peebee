@@ -91,6 +91,10 @@ const pictures = new Map(), hung = new Map(), sheets = new Map()
 let lastPicture = 0
 // `ICON` in app/look.blood.
 pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
+// What home draws over its wide pictures, which would hide it on the canvas: `SIGN_PLAY` and what follows it in app/home.blood.
+const drawn = (size, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none">${inside}</svg>`)}`
+const signs = [drawn(40, '<circle cx="20" cy="20" r="20" fill="#0f1d1d" opacity=".82"/><path d="M16 12L29 20L16 28Z" fill="#fbebcb"/>'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`))]
+signs.forEach((src, n) => pictures.set(2_000_000_002 + n, Object.assign(new Image(), { src, className: 'sign' })))
 const ahead = new Set()
 function sheet(under, x, y, w, h) {
   const key = (w || h ? `${x} ${y} ${w} ${h}` : '') + under
@@ -108,7 +112,7 @@ function hang(places) {
   for (const { slotId, visible, rect: [x, y, w, h], clip } of places) {
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
-    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src.includes('/Images/Backdrop/') ? 'behind' : '', ...clip)
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src.includes('/Images/Backdrop/') && !picture.src.includes('&wide') ? 'behind' : '', ...clip)
     count.set(slotId, n + 1); left.delete(key)
     let p = hung.get(key)
     if (!p) { p = { img: picture.cloneNode() }; hung.set(key, p) }

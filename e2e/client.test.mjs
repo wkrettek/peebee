@@ -444,15 +444,22 @@ scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
 })
 
 // --- finding something to watch ---------------------------------------------------------------
-scenario('APP-10 home shows only rows that have something', async () => {
+scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', async () => {
   const list = (await api.post('/Playlists', { Name: 'Mine', Ids: [(await movie('Long Drift')).Id], UserId: api.userId })).json.Id
   await home(); await app.see('Recently added', { role: 'heading' })
   assert.equal(await app.find('Continue watching'), undefined); assert.equal(await app.find('Next up'), undefined)
   await app.see('Playlists', { role: 'button' }); assert.equal(await app.find('Collections'), undefined); assert.equal((await api.del(`/Items/${list}`)).status, 204)
   await api.watchTo((await movie('Long Drift')).Id, 100); await api.watched((await api.episodes())[0].Id)
   app = await person.reopen()
-  const rows = []; for (const n of ['Continue watching', 'Next up', 'Recently added']) rows.push((await app.see(n, { role: 'heading' })).y)
+  const rows = []; for (const n of ['Continue watching', 'Recently added', 'Everything']) rows.push((await app.see(n, { role: 'heading' })).y)
   assert.deepEqual(rows, rows.toSorted((a, b) => a - b))
+  // What was begun comes first, then the next episode of the show, which has its own place no more.
+  const names = await app.buttons(), begun = names.indexOf('Go on with Long Drift'), then = names.indexOf('Play Fin Tales S01E02')
+  assert.ok(begun >= 0 && then > begun, names.join()); assert.equal(await app.find('Next up'), undefined)
+  await app.click('Go on with Long Drift', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+  await until('a place after the one it was left at', async () => (await app.position()) >= 98, 10000); await app.key('escape'); await app.see('Continue watching', { role: 'heading' })
+  await app.key('end'); await app.see('Red Tide', { role: 'button' })
+  await app.key('home'); await app.see('Continue watching', { role: 'heading' })
 })
 const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tide']
 scenario('APP-11 a library lists its films by name', async () => {

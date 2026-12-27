@@ -17,7 +17,7 @@ fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.
         if a.lists.contains(id) { list_actions(a, id, t, mut v) }
         v.scroll(id, ui.Box { h: .Fill }) { mut v =>
             if a.shelf("library/$id") is .Some(s) {
-                if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, t, mut v) }
+                if s.items.is_empty() { quiet(mut v, "none", if a.part(id).count() > 0 { "Nothing here matches" } else { "Nothing here yet" }, t) } else { cards(a, "films", s.items, a.from, a.upto, 0, t, mut v) }
             }
         }
     }
@@ -33,8 +33,10 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let listed = a.in_list
     let across = across(scene.vp().w)
-    if a.focus != was || across != a.across {
+    let wide = wide_across(scene.vp().w).0
+    if a.focus != was || across != a.across || wide != a.wide {
         a.across = across
+        a.wide = wide
         a.placed()
     }
     let drifted = a.adrift
@@ -43,12 +45,14 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let (at, tall): (f32, f32) = match a.screen() {
         .Library { id, name: _ } => (scene.scroll_of(ui.key("library").child(id)), LINE_H + GAP)
         .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
+        .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), LINE_H + GAP)
         _ => (0.0, LINE_H + GAP)
     }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / tall).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
-    let upto = line + (scene.vp().h / tall).to_u64() + 6
+    let upto = if a.screen() is .Home { (std.num.max(at + scene.vp().h, 0.0) / tall).to_u64() / 2 * 2 + 4 }
+        else { line + (scene.vp().h / tall).to_u64() + 6 }
     let same = from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
     if same && !a.moved { return redraw }
     a.moved = false
@@ -56,6 +60,7 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     a.from = from
     a.upto = upto
     a.want_posters(a.across)
+    a.need_more()
     !same || redraw
 }
 
@@ -153,7 +158,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
     let add = ui.key("add-library")
-    a.focus == ui.key("home").child("search-box").child("search") || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
+    a.searching() || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
 }
 
 /// Has Enter open the item whose button is `button`, if that has the focus but is out of the window,
@@ -183,12 +188,8 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             for n in AGES { ages.push(list.child("ages").child("up-to-$n")) }
             out.push(ages)
         }
-        .Home => {
-            let rows = ui.key("home").child("rows")
-            if !a.search.value.trim().is_empty() { a.lines_of("found", rows.child("found"), mut out) }
-            else { for key in ["resume", "next", "latest"] { a.lines_of(key, rows.child(key).child("cards"), mut out) } }
-        }
-        .Library { id, name: _ } => a.lines_of("library/$id", ui.key("library").child(id).child("films"), mut out)
+        .Home => out = a.home_lines().0
+        .Library { id, name: _ } => a.lines_of("library/$id", ui.key("library").child(id).child("films"), std.u64.MAX, mut out)
         .Page { id } => for key in ["show/$id", "tracks/$id"] {
             if a.shelf(key) is .Some(s) {
                 let list = page_list().child(if key.starts_with("show/") { "parts" } else { "songs" })
@@ -200,9 +201,9 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
 }
 
 /// The lines of the [[cards]] drawn at `at`.
-fn App.lines_of(a: App, shelf: str, at: ui.Id, mut out: Vec<Vec<ui.Id>>) {
+fn App.lines_of(a: App, shelf: str, at: ui.Id, most: u64, mut out: Vec<Vec<ui.Id>>) {
     let .Some(s) = a.shelf(shelf) else { return }
-    for n in 0..s.items.len() {
+    for n in 0..std.num.min(s.items.len(), most) {
         if n % a.across == 0 { out.push([]) }
         let last = out.len() - 1
         out[last].push(at.index(n / a.across).child(s.items[n].key()).child("card").child("open"))
@@ -248,7 +249,10 @@ fn App.out_of_sight(a: App, scene: ui.Scene<Msg>) -> bool {
 }
 
 fn App.go_far(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    if a.to_end && a.all_laid_out(scene) { a.far = .Some(true) }
     let .Some(end) = std.mem.replace(mut a.far, .None) else { return false }
+    // Whoever goes to the end of everything means the last film, which may still have to be asked for.
+    a.to_end = end && a.screen() is .Home && !a.wholly && a.shelf("all") is .Some(s) && s.items.len() >= FIRST
     let list = a.list()
     let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
     let at = scene.scroll_of(list)
@@ -263,7 +267,11 @@ fn App.show_target(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let at = scene.scroll_of(list)
     // A line of a library that isn't drawn has no place yet, but they are all as high.
     let (y, h) = if a.screen() is .Library { .. } { (a.going_line.to_f32() * (LINE_H + GAP), CARD_H) }
-        else if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) } else { return false }
+        else if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) }
+        else if a.screen() is .Home && films_top(scene) is .Some(top) {
+            let before = a.home_lines().1
+            (top + (a.going_line - std.num.min(before, a.going_line)).to_f32() * (LINE_H + GAP), CARD_H)
+        } else { return false }
     let spare = std.num.min(std.num.max((area.h - h) / 2.0, 0.0), PEEK)
     let by = if y - spare < at { y - spare - at } else { std.num.max(y + h + spare - area.h - at, 0.0) }
     a.focus_y = y
@@ -292,16 +300,23 @@ const KEPT: u64 = 150
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
-    // Those say already how large they are to be.
-    let wide: Vec<str> = []
+    // The full backdrop already has a size.
+    let background = ""
     let size = CARD_W
     let other = ""
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
         .Home => {
-            let keys: Vec<str> = if a.search.value.trim().is_empty() { ["resume", "next", "latest"] } else { ["found"] }
-            for key in keys {
-                if a.shelf(key) is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
+            if !a.search.value.trim().is_empty() {
+                if a.shelf("found") is .Some(s) { for i in s.items { need.push(i.poster.clone()) } }
+            } else {
+                let all = a.going_on()
+                for n in 0..std.num.min(all.len(), a.going_shown(a.wide)) { need.push(all[n].glimpse()) }
+                if a.shelf("latest") is .Some(s) { for n in 0..std.num.min(new_shown(across), s.items.len()) { need.push(s.items[n].poster.clone()) } }
+                if a.shelf("all") is .Some(s) {
+                    let end = std.num.min(a.upto * across, s.items.len())
+                    for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
+                }
             }
         }
         .Library { id, name: _ } => {
@@ -313,18 +328,18 @@ fn App.want_posters(mut a: App, across: u64) {
         .Page { id } => if a.item(id) is .Some(i) {
             if a.large_cover && i.kind is "Movie" | "Episode" | "Series" { size = COVER_W }
             if !i.poster.is_empty() { other = "${i.poster}${a.poster_size(if size == COVER_W { CARD_W } else { COVER_W })}" }
+            background = i.background()
             need.push(i.poster)
-            wide.push(i.wide)
             if a.shelf("show/$id") is .Some(s) {
                 let end = std.num.min(a.upto, s.items.len())
-                for n in std.num.min(a.from, end)..end { wide.push(s.items[n].still.clone()) }
+                for n in std.num.min(a.from, end)..end { need.push(s.items[n].still.clone()) }
             }
         }
     }
     need.retain { p => !p.is_empty() }
     let end = a.poster_size(size)
-    for path in mut need { path.push(end) }
-    for path in wide { if !path.is_empty() { need.push(path.clone()) } }
+    for path in mut need { path.push(if path.contains(WIDE_MARK) { a.wide_size() } else { end }) }
+    if !background.is_empty() { need.push(background) }
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
@@ -374,52 +389,16 @@ fn App.framed(mut a: App, url: str, id: u32) {
 fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     if path.is_empty() { return false }
     let size = if w > CARD_W { COVER_W } else { CARD_W }
-    let picture = a.pictures.get_cloned(if path.contains("&fill") { path.clone() } else { "$path${a.poster_size(size)}" })
+    let picture = a.pictures.get_cloned("$path${if path.contains(WIDE_MARK) { a.wide_size() } else { a.poster_size(size) }}")
     // Keep showing the poster while the other size arrives, including after a resize.
-    if !(picture is .Some(.Here(_))) {
+    if !(picture is .Some(.Here(_))) && !path.contains(WIDE_MARK) {
         let other = if size == COVER_W { CARD_W } else { COVER_W }
         picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
     }
     let .Some(.Here(id)) = picture else { return false }
-    if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image("poster", ui.Size { w, h }, ui.ImageId { raw: id }) }
+    if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius: ROUND - 2.0 })) }
     v.decorative()
     true
-}
-
-fn search_box(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.col("search-box", ui.Box { max_w: 340.0, gap: 6.0 }) { mut v =>
-        caption(mut v, "search-is", "Search", t)
-        v.text_field("search", "Search", a.search, field(a.search, t, mut v), { move c => .Search(move c) })
-    }
-    if !a.search.value.is_empty() { v.key(.Escape, ui.Mods {}, .StopSearching) }
-}
-
-/// What home has below the search box: what was found, or the rows that have something in them.
-fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.scroll("rows", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
-        if !a.search.value.trim().is_empty() {
-            if a.shelf("found") is .Some(s) {
-                if !s.items.is_empty() { cards(a, "found", s.items, 0, std.u64.MAX, t, mut v) }
-                else if a.found_for == a.search.value.trim() {
-                    quiet(mut v, "none", "Nothing found", t)
-                    v.describe(0, STATUS)
-                }
-            }
-        } else {
-            row_of(a, "resume", "Continue watching", t, mut v)
-            row_of(a, "next", "Next up", t, mut v)
-            row_of(a, "latest", "Recently added", t, mut v)
-        }
-    }
-}
-
-fn row_of(a: App, key: str, words: str, t: ui.Theme, mut v: ui.View<Msg>) {
-    let .Some(s) = a.shelf(key) else { return }
-    if s.items.is_empty() { return }
-    v.col(key, ui.Box { gap: 12.0, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 12.0, specified: true } }) { mut v =>
-        heading(mut v, "title", words)
-        cards(a, "cards", s.items, 0, std.u64.MAX, t, mut v)
-    }
 }
 
 /// A line that isn't a control or a heading.
@@ -427,14 +406,14 @@ fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { say(mut v, ke
 
 /// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn,
 /// and the one with the focus.
-fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, t: ui.Theme, mut v: ui.View<Msg>) {
+fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, t: ui.Theme, mut v: ui.View<Msg>) {
     let across = across(v.width())
     let lines = (items.len() + across - 1) / across
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
     let drawn: Vec<u64> = []
-    let held = a.focus_line
-    let apart = a.in_list && held < lines && (held < first || held >= last)
+    let held = a.focus_line - std.num.min(before, a.focus_line)
+    let apart = a.in_list && a.focus_line >= before && held < lines && (held < first || held >= last)
     if apart && held < first { drawn.push(held) }
     for line in first..last { drawn.push(line) }
     if apart && held >= last { drawn.push(held) }

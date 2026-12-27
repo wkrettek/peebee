@@ -27,10 +27,12 @@ pub struct Item {
     parts: i64 = 0
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
-    /// The wide picture behind its page, and the one of an episode in its show's list. Both say how large.
+    /// The wide picture behind its page, and the one of an episode in its show's list.
     wide: str = "", still: str = ""
     /// Where an episode is in its season.
     number: Option<i64> = .None
+    /// Where an episode is in its show, as S1 E3.
+    spot: str = ""
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -137,17 +139,32 @@ fn item_in(v: std.json.Value) -> Item {
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
     if i.kind == "Episode" {
-        if number(v, "IndexNumber") > 0 { i.number = .Some(number(v, "IndexNumber")) }
-        if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&fillWidth=320&fillHeight=180&quality=85" }
+        if number(v, "IndexNumber") > 0 {
+            i.number = .Some(number(v, "IndexNumber"))
+            i.spot = "S${number(v, "ParentIndexNumber")} E${number(v, "IndexNumber")}"
+        }
+        if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&wide" }
     }
     let (from, first) = if first_of(v, "BackdropImageTags") is .Some(tag) { (i.id.clone(), tag) } else { (text(v, "ParentBackdropItemId"), first_of(v, "ParentBackdropImageTags") ?? "") }
-    if !from.is_empty() && !first.is_empty() { i.wide = "/Items/$from/Images/Backdrop/0?tag=$first&fillWidth=1280&fillHeight=720&quality=80" }
+    if !from.is_empty() && !first.is_empty() { i.wide = "/Items/$from/Images/Backdrop/0?tag=$first" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }
 
 fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
 
+
+/// The same backdrop at two sizes. Only the larger one goes behind the page.
+fn Item.background(i: Item) -> str {
+    if i.wide.is_empty() { "" } else { "${i.wide}&fillWidth=1280&fillHeight=720&quality=80" }
+}
+
+/// Home shares an episode's still and the list's poster cache when a backdrop is missing.
+fn Item.glimpse(i: Item) -> str {
+    if !i.wide.is_empty() { "${i.wide}&wide" }
+    else if !i.still.is_empty() { i.still.clone() }
+    else { i.poster.clone() }
+}
 
 fn Item.watch(mut i: Item, u: std.json.Value) {
     i.played = truth(u, "Played")
@@ -273,7 +290,9 @@ fn App.enter(mut a: App) {
             a.ask_reports()
             a.ask_for("resume", "/UserItems/Resume?$user&limit=12&mediaTypes=Video")
             a.ask_for("next", "/Shows/NextUp?$user&limit=12&enableResumable=false")
-            a.ask_for("latest", "/Items/Latest?$user&limit=24")
+            // Jellyfin counts episodes here before it puts them together into shows, so one new season would fill 24.
+            a.ask_for("latest", "/Items/Latest?$user&limit=100")
+            a.ask_everything()
             if !a.search.value.trim().is_empty() {
                 a.found_for = ""
                 a.look()

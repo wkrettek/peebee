@@ -289,6 +289,8 @@ pub enum Msg {
     Only(Only)
     /// Shows the genres from this line on.
     MoreGenres(u64)
+    /// Shows all that can be gone on with.
+    MoreToGoOn
     /// Turns a flag of an item over.
     Flip { id: str, what: Flag }
     /// Brings back the place in a film that the last press lost.
@@ -404,6 +406,10 @@ pub struct App {
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side.
     across: u64 = 1
+    /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
+    wide: u64 = 1, more: bool = false, wholly: bool = false
+    /// Set while the list has to go to its end once all films are in.
+    to_end: bool = false
     pub player: Player = Player {}
     /// What this person likes in the player, and whether the sound is off for now.
     pub likes: Likes = Likes {}, pub muted: bool = false
@@ -670,6 +676,8 @@ fn App.leave(mut a: App, note: str) {
     a.invite = Invite {}
     a.report = Complaint {}
     a.ours = false
+    a.more = false
+    a.wholly = false
     a.first = false
     a.finding = false
     a.looking = false
@@ -1074,6 +1082,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SortBy { by, down } => a.sort_by(by, down)
         .Only(what) => a.show_part(what)
         .MoreGenres(line) => a.more_genres = line
+        .MoreToGoOn => {
+            a.more = true
+            a.moved = true
+        }
         .Flip { id, what } => a.flip(id, what)
         .Undo => a.undo()
         .Play { id, from } => if !(a.screen() is .Player) { a.play(id, from.to_f64() / 10000000.0) }

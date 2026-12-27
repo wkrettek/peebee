@@ -47,7 +47,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
     let list = i.kind is "Series" | "MusicAlbum"
     let above = if wide && !list { std.num.max((v.height() - 540.0) * 0.38, 0.0) } else { 0.0 }
     let tint = ui.Color.over_srgb(t.bg, paint(PLATE), 0.24)
-    let behind = a.pictures.get_cloned(i.wide)
+    let behind = a.pictures.get_cloned(i.background())
     // In a browser that picture is under the canvas, so nothing may be painted over it here.
     let page = v.style(if !(behind is .Some(.Here(_))) { ui.Style { gradient: .Some(ui.Gradient { from: tint, to: t.bg, vertical: true }) } } else { ui.Style { bg: .Some(if a.host.overlays { ui.Color.clear() } else { t.bg }) } })
     v.stack("page", ui.Box { h: .Fill, style: page }) { mut v =>
