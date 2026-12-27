@@ -58,7 +58,7 @@ class Door {
     if (req.method === 'GET') return say({ On: this.desk.on ?? true, To: 'someone/peebee', Token: !!this.desk.token })
     const body = Buffer.concat(await req.toArray()).toString()
     if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
-    if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: `This goes out\n${body}` })
+    if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: this.desk.preview ?? `This goes out\n${body}` })
     this.desk.got.push(body); say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
   }
   /// Keeps requests whose address looks like this waiting, until `open`.
@@ -289,7 +289,8 @@ if (CLIENT === 'native') {
     await home(); await settings(); await app.click('Switch server', 'button')
     await app.see('Saved servers')
     const address = door.url.slice(7)
-    const chosen = await until('this server', async () => (await app.buttons()).find(n => n.includes(address) && !n.startsWith('Remove')))
+    // It goes by its address until it has said its name.
+    const chosen = await until('this server by its name', async () => (await app.buttons()).find(n => n.includes(address) && !n.startsWith('Remove') && !n.startsWith(address.split(':')[0])))
     const remove = await until('a separate remove action', async () => (await app.buttons()).find(n => n.startsWith('Remove') && n.includes(address)))
     await app.resize(480, 640)
     const server = await app.see(chosen, { role: 'button' }), button = await app.see(remove, { role: 'button' })
@@ -1083,6 +1084,23 @@ scenario('APP-5301 what a report has in it', async () => {
   // It stays ticked.
   await app.click('Close', 'button'); await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); assert.equal(JSON.parse(door.desk.got[1]).Details, true)
 })
+scenario('APP-5301 the last line of a long preview is in reach', async () => {
+  door.desk = { got: [], preview: 'I went back ten seconds and the picture caught up. '.repeat(25) + 'Finished.' }
+  await home(); await app.see(FEEDBACK, { role: 'button' }); await app.key('F8'); await feedbackForm('Look')
+  const [w, h] = CLIENT === 'web' ? [320, 568] : [480, 640]
+  await app.resize(w, h)
+  const cancel = await app.see('Cancel', { role: 'button' })
+  assert.ok(cancel.x >= 0 && cancel.x + cancel.w <= w, 'all of Cancel fits')
+  await app.click('Show what is sent', 'button'); await app.see('A report')
+  near((await app.see('Cancel', { role: 'button' })).y, cancel.y, 1, 'preview leaves the buttons in place')
+  if (CLIENT === 'web') {
+    for (let n = 0; n < 3; n++) await app.touch([{ x: 160, y: h - 40 }, { x: 160, y: 40 }])
+  } else app.x11('mousemove', 240, h - 40, 'click', '--repeat', 24, '--delay', 25, 5)
+  await until('the last words on screen', async () => (await app.controls()).some(c =>
+    c.name.endsWith('Finished.') && c.h > 0 && c.y >= 0 && c.y + c.h <= h), 5000)
+  await app.key('escape'); await app.see('Movies', { role: 'button' })
+  assert.deepEqual(door.desk.got, [])
+})
 scenario('APP-5302 a report that can\'t go out now', async () => {
   const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(FEEDBACK, 'button'); await feedbackForm('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
   app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen()
@@ -1131,6 +1149,16 @@ scenario('APP-5304 the server\'s token', async () => {
     await app.see(QUESTION, { role: 'textbox' }); assert.equal(door.desk.token, undefined)
     await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
     await app.click('Save', 'button'); await app.see('The server sends reports by itself now.'); assert.equal(door.desk.token, 'github_pat_11SECRET')
+    await app.click('Change how reports are sent', 'button'); await app.see('Remove the token', { role: 'button' })
+    const [w, h] = CLIENT === 'web' ? [320, 568] : [480, 640]
+    await app.resize(w, h)
+    // The browser can clip the exposed bounds to the viewport. Check against the form itself.
+    const field = await app.see('GitHub token', { role: 'textbox' })
+    for (const name of ['Save', 'Remove the token', 'Cancel']) {
+      const c = await app.see(name, { role: 'button' })
+      assert.ok(c.x >= field.x - 1 && c.y >= 0 && c.x + c.w <= field.x + field.w + 1 && c.y + c.h <= h, `${name} fits the form at ${w} × ${h}`)
+    }
+    await app.click('Cancel', 'button'); await app.see('Change how reports are sent', { role: 'button' })
     await app.click('Change how reports are sent', 'button'); await app.click('Remove the token', 'button'); await app.see('The server has no token any more.'); assert.equal(door.desk.token, ''); await app.see(SET, { role: 'button' }); await app.click('Cancel', 'button')
     await out(); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(FEEDBACK, 'button'); await feedbackForm(); assert.equal(await app.find(SET), undefined)
   } finally { await api.del(`/Users/${other.Id}`) }
