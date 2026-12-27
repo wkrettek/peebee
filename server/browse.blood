@@ -133,9 +133,10 @@ priv fn shelf(a: peebee.Ask, st: peebee.State) -> Option<peebee.Answer> fails { 
     }
     if !ours { return .None }
     let term = term(a)
-    // Nobody can watch or like a list as such.
     let narrow = Narrow.of(a, st.secret)?
-    if narrow.none || narrow.credits() || peebee.watch.Wanted.of(a).any() { found = [] }
+    if narrow.none || narrow.credits() { found = [] }
+    let state = peebee.watch.Wanted.of(a)
+    if state.any() { found.retain { l => state.has_list(l, user, st) } }
     found.retain { l => peebee.names.fold(l.name).contains(term) }
     found.sort_by { x, y => peebee.names.sort_name(x.name).cmp(peebee.names.sort_name(y.name)) }
     if a.q_all("sortOrder").any({ o => std.text.ascii_lower_str(o).starts_with("desc") }) { found.reverse() }
@@ -248,14 +249,17 @@ priv struct Narrow {
     overview: Option<bool> = .None, words: Option<bool> = .None, poster: bool = false, shows: Vec<peebee.Shows> = []
     sounds: Vec<str> = [], tongues: Vec<str> = []
     since: i64 = 0
+    /// What was said about it: any of these tags, ratings and states of a show, and from when to when it came out.
+    tags: Vec<str> = [], rated: Vec<str> = [], states: Vec<str> = []
+    rating: Option<bool> = .None, liked: Option<f64> = .None, out_from: Option<i64> = .None, out_to: Option<i64> = .None
 }
 
 /// Lists can be narrowed by these, and nothing here has any of them yet. Asked for one, a list is empty.
-/// Jellyfin follows some others only in name, so those are left out: `albums`, `personTypes`,
-/// `minCriticRating`, `minOfficialRating`, `maxOfficialRating` and `hasParentalRating`.
-priv const UNKNOWN: [str; 11] = ["tags", "artists", "artistids", "albumartistids", "contributingartistids", "albumids", "officialratings", "mincommunityrating", "minpremieredate", "maxpremieredate", "seriesstatus"]
+/// No app asks for some others, so those are left out: `albums`, `minCriticRating`, `minOfficialRating`,
+/// `maxOfficialRating` and `hasParentalRating`.
+priv const UNKNOWN: [str; 5] = ["artists", "artistids", "albumartistids", "contributingartistids", "albumids"]
 /// The same for questions with yes or no: nothing is, so "no" is everything.
-priv const NEVER: [str; 17] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasofficialrating", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
+priv const NEVER: [str; 16] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
 priv fn listed_in(names: [str], name: str) -> bool {
     for n in names { if n == name { return true } }
     false
@@ -311,6 +315,13 @@ priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee
             "is4k" => w.uhd = .Some(v.eq_ignore_ascii_case("true"))
             "indexnumber" => w.number = .Some(number(v)?)
             "parentindexnumber" => w.season = .Some(number(v)?)
+            "tags" => for t in v.split("|") { w.tags.push(t.trim()) }
+            "officialratings" => for t in v.split("|") { w.rated.push(t.trim()) }
+            "seriesstatus" => w.states = a.q_all(k)
+            "hasofficialrating" => w.rating = .Some(v.eq_ignore_ascii_case("true"))
+            "mincommunityrating" => w.liked = .Some(std.num.parse_f64(v) catch { _ => fail peebee.Refuse { status: 400 } })
+            "minpremieredate" => w.out_from = .Some(peebee.moment(v)?)
+            "maxpremieredate" => w.out_to = .Some(peebee.moment(v)?)
             "hasoverview" => w.overview = .Some(v.eq_ignore_ascii_case("true"))
             "hassubtitles" => w.words = .Some(v.eq_ignore_ascii_case("true"))
             "audiolanguages" => w.sounds = tongues(a.q_all(k))
@@ -384,6 +395,17 @@ priv fn Narrow.has(w: Narrow, n: u64, st: peebee.State) -> bool {
     if !w.sounds.is_empty() && !any_file(i, st, { f => has_track(f, "Audio", w.sounds) }) { return false }
     if !w.tongues.is_empty() && !any_file(i, st, { f => has_track(f, "Subtitle", w.tongues) }) { return false }
     if (w.poster || !w.shows.is_empty()) && !(w.poster && (!i.poster.is_empty() || i.still)) && !i.images.any({ p => w.shows.contains(p.kind) }) { return false }
+    if !w.tags.is_empty() && !i.tags().any({ t => w.tags.any({ x => x.eq_ignore_ascii_case(t) }) }) { return false }
+    if !w.rated.is_empty() || w.rating is .Some(_) {
+        let r = peebee.dto.rating(i, st)
+        if !w.rated.is_empty() && !w.rated.contains(r) || w.rating == .Some(r.is_empty()) { return false }
+    }
+    if !w.states.is_empty() && !w.states.any({ x => x.eq_ignore_ascii_case(i.word("Status")) }) { return false }
+    if w.liked is .Some(least) && !(i.said("CommunityRating") is .Some(n) && (std.num.parse_f64(n) ?? -1.0) >= least) { return false }
+    if w.out_from is .Some(_) || w.out_to is .Some(_) {
+        let day = peebee.moment(i.word("PremiereDate")) ?? return false
+        if day < (w.out_from ?? day) || day > (w.out_to ?? day) { return false }
+    }
     if w.since > 0 && std.num.max(i.added, i.modified) < w.since { return false }
     if !i.sort.starts_with(w.starts) || i.sort < w.from || (!w.below.is_empty() && i.sort >= w.below) { return false }
     !w.but.contains(i.id)
@@ -477,9 +499,17 @@ priv fn inside(a: peebee.Ask, l: peebee.lists.List, user: peebee.Id, st: peebee.
         st.leave_seen(user, mut out)
     } else { out.retain { n => kinds.contains(st.items[n].kind) && st.items[n].search.contains(term) } }
     out.retain { n => narrow.has(n, st) && (!state.any() || state.has(st.items[n], user, st)) }
-    if !a.q_all("sortBy").is_empty() { sort(a, mut out, out.len(), term, user, st) } else if l.set { rank(mut out, out.len(), [(.Year, false)], 0, user, st) }
+    if !a.q_all("sortBy").is_empty() { sort(a, mut out, out.len(), term, user, st) } else if l.set {
+        // By year, and those of one year as somebody put them in.
+        let at: Map<peebee.Id, i64> = Map.new()
+        for i in l.items { if peebee.Id.parse(i) is .Some(id) && !at.contains(id) { at.insert(id, at.len().to_i64()) } }
+        out.sort_by { x, y => (st.items[x].year ?? 0).cmp(st.items[y].year ?? 0).then_with({ => put_at(at, st.items[x]).cmp(put_at(at, st.items[y])) }) }
+    }
     out
 }
+
+/// Where an item was put in a collection. An episode is where its show is.
+priv fn put_at(at: Map<peebee.Id, i64>, i: peebee.Item) -> i64 { at.get_cloned(i.id) ?? at.get_cloned(i.series ?? i.id) ?? 0 }
 
 /// What a list can be sorted by.
 @derive(Copy)
@@ -609,6 +639,8 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     let hides = if st.user(me) is .Some(u) { u.prefers.hide_played } else { true }
     let seen: Option<bool> = if a.q("isPlayed") is .Some(v) && !v.is_empty() { .Some(v.eq_ignore_ascii_case("true")) } else if hides { .Some(false) } else { .None }
     let found: Vec<u64> = []
+    // How many new episodes a show has. Apps write it on the poster.
+    let fresh: Map<peebee.Id, i64> = Map.new()
     for n in st.made.latest() {
         if found.len() >= limit { break }
         let i = st.items[n]
@@ -625,13 +657,17 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
         if !shows { continue }
         let new: Vec<u64> = []
         for p in st.watch_order(i.id) { if fits(st.items[p].id, seen, me, st) { new.push(p) } }
-        if new.len() > 1 && grouped { found.push(n) } else { found.append_copy(new) }
+        if new.len() > 1 && grouped {
+            found.push(n)
+            fresh.insert(i.id, new.len().to_i64())
+        } else { found.append_copy(new) }
     }
     if found.len() > limit { found = found.slice(0, limit) }
     // By itself an episode may be older than its show's newest.
     if !grouped { found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) } }
     let user = a.user()?.id
     let d = wanted(a, user, st)
+    d.fresh = fresh
     let j = peebee.J.new()
     j.open("[")
     items(mut j, found, user, mut st, d)

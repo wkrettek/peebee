@@ -81,8 +81,10 @@ const SHOWS = {
 const put = f => { mkdirSync(dirname(f), { recursive: true }); copyFileSync(clip, f) }
 const kinds = { Films: [FILMS, 'movies'], Shows: [SHOWS, 'tvshows'] }
 if (mode === 'names') kinds.Mixed = [{ film: FILMS['as the guide says'], loose: FILMS.loose, series: SHOWS['as the guide says'] }, 'mixed']
+/// While Peebee watches, each library has a second folder, as on another drive, where a show can have more of its episodes.
+const DRIVES = mode === 'watch' ? ['', ' 2'] : ['']
 /// Makes one case in `lib` and says what it is.
-function grow(lib, lead) { const all = kinds[lead][0], habit = pick(Object.keys(all)), files = [...new Set(all[habit](title(), year(), pick(EXT)))]; for (const f of files) put(join(lib, lead, f)); return { lead, habit, files } }
+function grow(lib, lead, drive = '') { const all = kinds[lead][0], habit = pick(Object.keys(all)), files = [...new Set(all[habit](title(), year(), pick(EXT)))]; for (const f of files) put(join(lib, lead + drive, f)); return { lead: lead + drive, habit, files } }
 
 const servers = []
 async function serve(target) {
@@ -101,7 +103,7 @@ async function listed({ api }, lib) {
   return out
 }
 const idle = async s => (await s.api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle')
-const libraries = async (s, lib, watched) => { for (const [n, [, kind]] of Object.entries(kinds)) { const a = await addLibrary(s.api, n, kind, join(lib, n), watched); if (a.status !== 204) throw Error(`adding ${n}: ${a.status}`) } }
+const libraries = async (s, lib, watched) => { for (const [n, [, kind]] of Object.entries(kinds)) { const a = await addLibrary(s.api, n, kind, join(lib, n), watched); if (a.status !== 204) throw Error(`adding ${n}: ${a.status}`); for (const d of DRIVES.slice(1)) { const b = await s.api.post('/Library/VirtualFolders/Paths?refreshLibrary=false', { Name: n, PathInfo: { Path: join(lib, n + d) } }); if (b.status !== 204) throw Error(`adding a folder to ${n}: ${b.status}`) } } }
 /// Scans, and waits until the list stays the same.
 async function scanned(s, lib) {
   await s.api.post('/Library/Refresh'); const step = s.target === 'jellyfin' ? 1500 : 60; let last = '', same = 0
@@ -134,30 +136,42 @@ const suffix = p => { const e = extname(p); return EXT.includes(e.slice(1)) ? `.
 const disk = d => { try { return JSON.stringify(readdirSync(d)) } catch (e) { return e.code } }
 /// What may stay listed though it isn't there: films behind a link that leads nowhere (DIFF-18), and in a folder that is now empty, as when a drive isn't mounted (LIB-9).
 function kept(lib, p) { for (let d = p; d.includes('/'); d = dirname(d)) { const at = join(lib, d); try { if (lstatSync(at).isSymbolicLink() && !existsSync(at)) return true; if (d !== p && existsSync(at)) return !readdirSync(at).length } catch {} } return false }
+/// The episodes of a show that a fresh server doesn't list. While one of them is kept like that, so is its show.
+const episodes = (now, right, show) => show.kind !== 'Series' ? [] : [...now].filter(([p, i]) => i.show === show.name && !right.has(p)).map(([p]) => p)
 async function watch() {
   const [seen, fresh] = [await serve('peebee'), await serve('peebee')], lib = join(root, 'w'), aside = join(root, 'aside'); mkdirSync(aside)
-  for (const n of Object.keys(kinds)) { mkdirSync(join(lib, n), { recursive: true }); for (let i = 0; i < 8; i++) grow(lib, n) }
+  for (const n of Object.keys(kinds)) for (const d of DRIVES) { mkdirSync(join(lib, n + d), { recursive: true }); for (let i = 0; i < 5; i++) grow(lib, n, d) }
   // A library that empties keeps its films (LIB-9), so each has one that nobody touches.
-  const stay = ['Films/Anchor (2000)/Anchor (2000).mkv', 'Shows/Anchor/Season 1/Anchor S01E01.mkv']; for (const f of stay) put(join(lib, f))
+  const stay = DRIVES.flatMap((d, i) => [`Films${d}/Anchor ${i} (2000)/Anchor ${i} (2000).mkv`, `Shows${d}/Anchor ${i}/Season 1/Anchor ${i} S01E01.mkv`]); for (const f of stay) put(join(lib, f))
   await libraries(seen, lib, true); await scanned(seen, lib)
   const did = []
   for (const end = Date.now() + seconds * 1000; Date.now() < end; rounds++) {
     did.push(`-- round ${rounds}`); const some = f => pick(below(lib).filter(e => e.path.includes('/') && !e.path.includes('Anchor') && (!f || f(e))))
     const to = p => { let q = p; while (existsSync(join(lib, q))) q = p.replace(/(\.\w+)?$/, ` ${used++}$1`); return q }
     const steps = {
-      add: () => { const c = grow(lib, pick(['Films', 'Shows'])); return c.files.map(f => join(c.lead, f)).join(' | ') },
+      add: () => { const c = grow(lib, pick(['Films', 'Shows']), pick(DRIVES)); return c.files.map(f => join(c.lead, f)).join(' | ') },
       remove: () => { let { path } = some(); rmSync(join(lib, path), { recursive: true }); while (dirname(path).includes('/') && !readdirSync(join(lib, dirname(path))).length) { path = dirname(path); rmSync(join(lib, path), { recursive: true }) } return path },
       rename: () => { const { path, folder } = some(e => !e.link), n = pick([title(), `${title()} (${year()})`, `S01E${two(random(30))}`, 'Season 3', 'extras', '.hidden']), q = to(join(dirname(path), folder ? n : `${n}${suffix(path)}`)); renameSync(join(lib, path), join(lib, q)); return `${path} -> ${q}` },
       move: () => { const { path } = some(), dir = some(e => e.folder && !`${e.path}/`.startsWith(`${path}/`)); if (!dir) return 'nothing'; const q = to(join(dir.path, path.split('/').at(-1))); renameSync(join(lib, path), join(lib, q)); return `${path} -> ${q}` },
       'take away': () => { const { path } = some(e => !e.link); renameSync(join(lib, path), join(aside, `${used++}${suffix(path)}`)); return path },
-      'bring in': () => { const [f] = readdirSync(aside); if (!f) return 'nothing'; const folder = statSync(join(aside, f)).isDirectory(), q = to(join(pick(['Films', 'Shows']), folder ? title() : `${title()}${suffix(f)}`)); renameSync(join(aside, f), join(lib, q)); return q },
+      'bring in': () => { const [f] = readdirSync(aside); if (!f) return 'nothing'; const folder = statSync(join(aside, f)).isDirectory(), q = to(join(pick(['Films', 'Shows']) + pick(DRIVES), folder ? title() : `${title()}${suffix(f)}`)); renameSync(join(aside, f), join(lib, q)); return q },
+      // Part of a show on the other drive, or a show that is only called the same.
+      split: () => {
+        const shows = below(lib).filter(e => e.folder && !e.link && /^Shows( 2)?\/[^/]+$/.test(e.path) && !e.path.includes('Anchor')); if (!shows.length) return 'nothing'
+        const { path } = pick(shows), [drive, name] = path.split('/'), other = drive === 'Shows' ? 'Shows 2' : 'Shows', bare = name.replace(/ \(\d{4}\)$/, '')
+        const as = pick([name, name, name.toLowerCase(), bare, `${bare} (${year()})`]), files = below(join(lib, path)).filter(e => !e.folder && !e.link); if (!files.length) return 'nothing'
+        const f = pick(files).path, q = join(other, as, f); mkdirSync(dirname(join(lib, q)), { recursive: true }); if (maybe(2)) renameSync(join(lib, path, f), join(lib, q)); else put(join(lib, q.replace(/(\d)(\.\w+)$/, (_, d, e) => `${9 - d}${e}`)))
+        return `${path}/${f} -> ${q}`
+      },
+      // A drive isn't mounted, and a moment later it is.
+      unmount: () => { const d = pick(DRIVES.slice(1).flatMap(d => [`Films${d}`, `Shows${d}`]).concat('Films', 'Shows')); renameSync(join(lib, d), join(root, 'away')); mkdirSync(join(lib, d)); const back = () => { rmSync(join(lib, d), { recursive: true }); renameSync(join(root, 'away'), join(lib, d)) }; const end = Date.now() + 300 + random(1200); while (Date.now() < end); back(); return d },
       replace: () => { const f = some(e => !e.folder && !e.link); copyFileSync(clip, join(lib, f.path)); return f.path },
       link: () => { const f = some(e => e.folder), q = to(join(f.path.split('/')[0], title())); symlinkSync(join(lib, f.path), join(lib, q)); return `${q} => ${f.path}` },
       subtitle: () => { const f = some(e => !e.folder && !e.link), q = f.path.replace(/\.\w+$/, '.en.srt'); writeFileSync(join(lib, q), '1\n00:00:00,100 --> 00:00:00,900\nHello\n'); return q },
     }
     for (let n = 1 + random(6); n > 0; n--) { const what = pick(Object.keys(steps)); let how; try { how = steps[what]() } catch (e) { how = `(${e.code ?? e.message})` } did.push(`${what} ${how}`); cases++; if (maybe(3)) await sleep(random(1500)) }
     await libraries(fresh, lib, false); const right = await scanned(fresh, lib); let now, wrong
-    for (const until = Date.now() + 12000; ;) { now = await listed(seen, lib); wrong = [...new Set([...right.keys(), ...now.keys()])].filter(p => line(right.get(p)) !== line(now.get(p)) && !(!right.has(p) && kept(lib, p))); if (!wrong.length || Date.now() > until) break; await sleep(100) }
+    for (const until = Date.now() + 12000; ;) { now = await listed(seen, lib); wrong = [...new Set([...right.keys(), ...now.keys()])].filter(p => line(right.get(p)) !== line(now.get(p)) && !(!right.has(p) && (kept(lib, p) || episodes(now, right, now.get(p)).some(e => kept(lib, e))))); if (!wrong.length || Date.now() > until) break; await sleep(100) }
     if (wrong.length) { report(`round ${rounds}`, `Round ${rounds}:\n${did.map(d => `   ${d}`).join('\n')}\n${wrong.map(p => `   ${p}\n      fresh:   ${line(right.get(p))}\n      watched: ${line(now.get(p))}\n      on disk: ${disk(join(lib, dirname(p)))}`).join('\n')}`); await scanned(seen, lib); const l = await listed(seen, lib); console.log(`\nAfter a scan that was asked for: ${wrong.every(p => line(right.get(p)) === line(l.get(p))) ? 'right' : 'still wrong'}`); return }
         for (const n of Object.keys(kinds)) await fresh.api.del(`/Library/VirtualFolders?name=${n}&refreshLibrary=false`)
   }

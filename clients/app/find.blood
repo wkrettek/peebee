@@ -180,6 +180,8 @@ fn App.nearby(mut a: App, addresses: Vec<str>) {
 fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
     let got = server_in(address, status, body)
     if round == 0 {
+        // Nobody, or another server, is where the one was that this sign-in is from.
+        if address == a.me.server && !(got is .Some(f) && a.servers.matches(a.me, f)) { a.known = false }
         if got is .Some(f) { note_down(mut a.near, f) }
         return
     }
@@ -203,6 +205,8 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                     a.servers.saved[old].title = a.found[n].name.clone()
                     a.servers.saved[old].version = a.found[n].version.clone()
                 }
+                // The question whether to remove it stays about the same server.
+                if a.servers.removing == a.me.server { a.servers.removing = a.found[n].address.clone() }
                 a.me.server = a.found[n].address.clone()
                 a.server.set(a.me.server)
                 a.picked = a.me.server.clone()

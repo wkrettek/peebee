@@ -1,13 +1,13 @@
 // A real app and a real server, with a bad line between them: answers that stop half way, come late or never,
 // lie about their length or their place in a film, or are something else altogether.
-//   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only 'half way'] [--film]
+//   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only 'half way'] [--film]      (TARGET=jellyfin to use real Jellyfin as its server)
 // With --film somebody stays in a converted film with subtitles, and only its pieces, subtitles and pictures are spoilt.
 // Somebody presses whatever is on the screen meanwhile. The app has to stay open and show something, and once
 // the line is good again, it has to work as if nothing had been.
 import http from 'node:http'
 
 const what = process.argv[2] === 'native' ? 'native' : 'web'
-process.env.CLIENT = what; process.env.TARGET = 'peebee'
+process.env.CLIENT = what; process.env.TARGET ||= 'peebee'
 const { PASS, USER, readyServer, sleep } = await import('../lib.mjs')
 const { Person } = await import('../clients.mjs')
 
@@ -63,7 +63,8 @@ while (Date.now() < end && finds < 5) {
   rounds++; did.length = 0; bad = 0
   person = new Person(url); let app
   try {
-    app = await person.open(); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
+    app = await person.open(); app.ctx?.on('page', p => p.close().catch(() => {})) // GitHub's page would lie over the app.
+    await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
     bad = pick([2, 4, 10])
     if (inFilm) {
       await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Deep Trench', 'button'); await app.click('Play', 'button'); await sleep(pick([300, 3000]))
@@ -86,7 +87,7 @@ while (Date.now() < end && finds < 5) {
     for (let n = 0; !inFilm && n < 25 && Date.now() < until; n++) {
       await app.check()
       const all = await app.controls(); if (!all.length) { wrong('nothing on the screen'); break }
-      const some = all.filter(c => c.role === 'button' && !c.disabled && c.name !== 'Sign out' && c.x >= 0 && c.y >= 0 && c.x + c.w <= 1280 && c.y + c.h <= 720 && c.w > 0)
+      const some = all.filter(c => c.role === 'button' && !c.disabled && c.name !== 'Sign out' && !/feedback|GitHub/i.test(c.name) && c.x >= 0 && c.y >= 0 && c.x + c.w <= 1280 && c.y + c.h <= 720 && c.w > 0)
       const play = some.find(c => c.name === 'Play' || c.name.startsWith('Resume')), playing = all.some(c => c.name === 'Position')
       const c = play && below(3) ? play : some.length ? pick(some) : null
       if (playing && !below(3)) { const k = pick(['right', 'left', 'space']); note(`press ${k}`); await app.key(k) } else if (c) { note(`press "${c.name}"`); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2) }
@@ -95,11 +96,11 @@ while (Date.now() < end && finds < 5) {
     bad = 0; note('the line is good again'); await sleep(3500)
     // Home, from wherever this is, and a film that plays.
     for (let n = 0; n < 12 && !(await app.find('Movies', 'button')); n++) {
-      await app.check(); const all = await app.controls(), b = all.find(c => c.name === 'Back' && c.role === 'button'), again = all.find(c => c.name === 'Try again')
+      await app.check(); const all = await app.controls(), b = all.find(c => ['Back', 'Cancel', 'Close'].includes(c.name) && c.role === 'button'), again = all.find(c => c.name === 'Try again')
       if (all.some(c => c.name === 'Password')) { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button') } else if (b ?? again) await app.clickAt((b ?? again).x + 5, (b ?? again).y + 5)
       await sleep(700)
     }
-    await app.see('Movies', { role: 'button' }); await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click(inFilm ? 'Deep Trench' : 'Red Tide', 'button'); await app.click((await app.see('Play', { role: 'button' })).name, 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
+    await app.see('Movies', { role: 'button' }); await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click(inFilm ? 'Deep Trench' : 'Red Tide', 'button'); await app.click((await app.see('Play', { role: 'button' })).name, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); note('the last film plays')
     const from = await app.position(); await sleep(3000); if (await app.position() <= from) wrong('a film stands still on a good line')
     await app.check()
   } catch (e) { wrong(`${e.message}\n  on the screen: ${(await app?.text().catch(() => []))?.join(' | ').slice(0, 400)}`) } finally { await person.leave() }

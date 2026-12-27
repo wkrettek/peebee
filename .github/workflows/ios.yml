@@ -1,7 +1,9 @@
-# Builds the iPhone app and opens it in a simulator. Only when asked for, because a minute on a Mac
-# costs ten of the minutes we have: gh workflow run ios
+# Builds the iPhone app and opens it in a simulator, for whatever goes to main and touches the apps, and when asked for with
+# gh workflow run ios. It isn't part of "CI": Macs are few, and it would hold everybody up.
 name: ios
-on: { workflow_dispatch: {} }
+on:
+  push: { branches: [main], paths: ['clients/**', 'e2e/ios*', '.github/workflows/ios.yml'] }
+  workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:

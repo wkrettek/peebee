@@ -56,6 +56,11 @@ test "a wrong password keeps the name and stays" {
     let (id, _, _, _, _) = request(mut a)
     a.hear(.Reply { id, status: 401, body: "" })
     assert a.note == "Wrong name or password" && a.screen() == .SignIn && a.name.value == "fin"
+    let all = ui.FieldSelection { anchor: 0, caret: 3 }
+    press(mut a, .Name(ui.FieldChange { operation: .Select, selection: all }))
+    assert a.note == "Wrong name or password"
+    press(mut a, .Name(ui.FieldChange { operation: .Paste, selection: all, text: "finn" }))
+    assert a.name.value == "finn" && a.note.is_empty()
 }
 
 test "after too many tries it says to wait, and keeps what was typed" {

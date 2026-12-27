@@ -89,7 +89,21 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
 
 /// Gives the focus to the box that should have it, once that is on the screen.
 fn App.take_aim(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
+    // Back sends a focus command through [[on]]. A film ending by itself comes through [[App.hear]]
+    // without one. Try the old control on this frame only, since it may be gone.
+    let previous = std.mem.replace(mut a.refocus, ui.Id.none())
     let id = a.aim
+    if id.is_none() && !previous.is_none() && previous != scene.focused() {
+        id = previous
+        // Play can replace Resume, and on a narrow screen the second Play moves up a row.
+        if a.screen() is .Page { .. } && scene.rect_of(id) is .None {
+            let actions = page_list().child("film").child("about").child("actions")
+            let watch = actions.child("watch")
+            if id == watch.child("resume").child("open") || id == actions.child("play").child("open") {
+                id = watch.child("play").child("open")
+            }
+        }
+    }
     let aimed = !id.is_none() && !(scene.rect_of(id) is .None)
     if aimed {
         a.aim = ui.Id.none()

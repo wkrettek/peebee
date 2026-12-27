@@ -8,8 +8,8 @@ namespace peebee.app
 @derive(std.Json, Eq, Show)
 pub enum Do {
     /// Make an HTTP request, and answer with [[Event.Reply]] using the same `id`.
-    /// `within` is how many milliseconds it may take, or 0 for as long as usual. Many of those with a
-    /// limit come at once, and none may wait for another.
+    /// `within` is how many milliseconds it may take, or 0 for as long as usual. GETs with a
+    /// limit look for servers. Many come at once, and none may wait for another.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
@@ -192,6 +192,8 @@ enum Want {
     Moved { list: str, to: bool }, MadeList, DeletedList { list: str }
     /// How to play an item, its subtitles, and the server knowing where it was stopped.
     Stream, Cues, Stopped
+    /// The ordinary news of where the film is, and where somebody just jumped to.
+    Playing, Jumped
     /// Whether the file of an item that can't be played is there.
     There { item: str }
     /// The same, for the item whose page is open.
@@ -209,7 +211,7 @@ enum Want {
     /// A change to an item, which is on the screen already.
     Mark { id: str, what: Flag, to: bool }
     /// Whether reports can be sent, what one would look like, and one that was sent now, or had waited.
-    Reports, Preview, Reported { body: str }, Resent { body: str }, Token { gone: bool }
+    Reports, Preview { turn: u64 }, Reported { turn: u64 }, Resent { body: str }, Token { gone: bool }
     /// A place that was given back.
     Returned
 }
@@ -611,13 +613,27 @@ fn App.authorization(a: App, key: str) -> str {
 /// Sends a request to the server, with the sign-in if there is one.
 fn App.post(mut a: App, move w: Waiting) {
     let auth = a.authorization(a.me.token)
-    let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() }
+    // A missing answer must not hold up the next place. A jump can go ahead of an ordinary
+    // report. Ignore the old answer so it cannot let another request through too soon.
+    let within: u64 = if w.place() { 300 } else { 0 }
+    let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone(), within }
+    if w.want is .Jumped && a.turn.is_empty() { a.waiting.retain { x => !(x.want is .Playing) } }
+    // Of two places waiting their turn, only the last matters. Otherwise a window that
+    // closes sends both at once, and the older one may win.
+    if w.place() && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, .. } && a.waiting.any({ x => x.id == id && x.place() }) {
+        a.waiting.retain { x => x.id != id }
+        a.turn.truncate(a.turn.len() - 1)
+    }
     if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
     a.waiting.push(w)
 }
 
-/// Whether it tells the server about playing.
-fn Waiting.tells(w: Waiting) -> bool { w.path.starts_with("/Sessions/Playing") }
+/// Just the place. A change of sound or subtitles goes to the same address, but must keep its turn.
+fn Waiting.place(w: Waiting) -> bool { w.want is .Playing | .Jumped }
+
+/// Whether it tells the server about playing, or changes what that leaves behind: a film's end marks it as watched, and
+/// whoever takes that back at once must be heard after it.
+fn Waiting.tells(w: Waiting) -> bool { w.path.starts_with("/Sessions/Playing") || w.want is .Mark { .. } }
 
 /// The same request with a new number, because its answer will say how things are now.
 fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
@@ -723,6 +739,8 @@ fn App.leave(mut a: App, note: str) {
     }
 }
 
+const WRONG_CREDENTIALS: str = "Wrong name or password"
+
 fn App.sign_in(mut a: App) {
     a.note = ""
     a.failed = []
@@ -766,11 +784,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
-    if w.want is .Ignored { return }
+    if w.want is .Ignored | .Playing | .Jumped { return }
     if status != 401 { match w.want {
         .Reports => return a.got_reports(status, body)
-        .Preview => return a.got_preview(status, body)
-        .Reported { body: sent } => return a.reported(sent, status, body)
+        .Preview { turn } => return a.got_preview(turn, status, body)
+        .Reported { turn } => return a.reported(turn, w.body, status, body)
         .Resent { body: sent } => return a.resent(sent, status, body)
         .Token { gone } => return a.token_kept(gone, status)
         _ => {}
@@ -842,7 +860,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.screens = [.SignIn]
                 a.first = false
             }
-            a.note = "Wrong name or password"
+            a.note = WRONG_CREDENTIALS
             a.pass.set("")
             a.aim = a.empty_box() ?? ui.Id.none()
             // Or nobody has an account yet.
@@ -943,7 +961,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
@@ -1008,8 +1026,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Choose(address) => if a.screen() is .SignIn { a.choose(address) }
         .Further(n) => a.further = n
-        .Name(c) => { let _ = a.name.apply_change(c) }
-        .Pass(c) => { let _ = a.pass.apply_change(unmask(a.pass.value, c)) }
+        // The old answer belongs to the name and password that were tried.
+        .Name(c) => if a.name.apply_change(c) is .Changed && a.note == WRONG_CREDENTIALS { a.note = "" }
+        .Pass(c) => if a.pass.apply_change(unmask(a.pass.value, c)) is .Changed && a.note == WRONG_CREDENTIALS { a.note = "" }
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
         // On to what is still empty. Enter in an empty box itself has the app say what is missing.
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
@@ -1081,11 +1100,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.password.open => a.password = PasswordForm {}
         .SignOut => {
             // The token goes from here at once, whether or not the server can be told.
-            a.ask(.Ignored, "POST", "/Sessions/Logout", "")
+            let (sure, who) = (a.trusts(), a.me.clone())
+            if sure { a.ask(.Ignored, "POST", "/Sessions/Logout", "") }
             let told = std.mem.take(mut a.todo)
             a.host.trail = []
             a.leave("")
             for d in told { a.todo.push(d.clone()) }
+            // The connection broke just now. The server hears of it if it is still the same one.
+            if !sure { a.knock(.CheckLogout { profile: who.clone() }, who.server, PATIENT) }
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {
@@ -1160,10 +1182,10 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Subtitles => a.next_subtitle()
         .WriteReport => a.open_report()
         .CloseReport => a.close_report()
-        .ReportWords(c) => { let _ = a.report.words.apply_change(c); a.report.preview = "" }
+        .ReportWords(c) => { let _ = a.report.words.apply_change(c); a.report.edited() }
         .ReportDetails => {
             a.likes.details = !a.likes.details
-            a.report.preview = ""
+            a.report.edited()
             a.keep_likes()
         }
         .ShowReport => a.gather(.Show)

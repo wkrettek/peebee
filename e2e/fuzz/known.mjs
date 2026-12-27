@@ -39,6 +39,16 @@ export const KNOWN = [
   { where: /^\.Items\[\]$/, ask: /isUnaired|isMissing|is4K=false/ }, { path: /Episodes$/, where: /^\.Items\[\]$/, ask: /seasonId/ },
   // Ours only has the years and languages of what was asked for, but of all of it, not only of the top.
   { path: /Items\/Filters/, where: /(Years|Languages)\[\]$/ },
+  // Of all libraries at once, ours says more.
+  { path: /Items\/Filters|^\/(Genres|Studios)$/, where: /(Genres|Tags|OfficialRatings|Items)\[\]$/, what: /only Jellyfin: -;/ },
+  // The shape of a poster, which apps know from the kind. A library's own page, which no app opens.
+  { where: /PrimaryImageAspectRatio$/, what: /undefined$/ }, { path: /^\/Items\/@CollectionFolder/, where: /^\.(People|Studios)$|^status$/ }, { where: /\.Overview$/, what: /^"" \| undefined$/ },
+  // A studio says less about itself.
+  { path: /^\/Studios$/, where: /^\.Items\[\]\.\w+$/, what: /undefined$/ },
+  // No app asks for these.
+  { path: /^\/Items$/, where: /^\.Items\[\]/, ask: /(min|max)OfficialRating|minCriticRating|albumIds|nameStartsWith=é/ },
+  // Whoever may not see something hears that it isn't there, and not that nothing is in it.
+  { where: /^status$/, what: /^(200|401) \| 404$/, ask: /@/ },
   // Libraries are asked for what only films have.
   { path: /^\/Items$/, where: /^\.Items\[\]$/, what: /CollectionFolder/ }, { path: /UserItems\/@CollectionFolder/, where: /./ },
 ]
@@ -51,4 +61,18 @@ export const CHANGED = [
   { where: /./, done: /UserPlayedItems\/@(Season|Series)/ },
   // It counts being marked again on another day, and a stop without a start, as another time.
   { where: /\.PlayCount$/, done: /datePlayed|Stopped/ },
+]
+
+/// The same for lists and what is said about films.
+export const LISTED = [
+  // It counts a film that is in a list twice once. An empty one is watched there.
+  { where: /^\.@[01]\.(ChildCount|UnplayedItemCount)$/ }, { where: /^\.@\d\.Played$/, what: /^true \| false$/ },
+  // DIFF-5310.
+  { where: /Played|Unplayed/, done: /UserPlayedItems\/@\d/ },
+  // A place that isn't there is a server fault there. What it sorts by has fewer signs.
+  { where: /^status$/, what: /^500 \|.*Move/ }, { where: /\.SortName$/, what: /  / },
+  // Films that a change took out may come back there a moment later.
+  { where: /^\.@[01]\.inside$/, done: /POST \/Playlists\/@\d \{"Ids"/ },
+  // Genres are the same there in any case. Actors come first there. We leave the order that somebody gave.
+  { where: /People\[\] order$/ }, { where: /Genres\[\]$/, what: /only Jellyfin: -/ },
 ]

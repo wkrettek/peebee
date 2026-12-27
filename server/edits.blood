@@ -159,7 +159,18 @@ priv fn read(v: std.json.Value, old: Edit) -> Edit fails { peebee.Refuse } {
         if !right { fail peebee.Refuse { status: 400 } }
         e.more.push(Kept { key: key.clone(), json })
     }
+    // What is said twice counts once.
+    if e.genres is .Some(all) { e.genres = .Some(once(all, { x => x.clone() })) }
+    if e.studios is .Some(all) { e.studios = .Some(once(all, { x => x.clone() })) }
+    if e.people is .Some(all) { e.people = .Some(once(all, { p => "${p.name}\n${p.kind}\n${p.role}" })) }
+    e.tags = once(e.tags, { x => x.clone() })
     e
+}
+priv fn once<T: std.Clone>(all: Vec<T>, key: (T) -> str) -> Vec<T> {
+    let seen: Set<str> = Set.new()
+    let out: Vec<T> = []
+    for x in all { if seen.insert(key(x)) { out.push(x.clone()) } }
+    out
 }
 priv fn there(v: std.json.Value, key: str) -> Option<std.json.Value> { if v.get_view(key) is .Some(x) && !x.is_null() && x.as_str() != .Some("") { .Some(x.to_owned()) } else { .None } }
 priv fn text(v: std.json.Value, key: str) -> str fails { peebee.Refuse } { if there(v, key) is .Some(x) { x.as_str() ?? fail peebee.Refuse { status: 400 } } else { "" } }
