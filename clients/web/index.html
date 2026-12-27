@@ -32,15 +32,18 @@
   /* What a screen reader needs and the canvas can't say. It sits where the words are drawn. */
   #words { position: absolute; inset: 0; pointer-events: none; overflow: hidden; color: transparent }
   #words > * { position: absolute; margin: 0; overflow: hidden; white-space: nowrap; font: inherit }
-  #pictures { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
-  #pictures > div { position: absolute; overflow: hidden }
-  #pictures > div > div { position: absolute; left: 0; top: 0; will-change: transform }
-  #pictures img { position: absolute; object-fit: cover }
+  #pictures, #behind { position: absolute; inset: 0; pointer-events: none; overflow: hidden }
+  #pictures > div, #behind > div { position: absolute; overflow: hidden }
+  #pictures > div > div, #behind > div > div { position: absolute; left: 0; top: 0; will-change: transform }
+  #pictures img, #behind img { position: absolute; object-fit: cover }
+  /* Darker where words are, and gone before it ends. */
+  #behind img { mask: linear-gradient(to right, #0002, #000a), linear-gradient(#000d, #0000); mask-composite: intersect }
   #surface > canvas[hidden] { display: none }
   .still, .still * { cursor: none !important }
   #error { position: absolute; inset: 0; display: grid; place-content: center; padding: 24px; text-align: center }
 </style>
 <video id="picture" playsinline hidden aria-hidden="true"></video>
+<div id="behind" aria-hidden="true"></div>
 <div id="surface" data-height="auto" data-capture-scroll="true" role="application" aria-label="Peebee">
   <canvas id="back" aria-hidden="true"></canvas>
   <canvas id="labels" aria-hidden="true"></canvas>

@@ -23,6 +23,12 @@ pub struct Item {
     show: str = ""
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
+    /// The wide picture behind its page, and the one of an episode in its show's list. Both say how large.
+    wide: str = "", still: str = ""
+    /// Where an episode is in its season.
+    number: Option<i64> = .None
+    /// What it is about, for whom, of what kind, and who plays whom.
+    plot: str = "", rated: str = "", genres: Vec<str> = [], cast: Vec<(str, str)> = []
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -127,9 +133,26 @@ fn item_in(v: std.json.Value) -> Item {
     }
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
+    if i.kind == "Episode" {
+        if number(v, "IndexNumber") > 0 { i.number = .Some(number(v, "IndexNumber")) }
+        if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&fillWidth=320&fillHeight=180&quality=85" }
+    }
+    let (from, first) = if first_of(v, "BackdropImageTags") is .Some(tag) { (i.id.clone(), tag) } else { (text(v, "ParentBackdropItemId"), first_of(v, "ParentBackdropImageTags") ?? "") }
+    if !from.is_empty() && !first.is_empty() { i.wide = "/Items/$from/Images/Backdrop/0?tag=$first&fillWidth=1280&fillHeight=720&quality=80" }
+    i.plot = text(v, "Overview")
+    i.rated = text(v, "OfficialRating")
+    if v.get_view("Genres") is .Some(list) { for n in 0..std.num.min(list.len(), 4) { if list.at_view(n) is .Some(g) { i.genres.push(g.as_str() ?? "") } } }
+    if v.get_view("People") is .Some(list) {
+        for n in 0..list.len() { if list.at_view(n) is .Some(p) && text(p, "Type") is "Actor" | "GuestStar" && i.cast.len() < 12 { i.cast.push((text(p, "Name"), text(p, "Role"))) } }
+    }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }
+
+fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
+
+/// The poster as large as its page shows it, on a screen with small pixels too.
+fn Item.cover(i: Item) -> str { if i.poster.is_empty() { "" } else { "${i.poster}&fillWidth=440&fillHeight=660&quality=90" } }
 
 fn Item.watch(mut i: Item, u: std.json.Value) {
     i.played = truth(u, "Played")

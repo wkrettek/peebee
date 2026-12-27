@@ -1,0 +1,347 @@
+/// The page of a film, an episode, a show or an album.
+namespace peebee.app
+
+/// The poster beside the words of a wide window, and in a narrow one.
+const COVER_W: f32 = 220.0
+const COVER_H: f32 = 330.0
+const SMALL_W: f32 = 120.0
+const SMALL_H: f32 = 180.0
+/// How wide the picture of an episode is in its show's list, and how far one row is from the next.
+const STILL_W: f32 = 160.0
+const EPISODE_H: f32 = 110.0
+const BETWEEN: f32 = 4.0
+/// About how much of a show's page comes before its episodes.
+const ABOVE: f32 = 420.0
+/// Lines longer than this are hard to read.
+const READ_W: f32 = 660.0
+/// From this width on, the poster is beside the words.
+const WIDE: f32 = 720.0
+
+fn page_list() -> ui.Id { ui.key("page").child("over").child("episodes") }
+
+fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let .Some(i) = a.item(id) else {
+        v.col("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+            top(a, "", mut v)
+            note(a, t, mut v)
+        }
+        return
+    }
+    let behind = a.pictures.get_cloned(i.wide)
+    // In a browser that picture is under the canvas, so nothing may be painted over it here.
+    let ground = v.style(ui.Style { bg: .Some(if a.host.overlays && behind is .Some(.Here(_)) { ui.Color.clear() } else { t.bg }) })
+    v.stack("page", ui.Box { h: .Fill, style: ground }) { mut v =>
+        if behind is .Some(.Here(picture)) { backdrop(picture, a.host.overlays, t, mut v) }
+        v.col("over", ui.Box { h: .Fill, gap: 20.0, pad: ui.Insets.all(EDGE) }) { mut v =>
+            top(a, "", mut v)
+            note(a, t, mut v)
+            v.scroll("episodes", ui.Box { h: .Fill, gap: 28.0 }) { mut v =>
+                if v.width() >= WIDE {
+                    v.row("film", ui.Box { gap: 32.0 }) { mut v =>
+                        cover(a, i, COVER_W, COVER_H, t, mut v)
+                        let room = v.width() - 2.0 * EDGE - COVER_W - 32.0
+                        v.col("about", ui.Box { gap: 16.0 }) { mut v =>
+                            named(i, room, 34.0, t, mut v)
+                            doing(a, i, room, t, mut v)
+                            story(a, i, std.num.min(room, READ_W), t, mut v)
+                        }
+                    }
+                } else {
+                    let room = v.width() - 2.0 * EDGE
+                    v.row("film", ui.Box { gap: 16.0, align: .End }) { mut v =>
+                        cover(a, i, SMALL_W, SMALL_H, t, mut v)
+                        v.col("about", ui.Box { gap: 8.0 }) { mut v => named(i, room - SMALL_W - 16.0, 22.0, t, mut v) }
+                    }
+                    v.col("doing", ui.Box { gap: 16.0 }) { mut v =>
+                        doing(a, i, room, t, mut v)
+                        story(a, i, room, t, mut v)
+                    }
+                }
+                if i.kind == "Series" { episodes(a, id, t, mut v) }
+                if a.music && i.kind == "MusicAlbum" { songs(a, id, t, mut v) }
+                if !i.cast.is_empty() { cast(i, t, mut v) }
+                v.spacer("end", .Fill, .Fixed(1.0))
+            }
+        }
+    }
+}
+
+/// The film's wide picture behind everything, darker where words are, and gone before the window ends.
+fn backdrop(picture: u32, under: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (w, h) = (v.width(), v.width() * 9.0 / 16.0)
+    // The page's own style has the browser do the same to it: without WebGPU, it gets no triangles drawn.
+    if under { v.surface("backdrop", picture, .Fixed(w), .Fixed(h)); v.decorative(); return }
+    v.image("backdrop", ui.Size { w, h }, ui.ImageId { raw: picture })
+    v.decorative()
+    let (dark, half, thin, full) = (ui.Color { a: 0.97, ..t.bg }, ui.Color { a: 0.7, ..t.bg }, ui.Color { a: 0.2, ..t.bg }, t.bg)
+    v.canvas_static("shade", ui.Size { w, h: h + 2.0 }) { mut c =>
+        shade(mut c, w, 0.0, h, dark, half, dark, half)
+        shade(mut c, w, 0.0, h, thin, thin, full, full)
+    }
+    v.decorative()
+}
+/// A box as wide as the window from `y` down to `to`, with a colour in each corner.
+priv fn shade(mut c: ui.canvas.Ctx, w: f32, y: f32, to: f32, tl: ui.Color, tr: ui.Color, bl: ui.Color, br: ui.Color) {
+    let (a, b, d, e) = (ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), ui.canvas.Pt.new(0.0, to), ui.canvas.Pt.new(w, to))
+    c.tri(a, b, d, tl, tr, bl, 0)
+    c.tri(b, e, d, tr, br, bl, 0)
+}
+
+/// The poster. The small one from the list it was chosen in stands there until the large one is in.
+fn cover(a: App, i: Item, w: f32, h: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0 })
+    let large = i.cover()
+    let path = if a.pictures.get_cloned(large) is .Some(.Here(_)) { large } else { i.poster.clone() }
+    v.stack("card", ui.Box { w: .Fixed(w), h: .Fixed(h), style: card }) { mut v =>
+        if a.pictures.get_cloned(path) is .Some(.Here(_)) {
+            v.text_box("name", "Poster of ${i.title}", .Fixed(w), .Fixed(h), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, PICTURE)
+        }
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if poster(a, path, w, h, mut v) { return }
+            let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
+            let words = wrap(mut v, i.title, font, w - 24.0, 8)
+            for n in 0..words.len() {
+                v.text_box("words-$n", words[n], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
+                v.decorative()
+            }
+        }
+    }
+}
+
+/// The title, and in one or two lines what else is known at a glance.
+fn named(i: Item, room: f32, size: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(size, ui.FACE_BOLD)
+    let lines = wrap(mut v, i.title, font, room, 3)
+    if lines.len() == 1 {
+        say(mut v, "title", i.title, ui.Style { color: .Some(t.text), font })
+        v.describe(0, HEADING)
+    } else {
+        v.col("title", ui.Box {}) { mut v =>
+            // The whole of it is the heading, and the lines are only how it looks.
+            v.text_box("whole", i.title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+            v.describe(0, HEADING)
+            for n in 0..lines.len() {
+                say(mut v, "line-$n", lines[n], ui.Style { color: .Some(t.text), font })
+                v.decorative()
+            }
+        }
+    }
+    let facts: Vec<str> = []
+    for fact in [i.artist.clone(), i.series.clone(), i.season.clone()] { if !fact.is_empty() { facts.push(fact.clone()) } }
+    if i.kind == "Episode" && i.number is .Some(n) { facts.push("Episode $n") }
+    if i.year is .Some(y) { facts.push("$y") }
+    if i.ticks > 0 && i.kind != "Series" { facts.push(if i.kind == "MusicAlbum" { clock(i.ticks) } else { length(i.ticks) }) }
+    if !i.rated.is_empty() { facts.push(i.rated.clone()) }
+    paragraph(mut v, "facts", std.text.join(facts, " · "), 14.0, room, 2, t.muted)
+}
+
+/// What can be done with it, and the way back from what was just done.
+fn doing(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    if i.kind == "Series" { next(a, i.id, room, t, mut v) } else if i.kind != "MusicAlbum" || !a.music { actions(i, room, mut v) }
+    if a.lost is .Some(l) && l.id == i.id {
+        // On a phone there is no room for both side by side.
+        if v.width() < NARROW { v.col("lost", ui.Box { gap: 8.0 }) { mut v => way_back(l, t, mut v) } }
+        else { v.row("lost", ui.Box { gap: 12.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
+    }
+}
+
+fn story(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    if !i.genres.is_empty() { paragraph(mut v, "genres", std.text.join(i.genres, " · "), 14.0, room, 1, t.muted) }
+    // A show's episodes come below, and shouldn't be far down.
+    if !i.plot.is_empty() { paragraph(mut v, "plot", i.plot, 15.0, room, if i.kind == "Series" { 5 } else { 14 }, t.text) }
+    // It isn't in the list where the item was chosen. Without a place for it, what is below would move.
+    else if i.kind == "Series" && a.expects(.Shelf { key: "page/${i.id}" }) { v.spacer("plot-comes", .Fill, .Fixed(66.0)) }
+}
+
+/// Words that may take several lines, read out as one.
+fn paragraph(mut v: ui.View<Msg>, key: str, words: str, size: f32, room: f32, most: u64, ink: ui.Color) {
+    if words.is_empty() { return }
+    let font = ui.Font.sized(size, ui.FACE_REGULAR)
+    // What someone wrote may have lines of its own.
+    let lines = wrap(mut v, std.text.join(words.split_whitespace(), " "), font, room, most)
+    if lines.len() == 1 { say(mut v, key, lines[0], ui.Style { color: .Some(ink), font }); return }
+    v.col(key, ui.Box { gap: 3.0 }) { mut v =>
+        v.text_box("whole", words, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
+        for n in 0..lines.len() {
+            say(mut v, "line-$n", lines[n], ui.Style { color: .Some(ink), font })
+            v.decorative()
+        }
+    }
+}
+
+fn actions(i: Item, room: f32, mut v: ui.View<Msg>) {
+    let keys: Vec<str> = []
+    let labels: Vec<str> = []
+    if i.position > 0 {
+        keys.push("resume")
+        labels.push("Resume from ${clock(i.position)}")
+    }
+    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" }), ("lists", "Add to a list")] {
+        keys.push(key.clone())
+        labels.push(label.clone())
+    }
+    let lines = on_lines(mut v, labels, room)
+    v.col("actions", ui.Box { gap: 8.0 }) { mut v =>
+        for n in 0..lines.len() {
+            v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
+                for b in lines[n].0..lines[n].1 {
+                    // Whoever has begun it wants to go on, and the first one is that.
+                    any_button(mut v, keys[b], labels[b], b == 0, match keys[b] {
+                        "resume" => .Play { id: i.id.clone(), from: i.position }
+                        "play" => .Play { id: i.id.clone(), from: 0 }
+                        "played" => .Flip { id: i.id.clone(), what: .Played }
+                        "lists" => .Lists(i.id.clone())
+                        _ => .Flip { id: i.id.clone(), what: .Favourite }
+                    })
+                }
+            }
+        }
+    }
+}
+
+fn way_back(l: Lost, t: ui.Theme, mut v: ui.View<Msg>) {
+    quiet(mut v, "words", l.words, t)
+    v.describe(0, STATUS)
+    button(mut v, "undo", "Undo", .Undo)
+}
+
+/// Who plays whom, in as many columns as there is room for.
+fn cast(i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
+    let room = v.width() - 2.0 * EDGE
+    let across = std.num.max((room / 200.0).to_u64(), 2)
+    let wide = room / across.to_f32() - 12.0
+    let (font, small) = (ui.Font.sized(14.0, ui.FACE_MEDIUM), ui.Font.sized(13.0, ui.FACE_REGULAR))
+    v.col("cast", ui.Box { gap: 14.0 }) { mut v =>
+        section(mut v, "cast-is", "Cast")
+        for line in 0..(i.cast.len() + across - 1) / across {
+            v.row_ix(line, ui.Box { gap: 12.0 }) { mut v =>
+                for n in line * across..std.num.min((line + 1) * across, i.cast.len()) {
+                    let (who, role) = i.cast[n]
+                    v.col_ix(n, ui.Box { w: .Fixed(wide), gap: 2.0 }) { mut v =>
+                        say(mut v, "who", wrap(mut v, who, font, wide, 1)[0], ui.Style { color: .Some(t.text), font })
+                        if !role.is_empty() { say(mut v, "role", wrap(mut v, role, small, wide, 1)[0], ui.Style { color: .Some(t.muted), font: small }) }
+                    }
+                }
+            }
+        }
+    }
+}
+fn section(mut v: ui.View<Msg>, key: str, words: str) {
+    say(mut v, key, words, ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(look().text) })
+    v.describe(0, HEADING)
+}
+
+fn songs(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("tracks/$id") else { return }
+    if s.items.is_empty() { quiet(mut v, "empty", "No songs", t); return }
+    main_button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
+    v.col("songs", ui.Box { gap: 8.0 }) { mut v =>
+        for n in 0..s.items.len() {
+            let song = s.items[n]
+            v.row(song.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                quiet(mut v, "number", "${n + 1}", t)
+                named_button(mut v, "name", song.title, v.width() - 2.0 * EDGE - 110.0, t, .Play { id: song.id.clone(), from: 0 })
+                quiet(mut v, "duration", clock(song.ticks), t)
+            }
+        }
+    }
+}
+
+/// Which of a show's episodes comes next: the one begun last, or the one after the one watched last. For who hasn't
+/// begun, or has seen all of them, the first that isn't a special.
+fn next_of(all: Vec<Item>) -> Option<u64> {
+    let latest: Option<u64> = .None
+    for n in 0..all.len() { if (all[n].played || all[n].position > 0) && (latest is .None || latest is .Some(l) && all[n].last >= all[l].last) { latest = .Some(n) } }
+    if latest is .Some(l) {
+        if all[l].position > 0 { return latest }
+        for n in l + 1..all.len() { if !all[n].played { return .Some(n) } }
+    }
+    let first = all.find_index({ e => e.season != "Specials" })
+    if first is .Some(_) || all.is_empty() { first } else { .Some(0u64) }
+}
+
+/// Goes on with the show. Its place is kept until the episodes are in.
+fn next(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.row("next", ui.Box { h: .Fixed(TALL), gap: 12.0, align: .Center }) { mut v =>
+        let .Some(s) = a.shelf("show/$id") else { return }
+        let .Some(n) = next_of(s.items) else { return }
+        let e = s.items[n]
+        let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
+        main_button(mut v, "play", label, .Play { id: e.id.clone(), from: e.position })
+        quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - button_width(mut v, label) - 12.0, 1)[0], t)
+    }
+}
+
+fn episodes(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("show/$id") else { return }
+    v.col("parts", ui.Box { gap: BETWEEN }) { mut v =>
+        let season = ""
+        for n in 0..s.items.len() {
+            let e = s.items[n]
+            if n == 0 || e.season != season {
+                season = e.season.clone()
+                section(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
+            }
+            episode(a, e, t, mut v)
+        }
+    }
+}
+
+/// An episode: its picture with how far it is, its number and title, and how long it takes.
+fn episode(a: App, e: Item, t: ui.Theme, mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.bg, paint(BREAD), 0.08)) })
+    let wide = v.width() >= WIDE
+    let across = if wide { STILL_W } else { STILL_W * 0.75 }
+    let room = v.width() - 2.0 * EDGE - across - 32.0 - (if e.played { 40.0 } else { 0.0 })
+    v.stack(e.id, ui.Box { h: .Fixed(EPISODE_H - BETWEEN) }) { mut v =>
+        v.col("name", ui.Box { h: .Fill }) { mut v =>
+            v.button_box("open", e.title, .Fill, .Fill, face, .Show(e.id.clone()))
+            enter_opens(a, v.scope_id().child("open"), e.id, mut v)
+        }
+        v.row("face", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.all(8.0) }) { mut v =>
+            still(a, e, across, t, mut v)
+            v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
+                let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
+                for n in 0..lines.len() {
+                    say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
+                    // The button says it already.
+                    v.decorative()
+                }
+                if e.ticks > 0 { quiet(mut v, "long", length(e.ticks), t) }
+                if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
+            }
+            if e.played { seen_mark(mut v) }
+        }
+    }
+}
+fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let h = w * 9.0 / 16.0
+    let box = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0 })
+    v.col("still", ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
+        v.col("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: box }) { mut v =>
+            if !poster(a, e.still, w, h, mut v) && e.number is .Some(n) {
+                say(mut v, "number", "$n", ui.Style { color: .Some(t.subtle), font: ui.Font.sized(24.0, ui.FACE_BOLD) })
+                v.decorative()
+            }
+        }
+        if e.position > 0 && e.ticks > 0 {
+            let far = std.num.min(e.position.to_f32() / e.ticks.to_f32(), 1.0) * w
+            v.row("far", ui.Box { w: .Fixed(w), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.border), radius: 2.0 }) }) { mut v =>
+                v.rect("done", ui.Box { w: .Fixed(far), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent), radius: 2.0 }) })
+            }
+        }
+    }
+}
+fn seen_mark(mut v: ui.View<Msg>) {
+    v.canvas_static("tick", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
+        let dot = ui.canvas.StrokeStyle { width: 22.0, ink: paint(PLATE), caps: ui.CAP_ROUND }
+        c.line(at(12.0, 12.0, 1.0), at(12.1, 12.0, 1.0), dot)
+        let mark = ui.canvas.StrokeStyle { width: 2.4, ink: paint(BREAD), caps: ui.CAP_ROUND }
+        c.line(at(7.5, 12.5, 1.0), at(10.8, 15.8, 1.0), mark)
+        c.line(at(10.8, 15.8, 1.0), at(16.8, 8.8, 1.0), mark)
+    }
+    v.decorative()
+}

@@ -335,7 +335,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             v.key(.Escape, ui.Mods {}, if a.full && a.player.open { Msg.FullScreen } else { Msg.Back })
             button(mut v, "back", "Back", .Back)
         }
-        if lines.len() == 1 { heading(mut v, "title", title) } else {
+        if title.is_empty() {} else if lines.len() == 1 { heading(mut v, "title", title) } else {
             v.col("title", ui.Box { w: .Hug }) { mut v =>
                 // The whole of it is the heading, and the lines are only how it looks.
                 v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))

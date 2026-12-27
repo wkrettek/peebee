@@ -1,7 +1,7 @@
 /// How everything looks. The colours are those of the icon: a sandwich of peanut butter and jelly on a teal plate.
 namespace peebee.app
 
-fn paint(hex: u32) -> ui.Color { ui.Color { r: ((hex >> 16) & 255).to_f32() / 255.0, g: ((hex >> 8) & 255).to_f32() / 255.0, b: (hex & 255).to_f32() / 255.0, a: 1.0 } }
+fn paint(hex: u32) -> ui.Color { ui.Color.from_rgb(hex, 1.0) }
 
 const NIGHT: u32 = 0x0f1d1d
 const PLATE: u32 = 0x2f7a78
@@ -26,7 +26,7 @@ fn logo(mut v: ui.View<Msg>, key: str, size: f32) {
     }
 }
 
-priv fn at(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
+fn at(x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * k, y * k) }
 priv fn stroke(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, b: ui.canvas.Pt, wide: f32, ink: ui.Color) { c.line(a, b, ui.canvas.StrokeStyle { width: wide, ink, caps: ui.CAP_ROUND }) }
 /// A slice `down` below the uppermost, whose corners have the radius `round`.
 priv fn slice(mut c: ui.canvas.Ctx, k: f32, down: f32, round: f32, ink: ui.Color) {
