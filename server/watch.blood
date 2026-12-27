@@ -18,14 +18,14 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     }
 }
 
-/// Marks an item, or every episode of a show or a season, and forgets the resume points.
+/// Marks an item, every episode of a show or a season, or all that is in a playlist or a collection, and forgets the resume points.
 priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db, std.sys.Clock } fails { peebee.Refuse, sql.Error } {
     let user = a.user()?.id
-    let .Some(i) = st.item(a.ids[0]) else { fail peebee.Refuse { status: 404 } }
+    let these = if st.item(a.ids[0]) is .Some(i) { played_in(i, user, st) } else if st.list(user, a.ids[0]) is .Some(l) { played_of(l, user, st) } else { fail peebee.Refuse { status: 404 } }
     let when = std.sys.Clock.wall().ns
     if a.q("datePlayed") is .Some(text) { when = peebee.moment(text)? }
     let changes: Vec<(peebee.Id, peebee.Watch)> = []
-    for id in played_in(i, user, st) {
+    for id in these {
         let w = st.watch(user, id)
         changes.push((id, peebee.Watch { played: on, position: 0, plays: if on { std.num.max(w.plays, 1) } else { 0 }, favourite: w.favourite, last: if on { when } else { 0 } }))
     }
@@ -36,7 +36,7 @@ priv fn mark(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer nee
 priv fn favour(a: peebee.Ask, on: bool, mut st: peebee.State) -> peebee.Answer needs { sql.Db } fails { peebee.Refuse, sql.Error } {
     let user = a.user()?.id
     let id = a.ids[0]
-    if st.item(id) is .None { fail peebee.Refuse { status: 404 } }
+    if st.item(id) is .None && st.list(user, id) is .None { fail peebee.Refuse { status: 404 } }
     st.set_watches(user, [(id, peebee.Watch { favourite: on, ..st.watch(user, id) })])?
     state_of(id, user, st)?
 }
@@ -156,6 +156,34 @@ priv fn moved(w: peebee.Watch, at: i64, length: i64, set: peebee.settings.Settin
 }
 
 /// How many files make up a show or a season, and how many of them are left to watch.
+/// All that can be played in a playlist or a collection, each once.
+priv fn played_of(l: peebee.lists.List, user: peebee.Id, st: peebee.State) -> Vec<peebee.Id> {
+    let out: Vec<peebee.Id> = []
+    let seen: Set<peebee.Id> = Set.new()
+    for n in st.inside(l, user) { for id in played_in(st.items[n], user, st) { if seen.insert(id) { out.push(id) } } }
+    out
+}
+
+/// The watch state of a playlist or a collection, which comes from what is in it.
+pub fn state_in(mut j: peebee.J, l: peebee.lists.List, id: peebee.Id, user: peebee.Id, st: peebee.State) {
+    let inside = played_of(l, user, st)
+    let (all, unwatched) = (inside.len().to_i64(), inside.count({ x => !st.watch(user, x).played }).to_i64())
+    j.open("{")
+    parts(mut j, all, unwatched)
+    j.n("PlaybackPositionTicks", 0)
+    j.b("IsFavorite", st.watch(user, id).favourite)
+    j.id("Key", id)
+    j.id("ItemId", id)
+    j.close("}")
+}
+/// How much is watched of something that has parts.
+priv fn parts(mut j: peebee.J, all: i64, unwatched: i64) {
+    j.raw("PlayedPercentage", if all == 0 { "0" } else { "${(all - unwatched).to_f64() * 100.0 / all.to_f64()}" })
+    j.n("UnplayedItemCount", unwatched)
+    j.b("Played", all > 0 && unwatched == 0)
+    j.n("PlayCount", 0)
+}
+
 priv fn left(i: peebee.Item, user: peebee.Id, st: peebee.State) -> (i64, i64) {
     let all: i64 = 0
     let unwatched: i64 = 0
@@ -185,10 +213,7 @@ pub fn fields(mut j: peebee.J, n: u64, id: peebee.Id, plays: bool, user: peebee.
         if w.last > 0 { j.s("LastPlayedDate", std.time.format_rfc3339(std.time.Timestamp { ns: w.last - w.last % 100 })) }
     } else {
         let (all, unwatched) = left(st.items[n], user, st)
-        j.raw("PlayedPercentage", if all == 0 { "0" } else { "${(all - unwatched).to_f64() * 100.0 / all.to_f64()}" })
-        j.n("UnplayedItemCount", unwatched)
-        j.b("Played", all > 0 && unwatched == 0)
-        j.n("PlayCount", 0)
+        parts(mut j, all, unwatched)
     }
     j.n("PlaybackPositionTicks", w.position)
     j.b("IsFavorite", w.favourite)
@@ -205,9 +230,11 @@ pub fn state(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State) {
 }
 
 priv fn state_of(id: peebee.Id, user: peebee.Id, st: peebee.State) -> peebee.Answer fails { peebee.Refuse } {
-    let .Some(n) = st.place(id) else { fail peebee.Refuse { status: 404 } }
     let j = peebee.J.new()
-    state(mut j, n, user, st)
+    if st.list(user, id) is .Some(l) { state_in(mut j, l, id, user, st) } else {
+        let .Some(n) = st.place(id) else { fail peebee.Refuse { status: 404 } }
+        state(mut j, n, user, st)
+    }
     j.reply()
 }
 
@@ -239,6 +266,15 @@ pub fn watched(i: peebee.Item, user: peebee.Id, st: peebee.State) -> bool {
     if i.kind.plays() { return st.watch(user, i.id).played }
     let (all, unwatched) = left(i, user, st)
     all > 0 && unwatched == 0
+}
+
+/// The same for a playlist or a collection. Nobody goes on with one in the middle.
+pub fn Wanted.has_list(w: Wanted, l: peebee.lists.List, user: peebee.Id, st: peebee.State) -> bool {
+    let id = peebee.Id.parse(l.id) ?? return false
+    if w.resumable == .Some(true) || w.favourite is .Some(yes) && st.watch(user, id).favourite != yes { return false }
+    let .Some(yes) = w.played else { return true }
+    let inside = played_of(l, user, st)
+    (!inside.is_empty() && inside.all({ x => st.watch(user, x).played })) == yes
 }
 
 /// Whether the query says anything about watch state.

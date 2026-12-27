@@ -783,6 +783,15 @@ static int snap_time(Film *f, SnapKey *key, int mov) {
     return !__builtin_sub_overflow(us, f->origin, &key->at) && key->at >= 0;
 }
 
+/* Whether a key is too far from the goal by its decode time alone. A picture
+ * shows after that, by less than a second, or hardly before it. To read a
+ * key's own time is another place in the file: over a line, a new connection. */
+static int too_far(Film *f, const SnapKey *key, int64_t target, int64_t slack) {
+    int64_t us = av_rescale_q(key->indexed, f->video->time_base, AV_TIME_BASE_Q), gap;
+    if (__builtin_sub_overflow(us, f->origin, &us) || __builtin_sub_overflow(us, target, &gap)) return 0;
+    return gap >= 0 ? gap - AV_TIME_BASE / 2 > slack : -(gap + AV_TIME_BASE) > slack;
+}
+
 static int try_snap(Film *f, int64_t ts, int64_t target, int64_t slack, int mov) {
     AVStream *v = f->video;
     SnapKey keys[4] = {index_key(v, ts, AVSEEK_FLAG_BACKWARD), index_key(v, ts, 0)};
@@ -794,7 +803,7 @@ static int try_snap(Film *f, int64_t ts, int64_t target, int64_t slack, int mov)
     SnapKey *best = NULL;
     for (unsigned i = 0; i < count; ++i) {
         SnapKey *k = &keys[i];
-        if (k->indexed == AV_NOPTS_VALUE) continue;
+        if (k->indexed == AV_NOPTS_VALUE || (mov && too_far(f, k, target, slack))) continue;
         if (!snap_time(f, k, mov)) return fallback;
         if (mov && i == 0 && k->at > target && k->indexed > INT64_MIN + 1)
             keys[count++] = index_key(v, k->indexed - 1, AVSEEK_FLAG_BACKWARD);

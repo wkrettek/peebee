@@ -82,6 +82,7 @@ struct NewUser {
 }
 
 fn App.new_library(mut a: App) {
+    a.forget_folder()
     a.adding = Adding {}
     a.adding.name.set("Films")
     a.go(.AddLibrary)
@@ -100,6 +101,8 @@ fn App.holds(mut a: App, kind: str) {
 fn App.got_drives(mut a: App, v: std.json.Value) {
     a.adding.drives = folders_in(v)
     for d in mut a.adding.drives { if d.path == "/" { d.name = WHOLE.clone() } }
+    // A whole path can be opened before the drives arrive.
+    if !a.adding.path.is_empty() || a.opening_folder().is_some() { return }
     // With only one there is nothing to choose.
     if a.adding.drives.len() == 1 {
         a.open_folder(a.adding.drives[0].path.clone())
@@ -124,7 +127,21 @@ fn folders_in(v: std.json.Value) -> Vec<Folder> {
     out
 }
 
+/// Only the last folder chosen can change the list or become the library.
+fn App.forget_folder(mut a: App) {
+    a.waiting.retain { w => !(w.want is .Folder { .. }) }
+    a.held.retain { w => !(w.want is .Folder { .. }) }
+    a.failed.retain { w => !(w.want is .Folder { .. }) }
+}
+
+fn App.opening_folder(a: App) -> Option<str> {
+    for w in a.waiting { if w.want is .Folder { path } { return .Some(path.clone()) } }
+    for w in a.held { if w.want is .Folder { path } { return .Some(path.clone()) } }
+    .None
+}
+
 fn App.open_folder(mut a: App, path: str) {
+    a.forget_folder()
     a.adding.used = a.adding.sift.value.clone()
     let part = ""
     std.url.encode_component(mut part, path)
@@ -144,6 +161,7 @@ fn App.open_above(mut a: App) {
     let top = a.adding.drives.any({ d => d.path == path })
     if path.is_empty() || top && a.adding.drives.len() == 1 { return }
     if top {
+        a.forget_folder()
         a.adding.used = a.adding.sift.value.clone()
         a.show_folders("", a.adding.drives.clone())
     } else {
@@ -152,8 +170,12 @@ fn App.open_above(mut a: App) {
     }
 }
 
+fn App.can_add_library(a: App) -> bool {
+    !a.adding.sent && a.opening_folder().is_none() && !a.adding.sift.value.trim().starts_with("/")
+}
+
 fn App.add_library(mut a: App) {
-    if a.adding.sent { return }
+    if !a.can_add_library() { return }
     a.failed = []
     let name = a.adding.name.value.trim()
     a.note = if name.is_empty() { "Enter a library name" } else if a.adding.path.is_empty() { "Choose a folder" } else { "" }
@@ -221,17 +243,19 @@ fn App.got_scanned(mut a: App, v: std.json.Value) {
 }
 
 fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    v.key(.Enter, ui.Mods {}, .Enter)
     v.scroll("welcome", ui.Box { h: .Fill, style: page }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
         v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 8.0 }) { mut v =>
             brand(a, "Welcome to Peebee", mut v)
             v.col("reason", ui.Box { w: .Fill, align: .Center }) { mut v => quiet(mut v, "why", "Create an administrator account", t) }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             caption(mut v, "again-is", "Confirm password", t)
             v.text_field("again", "Confirm password", mask(a.again), field(a.again, t, mut v), { move c => .Again(move c) })
+            v.on_key(.Enter, ui.Mods {}, .Enter)
             v.spacer("before", .Fill, .Fixed(6.0))
             wide_button(mut v, "go", "Create account", .CreateAccount)
             note(a, t, mut v)
@@ -308,6 +332,8 @@ fn library_form(a: App, t: ui.Theme, fields: f32, room: f32, mut v: ui.View<Msg>
         v.text_field("name", "Library name", d.name, field(d.name, t, mut v), { move c => .Called(move c) })
         caption(mut v, "sift-is", "Find a folder", t)
         v.text_field("sift", "Find a folder", d.sift, field(d.sift, t, mut v), { move c => .Sift(move c) })
+        let typed = d.sift.value.trim()
+        if typed.starts_with("/") { v.on_key(.Enter, ui.Mods {}, .Into(typed.clone())) }
     }
     v.col("picker", ui.Box { w: .Fill, h: .Fill, gap: if low(mut v) { 8.0 } else { BESIDE } }) { mut v =>
         library_folders(a, t, room, mut v)
@@ -316,7 +342,8 @@ fn library_form(a: App, t: ui.Theme, fields: f32, room: f32, mut v: ui.View<Msg>
 
 fn library_folders(a: App, t: ui.Theme, room: f32, mut v: ui.View<Msg>) {
     let d = a.adding
-    let where_to = if d.path.is_empty() { "Choose a folder" } else { "Folder: ${d.path}" }
+    let where_to = if a.opening_folder() is .Some(path) { "Opening $path…" }
+        else if d.path.is_empty() { "Choose a folder" } else { "Folder: ${d.path}" }
     let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
     let lines = wrap(mut v, where_to, font, room, 3)
     if lines.len() == 1 { say(mut v, "path", where_to, ui.Style { font }) } else {
@@ -324,7 +351,9 @@ fn library_folders(a: App, t: ui.Theme, room: f32, mut v: ui.View<Msg>) {
     }
     v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
         if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }
-        if !d.path.is_empty() { main_button(mut v, "add", "Add library", .AddLibrary) }
+        if !d.path.is_empty() {
+            kind_button(mut v, "add", "Add library", ui.kit.ButtonStyle { kind: .Primary, disabled: !a.can_add_library() }, "", .AddLibrary)
+        }
     }
     note(a, t, mut v)
     if !d.closed.is_empty() { let_through(d.closed, room, mut v) }
@@ -332,7 +361,6 @@ fn library_folders(a: App, t: ui.Theme, room: f32, mut v: ui.View<Msg>) {
         // A whole path is taken as it is. The way there may be closed, and only the folder itself open.
         let typed = d.sift.value.trim().clone()
         if typed.starts_with("/") {
-            v.key(.Enter, ui.Mods {}, .Into(typed.clone()))
             named_button(mut v, "typed", "Open $typed", room, .Into(typed))
             return
         }

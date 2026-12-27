@@ -107,7 +107,8 @@ pub fn list(mut j: peebee.J, l: peebee.lists.List, user: peebee.Id, st: peebee.S
     j.id("ParentId", st.shelf(l.set))
     j.n("ChildCount", inside.len().to_i64())
     if !l.set { for name in ["RunTimeTicks", "CumulativeRunTimeTicks"] { j.n(name, ticks) } }
-    user_data(mut j, id)
+    j.key("UserData")
+    peebee.watch.state_in(mut j, l, id, user, st)
     j.raw("ImageTags", "{}")
     nothing(mut j)
     j.b("CanDelete", if st.user(user) is .Some(u) { u.admin || l.owner == user.hex() } else { false })
