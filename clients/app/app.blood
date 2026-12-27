@@ -618,8 +618,9 @@ fn App.post(mut a: App, move w: Waiting) {
     a.waiting.push(w)
 }
 
-/// Whether it tells the server about playing.
-fn Waiting.tells(w: Waiting) -> bool { w.path.starts_with("/Sessions/Playing") }
+/// Whether it tells the server about playing, or changes what that leaves behind: a film's end marks it as watched, and
+/// whoever takes that back at once must be heard after it.
+fn Waiting.tells(w: Waiting) -> bool { w.path.starts_with("/Sessions/Playing") || w.want is .Mark { .. } }
 
 /// The same request with a new number, because its answer will say how things are now.
 fn App.renewed(mut a: App, move w: Waiting) -> Waiting {

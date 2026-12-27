@@ -827,6 +827,12 @@ scenario('APP-26 the end of a film marks it watched', async () => {
   await app.key('right')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
 })
+scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
+  const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
+  // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
+  door.hold(/Sessions\/Playing/i); await app.key('right'); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.click('Mark unwatched', 'button'); await app.see('Mark watched', { role: 'button' }); await sleep(500); door.open() // sleep: long enough to overtake
+  await sleep(1500); assert.equal((await api.state(Id)).Played, false); await app.see('Mark watched', { role: 'button' }) // sleep: the last of it arrives
+})
 scenario('APP-1110 the next episode starts by itself', async () => {
   const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
   const playing = async e => (await api.get('/Sessions')).json.some(s => s.NowPlayingItem?.Id === e.Id), seen = async e => (await api.state(e.Id)).Played, open = async e => { await app.click(e.Name, 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
