@@ -34,7 +34,8 @@ export function abilities() {
         { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] },
       ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
     ],
-    SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }],
+    // The app asks for the words of ASS and SSA as WebVTT. Otherwise Jellyfin can draw them into the film.
+    SubtitleProfiles: ['vtt', 'ass', 'ssa'].map(Format => ({ Format, Method: 'External' })),
   }
 }
 
