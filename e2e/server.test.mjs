@@ -2602,7 +2602,12 @@ describe('backup, restart and shutdown', 60000, ({ test, before, after }) => {
 
 describe('who may call what', 60000, ({ test, before }) => {
   before(filled)
-  test('AUTH-11 every call, by everybody', async () => {
+  test('AUTH-11 every call, by everybody', async t => {
+    // Posting {} puts Jellyfin back on 8096 at the next restart (SYS-5).
+    if (TARGET === 'jellyfin') {
+      const path = '/System/Configuration/network', settings = (await api.get(path)).json
+      t.after(async () => assert.equal((await api.post(path, settings)).status, 204))
+    }
     const password = 'caller-Pass', { status, json: made } = await api.post('/Users/New', { Name: 'caller', Password: password }); assert.equal(status, 200)
     const user = await api.as('caller', 'caller', password), admin = await api.as('caller-admin'), ended = await api.as('caller-ended')
     assert.equal((await ended.post('/Sessions/Logout')).status, 204)
@@ -2785,6 +2790,11 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       await only('b/toad'); await until('no toad', async () => !/toad/.test(await here()), 5000)
       // For good, one is a show of its own again.
       rmSync(join(root, 'a/Newt (2010)'), { recursive: true }); await is('half of it', 'newt 1x3,2x1,2x2,3x2; only here 1x1; zander 1x1'); const [s] = await shows(); assert.deepEqual([s.UserData.IsFavorite, (await eps(s))[0].UserData.Played], [true, true])
+      // The other drive has two folders of that name, which differ in capitals. The show goes on in the one where its episodes are, and the other is its own.
+      const zebus = async () => (await shows()).filter(s => /zebu/i.test(s.Name)), paths = async () => (await zebus()).map(s => s.Path.slice(root.length + 1)).sort(), zebu = async (what, want) => { let now; try { await scan(api, what, async () => isDeepStrictEqual(now = await paths(), want)) } catch { assert.deepEqual(now, want) } }
+      put('a/zebu/Season 1/zebu S01E01'); put('b/zebu/Season 1/zebu S01E02'); await zebu('the zebu', ['a/zebu']); const [z] = await zebus(); await api.favourite(z.Id)
+      mkdirSync(join(root, 'b/Zebu')); rmSync(join(root, 'a/zebu'), { recursive: true }); await zebu('the zebu on one drive', ['b/zebu']); assert.deepEqual((await zebus()).map(s => [s.Name, s.Id, s.UserData.IsFavorite]), [['zebu', z.Id, true]])
+      put('b/Zebu/Season 1/Zebu S01E03'); await zebu('two of them', ['b/Zebu', 'b/zebu']); assert.deepEqual((await zebus()).map(s => [s.Name, s.UserData.IsFavorite]).sort(), [['Zebu', false], ['zebu', true]])
     } finally { await api.del('/Library/VirtualFolders?name=Drives&refreshLibrary=true') }
   })
   test('SHOW-17 DIFF-1167 a show with a folder for each season', async () => {
@@ -3279,7 +3289,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     db.exec('ANALYZE'); db.close(); return d
   }
   const start = async (data, ...more) => {
-    await stop(); port ||= 20000 + process.pid % 20000; log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
+    await stop(); port ||= await freePort(); log = ''; proc = spawn(process.env.PEEBEE ?? join(import.meta.dirname, '../build/peebee'), ['--data', join(root, data), '--port', `${port}`, ...more], { stdio: ['ignore', 'ignore', 'pipe'] }); proc.stderr.on('data', d => { log += d })
     const gone = new Promise(r => proc.on('exit', r)); await Promise.race([gone, until('the server', async () => (await fetch(`http://127.0.0.1:${port}/System/Ping`)).ok, 15000)]); return proc.exitCode
   }
   const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }

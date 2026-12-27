@@ -10,7 +10,37 @@ import { fileURLToPath } from 'node:url'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const TARGET = process.env.TARGET ?? 'peebee'
 if (!['jellyfin', 'peebee'].includes(TARGET)) throw Error(`TARGET must be jellyfin or peebee, not ${TARGET}`)
-export const freePort = () => new Promise(r => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)) }) })
+
+// Keep the first port of each block until this process exits. Other suites skip the
+// block, even while a server is restarting. Outgoing connections get their own range.
+async function* testPorts() {
+  const range = '/proc/sys/net/ipv4/ip_local_port_range'
+  const [low, high] = existsSync(range) ? readFileSync(range, 'utf8').trim().split(/\s+/).map(Number) : [32768, 65535]
+  const listen = port => new Promise((ok, no) => {
+    const s = createServer(c => c.destroy())
+    s.once('error', e => e.code === 'EADDRINUSE' ? ok(null) : no(e))
+    s.listen(port, '127.0.0.1', () => ok(s))
+  })
+  for (let first = 8200; first + 99 <= 65535; first += 100) {
+    if (first <= high && first + 99 >= low) continue
+    const held = await listen(first)
+    if (!held) continue
+    held.unref()
+    for (let port = first + 1; port < first + 100; port++) {
+      if (port === 10080) continue // blocked by browsers
+      const s = await listen(port)
+      if (!s) continue
+      await new Promise(done => s.close(done))
+      yield port
+    }
+  }
+}
+const ports = testPorts()
+export async function freePort() {
+  const { value, done } = await ports.next()
+  if (done) throw Error('no more test ports outside the system port range')
+  return value
+}
 
 // Asks who is there, as apps do that look for servers. Gives the answers that came within `ms`.
 export const lookFor = (what = 'who is JellyfinServer?', { to = '127.0.0.1', from, ms = 400 } = {}) => new Promise((done, no) => {

@@ -58,7 +58,7 @@ class Door {
     if (req.method === 'GET') return say({ On: this.desk.on ?? true, To: 'someone/peebee', Token: !!this.desk.token })
     const body = Buffer.concat(await req.toArray()).toString()
     if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
-    if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: `This goes out\n${body}` })
+    if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: this.desk.preview ?? `This goes out\n${body}` })
     this.desk.got.push(body); say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
   }
   /// Keeps requests whose address looks like this waiting, until `open`.
@@ -1079,6 +1079,23 @@ scenario('APP-5301 what a report has in it', async () => {
   for (const secret of ['Red Tide', 'red tide', USER, ...hostname().length > 3 ? [hostname()] : [], door.url, new URL(door.url).host, api.token, person.home]) assert.ok(!sent.includes(secret), `${secret} is in ${sent}`)
   // It stays ticked.
   await app.click('Close', 'button'); await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); assert.equal(JSON.parse(door.desk.got[1]).Details, true)
+})
+scenario('APP-5301 the last line of a long preview is in reach', async () => {
+  door.desk = { got: [], preview: 'I went back ten seconds and the picture caught up. '.repeat(25) + 'Finished.' }
+  await home(); await app.see(FEEDBACK, { role: 'button' }); await app.key('F8'); await feedbackForm('Look')
+  const [w, h] = CLIENT === 'web' ? [320, 568] : [480, 640]
+  await app.resize(w, h)
+  const cancel = await app.see('Cancel', { role: 'button' })
+  assert.ok(cancel.x >= 0 && cancel.x + cancel.w <= w, 'all of Cancel fits')
+  await app.click('Show what is sent', 'button'); await app.see('A report')
+  near((await app.see('Cancel', { role: 'button' })).y, cancel.y, 1, 'preview leaves the buttons in place')
+  if (CLIENT === 'web') {
+    for (let n = 0; n < 3; n++) await app.touch([{ x: 160, y: h - 40 }, { x: 160, y: 40 }])
+  } else app.x11('mousemove', 240, h - 40, 'click', '--repeat', 24, '--delay', 25, 5)
+  await until('the last words on screen', async () => (await app.controls()).some(c =>
+    c.name.endsWith('Finished.') && c.h > 0 && c.y >= 0 && c.y + c.h <= h), 5000)
+  await app.key('escape'); await app.see('Movies', { role: 'button' })
+  assert.deepEqual(door.desk.got, [])
 })
 scenario('APP-5302 a report that can\'t go out now', async () => {
   const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(FEEDBACK, 'button'); await feedbackForm('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
