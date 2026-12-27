@@ -171,8 +171,11 @@ priv fn take_apart(req: http.Request) -> Ask fails { Refuse } {
 /// Which kind of call this is, without what it asks for.
 pub fn route_of(req: http.Request) -> str { (take_apart(req) catch { Refuse { .. } => return "a call that can't be read" }).route }
 
-/// Whether its address has a sign-in in it.
-pub fn carries_token(req: http.Request) -> bool { (take_apart(req) catch { Refuse { .. } => return true }).query.any({ q => q.0.eq_ignore_ascii_case("ApiKey") || q.0.eq_ignore_ascii_case("ticket") }) }
+/// Whether its address has a sign-in in it, or something that stands for one.
+pub fn carries_token(req: http.Request) -> bool {
+    let a = take_apart(req) catch { Refuse { .. } => return true }
+    auth.in_address(a.query) is .Some(_) || talk.in_address(a.query) is .Some(_)
+}
 
 pub fn listed(names: [str], name: str) -> bool {
     for n in names { if n == name { return true } }
