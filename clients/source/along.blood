@@ -229,7 +229,8 @@ fn take_parts(o: Order, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.o
                 // The rest will be about as large as what is here.
                 let size = got * count / n
                 if !has_room(o.to, size - got, spare) { end = .Some(.Full); break }
-                if got - t.sure >= SURE {
+                // The server had work with each, so less may be lost.
+                if got - t.sure >= SURE / 4 {
                     t.parts = n
                     if !make_sure(fd, o.to, mut t, got) { end = .Some(.Full); break }
                 }
