@@ -932,7 +932,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
 | APP-16 | A show's page lists its seasons and episodes in order, each with its picture, number and running time, and with a tick and "Watched" or how far it is. Only the pictures near the window are fetched. Choosing an episode opens its page. |
 | APP-12207 | Above them, "Play" goes on with the show: with the episode begun last ("Resume from 1:40"), or the one after the last that was watched, or else the first. Its name is beside it. |
-| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. On a wide screen a film or episode uses the card’s picture until the larger poster arrives. Backdrops and episode stills keep their 16:9 shape. A full backdrop can be 1280 × 720. |
+| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. In a grid the poster and the title open the same page. The Tab key visits them once. The poster is fetched as large as the screen shows it. On a wide screen a film or episode uses the card’s picture until the larger poster arrives. Backdrops and episode stills keep their 16:9 shape. A full backdrop can be 1280 × 720. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
 ### Playing
