@@ -223,16 +223,19 @@ fn going_card(a: App, i: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
     v.col(i.key(), ui.Box { w: .Fixed(w), gap: 8.0 }) { mut v =>
         v.stack("play", ui.Box { h: .Fixed(h) }) { mut v =>
-            let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND })
+            let here = a.focus == v.scope_id().child("open")
+            let face = card_face(here, t, mut v)
             v.button_box("open", "${if i.position > 0 { "Resume" } else { "Play" }} ${i.title}", .Fill, .Fill, face, .Play { id: i.id.clone(), from: i.position })
-            wide_picture(a, i, w, h, t, mut v)
+            wide_picture(a, i, if here { w - 2.0 * FRAME } else { w }, if here { h - 2.0 * FRAME } else { h }, t, mut v)
             v.col("over", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
                 play_sign(a, 40.0, i.position > 0, mut v)
                 if i.position > 0 && i.ticks > 0 { progress(a, w - 24.0, std.num.min(i.position.to_f32() / i.ticks.to_f32(), 1.0), t, mut v) }
             }
         }
         v.stack("name", ui.Box { h: .Fixed(UNDER_H) }) { mut v =>
-            v.button_box("open", i.title, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), radius: 6.0 }), .Show(i.id.clone()))
+            // In a browser `ui` shows it here by itself.
+            let here = !a.host.overlays && a.focus == v.scope_id().child("open")
+            v.button_box("open", i.title, .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), hover_bg: .Some(t.surface), border: .Some(if here { t.text } else { ui.Color.clear() }), border_w: 2.0, radius: 6.0 }), .Show(i.id.clone()))
             v.col("words", ui.Box { h: .Fill, gap: 3.0, pad: ui.Insets.xy(2.0, 2.0) }) { mut v =>
                 let (big, small) = (ui.Font.sized(15.0, ui.FACE_SEMIBOLD), ui.Font.sized(13.0, ui.FACE_REGULAR))
                 say(mut v, "title", wrap(mut v, name, big, w - 8.0, 1)[0], ui.Style { color: .Some(t.text), font: lettered(big, name) })
