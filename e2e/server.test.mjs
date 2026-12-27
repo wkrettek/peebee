@@ -2908,6 +2908,16 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       rmSync(join(root, 'S03E07.mp4')); await scan(api, 'it to go', async () => !(await all()).some(i => i.Name === 'S03E07')); assert.equal((await api.state(one.Id)).Played, true)
     } finally { await api.del('/Library/VirtualFolders?name=Loose%20shows&refreshLibrary=true') }
   })
+  test('LIB-1241 films with rarer endings', async () => {
+    const root = join(tmp, 'endings'), ends = ['MTS', 'm2t', '3gp', 'vob', 'divx', 'ogm', 'rmvb', 'wtv', 'dvr-ms', 'mk3d']
+    for (const e of [...ends, 'txt']) { mkdirSync(join(root, `Ends ${e} (2001)`), { recursive: true }); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), join(root, `Ends ${e} (2001)`, `Ends ${e} (2001).${e}`)) }
+    assert.equal((await addLibrary(api, 'Endings', 'movies', root)).status, 204)
+    try {
+      const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root))
+      await scan(api, 'the films', async () => { const l = await here(); return l.length >= ends.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual((await here()).map(i => i.Path.split('.').at(-1)).sort(), ends.toSorted())
+    } finally { await api.del('/Library/VirtualFolders?name=Endings') }
+  })
   test('LIB-31 DIFF-5170 whole discs', async () => {
     const root = join(tmp, 'discs'), dvd = (name, ...clips) => clips.forEach(([colour, seconds], n) => {
       mkdirSync(join(root, name), { recursive: true }); const f = join(root, name, `VTS_0${n + 1}_1.VOB`)
