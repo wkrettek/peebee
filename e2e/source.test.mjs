@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { openDoor, trouble } from './door.mjs'
 import { sleep, until } from './lib.mjs'
 
-const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_FILM ?? join(root, 'build/peebee-film'); let dir, mp4, mkv, other
+const root = fileURLToPath(new URL('..', import.meta.url)), program = join(root, 'build/peebee-try'), helper = process.env.PEEBEE_FILM ?? join(root, 'build/peebee-film'); let dir, mp4, mkv, other, front
 /// Writes down when each picture of `f` is due.
 const timed = f => {
   const { frames, format } = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=best_effort_timestamp_time:format=start_time', '-of', 'json', f], { maxBuffer: 1 << 28 })); writeFileSync(`${f}.times`, [format.start_time, ...frames.map(x => x.best_effort_timestamp_time)].map(t => Math.round(t * 1e6)).join('\n'))
@@ -29,10 +29,23 @@ const right = r => assert.equal(r.code, 0, r.said)
 const through = async (target, f) => { const door = await openDoor(target); try { await f(door) } finally { await door.close() } }
 
 describe('the film\'s bytes', { concurrency: false }, () => {
-  before(() => { dir = mkdtempSync(join(tmpdir(), 'source-')); mp4 = film('a.mp4', '3M'); mkv = film('a.mkv', '3M'); other = film('b.mp4', '4M'); execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] }) })
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), 'source-')); mp4 = film('a.mp4', '3M'); mkv = film('a.mkv', '3M'); other = film('b.mp4', '4M')
+    front = join(dir, 'front.mp4'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-movflags', '+faststart', front]); copyFileSync(`${mp4}.times`, `${front}.times`)
+    execFileSync('blood', ['build', 'peebee.tryout.main', '-o', program], { cwd: join(root, 'clients'), stdio: ['ignore', 'ignore', 'inherit'] })
+  })
   after(() => rmSync(dir, { recursive: true, force: true }))
   test('APP-3509 each kind of trouble by itself, and all of them at random', async () => {
     for (const f of [mp4, mkv]) await through(f, async door => { right(await jumps(f, `${door.url}/film`, '--jumps 100 --seed 1')); assert.ok(door.log.length <= 101, `${door.log.length} requests for 100 jumps`) })
+    // Nor does a press on the slider cost another place in the file, only to find out that no key frame is near enough. Each is the first jump, before anything is here.
+    // With the index at the end, opening the same MP4 can take one request more or less
+    // depending on what came in before the trip to the index. Put it first for this comparison.
+    for (const f of [front, mkv]) for (const to of [22_000_000, 37_900_000]) {
+      const asked = []
+      for (const how of ['', ' --loose 1']) await through(f, async door => { right(await jumps(f, `${door.url}/film`, `--jumps 1 --to ${to} --seed 1${how}`)); asked.push(door.log.length) })
+      if (f === front) assert.ok(asked[0] <= 2, `${asked[0]} requests to open and jump`)
+      assert.ok(asked[1] <= asked[0], `${asked[1]} requests for a press, and ${asked[0]} for a key`)
+    }
     // It goes on from the byte where the line broke, and asks for nothing twice.
     for (const how of [{ after: 200000, cut: true }, { after: 5000, cut: true }, { refuse: 503 }, { late: 700 }, { rate: 1e6 }]) await through(mp4, async door => {
       door.next(how); right(await jumps(mp4, `${door.url}/film`, '--jumps 1 --to 1 --seed 1')); if (how.cut) assert.deepEqual([door.log[0].given, door.log[1].from], [how.after, how.after]); if (how.refuse) assert.equal(door.log[1].from, 0)
@@ -45,7 +58,6 @@ describe('the film\'s bytes', { concurrency: false }, () => {
   test('APP-3510 a jump gets through while the server keeps silent, and so does closing', async () => {
     // The first jump to a new place never gets an answer. The one after it has to come at once. The index lies in front, or
     // the silence can come while the helper opens the film, which no jump gets past (#450).
-    const front = join(dir, 'front.mp4'); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', mp4, '-c', 'copy', '-movflags', '+faststart', front]); copyFileSync(`${mp4}.times`, `${front}.times`)
     await through(front, async door => { door.next({}); door.next({ late: Infinity }); door.next({ after: 1000, hang: Infinity }); const r = await jumps(front, `${door.url}/film`, '--jumps 6 --seed 5 --away 300'); right(r); assert.ok(r.took < 5000, `${r.took} ms`); assert.ok(door.log.filter(l => l.ended === 'left').length >= 2, JSON.stringify(door.log)) })
   })
   test('APP-3519 a server that falls silent while a film opens is asked again', async () => {

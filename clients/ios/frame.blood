@@ -166,10 +166,16 @@ test "typing with the keyboard, the password included" {
         ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind: ui.engine.EV_RESIZE, mods: 0, a: 390 * 16, b: 800 * 16, t_ns: 1 }, peebee.app.draw, peebee.app.on)
         s.surface.frame_with(s.app, 0, peebee.app.draw)
         let t: u64 = 2
-        for (box, steps) in [("Name", ["b", "bo", "bob", "bob"]), ("Password", ["p", "•ä", "••x", "•x"])] {
+        let taps: Vec<(str, str, Vec<str>)> = [
+            ("button", "Add server", []),
+            ("textbox", "Name", ["b", "bo", "bob", "bob"]),
+            ("textbox", "Password", ["p", "•ä", "••x", "•x"])
+        ]
+        for (role, name, steps) in taps {
             let at = peebee.app.seen(s.surface.window)
+            assert at.any({ x => x.role == role && x.name == name })
             for x in at {
-                if x.role != "textbox" || x.name != box { continue }
+                if x.role != role || x.name != name { continue }
                 for kind in [ui.engine.EV_DOWN, ui.engine.EV_UP] {
                     ui.ios.route_with(mut s.surface.window, mut s.app, ui.engine.HostEvent { kind, mods: 0, a: ((x.x + x.w / 2.0) * 16.0).to_i32(), b: ((x.y + x.h / 2.0) * 16.0).to_i32(), t_ns: t }, peebee.app.draw, peebee.app.on)
                     t += 1

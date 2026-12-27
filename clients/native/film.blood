@@ -10,6 +10,8 @@ const NEARLY_OVER: i64 = 150_000
 const GAP_NS: u64 = 500_000_000
 /// How often the app hears where the film is.
 const TELL_NS: u64 = 250_000_000
+/// A picture that comes within this time brings along what the controls and the subtitles have to say.
+const NEAR_NS: u64 = 100_000_000
 /// A converted film that breaks is opened anew, but not twice so near to the same place.
 const MEND_APART: i64 = 10_000_000
 /// How long a jump may take to show something before a newer one ends it.
@@ -245,6 +247,10 @@ fn Own.hurry(mut f: Own, rate: f64) needs { std.sys.Clock } {
     f.tuned = true
 }
 
+/// Whether a picture comes so soon after `t` that the time and the subtitles wait for it. Drawn on their own they would
+/// take the screen just before the picture, and it would come late.
+priv fn Own.near(f: Own, t: u64) -> bool { f.due != 0 && f.due < t + NEAR_NS }
+
 /// Shows what is due of the pictures that follow, and says where the film is. Gives whether a picture went up.
 fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, FilmScreen, ScreenMemory } {
     let now = std.sys.Clock.now()
@@ -264,6 +270,7 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
         f.pace = Pace {}
     }
     let drawn = false
+    let shown: i64 = 0
     f.due = 0
     while !drawn && !f.next.is_empty() {
         let p = f.next[0]
@@ -272,6 +279,7 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
         if turn is .At(t) { f.due = t; break }
         if turn == .Now {
             drawn = f.show(p)
+            shown = p.at_us
             f.note("next")
         }
         f.until = p.at_us + p.lasts_us
@@ -298,7 +306,9 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
             return drawn
         }
     }
-    let t = at.to_f64() / 1000000.0
+    if !drawn && f.near(now) { return false }
+    // A picture can go to the screen a little before its moment. What belongs to it goes with it.
+    let t = (if drawn { std.num.max(at, shown) } else { at }).to_f64() / 1000000.0
     let rings = f.alert >= 0.0 && t >= f.alert
     if rings { f.alert = -1.0 }
     if rings || now - f.told >= TELL_NS {
@@ -499,6 +509,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             busy = true
         }
         let asked = f.supply.ordered
+        f.supply.watched = f.place(std.sys.Clock.now())
         f.supply.order(mut f.core, orders, line)
         if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
@@ -545,11 +556,15 @@ fn Own.rest(f: Own) -> Option<u64> needs { std.sys.Clock } {
     if f.since != 0 && !f.said && !f.hidden { until = f.since + GAP_NS }
     if f.later is .Some(_) { until = std.num.min(until, f.aimed + GLIMPSE_NS) }
     if f.rolling {
-        until = std.num.min(until, f.told + TELL_NS)
+        let tell = f.told + TELL_NS
+        if !f.near(std.num.max(tell, now)) { until = std.num.min(until, tell) }
         // One was shown just now, and nobody has looked yet when the one after it is due.
         if f.due != 0 { until = std.num.min(until, f.due) } else if !f.next.is_empty() { until = now }
         if f.next.is_empty() { until = std.num.min(until, f.when(f.until) + (if f.over { 0 } else { GAP_NS })) }
-        if f.alert >= 0.0 { until = std.num.min(until, f.when(micros(f.alert))) }
+        if f.alert >= 0.0 {
+            let ring = f.when(micros(f.alert))
+            if !f.near(std.num.max(ring, now)) { until = std.num.min(until, ring) }
+        }
     }
     if until == never { return .None }
     .Some((until - std.num.min(until, now) + 999999) / 1000000)
