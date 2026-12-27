@@ -54,8 +54,10 @@ const listen = (s, port) => new Promise((ok, no) => { s.once('error', no); s.lis
 
 export async function openDoor(target, { port = 0 } = {}) {
   const own = /^https?:/.test(target) ? null : film(target), to = new URL(own ? `http://127.0.0.1:${await listen(own, 0)}` : target)
-  const lines = new Set(), log = [], told = [], planned = []; let usual = () => ({}), shut = false
+  const lines = new Set(), log = [], told = [], planned = []; let usual = () => ({}), shut = false, lag = null
   const door = { log, told, next: how => { planned.push(how) }, always: how => { usual = typeof how === 'function' ? how : () => how } }
+  /// Everything else at an address like `what` comes `ms` later.
+  door.lag = (what, ms) => { lag = what && { what, ms } }
   const ask = (q, done) => (to.protocol === 'https:' ? secure : request)({ hostname: to.hostname, port: to.port, method: q.method, path: q.url, headers: { ...q.headers, host: to.host }, agent: false }, done)
   const wait = (r, ms) => new Promise(ok => { const done = () => { clearTimeout(t); r.off('close', done); ok() }, t = ms === Infinity ? null : setTimeout(done, ms); r.on('close', done) })
 
@@ -66,6 +68,7 @@ export async function openDoor(target, { port = 0 } = {}) {
     if (isFilm) log.push(line)
     else if (/^\/sessions\/playing/i.test(path)) { const t = { path, body: '' }; told.push(t); q.on('data', d => { t.body += d }) }
     if (how.late) await wait(r, how.late)
+    if (!isFilm && lag?.what.test(path)) await wait(r, lag.ms)
     if (r.destroyed) return
     if (how.refuse) { line.status = how.refuse; line.ended = 'whole'; q.resume(); r.writeHead(how.refuse, { 'Content-Length': 0 }); return r.end() }
     const up = ask(q, async back => {

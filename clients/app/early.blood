@@ -1,0 +1,57 @@
+/// Films that go on without waiting for the server. While someone looks at Home, the app asks how each film in "Continue
+/// watching" would be played, and has the host keep its start on the disk. A press on one plays from there at once, by the
+/// answer that is known, and the server is asked meanwhile. It works the same with Peebee and with Jellyfin.
+namespace peebee.app
+
+/// So many answers are remembered, and so many films on Home are got ready: more than anybody sees without scrolling.
+const REMEMBERED: u64 = 40
+const LAID: u64 = 12
+
+/// How the server said that a film would be played here: its first source, and the sound it was asked for, or -1.
+struct Known { item: str, sound: i64, most: i64, source: str }
+
+/// A film can be played as it is. `source` is what the server said about it.
+fn App.remember_how(mut a: App, item: str, source: view std.json.Value) {
+    a.how.retain { k => k.item != item }
+    if a.how.len() >= REMEMBERED { let _ = try a.how.remove(0) }
+    a.how.push(Known { item: item.clone(), sound: if a.usual.item == item { a.usual.sound } else { -1 }, most: a.likes.quality, source: std.json.encode<std.json.Value>(source.to_owned()) })
+}
+
+/// Plays the film that was just opened by what is known of it. Whether that was enough.
+fn App.start_known(mut a: App) -> bool {
+    if a.player.song { return false }
+    let n = a.how.find_index({ k => k.item == a.player.item && k.most == a.likes.quality }) ?? return false
+    let (sound, source) = (a.how[n].sound, a.how[n].source.clone())
+    let v = std.json.Value.parse("{\"MediaSources\":[$source]}") catch { std.json.Bad { .. } => return false }
+    a.player.wish = sound
+    a.got_stream(v)
+    a.player.early = a.player.started
+    a.player.started
+}
+
+/// The next film on Home whose start isn't kept yet. One after the other, and only while nothing else goes on.
+fn App.lay_next(mut a: App) {
+    if !a.host.readies || !(a.screen() is .Home) || a.player.open || !a.ready.is_empty() || a.waiting.any({ w => w.want is .Readied { .. } }) { return }
+    let all = a.going_on()
+    for n in 0..std.num.min(all.len(), LAID) {
+        let i = all[n]
+        if i.ticks == 0 || a.laid.contains(place_of(i)) { continue }
+        a.laying = i.id.clone()
+        a.usual = Usual {}
+        return a.ask_how(i.id)
+    }
+    a.laying = ""
+}
+fn place_of(i: Item) -> str { "${i.id} ${i.position}" }
+/// The host is done with the film that it was getting ready, or there is nothing to keep of it. One that is left before
+/// that has its turn again.
+fn App.laid_one(mut a: App) {
+    if a.laying.is_empty() { return }
+    if a.item(a.laying) is .Some(i) { let _ = a.laid.insert(place_of(i)) }
+    if a.ready == a.laying {
+        a.ready = ""
+        a.todo.push(.Unready)
+    }
+    a.laying = ""
+    a.lay_next()
+}

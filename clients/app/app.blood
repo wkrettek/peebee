@@ -41,8 +41,9 @@ pub enum Do {
     Unpeek
     /// The page of a film that this device plays as it is stays open, so a [[Do.Play]] of `url` probably comes soon, from
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
-    /// [[Do.Unready]] it won't come. Only for hosts that said they want to know.
-    Ready { url: str, at: f64, sound: i64 }
+    /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
+    /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false }
     Unready
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
@@ -72,6 +73,8 @@ pub enum Event {
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
+    /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
+    Laid
     /// The film is the host's picture number `id`, `w` by `h`. Only from hosts without `overlays`.
     Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
@@ -457,6 +460,8 @@ pub struct App {
     ready: str = ""
     /// The sound that a film without a usual one is played with, by a server that has to be told.
     usual: Usual = Usual {}
+    /// How films would be played, the starts that are kept since the app began, and the one whose turn it is.
+    how: Vec<Known> = [], laid: Set<str> = Set.new(), laying: str = ""
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -495,6 +500,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Laid => a.laid_one()
         .Film { id, w, h } => {
             a.player.film = id
             a.player.film_w = w
@@ -654,6 +660,10 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
 }
 
 fn App.reset_account(mut a: App, note: str, keep_near: bool) {
+    // Nor of anything else that was known for this one.
+    a.how = []
+    a.laid.clear()
+    a.laying = ""
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -779,7 +789,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         _ => {}
     } }
     // Then the film only starts a little later.
-    if w.want is .Readied { .. } && status != 200 && status != 401 { return }
+    if w.want is .Readied { .. } && status != 200 && status != 401 {
+        // Without a line all the others would fail too.
+        if status != 0 { a.laid_one() }
+        return
+    }
     // This only helps to choose the first screen, and signing in says what is wrong.
     if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }

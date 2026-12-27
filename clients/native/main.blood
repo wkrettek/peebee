@@ -243,7 +243,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)
                 .Unpeek => film.unpeek()
-                .Ready { url, at, sound } => film.ready(url, at, sound, orders, source)
+                .Ready { url, at, sound, keep: stays } => film.ready(url, at, sound, stays, orders, source)
                 .Unready => if film.hidden { film.stop(source) }
                 .Sound { stream } => film.voice(stream)
                 .Seek { at, loose } => {

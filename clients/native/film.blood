@@ -95,11 +95,10 @@ fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, o
     if hls { f.supply.open_list(url, f.joint, orders, line) } else { f.supply.open(url, f.joint, orders, line, keep) }
 }
 /// The film will probably be played from `at`. A [[Own.play]] from elsewhere has the helper and the film's index ready at least.
-fn Own.ready(mut f: Own, url: str, at: f64, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
+fn Own.ready(mut f: Own, url: str, at: f64, sound: i64, keep: bool, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
     if f.on && !f.hidden { return }
     f.stop(line)
-    // Whoever stopped somewhere will go on there. The start of any other film isn't worth the room.
-    f.play(url, false, at, false, sound, orders, line, at > 0.0)
+    f.play(url, false, at, false, sound, orders, line, keep)
     f.hidden = true
 }
 fn Own.wait(mut f: Own) needs { std.sys.Clock } {
@@ -507,7 +506,10 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             if f.core.shape.ahead is .Some(_) {
                 f.core.shape.ahead = .None
                 busy = true
-            } else if f.supply.ordered == 0 { f.supply.kept(orders) }
+            } else if f.supply.ordered == 0 {
+                f.supply.kept(orders)
+                news.push(.Laid)
+            }
         }
         if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
@@ -540,7 +542,7 @@ fn Own.mend(mut f: Own, mut news: Vec<peebee.app.Event>, orders: std.sync.Channe
 }
 fn Own.fail(mut f: Own, mut news: Vec<peebee.app.Event>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) -> Vec<peebee.app.Event> needs { std.sys.Net, peebee.film.JointHost, ui.WindowHost } {
     // Play tries it anew then, and says so if it fails again.
-    if !f.hidden { news.push(.Media { now: .Failed, at: f.at.to_f64() / 1000000.0 }) }
+    news.push(if f.hidden { .Laid } else { .Media { now: .Failed, at: f.at.to_f64() / 1000000.0 } })
     f.stop(line)
     std.mem.take(mut news)
 }
