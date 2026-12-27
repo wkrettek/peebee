@@ -892,7 +892,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 |---|---|
 | APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Confirm password" and "Create account". The first account is labelled as an administrator. The form stays centered and scrolls when space is short. The native client shows it once it knows the server's address and "Sign in" is pressed. |
 | APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
-| APP-1240 | "Find a folder" takes a whole path too, for a folder that the server may read behind one that it may not. What is typed there while the server's folders are still on their way stays. If a home folder is closed, the app says how to let Peebee through. |
+| APP-1240 | "Find a folder" takes a whole path too, for a folder that the server may read behind one that it may not. Enter in the box opens that path. Enter on Back still goes back. What is typed there while the server's folders are still on their way stays. If a home folder is closed, the app says how to let Peebee through. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" in Settings. Nobody else does. |
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films, shows or music, its name, and its folder, which you choose by looking through the server's folders. On a phone in landscape, the folders fit beside the fields. "Back" leaves it for later. |
@@ -1015,7 +1015,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
 | APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
 | APP-57 | In the player, a tap brings the controls back. |
-| APP-58 | The box to type in next has the focus by itself: the first empty one when a screen that asks who you are opens, and the password after a wrong one. This includes returning to a saved server after a wrong password. Enter goes on to an empty password, and otherwise signs in. |
+| APP-58 | The first empty box has the focus when a screen that asks who you are opens. After a wrong password the password box has the focus, also on returning to a saved server. In a box, Enter goes on to an empty password, and otherwise signs in. On a button, Enter presses that button, also on the welcome screen. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
 | APP-1220 | In the player, K does what the space bar does, and J and L what the left and right arrow keys do. A click on the film pauses it, and another goes on. Tab goes straight to the controls, skipping the film in both directions. |
 | APP-1221 | "Full screen", F, or a double click on the film fills the screen, and the same or Escape ends that. Leaving the film ends it too. A double click leaves the film playing, or paused, as it was. |
