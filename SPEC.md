@@ -678,7 +678,7 @@ A plugin is a folder in `plugins` in the data folder, with `plugin.toml`, which 
 | PLUG-2 | An enabled plugin hears of what it wants to hear: a film started, stopped or finished, something new in the library, someone signed in, a user added, the server started. Each event says who and what. |
 | PLUG-3 | It reads the library, and hears who watches what, only if it says so and an administrator agreed. If a new version wants more, it is disabled until an administrator agrees again, also if the settings were written by hand. |
 | PLUG-4 | It reaches only the websites it names, also after a redirect, and never this computer or the home network, unless the administrator allows that address. |
-| PLUG-5 | Its settings can be read and changed. A secret one is never shown again, and an empty one in its place changes nothing. |
+| PLUG-5 | Its settings can be read and changed. A secret one is never shown again, and an empty one in its place changes nothing. While its files can't be read or are damaged, asking for them and changing them is 500, and nothing is written. |
 | PLUG-6 | One that hangs, takes too much memory or fails is ended, and nobody else notices. After five failures in a row it is stopped, `/Plugins` says so, and the log says why. |
 | PLUG-7 | What it logs is in the server's log, with its name. A changed file counts from the next event on. Deleting one takes its folder and its settings away, and nothing else. |
 
