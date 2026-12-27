@@ -18,6 +18,8 @@
 #   e2e/run.sh libraries names|watch [--for SECONDS] [--seed N]   random libraries, against Jellyfin or a fresh scan
 #   e2e/run.sh libraries strange [--for SECONDS] [--seed N]   letters of every kind, and bytes that are none, in names
 #   e2e/run.sh network [--for SECONDS] [--seed N] [--behind nginx|caddy]   odd and broken requests, whole and in pieces
+#   e2e/run.sh same OLD [NEW] [--for SECONDS] [--seed N] [--but WORDS] [--on] [--as NAME]   whether two builds of the server answer alike, byte for byte
+#   e2e/run.sh same-app OLD [NEW] [--rounds N]   whether two builds of the Linux app ask the same
 #   e2e/run.sh calls [--for SECONDS] [--seed N]   every call with odd values
 #   e2e/run.sh days [--for SECONDS] [--seed N]   several users doing anything in any order, with crashes in between
 #   e2e/run.sh files [--for SECONDS] [--seed N] [FILE ...]   odd and damaged films, read by us and by ffprobe
@@ -26,7 +28,13 @@
 #   e2e/run.sh zoo [--seed N] [--keep] [film ...]   every picture and 200 jumps against FFmpeg
 #   e2e/run.sh faults [--for SECONDS] [--seed N] [--verbose]   a disk that is full, broken or read-only, while people use it
 #   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only KIND]   the real apps, on a line that cuts and lies
-#   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N]   impatient hands on our own Linux player, films that carry their numbers
+#   e2e/run.sh hasty [--for SECONDS] [--seed N] [--visits N] [--line]   impatient hands on our own Linux player, films that carry their numbers
+#   e2e/run.sh shows [--for SECONDS] [--seed N] [--line]   the same with shows: the next episode, leaving, going on, and what Home says
+#   e2e/run.sh lists [--for SECONDS] [--seed N] [--films N]   a long library in a hurry: to the end, sorted, filtered, into a film and back, with late answers
+#   e2e/run.sh close [--for SECONDS] [--seed N] [--hands N] [--overtaking | --far]   the Linux app closed at any moment: gone at once, the place kept
+#   e2e/run.sh rates [--for SECONDS] [--seed N] [--viewers N] [--plain]   converted films whose quality changes from piece to piece
+#   e2e/run.sh ticket [--for SECONDS] [--seed N] [--late]   the ticket for a socket of our own protocol, against a model
+#   e2e/run.sh back [--for SECONDS] [--seed N]   the server goes away and comes back while somebody looks around in the Linux app
 #   e2e/run.sh crowd [--for SECONDS] [--seed N] [--people N] [--steady] [--verbose]   many people at the same moment
 #   e2e/run.sh tonight [DAY]            the fuzzer whose turn it is, from fuzz/nightly, for 10 minutes
 #   e2e/run.sh loans                     check shared film blocks across jumps in the Linux player model
@@ -47,6 +55,7 @@ case "$what" in
   line) node fuzz/line.mjs "$@" ;;
   answers) node fuzz/answers.mjs "$@" ;;
   zoo) node fuzz/zoo.mjs "$@" ;;
+  lists) node fuzz/lists.mjs "$@" ;;
   film)
     status=0
     node fuzz/film.mjs "$@" || status=1
@@ -55,6 +64,10 @@ case "$what" in
       node fuzz/zoo.mjs --quick || status=1
     fi
     exit "$status" ;;
+  same-app) FROM="$OLDPWD" node fuzz/same-app.mjs "$@" ;;
+  same) FROM="$OLDPWD" TARGET=peebee node fuzz/same.mjs "$@" ;;
+  ticket) node fuzz/ticket.mjs "$@" ;;
+  back) node fuzz/back.mjs "$@" ;;
   calls) TARGET=peebee node fuzz/calls.mjs "$@" ;;
   days) TARGET=peebee node fuzz/days.mjs "$@" ;;
   network) TARGET=peebee node fuzz/network.mjs "$@" ;;
@@ -71,6 +84,9 @@ case "$what" in
   crowd) TARGET=peebee node fuzz/crowd.mjs "$@" ;;
   loans) node fuzz/loans.mjs ;;
   hasty) node fuzz/hasty.mjs "$@" ;;
+  shows) node fuzz/shows.mjs "$@" ;;
+  close) node fuzz/close.mjs "$@" ;;
+  rates) node fuzz/rates.mjs "$@" ;;
   play) TARGET=peebee node fuzz/play.mjs "$@" ;;
   perf) node ../perf/check.mjs ;;
   sound) run sound.test.mjs ;;

@@ -316,7 +316,8 @@ pub enum Late {
     /// `unread` are the files and folders that couldn't be read, so nobody knows whether what was in them is still there.
     /// `only` are the places that were looked at, or nothing if it was everywhere.
     /// `again` says that something went wrong that may go right in a while.
-    Scanned { libraries: Vec<Id>, found: Vec<Found>, unread: Vec<str> = [], only: Vec<str> = [], again: bool = false }
+    /// `kept` is what [[State.sift]] saw is as it was.
+    Scanned { libraries: Vec<Id>, found: Vec<Found>, kept: Set<Id> = Set.new(), unread: Vec<str> = [], only: Vec<str> = [], again: bool = false }
 }
 
 /// What a scan changed, on its way into the database. `State.items` follows once all of it is there.
@@ -406,6 +407,8 @@ pub struct State {
     pub scripts: Map<Id, scripts.Key> = Map.new()
     /// The devices that show a code and wait for somebody to confirm it.
     pub quick: Vec<quick.Request> = []
+    /// See `talk.blood`.
+    pub tickets: Vec<talk.Ticket> = []
     /// The scan of everything, as people see it.
     pub task: tasks.Task = tasks.Task.new()
     /// The data folder.
@@ -796,8 +799,19 @@ pub fn State.watch_order(st: State, series: Id) -> [u64] from { st } {
     st.order[from..to]
 }
 
-/// Every show that has episodes.
-pub fn State.shows_with_episodes(st: State) -> [Id] from { st } { st.shows.keys_view() }
+/// Shows worth looking at for "Next up". When there is little history, skip the
+/// shows that have none. Keep the usual order for episodes watched at the same time.
+pub fn State.shows_to_check(st: State, user: Id) -> Vec<Id> {
+    let all = st.shows.keys_view()
+    if st.watches.len() >= all.len() { return all.to_vec() }
+    let seen: Set<Id> = Set.new()
+    for k in st.watches.keys_view() {
+        if k.user == user && st.item(k.item) is .Some(i) && i.series is .Some(show) { let _ = seen.insert(show) }
+    }
+    let out: Vec<Id> = []
+    if !seen.is_empty() { for show in all { if seen.contains(show) { out.push(show) } } }
+    out
+}
 
 /// Only for a signed-in viewer opening an old card. Check the limits on the item it names today.
 pub fn State.card(st: State, user: Id, id: Id) -> Id fails { Refuse } {
@@ -1208,8 +1222,8 @@ pub fn State.move_position(mut st: State, user: Id, item: Id, w: Watch) needs { 
 }
 
 priv fn State.save_scanned(mut st: State, move l: Late) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
-    if move l is .Scanned { libraries, found, unread, only, again } {
-        st.save_scan(libraries, move found, unread, only)
+    if move l is .Scanned { libraries, found, kept, unread, only, again } {
+        st.save_scan(libraries, move found, move kept, unread, only)
         if again { st.scan_again(only) } else if st.saving is .None && st.again_at is .None { st.again_times = 0 }
         if st.saving is .Some(_) { st.went_well = !again }
     }
@@ -1600,40 +1614,52 @@ pub fn State.scan_all(mut st: State) {
     st.task.start()
 }
 
+/// What the library shows of a file that was found, or `None` if that is what is there already.
+priv fn State.changed(st: State, move f: Found, now: i64) -> Option<Item> {
+    let Found { item, same } = move f
+    if item.added == 0 || item.added > now { item.added = now }
+    // A season shares the show's folder. Local files and later edits take precedence.
+    if !st.imported.is_empty() && item.kind is .Movie | .Series | .Episode && st.imported.get_view(std.path.normalize(item.path)) is .Some(d) {
+        if item.note is .None {
+            item.note = .Some(nfo.File { path: "", size: 0, modified: 0, plot: d.plot.clone(), credits: .Some(d.credits.clone()), more: d.more.clone() })
+            d.name_it(mut item)
+        }
+        if item.poster.is_empty() && !d.poster.is_empty() {
+            item.poster = "${st.data}/posters/${d.poster}"
+            item.poster_modified = d.modified
+            item.still = false
+        }
+    }
+    st.dress(mut item)
+    if st.item(item.id) is .Some(old) {
+        item.added = old.added
+        // All the song's details, including its title, came from that same file.
+        if same && item.kind is .Audio { return .None }
+        if same { item.media = old.media.clone() }
+        if item == old { return .None }
+    }
+    .Some(move item)
+}
+
+/// Whether what was found can be compared with the list now. Not while an earlier scan is still on its way into it.
+pub fn State.can_sift(st: State) -> bool { !st.is_saving() && !st.late.any({ l => l is .Scanned { .. } }) }
+
+/// Which of `some` are as they were. In a large library that is nearly all, and a scan asks for a few at a time, so that
+/// nobody waits until all are compared.
+pub fn State.sift(st: State, some: Vec<Found>, now: i64) -> Vec<bool> { some.map({ f => st.changed(f.clone(), now) is .None }) }
+
 /// Has `libraries` hold exactly what was found, and what was in the places that couldn't be read. With
 /// `only`, that goes for what is in those places, and the rest stays.
 /// Works out which items changed, and only those are written.
-priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, unread: Vec<str>, only: Vec<str>) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
+priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found>, move kept: Set<Id>, unread: Vec<str>, only: Vec<str>) needs { sql.Db, std.sys.Clock, std.sys.Stdio } {
     // A library may have been removed while it was being scanned.
     found.retain { f => st.libraries.any({ l => l.id == f.item.library }) }
     let now = std.sys.Clock.wall().ns
-    let kept: Set<Id> = Set.new()
     let changed: Vec<Item> = []
     for f in move found {
-        let Found { item, same } = move f
         // A folder linked into a library twice is still one item.
-        if !kept.insert(item.id) { continue }
-        if item.added == 0 || item.added > now { item.added = now }
-        // A season shares the show's folder. Local files and later edits take precedence.
-        if !st.imported.is_empty() && item.kind is .Movie | .Series | .Episode && st.imported.get_view(std.path.normalize(item.path)) is .Some(d) {
-            if item.note is .None {
-                item.note = .Some(nfo.File { path: "", size: 0, modified: 0, plot: d.plot.clone(), credits: .Some(d.credits.clone()), more: d.more.clone() })
-                d.name_it(mut item)
-            }
-            if item.poster.is_empty() && !d.poster.is_empty() {
-                item.poster = "${st.data}/posters/${d.poster}"
-                item.poster_modified = d.modified
-                item.still = false
-            }
-        }
-        st.dress(mut item)
-        if st.item(item.id) is .Some(old) {
-            item.added = old.added
-            // All the song's details, including its title, came from that same file.
-            if same && item.kind is .Audio { continue }
-            if same { item.media = old.media.clone() }
-            if item == old { continue }
-        }
+        if !kept.insert(f.item.id) { continue }
+        let .Some(item) = st.changed(move f, now) else { continue }
         item.media.tracks = snug(std.mem.take(mut item.media.tracks))
         item.beside = snug(std.mem.take(mut item.beside))
         item.versions = snug(std.mem.take(mut item.versions))

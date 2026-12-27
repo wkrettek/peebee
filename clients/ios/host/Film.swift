@@ -40,7 +40,8 @@ final class Film: UIView {
                 ["Condition": "LessThanEqual", "Property": "VideoLevel", "Value": "52", "IsRequired": false],
                 ["Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "8", "IsRequired": false],
             ]]],
-            "SubtitleProfiles": [["Format": "vtt", "Method": "External"]],
+            // The app asks for the words as WebVTT so that these tracks can be turned off.
+            "SubtitleProfiles": ["vtt", "ass", "ssa"].map { ["Format": $0, "Method": "External"] },
         ]
     }
 

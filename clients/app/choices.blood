@@ -110,7 +110,8 @@ pub enum Only { Seen(Viewed), Favourites, Genre(str), Everything }
 fn App.list_anew(mut a: App) {
     a.note = ""
     a.failed = []
-    if a.screen() is .Home { return a.ask_everything() }
+    a.to_end = false
+    if a.screen() is .Home { return a.ask_grid(EVERYTHING, false) }
     a.far = .Some(false)
     a.enter()
 }

@@ -1,0 +1,6 @@
+{
+  "order": 1,
+  "from": "95ccca6",
+  "shape": "2",
+  "sql": "CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);\nCREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL, admin INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user TEXT NOT NULL, device_id TEXT NOT NULL, device TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL);\nCREATE TABLE IF NOT EXISTS libraries(id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, folders TEXT NOT NULL);\nCREATE TABLE IF NOT EXISTS items(\n  id TEXT PRIMARY KEY, kind TEXT NOT NULL, library TEXT NOT NULL, parent TEXT NOT NULL, name TEXT NOT NULL, sort TEXT NOT NULL,\n  year INTEGER, number INTEGER, season_number INTEGER, series TEXT, season TEXT,\n  path TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL, added INTEGER NOT NULL,\n  ticks INTEGER NOT NULL, container TEXT NOT NULL, bitrate INTEGER NOT NULL, tracks TEXT NOT NULL, poster TEXT NOT NULL, poster_modified INTEGER NOT NULL);\n"
+}

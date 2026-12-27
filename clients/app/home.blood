@@ -16,7 +16,7 @@ const SIGN_RESUME: u32 = 2_000_000_005
 
 /// The list of everything has no library, so its sorting and filters are kept under this name.
 const EVERYTHING: str = ""
-/// So many come first, as home has to open at once. The rest is asked for when somebody gets near it.
+/// So many titles come first on Home or in a library. The rest are asked for when somebody gets near them.
 const FIRST: u64 = 240
 
 /// What is in home's list, and in it the grid of everything.
@@ -32,19 +32,30 @@ fn App.sorted(a: App) -> Option<str> {
     }
 }
 
-fn App.ask_everything(mut a: App) {
-    let some = if a.wholly { "" } else { "&limit=$FIRST" }
-    a.ask_for("all", "${a.library_path(EVERYTHING)}$some")
+fn grid_key(id: str) -> str { if id == EVERYTHING { "all" } else { "library/$id" } }
+
+/// End can arrive even before the first titles.
+fn App.more_coming(a: App, id: str) -> bool {
+    let key = grid_key(id)
+    a.shelf(key) is .Some(s) && s.partial || a.expects(.Shelf { key })
+}
+
+/// Keep the whole list on Back. A second request in random order would shuffle the cards under the viewer.
+fn App.ask_grid(mut a: App, id: str, rest: bool) {
+    let key = grid_key(id)
+    let whole = rest || a.shelf(key) is .Some(s) && s.items.len() > FIRST
+    let some = if !whole && a.sorts(id) && a.order(id).0 != .Random { "&limit=$FIRST" } else { "" }
+    a.ask_for(key, "${a.library_path(id)}$some")
 }
 
 /// Asks for the rest, once the lines near the window need it.
 fn App.need_more(mut a: App) {
-    if a.wholly || !(a.screen() is .Home) { return }
-    let .Some(s) = a.shelf("all") else { return }
-    if s.items.len() < FIRST || (a.upto + 4) * a.across < FIRST { return }
-    a.wholly = true
-    // Whoever went to the end means the end of all.
-    a.ask_everything()
+    let .Some(id) = a.sorted() else { return }
+    let key = grid_key(id)
+    let .Some(s) = a.shelf(key) else { return }
+    if !s.partial || !a.to_end && (a.upto + 4) * a.across < s.items.len() { return }
+    let want = Want.Shelf { key }
+    if !a.expects(want) && !a.failed.any({ w => w.want == want }) { a.ask_grid(id, true) }
 }
 
 /// What was begun, and after it the next episodes.
@@ -112,7 +123,9 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     for x in a.views { names.push(x.name.clone()) }
     let width = v.width() - 2.0 * EDGE
     let tell = a.reports()
-    let right = button_width(mut v, "Settings") + (if tell { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
+    // While the server decides, leave room for the button. It would appear under a press on Search.
+    let waiting = !tell && a.expects(.Reports)
+    let right = button_width(mut v, "Settings") + (if tell || waiting { button_width(mut v, BUTTON) + BESIDE } else { 0.0 })
     // Search sits beside the logo whenever it has at least 150 points. Only wrap whole buttons.
     let room = width - LOGO - 1.0 - right - 4.0 * BESIDE
     let roomy = room >= 150.0
@@ -130,6 +143,11 @@ fn home_top(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.space()
         if roomy { search_box(a, search, t, mut v) }
         if tell { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
+        else if waiting {
+            let label = if v.width() < NARROW { FEEDBACK } else { BUTTON }
+            let w = button_width(mut v, label)
+            v.spacer("waiting", .Fixed(w), .Fixed(TALL))
+        }
         button(mut v, "settings", "Settings", .OpenSettings)
     }
     if !roomy { search_box(a, width, t, mut v) }
@@ -165,6 +183,23 @@ fn App.searching(a: App) -> bool {
     a.focus == home.child("search-box").child("search") || a.focus == home.child("top").child("search-box").child("search")
 }
 
+/// The rows and the library buttons can arrive in either order.
+fn no_libraries(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    if a.finding || !a.note.is_empty() || a.part(EVERYTHING).count() > 0 { return }
+    let waiting = a.expects(.Views)
+    for key in ["resume", "next", "latest", "all"] {
+        if a.shelf(key) is .Some(s) && !s.items.is_empty() { return }
+        if a.expects(.Shelf { key: key.clone() }) { waiting = true }
+    }
+    if waiting {
+        quiet(mut v, "waiting", "Loading libraries…", t)
+        v.describe(0, STATUS)
+    } else {
+        let hint = if a.me.admin { "Add a library in Settings." } else { "Ask the server administrator for access." }
+        empty(mut v, "No libraries available", hint, t)
+    }
+}
+
 /// What home has below its top: what was found, or the rows that have something in them, and everything.
 fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.scroll("rows", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: 28.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
@@ -178,6 +213,7 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             }
             return
         }
+        if a.views.is_empty() { no_libraries(a, t, mut v) }
         going_on(a, t, mut v)
         if a.shelf("latest") is .Some(s) && !s.items.is_empty() {
             v.col("latest", ui.Box { gap: 12.0 }) { mut v =>
@@ -309,9 +345,11 @@ fn films_top(scene: ui.Scene<Msg>) -> Option<f32> {
 
 /// Whether all films are in, and the list as long as they need.
 fn App.all_laid_out(a: App, scene: ui.Scene<Msg>) -> bool {
-    if !a.wholly || a.expects(.Shelf { key: "all" }) { return false }
-    let .Some(s) = a.shelf("all") else { return false }
-    let .Some(films) = scene.rect_of(all_of_it()) else { return false }
+    let .Some(id) = a.sorted() else { return false }
+    if a.more_coming(id) { return false }
+    let .Some(s) = a.shelf(grid_key(id)) else { return false }
+    if s.items.is_empty() { return true }
+    let .Some(films) = scene.rect_of(if id == EVERYTHING { all_of_it() } else { a.list().child("films") }) else { return false }
     let grid = poster_grid(scene.vp().w)
     films.h + GAP + 1.0 >= ((s.items.len() + grid.columns - 1) / grid.columns).to_f32() * grid.step
 }

@@ -22,6 +22,8 @@ pub struct Pieces { priv key: str, priv list: Vec<Piece> = [], priv spots: Vec<u
 
 pub struct Ready {
     pub credits: peebee.credits.Index = peebee.credits.Index {}
+    /// Each show's seasons, in the order they have in the library.
+    pub seasons: Map<peebee.Id, Vec<u64>> = Map.new()
     priv shelves: Vec<Shelf> = [], priv newest: Vec<u64> = []
     priv made: Map<str, Pieces> = Map.new(), priv size: u64 = 0
 }
@@ -40,6 +42,7 @@ pub fn Ready.of(items: Vec<peebee.Item>, secret: peebee.Secret) -> Ready {
         r.shelves[at].names.push_str(items[n].search)
         r.shelves[at].names.push_byte(0)
         if items[n].kind is .Movie | .Series { r.newest.push(n) }
+        if items[n].kind is .Season && items[n].series is .Some(show) { r.seasons.push_entry(show, n) }
     }
     r.credits = peebee.credits.index(items, secret)
     r.newest.sort_by { x, y => items[y].added.cmp(items[x].added).then(x.cmp(y)) }

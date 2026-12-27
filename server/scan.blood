@@ -282,6 +282,8 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
         job.stumble.rest()
         // The server is stopping, so what was found is not the whole of it.
         if bell.is_closed() { return }
+        // This takes a moment, in which it can still be stopped.
+        let (left, kept) = sift(std.mem.take(mut haul.found), state)
         // Someone has stopped it. What it noticed on the way is of use, but it doesn't know what is gone.
         if std.sync.Shared.with_mutex(state, { mut st =>
             let halted = st.task.halted && job.only.is_empty()
@@ -297,7 +299,7 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
             continue
         }
         std.sync.Shared.with_mutex(state) { mut st =>
-            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut haul.found), unread: std.mem.take(mut haul.unread), only: job.only.clone(), again: haul.again })
+            st.late.push(.Scanned { libraries: std.mem.take(mut ids), found: std.mem.take(mut left), kept: std.mem.take(mut kept), unread: std.mem.take(mut haul.unread), only: job.only.clone(), again: haul.again })
             st.scanning = false
             if job.only.is_empty() { st.untidy = true }
             if job.only.is_empty() && haul.nameless.len() != st.nameless {
@@ -312,6 +314,29 @@ pub fn run(state: std.sync.Shared<std.sync.Mutex<peebee.State>>, bell: std.sync.
         }
         peebee.finished(errands, 1, waker)
     }
+}
+
+/// Parts what was found into what is new or different, and the IDs of what is as it was. In a large library that is nearly
+/// everything. Everybody waits while things are compared, so it is a few at a time.
+priv fn sift(move found: Vec<peebee.Found>, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) -> (Vec<peebee.Found>, Set<peebee.Id>) needs { std.sys.Clock } {
+    let left: Vec<peebee.Found> = []
+    let kept: Set<peebee.Id> = Set.new()
+    // The first with an ID counts, also here.
+    let met: Set<peebee.Id> = Set.new()
+    let some: Vec<peebee.Found> = []
+    let (n, all) = (0u64, found.len())
+    for f in move found {
+        n += 1
+        if met.insert(f.item.id) { some.push(move f) }
+        if some.len() < 1000 && n < all { continue }
+        let same = std.sync.Shared.with_mutex(state, { mut st => if st.can_sift() { st.sift(some, std.sys.Clock.wall().ns) } else { [] } })
+        let i: u64 = 0
+        for f in move std.mem.take(mut some) {
+            if same.get_cloned(i) ?? false { let _ = kept.insert(f.item.id) } else { left.push(move f) }
+            i += 1
+        }
+    }
+    (move left, move kept)
 }
 
 /// Whether a scan should end early: the server stops, or someone has stopped the scan of everything.

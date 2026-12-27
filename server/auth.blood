@@ -4,6 +4,9 @@ namespace peebee.auth
 /// Who a request says it is from. Nothing here is trusted until its token is found.
 pub struct Caller { pub token: Option<peebee.Id> = .None, pub device_id: str = "", pub device: str = "", pub client: str = "", pub version: str = "" }
 
+/// A sign-in in an address, right or wrong. There is no other name for one there.
+pub fn in_address(query: Vec<(str, str)>) -> Option<str> { peebee.param(query, "ApiKey") }
+
 /// Reads `MediaBrowser Client="...", Device=..., ...`, and the token from there or from `ApiKey`.
 pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
     let c = Caller {}
@@ -33,7 +36,7 @@ pub fn read_caller(header: str, query: Vec<(str, str)>) -> Caller {
         rest = rest[std.num.min(end + 1, rest.len())..]
         if quoted && rest.starts_with(",") { rest = rest[1..] }
     }
-    if c.token is .None && peebee.param(query, "ApiKey") is .Some(t) { c.token = peebee.Id.parse(t) }
+    if c.token is .None && in_address(query) is .Some(t) { c.token = peebee.Id.parse(t) }
     c
 }
 

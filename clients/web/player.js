@@ -1,4 +1,5 @@
 // Plays films in the <video> element under the canvas, as the app asks, and says where they are.
+import { rate } from './rate.js'
 const FILM = 2_000_000_000 // `FILM` in app/player.blood
 
 // What this browser can decode, as Jellyfin's DeviceProfile. It is asked, never guessed from its name.
@@ -33,7 +34,8 @@ export function abilities() {
         { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }] },
       ...(flat ? [{ Type: 'Video', Codec: flat, Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: false }] }] : []),
     ],
-    SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }],
+    // The app asks for the words of ASS and SSA as WebVTT. Otherwise Jellyfin can draw them into the film.
+    SubtitleProfiles: ['vtt', 'ass', 'ssa'].map(Format => ({ Format, Method: 'External' })),
   }
 }
 
@@ -44,7 +46,23 @@ export function player(v, hear) {
   const at = () => v.readyState ? v.currentTime : start
   const say = now => { if (on) hear({ Media: { now, at: at() } }) }
   const state = () => v.ended ? 'Ended' : v.paused ? 'Paused' : late === -1 ? 'Waiting' : 'Playing'
-  const ready = () => { clearTimeout(late); late = 0 }
+  let stallTimer = 0, waitingAt = -1
+  const cancelStall = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0 } }
+  const ready = () => { cancelStall(); waitingAt = -1; clearTimeout(late); late = 0 }
+  const running = () => on && !v.paused && !v.seeking && !v.ended && !v.error
+  // Firefox sometimes says only "stalled", while there is still film in hand.
+  // Give the last pictures time to play. A slow download alone isn't a wait.
+  function stalled() {
+    if (hls || late || !running()) return
+    cancelStall()
+    stallTimer = setTimeout(() => {
+      stallTimer = 0
+      if (late || !running()) return
+      const t = v.currentTime, b = v.buffered
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= t && b.end(i) > t + 0.25) return
+      waitingAt = t; late = -1; say('Waiting')
+    }, 1000)
+  }
   // A short gap, as after a jump, isn't worth a word on the screen.
   const wait = () => { if (on && !late) late = setTimeout(() => { late = -1; if (!v.paused) say('Waiting') }, 500) }
   function ring() {
@@ -60,7 +78,16 @@ export function player(v, hear) {
   }
   const go = () => v.play().catch(e => { if (e.name === 'NotAllowedError') say('Paused') }) // Other failures come as `error`.
   v.addEventListener('playing', () => { ready(); say('Playing'); ring() })
-  v.addEventListener('timeupdate', () => { if (!v.paused && !v.seeking && !v.ended && late !== -1) say('Playing') })
+  v.addEventListener('stalled', stalled)
+  v.addEventListener('progress', cancelStall)
+  for (const e of ['pause', 'seeking']) v.addEventListener(e, () => { if (waitingAt >= 0) ready(); else cancelStall() })
+  v.addEventListener('timeupdate', () => {
+    if (!running()) return
+    if (stallTimer) stalled()
+    // There needn't be a "playing" either. Bytes arriving aren't enough.
+    if (waitingAt >= 0 && v.currentTime > waitingAt) { ready(); ring() }
+    if (late !== -1) say('Playing')
+  })
   v.addEventListener('pause', () => { if (!v.ended) say('Paused') })
   v.addEventListener('seeked', () => { if (v.paused && !v.ended) say('Paused') })
   v.addEventListener('waiting', () => { wait(); finish() })
@@ -85,13 +112,16 @@ export function player(v, hear) {
         const Hls = await import('./hls.js').then(m => m.default, () => null)
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
-        hls = new Hls({ startPosition: start })
+        const follow = rate(), have = () => { for (let i = 0; i < v.buffered.length; i++) if (v.currentTime >= v.buffered.start(i) - 0.1 && v.currentTime < v.buffered.end(i)) return v.buffered.end(i) - v.currentTime; return 0 }
+        // With minutes of film in hand, a better quality would be seen only after all of that.
+        hls = new Hls({ startPosition: start, ...(/&Follows=1\b/.test(url) && { maxMaxBufferLength: 30, xhrSetup: (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) } }) })
         // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
         // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0, last = -1
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
           clearTimeout(patience)
+          const { loading, total } = e.frag.stats; follow.came(total, loading.end - loading.first)
           // Jellyfin gives a piece with nothing in it instead, as often as it is asked.
           times = e.frag.sn === last ? times + 1 : 0; last = e.frag.sn
           if (times === 3) { over = true; hls.stopLoad(); if (mine === turn) finish() }

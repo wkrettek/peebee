@@ -11,6 +11,8 @@ pub enum Do {
     /// `within` is how many milliseconds it may take, or 0 for as long as usual. GETs with a
     /// limit look for servers. Many come at once, and none may wait for another.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
+    /// Answer with [[Event.Awake]] in `after` milliseconds, but not while nobody can see the app: then when they can again.
+    Wake { after: u64 }
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
     LookAround
@@ -41,9 +43,12 @@ pub enum Do {
     Unpeek
     /// The page of a film that this device plays as it is stays open, so a [[Do.Play]] of `url` probably comes soon, from
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
-    /// [[Do.Unready]] it won't come. Only for hosts that said they want to know.
-    Ready { url: str, at: f64, sound: i64 }
+    /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
+    /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false }
     Unready
+    /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
+    Only { urls: Vec<str> }
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
     /// Stop playing and let go of it.
@@ -58,20 +63,25 @@ pub enum Do {
     /// Answer with [[Event.Gathered]]. With `details` it says what this device is, and else only the `id`. Only for hosts
     /// that said they can.
     Gather { details: bool }
-    /// Open this page in the person's browser, and put this text on the clipboard.
+    /// Open this page in the person's browser.
     Browse { url: str }
-    Copy { text: str }
+    /// Copy a long report and answer with [[Event.Copied]] before opening its draft.
+    Copy { id: str, text: str }
 }
 
 /// Something the host tells the app. As JSON, [[event_in]] reads it.
 pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
+    /// The time of a [[Do.Wake]] is over.
+    Awake
     /// The addresses that servers on the network gave.
     Nearby { addresses: Vec<str> }
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
+    /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
+    Laid
     /// The film is the host's picture number `id`, `w` by `h`. Only from hosts without `overlays`.
     Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
@@ -88,6 +98,8 @@ pub enum Event {
     Remote { press: Remote }
     /// `id` is the host's number for the picture, or 0 if there is none to be had.
     Picture { url: str, id: u32 }
+    /// Whether the long report reached the clipboard.
+    Copied { id: str, ok: bool }
     /// For a report: a new random name of 32 hex digits, and what this device is. Never whose it is, or what it is called.
     Gathered { id: str, name: str, system: str, screen: str, driver: str }
 }
@@ -177,6 +189,8 @@ enum Want {
     Probe { round: u64, address: str }
     /// Whether the saved server is still where it was.
     Check
+    /// Whether a server that went away is back.
+    Back
     Inspect { address: str }, CheckLogout { profile: Saved }
     /// Whether the server is set up, making the first account, and the end of setup.
     About, FirstPerson, Account, Finish
@@ -386,6 +400,9 @@ pub struct App {
     pub note: str = ""
     /// The requests to repeat when "Try again" is pressed. While there are any, the note stays.
     failed: Vec<Waiting> = []
+    /// Whether some of them never got to the server, how often the server was asked since whether it is back, and whether
+    /// it is about to be asked again. See `find.blood`.
+    away: bool = false, tries: u64 = 0, dozing: bool = false
     /// Whether something came while a film was open that the page below has to ask about.
     missed: bool = false
     pub me: Saved = Saved { server: "", token: "", user: "", name: "" }
@@ -411,8 +428,8 @@ pub struct App {
     from: u64 = 0, upto: u64 = 8
     /// How many cards fit side by side and the width of the picture to ask for.
     across: u64 = 1, card_w: f32 = CARD_W
-    /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
-    wide: u64 = 1, more: bool = false, wholly: bool = false
+    /// The same for the wide pictures on home, and whether all of those are shown.
+    wide: u64 = 1, more: bool = false
     /// Set while the list has to go to its end once all films are in.
     to_end: bool = false
     pub player: Player = Player {}
@@ -459,6 +476,10 @@ pub struct App {
     ready: str = ""
     /// The sound that a film without a usual one is played with, by a server that has to be told.
     usual: Usual = Usual {}
+    /// How films would be played, the starts that are kept since the app began, and the one whose turn it is.
+    how: Vec<Known> = [], laid: Set<str> = Set.new(), laying: str = ""
+    /// Where that one goes on. Other lists may still know an older place.
+    laying_at: i64 = 0
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -483,7 +504,10 @@ pub fn App.start(move host: Host) -> App {
 }
 
 /// What the host has to do now. Each is handed out once.
-pub fn App.take(mut a: App) -> Vec<Do> { std.mem.take(mut a.todo) }
+pub fn App.take(mut a: App) -> Vec<Do> {
+    a.doze()
+    std.mem.take(mut a.todo)
+}
 
 pub fn App.screen(a: App) -> Screen { a.screens.get(a.screens.len() - 1) ?? .SignIn }
 
@@ -494,9 +518,11 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
+        .Awake => a.awake()
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Laid => a.laid_one()
         .Film { id, w, h } => {
             a.player.film = id
             a.player.film_w = w
@@ -513,6 +539,7 @@ pub fn App.hear(mut a: App, move e: Event) {
             // There is no time left to wait for an answer.
             for d in std.mem.take(mut a.turn) { a.todo.push(d.clone()) }
         }
+        .Copied { id, ok } => a.copied(id, ok)
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
@@ -619,9 +646,10 @@ fn App.post(mut a: App, move w: Waiting) {
     let within: u64 = if w.place() { 2000 } else { 0 }
     let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone(), within }
     if w.want is .Jumped && a.turn.is_empty() { a.waiting.retain { x => !(x.want is .Playing) } }
-    // Of two places waiting their turn, only the last matters. Otherwise a window that
-    // closes sends both at once, and the older one may win.
-    if w.place() && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, .. } && a.waiting.any({ x => x.id == id && x.place() }) {
+    // Only the last place matters. Stopped carries it too. On close the two would go
+    // out together, and a late Progress can tell the server the film is playing again.
+    let has_place = w.place() || w.path == "/Sessions/Playing/Stopped"
+    if has_place && !a.turn.is_empty() && a.turn[a.turn.len() - 1] is .Fetch { id, .. } && a.waiting.any({ x => x.id == id && x.place() }) {
         a.waiting.retain { x => x.id != id }
         a.turn.truncate(a.turn.len() - 1)
     }
@@ -670,6 +698,10 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
 }
 
 fn App.reset_account(mut a: App, note: str, keep_near: bool) {
+    // Nor of anything else that was known for this one.
+    a.how = []
+    a.laid.clear()
+    a.laying = ""
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -717,7 +749,7 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     a.report = Complaint {}
     a.ours = false
     a.more = false
-    a.wholly = false
+    a.to_end = false
     a.first = false
     a.finding = false
     a.looking = false
@@ -781,6 +813,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.tells() && !a.turn.is_empty() { a.todo.push(a.turn.remove(0) ?? return) }
     if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
     if w.want is .Check { return a.checked(status, body) }
+    if w.want is .Back { return a.came_back(status, body) }
     if w.want is .Inspect { address } { return a.inspected(address, status, body) }
     if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
@@ -795,7 +828,11 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         _ => {}
     } }
     // Then the film only starts a little later.
-    if w.want is .Readied { .. } && status != 200 && status != 401 { return }
+    if w.want is .Readied { .. } && status != 200 && status != 401 {
+        // Without a line all the others would fail too.
+        if status != 0 { a.laid_one() }
+        return
+    }
     // This only helps to choose the first screen, and signing in says what is wrong.
     if w.want is .About && !(a.screen() is .Moving) && (status < 200 || status > 299) { return }
     if w.want is .Mark { id: item, what, to } && (status < 200 || status > 299) && status != 401 { a.refused(item, what, to) }
@@ -834,6 +871,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if status == 0 {
         a.note = "Can't reach the server"
         a.failed.push(w)
+        a.away = true
         return
     }
     if status == 401 && w.want is .Account | .Finish {
@@ -879,10 +917,13 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else {
             a.note = "Server error ($status)"
             a.failed.push(w)
+            // A proxy in front says so while the server starts again.
+            if status >= 502 && status <= 504 { a.away = true }
         }
         return
     }
     if !(w.want is .About | .People | .Folders) && a.failed.is_empty() { a.note = "" }
+    if a.failed.is_empty() && a.waiting.is_empty() { a.tries = 0 }
     if w.want is .Cues {
         a.got_cues(body)
         return
@@ -951,7 +992,10 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
-            .Shelf { key } => a.stock(key, items_in(v), id)
+            .Shelf { key } => {
+                let total = if w.path.ends_with("&limit=$FIRST") { number(v, "TotalRecordCount") } else { 0 }
+                a.stock_page(key, items_in(v), id, total)
+            }
             .Genres { library } => a.got_genres(library, v)
             .Found { term, episodes } => a.found(term, episodes, items_in(v), id)
             .Mark { id: item, what, to } => a.marked(item, what, to, v)
@@ -962,7 +1006,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
@@ -979,12 +1023,14 @@ struct Place { focus: ui.Id, y: f32, from: u64, upto: u64 }
 
 /// Notes where the person is, before another screen is put in front.
 fn App.leave_place(mut a: App) {
+    a.to_end = false
     a.behind.push(Place { focus: a.focus, y: a.focus_y, from: a.from, upto: a.upto })
     a.going = ui.Id.none()
 }
 
 /// Goes back to where the person was. The lines they saw must be drawn at once, or there is nothing to focus.
 fn App.come_back(mut a: App) {
+    a.to_end = false
     a.going = ui.Id.none()
     let was = (try a.behind.pop()).ok() ?? return
     a.from = was.from
@@ -1079,6 +1125,8 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .PlayAgain => a.play_again()
         .Retry => {
+            a.tries = 0
+            a.away = false
             let again = std.mem.take(mut a.failed)
             if !again.is_empty() { a.note = "" }
             for w in again {
