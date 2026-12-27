@@ -85,6 +85,21 @@ final class PeebeeTests: XCTestCase {
         tap("Play")
         see("Pause", 30)
         try checkSigns()
+        tap("Pause")
+        see("Play")
+        let words = "The last light on the water."
+        if !thing(words).waitForExistence(timeout: 2) { tap("Subtitles") }
+        see(words)
+        see("One sail is coming home.")
+        XCTAssertFalse(thing("m 0 0 l 100 0 100 100").exists)
+        picture("5c captions")
+        tap("Subtitles")
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: thing(words))
+        wait(for: [gone], timeout: 5)
+        XCTAssertFalse(thing("One sail is coming home.").exists)
+        picture("5d captions off")
+        tap("Play")
+        see("Pause", 30)
         sleep(4)
         picture("5 playing")
 
