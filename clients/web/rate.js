@@ -1,6 +1,6 @@
 // The quality of a film that our server encodes follows the line, as in `source/rate.blood`, which says why (#323). It is
 // experimental, and only happens where the address of a piece says `Follows=1`.
-const LEAST = 420000, ANY = 32000000 // Bits in a second. The second is for "nobody chose a quality".
+const LEAST = 210000, ANY = 32000000 // Bits in a second. The second is for "nobody chose a quality".
 const TIGHT = 4, PLENTY = 7 // Seconds of film in hand.
 const CALM = 30000, CALMEST = 120000
 

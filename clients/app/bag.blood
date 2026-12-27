@@ -136,7 +136,7 @@ fn App.fetch_words(mut a: App) {
     for p in a.along() {
         let v = std.json.Value.parse(p.source) catch { std.json.Bad { .. } => continue }
         for t in tracks_in(v) {
-            if p.words.contains(t.index) || p.wordless.contains(t.index) { continue }
+            if t.url.is_empty() || p.words.contains(t.index) || p.wordless.contains(t.index) { continue }
             return a.ask(.PacksWords { id: p.id.clone(), index: t.index }, "GET", t.url, "")
         }
     }

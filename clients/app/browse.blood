@@ -311,10 +311,10 @@ fn App.out_of_sight(a: App, scene: ui.Scene<Msg>) -> bool {
 }
 
 fn App.go_far(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
-    if a.to_end && a.all_laid_out(scene) { a.far = .Some(true) }
+    if a.to_end && a.far is .None && a.all_laid_out(scene) { a.far = .Some(true) }
     let .Some(end) = std.mem.replace(mut a.far, .None) else { return false }
-    // Whoever goes to the end of everything means the last film, which may still have to be asked for.
-    a.to_end = end && a.screen() is .Home && !a.wholly && a.shelf("all") is .Some(s) && s.items.len() >= FIRST
+    // Whoever goes to the end means the last film, which may still have to be asked for.
+    a.to_end = end && a.sorted() is .Some(id) && a.more_coming(id)
     let list = a.list()
     let .Some(range) = scene.scroll_range_for(list.bits) else { return false }
     let at = scene.scroll_of(list)

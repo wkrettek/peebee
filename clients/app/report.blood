@@ -272,7 +272,7 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let (font, small) = (ui.Font.sized(15.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_REGULAR))
     let room = std.num.min(v.width() - 2.0 * EDGE, 560.0)
     v.key(.Escape, ui.Mods {}, .CloseReport)
-    let writing = r.stage is .Writing | .Sending
+    let writing = r.stage is .Writing
     // Center the form with room for a short preview. A longer one grows down the page.
     // Ticking the box clears the preview and mustn't move Show what is sent under the pointer.
     let pad = ui.Insets.xy((v.width() - room) / 2.0, EDGE)
@@ -280,7 +280,7 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.scroll("report", ui.Box { h: .Fill, pad, style: page }) { mut v =>
         v.col("form", ui.Box { min_h: if writing { 0.0 } else { v.height() - 2.0 * EDGE }, justify: .Center, gap: 12.0 }) { mut v =>
             match r.stage {
-                .Writing | .Sending => {
+                .Writing => {
                     heading(mut v, "title", BUTTON)
                     if r.crash { lines(mut v, "crash", "Peebee ended by itself the last time. Do you want to tell us?", font, room) }
                     caption(mut v, "words-are", QUESTION, t)
@@ -288,14 +288,13 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     v.on_key(.Enter, ui.Mods {}, .SendReport)
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
                     lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Everybody can read it." } else { "Send opens a draft at github.com/${r.to}. Once you submit it, everybody can read it." }, small, room)
-                    // Allow for the longer label so Cancel stays on the same line while sending.
-                    let labels: Vec<str> = ["Sending…", "Show what is sent", "Cancel"]
+                    let labels: Vec<str> = ["Send", "Show what is sent", "Cancel"]
                     let rows = on_lines(mut v, labels, room)
                     for n in 0..rows.len() {
                         v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
                             for i in rows[n].0..rows[n].1 {
                                 match i {
-                                    0 => kind_button(mut v, "send", if r.stage is .Sending { labels[0] } else { "Send" }, ui.kit.ButtonStyle { kind: .Primary, disabled: r.stage is .Sending }, "", .SendReport)
+                                    0 => main_button(mut v, "send", labels[0], .SendReport)
                                     1 => button(mut v, "show", labels[1], .ShowReport)
                                     _ => button(mut v, "close", labels[2], .CloseReport)
                                 }
@@ -316,6 +315,10 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                             for i in 0..parts.len() { say(mut v, "said-$n-$i", parts[i], ui.Style { font: small }) }
                         }
                     } }
+                }
+                .Sending => {
+                    heading(mut v, "title", "Sending feedback…")
+                    button(mut v, "close", "Close", .CloseReport)
                 }
                 .Sent { number } => {
                     heading(mut v, "title", "Sent, thank you")
