@@ -884,7 +884,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     if w.want is .There { item } { return a.looked_for_file(item, status) }
     if w.want is .Previews { return a.got_previews(if status == 200 { body } else { "" }) }
     // Then the film's page returns at the end.
-    if w.want is .Next | .Follows { .. } && status != 200 && status != 401 { return if status == 0 { a.next_along() } }
+    if w.want is .Next | .Follows { .. } && status != 200 && status != 401 { return }
     // None of it is what somebody waits for. The next contact asks again.
     if w.want is .Packs { serial, .. } && !fine && status != 401 && !serial.is_empty() { return }
     if w.want is .PacksAfter { .. } | .PacksOn | .Serial { .. } && !fine && status != 401 { return }
@@ -1049,7 +1049,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .RemovedPerson(_) => {}
             .Stream => a.got_stream(v)
             .Next => a.got_next(items_in(v), id)
-            .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
+            .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item } else { a.player.next = "" }
             .Readied { id: item } => a.got_ready(item, v)
             .Packs { id: item, serial } => a.got_packs(item, v, serial)
             .PacksAfter { id: item } => if a.packed(item) is .Some(n) && v.get_view("Items") is .Some(all) && all.at_view(1) is .Some(x) {

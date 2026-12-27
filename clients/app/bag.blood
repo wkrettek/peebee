@@ -30,7 +30,25 @@ struct Bag { films: Vec<Packed>, serials: Vec<Serial> = [] }
 @derive(Copy, Eq, Show)
 pub enum Carried { Coming, Here, Full, Refused { status: u64 } }
 
-fn read_bag(text: str) -> Bag { std.json.decode<Bag>(text) ?? Bag { films: [] } }
+/// Only what was begun for good: of the rest the app doesn't know yet how it plays.
+fn read_bag(text: str) -> Bag {
+    let b = std.json.decode<Bag>(text) ?? return Bag { films: [] }
+    b.films.retain { p => !p.source.is_empty() }
+    b
+}
+/// The names of all files that belong to something, by everybody on this device. Nothing if that can't be read, and then
+/// nobody may remove any.
+pub fn known_files(text: str) -> Option<Vec<str>> {
+    if text.is_empty() { return .None }
+    let b = std.json.decode<Bag>(text) ?? return .None
+    let out: Vec<str> = []
+    for p in b.films {
+        if p.source.is_empty() { continue }
+        for end in ["", ".part", ".about"] { out.push("${p.file()}$end") }
+        for i in p.words { out.push("${p.file()}-$i") }
+    }
+    .Some(out)
+}
 fn App.save_bag(mut a: App) { a.todo.push(.Pack { text: std.json.encode<Bag>(Bag { films: a.bag.clone(), serials: a.serials.clone() }) }) }
 
 /// The folder of this person at this server. Neither can have anything in it that a path understands.
@@ -331,7 +349,7 @@ fn App.got_serial(mut a: App, show: str, v: std.json.Value) {
     for id in next { a.take_along(id, show) }
 }
 
-/// Without the server, the episode that comes next if it is here.
+/// The episode that comes next, if it is here.
 fn App.next_along(mut a: App) {
     let n = a.packed(a.player.item) ?? return
     let p = a.bag[n]

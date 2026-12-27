@@ -756,6 +756,8 @@ fn App.ask_next(mut a: App) {
     if a.item(film) is .Some(i) && i.parts > 1 && a.shelf("parts/$film") is .None && !a.expects(.Shelf { key: "parts/$film" }) { a.ask_parts(film) }
     if a.player.sought { return }
     a.player.sought = true
+    // What is known of one that is taken along counts until the server says something else.
+    a.next_along()
     let .Some(i) = a.item(a.player.item) else { return }
     if i.show.is_empty() { return }
     a.ask(.Next, "GET", "/Shows/${i.show}/Episodes?userId=${a.me.user}&startItemId=${i.id}&limit=2", "")

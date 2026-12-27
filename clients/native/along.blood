@@ -43,6 +43,13 @@ fn Loads.put(l: Loads, to: str, text: str) needs { std.sys.Fs, std.sys.Stdio } {
     write_private(at, text) catch { e => std.sys.Stdio.eprintln("peebee: could not keep a subtitle: ${e.kind}") }
 }
 fn Loads.read(l: Loads, to: str) -> str needs { std.sys.Fs } { if fits(to) { std.sys.Fs.read_text("${l.dir}/$to") ?? "" } else { "" } }
+/// Removes what belongs to nothing, because the app was ended while it tidied up.
+fn Loads.sweep(l: Loads, bag: str) needs { std.sys.Fs } {
+    let known = peebee.app.known_files(bag) ?? return
+    for f in std.sys.Fs.list(l.dir) ?? [] { if fits(f.name) {
+        for e in std.sys.Fs.list("${l.dir}/${f.name}") ?? [] { if !known.contains("${f.name}/${e.name}") { std.sys.Fs.remove("${l.dir}/${f.name}/${e.name}") ?? () } }
+    } }
+}
 /// Where a film lies that the app plays by the address `along:FILE`.
 fn Loads.path(l: Loads, url: str) -> str { if url.starts_with("along:") && fits(url[6..url.len()]) { "${l.dir}/${url[6..url.len()]}" } else { url.clone() } }
 
