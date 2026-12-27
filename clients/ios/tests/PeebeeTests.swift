@@ -17,6 +17,14 @@ final class PeebeeTests: XCTestCase {
     private func fill(_ name: String, _ text: String) {
         tap(name)
         XCTAssert(app.keyboards.firstMatch.waitForExistence(timeout: 5), "no keyboard for \(name)")
+        // A fresh simulator can put the QuickPath lesson over the first keyboard.
+        // Use its own copy to identify it before ever pressing Continue.
+        let lesson = app.staticTexts["Speed up your typing by sliding your finger across the letters to compose a word."]
+        if lesson.waitForExistence(timeout: name == "Server" ? 2 : 1) {
+            app.buttons["Continue"].firstMatch.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: lesson)
+            wait(for: [gone], timeout: 5)
+        }
         app.typeText(text)
     }
     private func picture(_ name: String) {
@@ -55,6 +63,17 @@ final class PeebeeTests: XCTestCase {
         let first = thing("Resume from 2:40").frame
         let second = thing("Play").frame
         let mark = thing("Mark watched").frame
+        let favourite = thing("Favourite").frame
+        let list = thing("Add to a list").frame
+        let actions = [first, second, mark, favourite, list]
+        for (i, frame) in actions.enumerated() {
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+            XCTAssertTrue(app.frame.contains(frame))
+            for other in actions.dropFirst(i + 1) {
+                XCTAssertFalse(frame.intersects(other))
+            }
+        }
         tap("Mark watched")
         see("Undo")
         see("Mark unwatched")
@@ -62,9 +81,13 @@ final class PeebeeTests: XCTestCase {
         XCTAssertEqual(thing("Play").frame, first)
         XCTAssertEqual(thing("Undo").frame, second)
         XCTAssertEqual(thing("Mark unwatched").frame, mark)
+        XCTAssertEqual(thing("Favourite").frame, favourite)
+        XCTAssertEqual(thing("Add to a list").frame, list)
         tap("Undo")
         see("Resume from 2:40")
         picture("4c restored")
+        let names = ["Resume from 2:40", "Play", "Mark watched", "Favourite", "Add to a list"]
+        XCTAssertEqual(names.map { thing($0).frame }, actions)
 
         tap("Resume from 2:40")
         see("Pause", 30)
@@ -84,5 +107,27 @@ final class PeebeeTests: XCTestCase {
         see("Play")
         sleep(1)
         picture("7 first play")
+
+        // Show the same film and artwork without a saved position.
+        tap("Back")
+        tap("Long Drift")
+        tap("Mark watched")
+        tap("Mark unwatched")
+        see("Mark watched")
+        tap("Back")
+        tap("Long Drift")
+        see("Play")
+        sleep(1)
+        XCTAssertFalse(thing("Undo").exists)
+        let play = thing("Play").frame
+        XCTAssertEqual(play.minX, first.minX, accuracy: 0.5)
+        XCTAssertEqual(play.maxX, second.maxX, accuracy: 0.5)
+        XCTAssertEqual(play.midX, app.frame.midX, accuracy: 0.5)
+        picture("7b play")
+        tap("Play")
+        see("Pause", 30)
+        tap("Pause")
+        see("Play")
+        picture("8 paused")
     }
 }
