@@ -62,7 +62,7 @@ export async function openDoor(target, { port = 0 } = {}) {
   async function pass(q, r) {
     const path = q.url.split('?')[0], isFilm = own || FILM.test(path), how = isFilm ? planned.shift() ?? usual() : {}
     // Without what follows the `?`, because a token can be in there.
-    const line = { n: log.length, method: q.method, path, rate: +(/[?&]VideoBitrate=(\d+)/.exec(q.url)?.[1] ?? 0), joined: /&Joined=1/.test(q.url), range: q.headers.range, status: 0, from: 0, given: 0, ended: 'left' }
+    const line = { n: log.length, t: performance.now(), method: q.method, path, rate: +(/[?&]VideoBitrate=(\d+)/.exec(q.url)?.[1] ?? 0), joined: /&Joined=1/.test(q.url), range: q.headers.range, status: 0, from: 0, given: 0, ended: 'left' }
     if (isFilm) log.push(line)
     else if (/^\/sessions\/playing/i.test(path)) { const t = { path, body: '' }; told.push(t); q.on('data', d => { t.body += d }) }
     if (how.late) await wait(r, how.late)
