@@ -86,6 +86,8 @@ pub struct Player {
     title: str = ""
     /// The song or episode that starts after this one, or empty. `sought` is for episodes.
     next: str = "", sought: bool = false
+    /// Nobody was there to say which one that is.
+    unsaid: bool = false
     /// Where the film is, or will be once it has started or jumped.
     pub at: f64 = 0.0
     length: f64 = 0.0
