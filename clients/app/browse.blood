@@ -112,7 +112,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
     // The first forms scroll too, but Home and End still belong to their text fields.
     let list = match a.screen() {
-        .SignIn if !a.servers.open => ui.key("sign-in")
+        .SignIn if !a.servers.open => a.sign_in_list()
         .Welcome => ui.key("welcome")
         _ => a.list()
     }
