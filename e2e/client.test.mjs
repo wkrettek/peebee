@@ -432,6 +432,8 @@ unset('APP-1240 a folder behind a closed one', async () => {
   // What is asked for a home folder that the server may not look into. This server may look everywhere, but there is no such one.
   const films = realpathSync(join(MEDIA, 'movies')); await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' })
   await until('the folders', async () => await app.find('Folder: /') ?? app.find('Everything on the server', 'button')); await app.fill('Find a folder', '/home/nobody-lives-here/Videos'); await app.click('Open /home/nobody-lives-here/Videos', 'button'); await app.see("Check the server’s access to this folder"); await until('the command', async () => (await app.text()).join(' ').includes('sudo setfacl -m u:peebee:x /home/nobody-lives-here'), 3000)
+  const add = await app.find('Add library', 'button')
+  assert.ok(!add || add.disabled, 'a path that could not be opened must not leave the previous folder ready to add')
   await app.fill('Find a folder', films); await app.see(`Open ${films}`, { role: 'button' }); await app.key('enter'); await app.see(`Folder: ${films}`); assert.ok(!(await app.text()).join(' ').includes('setfacl')); await app.click('Add library', 'button'); await app.see('Red Tide', { role: 'button', ms: 20000 })
 })
 unset('APP-1230 setting up goes on from where it stopped', async s => {
@@ -572,7 +574,7 @@ scenario('APP-1310 installed plugins and what they may do', async () => {
     assert.equal(door.log.filter(s => /POST .*\/Disable$/i.test(s)).length, 1); assert.equal(await app.find("Couldn't change the plugin"), undefined)
   } finally { rmSync(folder, { recursive: true, force: true }); rmSync(folder + '.json', { force: true }) }
 })
-scenario('APP-792 APP-1240 add a music library from Home', async () => {
+scenario('APP-792 APP-1240 APP-42 add a music library from Home', async () => {
   const path = join(MEDIA, 'music')
   await home()
   if (await app.find('Settings', 'button')) await app.click('Settings', 'button')
@@ -592,6 +594,17 @@ scenario('APP-792 APP-1240 add a music library from Home', async () => {
     await app.fill('Find a folder', '')
     await walk(path)
   }
+  // A quick press while opening a folder mustn't add its parent. An older answer may come last.
+  await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`)
+  const add = await app.see('Add library', { role: 'button' }), from = door.log.length
+  door.holdReply = /Environment\/DirectoryContents/i
+  await app.click('shows', 'button')
+  await until('the folder waiting at the door', () => door.queue.length > 0, 5000)
+  await app.see(`Opening ${join(MEDIA, 'shows')}…`)
+  await app.clickAt(add.x + add.w / 2, add.y + add.h / 2)
+  await app.click('music', 'button'); await app.see(`Folder: ${path}`)
+  assert.ok(!door.log.slice(from).some(l => l.startsWith('POST /Library/VirtualFolders')))
+  door.open()
   await app.click('Add library', 'button')
   try {
     await app.see('Home', { role: 'heading' })
@@ -600,6 +613,7 @@ scenario('APP-792 APP-1240 add a music library from Home', async () => {
     await app.see('Sand Flats', { role: 'button' })
     const libraries = (await api.get('/Library/VirtualFolders')).json
     assert.equal(libraries.find(l => l.Name === 'Records')?.CollectionType, 'music')
+    assert.deepEqual(libraries.find(l => l.Name === 'Records').Locations, [path])
   } finally { await api.del('/Library/VirtualFolders?name=Records') }
 })
 scenario('APP-800 APP-801 APP-802 what each person may do', async () => {
