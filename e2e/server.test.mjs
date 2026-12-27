@@ -3390,14 +3390,14 @@ describe('updating', 60000, ({ test, before, after }) => {
   after(async () => { await s?.close(); for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
   /// The same data, laid out as another version did.
   const lay = ({ shape, sql }) => {
-    const dir = data(), d = new db(join(dir, 'peebee.db')); d.exec(sql); const has = d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name)
+    const dir = data(), d = new db(join(dir, 'peebee.db')); d.exec('BEGIN'); d.exec(sql); const has = d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(t => t.name)
     for (const t of has) { const known = d.prepare(`SELECT name FROM pragma_table_info('${t}')`).all().map(c => c.name); for (const row of tables[t] ?? []) { if (t === 'settings' && ['layout', 'shape'].includes(row.name)) continue; const cols = Object.keys(row).filter(c => known.includes(c)); d.prepare(`INSERT INTO "${t}"(${cols}) VALUES(${cols.map(() => '?')})`).run(...cols.map(c => row[c])) } }
     if (shape) d.prepare("INSERT INTO settings VALUES('shape', ?)").run(shape)
-    d.close(); return [dir, has]
+    d.exec('COMMIT'); d.close(); return [dir, has]
   }
   test('UPDATE-1090 UPDATE-1091 from every older version', async () => {
     if (!ours) return
-    const all = layouts(), last = now(); assert.ok(all.some(l => l.sql === last.sql && l.shape === last.shape), 'the database is laid out in a new way: run node e2e/layouts.mjs and commit e2e/layouts.json with it')
+    const all = layouts(), last = now(); assert.ok(all.some(l => l.sql === last.sql && l.shape === last.shape), 'the database is laid out in a new way: run node e2e/layouts.mjs and commit the new file in e2e/layouts/ with it')
     const one = async l => {
       const [dir, has] = lay(l), [n, b] = await open(dir)
       try {

@@ -243,7 +243,7 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts.json` has every way in which the database was ever laid out, and each is tried. |
+| UPDATE-1090 | A new version starts with the data of any older one, and nothing that people did is lost: users, passwords, sign-ins, limits, settings, libraries, and what was watched. `e2e/layouts/` has one file for each way the database was ever laid out, and each is tried. |
 | UPDATE-1091 | Before a version changes how the database is laid out, it makes a copy of it in `copies`, beside it, which only the server's user can read, and says so in the log. The last three of these are kept. Without a copy nothing is changed. A version that changes nothing makes none. |
 | UPDATE-1092 | The version before starts with such a copy, put back in its place: see `docs/updating.md`. |
 | UPDATE-1093 | A damaged database is never served. The server says that it is damaged, from when the newest copy is, and the command that puts it back, and stops. |
