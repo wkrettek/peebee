@@ -1,0 +1,31 @@
+/// Recheck the person and the remaining administrators at confirmation, too.
+namespace peebee.app
+
+fn App.may_remove(a: App, id: str) -> bool {
+    if !a.me.admin || id == a.me.user || !is_id(id) || (a.screen() != .Person { id: id.clone() }) { return false }
+    if a.expects(.Limited) || a.expects(.RemovedPerson(id.clone())) { return false }
+    let at = a.person(id) ?? return false
+    !a.people[at].may(.Admin) || a.people.any({ p => p.id != id && p.may(.Admin) && p.may(.SignIn) })
+}
+
+fn App.remove_person(mut a: App, id: str) {
+    if a.removing != id { return }
+    a.removing = ""
+    if !a.may_remove(id) { return }
+    // Never hold a deletion for a later connection.
+    if !a.trusts() { a.note = "Reconnect and try again"; return }
+    a.ask(.RemovedPerson(id.clone()), "DELETE", "/Users/$id", "")
+}
+
+/// A lost answer is no reason to send DELETE again. Read the list instead.
+fn App.removed_person(mut a: App, id: str, status: u64) {
+    if status == 204 { a.people.retain { p => p.id != id } }
+    if (a.screen() == .Person { id: id.clone() }) && a.screens.len() > 1 {
+        let _ = a.screens.pop() ?? return
+        a.come_back()
+        a.enter()
+        if status != 204 {
+            a.note = if status == 400 || status == 403 { "The server refused the removal" } else { "Check People before trying again" }
+        }
+    } else if a.screen() is .People { a.ask_people() }
+}

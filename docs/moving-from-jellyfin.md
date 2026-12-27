@@ -100,6 +100,6 @@ people with an age limit see them, unless you block films without a rating for t
 Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoever guesses wait instead, because
 otherwise a stranger could lock you out.
 
-Not yet: music, photos and other libraries, pictures and descriptions that Jellyfin looked
+Not yet: photos and other libraries, pictures and descriptions that Jellyfin looked
 up, and live TV. Jellyfin's plugins are programs for .NET and don't run in Peebee, which has [its own](plugins.md).
 Other Jellyfin pictures, plugins and live TV stay behind.

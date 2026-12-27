@@ -23,6 +23,8 @@ pub struct Item {
     show: str = ""
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
+    /// Whether this person may delete it, which only its own page says.
+    deletes: bool = false
     /// How many of the same come before it in its list.
     copy: u64 = 0
 }
@@ -106,7 +108,7 @@ pub fn title_of(name: str) -> str {
 }
 
 fn item_in(v: std.json.Value) -> Item {
-    let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: time_in(v, "RunTimeTicks"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
+    let i = Item { id: text(v, "Id"), title: title_of(text(v, "Name")), kind: text(v, "Type"), ticks: time_in(v, "RunTimeTicks"), deletes: truth(v, "CanDelete"), series: title_of(text(v, "SeriesName")), season: text(v, "SeasonName") }
     if i.kind == "MusicAlbum" { i.artist = text(v, "AlbumArtist") }
     if i.kind == "Audio" {
         i.album = text(v, "Album")
@@ -224,7 +226,7 @@ fn App.enter(mut a: App) {
         }
     }
     match a.screen() {
-        .SignIn | .Welcome | .Moving | .AddLibrary => {}
+        .SignIn | .Welcome | .Moving | .AddLibrary | .Settings => {}
         // The page below asks when the film is closed.
         .Player => a.missed = true
         .People | .Person { .. } => a.ask_people()
@@ -257,14 +259,27 @@ fn App.look(mut a: App) {
     let term = a.search.value.trim().clone()
     if term.is_empty() || term == a.found_for { return }
     if a.waiting.any({ w => w.want is .Found { .. } }) || a.held.any({ w => w.want is .Found { .. } }) { return }
-    let path = "/Items?userId=${a.me.user}&recursive=true&includeItemTypes=Movie,Series,Episode&sortBy=SortName&limit=60&searchTerm="
+    a.look_for(term, false)
+}
+fn App.look_for(mut a: App, term: str, episodes: bool) {
+    let path = "/Items?userId=${a.me.user}&recursive=true&includeItemTypes=${if episodes { "Episode" } else { "Movie,Series" }}&sortBy=SortName&limit=60&searchTerm="
     std.url.encode_component(mut path, term)
-    a.ask(.Found { term }, "GET", path, "")
+    a.ask(.Found { term: term.clone(), episodes }, "GET", path, "")
 }
 
-fn App.found(mut a: App, term: str, move items: Vec<Item>, asked: u64) {
+/// Episodes come after the films and shows, and are asked for by themselves. All in one list, a long show would push a film
+/// out of it, and servers don't agree on how to sort by kind. Both show together, or episodes would come and go with each
+/// letter: until then the first half waits on the shelf `finding`.
+fn App.found(mut a: App, term: str, episodes: bool, move items: Vec<Item>, asked: u64) {
+    if !episodes {
+        a.stock("finding", move items, asked)
+        if a.search.value.trim() == term { a.look_for(term, true) } else { a.look() }
+        return
+    }
+    let all: Vec<Item> = if a.shelf("finding") is .Some(s) { s.items.clone() } else { [] }
+    for i in items { all.push(i.clone()) }
+    a.stock("found", move all, asked)
     a.found_for = term.clone()
-    a.stock("found", move items, asked)
     a.look()
 }
 
