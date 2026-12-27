@@ -1521,7 +1521,7 @@ if (CLIENT === 'web') {
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
     await skipToForty(); await back()
-    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); assert.ok((await api.state(Id)).PlaybackPositionTicks >= 40e7)
+    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await until('the place on the server', async () => (await api.state(Id)).PlaybackPositionTicks >= 40e7, 3000)
     await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)
   })
   scenario('APP-53 after signing out, Back and Forward show nothing of the library', async () => {
