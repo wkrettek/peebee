@@ -132,7 +132,8 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
                 let last = match first.from {
                     .File => read_on(move first, orders, line, ring, nudges)
                     .List => {
-                        read_lists(first, line, ring, nudges)
+                        // Each line has the film's whole address again, so a long film's list is megabytes. Compressed it is a hundredth.
+                        provide { http.Client.DecompressWith(http.DecompressConfig { max_bytes: LIST_MAX }) } { read_lists(first, line, ring, nudges) }
                         Option<Order>.None
                     }
                     .Pieces { stretch, piece } => read_pieces(move first, stretch, piece, orders, line, ring, nudges)
