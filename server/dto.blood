@@ -37,11 +37,18 @@ pub fn user(mut j: peebee.J, u: peebee.User, st: peebee.State) {
 
 /// How much to say about an item. Lists leave out what an app didn't ask for in `fields`.
 /// `clears` names the libraries in which someone may delete, or is `all`. `stay` is for someone who may not download, and `bare` leaves out what the user has done with it. An `entry` is in a playlist,
-/// where apps name it by the item's own ID, as in Jellyfin.
-pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false, pub clears: str = "" }
+/// where apps name it by the item's own ID, as in Jellyfin. `fresh` says how many new episodes a show has.
+pub struct Detail { pub full: bool = false, pub fields: Vec<str> = [], pub stay: bool = false, pub bare: bool = false, pub entry: bool = false, pub clears: str = "", pub fresh: Map<peebee.Id, i64> = Map.new() }
 /// Two with the same name say the same about every item.
 pub fn Detail.name(d: Detail) -> str { "${if d.entry { "entry " } else { "" }}${if d.stay { "stay " } else { "" }}${if d.bare { "bare " } else { "" }}${if d.full { "full" } else { "" }} ${d.clears}:${std.text.ascii_lower_str(std.text.join(d.fields, ","))}" }
 priv fn Detail.has(d: Detail, name: str) -> bool { d.full || d.fields.any({ f => f.eq_ignore_ascii_case(name) }) }
+
+/// From which age an item is, such as `PG-13`, or nothing. An episode has its show's.
+pub fn rating(i: peebee.Item, st: peebee.State) -> str {
+    if i.told is .Some(e) && !e.rating.is_empty() { return e.rating.clone() }
+    if i.series is .Some(id) && st.item(id) is .Some(s) && s.told is .Some(e) && !e.rating.is_empty() { return e.rating.clone() }
+    if i.told is .None { i.word("OfficialRating") } else { "" }
+}
 
 /// Changes whenever the file or its picture does.
 pub fn etag(i: peebee.Item) -> str {
@@ -257,8 +264,8 @@ priv fn said(about: Option<peebee.Item>, key: str, usual: str) -> str { if about
 
 /// Writes the item at `n`. Only what the user has done with it is worked out each time.
 pub fn item(mut j: peebee.J, n: u64, user: peebee.Id, st: peebee.State, d: Detail, mut made: peebee.ready.Pieces) {
-    // Which version comes first depends on the user, so that isn't kept.
-    if !st.items[n].versions.is_empty() {
+    // Which version comes first depends on the user, and how much is new to them, so that isn't kept.
+    if !st.items[n].versions.is_empty() || d.fresh.contains(st.items[n].id) {
         let i = st.arranged(user, st.items[n])
         let one = make(i, st, d, .Some(user))
         return write(mut j, n, i, user, st, one)
@@ -305,9 +312,8 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         let plot = i.overview()
         if !plot.is_empty() { j.s("Overview", plot) }
     }
-    // An episode has its show's.
-    let rated = if i.told is .Some(e) && !e.rating.is_empty() { e.rating.clone() } else if i.series is .Some(id) && st.item(id) is .Some(s) && s.told is .Some(e) { e.rating.clone() } else { "" }
-    if !rated.is_empty() { j.s("OfficialRating", rated) } else if i.told is .None && i.said("OfficialRating") is .Some(json) { j.raw("OfficialRating", json) }
+    let rated = rating(i, st)
+    if !rated.is_empty() { j.s("OfficialRating", rated) }
     for key in ["PremiereDate", "CommunityRating", "CriticRating", "Status"] { if i.said(key) is .Some(json) { j.raw(key, json) } }
     for key in ["OriginalTitle", "CustomRating"] { if d.has(key) && i.said(key) is .Some(json) { j.raw(key, json) } }
     if i.told is .Some(e) && d.full && !e.sort.is_empty() { j.s("ForcedSortName", e.sort) }
@@ -350,7 +356,7 @@ priv fn make(i: peebee.Item, st: peebee.State, d: Detail, user: Option<peebee.Id
         if d.has("CanDownload") { j.b("CanDownload", !d.stay) }
         if d.has("MediaSourceCount") && !i.versions.is_empty() { j.n("MediaSourceCount", i.versions.len().to_i64() + 1) }
     } else {
-        if d.has("ChildCount") { j.n("ChildCount", st.children_of(i.id)) }
+        if d.fresh.get_cloned(i.id) is .Some(n) { j.n("ChildCount", n) } else if d.has("ChildCount") { j.n("ChildCount", st.children_of(i.id)) }
         if d.has("RecursiveItemCount") { j.n("RecursiveItemCount", st.episodes_of(i.id)) }
         if d.has("CanDownload") { j.b("CanDownload", false) }
     }

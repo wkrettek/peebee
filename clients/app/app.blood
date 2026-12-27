@@ -407,8 +407,8 @@ pub struct App {
     lost: Option<Lost> = .None, returning: Option<Lost> = .None
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
-    /// How many cards fit side by side.
-    across: u64 = 1
+    /// How many cards fit side by side and the width of the picture to ask for.
+    across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
     wide: u64 = 1, more: bool = false, wholly: bool = false
     /// Set while the list has to go to its end once all films are in.
@@ -653,7 +653,7 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
     .None
 }
 
-fn App.reset_account(mut a: App, note: str) {
+fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -687,7 +687,8 @@ fn App.reset_account(mut a: App, note: str) {
     a.search.set("")
     a.found_for = ""
     // An independent logout must finish even if another saved server is chosen right away.
-    a.waiting.retain { w => w.want is .CheckLogout { .. } }
+    // Only the first Add server form shares the chooser's public requests for nearby names.
+    a.waiting.retain { w => w.want is .CheckLogout { .. } || keep_near && w.want is .Probe { round: 0, .. } }
     a.turn = []
     a.held = []
     a.known = false
@@ -712,7 +713,7 @@ fn App.reset_account(mut a: App, note: str) {
 }
 
 fn App.leave(mut a: App, note: str) {
-    a.reset_account(note)
+    a.reset_account(note, false)
     if a.asks_server() && a.servers.index(a.me.server) is .Some(n) {
         a.servers.saved[n].profile = a.me.clone()
         a.save_servers(true)
@@ -722,6 +723,8 @@ fn App.leave(mut a: App, note: str) {
         a.look_around()
     }
 }
+
+const WRONG_CREDENTIALS: str = "Wrong name or password"
 
 fn App.sign_in(mut a: App) {
     a.note = ""
@@ -842,7 +845,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.screens = [.SignIn]
                 a.first = false
             }
-            a.note = "Wrong name or password"
+            a.note = WRONG_CREDENTIALS
             a.pass.set("")
             a.aim = a.empty_box() ?? ui.Id.none()
             // Or nobody has an account yet.
@@ -993,10 +996,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 if a.screen() is .SignIn { a.aim = a.empty_box() ?? ui.Id.none() }
             }
         }
-        .AddServer => if a.servers.open {
-            a.change_server()
-            if a.servers.saved.is_empty() { a.look_around() }
-        }
+        .AddServer => if a.servers.open { a.change_server(a.servers.saved.is_empty()) }
         .PickServer(address) => if a.servers.open { a.pick_server(address) }
         .RemoveServer(address) => if a.servers.open && a.servers.index(address).is_some() { a.servers.removing = address }
         .ConfirmServer(address) => if a.servers.open { a.remove_server(address) }
@@ -1011,8 +1011,9 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Choose(address) => if a.screen() is .SignIn { a.choose(address) }
         .Further(n) => a.further = n
-        .Name(c) => { let _ = a.name.apply_change(c) }
-        .Pass(c) => { let _ = a.pass.apply_change(unmask(a.pass.value, c)) }
+        // The old answer belongs to the name and password that were tried.
+        .Name(c) => if a.name.apply_change(c) is .Changed && a.note == WRONG_CREDENTIALS { a.note = "" }
+        .Pass(c) => if a.pass.apply_change(unmask(a.pass.value, c)) is .Changed && a.note == WRONG_CREDENTIALS { a.note = "" }
         .SignIn => if a.screen() is .SignIn { a.sign_in() }
         // On to what is still empty. Enter in an empty box itself has the app say what is missing.
         .Enter => if a.empty_box() is .Some(next) && next != a.here { a.aim = next }
@@ -1084,11 +1085,14 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Back if a.password.open => a.password = PasswordForm {}
         .SignOut => {
             // The token goes from here at once, whether or not the server can be told.
-            a.ask(.Ignored, "POST", "/Sessions/Logout", "")
+            let (sure, who) = (a.trusts(), a.me.clone())
+            if sure { a.ask(.Ignored, "POST", "/Sessions/Logout", "") }
             let told = std.mem.take(mut a.todo)
             a.host.trail = []
             a.leave("")
             for d in told { a.todo.push(d.clone()) }
+            // The connection broke just now. The server hears of it if it is still the same one.
+            if !sure { a.knock(.CheckLogout { profile: who.clone() }, who.server, PATIENT) }
         }
         .Open(i) => {
             if a.views.get_cloned(i) is .Some(v) {

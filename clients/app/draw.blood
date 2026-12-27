@@ -285,7 +285,13 @@ fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
             v.spacer("before", .Fill, .Fixed(6.0))
             wide_button(mut v, "go", "Sign in", .SignIn)
-            note(a, t, mut v)
+            // Leave room for an answer, including Try again, so the fields and button stay put.
+            v.col("answer", ui.Box { min_h: TALL }) { mut v =>
+                if a.note.is_empty() && a.expects(.SignIn) {
+                    quiet(mut v, "waiting", "Signing in", t)
+                    v.describe(0, ALERT)
+                } else { note(a, t, mut v) }
+            }
         }
     } }
 }

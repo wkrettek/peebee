@@ -20,7 +20,7 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
    stops you from doing so by accident. Branch from `main` and stay in the files the issue owns where you can.
 3. Open small pull requests: "Part of #12", then "Closes #12". Run the suites of what you touched, and paste
    the summary. **When it is green, merge it yourself**, with a merge commit. Green means your suites on your
-   machine and GitHub's check. It needn't be up to date with `main`, as long as it merges without a conflict.
+   machine, with `spec`, lint and the unit tests. It needn't be up to date with `main`, as long as it merges without a conflict.
    Don't rebase and test again because `main` moved, and don't wait for a review.
    **Leave these to the maintainer:** sign-in, rights and what is open without one; anything that deletes or moves
    people's files; `AGENTS.md`, `.github/`, `tools/review.sh`, a test or a speed target made weaker.
@@ -28,7 +28,8 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
    the cause repairs it at once, going forward. After half an hour it is reverted. Releases come only from a green `main`.
    A new difference takes its number from the issue, so that no two clash: issue 76 has DIFF-760 to 769.
 4. GitHub's minutes are few and cost the owner money. Run the tests on your own machine, and push when you
-   are done, not in between. GitHub only checks a pull request when it is opened.
+   are done, not in between. GitHub checks nothing by itself. For something
+   that only shows there, give the pull request the label `check`.
 5. Stuck or unsure? Pick what is easiest to undo, say so on the issue, and carry on. If you stop, push
    what you have.
 

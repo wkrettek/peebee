@@ -121,9 +121,19 @@ scenario('APP-2 the password is never shown', async () => {
   const box = await app.find('Password'); assert.equal(box.secret, true); assert.ok(!JSON.stringify(await app.controls()).includes(PASS))
 })
 scenario('APP-3 a wrong password says so and keeps the name', async () => {
+  const button = () => app.see('Sign in', { role: 'button' }), y = (await button()).y
   await signIn(USER, 'wrong'); await app.see('Wrong name or password')
   assert.equal((await app.find('Name', 'textbox')).value, USER)
-  await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
+  near((await button()).y, y, 1, 'Sign in after a mistake')
+  await app.fill('Password', PASS); await app.gone('Wrong name or password', 2000)
+  door.hold(/AuthenticateByName/i)
+  try {
+    await app.click('Sign in', 'button')
+    await app.see('Signing in')
+    assert.ok(!await app.find('Wrong name or password'))
+    near((await button()).y, y, 1, 'Sign in while waiting')
+  } finally { door.open() }
+  await app.see('Movies', { role: 'button' })
 })
 scenario('APP-4 a server that cannot be reached can be tried again', async () => {
   await app.fill('Name', USER); await app.fill('Password', PASS); door.cut()
@@ -219,6 +229,11 @@ if (CLIENT === 'native') {
     const info = await (await fetch(door.url + '/System/Info/Public')).json()
     await app.see(info.ServerName); assert.ok(!readFileSync(file, 'utf8').includes(token))
     await backArrow(); await app.click(await savedAction(door.url), 'button'); await ready('Password')
+    // Coming back after a mistake must not eat the first letter while waiting for another event.
+    await app.type('wrong'); await app.key('enter'); await app.see('Wrong name or password'); await ready('Password')
+    await backArrow(); await app.click(await savedAction(door.url), 'button'); await ready('Password')
+    await app.type(PASS); await app.key('enter'); await app.see('Movies', { role: 'button' })
+    await out(); await ready('Password')
     await app.key('escape'); await app.see('Saved servers'); await app.see('Add server', { role: 'button' })
     await app.close(); writeFileSync(file, '{'); person.url = ''
     app = await person.open(); await app.see('Add server', { role: 'button' })
@@ -257,6 +272,19 @@ if (CLIENT === 'native') {
       await switcher(); await savedAction(d.url); assert.ok(!(await app.buttons()).some(b => b.includes(door.url.slice(7))))
     } finally { await d.close(); await second.server.close() }
   }, 90000)
+  scenario('APP-6071 APP-6 a server with a new address, and signing out right after it was away', async () => {
+    const d = await Door.open(server.url)
+    try {
+      // It is saved at its old address too, with the same name and ID.
+      const { ServerName } = await (await fetch(server.url + '/System/Info/Public')).json()
+      await home(); await switcher(); await until('its name', async () => (await savedAction(door.url)).startsWith(ServerName), 5000); await app.click('Add server', 'button')
+      await app.fill('Server', d.url); await home(); await library('Movies')
+      app = await person.reopen(); await library('Movies'); await app.see('Red Tide', { role: 'button' }); await app.click('Back', 'button')
+      // The app doesn't know yet that the server is back, and ends the sign-in all the same.
+      d.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); d.mend(); const from = d.log.length; await app.click('Back', 'button'); await out()
+      await until('the server to be told', () => d.log.slice(from).some(l => /^POST \/Sessions\/Logout/i.test(l)), 5000)
+    } finally { await d.close() }
+  })
   scenario('APP-6078 saved servers fit a small window', async () => {
     await home(); await settings(); await app.click('Switch server', 'button')
     await app.see('Saved servers')
@@ -608,6 +636,27 @@ const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tid
 scenario('APP-11 a library lists its films by name', async () => {
   await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
+  for (const [width, height, columns] of CLIENT === 'web' ? [[390, 844, 2], [320, 568, 2]] : [[480, 640, 3]]) {
+    await app.resize(width, height)
+    const films = (await app.controls()).filter(b => b.role === 'button' && FILMS.includes(b.name))
+    const row = films.filter(b => b.y === films[0].y)
+    assert.equal(row.length, columns, `posters across at ${width}`)
+    near(row[0].x, width - row.at(-1).x - row.at(-1).w, 2, 'equal margins')
+    for (const [i, b] of row.entries()) {
+      near(b.h, b.w * 1.5, 1, 'poster shape')
+      if (i) assert.ok(b.x > row[i - 1].x + row[i - 1].w, 'gap between posters')
+    }
+  }
+  const last = () => app.find('Red Tide', 'button'), { height } = await app.size()
+  // The picture itself can already fit while the year below it is still out of view.
+  const before = (await last())?.y ?? height
+  await app.key('end')
+  const y = await until('the last row to scroll into view', async () => {
+    const b = await last()
+    return b && b.y < before && b.y >= 0 && b.y + b.h <= height && b.y
+  }, 5000)
+  await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button')
+  await until('the same place in the grid', async () => Math.abs((await last())?.y - y) <= 1, 5000)
 })
 const shown = async () => (await app.buttons()).filter(b => FILMS.includes(b)).join(), order = (what, films) => until(`${what}: ${films}`, async () => await shown() === films.join())
 scenario('APP-1113 sorting a library', async () => {
@@ -753,6 +802,11 @@ scenario('APP-17 a poster is shown when there is one', async () => {
   assert.ok(poster.w > card.w && poster.h > card.h)
   assert.deepEqual([...new Set(sizes)], [pixels(card), pixels(poster)])
   assert.equal(sizes.filter(s => s === pixels(poster)).length, 1)
+  await app.click('Back', 'button'); await app.see('Red Tide', { role: 'button' })
+  await app.resize(...CLIENT === 'web' ? [320, 568] : [480, 640])
+  const small = await app.see('Blue Reef', { role: 'button' })
+  assert.ok(small.w < card.w)
+  await until('a poster sized for the narrow grid', () => asked().includes(pixels(small)), 5000)
 })
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
