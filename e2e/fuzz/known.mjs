@@ -62,3 +62,17 @@ export const CHANGED = [
   // It counts being marked again on another day, and a stop without a start, as another time.
   { where: /\.PlayCount$/, done: /datePlayed|Stopped/ },
 ]
+
+/// The same for lists and what is said about films.
+export const LISTED = [
+  // It counts a film that is in a list twice once. An empty one is watched there.
+  { where: /^\.@[01]\.(ChildCount|UnplayedItemCount)$/ }, { where: /^\.@\d\.Played$/, what: /^true \| false$/ },
+  // DIFF-5310.
+  { where: /Played|Unplayed/, done: /UserPlayedItems\/@\d/ },
+  // A place that isn't there is a server fault there. What it sorts by has fewer signs.
+  { where: /^status$/, what: /^500 \|.*Move/ }, { where: /\.SortName$/, what: /  / },
+  // Films that a change took out may come back there a moment later.
+  { where: /^\.@[01]\.inside$/, done: /POST \/Playlists\/@\d \{"Ids"/ },
+  // Genres are the same there in any case. Actors come first there. We leave the order that somebody gave.
+  { where: /People\[\] order$/ }, { where: /Genres\[\]$/, what: /only Jellyfin: -/ },
+]

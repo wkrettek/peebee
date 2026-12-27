@@ -42,6 +42,7 @@ a67e2f01afdc650b SYS-7407 Radarr says what came and what went
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
 596daa02cc9f3af7 LIMIT-7 nobody hears of films that they may not see
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
+7cdd69ba699733ec DIFF-27 a linked folder that goes away and is made anew
 e94e496ca9a6d006 DIFF-26 films that came while it was off
 95afe63106903424 AUTH-1 APPS-171 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
@@ -120,7 +121,7 @@ b1d429bdf275864e HLS-5 stopping clears the temporary files
 31fba38ab6c6f0f6 HLS-6 the playlist needs a sign-in
 6e123dd444cac314 HLS-7 a picture that fits is copied
 ab697419df8bd382 HLS-8 pieces in any order are the same film
-032175a42aa06385 HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
+a523fcfcaad1fa61 HLS-12 IMG-15 DIFF-766 DIFF-779 HDR films on ordinary screens
 45230b24f39dca11 PLAY-3490 DIFF-3490 where to begin reading a recording
 a6ac2cdc13ebab71 HLS-13 HLS-1191 HLS-1192 DIFF-1190 DIFF-1192 DIFF-1972 the right picture without an index, one in halves, and one with wide dots
 0541917369811624 DIFF-4 a segment past the end
@@ -250,6 +251,7 @@ ec45c67bd134707a LIST-1 LIST-2 making and changing a playlist
 e8ae30b5fc9874ba LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it
 dd14df8ccc5c7392 DIFF-753 DIFF-754 DIFF-756 what Jellyfin fails at
 bc23c010d7bb4584 LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting
+0ed9974ea353ee67 LIST-7 LIST-5310 DIFF-5310 favourite lists, and marking all of one
 a9916298c554628d LIST-1 DIFF-759 a playlist in a playlist
 f651e0b51181bd2f DIFF-805 a proxy that the server was not told about
 f7cd2bac712d9f1c LIMIT-8 DIFF-804 someone who may only use it from home
@@ -267,12 +269,12 @@ fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 9bcfd44926b92055 LIB-18 a running time is how long a film plays
-e622b8196383fcd8 DIFF-19 a film replaced by a better copy
+74ce704d0b4c7a50 DIFF-19 a film replaced by a better copy
 39bebf3fa75a635a SHOW-6 SHOW-7 DIFF-20 DIFF-1168 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 61929beb6497e970 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 DIFF-5081 shows kept in other ways
-4dab610a6f8b6551 SHOW-18 a show on two drives
+a6ca62c1fceca89c SHOW-18 a show on two drives
 c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 21e695d92d2e5e74 SYS-5 everything survives a restart
@@ -282,6 +284,7 @@ c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 8a478da57acb7787 LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows
+531d5efb5ee35459 LIB-1241 films with rarer endings
 2f40d1cf0405fc58 LIB-31 DIFF-5170 whole discs
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
 9b03cbfba2ad037d LIB-757 LIB-758 DIFF-7503 DIFF-7504 DIFF-7505 DIFF-7506 deleting films and shows
@@ -295,7 +298,7 @@ efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 731f31b0983bacac IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
 b1afee04174f7837 IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page
-fd29e6cca1082b6a IMG-10 DIFF-765 previews for seeking
+d2a79db16749f673 IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 b72e7973505f3865 MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 DIFF-1070 users, limits, sign-ins, passwords and what was watched

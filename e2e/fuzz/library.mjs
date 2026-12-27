@@ -136,6 +136,8 @@ const suffix = p => { const e = extname(p); return EXT.includes(e.slice(1)) ? `.
 const disk = d => { try { return JSON.stringify(readdirSync(d)) } catch (e) { return e.code } }
 /// What may stay listed though it isn't there: films behind a link that leads nowhere (DIFF-18), and in a folder that is now empty, as when a drive isn't mounted (LIB-9).
 function kept(lib, p) { for (let d = p; d.includes('/'); d = dirname(d)) { const at = join(lib, d); try { if (lstatSync(at).isSymbolicLink() && !existsSync(at)) return true; if (d !== p && existsSync(at)) return !readdirSync(at).length } catch {} } return false }
+/// The episodes of a show that a fresh server doesn't list. While one of them is kept like that, so is its show.
+const episodes = (now, right, show) => show.kind !== 'Series' ? [] : [...now].filter(([p, i]) => i.show === show.name && !right.has(p)).map(([p]) => p)
 async function watch() {
   const [seen, fresh] = [await serve('peebee'), await serve('peebee')], lib = join(root, 'w'), aside = join(root, 'aside'); mkdirSync(aside)
   for (const n of Object.keys(kinds)) for (const d of DRIVES) { mkdirSync(join(lib, n + d), { recursive: true }); for (let i = 0; i < 5; i++) grow(lib, n, d) }
@@ -157,9 +159,7 @@ async function watch() {
       split: () => {
         const shows = below(lib).filter(e => e.folder && !e.link && /^Shows( 2)?\/[^/]+$/.test(e.path) && !e.path.includes('Anchor')); if (!shows.length) return 'nothing'
         const { path } = pick(shows), [drive, name] = path.split('/'), other = drive === 'Shows' ? 'Shows 2' : 'Shows', bare = name.replace(/ \(\d{4}\)$/, '')
-        const key = n => n.replace(/ \(\d{4}\)$/, '').toLowerCase()
-        // Nobody has it there twice, in capitals and without.
-        const as = readdirSync(join(lib, other)).find(n => key(n) === key(name)) ?? pick([name, name, name.toLowerCase(), bare, `${bare} (${year()})`]), files = below(join(lib, path)).filter(e => !e.folder && !e.link); if (!files.length) return 'nothing'
+        const as = pick([name, name, name.toLowerCase(), bare, `${bare} (${year()})`]), files = below(join(lib, path)).filter(e => !e.folder && !e.link); if (!files.length) return 'nothing'
         const f = pick(files).path, q = join(other, as, f); mkdirSync(dirname(join(lib, q)), { recursive: true }); if (maybe(2)) renameSync(join(lib, path, f), join(lib, q)); else put(join(lib, q.replace(/(\d)(\.\w+)$/, (_, d, e) => `${9 - d}${e}`)))
         return `${path}/${f} -> ${q}`
       },
@@ -171,7 +171,7 @@ async function watch() {
     }
     for (let n = 1 + random(6); n > 0; n--) { const what = pick(Object.keys(steps)); let how; try { how = steps[what]() } catch (e) { how = `(${e.code ?? e.message})` } did.push(`${what} ${how}`); cases++; if (maybe(3)) await sleep(random(1500)) }
     await libraries(fresh, lib, false); const right = await scanned(fresh, lib); let now, wrong
-    for (const until = Date.now() + 12000; ;) { now = await listed(seen, lib); wrong = [...new Set([...right.keys(), ...now.keys()])].filter(p => line(right.get(p)) !== line(now.get(p)) && !(!right.has(p) && kept(lib, p))); if (!wrong.length || Date.now() > until) break; await sleep(100) }
+    for (const until = Date.now() + 12000; ;) { now = await listed(seen, lib); wrong = [...new Set([...right.keys(), ...now.keys()])].filter(p => line(right.get(p)) !== line(now.get(p)) && !(!right.has(p) && (kept(lib, p) || episodes(now, right, now.get(p)).some(e => kept(lib, e))))); if (!wrong.length || Date.now() > until) break; await sleep(100) }
     if (wrong.length) { report(`round ${rounds}`, `Round ${rounds}:\n${did.map(d => `   ${d}`).join('\n')}\n${wrong.map(p => `   ${p}\n      fresh:   ${line(right.get(p))}\n      watched: ${line(now.get(p))}\n      on disk: ${disk(join(lib, dirname(p)))}`).join('\n')}`); await scanned(seen, lib); const l = await listed(seen, lib); console.log(`\nAfter a scan that was asked for: ${wrong.every(p => line(right.get(p)) === line(l.get(p))) ? 'right' : 'still wrong'}`); return }
         for (const n of Object.keys(kinds)) await fresh.api.del(`/Library/VirtualFolders?name=${n}&refreshLibrary=false`)
   }
