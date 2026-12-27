@@ -268,7 +268,7 @@ fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 9bcfd44926b92055 LIB-18 a running time is how long a film plays
-e622b8196383fcd8 DIFF-19 a film replaced by a better copy
+74ce704d0b4c7a50 DIFF-19 a film replaced by a better copy
 39bebf3fa75a635a SHOW-6 SHOW-7 DIFF-20 DIFF-1168 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
