@@ -171,6 +171,19 @@ test "a server that goes away in the middle has to show who it is" {
     assert sent_by(mut a).is_empty() && a.note == "Can't reach the server" && !a.failed.is_empty()
 }
 
+// The end-to-end tests can't have a server of the network answer at an address that another one just had.
+test "a search that finds another server at this address ends the trust in it" {
+    let a = signed_in()
+    a.host.server = ""
+    a.me.id = "den"
+    a.known = true
+    let _ = a.take()
+    a.meet("http://s")
+    answer(mut a, [("http://s", "thief", "Thief")])
+    a.ask(.Views, "GET", "/Mine", "")
+    for (_, url, auth, _) in sent_by(mut a) { assert url == "http://s/System/Info/Public" && auth.is_empty() }
+}
+
 test "HTTPS stays HTTPS" {
     let a = lone(r#"{"server":"https://media.example","token":"tok","user":"u1","name":"fin","id":"aa"}"#)
     let (id, _, _, _) = sent_by(mut a)[0]
