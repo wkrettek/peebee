@@ -1,4 +1,5 @@
 // The client behaviours in SPEC.md. Run with CLIENT=web or CLIENT=native: the steps are the same.
+import { sup } from './boxes.mjs'
 import { test, before, after, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -1196,6 +1197,26 @@ scenario('APP-12211 the words of subtitles with styles, and not their drawings',
     }
   } finally { await api.del('/Library/VirtualFolders?name=Styles'); rmSync(dir, { recursive: true, force: true }) }
 })
+scenario('APP-12212 a picture subtitle can be turned off and on', async () => {
+  // A black film, and white boxes in its middle for a subtitle, which the film is marked with. There is a new one every 2 s,
+  // because Jellyfin leaves out one that already shows where the film goes on (DIFF-774).
+  const dir = mkdtempSync(join(tmpdir(), 'disc-')), d = join(dir, 'films/White Box (2015)'); mkdirSync(d, { recursive: true })
+  writeFileSync(join(dir, 'box.sup'), sup(320, 180, Array.from({ length: 29 }, (_, i) => [2 * i + 0.1, 2 * i + 2, 100, 70, 120, 40]))); writeFileSync(join(dir, 'words.srt'), '1\n00:00:01,000 --> 00:00:58,000\nIn words\n')
+  execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=24:d=60', '-i', join(dir, 'box.sup'), '-i', join(dir, 'words.srt'), '-map', '0', '-map', '1', '-map', '2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-c:s:0', 'copy', '-c:s:1', 'srt', '-disposition:s:0', 'default', '-disposition:s:1', '0', join(d, 'White Box (2015).mkv')])
+  const middle = async () => { const f = join(dir, 'now.png'); await app.screenshot(f); return execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', f, '-vf', 'crop=20:20', '-pix_fmt', 'gray', '-f', 'rawvideo', '-']).reduce((a, b) => a + b, 0) / 400 }
+  // Between two boxes it is dark for a moment only.
+  let dark = 0; const drawn = on => { dark = 0; return until(on ? 'the box' : 'no box', async () => { const v = await middle(); if (v >= 60) dark = 0; else dark ||= Date.now(); return on ? v > 180 : dark && Date.now() - dark > 1000 }, 15000) }
+  const how = way => CLIENT === 'web' || until(way, async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Name.startsWith('White Box'))?.PlayState.PlayMethod === way, 15000)
+  try {
+    assert.equal((await addLibrary(api, 'Discs', 'movies', join(dir, 'films'))).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=White Box')).Items.some(i => i.RunTimeTicks))
+    await home(); await library('Discs'); await app.click('White Box', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await drawn(true); await how('Transcode')
+    const at = await app.position(); await app.click('Subtitles', 'button'); await app.see('In words', { ms: 10000 }); await drawn(false); await how('DirectPlay')
+    await app.click('Subtitles', 'button'); await app.gone('In words', 3000); await drawn(false); await moves()
+    await app.click('Subtitles', 'button'); await drawn(true); await how('Transcode'); const now = await app.position(); assert.ok(now > at && now < 50, `${at} and then ${now}`)
+    // Somebody who presses on at once gets the last one.
+    for (let i = 0; i < 2; i++) await app.click('Subtitles', 'button'); await drawn(false); await moves(); assert.equal(await app.find('In words'), undefined)
+  } finally { await api.del('/Library/VirtualFolders?name=Discs'); rmSync(dir, { recursive: true, force: true }) }
+}, 90000)
 scenario('APP-34954 a jump before the stream is there', async () => {
   // Deep Trench has to be converted for a browser.
   await home(); await film('Deep Trench'); door.hold(/master\.m3u8/); const n = door.log.length; await app.click('Play', 'button'); await app.see('Pause', { role: 'button' })
