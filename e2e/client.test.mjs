@@ -1057,15 +1057,25 @@ for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Re
       await app.key('right'); await until(`the jump to ${at} s`, async () => (await app.position()) >= at, 5000)
     }
     await app.key('right')
-    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
-    await until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+    await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined)
+    // The page can show the mark before the server hears where the film stopped.
+    await Promise.all([
+      until('the server to mark the film watched', async () => (await api.state(Id)).Played === true, 3000),
+      until('the focus back on Play', async () => (await app.find('Play', 'button'))?.focused, 3000)
+    ])
   })
 }
 scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
   // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
   door.hold(/Sessions\/Playing/i); await app.key('right'); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.click('Mark unwatched', 'button'); await app.see('Mark watched', { role: 'button' }); await sleep(500); door.open() // sleep: long enough to overtake
-  await sleep(1500); assert.equal((await api.state(Id)).Played, false); await app.see('Mark watched', { role: 'button' }) // sleep: the last of it arrives
+  // The film starts unwatched. Check that the end reached the server before undoing it.
+  door.hold(/^\/UserPlayedItems\//i)
+  await until('the request to mark the film unwatched', () => door.queue.length, 3000)
+  assert.ok(door.log.includes('POST /Sessions/Playing/Stopped'))
+  assert.equal((await api.state(Id)).Played, true); door.open()
+  await until('the server to mark the film unwatched', async () => (await api.state(Id)).Played === false, 3000)
+  await app.see('Mark watched', { role: 'button' })
 })
 scenario('APP-1110 the next episode starts by itself', async () => {
   const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
