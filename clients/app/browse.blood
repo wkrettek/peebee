@@ -47,9 +47,10 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let line = (std.num.max(at, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     let upto = (std.num.max(at + scene.vp().h, 0.0) / (LINE_H + GAP)).to_u64() / 2 * 2 + (if a.screen() is .Home { 4 } else { 6 })
-    let same = from == a.from && upto == a.upto
+    let same = from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
     if same && !a.moved { return redraw }
     a.moved = false
+    a.large_cover = large_cover(scene.vp().w, scene.vp().h)
     a.from = from
     a.upto = upto
     a.want_posters(a.across)
@@ -292,6 +293,8 @@ const KEPT: u64 = 150
 /// Asks for the posters in or near the window that aren't here yet, and lets others go when there are many.
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
+    let size = CARD_W
+    let other = ""
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
         .Home => {
@@ -313,15 +316,25 @@ fn App.want_posters(mut a: App, across: u64) {
                 for n in std.num.min(a.from * across, end)..end { need.push(s.items[n].poster.clone()) }
             }
         }
-        .Page { id } => if a.item(id) is .Some(i) { need.push(i.poster) }
+        .Page { id } => if a.item(id) is .Some(i) {
+            if a.large_cover && (i.kind == "Movie" || i.kind == "Episode") { size = COVER_W }
+            if !i.poster.is_empty() { other = "${i.poster}${a.poster_size(if size == COVER_W { CARD_W } else { COVER_W })}" }
+            need.push(i.poster)
+        }
     }
     need.retain { p => !p.is_empty() }
+    let end = a.poster_size(size)
+    for path in mut need { path.push(if path.contains(WIDE_MARK) { a.wide_size() } else { end }) }
     for path in need {
         if a.pictures.contains(path) { continue }
         a.pictures.insert(path.clone(), .Coming)
-        a.todo.push(.Picture { url: "${a.me.server}$path${a.picture_size(path)}", whole: false })
+        a.todo.push(.Picture { url: "${a.me.server}$path", whole: false })
     }
-    if a.pictures.len() > KEPT { a.keep_pictures(need) }
+    if a.pictures.len() > KEPT {
+        // Keep the other size if it is here, without asking for it.
+        if !other.is_empty() { need.push(other) }
+        a.keep_pictures(need)
+    }
 }
 
 /// Lets go of every picture that isn't in `need`.
@@ -344,23 +357,30 @@ pub fn App.sharpen(mut a: App, dots: f64) {
 }
 
 /// The end of a poster's address. More dots than the screen has only cost time and memory.
-fn App.poster_size(a: App) -> str {
-    let w = (CARD_W.to_f64() * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0) + 0.5).to_u64()
+fn App.poster_size(a: App, width: f32) -> str {
+    let w = (width.to_f64() * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0) + 0.5).to_u64()
     "&fillWidth=$w&fillHeight=${w * 3 / 2}&quality=90"
 }
 
 /// A picture came in, or there is none.
 fn App.framed(mut a: App, url: str, id: u32) {
     if a.got_sheet(url, id) { return }
-    let path = ""
-    for size in [a.poster_size(), a.wide_size()] { if url.starts_with(a.me.server) && url.ends_with(size) { path = url[a.me.server.len()..url.len() - size.len()].clone() } }
+    let path = if url.starts_with(a.me.server) { url[a.me.server.len()..url.len()].clone() } else { "" }
     if a.pictures.get_cloned(path) == .Some(.Coming) { a.pictures.insert(path, if id > 0 { .Here(id) } else { .Failed }) }
     else if id > 0 { a.todo.push(.Drop { id }) }
 }
 
 /// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
 fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
-    let .Some(.Here(id)) = a.pictures.get_cloned(path) else { return false }
+    if path.is_empty() { return false }
+    let size = if w > CARD_W { COVER_W } else { CARD_W }
+    let picture = a.pictures.get_cloned("$path${if path.contains(WIDE_MARK) { a.wide_size() } else { a.poster_size(size) }}")
+    // Keep showing the poster while the other size arrives, including after a resize.
+    if !(picture is .Some(.Here(_))) {
+        let other = if size == COVER_W { CARD_W } else { COVER_W }
+        picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
+    }
+    let .Some(.Here(id)) = picture else { return false }
     if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image_styled("poster", ui.Size { w, h }, ui.ImageId { raw: id }, v.style(ui.Style { radius: ROUND - 2.0 })) }
     v.decorative()
     true
@@ -454,8 +474,10 @@ pub fn length(ticks: i64) -> str {
 }
 
 fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let item = a.item(id)
+    if item is .Some(i) && i.kind != "Series" && !(a.music && i.kind == "MusicAlbum") { return details(a, i, t, mut v) }
     v.col("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
-        let .Some(i) = a.item(id) else {
+        let .Some(i) = item else {
             top(a, "", mut v)
             note(a, t, mut v)
             return
@@ -474,10 +496,6 @@ fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) 
         } else if i.kind == "Series" {
             if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
             show(a, id, t, mut v)
-        } else if v.width() >= 720.0 {
-            v.row("film", ui.Box { gap: 24.0 }) { mut v => film(a, i, facts, t, mut v) }
-        } else {
-            v.col("film", ui.Box { gap: 20.0 }) { mut v => film(a, i, facts, t, mut v) }
         }
     }
 }
@@ -486,60 +504,6 @@ fn way_back(l: Lost, t: ui.Theme, mut v: ui.View<Msg>) {
     quiet(mut v, "words", l.words, t)
     v.describe(0, STATUS)
     button(mut v, "undo", "Undo", .Undo)
-}
-
-/// A film's or an episode's poster, beside or above its facts and what can be done with it.
-fn film(a: App, i: Item, facts: Vec<str>, t: ui.Theme, mut v: ui.View<Msg>) {
-    let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
-    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND })
-    v.stack("card", ui.Box { w: .Fixed(CARD_W), h: .Fixed(CARD_H), style: card }) { mut v =>
-        if a.pictures.get_cloned(i.poster) is .Some(.Here(_)) {
-            v.text_box("name", "Poster of ${i.title}", .Fixed(CARD_W), .Fixed(CARD_H), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
-            v.describe(0, PICTURE)
-        }
-        face_of(a, i, font, t, mut v)
-    }
-    v.col("about", ui.Box { gap: 20.0 }) { mut v =>
-        if !facts.is_empty() { quiet(mut v, "facts", std.text.join(facts, " · "), t) }
-        actions(i, mut v)
-        if a.lost is .Some(l) && l.id == i.id {
-            // On a phone there is no room for both side by side.
-            if v.width() < NARROW { v.col("lost", ui.Box { gap: 8.0 }) { mut v => way_back(l, t, mut v) } }
-            else { v.row("lost", ui.Box { gap: 12.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
-        }
-    }
-}
-
-fn actions(i: Item, mut v: ui.View<Msg>) {
-    let keys: Vec<str> = []
-    let labels: Vec<str> = []
-    if i.position > 0 {
-        keys.push("resume")
-        labels.push("Resume from ${clock(i.position)}")
-    }
-    for (key, label) in [("play", "Play"), ("played", if i.played { "Mark unwatched" } else { "Mark watched" }), ("favourite", if i.favourite { "Unfavourite" } else { "Favourite" }), ("lists", "Add to a list")] {
-        keys.push(key.clone())
-        labels.push(label.clone())
-    }
-    // Beside the poster in a wide window, and under it in a narrow one.
-    let wide = v.width() >= 720.0
-    let lines = on_lines(mut v, labels, v.width() - 2.0 * EDGE - (if wide { CARD_W + 24.0 } else { 0.0 }))
-    v.col("actions", ui.Box { gap: 8.0 }) { mut v =>
-        for n in 0..lines.len() {
-            v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
-                for b in lines[n].0..lines[n].1 {
-                    // Whoever has begun it wants to go on, and the first one is that.
-                    any_button(mut v, keys[b], labels[b], b == 0, match keys[b] {
-                        "resume" => .Play { id: i.id.clone(), from: i.position }
-                        "play" => .Play { id: i.id.clone(), from: 0 }
-                        "played" => .Flip { id: i.id.clone(), what: .Played }
-                        "lists" => .Lists(i.id.clone())
-                        _ => .Flip { id: i.id.clone(), what: .Favourite }
-                    })
-                }
-            }
-        }
-    }
 }
 
 fn album(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {

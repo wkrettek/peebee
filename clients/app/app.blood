@@ -435,7 +435,9 @@ pub struct App {
     aim: ui.Id = ui.Id.none(), here: ui.Id = ui.Id.none()
     /// Whose sign-in ended, if [[Host.trail]] is where they were. Empty means that it is for anyone.
     whose: str = ""
-    /// Each poster that was asked for, by its path.
+    /// Whether the window has room for a larger poster on a film's page.
+    large_cover: bool = false
+    /// Each poster that was asked for, by its path including the size.
     pictures: Map<str, Picture> = Map.new()
     /// Whether something happened since [[App.follow]] last looked at which posters are needed.
     moved: bool = true

@@ -917,11 +917,11 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-791 | Next song starts the following track at its beginning without leaving the player. It is offered only when another song remains in the album. Automatic advance keeps the same player open too. A film's saved quality limit does not apply to songs. |
 | APP-12 | Titles leave out the year from the folder name: "Red Tide", with 2019 shown separately. |
 | APP-13 | "Search" lists matches as you type: films and shows first, and episodes after them. With none, it says "Nothing found". |
-| APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40". |
+| APP-14 | A film's page shows its title, year and running time, with "Play", "Mark watched" and "Favourite". With a resume point it also has "Resume from 1:40" and shows how far along it is. Films and episodes show the genres, a few lines of the plot and the main cast when the server has them. |
 | APP-15 | "Mark watched" and "Favourite" change at once to "Mark unwatched" and "Unfavourite", and the server agrees. |
 | APP-16 | A show's page lists its seasons and episodes in order. Choosing an episode opens its page. |
 | APP-12207 | Above them, "Play" goes on with the show: with the episode begun last ("Resume from 1:40"), or the one after the last that was watched, or else the first. Its name is beside it. |
-| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. |
+| APP-17 | A film with a poster shows it. One without shows its title in the poster's place. In a list the title is under it too, because a poster can be a picture out of the film. For an episode that is its show, with the episode below. It is fetched as large as the screen shows it. On a wide screen a film or episode uses the card’s picture until the larger poster arrives. |
 | APP-18 | "Back" and the Escape key return to the previous screen. |
 
 ### Playing
@@ -1026,7 +1026,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12203 | A library of 100,000 films opens too: a client takes its list compressed, however long it is. Connections are used again, not opened for each request. |
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
-| APP-12206 | What most people want on a screen is its one bright button: "Sign in", "Create account", "Add library" once a folder is chosen, and on a film's page "Play", or "Resume" if it was begun. |
+| APP-12206 | The main button stands out on each screen. It is "Sign in", "Create account", "Add library" once a folder is chosen, or a strawberry red "Play" with white letters on a film or episode. For a film or episode already begun, "Resume" is gold, "Play" is secondary and the bar shows progress in red. Each action's words are centered and shown in full. Whole buttons move to the next line when needed. |
 | APP-12208 | In "Continue watching", one press on the picture goes on playing where it was left. The name below it opens the page, and beside that is how much is left ("42 min left"). |
 | APP-12209 | "Everything" has all films and shows, A to Z, and can be sorted and filtered like a library. |
 | APP-5320 | Home begins with what there is to watch. All that isn't watching is behind one button there, "Settings": changing the password and signing out, and for administrators the people, a new library and the plugins. |

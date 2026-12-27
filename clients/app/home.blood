@@ -8,6 +8,8 @@ const UNDER_H: f32 = 44.0
 /// From here on, the libraries and the search box have room beside the logo.
 const ROOMY: f32 = 900.0
 const LOGO: f32 = 36.0
+/// In the address of a wide picture, by which the hosts know its shape too.
+const WIDE_MARK: str = "&wide"
 /// Pictures that a host with `overlays` has at hand, because its pictures hide what is drawn below them.
 const SIGN_PLAY: u32 = 2_000_000_002
 const SIGN_FAR: u32 = 2_000_000_003
@@ -315,4 +317,3 @@ fn App.wide_size(a: App) -> str {
     let w = (400.0 * std.num.min(std.num.max(a.host.sharpness, 1.0), 3.0)).to_u64()
     "&fillWidth=$w&fillHeight=${w * 9 / 16}&quality=90"
 }
-fn App.picture_size(a: App, path: str) -> str { if path.contains("&wide") { a.wide_size() } else { a.poster_size() } }

@@ -68,6 +68,7 @@ const jobs = {
   Picture({ url, whole }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
     if (whole) ahead.add(img)
+    else img.className = 'poster'
     img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
     img.onerror = () => { ahead.delete(img); framed(url, 0) }
     img.src = url
