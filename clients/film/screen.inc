@@ -1,4 +1,4 @@
-// The film's own way to the screen, included by ui's wgpu_linux.c (see ui.patch).
+// The film's own way to the screen, included by ui's wgpu_linux.c or metal_mac.m (see ui.patch).
 //
 // The film is drawn first, over the whole window, and the controls over it. It never goes through ui's
 // images: those are kept in linear light and blended, which a film doesn't need. There are two ways:
@@ -35,6 +35,7 @@ typedef struct {
     uint32_t table_of;             // which light `table` is for
     uint64_t *table;               // what the colours of an HDR film are here, see screen_table
     bool     here;                 // there is a film
+#ifndef __APPLE__
     // Without a chip: the window as it goes out.
     uint8_t *out;
     size_t   out_cap;
@@ -53,6 +54,7 @@ typedef struct {
     uint32_t tex_w, tex_h, tex_cw, tex_ch, at;
     bool     sent;
     bool     no_chip, may_copy, asked;
+#endif
     char     driver[100];         // Its name, for a report.
     uint64_t id;                   // the picture's number
     uint64_t shown, shown_ns;      // the last one that went out, and when
@@ -60,7 +62,9 @@ typedef struct {
 
 // --- the copy -----------------------------------------------------------------------------------
 /// In `clients/native/row.blood`: a row with more than 8 bits, sixteen samples at a time.
+#ifndef __APPLE__
 void peebee_row(const uint8_t *from, size_t from_len, uint8_t *to, size_t to_len, uint32_t step, uint32_t bits, uint32_t y);
+#endif
 
 /// One row of a plane as 8 bits. `step` is how many samples lie between two that belong to it. More than 8 bits
 /// are rounded with a pattern, so that a sky doesn't fall into bands.
@@ -70,7 +74,20 @@ static void screen_row(uint8_t *restrict to, const uint8_t *restrict from, uint3
         for (uint32_t i = 0; i < n; i++) to[i] = from[i * 2u];
         return;
     }
+#ifdef __APPLE__
+    // Also linked by the headless client, without row.blood.
+    static const uint8_t pattern[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    uint32_t shift = bits - 8;
+    for (uint32_t i = 0; i < n; i++) {
+        uint16_t sample;
+        memcpy(&sample, from + i * step * 2, 2);
+        uint32_t add = ((pattern[(y % 4) * 4 + i % 4] * 2u + 1u) << shift) >> 5;
+        uint32_t value = (sample + add) >> shift;
+        to[i] = value > 255 ? 255 : (uint8_t)value;
+    }
+#else
     peebee_row(from, ((size_t)(n - 1u) * step + 1u) * 2u, to, n, step, bits, y);
+#endif
 }
 
 /// A plane of `w` by `h`, turned by `turn` quarters, without gaps.
@@ -234,7 +251,9 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
     // Without room for the table it is shown as it is.
     s->light = p->light && screen_table(s, p->light) ? p->light : 0u;
     s->here = true;
+#ifndef __APPLE__
     s->made = s->sent = false;
+#endif
     return true;
 }
 
@@ -249,6 +268,40 @@ static void screen_place(const Screen *s, uint32_t w, uint32_t h, uint32_t at[4]
     at[0] = (w - at[2]) / 2u; at[1] = (h - at[3]) / 2u;
 }
 
+static Screen the_screen; // The app has one window.
+
+uint64_t peebee_screen_driver(uint8_t *to, uint64_t room) {
+#ifdef __APPLE__
+    snprintf(the_screen.driver, sizeof the_screen.driver, "Metal, %s", MTLCreateSystemDefaultDevice().name.UTF8String);
+#endif
+    uint64_t n = strlen(the_screen.driver);
+    if (n > room) n = room;
+    memcpy(to, the_screen.driver, n);
+    return n;
+}
+
+/// The frame went out. `ns` is the clock then: how long the screen takes after that, nobody tells us yet.
+static void screen_went(uint64_t ns) {
+    Screen *s = &the_screen;
+    if (s->here && s->shown != s->id) { s->shown = s->id; s->shown_ns = ns; }
+}
+
+/// Placement and colour conversion for both shaders.
+static void screen_uniforms(const Screen *s, uint32_t w, uint32_t h, float out[16]) {
+    uint32_t at[4];
+    screen_place(s, w, h, at);
+    const float u[16] = {
+        (float)at[0] / (float)w, (float)at[1] / (float)h, (float)at[2] / (float)w, (float)at[3] / (float)h,
+        (float)s->mat[0] / 8192.0f, (float)s->mat[1] / 8192.0f, (float)s->mat[2] / 8192.0f, (float)s->mat[3] / 8192.0f,
+        (float)s->mat[4] / 8192.0f, (float)s->mat[5] / 255.0f, s->shift_x / (float)s->cw, s->shift_y / (float)s->ch,
+        s->light ? 1.0f : 0.0f, (float)(SCREEN_STEPS - 1u), 0.0f, 0.0f,
+    };
+    memcpy(out, u, sizeof u);
+}
+
+#ifdef __APPLE__
+#include "screen_mac.inc"
+#else
 // --- without a graphics chip --------------------------------------------------------------------
 /// Which two samples a point lies between, and how far from the first, in 1/64.
 typedef struct { uint16_t a, b; uint8_t part; } ScreenStep;
@@ -401,20 +454,11 @@ static const char screen_wgsl[] =
     "  return vec4<f32>(at(i) * (1.0 - most) + at(i + d) * (most - mid) + at(i + e) * (mid - least) + at(i + 1.0) * least, 1.0);\n"
     "}\n";
 
-static Screen the_screen; // The app has one window.
-
 /// The format without sRGB, because a film's values are ready to go out.
 static WGPUTextureFormat screen_plain(WGPUTextureFormat f) {
     if (f == WGPUTextureFormat_BGRA8UnormSrgb) return WGPUTextureFormat_BGRA8Unorm;
     if (f == WGPUTextureFormat_RGBA8UnormSrgb) return WGPUTextureFormat_RGBA8Unorm;
     return f;
-}
-
-uint64_t peebee_screen_driver(uint8_t *to, uint64_t room) {
-    uint64_t n = strlen(the_screen.driver);
-    if (n > room) n = room;
-    memcpy(to, the_screen.driver, n);
-    return n;
 }
 
 /// What the window's buffers have to allow, besides being drawn into.
@@ -602,12 +646,6 @@ static bool screen_alone(const QuadInst *quads, uint32_t qn, const TextRun *runs
     return true;
 }
 
-/// The frame went out. `ns` is the clock then: how long the screen takes after that, nobody tells us yet.
-static void screen_went(uint64_t ns) {
-    Screen *s = &the_screen;
-    if (s->here && s->shown != s->id) { s->shown = s->id; s->shown_ns = ns; }
-}
-
 /// Puts the film into the frame, with black around it. True if it did, and then nothing may clear the frame.
 static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     Screen *s = &the_screen;
@@ -623,14 +661,8 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
         return true;
     }
     if (!screen_pipeline(g, s) || !screen_send_table(g, s) || !screen_send(g, s)) return false;
-    uint32_t at[4];
-    screen_place(s, g->px_w, g->px_h, at);
-    const float u[16] = {
-        (float)at[0] / (float)g->px_w, (float)at[1] / (float)g->px_h, (float)at[2] / (float)g->px_w, (float)at[3] / (float)g->px_h,
-        (float)s->mat[0] / 8192.0f, (float)s->mat[1] / 8192.0f, (float)s->mat[2] / 8192.0f, (float)s->mat[3] / 8192.0f,
-        (float)s->mat[4] / 8192.0f, (float)s->mat[5] / 255.0f, s->shift_x / (float)s->cw, s->shift_y / (float)s->ch,
-        s->light ? 1.0f : 0.0f, (float)(SCREEN_STEPS - 1u), 0.0f, 0.0f,
-    };
+    float u[16];
+    screen_uniforms(s, g->px_w, g->px_h, u);
     wgpuQueueWriteBuffer(g->queue, s->uni, 0, u, sizeof u);
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
     vd.format = screen_plain(g->surface_fmt); vd.dimension = WGPUTextureViewDimension_2D; vd.mipLevelCount = 1; vd.arrayLayerCount = 1;
@@ -650,6 +682,8 @@ static bool screen_draw(UiGpu *g, WGPUCommandEncoder enc, WGPUTexture frame) {
     return true;
 }
 
+#endif
+
 // --- for screen.blood ---------------------------------------------------------------------------
 /// The next frame shows this picture, whose number is `id`. 1 if it was taken; the bytes aren't needed afterwards.
 uint64_t peebee_screen_put(const uint8_t *bytes, uint64_t len, const ScreenPicture *about, uint64_t count, uint64_t id) {
@@ -665,7 +699,7 @@ uint64_t peebee_screen_shown(uint64_t *to, uint64_t room) {
     return 2u;
 }
 
-/// There is no film any more.
+#ifndef __APPLE__
 #include <unistd.h>
 /// Has FontConfig look into the folder `at` first, if there is one. Before the window opens, and unless somebody chose a way of their own.
 void peebee_screen_font(const uint8_t *at, uint64_t len) {
@@ -676,7 +710,12 @@ void peebee_screen_font(const uint8_t *at, uint64_t len) {
     if (access(conf, R_OK) == 0) setenv("FONTCONFIG_FILE", conf, 0);
 }
 
+#endif
+
 void peebee_screen_clear(void) {
+#ifdef __APPLE__
+    screen_forget();
+#endif
     the_screen.here = false;
     the_screen.id = the_screen.shown = 0;
 }

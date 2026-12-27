@@ -10,7 +10,7 @@ or a test cites an ID that isn't here.
 |---|---|
 | **Server** | Speaks Jellyfin's HTTP API, so existing Jellyfin apps can use it. Runs ffmpeg and ffprobe as separate programs. |
 | **Web client** | Runs in a browser, served by the server. |
-| **Native client** | A Linux x86-64 desktop app. |
+| **Native client** | A desktop app for Linux x86-64 and macOS arm64. The Mac app includes the Peebee icon and decoder. |
 
 All three are written in Blood. The two clients share one interface and one set of behaviours.
 The licence is GPLv3. The server is written from Jellyfin's API description and from how a running

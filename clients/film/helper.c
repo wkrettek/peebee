@@ -80,7 +80,12 @@ static void put(FilmMessage m) {
 static FilmMessage take(void) {
     FilmMessage m;
     ssize_t n;
-    do n = recv(FILM_SOCKET_FD, &m, sizeof m, MSG_TRUNC); while (n < 0 && errno == EINTR);
+#ifdef __APPLE__
+    const int flags = MSG_WAITALL;
+#else
+    const int flags = MSG_TRUNC;
+#endif
+    do n = recv(FILM_SOCKET_FD, &m, sizeof m, flags); while (n < 0 && errno == EINTR);
     if (!n || (n < 0 && errno == ECONNRESET)) _exit(0);
     if (n != sizeof m || m.version != FILM_VERSION) _exit(1);
     return m;
@@ -238,9 +243,17 @@ static int read_block(void *ctx, uint8_t *dst, int size) {
     pthread_mutex_lock(&lock);
     while (!answers[r->cursor].kind && (protect || !r->run || !stale(r))) {
         if (protect && timed_out(r)) break;
-        if (protect && stale(r) && (r->cursor == FILM_AUDIO || !queued))
+        if (protect && stale(r) && (r->cursor == FILM_AUDIO || !queued)) {
+#ifdef __APPLE__
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            struct timespec left = {r->deadline.tv_sec - now.tv_sec, r->deadline.tv_nsec - now.tv_nsec};
+            if (left.tv_nsec < 0) { --left.tv_sec; left.tv_nsec += 1000000000; }
+            if (left.tv_sec >= 0) pthread_cond_timedwait_relative_np(&changed, &lock, &left);
+#else
             pthread_cond_clockwait(&changed, &lock, CLOCK_MONOTONIC, &r->deadline);
-        else if (r->cursor == FILM_AUDIO) pthread_cond_wait(&changed, &lock);
+#endif
+        } else if (r->cursor == FILM_AUDIO) pthread_cond_wait(&changed, &lock);
         else wait_for_input();
     }
     FilmMessage m = answers[r->cursor];
@@ -1261,9 +1274,14 @@ static int kinds(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "--kinds")) return kinds();
     if (argc != 1) return 1;
+#ifdef __APPLE__
+    long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+    video_threads = FFMAX(1, FFMIN(4, cpus));
+#else
     cpu_set_t cpus;
     if (sched_getaffinity(0, sizeof cpus, &cpus) == 0)
         video_threads = FFMAX(1, FFMIN(4, CPU_COUNT(&cpus)));
+#endif
     struct timeval timeout = { .tv_sec = 2 };
     if (setsockopt(FILM_SOCKET_FD, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) return 1;
     av_log_set_level(AV_LOG_QUIET);

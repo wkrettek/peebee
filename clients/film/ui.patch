@@ -122,3 +122,72 @@ diff -ru a/package.blood b/package.blood
              libs: [
                  "m",
                  "optional=wayland-client",
+--- a/mac/metal_mac.m
++++ b/mac/metal_mac.m
+@@ -5591,6 +5591,10 @@
+     [enc setFragmentBytes:px length:sizeof(px) atIndex:4];
+ }
+
++#if TARGET_OS_OSX
++#include "../../../film/screen.inc"
++#endif
++
+ static bool encode_frame_passes(
+     UiMetal *m,
+     id<MTLCommandBuffer> cb,
+@@ -5622,9 +5626,18 @@
+     rpd.colorAttachments[0].storeAction = MTLStoreActionStore;
+     // Clear to alpha=0 so macOS NSVisualEffectView vibrancy shines through sidebar!
+     rpd.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
++#if TARGET_OS_OSX
++    if (the_screen.here) rpd.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
++#endif
+
+     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rpd];
+     if (!enc) return false;
++#if TARGET_OS_OSX
++    if (the_screen.here && !screen_draw(enc, target_tex, ri)) {
++        [enc endEncoding];
++        return false;
++    }
++#endif
+     bind_target_px(enc, target_tex);
+
+     draw_layer(
+@@ -6685,6 +6698,9 @@
+         if (ov_drawable) m->overlay_dirty = has_overlay;
+         m->ring_ix = (ri + 1) % RING_COUNT;
+         uint64_t t_sub1 = now_ns(m);
++#if TARGET_OS_OSX
++        if (!use_offscreen) screen_went(t_sub1);
++#endif
+         if (tracing) tf.ph[TRACE_PH_ENCODE] = trace_ns_to_us(trace_ns_diff(t_sub1, t_tr_dr));
+         if (use_offscreen) {
+             bool completed = false;
+@@ -6937,6 +6953,10 @@
+
+ void ui_metal_destroy(UiMetal *m) {
+     if (!m) return;
++#if TARGET_OS_OSX
++    screen_forget();
++    screen_pipeline = nil;
++#endif
+     ui_metal_set_post_pass(m, NULL, NULL);
+     atomic_store_explicit(&m->icon_shutdown, true, memory_order_release);
+     atomic_store(&m->shader_shutdown, true);
+--- a/mac/shell_mac.m
++++ b/mac/shell_mac.m
+@@ -2373,12 +2373,9 @@
+             win = panel;
+         } else {
+             NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+-                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+-                                     NSWindowStyleMaskFullSizeContentView;
++                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+             win = [[NSWindow alloc] initWithContentRect:rect styleMask:mask backing:NSBackingStoreBuffered defer:NO];
+             win.collectionBehavior |= NSWindowCollectionBehaviorFullScreenPrimary;
+-            win.titlebarAppearsTransparent = YES;
+-            win.titleVisibility = NSWindowTitleHidden;
+             if (unified_toolbar) {
+                 NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"blood.unified"];
+ #pragma clang diagnostic push

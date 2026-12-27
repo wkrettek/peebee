@@ -7,6 +7,7 @@ struct Lettering { kind: u8, family: str }
 /// Looks in an answer for kinds of letters that didn't turn up before, and finds a font for each. This is
 /// done before the app gets the answer, so that the words are never drawn as empty boxes first.
 fn find_letters(text: str, desk: std.sync.Shared<std.sync.Mutex<Desk>>) needs { std.sys.Process } {
+    if std.os.target() is .MacOs { return }
     let known = std.sync.Shared.with_mutex(desk, { mut d => d.known })
     let fresh = peebee.app.new_letters(text, known)
     if fresh.is_empty() { return }

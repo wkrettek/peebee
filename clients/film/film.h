@@ -1,5 +1,6 @@
 /* Peebee film helper, #349 round 3. One 128-byte little-endian record per
- * SOCK_SEQPACKET message. Zero unused bytes. No pointers, strings or fds.
+ * SOCK_SEQPACKET message (fixed-size stream records on Mac).
+ * Zero unused bytes. No pointers, strings or fds.
  * Check the received length (including MSG_TRUNC), version, direction and
  * each field's limits before arithmetic. Bad records end the connection.
  * The app never blocks sending. The helper always keeps a reader running.

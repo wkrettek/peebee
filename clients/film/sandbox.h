@@ -2,6 +2,16 @@
 #define PEEBEE_FILM_SANDBOX_H
 #include "film.h"
 #include <errno.h>
+#ifdef __APPLE__
+#include <sandbox.h>
+// NOTE: App Sandbox cannot further restrict a running decoder after it maps the shared buffers.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static int confine_film(void) {
+    return sandbox_init("(version 1)(deny default)(allow sysctl-read)", 0, NULL);
+}
+#pragma clang diagnostic pop
+#else
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/sched.h>
@@ -87,4 +97,5 @@ static int confine_film(void) {
 #undef SOCKET_IO
 #undef THREAD_FLAGS
 #undef FILM_AUDIT_ARCH
+#endif
 #endif

@@ -22,6 +22,13 @@ tools=$(cd "$tools" && pwd)
 work=$(mktemp -d "$tools/film.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 jobs=${JOBS:-2}
+atomic=-latomic
+if [ "$(uname)" = Darwin ]; then
+    export MACOSX_DEPLOYMENT_TARGET=15.0
+    set -- "$@" -D_DARWIN_C_SOURCE
+    atomic=
+    sha256sum() { shasum -a 256 "$@"; }
+fi
 
 # Check cached sources too. Never cache a partial or unverified download.
 source_tar() {
@@ -69,10 +76,10 @@ if [ ! -d "$prefix" ]; then
     cp "$work/ffmpeg-$v/COPYING.LGPLv2.1" "$dest/notices/FFmpeg.txt"
     cp "$work/dav1d-$dav/COPYING" "$dest/notices/dav1d.txt"
     cp "$work/sources" clients/film/build.sh "$dest/notices/"
-    mv -T "$dest" "$prefix"
+    if [ "$(uname)" = Darwin ]; then mv "$dest" "$prefix"; else mv -T "$dest" "$prefix"; fi
 fi
 cc -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra "$@" -pthread -I"$prefix/include" \
     clients/film/helper.c "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" \
-    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm -latomic -o "$output"
+    "$prefix/lib/libswresample.a" "$prefix/lib/libavutil.a" "$prefix/lib/libdav1d.a" -lm ${atomic:+"$atomic"} -o "$output"
 mkdir -p build/film-notices
 cp "$prefix/notices/"* build/film-notices/

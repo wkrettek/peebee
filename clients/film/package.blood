@@ -4,6 +4,7 @@ Package {
     name: "peebee.film"
     ffi: .Some { value: Ffi {
         symbols: ["peebee_joint_*"]
+        macos: Link { c_sources: ["joint.c"], c_flags: ["-std=c17", "-Wall", "-Wextra"] }
         linux: Link { c_sources: ["joint.c"], c_flags: ["-std=c17", "-Wall", "-Wextra"] }
     } }
 }
