@@ -1700,6 +1700,29 @@ describe('watch state', 60000, ({ test, before }) => {
       const s = await api.watchTo(long, at); assert.deepEqual([s.PlaybackPositionTicks / 1e7, s.Played], [pos, played], `stopped at ${at} of 400 s`)
     }
   })
+  test('PROTO-1 PROTO-2 our own protocol is off until somebody turns it on, and only our apps hear of it', { skip: TARGET !== 'peebee' }, async () => {
+    const s = await Server.fresh()
+    try {
+      await finishSetup(s.url); const admin = await new Api(s.url).as('proto'), at = '/Peebee/Protocol'
+      assert.equal((await admin.post('/Users/New', { Name: 'ann', Password: 'Reef-Pass' })).status, 200); const ann = await new Api(s.url).as('anns', 'ann', 'Reef-Pass')
+      const as = (client, who = ann, path = '/UserViews') => who.get(path, { headers: { Authorization: `MediaBrowser Client="${client}", Device="node", DeviceId="${who.device}", Version="1", Token="${who.token}"` } })
+      const says = r => [r.status, r.text, ...[...r.headers].filter(([k]) => k !== 'date').map(h => h.join(': '))], told = r => r.headers.get('peebee-protocol')
+      const set = On => admin.post(at, { On }), OURS = ['Peebee', 'Peebee Web'], OTHERS = ['Jellyfin Web', 'Jellyfin Android', 'e2e', '', 'Not Peebee']
+      const before = says(await as('Jellyfin Web')); for (const c of [...OURS, ...OTHERS]) assert.deepEqual(says(await as(c)), before, c)
+      assert.deepEqual((await admin.get(at)).json, { On: false, Version: 1 }); assert.equal((await set(true)).status, 204); assert.deepEqual((await admin.get(at)).json, { On: true, Version: 1 })
+      const tried = async () => {
+        for (const c of OURS) { const r = await as(c); assert.equal(told(r), '1', c); assert.deepEqual(says(r).filter(h => h !== 'peebee-protocol: 1'), before, c) }
+        for (const c of OTHERS) assert.deepEqual(says(await as(c)), before, c)
+        // Nobody hears of it without a sign-in, or anywhere else.
+        const stranger = { device: 'x', token: '0'.repeat(32), get: (p, o) => admin.anon().get(p, o) }, refused = await as('Peebee', stranger); assert.deepEqual([refused.status, told(refused)], [401, null])
+        for (const p of ['/System/Info/Public', '/System/Info', '/Items', '/Users/Me']) assert.equal(told(await as('Peebee', ann, p)), null, p)
+      }
+      await tried(); await s.restart(); assert.equal((await admin.get(at)).json.On, true); await tried()
+      // What makes no sense changes nothing.
+      for (const b of [{}, { On: 'yes' }, { On: null }, [], 7]) assert.equal((await admin.post(at, b)).status, 400, JSON.stringify(b)); assert.equal((await admin.get(at)).json.On, true)
+      assert.equal((await set(false)).status, 204); for (const c of [...OURS, ...OTHERS]) assert.deepEqual(says(await as(c)), before, c)
+    } finally { await s.close() }
+  })
   test('SYS-740 SYS-741 SYS-742 SYS-743 DIFF-740 DIFF-741 DIFF-742 DIFF-745 the settings', async () => {
     const at = '/System/Configuration', stranger = api.anon(), read = async (path = at) => (await api.get(path)).json, save = (body, path = at) => api.post(path, body), usual = await read(), status = async p => (await p).status
     assert.equal((await api.post('/Users/New', { Name: 'reader', Password: 'reader-Pass' })).status, 200); const reader = await api.as('reader', 'reader', 'reader-Pass')

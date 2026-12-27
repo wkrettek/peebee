@@ -1,0 +1,42 @@
+/// Our own way for our own apps to talk to this server. It is experimental, and off until an administrator turns it on.
+///
+/// Off, the server says nothing about it. On, only our own apps hear of it, in the answer that each asks for first.
+namespace peebee.talk
+
+/// What this server speaks. It may change as long as this is experimental.
+pub const VERSION: i64 = 1
+/// How our own apps call themselves begins like this.
+priv const OURS: str = "Peebee"
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+    match a.route {
+        "GET peebee/protocol" => {
+            let _ = a.admin()?
+            let j = peebee.J.new()
+            j.open("{")
+            j.b("On", st.settings.talks)
+            j.n("Version", VERSION)
+            j.close("}")
+            .Some(j.reply())
+        }
+        "POST peebee/protocol" => {
+            let _ = a.admin()?
+            let v = peebee.body_of(req)?
+            let said = v.get_view("On") ?? fail peebee.Refuse { status: 400 }
+            let on = said.as_bool() ?? fail peebee.Refuse { status: 400 }
+            let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('protocol', ${if on { "on" } else { "off" }})".exec()?
+            st.settings.talks = on
+            .Some(peebee.status(204))
+        }
+        _ => .None
+    }
+}
+
+/// Tells one of our own apps that it may talk this way.
+pub fn offer(a: peebee.Ask, st: peebee.State, move o: peebee.Answer) -> peebee.Answer {
+    if !st.settings.talks || !a.caller.client.starts_with(OURS) { return o }
+    match move o {
+        .Reply(r) => .Reply(r.with_header("Peebee-Protocol", "$VERSION"))
+        other => other
+    }
+}
