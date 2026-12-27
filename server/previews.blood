@@ -69,18 +69,18 @@ priv fn playlist(i: peebee.Item, s: Strip, me: peebee.Me) -> peebee.Answer {
 }
 
 /// Finds or makes sheet `n`. It has a thread of its own, because this can take seconds.
-pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> bool) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> bool, worker: u64 = 0) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let dir = "$data/previews/${o.item.hex()}"
     let path = "$dir/${o.tag}-$n.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
-    // Those of a file that was replaced go.
-    for e in std.sys.Fs.list(dir) ?? [] { if !e.name.starts_with(o.tag) { std.sys.Fs.remove("$dir/${e.name}") ?? () } }
+    // Those of a file that was replaced go, leaving any in-flight work alone.
+    for e in std.sys.Fs.list(dir) ?? [] { if !e.name.starts_with(o.tag) && !e.name.ends_with(".part") && !e.name.ends_with(".txt") { std.sys.Fs.remove("$dir/${e.name}") ?? () } }
     std.sys.Fs.make_dir_all(dir)?
     let from = n * SIDE * SIDE
     let here = std.num.min(s.count - from, SIDE * SIDE)
     let out: Vec<u8> = []
     if jumps(o.path) {
-        let list = "$path.txt"
+        let list = "$path.$worker.txt"
         std.sys.write_text(list, stops(o.path, from, here))?
         defer std.sys.Fs.remove(list) ?? ()
         out = drawn(["-f", "concat", "-safe", "0", "-protocol_whitelist", "file", "-i", "file:${std.sys.Fs.resolve(list)?}"], here, s, "$data/light", o.range, over)?
@@ -88,7 +88,7 @@ pub fn make(data: str, o: peebee.pictures.Order, n: u64, s: Strip, over: () -> b
     // Slower, and it reads all of that part of the film, but it works for every kind of file.
     if out.is_empty() && !over() { out = drawn(["-ss", "${from.to_i64() * SECONDS}", "-noaccurate_seek", "-t", "${here.to_i64() * SECONDS}", "-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path)], here, s, "$data/light", o.range, over)? }
     if out.is_empty() { return .None }
-    peebee.pictures.keep(path, out)?
+    peebee.pictures.keep(path, out, worker)?
     .Some(path)
 }
 

@@ -37,6 +37,88 @@ pub fn read(path: str, size: u64) -> Option<peebee.Media> needs { std.sys.Fs } {
     } catch { std.sys.IoError { .. } => .None }
 }
 
+/// False only when the container header proves there is no embedded cover art (an MP4 without `covr`
+/// or image tracks, or a Matroska/WebM file without an Attachments element). Saves spawning a probe
+/// ffmpeg for every film still.
+pub fn may_have_cover(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let size = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.len
+        let fd = std.sys.Fs.open(path, .ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let start = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(fd, 0, FIRST, mut start)?
+        if named(start, 4, "ftyp") { return mp4_may_have_cover(fd, start, size)? }
+        if number(start, 0, 4) == .Some(0x1a45dfa3) { return matroska_may_have_cover(fd, start, size)? }
+        true
+    } catch { std.sys.IoError { .. } => true }
+}
+
+priv fn mp4_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at: u64 = 0
+    for _ in 0..32 {
+        if at >= size { return true }
+        let .Some(head) = piece(fd, start, at, std.num.min(at + 16, size))? else { return true }
+        let .Some(x) = box_at(head, 0, size - at) else { return true }
+        if named(head, 4, "moof") { return true }
+        if named(head, 4, "moov") {
+            let .Some(b) = piece(fd, start, at + x.from, at + x.to)? else { return true }
+            return moov_may_have_cover(b)
+        }
+        at += x.to
+    }
+    true
+}
+
+priv fn moov_may_have_cover(b: [u8]) -> bool {
+    let all = Part { name: 0, from: 0, to: b.len() }
+    if inside(b, all, "udta") is .Some(udta) && inside(b, udta, "meta") is .Some(meta) {
+        let m = Part { name: meta.name, from: meta.from + 4, to: meta.to }
+        if m.from <= m.to && inside(b, m, "ilst") is .Some(ilst) && inside(b, ilst, "covr") is .Some(_) { return true }
+    }
+    let .Some(trak) = number(b"trak", 0, 4) else { return true }
+    let at: u64 = 0
+    while at < b.len() {
+        let .Some(x) = box_at(b, at, b.len()) else { return true }
+        at = x.to
+        if x.name != trak { continue }
+        let .Some(mdia) = inside(b, x, "mdia") else { return true }
+        let .Some(hdlr) = inside(b, mdia, "hdlr") else { return true }
+        if !named(b, hdlr.from + 8, "vide") { continue }
+        let .Some(minf) = inside(b, mdia, "minf") else { return true }
+        let .Some(stbl) = inside(b, minf, "stbl") else { return true }
+        let .Some(stsd) = inside(b, stbl, "stsd") else { return true }
+        let .Some(entry) = box_at(b, stsd.from + 8, stsd.to) else { return true }
+        let video = named(b, entry.from - 4, "avc1") || named(b, entry.from - 4, "avc3") || named(b, entry.from - 4, "hvc1") || named(b, entry.from - 4, "hev1") || named(b, entry.from - 4, "av01") || named(b, entry.from - 4, "vp09") || named(b, entry.from - 4, "vp08") || named(b, entry.from - 4, "mp4v")
+        if !video { return true }
+    }
+    false
+}
+
+priv fn matroska_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(head) = element_at(start, 0) else { return true }
+    let .Some(segment) = element_at(start, head.to) else { return true }
+    if segment.name != SEGMENT { return true }
+    let has_seek = false
+    let at = segment.from
+    for _ in 0..32 {
+        if at >= size { break }
+        let .Some(b) = piece(fd, start, at, std.num.min(at + 12, size))? else { return true }
+        let .Some(e) = element_at(b, 0) else { return true }
+        if e.name == CLUSTER || e.to > size - at { break }
+        if e.name == ATTACHMENTS { return true }
+        if e.name == SEEK_HEAD {
+            let .Some(s) = piece(fd, start, at + e.from, at + e.to)? else { return true }
+            let .Some(sought) = seeks(s) else { return true }
+            for (name, _) in sought {
+                if name == ATTACHMENTS || name == SEEK_HEAD { return true }
+            }
+            has_seek = true
+        }
+        at += e.to
+    }
+    !has_seek
+}
+
 /// The bytes from `from` to `to`, out of `start` if they're in it.
 priv fn piece(fd: std.os.Fd, start: [u8], from: u64, to: u64) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { std.sys.IoError } {
     if to < from || to - from > LARGEST { return .None }
@@ -492,6 +574,7 @@ priv const SEEK_HEAD: u64 = 0x114d9b74
 priv const INFO: u64 = 0x1549a966
 priv const TRACKS: u64 = 0x1654ae6b
 priv const TAGS: u64 = 0x1254c367
+priv const ATTACHMENTS: u64 = 0x1941a469
 priv const CLUSTER: u64 = 0x1f43b675
 
 priv fn matroska(fd: std.os.Fd, start: [u8], size: u64) -> Option<peebee.Media> needs { std.sys.Fs } fails { std.sys.IoError } {

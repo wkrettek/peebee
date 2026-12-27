@@ -121,6 +121,8 @@ priv struct Stream {
     copy: bool
     /// The graphics chip that converts it, such as `/dev/dri/renderD128`, or empty for software.
     chip: str = ""
+    /// For HDR on the chip: true tries Vulkan `libplacebo` first, false uses VA-API with software LUT.
+    hdr_vulkan: bool = true
     /// What is known of a recording that is copied.
     found: Option<peebee.keys.Recording> = .None
     made: Vec<bool>
@@ -366,8 +368,15 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
     }
     let a: Vec<str> = ["-nostdin", "-v", "error", "-y"]
     let chip = !copy && !s.chip.is_empty()
+    let table = peebee.light.table(s.plan.range)
+    let hdr = table is .Some(_)
+    let vulkan_hdr = chip && hdr && s.hdr_vulkan
     // The pictures stay on the chip from the first step to the last, unless it can't read this kind of film.
-    if chip { add(mut a, ["-init_hw_device", "vaapi=chip:${s.chip}", "-filter_hw_device", "chip", "-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"]) }
+    if vulkan_hdr {
+        add(mut a, ["-init_hw_device", "drm=card:${s.chip}", "-init_hw_device", "vaapi=chip@card", "-init_hw_device", "vulkan=draw@card", "-filter_hw_device", "draw", "-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"])
+    } else if chip {
+        add(mut a, ["-init_hw_device", "vaapi=chip:${s.chip}", "-filter_hw_device", "chip", "-hwaccel", "vaapi", "-hwaccel_device", "chip", "-hwaccel_output_format", "vaapi"])
+    }
     let cmd = std.sys.command("ffmpeg")
     cmd.cwd = s.dir.clone()
     // What comes out before the piece is dropped again, below.
@@ -390,19 +399,30 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
     let (wide, high) = s.plan.size
     let draws = r.draw is .Some(_) && !copy && wide > 0
     // After the picture has been made smaller, because that leaves less to do. The table is beside the streams' folders.
-    let table = peebee.light.table(s.plan.range)
-    let read = if table is .Some(_) { ":in_color_matrix=bt2020" } else { "" }
+    let read = if hdr { ":in_color_matrix=bt2020" } else { "" }
     let light = if table is .Some(name) { ",${peebee.light.filters("../../light/$name")}" } else { "" }
+    let placebo = "libplacebo=format=nv12:tonemapping=bt.2390:peak_detect=false:color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
     // Moving things have ragged edges otherwise. It comes first, because once the picture is made smaller the lines
     // are mixed. Pictures of one moment are left as they are, because a recording may have both.
     let even = if s.plan.laced { "bwdif=mode=send_frame:deint=interlaced," } else { "" }
+    let whole = if s.plan.laced { "deinterlace_vaapi=auto=1," } else { "" }
     // Subtitles from the same disc are kept in the same stretched dots.
     let widen = if s.plan.stretched is .Some((w, h)) { "scale=w='if(eq(iw,$w)*eq(ih,$h),$wide,iw)':h=ih," } else { "" }
     if draws && r.draw is .Some(d) {
         if start > lead { add(mut a, ["-ss", seconds(s.zero + start - lead)]) }
         if last < s.cuts.len() { add(mut a, ["-t", seconds(s.cuts[last] - start + lead)]) }
+        let sub_in = if over > 0 { "2" } else { "1" }
         // ffmpeg drops what comes before the start, so the picture's clock is put forward while they are laid together.
-        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path), "-filter_complex", "[0:${r.video}]${even}scale=$wide:$high$read$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[${if over > 0 { "2" } else { "1" }}:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]", "-map", "[v]"])
+        let graph = if !chip {
+            "[0:${r.video}]${even}scale=$wide:$high$read$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[$sub_in:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=yuv420p,setpts=PTS-${seconds(lead)}/TB[v]"
+        } else if !hdr {
+            "[0:${r.video}]format=nv12|vaapi,hwupload,${whole}scale_vaapi=w=$wide:h=$high:format=nv12,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[$sub_in:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease,format=bgra,hwupload[s];[p][s]overlay_vaapi=x=(W-w)/2:y=(H-h)/2,setpts=PTS-${seconds(lead)}/TB[v]"
+        } else if vulkan_hdr {
+            "[0:${r.video}]format=p010|vaapi,hwupload=derive_device=vaapi,${whole}scale_vaapi=w=$wide:h=$high:format=p010,hwdownload,format=p010,hwupload,$placebo,hwdownload,format=nv12,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[$sub_in:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=nv12,hwupload=derive_device=vaapi,setpts=PTS-${seconds(lead)}/TB[v]"
+        } else {
+            "[0:${r.video}]format=p010|vaapi,hwupload,${whole}scale_vaapi=w=$wide:h=$high:format=p010,hwdownload,format=p010,scale=in_color_matrix=bt2020$light,setsar=1,setpts=PTS+${seconds(lead)}/TB[p];[$sub_in:$d]${widen}scale=$wide:$high:force_original_aspect_ratio=decrease[s];[p][s]overlay=(W-w)/2:(H-h)/2,format=nv12,hwupload,setpts=PTS-${seconds(lead)}/TB[v]"
+        }
+        add(mut a, ["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(s.plan.path), "-filter_complex", graph, "-map", "[v]"])
     } else { add(mut a, ["-map", "0:${r.video}"]) }
     if r.audio is .Some(i) { add(mut a, ["-map", "${if over > 0 { "1" } else { "0" }}:$i"]) }
     // Not with `-itsoffset`, because ffmpeg drops what is before the start as it reads it.
@@ -427,9 +447,15 @@ priv fn Stream.command(s: Stream, run: u64, n: u64, key: Option<i64>, stop: Opti
         // Not every player stretches what it is sent.
         let size = if s.plan.stretched is .Some(_) && wide > 0 { "w=$wide:h=$high" } else { "w=-2:h='$height'" }
         let square = if s.plan.stretched is .Some(_) { ",setsar=1" } else { "" }
-        if chip {
-            let whole = if s.plan.laced { "deinterlace_vaapi=auto=1," } else { "" }
-            add(mut a, ["-vf", "format=nv12|vaapi,hwupload,${whole}scale_vaapi=$size:format=nv12$square"])
+        if chip && !draws {
+            let vf = if !hdr {
+                "format=nv12|vaapi,hwupload,${whole}scale_vaapi=$size:format=nv12$square"
+            } else if vulkan_hdr {
+                "format=p010|vaapi,hwupload=derive_device=vaapi,${whole}scale_vaapi=$size:format=p010,hwdownload,format=p010,hwupload,$placebo,hwdownload,format=nv12,hwupload=derive_device=vaapi$square"
+            } else {
+                "format=p010|vaapi,hwupload,${whole}scale_vaapi=$size:format=p010,hwdownload,format=p010,scale=in_color_matrix=bt2020$light,format=nv12,hwupload$square"
+            }
+            add(mut a, ["-vf", vf])
         } else if !draws { add(mut a, ["-vf", "${even}scale=$size$read$light$square"]) }
         if r.video_rate > 0 { add(mut a, ["-maxrate", "${r.video_rate}", "-bufsize", "${r.video_rate * 2}"]) }
         if !times.is_empty() { add(mut a, ["-force_key_frames", times.clone()]) }
@@ -464,8 +490,7 @@ priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Clock
     }
     let dir = "${m.data}/transcodes/${plan.key.hex()}"
     let s = Stream.open(move plan, dir, m.now)
-    // Subtitles that are drawn in and the colours of HDR are still done in software.
-    if !s.copy && s.plan.recipe.draw is .None && peebee.light.table(s.plan.range) is .None { s.chip = s.plan.chip.clone() }
+    if !s.copy { s.chip = s.plan.chip.clone() }
     m.streams.push(move s)
     m.streams.len() - 1
 }
@@ -939,8 +964,12 @@ priv fn Media.next_due(m: Media) -> u64 {
     due
 }
 
-/// Goes on in software. Whatever is wrong with the chip, or the film, the same place is tried again.
+/// Goes on in software (or with software HDR colours first). Whatever is wrong with the chip, or the film, the same place is tried again.
 priv fn Stream.leave_chip(mut s: Stream) needs { std.sys.Stdio } {
+    if s.hdr_vulkan && peebee.light.table(s.plan.range) is .Some(_) {
+        s.hdr_vulkan = false
+        return
+    }
     std.sys.Stdio.eprintln("peebee: the graphics chip ${s.chip} failed with ${s.plan.path}, which goes on in software")
     s.chip = ""
 }

@@ -498,10 +498,10 @@ pub layer Api(state: std.sync.Shared<std.sync.Mutex<State>>, bell: std.sync.Chan
                 }
                 .Picture(order) => {
                     started(errands)
-                    // Previews take seconds, and posters shouldn't wait for them.
-                    let preview = order.sheet is .Some(_)
+                    // Previews and video stills spawn ffmpeg and take seconds; poster resizes shouldn't wait for them.
+                    let slow = order.sheet is .Some(_) || order.still is .Some(_)
                     let asked = peebee.pictures.Asked { order: move order, line, req: req.clone() }
-                    if preview { let _ = sheets.send(move asked) } else { let _ = sizes.send(move asked) }
+                    if slow { let _ = sheets.send(move asked) } else { let _ = sizes.send(move asked) }
                     .None
                 }
                 .Reply(r) => .Some(.Reply(peebee.files.packed(move r, req)))

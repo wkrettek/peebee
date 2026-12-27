@@ -284,16 +284,32 @@ pub fn known(shelves: Map<peebee.Id, Shelf>, item: peebee.Id, tag: str, size: Si
 
 pub fn send(path: str, more: str) -> peebee.Answer { .File(peebee.files.Sending { path: path.clone(), mime: peebee.files.kind_of(path), more: more.clone(), open: true }) }
 
+/// Runs `count` picture workers on `asks` side by side.
+pub fn run_pool(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker, count: u64, base: u64)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks }
+{
+    let seq = std.sync.Shared.new_atomic<u64>(base * 1_000_000 + 1)
+    defer std.sync.Shared.release_atomic(move seq)
+    scope {
+        let workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..count { workers.push_linear(fork { run(data, state, asks, desk, errands, waker, seq) }) }
+        Vec.drain_with(move workers) { move t => std.tasks.Task.join_ok(move t) }
+    }
+}
+
+priv fn next_id(seq: std.sync.Shared<std.sync.Atomic<u64>>) -> u64 { std.sync.Shared.with(seq) { n => n.fetch_add(1, .AcqRel) } }
+
 /// The thread that makes them.
-pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker)
+pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, desk: std.sync.Shared<std.sync.Mutex<peebee.serve.Desk>>, errands: std.sync.Shared<std.sync.Atomic<u64>>, waker: std.sys.Waker, seq: std.sync.Shared<std.sync.Atomic<u64>>)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 {
     while (try asks.recv()) is .Ok(a) {
         let Asked { order: o, line, req } = move a
+        let ticket = next_id(seq)
         let answer = try {
             if o.sheet is .Some((n, s)) {
-                if peebee.previews.make(data, o, n, s, { => asks.is_closed() })? is .Some(path) { send(path, o.more) } else { peebee.status(404) }
-            } else { send(make(data, o, state, asks)?, o.more) }
+                if peebee.previews.make(data, o, n, s, { => asks.is_closed() }, ticket)? is .Some(path) { send(path, o.more) } else { peebee.status(404) }
+            } else { send(make(data, o, state, asks, ticket)?, o.more) }
         } catch {
             std.sys.IoError { path, kind } => {
                 std.sys.Stdio.eprintln(if kind == peebee.probe.NO_MEMORY { "peebee: could not make a picture from ${o.path}: ${peebee.probe.KILLED}" } else { "peebee: $path: $kind" })
@@ -310,7 +326,7 @@ pub fn run(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks
 priv fn as_it_is(o: Order) -> peebee.Answer { if o.still is .Some(_) || o.sheet is .Some(_) { peebee.status(404) } else { send(o.path, o.more) } }
 
 /// Finds or makes the file for an order.
-priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>) -> str needs { std.sys.Fs, std.sys.Process } fails { image.Error, std.sys.IoError } {
+priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, worker: u64) -> str needs { std.sys.Fs, std.sys.Process } fails { image.Error, std.sys.IoError } {
     // The one before it may have asked for the same.
     let (there, broken) = std.sync.Shared.with_mutex(state) { mut st =>
         (known(st.pictures, o.item, o.tag, o.size), if st.pictures.get_view(o.item) is .Some(s) { s.tag == o.tag && s.broken } else { false })
@@ -324,7 +340,7 @@ priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.S
     let path = if std.sys.Fs.exists("$name.jpg")? { "$name.jpg" } else if std.sys.Fs.exists("$name.png")? { "$name.png" } else {
         let from = o.path.clone()
         if o.still is .Some(at) {
-            from = still(data, dir, o, at, asks)? ?? {
+            from = still(data, dir, o, at, asks, worker)? ?? {
                 // Asking the same file again would only take time.
                 std.sync.Shared.with_mutex(state) { mut st => st.pictures.insert(o.item, Shelf { tag: o.tag.clone(), made: [], broken: true }) }
                 fail image.Error.Unsupported
@@ -335,7 +351,7 @@ priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.S
             .None => from
             .Some((out, ext)) => {
                 afresh = make_room(dir, o.tag)?
-                keep("$name.$ext", out)?
+                keep("$name.$ext", out, worker)?
                 "$name.$ext"
             }
         }
@@ -343,20 +359,32 @@ priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.S
     std.sync.Shared.with_mutex(state) { mut st =>
         let shelf = st.pictures.remove(o.item) ?? Shelf { tag: "", made: [] }
         if afresh || shelf.tag != o.tag || shelf.made.len() >= KEPT { shelf = Shelf { tag: o.tag.clone(), made: [] } }
-        shelf.made.push(Made { size: s, path: path.clone() })
+        if !shelf.made.any({ m => m.size == s }) { shelf.made.push(Made { size: s, path: path.clone() }) }
         st.pictures.insert(o.item, move shelf)
         st.untidy = true
     }
     path
 }
 
-/// Empties an item's folder if it holds too many, or any of a picture that is gone, and says whether it did.
+/// Removes stale files or trims an item's folder when it holds too many, without disturbing in-flight `.part` files.
 priv fn make_room(dir: str, tag: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { kind, .. } if kind is .Exists => {}, e => fail e }
     let there = std.sys.Fs.list(dir) ?? []
-    let afresh = there.len() >= KEPT || there.any({ e => !e.name.starts_with(tag) })
-    if afresh { std.sys.Fs.remove_tree(dir)? }
-    std.sys.Fs.make_dir_all(dir)?
-    afresh
+    let kept: u64 = 0
+    let stale = false
+    for e in there {
+        if e.name.ends_with(".part") { continue }
+        if e.name.starts_with(tag) { kept += 1 } else { stale = true }
+    }
+    if stale || kept >= KEPT {
+        for e in there {
+            if !e.name.ends_with(".part") && (!e.name.starts_with(tag) || kept >= KEPT) {
+                std.sys.Fs.remove("$dir/${e.name}") ?? ()
+            }
+        }
+        return true
+    }
+    false
 }
 
 /// Takes away what was made of films and users that are gone. Everything in these folders can be made again.
@@ -383,22 +411,25 @@ pub fn sweep(data: str, state: std.sync.Shared<std.sync.Mutex<peebee.State>>) ne
 }
 
 /// Writes a file in one step, so that a server that is killed leaves no half of one.
-pub fn keep(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.write("$path.part", bytes)?
-    std.sys.Fs.rename("$path.part", path)?
+pub fn keep(path: str, bytes: Vec<u8>, worker: u64 = 0) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let part = "$path.$worker.part"
+    std.sys.Fs.write(part, bytes)?
+    std.sys.Fs.rename(part, path)?
 }
 
 /// The picture from a film, in full. Made when an app first asks, because a scan of thousands of films can't wait for it.
-priv fn still(data: str, dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+priv fn still(data: str, dir: str, o: Order, at: i64, asks: std.sync.Channel<Asked>, worker: u64) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let path = "$dir/${o.tag}-still.jpg"
     if std.sys.Fs.exists(path)? { return .Some(path) }
-    // `V` is video that isn't a cover.
-    let cover = taken(["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path), "-map", "0:v", "-map", "-0:V"], "$data/light", "SDR", asks)?
+    // `V` is video that isn't a cover. Skip spawning ffmpeg for a cover when the container header proves there is none.
+    let cover = if peebee.header.may_have_cover(o.path) {
+        taken(["-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path), "-map", "0:v", "-map", "-0:V"], "$data/light", "SDR", asks)?
+    } else { [] }
     // The nearest picture that stands on its own will do, and saves working out the ones up to it.
     let out = if cover.is_empty() { taken(["-skip_frame", "nokey", "-ss", "${at / 1000000}", "-noaccurate_seek", "-format_whitelist", peebee.probe.CONTAINERS, "-i", peebee.probe.input(o.path), "-map", "0:V:0"], "$data/light", o.range, asks)? } else { cover }
     if out.is_empty() { return .None }
     let _ = make_room(dir, o.tag)?
-    keep(path, out)?
+    keep(path, out, worker)?
     .Some(path)
 }
 priv fn taken(from: Vec<str>, light: str, range: str, asks: std.sync.Channel<Asked>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {

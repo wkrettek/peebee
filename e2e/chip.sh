@@ -5,12 +5,27 @@
 real=$(PATH=${PATH#*:} command -v ffmpeg); mode=$(cat "$CHIP/mode"); chip=; stream=; out=()
 while (($#)); do
   case $1 in
-    -init_hw_device) [[ $2 == "vaapi=chip:$CHIP/renderD128" ]] || exit 1; chip=1; shift ;;
-    -filter_hw_device | -hwaccel_device) [[ $2 == chip ]] || exit 1; shift ;;
+    -init_hw_device) [[ $2 == "vaapi=chip:$CHIP/renderD128" || $2 == "drm=card:$CHIP/renderD128" || $2 == "vaapi=chip@card" || $2 == "vulkan=draw@card" ]] || exit 1; chip=1; shift ;;
+    -filter_hw_device | -hwaccel_device) [[ $2 == chip || $2 == draw ]] || exit 1; shift ;;
     -hwaccel | -hwaccel_output_format) [[ $2 == vaapi ]] || exit 1; shift ;;
     h264_vaapi) [[ $chip ]] || exit 1; out+=(libx264 -preset ultrafast -sc_threshold 0) ;;
     -rc_mode | -qp) shift ;;
-    -vf) v=$2; if [[ $v == "format=nv12|vaapi,hwupload,"* ]]; then v=${v#*hwupload,}; v=${v/deinterlace_vaapi=auto=1/bwdif=mode=send_frame:deint=interlaced}; v=${v/scale_vaapi=/scale=}; v=${v/:format=nv12/,format=yuv420p}; fi; out+=(-vf "$v"); shift ;;
+    -vf | -filter_complex)
+      v=$2
+      v=${v//format=nv12|vaapi,hwupload,/}
+      v=${v//format=p010|vaapi,hwupload=derive_device=vaapi,/}
+      v=${v//format=p010|vaapi,hwupload,/}
+      v=${v//deinterlace_vaapi=auto=1/bwdif=mode=send_frame:deint=interlaced}
+      v=${v//scale_vaapi=/scale=}
+      v=${v//:format=nv12/,format=yuv420p}
+      v=${v//:format=p010,hwdownload,format=p010,hwupload,libplacebo=format=nv12:tonemapping=bt.2390:peak_detect=false:color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,hwdownload,format=nv12,hwupload=derive_device=vaapi/,format=yuv420p}
+      v=${v//:format=p010,hwdownload,format=p010,hwupload,libplacebo=format=nv12:tonemapping=bt.2390:peak_detect=false:color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,hwdownload,format=nv12/,format=yuv420p}
+      v=${v//:format=p010,hwdownload,format=p010/}
+      v=${v//,format=bgra,hwupload/}
+      v=${v//overlay_vaapi=/overlay=}
+      v=${v//,format=nv12,hwupload=derive_device=vaapi/,format=yuv420p}
+      v=${v//,format=nv12,hwupload/,format=yuv420p}
+      out+=("$1" "$v"); shift ;;
     segment) stream=1; [[ $chip && $mode == stops ]] && out=("${out[@]::${#out[@]}-1}" -t 3.5 -f); out+=(segment) ;;
     *) out+=("$1") ;;
   esac
