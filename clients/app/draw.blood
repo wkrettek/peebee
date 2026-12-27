@@ -1,7 +1,7 @@
 namespace peebee.app
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = look()
     let page = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     if a.report.open { return report(a, t, page, mut v) }
     if a.reports() { v.key(.F { n: 8 }, ui.Mods {}, .WriteReport) }
@@ -29,20 +29,30 @@ fn button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) { any_button
 /// What most people want on this screen. There is one at most, and it is the brightest thing among the buttons.
 fn main_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) { any_button(mut v, key, label, true, move msg) }
 fn any_button(mut v: ui.View<Msg>, key: str, label: str, main: bool, move msg: Msg) {
-    let t = ui.Theme.dark()
-    let lit = ui.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
-    let (face, words, over) = if main { (t.text, t.bg, t.bg) } else { (t.surface, t.text, lit) }
-    let look = v.style(ui.Style {
-        font: lettered(BUTTON_FONT, label), bg: .Some(face), color: .Some(words), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(12.0, 6.0)
-        hover_bg: .Some(ui.Color.over_srgb(face, over, if main { 0.12 } else { 0.07 })), pressed_bg: .Some(ui.Color.over_srgb(face, over, if main { 0.24 } else { 0.14 })), focus_for: v.scope_id().child(key)
-    })
+    let t = look()
+    let face = button_look(label, main, v.scope_id().child(key), t, mut v)
     let wide = button_width(mut v, label)
-    v.button_box(key, label, .Fixed(wide), .Fixed(32.0), look, move msg)
+    v.button_box(key, label, .Fixed(wide), .Fixed(TALL), face, move msg)
 }
-const BUTTON_FONT: ui.Font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+/// The one that a whole form is for, as wide as the form.
+fn wide_button(mut v: ui.View<Msg>, key: str, label: str, move msg: Msg) {
+    action_button(mut v, key, label, .Fill, FIELD_H, .Primary, move msg)
+}
+fn button_look(label: str, main: bool, id: ui.Id, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
+    let (face, words, over) = if main { (paint(PEANUT), paint(INK), paint(0xffffff)) } else { (t.surface, t.text, paint(BREAD)) }
+    v.style(ui.Style {
+        font: lettered(if main { ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center) } else { BUTTON_FONT }, label), bg: .Some(face), color: .Some(words), border: .Some(if main { face } else { t.border }), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(12.0, 6.0)
+        hover_bg: .Some(ui.Color.over_srgb(face, over, if main { 0.18 } else { 0.08 })), pressed_bg: .Some(ui.Color.over_srgb(face, if main { paint(INK) } else { over }, 0.16)), focus_for: id
+    })
+}
+const BUTTON_FONT: ui.Font = ui.Font.aligned(14.0, ui.FACE_MEDIUM, .Center)
+/// How high a button and a box to type in are, and how round.
+const TALL: f32 = 36.0
+const FIELD_H: f32 = 46.0
+const ROUND: f32 = 10.0
 
 /// The room that `words` take on one line. Where `ui` can't ask the system, as in a browser, it only counts
-/// the letters, so a W is as wide as an i. Then the letters of Inter tell, one of the widest fonts for screens.
+/// the letters, so a W is as wide as an i. Then the letters of our own font tell.
 fn width(mut v: ui.View<Msg>, words: str, plain: ui.Font) -> f32 {
     let font = lettered(plain, words)
     if v.measure_text("W", font) != v.measure_text("i", font) { return v.measure_text(words, font) }
@@ -55,8 +65,8 @@ fn width(mut v: ui.View<Msg>, words: str, plain: ui.Font) -> f32 {
     }
     hundredths.to_f32() * font.effective_pt() / 100.0
 }
-/// How wide the characters from the space to "~" are in Inter SemiBold, in hundredths of its size, two digits each.
-const LETTERS: str = "2633536566996733383854683247323866436364676364586564323368686855997366747361597575285871579376776578666667747399727266383838494736586359636039636227275727916261636340553662598457595746364668"
+/// How wide the characters from the space to "~" are in Figtree SemiBold, in hundredths of its size, two digits each.
+const LETTERS: str = "2531386356816523373749632542244265425856635858556258292963636351997062737059557575295465538678796079646158717298666364344234574425536055605639605725295224875759605937474057558252564940264063"
 
 /// How wide `words` have to be, with `around` them. `ui` by itself goes by how many letters there are,
 /// and then cuts "Home" short or squeezes it. Words that are too long for the window are left to `ui`.
@@ -75,11 +85,18 @@ fn say(mut v: ui.View<Msg>, key: str, words: str, look: ui.Style) {
 }
 
 /// A button of `ui.kit` in another colour, or one that can't be pressed. `says` is for a screen reader.
-fn kind_button(mut v: ui.View<Msg>, key: str, label: str, look: ui.kit.ButtonStyle, says: str, move msg: Msg) {
+fn kind_button(mut v: ui.View<Msg>, key: str, label: str, look_of: ui.kit.ButtonStyle, says: str, move msg: Msg) {
     // A name from a film can be longer than a phone is wide.
     let wide = std.num.min(button_width(mut v, label), v.width() - 48.0)
     v.row(key, ui.Box { w: .Fixed(wide) }) { mut v =>
-        ui.kit.button(mut v, "it", label, ui.kit.ButtonStyle { fill: true, ..look }, .Dark, move msg)
+        let t = look()
+        if look_of.disabled {
+            let _ = move msg
+            v.row("it", ui.Box { w: .Fill, h: .Fixed(TALL), align: .Center, style: v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND, opacity: 0.45 }) }) { mut v =>
+                v.describe(ui.DISABLED, "")
+                v.text_box("label", label, .Fill, .Hug, v.style(ui.Style { font: lettered(BUTTON_FONT, label), color: .Some(t.text) }))
+            }
+        } else { v.button_box("it", label, .Fill, .Fixed(TALL), button_look(label, look_of.kind == .Primary, v.scope_id().child("it"), t, mut v), move msg) }
         if !says.is_empty() { v.describe(0, says) }
     }
 }
@@ -92,17 +109,8 @@ fn short_button(mut v: ui.View<Msg>, key: str, label: str, short: str, move msg:
 
 /// A button called `label` that shows `short`. `lit` makes it stand out, and `says` is its state for a screen reader.
 fn shown_button(mut v: ui.View<Msg>, key: str, label: str, short: str, lit: bool, says: str, move msg: Msg) {
-    let t = ui.Theme.dark()
-    let face = v.style(ui.Style { bg: .Some(if lit { t.accent } else { t.surface }), color: .Some(ui.Color.clear()), border: .Some(t.subtle.with_alpha(0.25)), border_w: 1.0, radius: 6.0, focus_for: v.scope_id().child(key).child("open") })
-    let wide = button_width(mut v, short)
-    v.stack(key, ui.Box { w: .Fixed(wide), h: .Fixed(32.0) }) { mut v =>
-        v.button_box("open", label, .Fill, .Fill, face, move msg)
-        if !says.is_empty() { v.describe(0, says) }
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            say(mut v, "words", short, ui.Style { color: .Some(t.text), font: BUTTON_FONT })
-            v.decorative()
-        }
-    }
+    let w = button_width(mut v, short)
+    action_face(mut v, key, label, short, says, .Fixed(w), TALL, if lit { .Primary } else { .Quiet }, move msg)
 }
 /// Narrower than this, a window is one of a phone.
 const NARROW: f32 = 520.0
@@ -117,26 +125,13 @@ pub const STATUS: str = "status"
 
 /// The gap between buttons, and what a button is wider than its words.
 const BESIDE: f32 = 12.0
-const AROUND: f32 = 26.0
+const AROUND: f32 = 32.0
 
 fn button_width(mut v: ui.View<Msg>, label: str) -> f32 { width(mut v, label, BUTTON_FONT).ceil() + AROUND }
 
 /// Which of the buttons `labels` go on each line of a window `room` wide, as ranges.
 pub fn on_lines(mut v: ui.View<Msg>, labels: Vec<str>, room: f32) -> Vec<(u64, u64)> {
-    let out: Vec<(u64, u64)> = []
-    let from: u64 = 0
-    let used: f32 = 0.0
-    for n in 0..labels.len() {
-        let w = button_width(mut v, labels[n])
-        if n > from && used + BESIDE + w > room {
-            out.push((from, n))
-            from = n
-            used = 0.0
-        }
-        used += w + (if n > from { BESIDE } else { 0.0 })
-    }
-    if from < labels.len() { out.push((from, labels.len())) }
-    out
+    action_rows(mut v, labels, room, false).map({ r => (r.first, r.first + r.widths.len()) })
 }
 
 /// A button named by something from outside, which can be any length. `ui` squeezes words that don't
@@ -149,10 +144,10 @@ fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, t: ui.Them
         }
         return
     }
-    let font = ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center)
+    let font = BUTTON_FONT
     let words = wrap(mut v, label, font, room - AROUND, 1)
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 6.0 })
-    v.stack(key, ui.Box { w: .Fixed(room), h: .Fixed(32.0) }) { mut v =>
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08)) })
+    v.stack(key, ui.Box { w: .Fixed(room), h: .Fixed(TALL) }) { mut v =>
         v.button_box("open", label, .Fill, .Fill, face, move msg)
         v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             say(mut v, "words", words[0], ui.Style { color: .Some(t.text), font })
@@ -161,8 +156,9 @@ fn named_button(mut v: ui.View<Msg>, key: str, label: str, room: f32, t: ui.Them
     }
 }
 
+const TITLE_FONT: ui.Font = ui.Font.sized(22.0, ui.FACE_BOLD)
 pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
-    say(mut v, key, words, ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+    say(mut v, key, words, ui.Style { font: TITLE_FONT, color: .Some(look().text) })
     // Read by `seen`: this version of `ui` has no way to mark a heading.
     v.describe(0, HEADING)
 }
@@ -210,23 +206,38 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     }
 }
 
+/// The first thing that anybody sees: who we are, in the middle of the window.
+fn brand(a: App, words: str, mut v: ui.View<Msg>) {
+    // A window that is low has to have room for the form.
+    let big = v.height() >= 640.0 && !a.busy_first()
+    v.col("brand", ui.Box { w: .Fill, align: .Center, gap: if big { 14.0 } else { 8.0 }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if big { 14.0 } else { 4.0 }, specified: true } }) { mut v =>
+        logo(a, mut v, "logo", if big { 96.0 } else { 56.0 })
+        say(mut v, "title", words, ui.Style { font: ui.Font.aligned(if big { 34.0 } else { 26.0 }, ui.FACE_BOLD, .Center), color: .Some(look().text) })
+        v.describe(0, HEADING)
+    }
+}
+/// Whether there is more on the first screen than usual.
+fn App.busy_first(a: App) -> bool { a.found.len() > 2 || a.near.len() > 2 }
+
+const FORM_W: f32 = 360.0
+
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.key(.Enter, ui.Mods {}, .Enter)
     v.col("sign-in", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
-        v.col("form", ui.Box { w: .Fill, max_w: 340.0, gap: 8.0 }) { mut v =>
-            heading(mut v, "title", "Peebee")
+        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, gap: 8.0 }) { mut v =>
+            brand(a, "Peebee", mut v)
             if a.asks_server() {
                 caption(mut v, "server-is", "Server", t)
                 v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
+                servers(a, t, mut v)
             }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
-            v.space()
-            main_button(mut v, "go", "Sign in", .SignIn)
+            v.spacer("before", .Fill, .Fixed(6.0))
+            wide_button(mut v, "go", "Sign in", .SignIn)
             note(a, t, mut v)
-            servers(a, t, mut v)
         }
     }
 }
@@ -236,25 +247,28 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let list = if a.found.is_empty() { a.near } else { a.found }
     if a.hunting || list.is_empty() { return }
-    let room = std.num.min(v.width() - 2.0 * EDGE, 340.0)
-    let most: u64 = if v.height() >= 600.0 { 4 } else { 1 }
+    let room = std.num.min(v.width() - 2.0 * EDGE, FORM_W)
+    let most: u64 = if v.height() >= 860.0 { 4 } else if v.height() >= 680.0 { 2 } else { 1 }
     let from = if a.further < list.len() { a.further } else { 0 }
     v.row("servers-are", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
         quiet(mut v, "words", if a.found.is_empty() { "Servers near you" } else { "Servers there" }, t)
         if list.len() > most { button(mut v, "more", "More servers", .Further(from + most)) }
     }
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: 6.0 })
-    let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08)) })
+    let font = ui.Font.sized(14.0, ui.FACE_MEDIUM)
     v.col("servers", ui.Box { gap: 8.0 }) { mut v =>
         for n in from..std.num.min(from + most, list.len()) {
             let f = list[n]
             // Two lines, because the address is what tells two servers apart, however long their names are.
-            v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(46.0) }) { mut v =>
+            v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(54.0) }) { mut v =>
                 v.button_box("open", f.label(), .Fill, .Fill, face, .Choose(f.address.clone()))
-                v.col("face", ui.Box { h: .Fill, justify: .Center, gap: 2.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
-                    for (key, words, ink) in [("title", f.title(), t.text), ("place", f.place(), t.muted)] {
-                        say(mut v, key, wrap(mut v, words, font, room - 40.0, 1)[0], ui.Style { color: .Some(ink), font })
-                        v.decorative()
+                v.row("front", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
+                    if f.name == "Peebee" { logo(a, mut v, "logo", 32.0) } else { machine(mut v, "logo", 32.0, t) }
+                    v.col("face", ui.Box { gap: 2.0 }) { mut v =>
+                        for (key, words, ink, size) in [("title", f.title(), t.text, font), ("place", f.place(), t.muted, ui.Font.sized(13.0, ui.FACE_REGULAR))] {
+                            say(mut v, key, wrap(mut v, words, size, room - 84.0, 1)[0], ui.Style { color: .Some(ink), font: size })
+                            v.decorative()
+                        }
                     }
                 }
             }
@@ -267,20 +281,20 @@ fn field(f: ui.TextField, t: ui.Theme, mut v: ui.View<Msg>) -> ui.FieldSpec {
     // `ui` draws an empty box's name inside it, in the text's colour, as if it had been typed. The
     // name is already above the box, so that one is drawn in the box's own colour.
     let ink = if f.value.is_empty() { t.surface } else { t.text }
-    ui.FieldSpec { h: .Fixed { pt: 40.0 }, style: v.style(ui.Style { font: lettered(ui.Style {}.font, f.value), bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text), border: .Some(t.border), radius: 8.0, pad: ui.Insets.xy(12.0, 11.0) }) }
+    ui.FieldSpec { h: .Fixed { pt: FIELD_H }, style: v.style(ui.Style { font: lettered(ui.Font.sized(15.0, ui.FACE_REGULAR), f.value), bg: .Some(t.surface), color: .Some(ink), caret_ink: .Some(t.text), border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.xy(14.0, 13.0) }) }
 }
 
 /// A box's name, for people who can see it. Screen readers get it from the box itself.
 fn caption(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) {
     // As wide as the form: at its own width, rounding can cut the last letters off.
-    v.text_box(key, words, .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(t.muted) }))
+    v.text_box(key, words, .Fill, .Fixed(18.0), v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(14.0, ui.FACE_MEDIUM) }))
     v.decorative()
 }
 
 /// The line across the top of every screen after signing in.
 pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     // Beside "Back".
-    let font = ui.Font.sized(22.0, ui.FACE_SEMIBOLD)
+    let font = TITLE_FONT
     let fills = a.player.open && a.host.windowed
     let (full, full_short) = if a.full { ("Leave full screen", "Leave") } else { ("Full screen", "Full screen") }
     let taken = if fills { button_width(mut v, if v.width() < NARROW { full_short } else { full }) + BESIDE } else { 0.0 }
@@ -297,7 +311,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             v.key(.Escape, ui.Mods {}, if a.full && a.player.open { Msg.FullScreen } else { Msg.Back })
             button(mut v, "back", "Back", .Back)
         }
-        if lines.len() == 1 { heading(mut v, "title", title) } else {
+        if title.is_empty() {} else if lines.len() == 1 { heading(mut v, "title", title) } else {
             v.col("title", ui.Box { w: .Hug }) { mut v =>
                 // The whole of it is the heading, and the lines are only how it looks.
                 v.text_box("whole", title, .Fixed(1.0), .Fixed(1.0), v.style(ui.Style { color: .Some(ui.Color.clear()) }))
@@ -340,4 +354,15 @@ fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         search_box(a, t, mut v)
         rows(a, t, mut v)
     }
+}
+
+/// Another server than ours: a box with two drives in it.
+fn machine(mut v: ui.View<Msg>, key: str, size: f32, t: ui.Theme) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        for y in [0.34f32, 0.66f32] {
+            c.line(ui.canvas.Pt.new(size * 0.2, size * y), ui.canvas.Pt.new(size * 0.8, size * y), ui.canvas.StrokeStyle { width: size * 0.24, ink: t.subtle, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(size * 0.78, size * y), ui.canvas.Pt.new(size * 0.781, size * y), ui.canvas.StrokeStyle { width: size * 0.09, ink: t.text, caps: ui.CAP_ROUND })
+        }
+    }
+    v.decorative()
 }

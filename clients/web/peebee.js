@@ -68,6 +68,7 @@ const jobs = {
   Picture({ url, whole }) {
     const img = new Image(); img.alt = ''; img.decoding = 'async'
     if (whole) ahead.add(img)
+    else img.className = 'poster'
     img.onload = () => { ahead.delete(img); const id = ++lastPicture; pictures.set(id, img); framed(url, id) }
     img.onerror = () => { ahead.delete(img); framed(url, 0) }
     img.src = url
@@ -82,21 +83,23 @@ const jobs = {
   Copy({ text }) { navigator.clipboard?.writeText(text).catch(() => {}) },
 }
 
-// Pictures lie over the canvas, in the places the app keeps free for them. A film can be in two rows
+// Pictures lie over the canvas, in the places the app keeps free for them. Only the wide one behind a page is under it. A film can be in two rows
 // at once, so each place has an element of its own. Those in one list are on one sheet, behind a window
 // that cuts them off where the list ends. Scrolling moves the sheet: moving each picture has Chrome lay
 // them out and paint them again for every frame.
-const pictures = new Map(), frames = document.getElementById('pictures'), hung = new Map(), sheets = new Map()
+const pictures = new Map(), hung = new Map(), sheets = new Map()
 let lastPicture = 0
+// `ICON` in app/look.blood.
+pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
 const ahead = new Set()
-function sheet(x, y, w, h) {
-  const key = w || h ? `${x} ${y} ${w} ${h}` : ''
+function sheet(under, x, y, w, h) {
+  const key = (w || h ? `${x} ${y} ${w} ${h}` : '') + under
   let s = sheets.get(key)
   if (!s) {
-    s = { window: document.createElement('div'), sheet: document.createElement('div'), x: 0, y: 0, dx: key ? x : 0, dy: key ? y : 0 }
+    s = { window: document.createElement('div'), sheet: document.createElement('div'), x: 0, y: 0, dx: w || h ? x : 0, dy: w || h ? y : 0 }
     // An empty clip means none.
-    s.window.style.cssText = key ? `left:${x}px;top:${y}px;width:${w}px;height:${h}px` : 'inset:0'
-    s.window.append(s.sheet); frames.append(s.window); sheets.set(key, s)
+    s.window.style.cssText = w || h ? `left:${x}px;top:${y}px;width:${w}px;height:${h}px` : 'inset:0'
+    s.window.append(s.sheet); document.getElementById(under || 'pictures').append(s.window); sheets.set(key, s)
   }
   return s
 }
@@ -105,7 +108,7 @@ function hang(places) {
   for (const { slotId, visible, rect: [x, y, w, h], clip } of places) {
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
-    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(...clip)
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src.includes('/Images/Backdrop/') ? 'behind' : '', ...clip)
     count.set(slotId, n + 1); left.delete(key)
     let p = hung.get(key)
     if (!p) { p = { img: picture.cloneNode() }; hung.set(key, p) }

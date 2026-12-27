@@ -16,8 +16,8 @@ for what in "$@"; do
       blood build peebee.web --emit cdylib --opt z --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
       node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new"
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
-      cp web/index.html web/peebee.js web/player.js web/finger.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png "$out/web.new/"
-      cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"
+      cp web/index.html web/peebee.js web/player.js web/finger.js web/hls/* icon/favicon.svg icon/favicon.png icon/apple-touch-icon.png font/figtree.woff2 "$out/web.new/"
+      cp pkg/LICENSE "$out/web.new/LICENSE-blood-ui.txt"; cp font/OFL.txt "$out/web.new/LICENSE-figtree.txt"
       # Browsers that take gzip get these, a third of the size.
       gzip -9kn "$out/web.new/surface.wasm" "$out/web.new"/*.js "$out/web.new/ui.wgsl"
       rm -rf "$out/web"; mv "$out/web.new" "$out/web" ;;
@@ -31,7 +31,9 @@ for what in "$@"; do
       # A Linux window has no icon of its own. The desktop finds it through these.
       rm -rf "$out/share"; mkdir -p "$out/share/applications" "$out/share/icons/hicolor/scalable/apps"
       cp native/peebee.desktop "$out/share/applications/"
-      cp icon/peebee.svg "$out/share/icons/hicolor/scalable/apps/" ;;
+      cp icon/peebee.svg "$out/share/icons/hicolor/scalable/apps/"
+      # The app's letters. It finds them here, beside itself or one folder up.
+      mkdir -p "$out/share/peebee/font"; cp font/*.ttf font/fonts.conf font/OFL.txt "$out/share/peebee/font/" ;;
     # Needs a Mac with Xcode and XcodeGen. Then open ios/Peebee.xcodeproj to run it.
     ios)
       for one in iphoneos:ios-arm64 iphonesimulator:ios-sim-arm64; do

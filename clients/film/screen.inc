@@ -528,6 +528,16 @@ uint64_t peebee_screen_shown(uint64_t *to, uint64_t room) {
 }
 
 /// There is no film any more.
+#include <unistd.h>
+/// Has FontConfig look into the folder `at` first, if there is one. Before the window opens, and unless somebody chose a way of their own.
+void peebee_screen_font(const uint8_t *at, uint64_t len) {
+    char conf[4096];
+    if (!len || len >= sizeof conf) return;
+    memcpy(conf, at, len);
+    conf[len] = 0;
+    if (access(conf, R_OK) == 0) setenv("FONTCONFIG_FILE", conf, 0);
+}
+
 void peebee_screen_clear(void) {
     the_screen.here = false;
     the_screen.id = the_screen.shown = 0;

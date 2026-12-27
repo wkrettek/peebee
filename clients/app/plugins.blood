@@ -55,7 +55,7 @@ fn App.changed_plugin(mut a: App, status: u64) {
 
 fn plugins(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = std.num.min(v.width() - 2.0 * EDGE, 640.0)
-    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(16.0) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: ROUND, pad: ui.Insets.all(16.0) })
     v.col("plugins", ui.Box { h: .Fill, gap: 16.0, style: page }) { mut v =>
         top(a, "Plugins", mut v)
         note(a, t, mut v)

@@ -211,7 +211,7 @@ test "a poster that can't be had is tried again on the next visit" {
     a.hear(.Picture { url: wanted[0].clone(), id: 0 })
     assert followed(mut a).0.is_empty()
     press(mut a, .Show("p0"))
-    assert followed(mut a).0 == wanted
+    assert followed(mut a).0.contains(wanted[0])
 }
 
 test "a large library asks only for the posters near the window" {

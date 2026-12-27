@@ -1,0 +1,174 @@
+/// What belongs to a page beside the words in detail.blood: the picture behind it, a show's episodes and an album's songs.
+namespace peebee.app
+
+/// How wide the picture of an episode is in its show's list, and how far one row is from the next.
+const STILL_W: f32 = 160.0
+const EPISODE_H: f32 = 110.0
+const BETWEEN: f32 = 4.0
+/// About how much of a show's page comes before its episodes.
+const ABOVE: f32 = 420.0
+/// From this width on, an episode's picture is as large as that.
+const WIDE: f32 = 720.0
+
+fn page_list() -> ui.Id { ui.key("page").child("over").child("episodes") }
+
+fn page_of(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    if a.item(id) is .Some(i) { return details(a, i, t, mut v) }
+    v.col("page", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
+        top(a, "", mut v)
+        note(a, t, mut v)
+    }
+}
+
+/// What a page has below its words.
+fn parts(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    if i.kind == "Series" { episodes(a, i.id, room, t, mut v) }
+    if a.music && i.kind == "MusicAlbum" { songs(a, i.id, room, t, mut v) }
+}
+
+fn way_back(l: Lost, t: ui.Theme, mut v: ui.View<Msg>) {
+    quiet(mut v, "words", l.words, t)
+    v.describe(0, STATUS)
+    button(mut v, "undo", "Undo", .Undo)
+}
+
+/// The film's wide picture behind everything, darker where words are, and gone before the window ends.
+fn backdrop(picture: u32, under: bool, t: ui.Theme, mut v: ui.View<Msg>) {
+    let (w, h) = (v.width(), v.width() * 9.0 / 16.0)
+    // The page's own style has the browser do the same to it: without WebGPU, it gets no triangles drawn.
+    if under { v.surface("backdrop", picture, .Fixed(w), .Fixed(h)); v.decorative(); return }
+    v.image("backdrop", ui.Size { w, h }, ui.ImageId { raw: picture })
+    v.decorative()
+    let (dark, half, thin, full) = (ui.Color { a: 0.97, ..t.bg }, ui.Color { a: 0.7, ..t.bg }, ui.Color { a: 0.2, ..t.bg }, t.bg)
+    v.canvas_static("shade", ui.Size { w, h: h + 2.0 }) { mut c =>
+        shade(mut c, w, 0.0, h, dark, half, dark, half)
+        shade(mut c, w, 0.0, h, thin, thin, full, full)
+    }
+    v.decorative()
+}
+/// A box as wide as the window from `y` down to `to`, with a colour in each corner.
+priv fn shade(mut c: ui.canvas.Ctx, w: f32, y: f32, to: f32, tl: ui.Color, tr: ui.Color, bl: ui.Color, br: ui.Color) {
+    let (a, b, d, e) = (ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), ui.canvas.Pt.new(0.0, to), ui.canvas.Pt.new(w, to))
+    c.tri(a, b, d, tl, tr, bl, 0)
+    c.tri(b, e, d, tr, br, bl, 0)
+}
+
+/// Which of a show's episodes comes next: the one begun last, or the one after the one watched last. For who hasn't
+/// begun, or has seen all of them, the first that isn't a special.
+fn next_of(all: Vec<Item>) -> Option<u64> {
+    let latest: Option<u64> = .None
+    for n in 0..all.len() { if (all[n].played || all[n].position > 0) && (latest is .None || latest is .Some(l) && all[n].last >= all[l].last) { latest = .Some(n) } }
+    if latest is .Some(l) {
+        if all[l].position > 0 { return latest }
+        for n in l + 1..all.len() { if !all[n].played { return .Some(n) } }
+    }
+    let first = all.find_index({ e => e.season != "Specials" })
+    if first is .Some(_) || all.is_empty() { first } else { .Some(0u64) }
+}
+
+/// Goes on with the show. Its place is kept until the episodes are in.
+fn next(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    v.row("next", ui.Box { h: .Fixed(FIELD_H), gap: 12.0, align: .Center }) { mut v =>
+        let .Some(s) = a.shelf("show/$id") else { return }
+        let .Some(n) = next_of(s.items) else { return }
+        let e = s.items[n]
+        let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
+        let wide = std.num.max(width(mut v, label, WATCH_FONT).ceil() + AROUND, 120.0)
+        action_button(mut v, "play", label, .Fixed(wide), FIELD_H, if e.position > 0 { .Resume } else { .Play }, .Play { id: e.id.clone(), from: e.position })
+        quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - wide - 12.0, 1)[0], t)
+    }
+}
+
+fn episodes(a: App, id: str, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("show/$id") else { return }
+    v.col("parts", ui.Box { gap: BETWEEN }) { mut v =>
+        let season = ""
+        for n in 0..s.items.len() {
+            let e = s.items[n]
+            if n == 0 || e.season != season {
+                season = e.season.clone()
+                section(mut v, "season-$n", if season.is_empty() { "Episodes" } else { season })
+            }
+            episode(a, e, whole, t, mut v)
+        }
+    }
+}
+
+/// An episode: its picture with how far it is, its number and title, and how long it takes.
+fn episode(a: App, e: Item, whole: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let face = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()), radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.bg, paint(BREAD), 0.08)) })
+    let wide = v.width() >= WIDE
+    let across = if wide { STILL_W } else { STILL_W * 0.75 }
+    let room = whole - across - 32.0 - (if e.played { 40.0 } else { 0.0 })
+    v.stack(e.id, ui.Box { h: .Fixed(EPISODE_H - BETWEEN) }) { mut v =>
+        v.col("name", ui.Box { h: .Fill }) { mut v =>
+            v.button_box("open", e.title, .Fill, .Fill, face, .Show(e.id.clone()))
+            enter_opens(a, v.scope_id().child("open"), e.id, mut v)
+        }
+        v.row("face", ui.Box { h: .Fill, gap: 16.0, align: .Center, pad: ui.Insets.xy(0.0, 8.0) }) { mut v =>
+            still(a, e, across, t, mut v)
+            v.col("words", ui.Box { gap: 4.0 }) { mut v =>
+                let font = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+                let title = if e.number is .Some(n) { "$n. ${e.title}" } else { e.title.clone() }
+                let lines = wrap(mut v, title, font, std.num.max(room, 60.0), if wide { 1 } else { 2 })
+                for n in 0..lines.len() {
+                    say(mut v, "title-$n", lines[n], ui.Style { color: .Some(t.text), font: lettered(font, title) })
+                    // The button says it already.
+                    v.decorative()
+                }
+                if e.ticks > 0 { quiet(mut v, "long", length(e.ticks), t) }
+                if e.played { quiet(mut v, "played", "Watched", t) } else if e.position > 0 { quiet(mut v, "at", clock(e.position), t) }
+            }
+            if e.played { seen_mark(mut v) }
+        }
+    }
+}
+
+fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let h = w * 9.0 / 16.0
+    let box = v.style(ui.Style { bg: .Some(t.surface), radius: 6.0 })
+    v.col("still", ui.Box { w: .Fixed(w), gap: 0.0 }) { mut v =>
+        v.col("picture", ui.Box { w: .Fixed(w), h: .Fixed(h), align: .Center, justify: .Center, style: box }) { mut v =>
+            if !poster(a, e.still, w, h, mut v) && e.number is .Some(n) {
+                say(mut v, "number", "$n", ui.Style { color: .Some(t.subtle), font: ui.Font.sized(24.0, ui.FACE_BOLD) })
+                v.decorative()
+            }
+        }
+        if e.position > 0 && e.ticks > 0 {
+            let far = std.num.min(e.position.to_f32() / e.ticks.to_f32(), 1.0) * w
+            v.row("far", ui.Box { w: .Fixed(w), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(t.border), radius: 2.0 }) }) { mut v =>
+                v.rect("done", ui.Box { w: .Fixed(far), h: .Fill, style: v.style(ui.Style { bg: .Some(t.accent), radius: 2.0 }) })
+            }
+        }
+    }
+}
+
+/// A tick on a dot. A browser may draw no lines, so it is a letter.
+fn seen_mark(mut v: ui.View<Msg>) {
+    let dot = v.style(ui.Style { bg: .Some(paint(PLATE)), corners: .Circle })
+    v.col("tick", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center, style: dot }) { mut v =>
+        say(mut v, "mark", "✓", ui.Style { color: .Some(paint(BREAD)), font: ui.Font.sized(14.0, ui.FACE_BOLD) })
+        v.decorative()
+    }
+}
+
+fn section(mut v: ui.View<Msg>, key: str, words: str) {
+    say(mut v, key, words, ui.Style { font: ui.Font.sized(18.0, ui.FACE_SEMIBOLD), color: .Some(look().text) })
+    v.describe(0, HEADING)
+}
+
+fn songs(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
+    let .Some(s) = a.shelf("tracks/$id") else { return }
+    if s.items.is_empty() { quiet(mut v, "empty", "No songs", t); return }
+    main_button(mut v, "play", "Play album", .Play { id: s.items[0].id.clone(), from: 0 })
+    v.col("songs", ui.Box { gap: 8.0 }) { mut v =>
+        for n in 0..s.items.len() {
+            let song = s.items[n]
+            v.row(song.id, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                quiet(mut v, "number", "${n + 1}", t)
+                named_button(mut v, "name", song.title, room - 110.0, t, .Play { id: song.id.clone(), from: 0 })
+                quiet(mut v, "duration", clock(song.ticks), t)
+            }
+        }
+    }
+}

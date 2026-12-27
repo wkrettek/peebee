@@ -500,14 +500,46 @@ scenario('APP-13 search as you type', async () => {
   await app.type('zzz'); await app.see('Nothing found')
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
-  const { Id } = await movie('Long Drift'); await home(); await film('Long Drift')
+  const { Id } = await movie('Long Drift'), original = await api.item(Id)
+  const plot = 'A lighthouse keeper sets out to find a lost boat.'
+  try {
+    assert.equal((await api.post(`/Items/${Id}`, { ...original, Overview: plot, People: [{ Name: 'Mira Lane', Type: 'Actor', Role: 'Keeper' }], Genres: ['Mystery'], GenreItems: [{ Name: 'Mystery' }] })).status, 204)
+    await home(); await film('Long Drift')
+    await until('the plot, genre and cast', async () => { const words = (await app.text()).join(' '); return words.includes(plot) && words.includes('Mystery') && words.includes('Mira Lane') }, 5000)
+  } finally { await api.post(`/Items/${Id}`, original) }
   for (const b of ['Play', 'Mark watched', 'Favourite', 'Back']) await app.see(b, { role: 'button' })
   assert.match((await app.text()).join('\n'), /\b2010\b[\s\S]*\b7 min\b/)
   assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
-  // How bright a button is at its left edge, where no letter is.
-  const f = join(person.home, 'main.png'), face = async name => { const b = await app.see(name, { role: 'button' }); await app.screenshot(f); return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:8:${Math.round(b.x + 5)}:${Math.round(b.y + b.h / 2 - 4)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])[0] }
-  assert.ok(await face('Play') > 180); assert.ok(await face('Mark watched') < 60)
+  // The left edge, where there are no letters. Play is strawberry red until Resume takes its place.
+  const f = join(person.home, 'main.png'), face = async (name, format = 'gray') => {
+    const b = await app.see(name, { role: 'button' }); await app.screenshot(f)
+    const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:8:${Math.round(b.x + 5)}:${Math.round(b.y + b.h / 2 - 4)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', format, '-'])
+    return format === 'gray' ? pixels[0] : pixels
+  }
+  const [r, g, b] = await face('Play', 'rgb24')
+  assert.ok(r >= 210 && r <= 230 && g < 45 && b > g + 20 && b < 80, `expected strawberry red, got ${r},${g},${b}`)
+  assert.ok(await face('Mark watched') < 60)
   await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); assert.ok(await face('Resume from 1:40') > 180); assert.ok(await face('Play') < 60)
+  // The button's name stays whole even when the visible words are cut short.
+  // Compare the lettering itself with the wide window, and the space on either side of it.
+  const widths = new Map()
+  for (const size of [null, CLIENT === 'web' ? [320, 568] : [480, 640]]) {
+    if (size) await app.resize(...size)
+    const { width, height } = await app.size(); await app.screenshot(f)
+    const gray = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: width * height * 2 })
+    for (const name of ['Play', 'Mark watched', 'Favourite', 'Add to a list']) {
+      const c = await app.see(name, { role: 'button' })
+      let left = width, right = 0, top = height, bottom = 0
+      for (let y = Math.ceil(c.y + 3); y < c.y + c.h - 3; y++) for (let x = Math.ceil(c.x + 3); x < c.x + c.w - 3; x++) {
+        if (gray[y * width + x] > 150) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y) }
+      }
+      assert.ok(right > left, `no lettering on ${name}`)
+      near((left + right + 1) / 2, c.x + c.w / 2, 2, `${name} across`)
+      near((top + bottom + 1) / 2, c.y + c.h / 2, 3, `${name} down`)
+      if (size) near(right - left, widths.get(name), 2, `all of ${name}`)
+      else widths.set(name, right - left)
+    }
+  }
 })
 scenario('APP-15 watched and favourite change at once', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await film('Blue Reef')
@@ -517,9 +549,15 @@ scenario('APP-15 watched and favourite change at once', async () => {
   }
 })
 scenario('APP-16 a show lists its seasons and episodes', async () => {
-  await home(); await library('Shows'); await app.click('Fin Tales', 'button')
+  const [{ Id }] = await api.episodes(), pictures = door.log.length; await api.post(`/UserPlayedItems/${Id}?userId=${api.userId}`)
+  assert.equal((await api.post(`/Items/${Id}/Images/Primary`, readFileSync(join(MEDIA, 'movies/Red Tide (2019)/poster.jpg')).toString('base64'), { raw: true, headers: { 'Content-Type': 'image/jpeg' } })).status, 204)
+  // High enough for all of them.
+  await app.resize(1000, 1060); await home(); await library('Shows'); await app.click('Fin Tales', 'button')
   const ys = []; for (const [n, role] of [['Season 1', 'heading'], ['Fin Tales S01E01', 'button'], ['Fin Tales S01E02', 'button'], ['Season 2', 'heading'], ['Fin Tales S02E01', 'button']]) ys.push((await app.see(n, { role })).y)
   assert.deepEqual(ys, ys.toSorted((a, b) => a - b))
+  const watched = await app.see('Watched'), length = (await app.controls()).filter(c => /^\d+ min$/.test(c.name)); assert.ok(watched.y > ys[1] && watched.y < ys[2]); assert.equal(length.length, 3)
+  await until('its picture', async () => door.log.slice(pictures).some(l => l.includes(`/Items/${Id}/Images/Primary`)), 5000)
+  await api.del(`/UserPlayedItems/${Id}?userId=${api.userId}`); await api.del(`/Items/${Id}/Images/Primary`)
   await app.click('Fin Tales S01E02', 'button'); await app.see('Mark watched', { role: 'button' }); await app.see('Fin Tales S01E02', { role: 'heading' })
 })
 scenario('APP-10 APP-12207 going on with a show', async () => {
@@ -545,8 +583,13 @@ scenario('APP-17 a poster is shown when there is one', async () => {
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(poster.w / 2)}:${Math.floor(poster.h / 2)}:${Math.floor(poster.x + poster.w / 4)}:${Math.floor(poster.y + poster.h / 4)},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
   assert.ok(r > 150 && g < 90 && b < 90, `the poster is red, the screen has ${r},${g},${b}`)
   await app.click('Back', 'button'); await app.click('Blue Reef', 'button'); await app.see('Blue Reef', { role: 'heading' }); assert.equal(await app.find('Poster of Blue Reef'), undefined)
-  // This screen has one dot for each point.
-  const sizes = new Set(door.log.slice(before).filter(l => /Images.Primary/.test(l)).map(l => /fillWidth=\d+&fillHeight=\d+/.exec(l)?.[0])); assert.deepEqual([...sizes], [`fillWidth=${Math.round(poster.w)}&fillHeight=${Math.round(poster.h)}`])
+  // One dot per point. Only the poster that was opened needs a larger copy.
+  const pixels = c => `fillWidth=${Math.round(c.w)}&fillHeight=${Math.round(c.h)}`
+  const asked = () => door.log.slice(before).filter(l => /Images.Primary/.test(l)).map(l => /fillWidth=\d+&fillHeight=\d+/.exec(l)?.[0])
+  await until('the larger one', async () => asked().includes(pixels(poster)), 5000); const sizes = asked()
+  assert.ok(poster.w > card.w && poster.h > card.h)
+  assert.deepEqual([...new Set(sizes)], [pixels(card), pixels(poster)])
+  assert.equal(sizes.filter(s => s === pixels(poster)).length, 1)
 })
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
@@ -1053,7 +1096,11 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Settings'], 'home') }
   await settings(); for (const s of sizes) { await app.resize(...s); await check(['Change password', 'Sign out', 'People', 'Add library', 'Plugins'], 'settings') }
   await app.click('Back', 'button')
-  await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
+  await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite', 'Add to a list'], 'film') }
+  if (CLIENT === 'web') {
+    await app.resize(568, 320); await check(['Play', 'Mark watched', 'Favourite', 'Add to a list'], 'film in landscape')
+    await app.resize(...sizes.at(-1))
+  }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
 })
@@ -1137,7 +1184,13 @@ scenario('APP-1226 a lost place comes back', async () => {
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   // "Play" where "Resume" was meant.
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
-  if (CLIENT === 'web') { await app.resize(360, 640); const u = await app.see('Undo'); assert.ok(u.x + u.w <= 360, `on a phone "Undo" ends at ${u.x + u.w}`); await app.resize(1280, 720) }
+  if (CLIENT === 'web') {
+    for (const [w, h] of [[360, 640], [320, 568]]) {
+      await app.resize(w, h); const u = await app.see('Undo')
+      assert.ok(u.x >= 0 && u.y >= 0 && u.x + u.w <= w && u.y + u.h <= h, `on a phone "Undo" ends at ${u.x + u.w},${u.y + u.h}`)
+    }
+    await app.resize(1280, 720)
+  }
   await app.click('Undo', 'button'); await app.gone('Undo'); await app.see('Resume from 1:40', { role: 'button' })
   // Closing at once doesn't lose it again.
   app = await person.reopen(); await app.see('Continue watching', { role: 'heading' }); assert.equal((await at()).join(), 'false,100')
@@ -1219,7 +1272,7 @@ scenario('APP-12203 a very large library', async () => {
 scenario('APP-12204 posters are kept for the next start', async () => {
   const posters = from => door.log.slice(from).filter(l => /Images.Primary/.test(l)).length, start = door.log.length
   const red = async () => { await film('Red Tide'); await app.see('Poster of Red Tide', { role: 'img' }) }
-  await home(); await red(); assert.ok(posters(start) > 0); const again = door.log.length
+  await home(); await red(); await until('the small poster and the large one', async () => posters(start) >= 2, 5000); const again = door.log.length
   app = await person.reopen(); await app.see('Movies', { role: 'button' }); await red(); assert.equal(posters(again), 0)
   if (CLIENT === 'web') return
   await app.click('Back', 'button'); await app.click('Back', 'button'); await out(); await app.see('Password', { role: 'textbox' })

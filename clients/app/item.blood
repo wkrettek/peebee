@@ -10,6 +10,8 @@ pub struct Item {
     /// Without the year.
     pub title: str
     pub kind: str, pub year: Option<i64> = .None
+    /// Only an item opened on its own has these. Keep whole libraries small.
+    credits: Option<std.Box<Credits>> = .None
     /// The running time, and where to go on from. A tick is a tenth of a microsecond.
     pub ticks: i64 = 0, pub position: i64 = 0
     pub played: bool = false, pub favourite: bool = false
@@ -25,6 +27,10 @@ pub struct Item {
     parts: i64 = 0
     /// The poster's path on the server, or empty. An episode has its show's.
     pub poster: str = ""
+    /// The wide picture behind its page, and the one of an episode in its show's list. Both say how large.
+    wide: str = "", still: str = ""
+    /// Where an episode is in its season.
+    number: Option<i64> = .None
     /// Whether this person may delete it, which only its own page says.
     deletes: bool = false
     /// How many of the same come before it in its list.
@@ -130,9 +136,18 @@ fn item_in(v: std.json.Value) -> Item {
     i.parts = number(v, "PartCount")
     // Twice as wide as it is drawn, for screens with small pixels.
     if !tag.is_empty() { i.poster = "/Items/$of/Images/Primary?tag=$tag" }
+    if i.kind == "Episode" {
+        if number(v, "IndexNumber") > 0 { i.number = .Some(number(v, "IndexNumber")) }
+        if v.get_view("ImageTags") is .Some(tags) && !text(tags, "Primary").is_empty() { i.still = "/Items/${i.id}/Images/Primary?tag=${text(tags, "Primary")}&fillWidth=320&fillHeight=180&quality=85" }
+    }
+    let (from, first) = if first_of(v, "BackdropImageTags") is .Some(tag) { (i.id.clone(), tag) } else { (text(v, "ParentBackdropItemId"), first_of(v, "ParentBackdropImageTags") ?? "") }
+    if !from.is_empty() && !first.is_empty() { i.wide = "/Items/$from/Images/Backdrop/0?tag=$first&fillWidth=1280&fillHeight=720&quality=80" }
     if v.get_view("UserData") is .Some(u) { i.watch(u) }
     i
 }
+
+fn first_of(v: std.json.Value, key: str) -> Option<str> { if v.get_view(key) is .Some(list) && list.at_view(0) is .Some(x) { x.as_str() } else { .None } }
+
 
 fn Item.watch(mut i: Item, u: std.json.Value) {
     i.played = truth(u, "Played")
@@ -148,7 +163,9 @@ fn items_in(v: std.json.Value) -> Vec<Item> {
     if v.get_view("Items") is .Some(list) {
         for n in 0..list.len() { if list.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     } else if !text(v, "Id").is_empty() {
-        out.push(item_in(v))
+        let i = item_in(v)
+        i.credits = .Some(std.Box.new(credits(v)))
+        out.push(i)
     } else {
         for n in 0..v.len() { if v.at_view(n) is .Some(x) { out.push(item_in(x)) } }
     }
