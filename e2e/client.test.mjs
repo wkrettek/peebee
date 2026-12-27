@@ -393,6 +393,12 @@ const unset = (title, fn) => test(`${title} [${CLIENT}]`, { timeout: 60000 }, as
 /// Makes the first account without the app. Jellyfin has nobody to name until it is asked who that is.
 const account = async s => { await fetch(`${s.url}/Startup/User`); return (await fetch(`${s.url}/Startup/User`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"Name":"fin","Password":"Reef-Pass"}' })).status }
 const create = async (name, pass, again = pass) => { await app.fill('Name', name); await app.fill('Password', pass); await app.fill('Confirm password', again); await app.click('Create account', 'button') }
+const chooseKind = async kind => {
+  await app.click(kind, 'button')
+  // X11 can return from a click before the accessibility tree has published the next frame.
+  await until('the library name to change', async () => (await app.find('Library name', 'textbox')).value !== 'Films', 2000)
+  assert.equal((await app.find('Library name', 'textbox')).value, kind)
+}
 /// Goes down to a folder from the top, as a person would.
 const walk = async path => {
   // With several drives, those come first.
@@ -507,10 +513,7 @@ unset('APP-42 APP-43 the first library', async s => {
   await settings(); await app.click('Add library', 'button')
   await app.fill('Find a folder', MEDIA); await app.see(`Open ${MEDIA}`, { role: 'button' })
   await tabTo('Back'); await app.key('enter'); await app.see('Settings', { role: 'heading' })
-  await app.click('Add library', 'button'); await app.click('Shows', 'button')
-  // X11 can return from a click before the accessibility tree has published the next frame.
-  await until('the library name to change', async () => (await app.find('Library name', 'textbox')).value !== 'Films', 2000)
-  assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
+  await app.click('Add library', 'button'); await chooseKind('Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
 scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
@@ -585,8 +588,7 @@ scenario('APP-792 APP-1240 APP-42 add a music library from Home', async () => {
   if (await app.find('Settings', 'button')) await app.click('Settings', 'button')
   // A server can take a while to say which folders it has. Nobody waits for that with typing.
   door.hold(/Environment\/(Drives|DirectoryContents)/i); await app.click('Add library', 'button')
-  await app.click('Music', 'button')
-  assert.equal((await app.find('Library name', 'textbox')).value, 'Music')
+  await chooseKind('Music')
   await app.fill('Library name', 'Records')
   await app.fill('Find a folder', path)
   await until('the folder field to contain the path', async () => (await app.find('Find a folder', 'textbox')).value === path, 5000)
@@ -651,9 +653,10 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   const rows = []; for (const n of ['Continue watching', 'Recently added', 'Everything']) rows.push((await app.see(n, { role: 'heading' })).y)
   assert.deepEqual(rows, rows.toSorted((a, b) => a - b))
   // What was begun comes first, then the next episode of the show, which has its own place no more.
+  // The film and the next episode come in separate answers. Either may arrive last.
+  await app.see('Resume Long Drift', { role: 'button' }); await app.see('Next episode · S1 E2')
   const names = await app.buttons(), begun = names.indexOf('Resume Long Drift'), then = names.indexOf('Play Fin Tales S01E02')
   assert.ok(begun >= 0 && then > begun, names.join()); assert.equal(await app.find('Next up'), undefined)
-  await app.see('Next episode · S1 E2')
   await app.click('Resume Long Drift', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
   await until('a place after the one it was left at', async () => (await app.position()) >= 98, 10000); await app.key('escape'); await app.see('Continue watching', { role: 'heading' })
   await app.key('end'); await app.see('Red Tide', { role: 'button' })
@@ -1268,7 +1271,7 @@ scenario('APP-1112 a smaller quality', async () => {
     await app.click('Quality', 'button'); await app.see('2 Mbps', { role: 'button' }); assert.equal(await app.find('4 Mbps'), undefined, 'larger than the film'); await app.click('420 kbps', 'button'); await app.gone('2 Mbps', 2000)
     await plays('Transcode'); await is('420 kbps'); const at = await app.position(); assert.ok(at >= 11 && at < 30, `it is at ${at} s`); assert.ok(door.log.slice(n).some(l => /master\.m3u8\?.*VideoBitrate=\d{6}(?!\d)/i.test(l)), 'a small stream')
     // The next time too, until it is taken back.
-    app = await person.reopen(); await app.click('Heavy', 'button'); await app.click('Much To See', 'button'); await app.see('Play', { role: 'button' }); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('Transcode'); await is('420 kbps')
+    app = await person.reopen(); await library('Heavy'); await app.click('Much To See', 'button'); await app.see('Play', { role: 'button' }); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await plays('Transcode'); await is('420 kbps')
     await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
   } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
@@ -1347,17 +1350,22 @@ scenario('APP-29 the controls get out of the way', async () => {
   await until('the controls to go again', async () => !(await words()), 8000)
 })
 
+// Jellyfin makes previews ahead of time, only for libraries that ask for them.
+async function makePreviews(ready) {
+  const task = (await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages')
+  assert.equal((await api.post(`/ScheduledTasks/Running/${task.Id}`)).status, 204)
+  await until('the previews', ready)
+}
 /// Plays a film that is red for 40 s, then green and then blue, and holds it in the red part. `most` seconds of it, if less.
 const striped = async (fn, most = 120, before = () => {}) => {
   const { execFileSync } = await import('node:child_process'), dir = join(person.home, 'striped'), name = 'Striped (2002)', f = join(person.home, 'line.png'); mkdirSync(join(dir, name), { recursive: true })
   const part = c => ['-f', 'lavfi', '-t', `${Math.min(most, 40)}`, '-i', `color=${c}:size=320x180:rate=5`], all = most < 120 ? ['red'] : ['red', 'lime', 'blue']
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...all.flatMap(part), '-filter_complex', `concat=n=${all.length}`, '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '10', '-pix_fmt', 'yuv420p', join(dir, name, `${name}.mp4`)])
-  const jellyfin = process.env.TARGET === 'jellyfin'
-  // Jellyfin only makes previews when it is told to, and all of them beforehand.
+  const jellyfin = TARGET === 'jellyfin'
   assert.equal((await (jellyfin ? api.post('/Library/VirtualFolders?name=Stripes&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: true, PathInfos: [{ Path: dir }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } }) : addLibrary(api, 'Stripes', 'movies', dir))).status, 204)
   try {
     const one = async () => (await api.movies()).Items.find(i => plain(i.Name) === 'Striped' && i.RunTimeTicks > 0); await scan(api, 'Striped', one)
-    if (jellyfin && most === 120) { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => Object.keys((await api.item((await one()).Id)).Trickplay ?? {}).length > 0) }
+    if (jellyfin && most === 120) await makePreviews(async () => Object.keys((await api.item((await one()).Id)).Trickplay ?? {}).length > 0)
     before()
     const from = door.log.length; await home(); await library('Stripes'); await app.click('Striped', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 })
     const red = c => c.r > 150 && c.g < 90 && c.b < 90; await until('the red part', async () => red(await app.picture()), 20000); await moves(); await app.click('Pause', 'button'); await app.see('Play', { role: 'button' })
@@ -1405,10 +1413,22 @@ scenario('APP-1692 the time alone until there is a picture, and pictures that ar
   }, 120, () => door.hold(/Trickplay/))
 })
 scenario('APP-12205 films that are only looked into, while the server still makes their previews', async () => {
+  const films = ['Long Drift', 'Deep Trench']
+  if (TARGET === 'jellyfin') {
+    const { ItemId, LibraryOptions } = (await api.get('/Library/VirtualFolders')).json.find(l => l.Name === 'Movies')
+    const set = async options => assert.equal((await api.post('/Library/VirtualFolders/LibraryOptions', { Id: ItemId, LibraryOptions: options })).status, 204)
+    await set({ ...LibraryOptions, EnableTrickplayImageExtraction: true })
+    try {
+      await makePreviews(async () => {
+        const all = (await api.movies('fields=Trickplay')).Items
+        return films.every(name => all.some(i => plain(i.Name) === name && Object.keys(i.Trickplay ?? {}).length))
+      })
+    } finally { await set(LibraryOptions) }
+  }
   await home(); const from = door.log.length, sheets = () => door.log.slice(from).filter(l => /Trickplay/.test(l)).length; door.hold(/Trickplay/); await library('Movies')
   // More of them than the app, or a browser, asks for at the same time.
   for (let n = 0; n < (CLIENT === 'web' ? 7 : 5); n++) {
-    await app.click(['Long Drift', 'Deep Trench'][n % 2], 'button'); await app.click('Play', 'button'); await until('the previews to be asked for', () => sheets() > n, 6000)
+    await app.click(films[n % 2], 'button'); await app.click('Play', 'button'); await until('the previews to be asked for', () => sheets() > n, 6000)
     await app.key('escape'); await app.see('Play', { role: 'button' }); await app.key('escape'); await app.see('Movies', { role: 'heading' })
   }
   await app.click('Red Tide', 'button'); await app.see('Red Tide', { role: 'heading' }); await app.click('Play', 'button'); await shows('Red Tide', 5000); await moves()
