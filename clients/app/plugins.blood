@@ -60,7 +60,7 @@ fn plugins(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         top(a, "Plugins", mut v)
         note(a, t, mut v)
         if a.plugins.is_empty() && a.note.is_empty() {
-            if a.expects(.Plugins) || a.expects(.ChangedPlugin) { quiet(mut v, "wait", "Loading plugins…", t) } else { empty(mut v, "No plugins installed", "A plugin is a folder that you put on the server. The guide \"Plugins\" says where.", t) }
+            if a.expects(.Plugins) || a.expects(.ChangedPlugin) { quiet(mut v, "wait", "Loading plugins…", t) } else { empty(mut v, "No plugins installed", "See the Plugins guide for installation steps.", t) }
         }
         v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
             for p in a.plugins {

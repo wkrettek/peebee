@@ -882,19 +882,19 @@ For the clients that ask for a server. The web client comes from its own, so it 
 
 | ID | Behaviour |
 |---|---|
-| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Password again" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
+| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Confirm password" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
 | APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
 | APP-1240 | "Find a folder" takes a whole path too, for a folder that the server may read behind one that it may not. If a home folder is closed, the app says how to let Peebee through. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" in Settings. Nobody else does. |
 | APP-42 | After that you are signed in and asked for your first library: whether it holds films, shows or music, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
 | APP-792 | An administrator can choose Music when adding a library. The library is called Music unless they name it. They can open its albums from Home. An album opened during the scan refreshes when it finishes. |
-| APP-710 | In People an administrator can add someone with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
-| APP-713 | In People an administrator can remove someone else after confirming whose account will go. Cancel leaves it alone. Nobody can remove themselves or the last administrator who can sign in. Removing a person signs them out and leaves the media files alone. |
-| APP-800 | Administrators have "People" in Settings, which lists everybody with their limits in a few words. Nobody else has it. |
-| APP-801 | Pressing a name shows what that person may do, as switches that count at once: signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Below is the highest rating, with a word about films without a known one. |
+| APP-710 | In Users, "Add user" lets an administrator create an account with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
+| APP-713 | In Users, "Remove user" lets an administrator remove another account after confirming whose account will go. Cancel leaves it alone. Nobody can remove themselves or the last administrator who can sign in. Removing a person signs them out and leaves the media files alone. |
+| APP-800 | Administrators have "Users" in Settings, which lists each name and access summary. Names, permissions and summaries wrap to fit the screen. Nobody else has it. |
+| APP-801 | Selecting a name opens Permissions. Switches take effect immediately for signing in, being an administrator, playing, downloading, using it away from home, and which libraries they see. Maximum age rating shows when unrated titles are hidden. |
 | APP-711 | Anyone signed in can change their password from Settings with the current one. The new password must match its confirmation. Other devices are signed out, this one stays signed in. |
-| APP-712 | In People an administrator can set a new password for someone else without the old one. It signs that person out everywhere. |
+| APP-712 | In Users an administrator can set a new password for someone else without the old one. It signs that person out everywhere. |
 | APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
 | APP-1310 | Only administrators have "Plugins" in Settings. They can see which plugins are installed, what each may do and whether it is on. They can enable or disable one. The app shows what the server saved, and says if the change failed. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
@@ -930,7 +930,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 |---|---|
 | APP-20 | "Play" fills the window with the film. The picture is really the film's, and the time moves forward. |
 | APP-1113 | "Sort" above a library orders it by name, date added, release date, length, when it was last watched, or at random, and either way round. The client keeps that for each library, also after it was closed. |
-| APP-1114 | "Filter" above a library shows only what is unwatched or watched, favourites, or some genres. With several genres, one of them is enough. While any of it is on, the button says how many there are, and "Show all" ends it. It is forgotten when the client closes, because films would seem lost. |
+| APP-1114 | "Filter" above a library shows only what is unwatched or watched, favourites, or some genres. With several genres, one of them is enough. While any of it is on, the button says how many there are, and "Show all" ends it. An empty result says "No matches". It is forgotten when the client closes, because films would seem lost. |
 | APP-21 | A file the client can't decode itself plays all the same, transcoded by the server. |
 | APP-22 | "Pause" stops the picture and the time. "Play" continues from the same place. The space bar does both. |
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
@@ -1027,7 +1027,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
 | APP-12206 | What most people want on a screen is its one bright button: "Sign in", "Create account", "Add library" once a folder is chosen, and on a film's page "Play", or "Resume" if it was begun. |
-| APP-5320 | Home begins with what there is to watch. All that isn't watching is behind one button there, "Settings": changing the password and signing out, and for administrators the people, a new library and the plugins. |
+| APP-5320 | Home has one "Settings" button. "Account" shows the signed-in name, "Change password" and "Sign out". Only administrators see "Server" with "Users", "Add library" and "Plugins". |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |

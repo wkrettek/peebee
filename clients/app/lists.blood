@@ -247,7 +247,8 @@ fn in_lists(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>)
 
 /// What an empty library or list says.
 fn App.nothing(a: App, id: str, t: ui.Theme, mut v: ui.View<Msg>) {
-    if a.part(id).count() > 0 { return empty(mut v, "Nothing here matches", "Take away a filter, or press \"Show all\".", t) }
-    let hint = if a.lists.contains(id) || !a.sorts(id) { "\"Add to a list\" on a film's page puts it into one." } else { "What is in the library's folder shows here once the server has found it." }
-    empty(mut v, "Nothing here yet", hint, t)
+    let words = if a.part(id).count() > 0 { "No matches" }
+        else if a.lists.contains(id) || !a.sorts(id) { "Empty list" }
+        else { "Empty library" }
+    empty(mut v, words, "", t)
 }

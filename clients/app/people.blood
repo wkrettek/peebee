@@ -120,7 +120,7 @@ fn App.limited(mut a: App, status: u64) {
         a.people_again = false
         // Shows what is true on the server.
         a.ask_people()
-        a.note = if status == 0 { "Can't reach the server, so that wasn't saved" } else if status == 403 { "There has to be an administrator who can sign in" } else { "That wasn't saved. The server answered with an error ($status)" }
+        a.note = if status == 0 { "Couldn’t save changes while offline" } else if status == 403 { "Keep at least one active administrator" } else { "Couldn’t save changes ($status)" }
         return
     }
     if !a.unsaved.is_empty() { if (try a.unsaved.remove(0)) is .Ok(next) { a.save_limits(next) } }
@@ -129,38 +129,38 @@ fn App.limited(mut a: App, status: u64) {
 
 /// What someone's limits are, in a few words.
 fn Person.sum(p: Person) -> str {
-    if !p.may(.SignIn) { return "Switched off" }
+    if !p.may(.SignIn) { return "Sign-in disabled" }
     let out: Vec<str> = []
     if p.may(.Admin) { out.push("Administrator") }
-    if !p.may(.Every) { out.push("some libraries") }
-    if p.age() is .Some(n) { out.push("up to $n") }
-    if !p.may(.Play) { out.push("no playing") }
-    if !p.may(.Download) { out.push("no downloading") }
-    if !p.may(.Away) { out.push("only at home") }
-    if out.is_empty() { "No limits" } else { std.text.join(out, ", ") }
+    if !p.may(.Every) { out.push("Selected libraries") }
+    if p.age() is .Some(n) { out.push("Ages up to $n") }
+    if !p.may(.Play) { out.push("No playback") }
+    if !p.may(.Download) { out.push("No downloads") }
+    if !p.may(.Away) { out.push("Local network only") }
+    if out.is_empty() { "Standard user" } else { std.text.join(out, " · ") }
 }
 
 /// The switches for someone, with their names.
 fn App.switches(a: App, p: Person) -> Vec<(str, str, Limit)> {
     let out: Vec<(str, str, Limit)> = []
     if p.id != a.me.user {
-        out.push(("sign-in", "Can sign in", .SignIn))
-        out.push(("admin", "Is an administrator", .Admin))
+        out.push(("sign-in", "Allow sign-in", .SignIn))
+        out.push(("admin", "Administrator", .Admin))
     }
-    out.push(("play", "Can play", .Play))
-    out.push(("download", "Can download", .Download))
-    out.push(("away", "Can use it away from home", .Away))
-    out.push(("every", "Sees every library", .Every))
-    if !p.may(.Every) { for f in a.folders { out.push(("library-${f.id}", "Sees ${f.name}", .Library(f.id.clone()))) } }
+    out.push(("play", "Playback", .Play))
+    out.push(("download", "Downloads", .Download))
+    out.push(("away", "Remote access", .Away))
+    out.push(("every", "All libraries", .Every))
+    if !p.may(.Every) { for f in a.folders { out.push(("library-${f.id}", "${f.name}", .Library(f.id.clone()))) } }
     out
 }
 
 fn people(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("people", ui.Box { h: .Fill, gap: 12.0, align: .Center, style: page }) { mut v =>
-        top(a, "People", mut v)
+        top(a, "Users", mut v)
         if a.invite.open { person_form(a, t, mut v); return }
         note(a, t, mut v)
-        v.row("do", ui.Box { max_w: SHEET }) { mut v => kind_button(mut v, "add", "Add person", ui.kit.ButtonStyle { kind: .Primary, disabled: a.expects(.CreatedPerson) }, "", .NewPerson) }
+        v.row("do", ui.Box { max_w: SHEET }) { mut v => kind_button(mut v, "add", "Add user", ui.kit.ButtonStyle { kind: .Primary, disabled: a.expects(.CreatedPerson) }, "", .NewPerson) }
         v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
             for p in a.people { door(mut v, p.id, p.name, p.sum(), p.name, t, .OpenPerson(p.id.clone())) }
         } }
@@ -172,13 +172,13 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
     v.col("person", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         let at = a.person(id)
-        top(a, if at is .Some(n) { a.people[n].name } else { "People" }, mut v)
+        top(a, if at is .Some(n) { a.people[n].name } else { "Users" }, mut v)
         note(a, t, mut v)
         let .Some(n) = at else { return }
-        if a.expects(.RemovedPerson(id.clone())) { quiet(mut v, "wait", "Removing account…", t); return }
+        if a.expects(.RemovedPerson(id.clone())) { quiet(mut v, "wait", "Removing user…", t); return }
         if a.removing == id && a.may_remove(id) {
             lines(mut v, "confirm", "Remove ${a.people[n].name}?", ui.Font.sized(18.0, ui.FACE_SEMIBOLD), room)
-            lines(mut v, "effect", "This signs them out everywhere and deletes their watch history and lists. The media files stay. This can't be undone.", font, room)
+            lines(mut v, "effect", "This signs them out everywhere and permanently deletes their history and lists. Media files are kept.", font, room)
             v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
                 button(mut v, "cancel", "Cancel", .CancelRemoval)
                 button(mut v, "remove", "Remove account", .ConfirmRemoval(id.clone()))
@@ -187,18 +187,18 @@ fn person(a: App, id: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         }
         let p = a.people[n]
         v.scroll("limits", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
-            section(mut v, "may", "What ${a.people[n].name} may do", t)
+            section(mut v, "may", "Permissions", t)
             for (key, label, what) in a.switches(p) { tick(mut v, key, label, p.may(what), t, .Limit { id: id.clone(), what: what.clone() }) }
-            section(mut v, "ages-are", "Up to which age rating", t)
+            section(mut v, "ages-are", "Maximum age rating", t)
             v.row("ages", ui.Box { max_w: SHEET, gap: 6.0 }) { mut v =>
                 age(mut v, "any", "Any", p.age() is .None, id, .None)
                 for n in AGES { age(mut v, "up-to-$n", "$n", p.age() == .Some(n), id, .Some(n)) }
             }
-            v.col("age", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "is", if p.age() is .Some(most) { "Sees films and shows rated up to $most. Those whose rating isn't known are hidden." } else { "Sees films and shows of every rating" }, font, room) }
-            if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { v.col("more", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "lines", "There are limits by tags, hours or devices too. They count, but can't be changed here yet.", font, room) } }
-            if id != a.me.user || a.may_remove(id) { section(mut v, "account", "The account", t) }
+            v.col("age", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "is", if p.age() is .Some(most) { "Titles above $most and unrated titles are hidden." } else { "All ratings, including unrated titles" }, font, room) }
+            if !listed(p.policy, "BlockedTags").is_empty() || !listed(p.policy, "AllowedTags").is_empty() || p.policy.get_view("AccessSchedules") is .Some(h) && h.len() > 0 || p.policy.get_view("EnableAllDevices") is .Some(.Bool(false)) || p.policy.get_view("MaxActiveSessions") is .Some(n) && (n.as_i64() ?? 0) > 0 { v.col("more", ui.Box { max_w: SHEET }) { mut v => lines(mut v, "lines", "Additional tag, time or device limits apply.", font, room) } }
+            if id != a.me.user || a.may_remove(id) { section(mut v, "account", "Account", t) }
             if id != a.me.user { door(mut v, "reset", "Reset password", "", "", t, .EditPassword) }
-            if a.may_remove(id) { door(mut v, "remove-person", "Remove person", "", "", t, .RemovePerson(id.clone())) }
+            if a.may_remove(id) { door(mut v, "remove-person", "Remove user", "", "", t, .RemovePerson(id.clone())) }
         } }
     }
 }
