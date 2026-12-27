@@ -1943,6 +1943,10 @@ scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
   // A flick glides on. The touch that stops it opens nothing, and nor did any swipe.
   await app.touch([{ x: 300, y: 600 }, { x: 300, y: 350 }]); await sleep(100); const gliding = await at(); await app.touch([{ x: 300, y: 400 }]); const stopped = await still()
   assert.ok(gliding > 360, `a flick of 250 went ${gliding - 100}`); near(stopped, gliding, 150, 'stopped at'); await app.see('Documentaries', { role: 'heading' })
+  // A finger that rests before moving can still flick, even if the browser reports just one move.
+  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 532 }], 0, { steps: 1, before: 140 })
+  await until('the list to glide beyond the short flick', async () => await at() > stopped + 78, 5000)
+  await app.touch([{ x: 300, y: 400 }]); await still(); await app.see('Documentaries', { role: 'heading' })
   for (let i = 0; i < 6; i++) await app.touch([{ x: 300, y: 650 }, { x: 300, y: 150 }])
   await app.see('Film 45', { role: 'button' }); await still(); const c = await app.find('Film 45', 'button'); await app.touch([{ x: c.x + 40, y: c.y + 40 }]); await app.see('Film 45', { role: 'heading' })
 }), 180000)
