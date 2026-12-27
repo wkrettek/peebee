@@ -64,11 +64,11 @@ pub struct Notice {
     priv early: Vec<Change> = []
     /// The libraries' folders, also by their names without links, and the drives mounted there.
     priv places: Vec<str> = [], priv drives: str = ""
-    /// The links that lead nowhere, by the folder where what they lead to will appear. Once something happens there they are
-    /// looked at again, and a scan that finds them as they were puts them here anew.
-    priv awaited: Map<u32, Vec<str>> = Map.new()
-    /// The folders where something happened during a scan. It may have looked at its links before.
-    priv stirred: Set<u32> = Set.new()
+    /// The links that lead nowhere, by the folder where what they lead to will appear, and its name there. Once it does they
+    /// are looked at again, and a scan that finds them as they were puts them here anew.
+    priv awaited: Map<u32, Vec<Awaited>> = Map.new()
+    /// What appeared in which folder during a scan. It may have looked at its links before.
+    priv stirred: Set<(u32, str)> = Set.new()
     /// It was said that the system has no more to give.
     priv said: bool = false
 }
@@ -79,7 +79,7 @@ pub struct Seen {
     pub fd: i32 = -1, pub open: Set<str> = Set.new(), pub whole: Set<str> = Set.new()
     pub folders: Vec<(u32, str)> = []
     /// Links that lead nowhere, and the folder to wait at.
-    pub links: Vec<(u32, str)> = []
+    pub links: Vec<(u32, Awaited)> = []
     /// Where a file may still be growing, and in how many milliseconds to look again.
     pub again: Vec<(str, u64)> = []
     pub places: Vec<str> = []
@@ -87,6 +87,8 @@ pub struct Seen {
     pub far: bool = false, pub full: bool = false
 }
 
+/// A link, and what is missing on the way to where it leads.
+pub struct Awaited { link: str, name: str }
 priv struct Change { folder: u32, what: u32, name: str }
 
 /// Whether `path` is `place`, or inside it.
@@ -119,9 +121,10 @@ pub fn Seen.await_link(mut s: Seen, link: str) needs { Kernel, std.sys.Fs } {
     loop {
         let up = std.path.parent(at) ?? return
         if up == at || up.is_empty() { return }
+        let name = std.path.file_name(at) ?? ""
         at = up
         if std.sys.Fs.exists(at) ?? false {
-            if s.ask(at) is .Some(folder) { s.links.push((folder, link.clone())) }
+            if s.ask(at) is .Some(folder) { s.links.push((folder, Awaited { link: link.clone(), name })) }
             return
         }
     }
@@ -226,8 +229,13 @@ priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library
         n.round = now + QUIET
         return
     }
-    if scanning { let _ = n.stirred.insert(c.folder) }
-    n.look_at_links(c.folder, libraries, now)
+    // A folder that goes has no name here.
+    if c.name.is_empty() || c.what & (CREATED | MOVED_TO) != 0 {
+        if scanning {
+            if n.stirred.len() < 65536 { let _ = n.stirred.insert((c.folder, c.name.clone())) } else { n.round = now + QUIET }
+        }
+        n.look_at_links(c.folder, c.name, libraries, now)
+    }
     let paths = n.paths.get_cloned(c.folder) ?? {
         if scanning && n.early.len() < 65536 { n.early.push(move c) }
         return
@@ -273,9 +281,13 @@ priv fn Notice.take(mut n: Notice, move c: Change, libraries: Vec<peebee.Library
     }
 }
 
-/// Something happened where links lead that led nowhere.
-priv fn Notice.look_at_links(mut n: Notice, folder: u32, libraries: Vec<peebee.Library>, now: u64) {
-    for link in n.awaited.remove(folder) ?? [] { if entry(link, libraries) is .Some(e) { n.soon(e, now + QUIET) } }
+/// `name` appeared in a folder, or without a name the folder went. Links may have waited for that.
+priv fn Notice.look_at_links(mut n: Notice, folder: u32, name: str, libraries: Vec<peebee.Library>, now: u64) {
+    let left: Vec<Awaited> = []
+    for a in n.awaited.remove(folder) ?? [] {
+        if !name.is_empty() && a.name != name { left.push(a.clone()) } else if leads_to_library(a.link, libraries) { n.round = now + QUIET } else if entry(a.link, libraries) is .Some(e) { n.soon(e, now + QUIET) }
+    }
+    if !left.is_empty() { n.awaited.insert(folder, left) }
 }
 
 /// Forgets a folder that isn't at `path` any more, with those in it.
@@ -345,12 +357,12 @@ priv fn Notice.keep(mut n: Notice, folders: Vec<(u32, str)>) {
 /// Takes in what a scan saw. `all` says that it went through everything. Gives back something to tell the owner.
 pub fn Notice.learn(mut n: Notice, s: Seen, all: bool, libraries: Vec<peebee.Library>, mounts: str, now: u64) -> Option<str> needs { Kernel } {
     n.keep(s.folders)
-    for (folder, link) in s.links {
+    for (folder, a) in s.links {
         let links = n.awaited.get_cloned(folder) ?? []
-        if !links.contains(link) { links.push(link.clone()) }
+        if !links.any({ x => x.link == a.link && x.name == a.name }) { links.push(a.clone()) }
         n.awaited.insert(folder, links)
     }
-    for folder in std.mem.take(mut n.stirred).items() { n.look_at_links(folder, libraries, now) }
+    for (folder, name) in std.mem.take(mut n.stirred).items() { n.look_at_links(folder, name, libraries, now) }
     for (path, wait) in s.again { if entry(path, libraries) is .Some(e) && !n.due.contains(e) { n.soon(e, now + wait) } }
     // The system may not let us watch anything: there is a limit on programs that do, too.
     let deaf = n.fd < 0 && !s.places.is_empty()

@@ -424,6 +424,8 @@ priv fn walk(job: Job, bell: std.sync.Channel<()>, state: std.sync.Shared<std.sy
         let spread = if l.kind == "tvshows" && l.folders.len() > 1 { spread(l, job) } else { [] }
         for root in l.folders {
             if !job.only.is_empty() && !job.only.any({ o => peebee.notice.within(o, root) }) { continue }
+            // Before it is listed, so that it can't come between the two.
+            if l.watched { out.seen.await_link(root) }
             let inside = listing(root, mut out)
             // A drive that isn't mounted leaves an empty folder.
             if inside.is_empty() {
