@@ -135,8 +135,10 @@ priv fn converse(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, ear: std.os.Fd, 
     needs { std.sys.Process, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
     fails { Broken }
 {
+    if !server.starts_with("http") { fail Broken.Broken }
     let began = std.sys.Clock.now()
-    let u = http.ws_parse_url("${server.replace("http", "ws")}/socket") catch { _ => fail Broken.Broken }
+    // Only the scheme: the word may stand in the rest too.
+    let u = http.ws_parse_url("ws${server[4..]}/socket") catch { _ => fail Broken.Broken }
     let host = if u.port == http.default_port(u.scheme) { u.host.clone() } else { "${u.host}:${u.port}" }
     let nonce = [0u8; 16]
     let some = random(16)?
