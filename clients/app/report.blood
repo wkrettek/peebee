@@ -238,9 +238,13 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let (font, small) = (ui.Font.sized(15.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_REGULAR))
     let room = std.num.min(v.width() - 2.0 * EDGE, 560.0)
     v.key(.Escape, ui.Mods {}, .CloseReport)
+    let writing = r.stage is .Writing | .Sending
+    // Center the form with room for a short preview. A longer one grows down the page.
+    // Ticking the box clears the preview and mustn't move Show what is sent under the pointer.
     let pad = ui.Insets.xy((v.width() - room) / 2.0, EDGE)
+    if writing { pad.top = std.num.max(EDGE, (v.height() - 480.0) / 2.0) }
     v.scroll("report", ui.Box { h: .Fill, pad, style: page }) { mut v =>
-        v.col("form", ui.Box { min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 12.0 }) { mut v =>
+        v.col("form", ui.Box { min_h: if writing { 0.0 } else { v.height() - 2.0 * EDGE }, justify: .Center, gap: 12.0 }) { mut v =>
             match r.stage {
                 .Writing | .Sending => {
                     v.key(.Enter, ui.Mods {}, .SendReport)
