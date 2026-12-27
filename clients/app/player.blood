@@ -983,6 +983,16 @@ fn plain(l: str) -> str {
 
 const SIDE: f32 = 24.0
 
+/// The widest row on a narrow phone has back, play, forward, speed and captions,
+/// with a spacer before speed. Use the margins before taking space from a button.
+fn player_inset(wide: f32) -> f32 {
+    let row = HIT * 3.0 + TRANSPORT + PACE + 5.0 * CONTROL_GAP
+    std.num.min(SIDE, std.num.max(0.0, (wide - row) / 2.0))
+}
+
+/// Width shared by the bars, the timeline and its preview.
+fn player_room(wide: f32) -> f32 { wide - 2.0 * player_inset(wide) }
+
 fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     let shown = a.controls_shown()
@@ -1035,7 +1045,7 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     let shown = a.controls_shown()
-    v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.all(SIDE) }) { mut v =>
+    v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .End, gap: 12.0, pad: ui.Insets.xy(player_inset(v.width()), SIDE) }) { mut v =>
         if p.song && !p.failed && a.item(p.item) is .Some(i) {
             v.space()
             heading(mut v, "album", i.album)
@@ -1050,7 +1060,7 @@ fn player_middle(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
             v.describe(0, ALERT)
             if p.missing {
                 let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
-                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, v.width() - 2.0 * SIDE, 4)
+                let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, player_room(v.width()), 4)
                 v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
             }
             button(mut v, "once more", "Try again", .PlayAgain)
@@ -1089,7 +1099,7 @@ fn bar(shown: bool, above: bool, mut v: ui.View<Msg>) -> ui.StyleId {
     let dark = paint(NIGHT_IN_FILM).with_alpha(0.94)
     let light = dark.with_alpha(SHADE)
     let fade = if above { ui.Gradient { from: dark, to: light, vertical: true } } else { ui.Gradient { from: light, to: dark, vertical: true } }
-    v.style(ui.Style { gradient: .Some(fade), opacity: if shown { 1.0 } else { 0.001 }, pad: ui.Insets.xy(SIDE, BAR_PAD) })
+    v.style(ui.Style { gradient: .Some(fade), opacity: if shown { 1.0 } else { 0.001 }, pad: ui.Insets.xy(player_inset(v.width()), BAR_PAD) })
 }
 
 const NIGHT_IN_FILM: u32 = 0x020809
@@ -1126,7 +1136,7 @@ fn sounds(p: Player, mut v: ui.View<Msg>) { chooser(p.tongues.map({ t => (t.name
 fn qualities(a: App, mut v: ui.View<Msg>) { chooser(a.rates().map({ r => (rate_name(r), r == a.likes.quality, Msg.Quality(r)) }), mut v) }
 /// A button for each choice, with its name, whether it is on, and what it does.
 fn chooser(all: Vec<(str, bool, Msg)>, mut v: ui.View<Msg>) {
-    let lines = on_lines(mut v, all.map({ c => c.0.clone() }), v.width() - 2.0 * SIDE)
+    let lines = on_lines(mut v, all.map({ c => c.0.clone() }), player_room(v.width()))
     v.col("choices", ui.Box { gap: 8.0, align: .Center }) { mut v =>
         for (from, upto) in lines { v.row("from$from", ui.Box { w: .Hug, gap: BESIDE }) { mut v =>
             for i in from..upto {
@@ -1166,7 +1176,7 @@ fn App.split_controls(a: App, wide: f32, audio: bool, quality: bool) -> bool {
     let space = HIT + gap
     let main = space * 2.0 + TRANSPORT + gap + (if a.host.quick { PACE + gap } else { 0.0 }) + (if a.player.song { 0.0 } else { space })
     let rest = (if a.host.loud { space + LOUD_WIDTH + gap } else { 0.0 }) + (if audio { space } else { 0.0 }) + (if quality { space } else { 0.0 })
-    rest > 0.0 && main + rest > wide - SIDE * 2.0
+    rest > 0.0 && main + rest > player_room(wide)
 }
 
 const BAR_PAD: f32 = 12.0
@@ -1256,7 +1266,7 @@ const TIME_ROOM: f32 = 120.0
 /// is the time alone.
 fn preview(a: App, at: f64, mut v: ui.View<Msg>) {
     let p = a.player.previews
-    let room = v.width() - 2.0 * SIDE
+    let room = player_room(v.width())
     // The middle of the thumb, from where this row starts.
     let from = TIME_WIDTH + 12.0 + THUMB / 2.0
     let part = std.num.min(std.num.max((at / a.player.length).to_f32(), 0.0), 1.0)
@@ -1314,7 +1324,7 @@ pub const POSITION: str = "Position"
 /// Where the film is, which can be dragged. The film jumps when the pointer lets go, not before:
 /// each jump can make the server start converting from somewhere else.
 fn slider(p: Player, at: f64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let room = v.width() - 2.0 * SIDE - 2.0 * (TIME_WIDTH + 12.0)
+    let room = player_room(v.width()) - 2.0 * (TIME_WIDTH + 12.0)
     let width: f32 = if room > THUMB { room } else { THUMB }
     let part = if p.length > 0.0 { (at / p.length).to_f32() } else { 0.0 }
     let length = p.length

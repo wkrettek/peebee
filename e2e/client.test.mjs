@@ -465,7 +465,12 @@ unset('APP-1230 someone else made the account', async s => {
 })
 scenario('APP-5320 Home begins with what there is to watch', async () => {
   // Whether faults can be reported is known a little later. Nobody may press the wrong button because of it.
-  door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see(FEEDBACK, { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  door.hold(/\/Peebee\/Report$/); await home()
+  const before = await app.see('Settings', { role: 'button' }), search = await app.see('Search', { role: 'textbox' })
+  door.open(); await app.see(FEEDBACK, { role: 'button' })
+  assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  const box = c => [c.x, c.y, c.w, c.h]
+  assert.deepEqual(box(await app.see('Search', { role: 'textbox' })), box(search))
   for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
   await settings(); for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(USER)
   for (const name of ['Account', 'Server']) await app.see(name, { role: 'heading' })
@@ -1021,17 +1026,21 @@ if (CLIENT === 'web') scenario('APP-25 closing one tab saves the jump, and chang
   await until('playback to end on the server', async () => !await playing(), 5000)
   assert.deepEqual(door.log.slice(last).filter(l => l.startsWith('POST /Sessions/Playing/')), ['POST /Sessions/Playing/Stopped'])
 })
-// It takes this many ms to connect to a server that is far away. A browser may end with its last tab, before its last words are over so long a line.
-for (const far of CLIENT === 'native' ? [0, 500] : [0]) {
+// On a slow line keep the browser alive, but close the film's tab without a beforeunload prompt.
+for (const far of [0, 500]) {
   scenario(`APP-25 closing the window keeps your place${far ? ', also far from the server' : ''}`, async () => {
-    const { Id } = await movie('Long Drift'); await home(); await play('Long Drift'); door.far = far
+    const { Id } = await movie('Long Drift'); await home()
+    const other = CLIENT === 'web' && far ? await app.tab() : null
+    if (other) { await other.see('Movies', { role: 'button' }); await app.page.bringToFront() }
+    await play('Long Drift'); door.far = far
     await skipToForty(); const at = await app.position(), n = door.log.length
     // Close the tab first. Killing the whole browser skips pagehide, like a crash.
     if (CLIENT === 'web') await app.page.close()
-    app = await person.reopen()
+    app = other ?? await person.reopen()
     await until(`the server to have the place at ${at} s`, async () => {
       const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
       const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
+      if (other) assert.ok(left, 'closing the tab tells the server to stop')
       assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
       return true
     }, 10000)
@@ -1580,7 +1589,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
     await app.resize(...sizes.at(-1))
   }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  const playerSizes = CLIENT === 'web' ? [...sizes, [320, 568], [568, 320]] : sizes
+  const playerSizes = CLIENT === 'web' ? [...sizes, [280, 520], [320, 568], [568, 320]] : sizes
   for (const s of playerSizes) {
     await app.resize(...s)
     await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player')
