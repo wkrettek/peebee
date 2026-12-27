@@ -89,11 +89,22 @@ final class PeebeeTests: XCTestCase {
         see("Resume from 2:40")
         picture("4c restored")
 
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(1)
+        see("Resume from 2:40")
+        picture("4d landscape")
+        XCUIDevice.shared.orientation = .portrait
+        sleep(1)
+        see("Resume from 2:40")
         tap("Resume from 2:40")
         see("Pause", 30)
-        sleep(2)
         try checkSigns()
-        sleep(2)
+        tap("Pause")
+        see("Play")
+        picture("5b paused")
+        tap("Play")
+        see("Pause", 30)
+        sleep(4)
         picture("5 playing")
 
         // The sign-in is remembered.
