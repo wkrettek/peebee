@@ -51,7 +51,8 @@ pub enum Do {
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
     /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
     /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
-    Ready { url: str, at: f64, sound: i64, keep: bool = false }
+    /// With `hls` the server would have to convert the film: get the list of its pieces, and none of them.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false }
     Unready
     /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
     Only { urls: Vec<str> }
@@ -491,6 +492,8 @@ pub struct App {
     usual: Usual = Usual {}
     /// The socket by which the server tells what is new.
     tuned: Tuned = Tuned {}
+    /// How the server would convert the film whose page is open. Good for one Play.
+    prepared: Option<Prepared> = .None
     /// How films would be played, the starts that are kept since the app began, and the one whose turn it is.
     how: Vec<Known> = [], laid: Set<str> = Set.new(), laying: str = ""
     /// Where that one goes on. Other lists may still know an older place.
