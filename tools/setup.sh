@@ -79,7 +79,7 @@ linux_packages() {
         libxcb1-dev libxcb-cursor-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-randr0-dev \
         libxcb-render-util0-dev libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev \
         libxcb-damage0-dev libxcb-shm0-dev libxcb-xtest0-dev mpv libx11-xcb-dev libfreetype-dev libharfbuzz-dev \
-        libfontconfig-dev fonts-dejavu-core esbuild ;;
+        libfontconfig-dev fonts-dejavu-core esbuild libva-dev libdrm-dev ;;
     *) set -- ;;
   esac
   packages ffmpeg curl xz-utils clang gcc wrk "$@"

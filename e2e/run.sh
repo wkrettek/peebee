@@ -98,7 +98,7 @@ case "$what" in
   peebee) TARGET=peebee run server.test.mjs ;;
   wide) TARGET=peebee CLIENT=native run wide.test.mjs ;;
   source) run source.test.mjs ;;
-  chip) run chip.test.mjs ;;
+  chip) TARGET=peebee CLIENT=native run chip.test.mjs ;;
   jellyfin)
     case "${1:-}" in --*) exec node jellyfin.mjs "$1" ;; esac
     if [ -n "$pattern" ]; then TARGET=jellyfin run server.test.mjs; else exec node jellyfin.mjs; fi ;;
