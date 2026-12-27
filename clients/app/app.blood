@@ -11,8 +11,9 @@ pub enum Do {
     /// `within` is how many milliseconds it may take, or 0 for as long as usual. GETs with a
     /// limit look for servers. Many come at once, and none may wait for another.
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
-    /// Answer with [[Event.Awake]] in `after` milliseconds, but not while nobody can see the app: then when they can again.
-    Wake { after: u64 }
+    /// Answer with [[Event.Awake]] and the same `id` in `after` milliseconds, but not while nobody can see the app: then when
+    /// they can again. It replaces an earlier one with that `id`, which is below 2.
+    Wake { id: u64, after: u64 }
     /// Open the socket at `url`, and answer each message with [[Event.Told]] and its end with [[Event.Deaf]]. Say something at least
     /// every half a minute, as Jellyfin wants it. It replaces the one before, of which nothing more may be told. An empty
     /// `url` only ends that. Only for hosts that said they can.
@@ -75,7 +76,7 @@ pub enum Event {
     /// `status` is 0 when no answer came at all.
     Reply { id: u64, status: u64, body: str }
     /// The time of a [[Do.Wake]] is over.
-    Awake
+    Awake { id: u64 }
     /// A message that came by the socket of [[Do.Listen]].
     Told { text: str }
     /// That socket ended by itself, or didn't open.
@@ -522,7 +523,7 @@ pub fn App.hear(mut a: App, move e: Event) {
     a.moved = true
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
-        .Awake => a.awake()
+        .Awake { id } => if id == WAKE_NEWS { a.rested() } else { a.awake() }
         .Told { text } => a.told(text)
         .Deaf => a.deaf()
         .Nearby { addresses } => a.nearby(addresses)

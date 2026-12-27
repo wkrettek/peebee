@@ -86,7 +86,7 @@ fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { 
             _ => {}
         }
     }
-    if woken && r.one_in(4) { a.hear(.Awake) } else if woken { w.asleep = true }
+    if woken && r.one_in(4) { a.hear(.Awake { id: 0 }) } else if woken { w.asleep = true }
     ""
 }
 
@@ -235,7 +235,7 @@ fn Round.servers(mut r: Round) -> str needs { std.sys.Stdio } {
                 if w.asleep && r.one_in(2) {
                     w.asleep = false
                     r.tell("wake")
-                    a.hear(.Awake)
+                    a.hear(.Awake { id: 0 })
                 }
             }
             9 => {

@@ -13,7 +13,7 @@ pub fn event_in(said: str) -> Option<Event> {
     let x = v.get_view(kind) ?? nothing
     match kind {
         "Reply" => .Some(.Reply { id: whole(x, "id"), status: whole(x, "status"), body: text(x, "body") })
-        "Awake" => .Some(.Awake)
+        "Awake" => .Some(.Awake { id: whole(x, "id") })
         "Told" => .Some(.Told { text: text(x, "text") })
         "Deaf" => .Some(.Deaf)
         "Nearby" => .Some(.Nearby { addresses: listed(x, "addresses") })

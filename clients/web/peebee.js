@@ -82,6 +82,13 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) unseen = setTimeout(tune, 60000)
   else if (tuned && !socket) tune()
 })
+// What the app wants to be woken for. What is due while nobody can see the page waits until somebody can.
+const wakes = []
+function wakeUp() {
+  if (document.hidden) return
+  wakes.forEach((wake, id) => { if (wake?.due) { wakes[id] = null; hear({ Awake: { id } }) } })
+}
+document.addEventListener('visibilitychange', wakeUp)
 const jobs = {
   ...film.jobs,
   Play(data) { prepareStop(); return film.jobs.Play(data) },
@@ -99,12 +106,9 @@ const jobs = {
     } catch { status = 0 }
     hear({ Reply: { id, status, body: text } })
   },
-  Wake({ after }) {
-    setTimeout(() => {
-      if (!document.hidden) return hear('Awake')
-      const seen = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', seen); hear('Awake') } }
-      document.addEventListener('visibilitychange', seen)
-    }, after)
+  Wake({ id, after }) {
+    clearTimeout(wakes[id]?.timer)
+    const wake = wakes[id] = { timer: setTimeout(() => { wake.due = true; wakeUp() }, after) }
   },
   Listen({ url, auth }) { tuned = url && { url, auth }; tune() },
   Save({ text }) { mine = text; write('peebee.saved', text) },

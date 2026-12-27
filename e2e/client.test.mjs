@@ -53,7 +53,7 @@ class Door {
     })
     // The socket by which a server says what is new passes as it is.
     d.http.on('upgrade', (req, near, first) => {
-      if (d.shut || d.lost) return near.destroy()
+      if (d.shut || d.lost || d.mute) return near.destroy()
       const u = new URL(target), up = request({ host: u.hostname, port: u.port, path: req.url, headers: req.headers })
       up.on('error', () => near.destroy()); up.on('response', r => { near.end(`HTTP/1.1 ${r.statusCode} No\r\nContent-Length: 0\r\n\r\n`); r.resume() })
       up.on('upgrade', (r, far, rest) => {
@@ -82,7 +82,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
+  mend() { this.shut = this.lost = this.mute = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -172,6 +172,9 @@ scenario('APP-2861 APP-2862 what comes or goes at the server shows on the open p
     const n = door.lines; door.lost = true; door.line.destroy(); add('Third Wave'); await scan(api, 'the third film', known('Third Wave')); door.lost = false; await until('the socket again', () => door.lines > n, 15000); await app.see('Third Wave', { role: 'button', ms: SLOW })
     // Whoever signs out hears nothing any more.
     const line = door.line; await app.click('Back', 'button'); await out(); await until('it to end', () => line.destroyed, 5000)
+    // Something comes before the socket could be opened for the first time.
+    door.mute = true; await home(); await library('News'); await app.see('Third Wave', { role: 'button' }); add('Fourth Wave'); await look(); await scan(api, 'the fourth film', known('Fourth Wave')); assert.equal(await app.find('Fourth Wave'), undefined)
+    door.mute = false; await app.see('Fourth Wave', { role: 'button', ms: SLOW + 10000 })
   } finally { await api.del('/Library/VirtualFolders?name=News'); rmSync(dir, { recursive: true, force: true }) }
 }, 240000)
 scenario('APP-2860 a page goes on by itself when the server is back', async () => {
