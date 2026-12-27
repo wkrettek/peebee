@@ -189,7 +189,7 @@ fn rows(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.col("all", ui.Box { gap: 14.0 }) { mut v =>
             heading(mut v, "title", "Everything")
             choices(a, EVERYTHING, t, mut v)
-            if s.items.is_empty() { quiet(mut v, "none", "Nothing here matches", t) }
+            if s.items.is_empty() { quiet(mut v, "none", "No matches", t) }
             else { cards(a, "films", s.items, a.from, a.upto, a.home_lines().1, t, mut v) }
         }
     } }

@@ -110,7 +110,7 @@ fn short_button(mut v: ui.View<Msg>, key: str, label: str, short: str, move msg:
 /// A button called `label` that shows `short`. `lit` makes it stand out, and `says` is its state for a screen reader.
 fn shown_button(mut v: ui.View<Msg>, key: str, label: str, short: str, lit: bool, says: str, move msg: Msg) {
     let w = button_width(mut v, short)
-    action_face(mut v, key, label, short, says, .Fixed(w), TALL, if lit { .Primary } else { .Quiet }, move msg)
+    action_face(mut v, key, label, short, says, .Fixed(w), TALL, if lit { .Chosen } else { .Quiet }, move msg)
 }
 /// Narrower than this, a window is one of a phone.
 const NARROW: f32 = 520.0

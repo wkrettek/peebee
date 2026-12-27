@@ -191,7 +191,7 @@ function mirror(all) {
 // The app already sends dots, never the password. This makes the browser treat the box as one.
 function guard() {
   for (const e of document.querySelectorAll('input')) {
-    const secret = /^(Password|Current password|New password)|token$/.test(e.getAttribute('aria-label') ?? '')
+    const secret = /^Password| (password|token)$/.test(e.getAttribute('aria-label') ?? '')
     if (secret && e.type !== 'password') { e.type = 'password'; e.autocomplete = 'off' }
     if (e.getAttribute('aria-label') === 'Name') e.autocomplete = 'username'
   }

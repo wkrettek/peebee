@@ -1,20 +1,38 @@
-/// All that isn't watching, behind one button on Home.
+/// Personal actions and, for administrators, server settings.
 namespace peebee.app
 
 fn settings(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("settings", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
         top(a, "Settings", mut v)
         note(a, t, mut v)
-        v.scroll("list", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
-            // So that somebody at a shared computer sees whose password it is.
-            quiet(mut v, "me", "Signed in as ${a.me.name}", t)
-            button(mut v, "password", "Change password", .EditPassword)
-            button(mut v, "out", "Sign out", .SignOut)
+        v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: if low(mut v) { 4.0 } else { 8.0 }, align: .Center }) { mut v =>
+            settings_heading(mut v, "me", "Account", a.me.name, t)
+            door(mut v, "password", "Change password", "", "", t, .EditPassword)
+            door(mut v, "out", "Sign out", "", "", t, .SignOut)
             if a.me.admin {
-                quiet(mut v, "server", "This server, for everybody", t)
-                button(mut v, "people", "People", .OpenPeople)
-                button(mut v, "add", "Add library", .NewLibrary)
-                button(mut v, "plugins", "Plugins", .OpenPlugins)
+                settings_heading(mut v, "server", "Server", "", t)
+                door(mut v, "people", "Users", "", "", t, .OpenPeople)
+                door(mut v, "add", "Add library", "", "", t, .NewLibrary)
+                door(mut v, "plugins", "Plugins", "", "", t, .OpenPlugins)
+            }
+        } }
+    }
+}
+
+/// Keep the signed-in name beside Account, especially on a shared device.
+fn settings_heading(mut v: ui.View<Msg>, key: str, title: str, name: str, t: ui.Theme) {
+    let pad = ui.Insets { left: 4.0, right: 4.0, top: if low(mut v) { 0.0 } else { 12.0 }, bottom: 0.0, specified: true }
+    let font = ui.Font.sized(if low(mut v) { 14.0 } else { 18.0 }, ui.FACE_SEMIBOLD)
+    v.row(key, ui.Box { max_w: SHEET, align: .Center, pad }) { mut v =>
+        say(mut v, "title", title, ui.Style { font, color: .Some(t.text) })
+        v.describe(0, HEADING)
+        if !name.is_empty() {
+            v.space()
+            let small = ui.Font.sized(14.0, ui.FACE_MEDIUM)
+            let room = sheet_room(mut v) - width(mut v, title, font) - 24.0
+            let lines = wrap(mut v, name, small, room, name.len() + 1)
+            v.col("user", ui.Box { w: .Hug, align: .End }) { mut v =>
+                for n in 0..lines.len() { say(mut v, "name-$n", lines[n], ui.Style { font: small, color: .Some(t.muted) }) }
             }
         }
     }

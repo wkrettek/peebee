@@ -202,7 +202,13 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | File in `clients/app/` | Owns |
 |---|---|
 | `app.blood` | the state, messages, requests and what each answer changes |
-| `draw.blood` | the page around every screen, the sign-in screen and home |
+| `draw.blood` | the page around each screen and the sign-in screen |
+| `buttons.blood`, `rows.blood` | buttons and their layout, list rows, switches and empty screens |
+| `home.blood` | Continue watching, Recently added and Everything |
+| `settings.blood` | account and server settings |
+| `people.blood`, `add_person.blood`, `remove_person.blood`, `password.blood` | users, permissions and passwords |
+| `plugins.blood` | installed plugins and their switches |
+| `report.blood` | feedback and its delivery status |
 | `choices.blood` | sorting a library, and showing only part of it |
 | `find.blood` | finding the server, and making sure that the saved sign-in only goes to its own |
 | `secret.blood` | the password box |
@@ -210,9 +216,11 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 | `told.blood` | reads what a host says as JSON, in far less code than `std.Json` makes |
 | `item.blood` | films, shows and episodes, the lists they come in, and changes to them |
 | `setup.blood` | the first account, and adding a library |
-| `browse.blood` | library, search, film and show screens, and posters |
+| `browse.blood` | libraries, search, posters and keyboard navigation |
+| `detail.blood`, `page.blood` | films, shows, seasons and episodes |
 | `lists.blood` | playlists and collections |
-| `player.blood` | the player (issue 10) |
+| `player.blood` | playback, subtitles, seeking and stream choices |
+| `symbols.blood` | player icons, labels and hover hints |
 
 | File in `clients/native/` | Owns |
 |---|---|
