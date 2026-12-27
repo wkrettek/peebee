@@ -398,7 +398,9 @@ fn App.media(mut a: App, now: Playback, at: f64) {
         if a.player.direct || a.player.repacked && !a.player.encoded {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
-            if a.player.direct { a.player.converted = true } else { a.player.encoded = true }
+            // Jellyfin's streams with the film's own picture don't begin where their list says, so no jump finds its place.
+            if !a.player.direct || !a.ours { a.player.encoded = true }
+            if a.player.direct { a.player.converted = true }
             a.player.started = false
             a.ask_stream()
         } else { a.cannot_play() }
