@@ -174,7 +174,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
             url = l.pieces[n].url.clone()
             let byte = o.block * peebee.film.BLOCK + got
             if skip == 0 && l.film == o.film && !l.marks.any({ m => m.byte == byte }) {
-                let rate = if l.follows { l.rate.next(most_of(url), l.pieces[n].at_us - l.watched, std.sys.Clock.now()) } else { 0 }
+                let rate = if url.contains("&Follows=1") { l.rate.next(most_of(url), l.pieces[n].at_us - l.watched, std.sys.Clock.now()) } else { 0 }
                 let before = l.marks.find_index({ m => m.piece + 1 == n && m.byte >= from && m.byte < byte })
                 l.marks.push(Mark { piece: n, byte, rate, joined: before is .Some(b) && l.marks[b].rate != rate })
             }
@@ -242,7 +242,7 @@ fn read_pieces(move first: Order, stretch: u64, start: u64, orders: std.sync.Cha
         wait = std.num.min(wait * 2, LONGEST_MS)
     }
 }
-fn came(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, bytes: u64, ns: u64) { if bytes >= ENOUGH { std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film && l.follows { l.rate.came(bytes, ns) } }) } }
+fn came(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, bytes: u64, ns: u64) { if bytes >= ENOUGH { std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.rate.came(bytes, ns) } }) } }
 /// The film ends before block `o` of its stretch.
 fn ends(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order, stretch: u64) { std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.over = .Some((o.block, (stretch + 1) * APART)) } }) }
 

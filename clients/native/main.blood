@@ -204,8 +204,6 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     // The system asks a window to close with a signal, when the person logs out for example.
     let last_call = if std.sys.Signals.poll_fd(signals) is .Some(f) { window.watch_fd(f.raw_fd()) } else { Option<ui.FdWake>.None }
     let film = Own { trace: std.sys.Env.var("PEEBEE_TRACE") == .Some("1") }
-    // Until the switch for what is experimental is there (#320).
-    film.supply.follows = std.sys.Env.var("PEEBEE_FOLLOW") == .Some("1")
     let hold = Hold {}
     let keys = Bus {}
     keys.greet()
