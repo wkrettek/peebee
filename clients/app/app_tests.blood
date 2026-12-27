@@ -44,7 +44,7 @@ test "signing in sends the name and password, then keeps only the token" {
     a.hear(.Reply { id, status: 200, body: WELCOME })
     assert a.screen() == .Home && a.pass.value == ""
     let saved = ""
-    for d in a.take() { if d is .Save { text } { saved = text.clone() } }
+    for d in a.take() { if d is .Save { text, .. } { saved = text.clone() } }
     assert saved == r#"{"server":"http://s","token":"tok","user":"u1","name":"fin","admin":false,"id":""}"#
 }
 

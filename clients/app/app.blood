@@ -14,8 +14,8 @@ pub enum Do {
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
     LookAround
-    /// Remember `text` until the next start, readable only by this user.
-    Save { text: str }
+    /// Replace the private session file. On sign-out also clear the poster cache.
+    Save { text: str, clear_posters: bool = false }
     /// Forget what was saved.
     Forget
     /// Remember `text` until the next start, whoever is signed in. It says nothing about anyone.
@@ -407,8 +407,8 @@ pub struct App {
     lost: Option<Lost> = .None, returning: Option<Lost> = .None
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
-    /// How many cards fit side by side.
-    across: u64 = 1
+    /// How many cards fit side by side and the width of the picture to ask for.
+    across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
     wide: u64 = 1, more: bool = false, wholly: bool = false
     /// Set while the list has to go to its end once all films are in.
@@ -468,16 +468,14 @@ pub fn App.start(move host: Host) -> App {
     if a.asks_server() { a.servers = servers_in(a.host.saved) }
     if !a.servers.saved.is_empty() {
         a.use_server(a.servers.saved[0].profile.clone())
-        if !a.signed_in() {
-            if a.servers.saved.len() > 1 { a.open_servers() } else { a.inspect(a.me.server.clone()) }
-        }
+        if !a.signed_in() { a.inspect(a.me.server.clone()) }
     } else if !a.asks_server() && saved_in(a.host.saved) is .Some(s) && !s.token.is_empty() {
         a.use_server(s.clone())
     } else {
         a.screens = [.SignIn]
         a.aim = a.empty_box() ?? ui.Id.none()
         // The web client knows its server, so it can see at once whether anyone has set it up.
-        if a.asks_server() { a.look_around() } else { a.ask_about() }
+        if a.asks_server() { a.open_servers() } else { a.ask_about() }
     }
     a
 }
@@ -648,12 +646,13 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
         .Welcome => [("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty()), ("again", a.again.value.is_empty())]
         _ => []
     }
-    let form = ui.key(if a.screen() is .Welcome { "welcome" } else { "sign-in" }).child("in").child("form")
+    let page = if a.screen() is .Welcome { ui.key("welcome") } else { a.sign_in_list() }
+    let form = page.child("in").child("form")
     for (key, empty) in boxes { if empty { return .Some(form.child(key)) } }
     .None
 }
 
-fn App.reset_account(mut a: App, note: str) {
+fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -686,7 +685,9 @@ fn App.reset_account(mut a: App, note: str) {
     a.keep_pictures([])
     a.search.set("")
     a.found_for = ""
-    a.waiting = []
+    // An independent logout must finish even if another saved server is chosen right away.
+    // Only the first Add server form shares the chooser's public requests for nearby names.
+    a.waiting.retain { w => w.want is .CheckLogout { .. } || keep_near && w.want is .Probe { round: 0, .. } }
     a.turn = []
     a.held = []
     a.known = false
@@ -711,12 +712,15 @@ fn App.reset_account(mut a: App, note: str) {
 }
 
 fn App.leave(mut a: App, note: str) {
-    a.reset_account(note)
-    a.todo.push(.Forget)
-    if a.asks_server() && a.servers.index(a.me.server).is_some() {
-        a.remember()
-        if a.servers.saved.len() > 1 && note.is_empty() { a.open_servers() }
-    } else { a.look_around() }
+    a.reset_account(note, false)
+    if a.asks_server() && a.servers.index(a.me.server) is .Some(n) {
+        a.servers.saved[n].profile = a.me.clone()
+        a.save_servers(true)
+        a.servers.open = false
+    } else {
+        a.todo.push(.Forget)
+        a.look_around()
+    }
 }
 
 fn App.sign_in(mut a: App) {
@@ -736,6 +740,7 @@ fn App.sign_in(mut a: App) {
     // Pressed twice, only the last one counts. Or the first answer signs in, and the second one does it again
     // later, wherever the person is by then.
     a.waiting.retain { w => !(w.want is .SignIn) }
+    a.held.retain { w => !(w.want is .SignIn) }
     if a.asks_server() && parts_of(a.server.value).port.is_empty() && a.me.server != a.picked {
         a.hunt_for(.SignIn, a.server.value, "")
         a.note = "Finding server…"
@@ -983,9 +988,12 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SwitchServer => if a.asks_server() { a.open_servers() }
         .Back if a.servers.open => {
             if !a.servers.removing.is_empty() { a.servers.removing = "" }
-            else { a.servers.open = false }
+            else {
+                a.servers.open = false
+                if a.screen() is .SignIn { a.aim = a.empty_box() ?? ui.Id.none() }
+            }
         }
-        .AddServer => if a.servers.open { a.change_server() }
+        .AddServer => if a.servers.open { a.change_server(a.servers.saved.is_empty()) }
         .PickServer(address) => if a.servers.open { a.pick_server(address) }
         .RemoveServer(address) => if a.servers.open && a.servers.index(address).is_some() { a.servers.removing = address }
         .ConfirmServer(address) => if a.servers.open { a.remove_server(address) }

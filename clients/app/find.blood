@@ -196,16 +196,17 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
         .Offer => a.nobody_there()
         .Moved => {
             // Wherever it is, it has to be the same one.
-            let same = a.found.find_index({ f => f.id == a.me.id })
+            let same = a.found.find_index({ f => a.servers.matches(a.me, f) })
             if same is .Some(n) {
-                a.servers.saved.retain { s => s.profile.server != a.me.server }
+                if a.servers.index(a.me.server) is .Some(old) {
+                    a.servers.saved[old].profile.server = a.found[n].address.clone()
+                    a.servers.saved[old].title = a.found[n].name.clone()
+                    a.servers.saved[old].version = a.found[n].version.clone()
+                }
                 a.me.server = a.found[n].address.clone()
                 a.server.set(a.me.server)
                 a.picked = a.me.server.clone()
                 a.remember()
-                a.servers.saved[0].title = a.found[n].name.clone()
-                a.servers.saved[0].version = a.found[n].version.clone()
-                a.save_servers()
                 a.trust()
             } else {
                 a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
@@ -255,7 +256,7 @@ fn App.checked(mut a: App, status: u64, body: str) {
     let got = server_in(a.me.server, status, body)
     a.stranger = false
     if got is .Some(f) {
-        if f.id == a.me.id {
+        if a.servers.matches(a.me, f) {
             a.inspected(a.me.server.clone(), status, body)
             return a.trust()
         }

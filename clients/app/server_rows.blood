@@ -16,6 +16,45 @@ fn ServerState.words(s: ServerState) -> str {
     if s.user.is_empty() { "" } else { "Signed in as ${s.user}" }
 }
 
+/// Keep the parts of a long address together when the next line has room.
+fn address_lines(mut v: ui.View<Msg>, address: str, room: f32) -> Vec<str> {
+    let all = wrap(mut v, address, ADDRESS_FONT, room, address.len() + 1)
+    for n in 1..all.len() {
+        let start = all[n - 1]
+        for mark in ["/", ".", ":", "-"] {
+            if (try start.rfind(mark)) is .Ok(at) && at > 7 {
+                if at + 1 == start.len() { break }
+                let next = "${start[at + 1..]}${all[n]}"
+                if width(mut v, next, ADDRESS_FONT) <= room {
+                    all[n - 1] = start[..at + 1].clone()
+                    all[n] = next
+                    break
+                }
+            }
+        }
+    }
+    all
+}
+
+fn address_text(mut v: ui.View<Msg>, address: str, room: f32, t: ui.Theme) {
+    let all = address_lines(mut v, address, room)
+    v.col("address", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        for n in 0..all.len() { say(mut v, "line-$n", all[n], ui.Style { color: .Some(t.muted), font: ADDRESS_FONT }) }
+    }
+}
+
+/// The name and address are the destination of this sign-in. Leave the full width to the address.
+fn destination(a: App, f: Found, t: ui.Theme, mut v: ui.View<Msg>) {
+    let room = std.num.min(v.width() - 2.0 * EDGE, FORM_W)
+    v.col("destination", ui.Box { gap: 4.0 }) { mut v =>
+        lines(mut v, "server-is", f.name, SERVER_FONT, room)
+        address_text(mut v, f.place(), room, t)
+        if a.servers.offline.contains(f.address) {
+            say(mut v, "offline", "Can’t reach this server", ui.Style { color: .Some(paint(0xff91a3)), font: ADDRESS_FONT })
+        }
+    }
+}
+
 /// A single focus stop draws its own lines. Leave room for the icon and the arrow at either end.
 /// On a narrow screen the address gets more room by dropping the arrow first, then the icon.
 fn server_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, mut v: ui.View<Msg>, move choose: Msg) {
@@ -26,7 +65,7 @@ fn server_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, m
     let address = f.place()
     let status = state.words()
     let names = wrap(mut v, title, SERVER_FONT, inside, title.len() + 1)
-    let addresses = wrap(mut v, address, ADDRESS_FONT, inside, address.len() + 1)
+    let addresses = address_lines(mut v, address, inside)
     let details = wrap(mut v, status, ADDRESS_FONT, inside, status.len() + 1)
     let extra = if status.is_empty() { 0 } else { details.len() }
     let high = 62.0 + (names.len() + addresses.len() - 2 + extra).to_f32() * 21.0
@@ -78,6 +117,58 @@ fn saved_option(a: App, f: Found, state: ServerState, room: f32, t: ui.Theme, mu
     }
 }
 
+/// Back on a server screen stays visible, independently of the controls that fade away in the player.
+fn server_back(a: App, t: ui.Theme, mut v: ui.View<Msg>, move msg: Msg) {
+    let face = v.style(ui.Style {
+        color: .Some(ui.Color.clear()), bg: .Some(t.surface), corners: .Circle
+        hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08))
+        pressed_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.15))
+        focus_for: v.scope_id().child("back").child("open")
+    })
+    v.stack("back", ui.Box { w: .Fixed(HIT), h: .Fixed(HIT) }) { mut v =>
+        v.button_box("open", "Back", .Fill, .Fill, face, move msg)
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.stack("arrow", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0) }) { mut v =>
+                v.canvas_static("ink", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
+                    for line in player_mark(RETURN) {
+                        let pen = ui.canvas.StrokeStyle { width: line[0], ink: t.text, caps: ui.CAP_ROUND }
+                        let n: u64 = 3
+                        while n + 1 < line.len() {
+                            c.line(ui.canvas.Pt.new(line[n - 2], line[n - 1]), ui.canvas.Pt.new(line[n], line[n + 1]), pen)
+                            n += 2
+                        }
+                    }
+                }
+                v.decorative()
+                if a.host.overlays { v.surface("sign", MARK + RETURN, .Fill, .Fill) }
+            }
+        }
+    }
+}
+
+/// Keep Add server above the results. A nearby server may turn up while someone is pressing it.
+fn server_heading(a: App, room: f32, mut v: ui.View<Msg>) {
+    let title = "Choose a server"
+    let add = "Add server"
+    let wide = button_width(mut v, add)
+    if 40.0 + width(mut v, title, TITLE_FONT) + 3.0 * BESIDE + wide <= room {
+        v.row("head", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+            logo(a, mut v, "logo", 40.0)
+            heading(mut v, "title", title)
+            v.space()
+            action_button(mut v, "add", add, .Fixed(wide), HIT, .Primary, .AddServer)
+        }
+    } else {
+        v.col("head", ui.Box { gap: BESIDE }) { mut v =>
+            v.row("name", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+                logo(a, mut v, "logo", 40.0)
+                heading(mut v, "title", title)
+            }
+            wide_button(mut v, "add", add, .AddServer)
+        }
+    }
+}
+
 /// A list can be longer than the window. Keep its way back above it and the two groups clearly named.
 fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = std.num.min(v.width() - 2.0 * EDGE, SERVER_W)
@@ -86,17 +177,14 @@ fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     if back { v.key(.Escape, ui.Mods {}, .Back) }
     list_keys(a, mut v)
     v.col("choose-server", ui.Box { h: .Fill, style: page, gap: BESIDE }) { mut v =>
-        if back { button(mut v, "back", "Back", .Back) }
+        if back && address.is_empty() { server_back(a, t, mut v, .Back) }
         v.scroll("list", ui.Box { h: .Fill }) { mut v => v.col("in", MIDDLE) { mut v =>
             v.col("menu", ui.Box { w: .Fixed(room), gap: BESIDE }) { mut v =>
                 if !address.is_empty() {
                     confirm_server(a, room, mut v)
                     return
                 }
-                v.row("head", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-                    logo(a, mut v, "logo", 40.0)
-                    heading(mut v, "title", "Choose a server")
-                }
+                server_heading(a, room, mut v)
                 if !a.servers.saved.is_empty() {
                     settings_heading(mut v, "saved", "Saved servers", "", t)
                     for s in a.servers.saved {
@@ -118,8 +206,6 @@ fn choose_server(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-                v.spacer("before", .Fill, .Fixed(4.0))
-                wide_button(mut v, "add", "Add server", .AddServer)
             }
         } }
     }
@@ -133,13 +219,13 @@ fn confirm_server(a: App, room: f32, mut v: ui.View<Msg>) {
     let f = saved.entry()
     heading(mut v, "title", "Remove server?")
     lines(mut v, "name", f.name, SERVER_FONT, room)
-    lines(mut v, "address", f.place(), ADDRESS_FONT, room)
+    address_text(mut v, f.place(), room, look())
     let words = if saved.profile.token.is_empty() { "This removes the server from this device. Its libraries and users stay unchanged." }
         else { "This device will sign out of this server and forget its address. Its libraries and users stay unchanged." }
     lines(mut v, "what", words, ui.Font.sized(15.0, ui.FACE_REGULAR), room)
-    let wide = button_width(mut v, "Remove server")
+    v.spacer("before", .Fill, .Fixed(4.0))
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
         action_button(mut v, "cancel", "Cancel", .Fill, 44.0, .Quiet, .Back)
-        action_button(mut v, "remove", "Remove server", .Fixed(wide), 44.0, .Quiet, .ConfirmServer(address.clone()))
+        action_button(mut v, "remove", "Remove server", .Fill, 44.0, .Quiet, .ConfirmServer(address.clone()))
     }
 }

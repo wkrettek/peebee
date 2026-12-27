@@ -143,8 +143,12 @@ class Native extends Client {
     await until('the window', async () => { await c.check(); return (await c.controls()).length > 0 }, 20000)
     c.win = execFileSync('xdotool', ['search', '--onlyvisible', '--pid', `${c.proc.pid}`], { env: c.env }).toString().trim().split('\n').at(-1)
     c.x11('windowmove', c.win, '0', '0'); c.x11('windowfocus', c.win)
-    // A window has no saved server on its first start, so the tests give it one, as a person would.
-    if (await c.find('Server', 'textbox')) await c.fill('Server', url)
+    // The tests give a new window their server. An empty URL leaves the first screen as it is.
+    if (url && await c.find('Add server', 'button')) {
+      await c.click('Add server', 'button')
+      await c.see('Server', { role: 'textbox' })
+    }
+    if (url && await c.find('Server', 'textbox')) await c.fill('Server', url)
     return c
   }
   x11(...args) { execFileSync('xdotool', args.map(String), { env: this.env, stdio: 'ignore' }) }

@@ -249,25 +249,34 @@ fn App.busy_first(a: App) -> bool { a.found.len() > 2 || a.near.len() > 2 }
 
 const FORM_W: f32 = 360.0
 
+fn App.sign_in_list(a: App) -> ui.Id {
+    if a.asks_server() { ui.key("login").child("sign-in") } else { ui.key("sign-in") }
+}
+
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.key(.Enter, ui.Mods {}, .Enter)
+    if !a.asks_server() { return sign_in_form(a, t, page, mut v) }
+    // The way back to the other servers stays above the form, also while it scrolls.
+    v.key(.Escape, ui.Mods {}, .SwitchServer)
+    v.col("login", ui.Box { h: .Fill, style: page }) { mut v =>
+        server_back(a, t, mut v, .SwitchServer)
+        sign_in_form(a, t, v.style(ui.Style {}), mut v)
+    }
+}
+
+fn sign_in_form(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
+    let high = v.height() - 2.0 * EDGE - (if a.asks_server() { HIT } else { 0.0 })
     v.scroll("sign-in", ui.Box { h: .Fill, style: page }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
-        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 8.0 }) { mut v =>
-            brand(a, "Peebee", mut v)
+        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: high, justify: .Center, gap: 8.0 }) { mut v =>
+            let selected = a.servers.index(a.me.server)
+            let adding = a.asks_server() && selected.is_none()
+            brand(a, if adding { "Add server" } else if selected.is_some() { "Welcome back" } else { "Peebee" }, mut v)
             if a.asks_server() {
-                if a.servers.index(a.me.server) is .Some(n) {
-                    let f = a.servers.saved[n].entry()
-                    let room = std.num.min(v.width() - 2.0 * EDGE, FORM_W)
-                    lines(mut v, "server-is", f.name, SERVER_FONT, room)
-                    lines(mut v, "where", f.place(), ADDRESS_FONT, room)
-                    if a.servers.offline.contains(f.address) { quiet(mut v, "offline", "Can’t reach this server", t) }
-                } else {
+                if selected is .Some(n) { destination(a, a.servers.saved[n].entry(), t, mut v) }
+                else {
                     caption(mut v, "server-is", "Server", t)
                     v.text_field("server", "Server", a.server, field(a.server, t, mut v), { move c => .Server(move c) })
                     servers(a, t, mut v)
-                }
-                if !a.servers.saved.is_empty() {
-                    action_button(mut v, "switch", "Switch server", .Fill, 40.0, .Quiet, .SwitchServer)
                 }
             }
             caption(mut v, "name-is", "Name", t)
@@ -284,6 +293,7 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 /// Servers to choose from: those that a search found, or else those near this computer. The Tab key only goes
 /// to what is in the window, so the rest is behind a button and not further down.
 fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    if a.found.is_empty() && !a.servers.saved.is_empty() { return }
     let list = if a.found.is_empty() { a.near } else { a.found }
     if a.hunting || list.is_empty() { return }
     let room = std.num.min(v.width() - 2.0 * EDGE, FORM_W)

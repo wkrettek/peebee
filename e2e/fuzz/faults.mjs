@@ -3,7 +3,7 @@
 // In each round several users change things, and films come and go, while the disk is full, broken, read-only or out of file handles. Then it
 // works again. After a request that was answered with success, the change is there, now and after a restart. After one
 // that failed, it may be there or not, but a restart changes nothing. The server never stops by itself.
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Api, MEDIA, PASS, addLibrary, finishSetup, scan, sleep } from '../lib.mjs'
@@ -31,7 +31,20 @@ const people = [{ name: 'fin', pass: [PASS], api: admin, owner: true }]
 const put = (r, k, v) => { if (r.status < 300) sure(k, v); else unsure(k, v) }
 /// Films that come and go. Nobody watches them, because their places change.
 const coming = () => readdirSync(films).filter(n => n.startsWith('New ')).sort(), clip = join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), done = text => [{ status: 200 }, text]
+/// Playlists and collections by their IDs, with what is in them. Of one that was changed while it failed nothing is known until it is read.
+const lists = new Map(), entries = async (p, id) => (await p.api.get(`/Playlists/${id}/Items?userId=${p.api.userId}`)).json?.Items, mine = p => [...lists].filter(([, l]) => l.owner === p && l.kind === 'list')
+const relist = (r, id, now) => { const l = lists.get(id); if (r.status < 300) sure(`${l.owner.name} list ${id}`, now.join()); else unsure(`${l.owner.name} list ${id}`, now.join()) }
+// A plugin with one setting. Its files are written beside the database.
+const plug = join(server.dir, 'plugins/note'); mkdirSync(plug, { recursive: true }); writeFileSync(join(plug, 'plugin.toml'), 'name = "Note"\nversion = "1"\napi = 1\nwants = ["user.added"]\n[setting.v]\ndefault = ""\n'); writeFileSync(join(plug, 'main.lua'), 'function on.user_added(e) log(settings.v) end')
+const note = (await admin.get('/Plugins')).json.find(p => p.Name === 'Note').Id
 const STEPS = {
+  'list made': async p => { const ids = items.filter(() => below(3) === 0).map(i => i.id), r = await p.api.post('/Playlists', { Name: `L${made++}`, Ids: ids, UserId: p.api.userId }); if (r.status < 300) { lists.set(r.json.Id, { owner: p, kind: 'list' }); relist(r, r.json.Id, ids) } return [r, `${r.json?.Id?.slice(0, 6)} ${ids.length}`] },
+  'list more': async p => { const [id] = pick(mine(p)) ?? []; if (!id) return; const was = (await entries(p, id))?.map(i => i.Id), i = pick(items); if (!was) return; const r = await p.api.post(`/Playlists/${id}/Items?ids=${i.id}&userId=${p.api.userId}`); relist(r, id, [...was, i.id]); return [r, `${id.slice(0, 6)} ${i.id.slice(0, 6)}`] },
+  'list less': async p => { const [id] = pick(mine(p)) ?? []; if (!id) return; const was = await entries(p, id); if (!was?.length) return; const out = pick(was), r = await p.api.del(`/Playlists/${id}/Items?entryIds=${out.PlaylistItemId}`); relist(r, id, was.filter(i => i.PlaylistItemId !== out.PlaylistItemId).map(i => i.Id)); return [r, `${id.slice(0, 6)} ${out.Id.slice(0, 6)}`] },
+  'list goes': async p => { const [id] = pick(mine(p)) ?? []; if (!id) return; const r = await p.api.del(`/Items/${id}`), k = `${p.name} list ${id}`; if (r.status < 300) sure(k, 'gone'); else unsure(k, 'gone'); return [r, id.slice(0, 6)] },
+  describe: async () => { const i = pick(items), v = `about ${made++}`, r = await admin.post(`/Items/${i.id}`, { ...await admin.item(i.id), Overview: v }); put(r, `about ${i.id}`, v); return [r, `${i.id.slice(0, 6)} ${v}`] },
+  plugin: async () => { const v = `v${made++}`, r = await admin.post(`/Plugins/${note}/Configuration`, { v }); put(r, 'plugin v', v); return [r, v] },
+  'plugin on': async () => { const on = below(2) === 1, r = await admin.post(`/Plugins/${note}/1/${on ? 'Enable' : 'Disable'}`); put(r, 'plugin on', on ? 'Active' : 'Disabled'); return [r, `${on}`] },
   // Long enough for a scan to run into what fails.
   wait: async () => { await sleep(1500); return done('') },
   'film comes': async () => { const n = `New ${made++} (2001)`; mkdirSync(join(films, n)); copyFileSync(clip, join(films, n, `${n}.mp4`)); return done(n) },
@@ -46,13 +59,16 @@ const STEPS = {
   password: async () => { const p = pick(people.filter(p => !p.owner && p.id)); if (!p) return; const pass = `pw-${made++}`, r = await admin.post(`/Users/Password?userId=${p.id}`, { NewPw: pass }); p.pass = r.status < 300 ? [pass] : [...p.pass, pass]; if (r.status < 300) p.api = undefined; return [r, `${p.name} ${pass}`] },
   'sign in': async () => { const p = pick(people.filter(p => !p.owner)); if (!p) return; const pass = p.pass.at(-1), r = await new Api(server.url, `d-${p.name}`).signIn(p.name, pass); if (r.status === 200) { p.api = new Api(server.url, `d-${p.name}`, r.json.AccessToken, r.json.User.Id); p.pass = [pass] } else if (r.status === 401 && p.pass.length === 1) find(`${p.name} can't sign in with the right password`); return [r, `${p.name} ${pass}`] },
   'sign out': async () => { const p = pick(people.filter(p => !p.owner && p.api)); if (!p) return; const old = p.api, r = await old.post('/Sessions/Logout'); if (r.status < 300) { sure(`token ${old.token}`, false); p.api = undefined } else p.api = undefined; return [r, p.name] },
-  remove: async () => { const p = pick(people.filter(p => !p.owner && p.id)); if (!p || people.length < 4) return; const r = await admin.del(`/Users/${p.id}`); put(r, `user ${p.name}`, false); if (r.status < 300) { people.splice(people.indexOf(p), 1); for (const k of [...know.keys()]) if (k.startsWith(`${p.name} `)) know.delete(k) } return [r, p.name] },
+  remove: async () => { const p = pick(people.filter(p => !p.owner && p.id)); if (!p || people.length < 4) return; const r = await admin.del(`/Users/${p.id}`); put(r, `user ${p.name}`, false); if (r.status < 300) { people.splice(people.indexOf(p), 1); for (const k of [...know.keys()]) if (k.startsWith(`${p.name} `)) know.delete(k); for (const [id, l] of [...lists]) if (l.owner === p) lists.delete(id) } return [r, p.name] },
 }
 /// All that the server says now, by the same names as in `know`.
 async function told() {
-  const out = new Map(), users = (await admin.get('/Users')).json; for (const u of users) out.set(`user ${u.Name}`, true)
+  const out = new Map(); out.set('plugin v', (await admin.get(`/Plugins/${note}/Configuration`)).json?.v); out.set('plugin on', (await admin.get('/Plugins')).json?.find(p => p.Id === note)?.Status)
+  for (const i of items) out.set(`about ${i.id}`, (await admin.item(i.id)).Overview)
+  const users = (await admin.get('/Users')).json; for (const u of users) out.set(`user ${u.Name}`, true)
   for (const p of people) {
     if (!p.api) continue
+    for (const [id, l] of lists) if (l.owner === p) { const r = await p.api.get(`/Playlists/${id}/Items?userId=${p.api.userId}`); out.set(`${p.name} list ${id}`, r.status === 404 ? 'gone' : r.json?.Items?.map(i => i.Id).join()) }
     const me = await p.api.get('/Users/Me'); out.set(`token ${p.api.token}`, me.status === 200); if (me.status !== 200) continue
     out.set(`${p.name} language`, me.json.Configuration.AudioLanguagePreference)
     out.set(`${p.name} app`, (await p.api.get(`/DisplayPreferences/usersettings?userId=${p.api.userId}&client=f`)).json?.CustomPrefs?.v)

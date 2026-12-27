@@ -65,15 +65,22 @@ fn part(bytes: Vec<u8>, at: u32, len: u32) -> str {
 
 test "the sign-in screen reads out its boxes and never the password" {
     let a = App.start(Host { server: "", client: "", device: "", device_id: "", version: "", saved: "" })
-    a.pass.set("hunter2")
     let w = ui.Scene.open<Msg>(64, 800.0, 600.0)
     let sh = ui.FakeShell {}
+    let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
+    let first = seen(w)
+    assert first.any({ s => s.role == "heading" && s.name == "Choose a server" })
+    assert first.any({ s => s.role == "button" && s.name == "Add server" })
+    assert !first.any({ s => s.role == "textbox" })
+    let _ = on(mut a, .AddServer, ui.Cmds.new<Msg>())
+    w.invalidate()
+    a.pass.set("hunter2")
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
     let all = seen(w)
     let names: Vec<str> = []
     for s in all { if s.role == "textbox" || s.role == "button" { names.push(s.name.clone()) } }
-    assert names == ["Server", "Name", "Password", "Sign in"]
-    assert all.any({ s => s.role == "heading" && s.name == "Peebee" })
+    assert names == ["Back", "Server", "Name", "Password", "Sign in"]
+    assert all.any({ s => s.role == "heading" && s.name == "Add server" })
     let text = std.json.encode<Vec<Seen>>(all)
     assert !text.contains("hunter2") && text.contains("•••••••")
     for s in all { assert s.w > 0.0 && s.h > 0.0 && s.x >= 0.0 && s.y >= 0.0 }

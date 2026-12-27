@@ -35,6 +35,16 @@ It is in the menu as Peebee. From a terminal, it is
 
 If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
 
+## Choose a server
+
+On the first start, choose a nearby server. If yours is missing, choose **Add server** and enter
+its address. Once you sign in, Peebee remembers the server and opens it next time.
+
+Use **Settings** → **Switch server** to go to another server. Each keeps its own sign-in.
+**Sign out** keeps the server and your name. From the sign-in page, use the arrow at the top
+left or press Escape to go back to the list. **Remove** forgets that server on this device and
+signs you out of it if it can be reached. Its libraries stay where they are.
+
 ## Report a playback problem
 
 The easiest way is "Give feedback" in the app, or F8. If the app doesn't open, or for more detail, check the [open issues](https://github.com/wkrettek/peebee/issues) for the same problem or
