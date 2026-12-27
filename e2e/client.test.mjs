@@ -930,8 +930,11 @@ scenario('APP-24 resuming starts in the right place', async () => {
 for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape', () => app.key('escape')]]) {
   scenario(`APP-25 leaving with ${how} keeps your place`, async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
+    // A lost answer to the first jump must not keep the last jump from the server.
+    if (how === 'Back') door.holdReply = /Playing.Progress/
     for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
     await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position()
+    if (how === 'Back') await until('the last jump despite the missing answer', async () => (await api.state(Id)).PlaybackPositionTicks >= 40e7, 2000)
     // The page doesn't wait for the server.
     door.hold(/Playing\/Stopped/i); await act()
     const back = await until('the resume button', async () => (await app.buttons()).find(b => /^Resume from \d+:\d\d$/.test(b)))
@@ -946,8 +949,16 @@ scenario('APP-25 pausing before it begins, jumping and leaving keeps your place'
 })
 scenario('APP-25 closing the window keeps your place', async () => {
   const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-  await skipToForty(); const at = await app.position(); app = await person.reopen()
-  await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
+  await skipToForty(); const at = await app.position(), n = door.log.length
+  // Close the tab first. Killing the whole browser skips pagehide, like a crash.
+  if (CLIENT === 'web') await app.page.close()
+  app = await person.reopen()
+  await until(`the server to have the place at ${at} s`, async () => {
+    const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
+    const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
+    assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
+    return true
+  }, 10000)
 })
 for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Resume from 5:50', 350]]) {
   scenario(`APP-26 ${name} is marked watched and Play has focus at the end`, async () => {
