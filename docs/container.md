@@ -68,7 +68,7 @@ says `moved in from Jellyfin`, take `command` and the last line away again.
 Change the version in `compose.yaml` and run `docker compose up -d`. Everything stays, since it is in `data`. See also
 [Updating](updating.md).
 
-## Something is wrong?
+## Give feedback
 
-`docker compose exec peebee /opt/peebee/peebee --report` prints what helps to find it. It names no films, folders or people,
-and sends nothing. If the server doesn't start: `docker compose run --rm peebee --report`. See [Installing](installing.md#something-is-wrong).
+`docker compose exec peebee /opt/peebee/peebee --report` prints a diagnostic report. It names no films, folders or people,
+and sends nothing. If the server doesn't start: `docker compose run --rm peebee --report`. See [Installing](installing.md#give-feedback).

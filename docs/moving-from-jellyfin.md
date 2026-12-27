@@ -41,7 +41,7 @@ computer. If yours runs in a container, stop that instead, and give the folder t
 
 - **If a folder has another name here** than Jellyfin knew it by, as is usual after a container, add for example
   `--folder /media=/mnt/films`, once for each.
-- **If something is wrong,** it says what, and nothing was moved. Put it right and run the same command again.
+- **If the check fails,** Peebee explains why. Nothing was moved. Put it right and run the same command again.
 - **Peebee runs as a user of its own,** `peebee`. If a folder of films is closed to others, it joins the group that the
   folder belongs to, but only if `jellyfin` is in it, and never one with more power, such as `docker`. The installer says
   so. If a folder still stays closed, it says which, and whose it is.
@@ -81,7 +81,7 @@ Peebee stays in Peebee's data folder. The two servers don't keep their histories
 | `there is no data/jellyfin.db in ...` | It is another folder. See "What you need". |
 | `NAME has no password that Peebee can use` | They can't sign in yet. An administrator has to give them a new password. |
 
-If something is wrong, Peebee doesn't start, and nothing has been begun. Try again when it is put right.
+If the check fails, Peebee stops before moving anything. Try again when it is put right.
 
 ## What comes along, and what doesn't
 

@@ -1,4 +1,4 @@
-/// "Something is wrong": two presses and a sentence, from any screen. At a Jellyfin the app prepares a GitHub draft.
+/// "Give feedback": two presses and a sentence, from any screen. At a Jellyfin the app prepares a GitHub draft.
 /// At Peebee the server passes it on. Without the tick only the sentence and the version go out, and nothing else is even gathered.
 namespace peebee.app
 
@@ -52,7 +52,9 @@ struct Facts {
 
 /// How many reports wait for a line at most.
 const MOST_WAIT: u64 = 5
-const BUTTON: str = "Something is wrong"
+const BUTTON: str = "Give feedback"
+const FEEDBACK: str = "Feedback"
+const QUESTION: str = "What happened, or what would you like?"
 
 /// Whether the button is there.
 fn App.reports(a: App) -> bool { !a.report.to.is_empty() && !a.report.open }
@@ -181,7 +183,7 @@ fn App.draft(mut a: App, after: After, words: str, facts: Option<Facts>) {
         if !f.crash.is_empty() { body.push("\n${f.crash}") }
     }
     if after == .Show { a.report.preview = body; return }
-    let title = if words.is_empty() { BUTTON } else { words[0..words.floor_char_boundary(std.num.min(80, words.len()))].clone() }
+    let title = if words.is_empty() { FEEDBACK } else { words[0..words.floor_char_boundary(std.num.min(80, words.len()))].clone() }
     let url = "https://github.com/wkrettek/peebee/issues/new?labels=from%20the%20app&title="
     std.url.encode_component(mut url, title)
     let full = "$url&body="
@@ -243,8 +245,8 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     v.key(.Enter, ui.Mods {}, .SendReport)
                     heading(mut v, "title", BUTTON)
                     if r.crash { lines(mut v, "crash", "Peebee ended by itself the last time. Do you want to tell us?", font, room) }
-                    caption(mut v, "words-are", "What went wrong?", t)
-                    v.text_field("words", "What went wrong?", r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
+                    caption(mut v, "words-are", QUESTION, t)
+                    v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
                     lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Whoever can open that page can read it." } else { "Send opens a draft at github.com/${r.to}. You submit it there. Anyone with access can read it." }, small, room)
                     v.row("do", ui.Box { gap: BESIDE }) { mut v =>

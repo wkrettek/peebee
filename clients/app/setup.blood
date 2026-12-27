@@ -233,7 +233,7 @@ fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
 const STEPS: [(str, str); 3] = [
     ("Stop Jellyfin.", ""),
     ("Stop Peebee, and start it as you did before, but with Jellyfin's data folder. That is often:", "peebee --jellyfin /var/lib/jellyfin"),
-    ("Wait until it says where it can be reached. If something is wrong, it says what to do.", ""),
+    ("Wait until it says where it can be reached. If setup fails, it says what to do.", ""),
 ]
 
 fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {

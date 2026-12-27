@@ -177,7 +177,7 @@ priv fn other(what: str, l: Letter) -> peebee.Answer {
 priv fn write(v: std.json.Value, id: peebee.Id, details: bool, kind: str, data: str) -> Letter needs { peebee.notice.Kernel, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let words = readable(peebee.field(v, "Text"), WORDS)
     let first = words.trim().split("\n")[0].trim()
-    let title = if first.is_empty() { "Something is wrong" } else { readable(first, 80) }
+    let title = if first.is_empty() { "Feedback" } else { readable(first, 80) }
     let app = std.json.Value.Null
     if v.get_view("App") is .Some(x) && x.is_object() { app = x.to_owned() }
     let text = "${if words.trim().is_empty() { "*Nothing was written.*" } else { words.trim() }}\n\n---\nPeebee ${peebee.VERSION}${said(app, "Build", ", app ")}, report ${short(id)}\n"

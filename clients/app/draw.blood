@@ -286,7 +286,7 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
     let taken = if fills { button_width(mut v, if v.width() < NARROW { full_short } else { full }) + BESIDE } else { 0.0 }
     // Beside a film that failed it is under the message.
     let tells = a.reports() && !a.player.failed
-    if tells { taken += button_width(mut v, if v.width() < NARROW { WRONG } else { BUTTON }) + BESIDE }
+    if tells { taken += button_width(mut v, if v.width() < NARROW { FEEDBACK } else { BUTTON }) + BESIDE }
     if a.screens.len() == 1 { taken += button_width(mut v, "Settings") + BESIDE }
     let back = if a.screens.len() > 1 { button_width(mut v, "Back") + BESIDE } else { 0.0 }
     // Over a film, a long title may not hide the picture.
@@ -309,14 +309,12 @@ pub fn top(a: App, title: str, mut v: ui.View<Msg>) {
             }
         }
         v.space()
-        if tells { short_button(mut v, "tell", BUTTON, WRONG, .WriteReport) }
+        if tells { short_button(mut v, "tell", BUTTON, FEEDBACK, .WriteReport) }
         if fills { short_button(mut v, "full", full, full_short, .FullScreen) }
         if first { button(mut v, "settings", "Settings", .OpenSettings) }
     }
 }
 
-/// The same on a phone.
-const WRONG: str = "Wrong?"
 
 fn home(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("home", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
