@@ -272,6 +272,7 @@ e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 61929beb6497e970 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 DIFF-5081 shows kept in other ways
+4bc160cc5e115677 SHOW-18 a show on two drives
 c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 21e695d92d2e5e74 SYS-5 everything survives a restart
@@ -294,7 +295,7 @@ e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing wh
 ebe9daaa479e3fd1 IMG-9 DIFF-762 DIFF-763 DIFF-764 uploading and deleting a picture
 731f31b0983bacac IMG-763 IMG-764 IMG-765 DIFF-7602 DIFF-7603 DIFF-7604 DIFF-7605 uploading and deleting other pictures, and the list of them
 b1afee04174f7837 IMG-766 DIFF-7606 DIFF-7607 a picture for the sign-in page
-8ed2d127aa8aa339 IMG-10 DIFF-765 previews for seeking
+fd29e6cca1082b6a IMG-10 DIFF-765 previews for seeking
 5be1c3caed78d533 IMG-5 IMG-6 IMG-7 DIFF-732 pictures in the size that is asked for
 8e6819201782e947 DIFF-1183 a playlist that names a video anywhere on the disk
 b72e7973505f3865 MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 DIFF-1070 users, limits, sign-ins, passwords and what was watched
@@ -307,7 +308,7 @@ e3f1031c25b0429a UPDATE-1096 UPDATE-1097 IMG-767 a copy a day while it runs
 7afc6ad2203d2e7b UPDATE-1097 damage that nobody noticed does not drive the good copies out
 0ff656621ad1a11a UPDATE-1092 back to how it was
 f06be3da1bf13e46 DIFF-24 a link to a folder that it is in
-4914db55133b3e83 PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished
+9ed8ebd56d231eda PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished
 6b9cbb3e954300f1 PLUG-3 PLUG-4 it does only what an administrator agreed to
 a3a159b3ad5d6718 PLUG-6 no table and no answer is too deep for it
 8858b82900de0b40 PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices

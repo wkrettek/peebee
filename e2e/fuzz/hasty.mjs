@@ -33,7 +33,8 @@ const picture = async () => {
   const { width: W, height: H } = await app.size(), gray = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'x11grab', '-draw_mouse', '0', '-video_size', `${W}x${H}`, '-i', `${app.display}.0+0,0`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { env: app.env, maxBuffer: 1 << 26 })
   const w = Math.min(W, H * 16 / 9), h = w * 9 / 16, read = at => {
     const y = Math.round((H - h) / 2 + h * at), dots = Array.from({ length: 20 }, (_, i) => gray[y * W + Math.round((W - w) / 2 + (i + .5) * w / 20)])
-    if (dots.some(d => d > 70 && d < 185) || dots[0] < 128 || dots[1] > 128) return -1
+    // The controls lay a shade over it.
+    if (dots.some(d => d > 70 && d < 150) || dots[0] < 128 || dots[1] > 128) return -1
     const bits = dots.slice(2, 18).map(d => +(d > 128)); let n = 0, last = 0, check = 0; bits.forEach((b, i) => { last ^= b; n = n * 2 + last; check ^= b << (i & 1) })
     return (check & 1) === +(dots[18] > 128) && check >> 1 === +(dots[19] > 128) ? n : -1
   }

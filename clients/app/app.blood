@@ -14,8 +14,8 @@ pub enum Do {
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
     LookAround
-    /// Remember `text` until the next start, readable only by this user.
-    Save { text: str }
+    /// Replace the private session file. On sign-out also clear the poster cache.
+    Save { text: str, clear_posters: bool = false }
     /// Forget what was saved.
     Forget
     /// Remember `text` until the next start, whoever is signed in. It says nothing about anyone.
@@ -177,6 +177,7 @@ enum Want {
     Probe { round: u64, address: str }
     /// Whether the saved server is still where it was.
     Check
+    Inspect { address: str }, CheckLogout { profile: Saved }
     /// Whether the server is set up, making the first account, and the end of setup.
     About, FirstPerson, Account, Finish
     /// The server's drives, what is in the folder `path`, a new library, and whether it is scanned.
@@ -224,6 +225,7 @@ pub enum Msg {
     Pass(ui.FieldChange)
     SignIn
     SignOut
+    SwitchServer, AddServer, PickServer(str), RemoveServer(str), ConfirmServer(str)
     EditPassword, SavePassword
     CurrentPassword(ui.FieldChange), NewPassword(ui.FieldChange), RepeatPassword(ui.FieldChange)
     /// Goes on with the server at this address.
@@ -343,6 +345,7 @@ pub struct App {
     /// The screens behind the current one, which is last.
     pub screens: Vec<Screen> = []
     password: PasswordForm = PasswordForm {}
+    servers: ServerMenu = ServerMenu {}
     pub server: ui.TextField = ui.TextField {}
     pub name: ui.TextField = ui.TextField {}
     pub pass: ui.TextField = ui.TextField {}
@@ -404,8 +407,8 @@ pub struct App {
     lost: Option<Lost> = .None, returning: Option<Lost> = .None
     /// The lines of a library that are drawn: see [[App.follow]].
     from: u64 = 0, upto: u64 = 8
-    /// How many cards fit side by side.
-    across: u64 = 1
+    /// How many cards fit side by side and the width of the picture to ask for.
+    across: u64 = 1, card_w: f32 = CARD_W
     /// The same for the wide pictures on home, whether all of those are shown, and whether all films were asked for.
     wide: u64 = 1, more: bool = false, wholly: bool = false
     /// Set while the list has to go to its end once all films are in.
@@ -443,6 +446,9 @@ pub struct App {
     moved: bool = true
     waiting: Vec<Waiting> = []
     last_id: u64 = 0
+    /// What the server is told about playing, while it hasn't answered what it was told before. A Jellyfin that hears
+    /// two at the same time can write the older one last: subtitles just turned off are on again the next time.
+    turn: Vec<Do> = []
     todo: Vec<Do> = []
     report: Complaint = Complaint {}
     /// The film's page that has been open since the last press or longer, or empty, and its number.
@@ -459,18 +465,17 @@ pub fn App.start(move host: Host) -> App {
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
-    if saved_in(a.host.saved) is .Some(s) && !s.token.is_empty() {
-        a.me = s.clone()
-        a.name.set(a.me.name)
-        a.server.set(a.me.server)
-        a.picked = a.me.server.clone()
-        a.go_home()
-        a.go_on()
+    if a.asks_server() { a.servers = servers_in(a.host.saved) }
+    if !a.servers.saved.is_empty() {
+        a.use_server(a.servers.saved[0].profile.clone())
+        if !a.signed_in() { a.inspect(a.me.server.clone()) }
+    } else if !a.asks_server() && saved_in(a.host.saved) is .Some(s) && !s.token.is_empty() {
+        a.use_server(s.clone())
     } else {
         a.screens = [.SignIn]
         a.aim = a.empty_box() ?? ui.Id.none()
         // The web client knows its server, so it can see at once whether anyone has set it up.
-        if a.asks_server() { a.look_around() } else { a.ask_about() }
+        if a.asks_server() { a.open_servers() } else { a.ask_about() }
     }
     a
 }
@@ -501,7 +506,11 @@ pub fn App.hear(mut a: App, move e: Event) {
             a.player.awake = a.player.at + STAY
         }
         .FullScreen { on } => a.full = on
-        .Closing => a.closing()
+        .Closing => {
+            a.closing()
+            // There is no time left to wait for an answer.
+            for d in std.mem.take(mut a.turn) { a.todo.push(d.clone()) }
+        }
         .Gathered { id, name, system, screen, driver } => a.gathered(move id, move name, move system, move screen, move driver)
         .Remote { press } => a.remote(press)
         .Follow { trail } => a.follow_trail(trail)
@@ -593,14 +602,22 @@ fn App.ask(mut a: App, move want: Want, method: str, path: str, body: str) {
     a.send(Waiting { id: a.last_id, want, method: method.clone(), path: path.clone(), body: body.clone() })
 }
 
+fn App.authorization(a: App, key: str) -> str {
+    let h = a.host
+    let token = if key.is_empty() { "" } else { ", Token=\"${key}\"" }
+    "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
+}
+
 /// Sends a request to the server, with the sign-in if there is one.
 fn App.post(mut a: App, move w: Waiting) {
-    let h = a.host
-    let token = if a.me.token.is_empty() { "" } else { ", Token=\"${a.me.token}\"" }
-    let auth = "MediaBrowser Client=\"${h.client}\", Device=\"${h.device}\", DeviceId=\"${h.device_id}\", Version=\"${h.version}\"$token"
-    a.todo.push(.Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() })
+    let auth = a.authorization(a.me.token)
+    let d: Do = .Fetch { id: w.id, method: w.method.clone(), url: "${a.me.server}${w.path}", auth, body: w.body.clone() }
+    if w.tells() && a.waiting.any({ x => x.tells() }) { a.turn.push(d) } else { a.todo.push(d) }
     a.waiting.push(w)
 }
+
+/// Whether it tells the server about playing.
+fn Waiting.tells(w: Waiting) -> bool { w.path.starts_with("/Sessions/Playing") }
 
 /// The same request with a new number, because its answer will say how things are now.
 fn App.renewed(mut a: App, move w: Waiting) -> Waiting {
@@ -629,12 +646,13 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
         .Welcome => [("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty()), ("again", a.again.value.is_empty())]
         _ => []
     }
-    let form = ui.key(if a.screen() is .Welcome { "welcome" } else { "sign-in" }).child("form")
+    let page = if a.screen() is .Welcome { ui.key("welcome") } else { a.sign_in_list() }
+    let form = page.child("in").child("form")
     for (key, empty) in boxes { if empty { return .Some(form.child(key)) } }
     .None
 }
 
-fn App.leave(mut a: App, note: str) {
+fn App.reset_account(mut a: App, note: str, keep_near: bool) {
     if a.player.open { a.todo.push(.Stop) }
     a.fill_screen(false)
     a.player = Player {}
@@ -667,7 +685,10 @@ fn App.leave(mut a: App, note: str) {
     a.keep_pictures([])
     a.search.set("")
     a.found_for = ""
-    a.waiting = []
+    // An independent logout must finish even if another saved server is chosen right away.
+    // Only the first Add server form shares the chooser's public requests for nearby names.
+    a.waiting.retain { w => w.want is .CheckLogout { .. } || keep_near && w.want is .Probe { round: 0, .. } }
+    a.turn = []
     a.held = []
     a.known = false
     a.stop_hunting()
@@ -688,8 +709,18 @@ fn App.leave(mut a: App, note: str) {
     a.behind = []
     a.aim = a.empty_box() ?? ui.Id.none()
     a.note = note.clone()
-    a.todo.push(.Forget)
-    a.look_around()
+}
+
+fn App.leave(mut a: App, note: str) {
+    a.reset_account(note, false)
+    if a.asks_server() && a.servers.index(a.me.server) is .Some(n) {
+        a.servers.saved[n].profile = a.me.clone()
+        a.save_servers(true)
+        a.servers.open = false
+    } else {
+        a.todo.push(.Forget)
+        a.look_around()
+    }
 }
 
 fn App.sign_in(mut a: App) {
@@ -709,9 +740,10 @@ fn App.sign_in(mut a: App) {
     // Pressed twice, only the last one counts. Or the first answer signs in, and the second one does it again
     // later, wherever the person is by then.
     a.waiting.retain { w => !(w.want is .SignIn) }
+    a.held.retain { w => !(w.want is .SignIn) }
     if a.asks_server() && parts_of(a.server.value).port.is_empty() && a.me.server != a.picked {
         a.hunt_for(.SignIn, a.server.value, "")
-        a.note = "Looking for the server…"
+        a.note = "Finding server…"
         return
     }
     a.stop_hunting()
@@ -727,8 +759,11 @@ struct Credentials {
 fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     let at = a.waiting.find_index({ w => w.id == id }) ?? return
     let w = a.waiting.remove(at) ?? return
+    if w.tells() && !a.turn.is_empty() { a.todo.push(a.turn.remove(0) ?? return) }
     if w.want is .Probe { round, address } { return a.probed(round, address, status, body) }
     if w.want is .Check { return a.checked(status, body) }
+    if w.want is .Inspect { address } { return a.inspected(address, status, body) }
+    if w.want is .CheckLogout { profile } { return a.end_session(profile, status, body) }
     // Whoever answers next at this address may be another.
     if status == 0 && !a.me.token.is_empty() { a.known = false }
     if w.want is .Ignored { return }
@@ -772,7 +807,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     // Someone else's playlist, which isn't shown.
     if w.want is .MayChange { .. } | .Inside { .. } && (status == 403 || status == 404) { return }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
-        a.note = "Looking for the server…"
+        a.note = "Finding server…"
         return a.hunt_for(.Offer, a.server.value, a.me.server)
     }
     // It may have moved. A question can be asked twice, but nobody knows whether a change was made.
@@ -784,7 +819,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if status == 401 && w.want is .Account | .Finish {
         a.screens = [.SignIn]
-        a.note = "This server is set up already. Sign in instead."
+        a.note = "Setup complete. Sign in to continue."
         return
     }
     if status == 401 && !(w.want is .SignIn) {
@@ -818,12 +853,12 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else if w.want is .Stream {
             a.cannot_play()
         } else if w.want is .Folder { .. } && status == 404 {
-            a.note = "Can't open that folder. The server may not be allowed to read it."
+            a.note = "Check the server’s access to this folder"
             if w.want is .Folder { path } { a.adding.closed = home_in(path) }
         } else if w.want is .Added && status == 400 {
-            a.note = "The server didn't take that. There may be a library with this name already."
+            a.note = "Couldn’t add the library. Check its name and folder."
         } else {
-            a.note = "The server answered with an error ($status)"
+            a.note = "Server error ($status)"
             a.failed.push(w)
         }
         return
@@ -854,7 +889,8 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 a.me.admin = user.get_view("Policy") is .Some(p) && p.get_view("IsAdministrator") is .Some(.Bool(true))
                 a.pass.set("")
                 a.again.set("")
-                a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                a.remember()
+                if a.asks_server() { a.inspect(a.me.server.clone()) }
                 a.go_home()
                 if std.mem.take(mut a.first) { a.new_library() } else { a.go_on() }
             }
@@ -887,7 +923,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                 if a.asks_server() && a.me.id.is_empty() && items.at_view(0) is .Some(x) && !text(x, "ServerId").is_empty() {
                     a.me.id = text(x, "ServerId")
                     a.known = true
-                    a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                    a.remember()
                 }
                 for i in 0..items.len() {
                     if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
@@ -907,9 +943,12 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Next => a.got_next(items_in(v), id)
             .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
-    } catch { _ => a.note = "The server sent something this app doesn't understand" }
+    } catch {
+        std.json.Bad { .. } => a.note = "Unexpected server response"
+        std.NotFound { .. } => a.note = "Unexpected server response"
+    }
 }
 
 /// A string in a JSON object, or empty.
@@ -946,11 +985,26 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         return move cmds
     }
     match move msg {
+        .SwitchServer => if a.asks_server() { a.open_servers() }
+        .Back if a.servers.open => {
+            if !a.servers.removing.is_empty() { a.servers.removing = "" }
+            else {
+                a.servers.open = false
+                if a.screen() is .SignIn { a.aim = a.empty_box() ?? ui.Id.none() }
+            }
+        }
+        .AddServer => if a.servers.open { a.change_server(a.servers.saved.is_empty()) }
+        .PickServer(address) => if a.servers.open { a.pick_server(address) }
+        .RemoveServer(address) => if a.servers.open && a.servers.index(address).is_some() { a.servers.removing = address }
+        .ConfirmServer(address) => if a.servers.open { a.remove_server(address) }
         .Server(c) => {
-            let _ = a.server.apply_change(c)
-            // What was found belongs to what was typed before.
-            if a.hunting { a.note = "" }
-            a.stop_hunting()
+            // Neither the old server's error nor its retry belongs to the new address.
+            if a.server.apply_change(c) is .Changed {
+                a.note = ""
+                a.failed = []
+                a.me.id = ""
+                a.stop_hunting()
+            }
         }
         .Choose(address) => if a.screen() is .SignIn { a.choose(address) }
         .Further(n) => a.further = n

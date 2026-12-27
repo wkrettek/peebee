@@ -2748,6 +2748,30 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       const called = (await api.items('recursive=true&includeItemTypes=Series&fields=Path')).Items.filter(s => s.Path.startsWith(shows)).map(s => s.Name); for (const n of ['Hotel Bravo', 'Hotel Charlie', 'Hotel D.E.L.T.A']) assert.ok(called.includes(n), `${n} in ${called}`)
     } finally { await api.del('/Library/VirtualFolders?name=Kept%20shows&refreshLibrary=true') }
   })
+  test('SHOW-18 a show on two drives', async () => {
+    const root = join(tmp, 'drives'), clip = file('A Green Sea (2005)'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(clip, join(root, `${f}.mp4`)) }, inside = d => i => i.Path.startsWith(join(root, d))
+    for (const f of ['a/Newt (2010)/Season 1/Newt S01E01', 'a/Newt (2010)/Season 1/Newt S01E02', 'b/Newt (2010)/Season 1/Newt S01E03', 'b/Newt (2010)/Season 2/Newt S02E01', 'a/Toad (1999)/Season 1/Toad S01E01', 'b/toad/Season 1/Toad S01E02', 'b/Only Here/Season 1/Only Here S01E01']) put(f)
+    assert.equal((await addLibrary(api, 'Drives', 'tvshows', join(root, 'a'))).status, 204); assert.equal((await api.post('/Library/VirtualFolders/Paths?refreshLibrary=false', { Name: 'Drives', PathInfo: { Path: join(root, 'b') } })).status, 204)
+    const shows = async () => (await api.items('recursive=true&includeItemTypes=Series&fields=Path&sortBy=SortName')).Items.filter(inside('')), eps = async s => (await api.get(`/Shows/${s.Id}/Episodes?userId=${api.userId}&fields=Path`)).json.Items
+    const here = async () => { const out = []; for (const s of await shows()) out.push(`${s.Name.toLowerCase()} ${(await eps(s)).map(e => `${e.ParentIndexNumber}x${e.IndexNumber}`)}`); return out.join('; ') }, is = async (what, want) => { let now; try { await scan(api, what, async () => (now = await here()) === want) } catch { assert.equal(now, want) } }
+    const all = 'newt 1x1,1x2,1x3,2x1; only here 1x1; toad 1x1,1x2'
+    try {
+      await is('the shows', all); const newt = (await shows())[0], third = (await eps(newt))[2]
+      await api.watched(third.Id); await api.favourite(newt.Id); assert.deepEqual((await api.get(`/Shows/NextUp?userId=${api.userId}&seriesId=${newt.Id}`)).json.Items.map(e => [e.ParentIndexNumber, e.IndexNumber]), [[2, 1]])
+      put('b/Newt (2010)/Season 2/Newt S02E02'); await is('one more', all.replace('2x1', '2x1,2x2'))
+      if (TARGET !== 'peebee') return
+      const same = async () => { const [s] = await shows(), e = (await eps(s))[2]; assert.deepEqual([s.Id, s.UserData.IsFavorite, e.Id, e.UserData.Played], [newt.Id, true, third.Id, true]) }
+      assert.equal((await api.item(newt.Id)).CanDelete, false)
+      // Each of the drives goes, and leaves an empty folder where it was. Then something new comes on the other one.
+      for (const [away, other] of [['b', 'a'], ['a', 'b']]) {
+        renameSync(join(root, away), join(root, 'away')); mkdirSync(join(root, away)); put(`${other}/Newt (2010)/Season 3/Newt S03E0${away === 'b' ? 1 : 2}`)
+        await is(`the show without ${away}`, all.replace('2x1', away === 'b' ? '2x1,2x2,3x1' : '2x1,2x2,3x1,3x2')); await same()
+        rmSync(join(root, away), { recursive: true }); renameSync(join(root, 'away'), join(root, away)); await is(`${away} again`, all.replace('2x1', away === 'b' ? '2x1,2x2,3x1' : '2x1,2x2,3x1,3x2')); await same()
+      }
+      // For good, one is a show of its own again.
+      rmSync(join(root, 'a/Newt (2010)'), { recursive: true }); await is('half of it', 'newt 1x3,2x1,2x2,3x2; only here 1x1; toad 1x1,1x2'); const [s] = await shows(); assert.deepEqual([s.UserData.IsFavorite, (await eps(s))[0].UserData.Played], [true, true])
+    } finally { await api.del('/Library/VirtualFolders?name=Drives&refreshLibrary=true') }
+  })
   test('SHOW-17 DIFF-1167 a show with a folder for each season', async () => {
     const root = join(tmp, 'season-folders'), clip = file('A Green Sea (2005)'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(clip, join(root, `${f}.mp4`)) }
     for (const f of ['Lynx.S02.720p/Lynx.S02E01', 'Lynx.S01.720p/Lynx.S01E01', 'Lynx.S01.720p/Lynx.S01E02', 'Otter/Season 1/Otter S01E01', 'Otter Season 2/Otter S02E02', 'Remade (1980)/Season 1/Remade S01E01', 'Remade (2010)/Season 1/Remade S01E02']) put(f)
@@ -3131,9 +3155,11 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('red', 5), ...clip('green', 10), ...clip('blue', 10), '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '5', '-pix_fmt', 'yuv420p', path])
     // One that can only be cut at its start, in the other common kind of file.
     const still = "Seek That's White (2001)"; mkdirSync(join(root, still)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('white', 35), '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '1000', '-pix_fmt', 'yuv420p', join(root, still, `${still}.mkv`)])
+    // One whose pictures that stand on their own are at 0, 10 and 20 s to the point. With its sound, ffmpeg says a hair more.
+    const point = 'Seek To The Point (2001)'; if (TARGET === 'peebee') { mkdirSync(join(root, point)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', ...clip('red', 10), ...clip('green', 10), ...clip('blue', 5), '-f', 'lavfi', '-t', '25', '-i', 'sine', '-filter_complex', 'concat=n=3', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '50', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-c:a', 'aac', join(root, point, `${point}.mp4`)]) }
     const add = on => api.post('/Library/VirtualFolders?name=Seek&collectionType=movies&refreshLibrary=false', { LibraryOptions: { EnableRealtimeMonitor: false, EnableTrickplayImageExtraction: on, PathInfos: [{ Path: root }], TypeOptions: [{ Type: 'Movie', MetadataFetchers: [], ImageFetchers: [] }] } })
     assert.equal((await add(true)).status, 204); const both = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=seek&fields=Trickplay')).Items, find = async () => (await both()).find(i => i.Name.includes('Me'))
-    await scan(api, 'both films', async () => (await both()).filter(i => i.RunTimeTicks > 0).length === 2)
+    await scan(api, 'both films', async () => (await both()).filter(i => i.RunTimeTicks > 0).length === (TARGET === 'peebee' ? 3 : 2))
     assert.equal(Object.keys((await find()).Trickplay).length, differs({ jellyfin: 0, peebee: 1 }))
     if (TARGET === 'jellyfin') { await api.post(`/ScheduledTasks/Running/${(await api.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshTrickplayImages').Id}`); await until('the previews', async () => (await both()).every(i => Object.keys(i.Trickplay).length)) }
     const i = await find(), { Bandwidth, ...says } = i.Trickplay[i.Id][320]; assert.ok(Bandwidth > 0); assert.deepEqual(says, { Width: 320, Height: 132, TileWidth: 10, TileHeight: 10, ThumbnailCount: 3, Interval: 10000 })
@@ -3144,6 +3170,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     const colours = (f, n) => { const dots = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'format=rgb24,scale=10:10:flags=area', '-f', 'rawvideo', '-']); return Array.from({ length: n }, (_, i) => [...dots.subarray(i * 3, i * 3 + 3)].map(c => c > 90 ? 1 : 0).join('')) }
     assert.deepEqual(colours(f, 3), ['100', '010', '001'])
     const white = (await both()).find(i => i.Name.includes('White')), w = await api.get(`/Videos/${white.Id}/Trickplay/320/0.jpg`); assert.equal(w.status, 200); assert.equal(white.Trickplay[white.Id][320].ThumbnailCount, 4); writeFileSync(f, w.buf); assert.deepEqual(colours(f, 4), Array(4).fill('111'))
+    if (TARGET === 'peebee') { const p = (await both()).find(i => i.Name.includes('Point')); writeFileSync(f, (await api.get(`/Videos/${p.Id}/Trickplay/320/0.jpg`)).buf); assert.deepEqual(colours(f, 3), ['100', '010', '001']) }
     for (const p of ['320/1.jpg', '200/0.jpg', '200/tiles.m3u8', `320/0.jpg?mediaSourceId=${NOWHERE}`]) assert.equal((await api.get(`${at}/${p}`)).status, 404, p)
     assert.equal((await api.anon().get(`${at}/320/0.jpg`, { anonymous: true })).status, 401)
   })
@@ -3491,6 +3518,8 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
     assert.equal((await a.post(`/Plugins/${p.Id}/Configuration`, { topic: 'my "films"', token: 'very-secret', other: 1, quiet: 'no' })).status, 204); assert.deepEqual((await a.get(`/Plugins/${p.Id}/Configuration`)).json, { topic: 'my "films"', token: '' }); await a.post(`/Plugins/${p.Id}/Configuration`, { topic: 'films', token: '' })
     await watched(kid); await until('the message', () => asked.length > 0); await sleep(200) // sleep: a second one would come now
     assert.deepEqual(asked.map(x => [x.method, x.path, x.headers.authorization, x.body]), [['POST', '/films', 'Bearer very-secret', 'kid has watched Red Tide (2019)']]); assert.match(own.log, /plugin Tell me: told your phone about Red Tide/); assert.ok(!/very-secret|told films/.test(own.log))
+    // A file that somebody damaged stays as it is, until it is right again.
+    const kept = join(own.dir, 'plugins/tell-me.json'), was = readFileSync(kept, 'utf8'); writeFileSync(kept, was.slice(0, -9)); assert.deepEqual([(await a.post(`/Plugins/${p.Id}/Configuration`, { topic: 'x' })).status, (await a.get(`/Plugins/${p.Id}/Configuration`)).status, await turn('Tell me', 'Enable'), readFileSync(kept, 'utf8') === was.slice(0, -9)], [500, 500, 500, true]); writeFileSync(kept, was)
     // Off is off, and a file that changed counts from the next event on.
     assert.equal(await turn('Tell me', 'Disable'), 204); await watched(kid); assert.equal(await turn('Tell me', 'Enable'), 204); put('tell-me', readFileSync(join(own.dir, 'plugins/tell-me/plugin.toml'), 'utf8'), `function on.film_finished(e) web.post("http://127.0.0.1:${at}/new", { who = e.user.name, film = e.item, event = e.event }) end`)
     await watched(kid, 'Blue Reef'); await until('the new one', () => asked.some(x => x.path === '/new')); assert.equal(asked.length, 2); const got = JSON.parse(asked.at(-1).body); assert.deepEqual([got.who, plain(got.film.name), got.film.year, got.film.kind, got.event], ['kid', 'Blue Reef', 2021, 'Movie', 'film.finished']); assert.ok(!asked.at(-1).body.includes(MEDIA)); await turn('Tell me', 'Disable')

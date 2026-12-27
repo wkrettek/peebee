@@ -1089,6 +1089,11 @@ priv fn State.recall(mut st: State) needs { sql.Db, std.sys.Stdio } fails { sql.
     for i in st.items {
         // A season has its show's folder, and that is the show's.
         if i.kind != .Season && st.awaited.contains(i.path) { found.push((i.path.clone(), i.id)) }
+        // A show can have a folder in several of its library's.
+        if i.kind is .Series { for l in st.libraries { if l.id == i.library && l.folders.len() > 1 { for f in l.folders {
+            let other = std.path.join(f, std.path.file_name(i.path) ?? "")
+            if other != i.path && st.awaited.contains(other) { found.push((other, i.id)) }
+        } } } }
         for v in i.versions { if st.awaited.contains(v.path) { found.push((v.path.clone(), i.id)) } }
     }
     for (path, id) in found {
