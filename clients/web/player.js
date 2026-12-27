@@ -1,4 +1,5 @@
 // Plays films in the <video> element under the canvas, as the app asks, and says where they are.
+import { rate } from './rate.js'
 const FILM = 2_000_000_000 // `FILM` in app/player.blood
 
 // What this browser can decode, as Jellyfin's DeviceProfile. It is asked, never guessed from its name.
@@ -110,13 +111,16 @@ export function player(v, hear) {
         const Hls = await import('./hls.js').then(m => m.default, () => null)
         if (mine !== turn) return
         if (!Hls?.isSupported()) return say('Failed')
-        hls = new Hls({ startPosition: start })
+        const follow = rate(), have = () => { for (let i = 0; i < v.buffered.length; i++) if (v.currentTime >= v.buffered.start(i) - 0.1 && v.currentTime < v.buffered.end(i)) return v.buffered.end(i) - v.currentTime; return 0 }
+        // With minutes of film in hand, a better quality would be seen only after all of that.
+        hls = new Hls({ startPosition: start, ...(/&Follows=1\b/.test(url) && { maxMaxBufferLength: 30, xhrSetup: (x, piece) => { const other = follow.address(piece, have()); if (other !== piece) x.open('GET', other, true) } }) })
         // A server that can't convert the film says 500 each time, and 404 if its file is gone. By itself this would
         // go on asking for a minute, while the person waits. A connection that is gone may well come back, though.
         let refused = 0, last = -1
         hls.on(Hls.Events.FRAG_LOADED, (_, e) => {
           refused = 0
           clearTimeout(patience)
+          const { loading, total } = e.frag.stats; follow.came(total, loading.end - loading.first)
           // Jellyfin gives a piece with nothing in it instead, as often as it is asked.
           times = e.frag.sn === last ? times + 1 : 0; last = e.frag.sn
           if (times === 3) { over = true; hls.stopLoad(); if (mine === turn) finish() }

@@ -20,7 +20,7 @@ const chance = from => { let state = from; return n => { state = state + 0x6d2b7
 // One whose sound is copied, and one whose sound is converted too.
 const KINDS = { Swift: 'mp4', Finch: 'webm' }, dir = mkdtempSync(join(tmpdir(), 'rates-')), RATES = [150000, 300000, 600000, 1200000]
 for (const [t, kind] of Object.entries(KINDS)) { mkdirSync(join(dir, t)); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', film(kind === 'webm' ? 'long.webm' : 'long.mp4'), '-map', '0', '-c', 'copy', join(dir, t, `${t}.${kind}`)]) }
-const server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('rates'); await addLibrary(api, 'Films', 'movies', dir)
+const server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('rates'); await api.post('/Peebee/Protocol', { On: true }); await addLibrary(api, 'Films', 'movies', dir)
 await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks).length === Object.keys(KINDS).length); const films = (await api.movies()).Items
 /// The ffmpegs that make pieces of our films.
 const encoders = () => { try { return execFileSync('pgrep', ['-a', 'ffmpeg'], { encoding: 'utf8' }).split('\n').filter(l => l.includes(dir)) } catch { return [] } }
@@ -36,7 +36,7 @@ async function viewer(n) {
     const main = (await read(info.MediaSources[0].TranscodingUrl))[0], long = [...(await me.get(main)).text.matchAll(/#EXTINF:([\d.]+)/g)].map(m => +m[1]), all = await read(main), did = [], got = []
     let at = below(all.length - 14), rate = pick(RATES); const from = at, had = new Set([rate]), length = 4 + below(9)
     const ask = async (i, joined) => {
-      const u = new URL(all[i], 'http://x'); u.searchParams.set('VideoBitrate', rate); if (joined && !plain) u.searchParams.set('Joined', '1'); const began = Date.now(), r = await me.get(u.pathname + u.search)
+      const u = new URL(all[i], 'http://x'); u.searchParams.set('VideoBitrate', rate); u.searchParams.set('Follows', '1'); if (joined && !plain) u.searchParams.set('Joined', '1'); const began = Date.now(), r = await me.get(u.pathname + u.search)
       slowest = Math.max(slowest, Date.now() - began); if (r.status !== 200) throw Error(`piece ${i}: ${r.status}`); return r.buf
     }
     const fault = (what, more = '') => { faults++; console.log(`✖ ${Name}, viewer ${n}, walk ${walk}: ${what}\n    ${did.join(', ')} ${more}`) }
@@ -46,7 +46,7 @@ async function viewer(n) {
         if (joined) { const next = pick(RATES.filter(r => r !== rate)); if (had.has(next)) returns++; had.add(next); rate = next; changes++ }
         did.push(`${at}${joined ? `@${rate / 1000}k` : k ? '' : ` from ${rate / 1000}k`}`)
         // Somebody hangs up while the piece is made, and asks for the same one again.
-        if (below(6) === 0) { hangs++; did.push('(hung up)'); const u = new URL(all[at], server.url); u.searchParams.set('VideoBitrate', rate); if (joined && !plain) u.searchParams.set('Joined', '1'); await fetch(u, { headers: { Authorization: `MediaBrowser Token="${me.token}", DeviceId="${name}"` }, signal: AbortSignal.timeout(20 + below(400)) }).then(r => r.arrayBuffer()).catch(() => {}) }
+        if (below(6) === 0) { hangs++; did.push('(hung up)'); const u = new URL(all[at], server.url); u.searchParams.set('VideoBitrate', rate); u.searchParams.set('Follows', '1'); if (joined && !plain) u.searchParams.set('Joined', '1'); await fetch(u, { headers: { Authorization: `MediaBrowser Token="${me.token}", DeviceId="${name}"` }, signal: AbortSignal.timeout(20 + below(400)) }).then(r => r.arrayBuffer()).catch(() => {}) }
         // The app asks for the one after it at the same time, but only at the same rate.
         if (below(3) === 0 && k + 1 < length) { got.push(...await Promise.all([ask(at, joined), ask(at + 1, false)])); at++; k++; did.push(`+${at}`); pieces += 2 } else { got.push(await ask(at, joined)); pieces++ }
         if (below(4) === 0) await sleep(below(700))

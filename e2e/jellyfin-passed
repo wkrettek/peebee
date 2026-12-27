@@ -171,7 +171,7 @@ fc307f565f29e31f TRACK-5 what was chosen last
 4dfa5e9990b5520e DIFF-773 remembering one of the two
 2b0c9495920d49a1 TRACK-6 TRACK-7 what an app asks for
 b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
-5798163ec088bed7 AUTH-12 no sign-in or password in the log or in a program's arguments
+2ce82e422076e684 AUTH-12 no sign-in or password in the log or in a program's arguments
 3b0e0c015f67a68c DIFF-1184 who may read the database
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
@@ -215,7 +215,7 @@ e1c058939a437d45 SYNC-4 the others wait for whoever has to load, joins or leaves
 9e9690e19696448d DIFF-730 someone whom the others needn't wait for has to load
 b270f9c22bfe1ced SYNC-5 DIFF-731 the list of a group
 dbcdb7f6d1117577 SYNC-6 who may watch together, and what
-a273d3ec3b803eb9 SYNC-7 whoever closes the app is out of the group
+fa3a5091dfd3b4b5 SYNC-7 whoever closes the app is out of the group
 efd77bf86c186b06 SYNC-8 the time on the server
 22654deade6ba1ba LIVE-1 the socket needs a sign-in
 9db6fd1d08bf647d LIVE-2 keeping it open

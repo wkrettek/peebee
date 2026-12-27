@@ -16,7 +16,7 @@ for what in "$@"; do
       blood build peebee.web --emit cdylib --opt z --target wasm32-unknown-unknown -o "$out/web.new/surface.wasm"
       # One script until playback. HLS and the Firefox worker load only when needed.
       node web/adapt-ui.mjs pkg/ui/web/js "$out/web.new/js"
-      cp web/peebee.js web/player.js web/finger.js "$out/web.new/js/"
+      cp web/peebee.js web/player.js web/rate.js web/finger.js "$out/web.new/js/"
       esbuild "$out/web.new/js/peebee.js" --bundle --format=esm --minify --external:./hls.js --outfile="$out/web.new/peebee.js"
       rm -r "$out/web.new/js"
       cp pkg/ui/linux/shaders.wgsl.inc "$out/web.new/ui.wgsl"
