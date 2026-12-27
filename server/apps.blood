@@ -121,17 +121,19 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
         j.close("}")
     }
     j.close("]")
-    let tags: Vec<str> = []
+    // There can be thousands of different tags in a library.
+    let seen: Set<str> = Set.new()
     let ratings: Vec<str> = []
     let years: Vec<i64> = []
     for i in st.items {
         if !(parent is .None || parent == .Some(i.library)) || !st.sees(user, i.id) { continue }
-        for t in i.tags() { if !tags.contains(t) { tags.push(t.clone()) } }
+        for t in move i.tags() { let _ = seen.insert(move t) }
         if !first { continue }
         if i.year is .Some(y) && !years.contains(y) { years.push(y) }
         let r = peebee.dto.rating(i, st)
         if !r.is_empty() && !ratings.contains(r) { ratings.push(r) }
     }
+    let tags = seen.items()
     tags.sort_by { x, y => x.cmp(y) }
     j.raw("Tags", std.json.encode<Vec<str>>(tags))
     if first {

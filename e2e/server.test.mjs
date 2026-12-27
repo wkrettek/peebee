@@ -313,7 +313,14 @@ describe('noticing changes', 60000, ({ test, before, after }) => {
     const n = 'Slow (2002)', whole = readFileSync(clip), part = Math.ceil(whole.length / 10), at = Date.now(); mkdirSync(join(root, n))
     const f = openSync(join(root, n, `${n}.mp4`), 'w')
     for (let i = 0; i < 10; i++) { writeSync(f, whole, i * part, Math.min(part, whole.length - i * part)); await sleep(250); assert.ok(!(await listed()).includes('Slow'), 'listed too early') }
-    closeSync(f); await sees('Slow'); assert.ok((await a.movie('Slow')).RunTimeTicks > 0)
+    closeSync(f)
+    // Jellyfin lists the title before it knows the length. Peebee knows both at once.
+    const slow = await until('Slow to be noticed', async () => {
+      const m = await a.movie('Slow')
+      return (TARGET === 'peebee' || m.RunTimeTicks > 0) && m
+    }, 12000)
+    assert.ok(slow.RunTimeTicks > 0)
+    assert.equal(slow.RunTimeTicks, (await a.movie('First watched')).RunTimeTicks)
     // With Jellyfin the wait was cut to a second in `before`. It is a minute unless someone changes it.
     if (TARGET === 'peebee') assert.ok(Date.now() - at < 5500, `${Date.now() - at} ms`)
   })
@@ -2564,7 +2571,10 @@ describe('playlists and collections', 60000, ({ test, before, after }) => {
     assert.equal((await kid.del(`/Playlists/${list}/Items?entryIds=${red},${eps.map(x => x.Id)}`)).status, 204); assert.deepEqual(await inside(kid), ['A Green Sea', 'Blue Reef', 'Long Drift'])
     const move = async to => { assert.equal((await kid.post(`/Playlists/${list}/Items/${blue}/Move/${to}`)).status, 204); return (await inside(kid)).indexOf('Blue Reef') }; assert.deepEqual([await move(0), await move(2), await move(1), await move(3)], [0, 2, 1, 2])
     assert.deepEqual([(await kid.post(`/Playlists/${list}/Items/${NOWHERE}/Move/0`)).status, (await kid.post(`/Playlists/${NOWHERE}/Items?ids=${red}`)).status, (await kid.post('/Playlists', { Ids: [red] })).status, (await kid.post('/Playlists', { Name: 'x', Ids: [NOWHERE], UserId: kid.userId })).status, (await kid.post('/Playlists', { Name: 'x', Ids: [red], UserId: pal.userId })).status], [204, 404, 400, 400, 403])
-    const quick = (await kid.post(`/Playlists?name=Quick&ids=${red},${eps[0].SeasonId}&mediaType=Video`)).json.Id; assert.deepEqual(await inside(kid, quick), ['Red Tide', ...e.slice(0, 2)]); assert.equal((await kid.del(`/Items/${quick}`)).status, 204)
+    const quick = (await kid.post(`/Playlists?name=Quick&ids=${red},${eps[0].SeasonId}&mediaType=Video`)).json.Id; assert.deepEqual(await inside(kid, quick), ['Red Tide', ...e.slice(0, 2)])
+    // Jellyfin can write the playlist back after deleting it if it is still making its picture.
+    if (TARGET === 'jellyfin') await until('the playlist picture', async () => (await kid.item(quick)).ImageTags?.Primary)
+    assert.equal((await kid.del(`/Items/${quick}`)).status, 204); assert.ok(!(await lists(kid)).includes('Quick'))
   })
   test('LIST-3 LIST-4 DIFF-751 DIFF-755 DIFF-757 who may see and change it', async () => {
     assert.deepEqual([await inside(pal), await add(pal, red), await add(api, red), await share(pal, pal, true), (await pal.get(`/Playlists/${list}/Users`)).status, (await pal.post(`/Playlists/${list}`, { Name: 'x' })).status], [await inside(kid), 403, 403, 403, 403, 403])
@@ -2849,6 +2859,10 @@ describe('who may call what', 60000, ({ test, before }) => {
 
 describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test, before }) => {
   before(filled)
+  // A scan still running when we add another library can change the names Jellyfin gives the files.
+  const endOfScan = async () => {
+    if (TARGET === 'jellyfin') await until('the end of the scan', async () => (await api.get('/ScheduledTasks')).json.some(t => t.Key === 'RefreshLibrary' && t.State === 'Idle'))
+  }
   const dir = join(tmp, 'extra'), put = (name, from = 'A Green Sea (2005)') => { mkdirSync(join(dir, name), { recursive: true }); copyFileSync(file(from), join(dir, name, `${name}.mp4`)) }
   const has = async n => (await api.movies()).Items.find(i => plain(i.Name) === n && i.RunTimeTicks > 0)
   const extra = once(async () => { put('Extra One (2001)'); assert.equal((await addLibrary(api, 'Extra', 'movies', dir)).status, 204) })
@@ -3091,6 +3105,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     } finally { await api.del('/Library/VirtualFolders?name=Odd%20films&refreshLibrary=true') }
   })
   test('LIB-30 DIFF-1165 films inside and beside the folders of others', async () => {
+    await endOfScan()
     const films = join(tmp, 'nested-films'), clip = file('A Green Sea (2005)')
     const want = { 'Tern (2003)/Tern (2003)': 'Tern (2003) 2003', 'Tern (2003)/Tern 2 (2009)/Tern 2 (2009)': 'Tern 2 (2009) 2009', 'Tern (2003)/Bonus Disc/Interview': differs({ jellyfin: 'Bonus Disc undefined', peebee: undefined }),
       'Tern (2003)/Tern.2003.720p/Tern.2003.720p': differs({ jellyfin: 'Tern.2003.720p 2003', peebee: undefined }), 'Skua/Skua': 'Skua undefined', 'Skua/Dunlin/Dunlin': 'Dunlin undefined', 'Skua/Sample/skua-sample': undefined,
@@ -3104,6 +3119,7 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     } finally { await api.del('/Library/VirtualFolders?name=Nested%20films&refreshLibrary=true') }
   })
   test('LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows', async () => {
+    await endOfScan()
     const root = join(tmp, 'loose-shows'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(file('A Green Sea (2005)'), join(root, `${f}.mp4`)) }
     const loose = ['Dabchick 2x05 - Dawn', 'Dabchick S02E04', 'Just a name', 'S03E07'], twins = ['Smew S01E01', 'Teal S01E01']
     for (const f of ['Eider/Season 1/Eider S01E01', ...loose, 'Dabchick S02E04-sample', 'trailer', ...twins]) put(f); writeFileSync(join(root, 'Dabchick S02E04.en.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHello\n')
@@ -3361,6 +3377,8 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
     // A scan leaves what was uploaded.
     const backs = async (...want) => { const have = (await widths()).filter(w => /^B/.test(w)).map(w => +w.split(' ')[1]); assert.deepEqual(chance ? have.length : have, chance ? want.length : want) }, again = async () => { await sleep(20); const f = join(root, `Kinds ${Date.now()} (2002).mp4`); copyFileSync(file('A Green Sea (2005)'), f); const n = async () => (await api.items('recursive=true&includeItemTypes=Movie&searchTerm=kinds&limit=100')).TotalRecordCount, was = await n(); await scan(api, 'another film', async () => await n() > was) }, find = async () => (await api.get(`/Items/${Id}`)).json
     await again(); assert.equal((await find()).BackdropImageTags.length, 3); assert.equal((await find()).ImageTags.Logo, i.ImageTags.Logo)
+    // Jellyfin can put the backdrops in another order after it has already listed the new film.
+    await endOfScan()
     // Moving them. Whatever the order is, two of them change places.
     const order = async () => (await widths()).filter(w => /^B/.test(w)).map(w => +w.split(' ')[1]), move = async (p, who = api) => (await who.post(`${at}/${p}`)).status, was = await order(), turned = [was[2], was[1], was[0]], own = readFileSync(join(root, name, 'backdrop.jpg'))
     assert.equal(await move('Backdrop/0/Index?newIndex=2'), 204); assert.deepEqual(await order(), turned)

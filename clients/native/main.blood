@@ -141,8 +141,10 @@ priv fn run(asked: Options) -> u8
     defer std.sys.Net.close_quiet(move desktop)
     std.sys.Net.set_nonblocking(desktop, true)?
     scope {
+        // A test sets less.
+        let room = std.num.parse_u64(std.sys.Env.var("PEEBEE_STARTS_ROOM") ?? "") ?? peebee.source.ROOM
         let tones = fork { voice(ear, rung, ending) }
-        let bytes = fork { peebee.source.fetch_film(orders, source, ring) }
+        let bytes = fork { peebee.source.fetch_film(orders, source, ring, keep.starts, room) }
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
         let ahead = fork { fetch_ahead(want, nudges, ends, desk, ring) }
@@ -194,6 +196,14 @@ priv fn browse(url: str) needs { std.sys.Process } {
     let _ = std.sys.Process.run(std.sys.Command { program: "sh", args: ["-c", "xdg-open \"$1\" >/dev/null 2>&1 &", "sh", url.clone()], cwd: "", stdout: .Null, stderr: .Null, timeout_ns: 5_000_000_000 }) catch { _ => return }
 }
 
+/// Where our server lists the pieces of a converted film. The first list only leads there, for the same question, and that
+/// is a whole way there and back. A Jellyfin says something new in its first one, so it is always asked for that.
+priv fn straight(url: str) -> str {
+    let path = url.split("?")[0].clone()
+    let first = "/master.m3u8"
+    if path.ends_with(first) { "${path[0..path.len() - first.len()]}/main.m3u8${url[path.len()..url.len()]}" } else { url.clone() }
+}
+
 /// Draws and listens until the window is closed.
 priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: Keep, line: std.sync.Channel<peebee.app.Do>, lists: std.sync.Channel<Vec<peebee.app.Do>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, hear: std.os.Fd,
     signals: std.sys.SignalWatcher, desktop: std.os.Fd,
@@ -237,23 +247,31 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved, clear_posters } => {
-                    if clear_posters { keep.clear_posters() }
+                    if clear_posters {
+                        // Or what still comes of the film that is being got ready would make the folder again.
+                        if film.hidden { film.stop(source) }
+                        keep.clear_posters()
+                    }
                     keep.save(saved) catch { e => {
                         // A sign-out must not leave a usable sign-in behind if the write failed.
                         if clear_posters { keep.forget() }
                         std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}")
                     } }
                 }
-                .Forget => keep.forget()
+                .Forget => {
+                    if film.hidden { film.stop(source) }
+                    keep.forget()
+                }
                 .Keep { text: kept } => keep.keep(kept) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the volume and subtitles: ${e.kind}") }
                 .Speed { rate } => film.hurry(rate)
                 .Volume { level } => std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
-                .Play { url, hls, at, going, sound, .. } => film.play(url, hls, at, going, sound, orders, source)
+                .Play { url, hls, at, going, sound, .. } => film.play(if hls && app.ours { straight(url) } else { url.clone() }, hls, at, going, sound, orders, source)
                 .Pause => film.pause()
                 .Resume => film.resume()
                 .Peek { at, loose } => film.peek(at, loose)
                 .Unpeek => film.unpeek()
-                .Ready { url, at, sound } => film.ready(url, at, sound, orders, source)
+                .Ready { url, at, sound, keep: stays } => film.ready(url, at, sound, stays, orders, source)
+                .Only { urls } => peebee.source.keep_only(keep.starts, urls)
                 .Unready => if film.hidden { film.stop(source) }
                 .Sound { stream } => film.voice(stream)
                 .Seek { at, loose } => {
