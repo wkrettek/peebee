@@ -40,4 +40,14 @@ These two views show the same film at 320 pixels wide. Once you’ve started wat
 
 [Previous warning behavior](578/before-320.png) · [Small server list](607/shared-choose-320.png) · [Landscape](607/shared-choose-568.png) · [Remove a server](607/linux-remove.png) · [First setup](591/after-setup-welcome-390.png)
 
+## Give feedback
+
+Cancel now fits on a second row at 320 pixels. The preview opens below the buttons, so the next press lands in the same place.
+
+| Before | Ready to type | Checking the draft |
+|---|---|---|
+| ![The right edge cuts through Cancel](530/before-320.png) | ![All three controls fit on a narrow screen](530/form-320.png) | ![The complete draft and version below the buttons](530/preview-320.png) |
+
+[Landscape after scrolling](530/landscape.png) · [Linux at 480 pixels](530/linux-480.png)
+
 The library and accounts are fictional. Phone layouts were captured in the web app and the shared client renderer. Linux views were captured in the desktop app. An iPhone device check is still outstanding.
