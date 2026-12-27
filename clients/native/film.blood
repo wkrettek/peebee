@@ -63,6 +63,11 @@ struct Own {
     /// How many pictures were put on the screen.
     pictures: u64 = 0
     broken: bool = false
+    /// Whether the graphics chip may be tried, and whether the helper with it is the one that runs. `spent` says that it died,
+    /// and then nobody asks that driver again until the app starts anew.
+    tries: bool = false, chipped: bool = false, spent: bool = false
+    /// What decodes this film, and what the app has heard of that.
+    by: peebee.app.Decoder = .Unknown, known: peebee.app.Decoder = .Unknown
     /// With PEEBEE_TRACE=1 it says when each step happens, for finding out where the time goes. Never what film it is.
     trace: bool = false
     wake: Option<ui.FdWake> = .None
@@ -72,8 +77,14 @@ fn Own.note(f: Own, what: str) needs { std.sys.Clock, std.sys.Stdio } { if f.tra
 
 fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64() } else { 0 } }
 
-/// The helper lies beside this program.
-fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film" }
+/// The helpers lie beside this program. The one with the graphics chip does all that the other does, and goes on without the
+/// chip by itself. Only a driver that crashes or hangs ends it.
+fn helper_path(chip: bool) -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film${if chip { "-chip" } else { "" }}" }
+/// From the next film on.
+fn Own.decode(mut f: Own, chip: bool) {
+    f.tries = chip
+    f.spent = false
+}
 
 fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, keep: bool = false) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
     if f.hidden && url == f.url && hls == f.hls && sound == f.sound {
@@ -121,6 +132,8 @@ fn Own.stop(mut f: Own, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>
     f.on = false
     f.hidden = false
     f.shown = false
+    f.by = .Unknown
+    f.known = .Unknown
     f.settle()
 }
 fn Own.drop_wake(mut f: Own) needs { ui.WindowHost } { if std.mem.take(mut f.wake) is .Some(w) { w.close() } }
@@ -332,9 +345,15 @@ fn Own.begin(mut f: Own, mut window: ui.Window) -> bool needs { std.sys.Fs, std.
     // What the old one had made is gone with it.
     f.at = f.place(std.sys.Clock.now())
     f.settle()
-    if peebee.film.JointHost.start(f.joint, std.bytes.of_str(helper_path()), peebee.film.ROOM, f.core.shape.sound_frames) != 0 { return false }
+    f.chipped = f.tries && !f.spent && peebee.film.JointHost.start(f.joint, std.bytes.of_str(helper_path(true)), peebee.film.ROOM, f.core.shape.sound_frames) == 0
+    if !f.chipped && peebee.film.JointHost.start(f.joint, std.bytes.of_str(helper_path(false)), peebee.film.ROOM, f.core.shape.sound_frames) != 0 { return false }
     f.wake = window.watch_fd(peebee.film.JointHost.socket(f.joint).to_i32())
     true
+}
+
+/// Only a chip gives both colours together. If it gave some and then no more, it has failed.
+priv fn Own.credit(mut f: Own, p: peebee.film.Picture) {
+    f.by = if p.joined { .Chip } else if !f.tries { .Chosen } else if !f.chipped || f.by is .Chip | .Gone { .Gone } else { .Unable }
 }
 
 /// Puts a picture on the screen, from the memory that the helper wrote it to. It is copied, so the helper can have the room back.
@@ -362,6 +381,7 @@ fn Own.show(mut f: Own, p: peebee.film.Picture) -> bool needs { peebee.film.Join
         shown_h: (if p.turn % 180 == 0 { h } else { w * p.dot_w / p.dot_h }).to_u32()
     }
     let bytes = f.core.shape.picture_bytes
+    f.credit(p)
     f.pictures += 1
     ScreenMemory.put(peebee.film.JointHost.pictures(f.joint) + p.slot * bytes, bytes, [about], f.pictures) == 1
 }
@@ -491,10 +511,13 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         }
         if f.glimpsed || std.sys.Clock.now() - f.aimed >= GLIMPSE_NS { f.aim(line) }
         if gone {
+            // That was the driver, and not the film. The other helper goes on from the same place.
+            let driver = std.mem.take(mut f.chipped)
+            if driver { f.spent = true }
             if f.hidden { return (f.fail(mut news, line), true) }
             f.aim(line)
             f.unpeek()
-            if !f.core.died() { return f.mend(mut news, orders, line) }
+            if !driver && !f.core.died() { return f.mend(mut news, orders, line) }
             // Where the film is now, and not where the last jump went.
             if f.rolling { f.jump(f.place(std.sys.Clock.now()), .Exact, line) }
             f.core.renew()
@@ -540,6 +563,10 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         f.core.heard()
     }
     if f.wake is .Some(w) { let _ = w.rearm() }
+    if !f.hidden && f.by != f.known {
+        f.known = f.by
+        news.push(.Decoded { by: f.by })
+    }
     f.late(mut news)
     (news, drawn)
 }

@@ -32,6 +32,8 @@ pub enum Do {
     Volume { level: f64 }
     /// Play at this speed from now on, where 1 is the usual one. Only for hosts that said they can.
     Speed { rate: f64 }
+    /// Whether the graphics chip may decode films, from the next one on. Only for hosts that said they can.
+    Decode { chip: bool }
     /// Play `url` in the player's slot from `at` seconds, or hold it there if not `going`. `hls`
     /// tells a playlist from a file. `sound` is which of the file's own streams should be heard, or -1 if the server didn't say. Answer with [[Event.Media]] from
     /// now on.
@@ -105,6 +107,8 @@ pub enum Event {
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
     /// about four times a second while it plays. `at` is below 0 when it isn't known.
     Media { now: Playback, at: f64 }
+    /// What decodes the film that plays, whenever that is new. Only from hosts with `chips`.
+    Decoded { by: Decoder }
     /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
     Laid
     /// How far the file is that [[Do.Take]] fetches.
@@ -173,6 +177,8 @@ pub struct Host {
     pub along: bool = false, pub bag: str = ""
     /// Whether it can play faster and slower.
     pub quick: bool = false
+    /// Whether films can be decoded on the graphics chip or on the processor.
+    pub chips: bool = false
     /// Whether it plays any sound that a file has, and can change to another in between. If not, the server makes a
     /// stream for that.
     pub voices: bool = false
@@ -384,7 +390,7 @@ pub enum Msg {
     Faster { up: bool, around: bool }
     /// "Give feedback", there and gone again, and what is on it.
     OpenReport
-    WriteReport, CloseReport, ReportWords(ui.FieldChange), ReportDetails, ShowReport, SendReport
+    NextDecoding, WriteReport, CloseReport, ReportWords(ui.FieldChange), ReportDetails, ShowReport, SendReport
     /// An administrator gives the server what it needs to send reports by itself, or takes it back.
     SetUpReports, ReportToken(ui.FieldChange), KeepToken { gone: bool }
     /// The film itself was pressed. A second time soon after makes it a double click.
@@ -537,6 +543,7 @@ pub fn App.start(move host: Host) -> App {
     a.serials = bag.serials.clone()
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
+    if a.host.chips && a.likes.decoding == CHIP { a.todo.push(.Decode { chip: true }) }
     a.server.set(a.host.server)
     if a.asks_server() { a.servers = servers_in(a.host.saved) }
     if !a.servers.saved.is_empty() {
@@ -578,6 +585,7 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
+        .Decoded { by } => a.player.by = by
         .Laid => a.laid_one()
         .Read { to, text: words } => if a.player.track is .Some(i) && a.own_words(a.player.tracks[i].index) == .Some(to.clone()) { a.got_cues(words) }
         .Carried { to, got, size, how } => a.carried(to, got, size, how)
@@ -1348,6 +1356,7 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             a.report.edited()
             a.keep_likes()
         }
+        .NextDecoding => a.next_decoding()
         .ShowReport => a.gather(.Show)
         .SendReport => a.gather(.Send)
         .OpenReport => a.open_page()

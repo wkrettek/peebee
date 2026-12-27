@@ -62,6 +62,30 @@ pub struct Likes {
     pub orders: Vec<Order> = []
     /// Whether reports have technical details, and those that wait for a line.
     pub details: bool = false, pub unsent: Vec<str> = []
+    /// What decodes films: [[CHIP]] if somebody chose that, and otherwise the processor.
+    pub decoding: str = ""
+}
+
+const CHIP: str = "chip"
+/// What decodes a film. `Chosen` is the processor because nobody asked for the chip, `Unable` because there is no chip that can do
+/// this film, and `Gone` because the chip's driver failed or is missing.
+@derive(Copy, Eq, Show)
+pub enum Decoder { Unknown, Chip, Chosen, Unable, Gone }
+pub fn Decoder.words(d: Decoder) -> str {
+    match d {
+        .Unknown => ""
+        .Chip => "Decoded by: graphics chip"
+        .Chosen => "Decoded by: processor"
+        .Unable => "Decoded by: processor, no graphics chip here can decode this film"
+        .Gone => "Decoded by: processor, the driver for the graphics chip failed or is missing"
+    }
+}
+fn decoding_name(how: str) -> str { if how == CHIP { "Graphics chip" } else { "Processor" } }
+/// The other of the two. The chip's helper has a looser sandbox, so nobody gets it without asking.
+fn App.next_decoding(mut a: App) {
+    a.likes.decoding = if a.likes.decoding == CHIP { "" } else { CHIP }
+    a.keep_likes()
+    a.todo.push(.Decode { chip: a.likes.decoding == CHIP })
 }
 
 /// Which list is up in the player.
@@ -116,6 +140,8 @@ pub struct Player {
     /// Set when it was asked not to send the film's own picture in a stream either.
     encoded: bool = false
     direct: bool = false
+    /// What decodes it.
+    pub by: Decoder = .Unknown
     /// The stream has the film's own picture, which only some devices can show.
     repacked: bool = false
     source: str = ""
