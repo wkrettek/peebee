@@ -1044,6 +1044,10 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await settings(); for (const s of sizes) { await app.resize(...s); await check(['Change password', 'Sign out', 'People', 'Add library', 'Plugins'], 'settings') }
   await app.click('Back', 'button')
   await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite', 'Add to a list'], 'film') }
+  if (CLIENT === 'web') {
+    await app.resize(568, 320); await check(['Play', 'Mark watched', 'Favourite', 'Add to a list'], 'film in landscape')
+    await app.resize(...sizes.at(-1))
+  }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
 })
@@ -1127,7 +1131,13 @@ scenario('APP-1226 a lost place comes back', async () => {
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   // "Play" where "Resume" was meant.
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
-  if (CLIENT === 'web') { await app.resize(360, 640); const u = await app.see('Undo'); assert.ok(u.x + u.w <= 360, `on a phone "Undo" ends at ${u.x + u.w}`); await app.resize(1280, 720) }
+  if (CLIENT === 'web') {
+    for (const [w, h] of [[360, 640], [320, 568]]) {
+      await app.resize(w, h); const u = await app.see('Undo')
+      assert.ok(u.x >= 0 && u.y >= 0 && u.x + u.w <= w && u.y + u.h <= h, `on a phone "Undo" ends at ${u.x + u.w},${u.y + u.h}`)
+    }
+    await app.resize(1280, 720)
+  }
   await app.click('Undo', 'button'); await app.gone('Undo'); await app.see('Resume from 1:40', { role: 'button' })
   // Closing at once doesn't lose it again.
   app = await person.reopen(); await app.see('Continue watching', { role: 'heading' }); assert.equal((await at()).join(), 'false,100')
