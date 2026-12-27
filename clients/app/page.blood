@@ -74,7 +74,7 @@ fn next(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
         let e = s.items[n]
         let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
         let wide = std.num.max(width(mut v, label, WATCH_FONT).ceil() + AROUND, 120.0)
-        film_button(mut v, "play", label, wide, FIELD_H, true, .Play { id: e.id.clone(), from: e.position })
+        action_button(mut v, "play", label, .Fixed(wide), FIELD_H, if e.position > 0 { .Resume } else { .Play }, .Play { id: e.id.clone(), from: e.position })
         quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - wide - 12.0, 1)[0], t)
     }
 }

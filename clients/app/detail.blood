@@ -39,7 +39,8 @@ fn large_cover(w: f32, h: f32) -> bool { w >= 900.0 && h >= 540.0 }
 
 /// On a phone the poster is above the title. Keep Play in the same place as the plot and credits arrive.
 fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
-    let wide = v.width() >= 640.0
+    let landscape = v.width() >= 520.0 && v.height() < 480.0
+    let wide = v.width() >= 640.0 || landscape
     let large = large_cover(v.width(), v.height()) && i.kind is "Movie" | "Episode" | "Series"
     let room = std.num.min(v.width() - 2.0 * EDGE, 980.0)
     let sides = (v.width() - 2.0 * EDGE - room) / 2.0
@@ -58,17 +59,17 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
                 if above > 0.0 { v.spacer("above", .Fill, .Fixed(above)) }
                 if wide {
                     // The episodes shouldn't be far down.
-                    let w = if large && !list { COVER_W } else if large { 200.0 } else { CARD_W }
-                    let gap: f32 = if large { 44.0 } else { 28.0 }
-                    v.row("film", ui.Box { gap, pad: ui.Insets.xy(0.0, 12.0) }) { mut v =>
+                    let w = if large && !list { COVER_W } else if large { 200.0 } else if landscape { 120.0 } else { CARD_W }
+                    let gap: f32 = if large { 44.0 } else if landscape { 20.0 } else { 28.0 }
+                    v.row("film", ui.Box { gap, pad: ui.Insets.xy(0.0, if landscape { 4.0 } else { 12.0 }) }) { mut v =>
                         jacket(a, i, w, t, mut v)
-                        about_film(a, i, room - w - gap, t, mut v)
+                        about_film(a, i, room - w - gap, true, t, mut v)
                     }
                 } else {
-                    let short = v.height() < 700.0
+                    let short = v.height() < 620.0
                     v.col("film", ui.Box { gap: if short { 12.0 } else { 18.0 }, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
                         jacket(a, i, if short { 120.0 } else { CARD_W }, t, mut v)
-                        about_film(a, i, room, t, mut v)
+                        about_film(a, i, room, false, t, mut v)
                     }
                 }
                 parts(a, i, room, t, mut v)
@@ -128,10 +129,9 @@ fn film_title(title: str, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vie
     }
 }
 
-fn about_film(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    let wide = v.width() >= 640.0
+fn about_film(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let align: ui.Align = if wide { .Start } else { .Center }
-    let gap: f32 = if v.height() < (if wide { 620.0 } else { 700.0 }) { 10.0 } else { 18.0 }
+    let gap: f32 = if v.height() < 620.0 { 10.0 } else { 18.0 }
     let facts: Vec<str> = []
     let source: Vec<str> = []
     if !i.series.is_empty() { source.push(i.series.clone()) }
@@ -160,11 +160,7 @@ fn about_film(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
                 v.rect("done", ui.Box { w: .Fixed(done), h: .Fill, style: v.style(ui.Style { radius: 2.5, bg: .Some(t.accent) }) })
             }
         }
-        if i.kind == "Series" { next(a, i.id, room, t, mut v) } else if i.kind != "MusicAlbum" || !a.music { actions(i, room, wide, mut v) }
-        if a.lost is .Some(l) && l.id == i.id {
-            if room < 440.0 { v.col("lost", ui.Box { gap: 8.0, align }) { mut v => way_back(l, t, mut v) } }
-            else { v.row("lost", ui.Box { gap: BESIDE, align: .Center }) { mut v => way_back(l, t, mut v) } }
-        }
+        if i.kind == "Series" { next(a, i.id, room, t, mut v) } else if i.kind != "MusicAlbum" || !a.music { actions(a, i, room, wide && room >= 400.0, t, mut v) }
         if i.credits is .Some(c) { description(c.view(), room, align, t, mut v) }
     }
 }
@@ -189,78 +185,55 @@ fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vi
     }
 }
 
-/// Keep a single button for the keyboard and screen reader. A button that fills its box
-/// can leave the lettering in the corner on Linux, so center its face separately.
-fn film_button(mut v: ui.View<Msg>, key: str, label: str, w: f32, h: f32, main: bool, move msg: Msg) {
-    let t = look()
-    let red = main && key == "play"
-    let face = if red { paint(0xdd2144) } else if main { ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18) } else { t.surface }
-    let ink = if red { paint(0xffffff) } else if main { paint(INK) } else { t.text }
-    let style = v.style(ui.Style {
-        bg: .Some(face), color: .Some(ui.Color.clear()), radius: if main { 14.0 } else { ROUND }
-        border: .Some(if main { face } else { t.border }), border_w: 1.0
-        hover_bg: .Some(ui.Color.over_srgb(face, if red { paint(INK) } else { paint(BREAD) }, 0.09))
-        pressed_bg: .Some(ui.Color.over_srgb(face, if main { paint(INK) } else { paint(BREAD) }, 0.18))
-        focus_for: v.scope_id().child(key).child("open")
-    })
-    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
-        v.button_box("open", label, .Fill, .Fill, style, move msg)
-        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            say(mut v, "words", label, ui.Style { font: if main { WATCH_FONT } else { BUTTON_FONT }, color: .Some(ink) })
-            v.decorative()
-        }
-    }
-}
-
-const WATCH_FONT: ui.Font = ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center)
-
 /// The first line is for watching. A long time can put Play on the next line.
-fn actions(i: Item, room: f32, wide: bool, mut v: ui.View<Msg>) {
+fn actions(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<Msg>) {
     let resume = i.position > 0
+    // When a place has just been lost, use the space beside Play to get it back.
+    let undo = !wide && !resume && a.lost is .Some(l) && l.id == i.id
     let title = if resume { "Resume from ${clock(i.position)}" } else { "Play" }
     let gap: f32 = if wide { BESIDE } else { 8.0 }
     let play: f32 = 76.0
-    let need = width(mut v, title, WATCH_FONT).ceil() + AROUND
+    let need = width(mut v, title, WATCH_FONT).ceil() + (if wide { AROUND } else { 20.0 })
     let split = resume && need + gap + play > room
-    let available = if resume && !split { room - play - gap } else { room }
+    let available = if undo || resume && !split { room - play - gap } else { room }
     let first = if wide { std.num.min(available, std.num.max(need, if resume { 212.0 } else { 176.0 })) } else { available }
     v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
         v.row("watch", ui.Box { gap }) { mut v =>
-            film_button(mut v, if resume { "resume" } else { "play" }, title, first, FIELD_H, true, .Play { id: i.id.clone(), from: i.position })
-            if resume && !split { film_button(mut v, "play", "Play", play, FIELD_H, false, .Play { id: i.id.clone(), from: 0 }) }
+            action_button(mut v, if resume { "resume" } else { "play" }, title, .Fixed(first), FIELD_H, if resume { .Resume } else { .Play }, .Play { id: i.id.clone(), from: i.position })
+            if resume && !split { action_button(mut v, "play", "Play", .Fixed(play), FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
+            if undo { action_button(mut v, "undo", "Undo", .Fixed(play), FIELD_H, .Quiet, .Undo) }
         }
-        if split { film_button(mut v, "play", "Play", room, FIELD_H, false, .Play { id: i.id.clone(), from: 0 }) }
-        library_buttons(i, room, wide, gap, mut v)
+        if split { action_button(mut v, "play", "Play", .Fill, FIELD_H, .Quiet, .Play { id: i.id.clone(), from: 0 }) }
+        if a.lost is .Some(l) && l.id == i.id {
+            if undo {
+                v.col("lost", ui.Box { align: .Center }) { mut v =>
+                    say(mut v, "words", l.words, ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+                    v.describe(0, STATUS)
+                }
+            } else if room < 440.0 { v.col("lost", ui.Box { gap: 8.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
+            else { v.row("lost", ui.Box { gap: BESIDE, align: .Center }) { mut v => way_back(l, t, mut v) } }
+        }
+        library_buttons(i, room, wide, mut v)
     }
 }
 
 /// Reserve the longer of each pair so toggling a button never moves its neighbours.
 /// On a phone divide the spare room evenly between the buttons on each line.
-fn library_buttons(i: Item, room: f32, wide: bool, gap: f32, mut v: ui.View<Msg>) {
+fn library_buttons(i: Item, room: f32, wide: bool, mut v: ui.View<Msg>) {
     let labels: Vec<str> = [if i.played { "Mark unwatched" } else { "Mark watched" }, if i.favourite { "Unfavourite" } else { "Favourite" }, "Add to a list"]
-    let sizes: Vec<f32> = []
-    for label in ["Mark unwatched", "Unfavourite", "Add to a list"] { sizes.push(width(mut v, label, BUTTON_FONT).ceil()) }
-    let around: f32 = if wide { AROUND } else { 16.0 }
-    let start: u64 = 0
-    while start < labels.len() {
-        let end = start + 1
-        let used = sizes[start] + around
-        while end < labels.len() && used + gap + sizes[end] + around <= room {
-            used += gap + sizes[end] + around
-            end += 1
-        }
-        let extra = if wide { 0.0 } else { (room - used) / (end - start).to_f32() }
-        v.row_ix(start, ui.Box { gap }) { mut v =>
-            for b in start..end {
+    let rows = action_rows(mut v, ["Mark unwatched", "Unfavourite", "Add to a list"], room, !wide)
+    for row in rows {
+        v.row_ix(row.first, ui.Box { gap: row.gap }) { mut v =>
+            for n in 0..row.widths.len() {
+                let b = row.first + n
                 let key = if b == 0 { "played" } else if b == 1 { "favourite" } else { "lists" }
                 let click: Msg = match b {
                     0 => .Flip { id: i.id.clone(), what: .Played }
                     1 => .Flip { id: i.id.clone(), what: .Favourite }
                     _ => .Lists(i.id.clone())
                 }
-                film_button(mut v, key, labels[b], sizes[b] + around + extra, if wide { TALL } else { 44.0 }, false, move click)
+                action_button(mut v, key, labels[b], .Fixed(row.widths[n]), if wide { TALL } else { 44.0 }, .Quiet, move click)
             }
         }
-        start = end
     }
 }
