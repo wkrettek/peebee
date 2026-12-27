@@ -1,5 +1,5 @@
 /// The quality of a film that our server converts, when it follows the line (#323). Experimental, and off unless
-/// [[Supply.follows]] says so: then every piece is asked for as the list has it.
+/// the server says `Follows=1` in the addresses of the pieces: then each is asked for as the list has it.
 ///
 /// Nothing is said about it to the server. Each piece's address names the most that a second of it may take, and here it
 /// is halved for the next piece, or doubled again. The rule was tried on made-up lines, and changes about 15 times in a

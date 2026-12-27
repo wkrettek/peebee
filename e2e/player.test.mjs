@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
-import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } from './lib.mjs'
+import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
 import { Person } from './clients.mjs'
 import { openDoor } from './door.mjs'
 import { Room, film as speaking } from './ear.mjs'
@@ -339,8 +339,9 @@ test('APP-1191 a film from a phone is upright', { timeout: 30000 }, async () => 
 
 test('APP-3230 the quality follows the line, where that is switched on', { timeout: 90000 }, async () => {
   const pieces = from => door.log.slice(from).filter(l => /hls1/.test(l.path) && l.status === 200)
-  process.env.PEEBEE_FOLLOW = '1'; const other = new Person(door.url), mine = await other.open(); delete process.env.PEEBEE_FOLLOW; let look
-  try {
+  const other = new Person(door.url), mine = await other.open(); let look
+  // After the tests before this one, the sign-in of `api` no longer holds.
+  try { await talking(await new Api(server.url).as('switch'), async () => {
     await mine.fill('Name', USER); await mine.fill('Password', PASS); await mine.click('Sign in', 'button'); await mine.click('Films', 'button'); await mine.click('Other', 'button')
     look = await Eye.open(mine.display); look.tell('watch 0 0 1280 720'); await room.listen(); const n = door.log.length, at = await until('the button', async () => { for (const b of ['Play', 'Resume from 3:23']) if (await mine.find(b, 'button')) return b }); await mine.click(at, 'button')
     const shown = () => look.seen.filter(s => s.top >= 0); await until('it plays', () => shown().length > 72, 10000)
@@ -352,5 +353,5 @@ test('APP-3230 the quality follows the line, where that is switched on', { timeo
     const seen = shown(), odd = seen.slice(1).map((s, i) => [(s.top - seen[i].top + 480) % 480, Math.round(s.t - seen[i].t)]).filter(([step, ms]) => step < 1 || step > 3 || ms > 400); assert.deepEqual(odd, [], 'every picture in its turn, and it never stands still')
     // The film says its second, and begins anew every 20 s.
     const said = room.marks().map(m => m.second), jumps = said.slice(1).map((n, i) => (n - said[i] + 20) % 20); assert.ok(said.length > 30, `${said}`); assert.ok(jumps.every(n => n === 1), `${said}`)
-  } finally { door.always({}); look?.close(); await other.leave() }
+  }) } finally { door.always({}); look?.close(); await other.leave() }
 })

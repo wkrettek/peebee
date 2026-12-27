@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CALLS, verdict } from './access.mjs'
 import { Server, freePort, lookFor } from './server.mjs'
-import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, until } from './lib.mjs'
+import { Api, MEDIA, NOWHERE, PASS, TARGET, USER, addLibrary, deviceHeader, differs, fillLibraries, finishSetup, names, plain, probe, readyServer, scan, sleep, talking, until } from './lib.mjs'
 import { layouts, now } from './layouts.mjs'
 
 // A timeout on the suite cancels all the tests still waiting for their turn.
@@ -875,11 +875,21 @@ describe('transcoding', 120000, ({ test, before }) => {
     await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=hls-5&playSessionId=${s.session}`)
     await until('the files to go', () => mine() === 0, 15000)
   })
-  test('HLS-3230 the old rate is given up when the new one begins', { skip: TARGET !== 'peebee' }, async () => {
+  test('HLS-3230 the old rate is given up when the new one begins', { skip: TARGET !== 'peebee' }, () => talking(api, async () => {
     const a = await api.as('hls-3230'), s = await pick(a, deep.Id), p = await open(a, s.TranscodingUrl), others = new Set(encoders()), mine = () => encoders().filter(e => !others.has(e)).length
     const at = (n, rate, more = '') => { const u = new URL(p.segments[n], 'http://x'); u.searchParams.set('VideoBitrate', rate); return u.pathname + u.search + more }
-    await segment(a, at(0, 900000)); assert.equal(mine(), 1); await segment(a, at(1, 300000, '&Joined=1')); await segment(a, at(2, 600000, '&Joined=1')); assert.equal(mine(), 1)
+    await segment(a, at(0, 900000)); assert.equal(mine(), 1); await segment(a, at(1, 300000, '&Follows=1&Joined=1')); await segment(a, at(2, 600000, '&Follows=1&Joined=1')); assert.equal(mine(), 1)
     await a.call('DELETE', `/Videos/ActiveEncodings?deviceId=hls-3230&playSessionId=${s.session}`)
+  }))
+  test('PROTO-3230 only our own apps hear that the quality may follow the line, and only when our protocol is on', { skip: TARGET !== 'peebee' }, async () => {
+    const a = await api.as('proto-3230'), asks = async client => (await a.post(`/Items/${deep.Id}/PlaybackInfo?userId=${a.userId}`, { MaxStreamingBitrate: 1000000, DeviceProfile: { ...BROWSER, DirectPlayProfiles: [] }, EnableDirectPlay: false, AllowVideoStreamCopy: false }, { headers: { Authorization: `MediaBrowser Client="${client}", Device="node", DeviceId="${a.device}", Version="1", Token="${a.token}"` } })).json.MediaSources[0].TranscodingUrl
+    const tells = async client => /[?&]Follows=1(&|$)/.test(await asks(client)), all = async () => [await tells('Peebee'), await tells('Peebee Web'), await tells('Jellyfin Web')]
+    assert.deepEqual(await all(), [false, false, false]); await talking(api, async () => {
+      assert.deepEqual(await all(), [true, true, false]); const p = await open(a, await asks('Peebee')); assert.ok(p.segments.every(s => s.includes('&Follows=1')), 'each piece says it too')
+    })
+    // Off, what would change the rate says nothing: the encoder from before goes on, as after a jump.
+    const p = await open(a, await asks('Peebee')), others = new Set(encoders()); for (const [n, rate] of [[0, 900000], [1, 300000]]) await segment(a, p.segments[n].replace(/VideoBitrate=\d+/, `VideoBitrate=${rate}`) + '&Follows=1&Joined=1')
+    assert.equal(encoders().filter(e => !others.has(e)).length, 2)
   })
   test('HLS-6 the playlist needs a sign-in', async () => {
     assert.equal((await api.get(`/Videos/${deep.Id}/main.m3u8?MediaSourceId=${deep.Id}&PlaySessionId=x`, { anonymous: true })).status, 401)
@@ -1090,10 +1100,10 @@ describe('newer pictures', 120000, ({ test, before, after }) => {
     const { master } = await follow((await source('Aurora', device([mp4]))).TranscodingUrl); assert.match(master, /VIDEO-RANGE=SDR/)
     assert.equal(/CODECS="av01\.0\.\d\dM\.10,opus"/i.test(master), differs({ jellyfin: false, peebee: true }), master)
   })
-  test('HLS-3230 the rate changes between two pieces without a gap', { skip: TARGET !== 'peebee' }, async () => {
+  test('HLS-3230 the rate changes between two pieces without a gap', { skip: TARGET !== 'peebee' }, () => talking(api, async () => {
     const s = await follow((await source('Aurora', device([ts]))).TranscodingUrl), f = join(tmp, 'rates.ts'), rates = [2000000, 150000, 900000], every = 3, all = []
     for (const [n, piece] of s.pieces.entries()) {
-      const u = new URL(piece, 'http://x'); u.searchParams.set('VideoBitrate', rates[Math.floor(n / every) % 3]); if (n && n % every === 0) u.searchParams.set('Joined', '1')
+      const u = new URL(piece, 'http://x'); u.searchParams.set('VideoBitrate', rates[Math.floor(n / every) % 3]); u.searchParams.set('Follows', '1'); if (n && n % every === 0) u.searchParams.set('Joined', '1')
       all.push((await load(u.pathname + u.search))[0].buf)
     }
     writeFileSync(f, Buffer.concat(all))
@@ -1102,7 +1112,7 @@ describe('newer pictures', 120000, ({ test, before, after }) => {
     assert.equal(v.length, 480); assert.deepEqual(v.map((t, i) => [i, t - v[0] - i / 24]).filter(([, off]) => Math.abs(off) > 0.01), [])
     assert.deepEqual(a.slice(1).map((t, i) => [a[i], t - a[i]]).filter(([, step]) => step > 0.03), [])
     const size = n => all[n].length; assert.ok([1, 7].every(n => size(4) * 1.5 < size(n)), `${[1, 4, 7].map(size)} bytes`)
-  })
+  }))
   test('HLS-11 a device without the picture gets H.264', async () => {
     const s = await follow((await source('Aurora', device([ts]))).TranscodingUrl), out = look('h264.ts', await load(s.pieces[0]))
     assert.equal(s.head, undefined); assert.equal(out.streams.find(t => t.codec_type === 'video').codec_name, 'h264')
@@ -1252,10 +1262,10 @@ describe('subtitles made of pictures, and with styles', 60000, ({ test, before, 
     const [none, low, gone, high] = await shows('Disc', [0.5, 2, 3.5, 6]); near(none, null); near(low, [100, 140, 120, 20]); near(gone, null); near(high, [20, 10, 60, 20])
     const [wide, wider] = await shows('Wide', [2, 6]); near(wide, [114, 104, 90, 15]); near(wider, [55, 8, 45, 15]); near((await shows('Dvd', [6]))[0], [20, 10, 60, 20])
   })
-  test('HLS-3230 a subtitle stays where it was when the rate changes', { skip: TARGET !== 'peebee' }, async () => {
+  test('HLS-3230 a subtitle stays where it was when the rate changes', { skip: TARGET !== 'peebee' }, () => talking(api, async () => {
     const p = await open(api, (await ask('Disc', 2, VTT)).TranscodingUrl), f = join(tmp, 'drawn.ts'); let from = 0, k = 0; while (from + p.lengths[k] <= 6) from += p.lengths[k++]
-    writeFileSync(f, await segment(api, p.segments[k].replace(/VideoBitrate=\d+/, 'VideoBitrate=200000') + '&Joined=1')); near(bright(f, 6 - from), [20, 10, 60, 20]); assert.ok(measure('drawn.ts', readFileSync(f)).streams.some(t => t.codec_type === 'audio'))
-  })
+    writeFileSync(f, await segment(api, p.segments[k].replace(/VideoBitrate=\d+/, 'VideoBitrate=200000') + '&Follows=1&Joined=1')); near(bright(f, 6 - from), [20, 10, 60, 20]); assert.ok(measure('drawn.ts', readFileSync(f)).streams.some(t => t.codec_type === 'audio'))
+  }))
   test('HLS-1190 DIFF-1191 a stream ends with the film', async () => {
     // The last subtitle of this one doesn't say when it ends.
     const p = await open(api, (await ask('Dvd', 2, VTT)).TranscodingUrl), last = +measure('last.ts', await segment(api, p.segments.at(-1))).format.duration

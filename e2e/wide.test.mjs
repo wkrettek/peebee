@@ -775,7 +775,7 @@ describe('the sound of our own player', { concurrency: false }, () => {
     process.env.PULSE_SERVER = room.env.PULSE_SERVER
     try {
       server = await Server.fresh(); await finishSetup(server.url); const api = await new Api(server.url).as('follows'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks))
-      door = await openDoor(server.url); person = new Person(door.url); process.env.PEEBEE_FOLLOW = '1'; const app = await person.open(); delete process.env.PEEBEE_FOLLOW
+      door = await openDoor(server.url); person = new Person(door.url); assert.equal((await api.post('/Peebee/Protocol', { On: true })).status, 204); const app = await person.open()
       await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.click('Line', 'button')
       eye = await Eye.open(app.display); eye.tell('watch 0 0 1280 720'); await room.listen(); await room.further(100); await app.click('Play', 'button'); const shown = () => eye.seen.filter(s => s.top >= 0); await until('it plays', () => shown().length > 72, 10000)
       const pieces = () => door.log.filter(l => /hls1/.test(l.path) && l.status === 200), first = pieces()[0].rate
