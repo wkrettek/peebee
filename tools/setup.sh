@@ -28,9 +28,12 @@ packages() {
   for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing="$missing $p"; done
   [ -z "$missing" ] && return
   echo "installing$missing"
-  $sudo apt-get update -qq
+  # A package server that takes the connection and says nothing would hold it up for half an hour.
+  quick='-o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o Acquire::Retries=4'
   # shellcheck disable=SC2086
-  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $missing >/dev/null
+  $sudo apt-get update -qq $quick
+  # shellcheck disable=SC2086
+  $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $quick $missing >/dev/null
 }
 blood() {
   v=0.0.22 dir="$HOME/.blood/toolchains/v0.0.22"
