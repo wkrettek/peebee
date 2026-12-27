@@ -338,10 +338,10 @@ fn still(a: App, e: Item, w: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 fn seen_mark(mut v: ui.View<Msg>) {
     v.canvas_static("tick", ui.Size { w: 24.0, h: 24.0 }) { mut c =>
         let dot = ui.canvas.StrokeStyle { width: 22.0, ink: paint(PLATE), caps: ui.CAP_ROUND }
-        c.line(at(12.0, 12.0, 1.0), at(12.1, 12.0, 1.0), dot)
+        c.line(ui.canvas.Pt.new(12.0, 12.0), ui.canvas.Pt.new(12.1, 12.0), dot)
         let mark = ui.canvas.StrokeStyle { width: 2.4, ink: paint(BREAD), caps: ui.CAP_ROUND }
-        c.line(at(7.5, 12.5, 1.0), at(10.8, 15.8, 1.0), mark)
-        c.line(at(10.8, 15.8, 1.0), at(16.8, 8.8, 1.0), mark)
+        c.line(ui.canvas.Pt.new(7.5, 12.5), ui.canvas.Pt.new(10.8, 15.8), mark)
+        c.line(ui.canvas.Pt.new(10.8, 15.8), ui.canvas.Pt.new(16.8, 8.8), mark)
     }
     v.decorative()
 }

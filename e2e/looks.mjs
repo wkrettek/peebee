@@ -59,7 +59,7 @@ try {
   if (process.env.CLIENT === 'native') await app.fill('Server', server.url)
   await app.fill('Name', USER); await app.fill('Password', 'wrong'); await app.click('Sign in', 'button'); await sleep(1500); await shot('2-wrong')
   await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Settings', { role: 'button' }); await sleep(2500); await shot('3-home')
-  await app.click('Films', 'button'); await sleep(1500); await shot('4-library'); await app.click(m[2].Name, 'button'); await sleep(1200); await shot('5-film'); await app.click('Back', 'button'); await app.click('Back', 'button')
+  await app.click('Films', 'button'); await sleep(1500); await shot('4-library'); await app.click(m[2].Name.replace(/ \(\d+\)$/, ''), 'button'); await sleep(1200); await shot('5-film'); await app.click('Back', 'button'); await app.click('Back', 'button')
   await app.click('Shows', 'button'); await sleep(1000); await app.click('Lighthouse', 'button'); await sleep(1200); await shot('6-show'); await app.click('Low Tide', 'button'); await sleep(1200); await shot('6-episode'); await app.click('Back', 'button'); await app.click('Back', 'button'); await app.click('Back', 'button')
   await app.click('Settings', 'button'); await shot('7-settings')
 } catch (err) { console.log(String(err).slice(0, 400)); await shot('x-error') } finally { await person.leave().catch(() => {}); await server.close?.().catch(() => {}); process.exit(0) }

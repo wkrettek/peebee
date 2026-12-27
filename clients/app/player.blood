@@ -84,6 +84,8 @@ pub struct Player {
     pub going: bool = true
     waiting: bool = false
     pub failed: bool = false
+    /// Its file isn't on the server any more, or not now.
+    pub missing: bool = false
     /// The place that is lost by starting over.
     before: Option<Lost> = .None
     /// Whether the host has been given something to play.
@@ -343,6 +345,20 @@ fn App.mute(mut a: App, on: bool) {
     a.todo.push(.Volume { level: a.volume() })
 }
 
+/// The film's file as it is, on the server. A song's too.
+fn App.file_path(a: App) -> str { "/${if a.player.song { "Audio" } else { "Videos" }}/${a.player.item}/stream?static=true&mediaSourceId=${a.player.source}" }
+
+/// Asks whether the file is there, as a player only says that something went wrong.
+fn App.look_for_file(mut a: App) { a.ask(.There { item: a.player.item.clone() }, "HEAD", a.file_path(), "") }
+fn App.looked_for_file(mut a: App, item: str, status: u64) {
+    if status != 404 || !a.player.open || a.player.item != item { return }
+    a.player.missing = true
+    // There is nothing to convert either.
+    a.waiting.retain { w => !(w.want is .Stream) }
+    a.held.retain { w => !(w.want is .Stream) }
+    a.cannot_play()
+}
+
 fn App.cannot_play(mut a: App) {
     if !a.player.open { return }
     a.player.failed = true
@@ -360,6 +376,7 @@ fn App.play_again(mut a: App) {
     if a.player.told { a.ask(.Ignored, "POST", "/Sessions/Playing/Stopped", a.player.report()) }
     a.player.told = false
     a.player.failed = false
+    a.player.missing = false
     a.player.started = false
     a.player.converted = false
     a.player.encoded = false
@@ -377,6 +394,7 @@ fn App.media(mut a: App, now: Playback, at: f64) {
     if !a.player.open { return }
     if !a.player.started || a.player.failed { return }
     if now is .Failed {
+        a.look_for_file()
         if a.player.direct || a.player.repacked && !a.player.encoded {
             // It said it could play this, and can't. The server has other ways: first a stream with the film's
             // own picture, and then one with a picture that every device can show.
@@ -936,8 +954,14 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                 }
                 if p.failed {
                     v.space()
-                    say(mut v, "cannot", "Can't play this", ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
+                    let what = if p.song { "song" } else if a.item(p.item) is .Some(i) && i.kind == "Episode" { "episode" } else { "film" }
+                    say(mut v, "cannot", if p.missing { "This $what's file is missing" } else { "Can't play this" }, ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD) })
                     v.describe(0, ALERT)
+                    if p.missing {
+                        let font = ui.Font.sized(15.0, ui.FACE_REGULAR)
+                        let why = wrap(mut v, "It may have been moved or deleted, or its drive isn't connected.", font, v.width() - 2.0 * SIDE, 4)
+                        v.col("why", ui.Box { w: .Fill, align: .Center }) { mut v => for n in 0..why.len() { say(mut v, "line-$n", why[n], ui.Style { font }) } }
+                    }
                     button(mut v, "once more", "Try again", .PlayAgain)
                     if a.reports() { button(mut v, "tell", BUTTON, .WriteReport) }
                     v.space()
