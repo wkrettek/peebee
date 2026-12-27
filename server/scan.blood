@@ -515,7 +515,13 @@ priv fn art_in(dir: str, files: Vec<std.sys.DirEntry>, metadata: bool, mut out: 
     peebee.art.folder(dir, files, extra, beside)
 }
 
-priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) }
+priv fn is_film(e: std.sys.DirEntry) -> bool { e.kind is .File && peebee.names.is_video(peebee.names.split_ext(e.name).1) && !on_disc(e.name) }
+
+/// Whether a file is a piece of a DVD, which [[disc_in]] puts together: `VTS_01_1.VOB`, `VIDEO_TS.VOB`.
+priv fn on_disc(name: str) -> bool {
+    let low = std.text.ascii_lower_str(name)
+    low.ends_with(".vob") && (low.starts_with("vts_") || low.starts_with("video_ts."))
+}
 
 /// The subtitles in a folder, by every start of their names that a film's name could be: `Kelp.en.srt`
 /// may go with `Kelp.en` or with `Kelp`. A folder may hold thousands of films and as many subtitles.
