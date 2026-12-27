@@ -55,6 +55,8 @@ class Web extends Client {
     c.page = c.ctx.pages()[0] ?? await c.ctx.newPage()
     c.errors = []; c.page.on('pageerror', e => c.errors.push(e.message))
     await c.ctx.addInitScript(() => {
+      // APP-56 needs the position at touch-down, before the app handles the press.
+      addEventListener('pointerdown', e => { if (e.pointerType === 'touch') window.beforeTouch?.() }, true)
       const s = navigator.mediaSession, keep = window.wanted = {}, set = s.setActionHandler.bind(s), at = s.setPositionState.bind(s)
       s.setActionHandler = (name, fn) => { set(name, fn); keep[name] = fn }; s.setPositionState = w => { at(w); keep.where = w }
     })
