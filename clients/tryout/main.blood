@@ -8,9 +8,10 @@
 /// those. --kill N ends the helper at every Nth jump. What isn't lent is filled with noise.
 /// With --url the film's bytes come from there, by the code of the window (`peebee.source`), and FILE is only there to compare.
 /// --pause N rests N ms after each jump, and --away N goes somewhere else when a picture isn't there after N ms.
+/// --loose N jumps as a press on the slider does: a key frame up to N ms away will do.
 namespace peebee.tryout
 
-struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0 }
+struct Asked { film: str = "", url: str = "", helper: str = "", jumps: u64 = 1000, seed: u64 = 1, blocks: u64 = 4, press: u64 = 1, kill: u64 = 0, hurry: u64 = 0, slow: u64 = 0, damaged: u64 = 0, pause: u64 = 0, away: u64 = 0, to: u64 = 0, times: str = "", follow: u64 = 0, loose: u64 = 0 }
 
 fn asked() -> Option<Asked> needs { std.sys.Env } {
     let a = std.os.args()
@@ -21,7 +22,7 @@ fn asked() -> Option<Asked> needs { std.sys.Env } {
         let v = a.get_cloned(i + 1) ?? return .None
         if a[i] == "--helper" { o.helper = v.clone() } else if a[i] == "--times" { o.times = v.clone() } else if a[i] == "--url" { o.url = v.clone() } else {
             let n = std.num.parse_u64(v) ?? return .None
-            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, _ => return .None }
+            match a[i] { "--jumps" => o.jumps = n, "--seed" => o.seed = n, "--blocks" => o.blocks = n, "--press" => o.press = std.num.max(n, 1), "--kill" => o.kill = n, "--hurry" => o.hurry = n, "--slow" => o.slow = n, "--damaged" => o.damaged = n, "--pause" => o.pause = n, "--away" => o.away = n, "--to" => o.to = n + 1, "--follow" => o.follow = n, "--loose" => o.loose = n, _ => return .None }
         }
         i += 2
     }
@@ -176,7 +177,7 @@ fn play(o: Asked, joint: u64, orders: std.sync.Channel<peebee.source.Order>, lin
             for _ in 0..o.press {
                 // The first and the last picture always, and a place behind the end.
                 to = if o.to > 0 { o.to.to_i64() - 1 } else { match done { 0 => 0, 1 => most.to_i64() - 1, 2 => most.to_i64() + 1_000_000, _ => rng.below(most).to_i64() } }
-                core.jump(to, .Exact)
+                core.jump(to, if o.loose > 0 { .Snap { slack_us: (o.loose * 1000).to_i64() } } else { .Exact })
             }
             since = std.sys.Clock.now()
             jumping = false
