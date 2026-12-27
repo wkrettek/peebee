@@ -722,7 +722,7 @@ Our own apps can talk to our own server in our own way. Jellyfin's way stays who
 | ID | Behaviour |
 |---|---|
 | PROTO-1 | It is off until an administrator turns it on, and stays as it was set after a restart. Only administrators see or change that (`/Peebee/Protocol`). |
-| PROTO-2 | When it is on, the answer to `/UserViews`, which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
+| PROTO-2 | When it is on, the answer to `/UserViews` (or `/Users/ID/Views`, its older address), which our apps ask for first, also says which version the server speaks (`Peebee-Protocol: 1`). Only our own apps are told, and nobody without a sign-in. The answer itself is the same as before, and when it is off, so is everything that comes with it. |
 | PROTO-3 | A socket that speaks it is asked for at `/socket` with `Sec-WebSocket-Protocol: peebee.1`, and the server says so in its answer. When it is off, or for any other word, the socket is Jellyfin's, as ever. Turning it off closes the sockets that speak it, and no others. |
 | PROTO-4 | A browser opens such a socket with a ticket (`POST /Peebee/Ticket`), so that no sign-in stands in an address. A ticket opens one socket, once, within 30 s, and nothing else. The socket counts as the sign-in that asked for the ticket: it has the same rights and ends with it. A sign-in can have four tickets at a time. When it is off, there are none. |
 
