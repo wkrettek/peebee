@@ -20,6 +20,16 @@ A [second simulator run](https://github.com/wkrettek/peebee/actions/runs/5208339
 |---|---|---|
 | ![Gold Resume from 2:40 beside a separate Play button](63/resume.png) | ![Strawberry red Play beside Undo, with the saved time above them](63/watched.png) | ![Gold Resume and the progress line restored at 2:40](63/restored.png) |
 
+### iPhone player preview
+
+[This iPhone 16 Pro simulator run](https://github.com/wkrettek/peebee/actions/runs/52101782147) shows the [player controls](https://github.com/wkrettek/peebee/pull/676) and [landscape buttons](https://github.com/wkrettek/peebee/pull/684) on `next-0.2`. Both are separate from the 0.1.0 candidate. The solid blue frame is the test film.
+
+| [Before the fix](https://github.com/wkrettek/peebee/actions/runs/52086835946) | Playing | Paused |
+|---|---|---|
+| ![An empty red circle, two identical 10s and no Back arrow](63/player-before.png) | ![Pause between the two arrows for jumping ten seconds, with Back at the top left](63/playing.png) | ![Play in the same circle after tapping Pause](63/paused.png) |
+
+[Home with the saved position](63/home.png) · [Back above the artwork](63/art.png) · [Film controls in landscape](63/landscape.png)
+
 ## Play and resume
 
 These two views show the same film at 320 pixels wide. Once you’ve started watching, the gold button shows your position. The smaller Play button starts from the beginning.
