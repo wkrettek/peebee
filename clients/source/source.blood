@@ -315,7 +315,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, mut queue: Vec<Or
             if o.keep { shelf.note(o.block, bytes, false) }
             return .None
         }
-        if !shelf.lies.is_empty() { pass_kept(orders, mut queue, line, ring, mut shelf) }
+        pass_kept(orders, mut queue, line, ring, mut shelf)
         let known: Option<u64> = .None
         let was = ""
         let grows = false
