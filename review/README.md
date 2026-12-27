@@ -12,6 +12,14 @@ These screens come from the [native iOS test on main](https://github.com/wkrette
 |---|---|
 | ![Choose a server with the gold Add server button](63/0-servers.png) | ![Long Drift with a centered red Play button and the three actions below it](63/4-film.png) |
 
+### Coming back to a film
+
+A [second simulator run](https://github.com/wkrettek/peebee/actions/runs/52083392647) used a sample poster and a saved position of 2:40. Only the test setup changed. The five buttons stay in place when you mark the film watched and undo it. Tap a screenshot to see it at full size.
+
+| Saved at 2:40 | Marked watched | After Undo |
+|---|---|---|
+| ![Gold Resume from 2:40 beside a separate Play button](63/resume.png) | ![Strawberry red Play beside Undo, with the saved time above them](63/watched.png) | ![Gold Resume and the progress line restored at 2:40](63/restored.png) |
+
 ## Play and resume
 
 These two views show the same film at 320 pixels wide. Once you’ve started watching, the gold button shows your position. The smaller Play button starts from the beginning.
