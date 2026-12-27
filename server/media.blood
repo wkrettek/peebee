@@ -634,8 +634,14 @@ priv fn Stream.left(s: Stream, n: u64, now: u64) -> i64 {
     (s.cuts[to] - s.cuts[std.num.min(s.first, to)]) / 1000 - (now - std.num.min(now, s.began)).to_i64()
 }
 
-/// The piece that somebody asked for last and doesn't have yet.
-priv fn Stream.newest(s: Stream) -> u64 { s.waiting[s.waiting.len() - 1].n }
+/// The piece that somebody asked for last and doesn't have yet, or one shortly before it that is waited for too: some
+/// players ask for two at once, and ffmpeg doesn't go back.
+priv fn Stream.newest(s: Stream) -> u64 {
+    let n = s.waiting[s.waiting.len() - 1].n
+    let first = n
+    for w in s.waiting { if w.n < first && w.n + REACH > n { first = w.n } }
+    first
+}
 
 /// The first piece after what the viewer has asked for that isn't there yet, or nothing if there are all up to the end.
 priv fn Stream.missing(s: Stream) -> Option<u64> {
