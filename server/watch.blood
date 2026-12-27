@@ -310,10 +310,9 @@ priv fn next_up(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pe
     let resumable = !a.q_is("enableResumable", "false")
     let since: Option<i64> = if a.q("nextUpDateCutoff") is .Some(d) && !d.is_empty() { .Some(peebee.moment(d)?) } else { .None }
     let found: Vec<(peebee.Id, i64)> = []
-    for show in st.shows_with_episodes() {
-        if only is .Some(o) && o != show { continue }
-        let places: Vec<u64> = []
-        for p in st.watch_order(show) { places.push(p) }
+    let shows: Vec<peebee.Id> = if only is .Some(o) { [o] } else { st.shows_to_check(user) }
+    for show in shows {
+        let places = st.watch_order(show).to_vec()
         st.leave_seen(user, mut places)
         let next = Option<peebee.Id>.None
         // An episode that was begun in a show of which none is finished.
