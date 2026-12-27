@@ -20,6 +20,14 @@ import { screenSaver } from './saver.mjs'
 let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
 class Door {
+  /// As a proxy whose server is gone. A socket ends with that too.
+  set lost(is) { this.gone = is; if (is) this.line?.destroy() }
+  get lost() { return this.gone }
+  /// Only what goes by HTTP can be held, so what is asked by a socket of ours has to go that way.
+  set held(what) { this.holds = what; if (what) this.line?.destroy() }
+  get held() { return this.holds }
+  set holdReply(what) { this.holdsReply = what; if (what) this.line?.destroy() }
+  get holdReply() { return this.holdsReply }
   static async open(target, port = 0) {
     const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
@@ -53,6 +61,17 @@ class Door {
       else if (d.far && /^\/Sessions\/Playing/.test(req.url)) setTimeout(() => { if (!req.socket.destroyed) pass() }, d.far)
       else pass()
     })
+    // A socket passes as it is. Only our own protocol's are counted.
+    d.http.on('upgrade', (req, near, first) => {
+      if (d.shut || d.lost) return near.destroy()
+      const u = new URL(target), up = request({ host: u.hostname, port: u.port, path: req.url, headers: req.headers }), ours = /peebee/.test(req.headers['sec-websocket-protocol'])
+      up.on('error', () => near.destroy()); up.on('response', r => { near.end(`HTTP/1.1 ${r.statusCode} No\r\nContent-Length: 0\r\n\r\n`); r.resume() })
+      up.on('upgrade', (r, far, rest) => {
+        if (ours) { d.lines = (d.lines ?? 0) + 1; d.line = near; near.on('close', () => { if (d.line === near) d.line = null }) }
+        near.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`); near.write(rest); far.write(first); near.pipe(far); far.on('data', b => { if (!(ours && d.mute)) near.write(b) })
+        for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()) }
+      }); up.end()
+    })
     d.http.on('connection', s => { d.met++; d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
@@ -74,7 +93,7 @@ class Door {
   hold(what) { this.held = what }
   open() { this.held = this.holdReply = null; for (const go of this.queue.splice(0)) go() }
   cut() { this.shut = true; for (const s of this.sockets) s.destroy() }
-  mend() { this.shut = this.lost = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
+  mend() { this.shut = this.lost = this.mute = false; this.far = 0; this.loses = this.grows = this.desk = this.dropReply = null }
   close() { this.cut(); return new Promise(r => this.http.close(r)) }
 }
 
@@ -1409,6 +1428,23 @@ scenario('APP-5304 the server\'s token', async () => {
   } finally { await api.del(`/Users/${other.Id}`) }
 })
 if (CLIENT === 'native') {
+  scenario('PROTO-9 the app uses our own protocol where it is on, and HTTP at once where it breaks', async () => {
+    // Pictures, films and how to play one go by HTTP.
+    const asked = n => door.log.slice(n).filter(l => !/\/(Images|socket|Videos|PlaybackInfo)\b/i.test(l)), spoken = () => until('a socket of ours', () => door.line, 5000); await api.post('/Peebee/Protocol', { On: false }); door.lines = 0; await home(); assert.ok(!door.lines, 'it is off')
+    assert.equal((await api.post('/Peebee/Protocol', { On: true })).status, 204)
+    try {
+      app = await person.reopen(); await app.see('Movies', { role: 'button' }); await spoken(); await sleep(300) // sleep: the app hears of it just after the server
+      let n = door.log.length; await library('Movies'); await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await app.click('Favourite', 'button'); const { Id } = await movie('Red Tide')
+      const marked = is => until(`the favorite at ${is}`, async () => (await api.get(`/Items/${Id}`)).json.UserData.IsFavorite === is, 3000); await marked(true); assert.deepEqual(asked(n), [], 'nothing by HTTP')
+      // It breaks, and nobody notices.
+      door.line.destroy(); await app.click('Back', 'button'); await app.see('Blue Reef', { role: 'button' }); await app.click('Red Tide', 'button'); await app.see('Play', { role: 'button' }); await app.click('Unfavourite', 'button'); await marked(false); assert.ok(asked(n).length)
+      // It breaks after a change went out, and before the answer came. Sending it again could undo what somebody else did in between.
+      app = await person.reopen(); await spoken(); await film('Red Tide'); door.mute = true; n = door.log.length; await app.click('Favourite', 'button'); await marked(true); door.line.destroy(); await app.see("Can't reach the server"); await app.see('Unfavourite', { role: 'button' })
+      assert.deepEqual(asked(n).filter(l => !l.startsWith('GET ')), []); door.mute = false
+      // Turned off while the app is open.
+      app = await person.reopen(); await app.see('Movies', { role: 'button' }); await spoken(); assert.equal((await api.post('/Peebee/Protocol', { On: false })).status, 204); await until('it to end', () => !door.line, 3000); await library('Movies'); await app.see('Red Tide', { role: 'button' })
+    } finally { await api.post('/Peebee/Protocol', { On: false }) }
+  })
   scenario('APP-5303 after a crash', async () => {
     door.desk = { got: [] }; await home(); await app.see(FEEDBACK, { role: 'button' }); const gone = new Promise(r => app.proc.on('exit', r)); app.proc.kill('SIGKILL'); await gone; app = await person.reopen()
     await feedbackForm(); await app.see('Peebee ended by itself the last time. Do you want to tell us?'); await app.click('Cancel', 'button'); await app.see('Movies', { role: 'button' }); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); assert.equal(await app.find('What went wrong?'), undefined, 'only once'); assert.deepEqual(door.desk.got, [])

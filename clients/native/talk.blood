@@ -1,0 +1,391 @@
+/// Speaks our own protocol with a server that offers it. `server/talk.blood` says what the messages look like.
+///
+/// One socket carries many questions at once, and their answers take turns, so that a large one holds up no small one.
+/// Whenever it can't be used, everything goes by HTTP as ever: until it is open, for what may not be asked this way, and
+/// at once when it breaks. Then what only reads is asked again. What changes something may have arrived, so it isn't.
+namespace peebee.native
+
+/// What the threads that make requests and the one that has the socket tell each other.
+struct Mouth {
+    /// Which server offered it, and the sign-in it offered it to.
+    server: str = "", auth: str = "",
+    /// Somebody would have used it, or a server just offered it.
+    wanted: bool = false,
+    /// Open, for `server` and `auth`.
+    up: bool = false, asks: Vec<peebee.app.Do> = [], over: bool = false,
+    /// Which requests go by HTTP, because the server wouldn't answer them here.
+    not_here: Vec<u64> = []
+}
+
+/// A server said that it speaks it.
+fn offered(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, bell: std.os.Fd, server: str, auth: str) needs { std.sys.Net } {
+    let news = std.sync.Shared.with_mutex(mouth) { mut m =>
+        if m.up && m.server == server && m.auth == auth { return false }
+        m.server = server.clone()
+        m.auth = auth.clone()
+        m.up = false
+        m.wanted = true
+        true
+    }
+    if news { let _ = try std.sys.Net.send(bell, b"!") }
+}
+
+/// Whether the socket takes this over. If it is closed, it is opened for the next one.
+fn taken_over(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, bell: std.os.Fd, d: peebee.app.Do) -> bool needs { std.sys.Net } {
+    let .Fetch { id, method, url, auth, body, .. } = d else { return false }
+    let (ring, taken) = std.sync.Shared.with_mutex(mouth) { mut m =>
+        if m.not_here.find_index({ n => n == id }) is .Some(i) { let _ = try m.not_here.remove(i); return (false, false) }
+        if m.server.is_empty() || m.auth != auth || !url.starts_with(m.server) || !can_ask(method, url[m.server.len()..], body) { return (false, false) }
+        if m.up { m.asks.push(d.clone()) } else { m.wanted = true }
+        (true, m.up)
+    }
+    if ring { let _ = try std.sys.Net.send(bell, b"!") }
+    taken
+}
+
+/// Saves asking in vain. The server has the last word: what it doesn't answer this way goes by HTTP after all.
+priv fn can_ask(method: str, path: str, body: str) -> bool {
+    let first = path.split("?")[0].split("/")
+    let known = first.len() > 1 && match method {
+        "GET" => first[1] is "UserViews" | "Items" | "UserItems" | "Shows" | "Genres" | "Playlists" | "Users"
+        "POST" => first[1] is "UserItems" | "UserPlayedItems" | "UserFavoriteItems" || path.starts_with("/Sessions/Playing")
+        "DELETE" => first[1] is "UserPlayedItems" | "UserFavoriteItems"
+        _ => false
+    }
+    known && path.len() <= LONGEST_PATH && body.len() < LONGEST_BODY
+}
+priv const LONGEST_PATH: u64 = 8192
+priv const LONGEST_BODY: u64 = 1000000
+priv fn number_of(method: str) -> u8 { match method { "GET" => 1, "POST" => 2, "DELETE" => 3, _ => 0 } }
+
+/// How many questions may be open at once. The rest goes by HTTP.
+priv const MOST_OPEN: u64 = 32
+/// How much comes before we say that there is room for more. We say so when half of it is used.
+priv const ROOM: u64 = 1048576
+/// How long opening may take, and how long nothing may come while something is open before we ask whether anyone is there.
+priv const OPENING_NS: u64 = 10_000_000_000
+priv const QUIET_NS: u64 = 4_000_000_000
+
+/// The connection, as it is or encrypted.
+priv struct Pipe { way: Way }
+priv enum Way { Clear { wire: tls.io.Wire }, Safe { stream: tls.io.Stream } }
+
+/// A question that is open.
+priv struct Open { number: u32, what: peebee.app.Do, until: u64, status: u64 = 0, packed: bool = false, text: std.bytes.Bytes }
+
+/// Has the socket, until the app ends.
+fn talk(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, ear: std.os.Fd, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { std.sys.Process, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+{
+    loop {
+        let (over, wanted, server, auth) = std.sync.Shared.with_mutex(mouth, { mut m => (m.over, std.mem.replace(mut m.wanted, false), m.server.clone(), m.auth.clone()) })
+        if over { return }
+        if !wanted || server.is_empty() { heard(ear, .None) ?? return; continue }
+        let open: Vec<Open> = []
+        let fault = try converse(mouth, ear, desk, ring, line, server, auth, mut open)
+        let left = std.sync.Shared.with_mutex(mouth) { mut m =>
+            let same = m.server == server && m.auth == auth
+            m.up = false
+            // One that was idle for long is opened again when it is needed. One that broke, or never opened, waits for a new offer.
+            if same && (fault.is_err() || !open.is_empty()) { m.server = "" }
+            std.mem.take(mut m.asks)
+        }
+        // These never went out.
+        for d in left { by_http(line, d, desk, ring) }
+        for o in open { if o.what is .Fetch { method, .. } && method == "GET" { by_http(line, o.what, desk, ring) } else { answered(o.what, 0, "", desk, ring) } }
+    }
+}
+
+priv fn by_http(line: std.sync.Channel<peebee.app.Do>, d: peebee.app.Do, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd) needs { std.sys.Process, std.sys.Net } {
+    if line.try_send(d.clone()).is_err() { answered(d, 0, "", desk, ring) }
+}
+
+fn answered(d: peebee.app.Do, status: u64, text: str, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd) needs { std.sys.Process, std.sys.Net } {
+    let .Fetch { id, .. } = d else { return }
+    find_letters(text, desk)
+    std.sync.Shared.with_mutex(desk, { mut k => k.answers.push(.Reply { id, status, body: text.clone() }) })
+    // A full socket means the window has plenty of wake-ups waiting already.
+    let _ = try std.sys.Net.send(ring, b"!")
+}
+
+/// Why it ended.
+priv enum Broken { Broken }
+
+priv const BELL: u64 = 1
+priv const SOCKET: u64 = 2
+
+/// Waits until somebody rings.
+priv fn heard(ear: std.os.Fd, within: Option<u64>) needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Poll.register_fd(mut poll, ear.borrow(), std.sys.Token { raw: BELL }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    while events.is_empty() { let _ = std.sys.Poll.wait(mut poll, mut events, within)? }
+    hush(ear)
+}
+
+priv fn hush(ear: std.os.Fd) needs { std.sys.Net } {
+    let rings = std.bytes.Bytes.new()
+    let _ = try std.sys.Net.recv_upto(ear, mut rings, 256)
+}
+
+/// Opens it and talks until it ends. What is still open then stays in `open`.
+priv fn converse(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, ear: std.os.Fd, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd, line: std.sync.Channel<peebee.app.Do>,
+    server: str, auth: str, mut open: Vec<Open>)
+    needs { std.sys.Process, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots }
+    fails { Broken }
+{
+    if !server.starts_with("http") { fail Broken.Broken }
+    let began = std.sys.Clock.now()
+    // Only the scheme: the word may stand in the rest too.
+    let u = http.ws_parse_url("ws${server[4..]}/socket") catch { _ => fail Broken.Broken }
+    let host = if u.port == http.default_port(u.scheme) { u.host.clone() } else { "${u.host}:${u.port}" }
+    let nonce = [0u8; 16]
+    let some = random(16)?
+    for i in 0..16 { nonce[i] = some[i] }
+    let ws = http.WsClient.connect(host, u.target, nonce, [("Authorization", auth.clone())], .Some("peebee.1"), http.WsClientConfig {}) catch { _ => fail Broken.Broken }
+    let pipe = dial(u, began + OPENING_NS)?
+    defer hang_up(move pipe)
+    let poll = std.sys.Poll.open() catch { _ => fail Broken.Broken }
+    defer std.sys.Poll.close(mut poll) ?? ()
+    std.sys.Poll.register_fd(mut poll, ear.borrow(), std.sys.Token { raw: BELL }, std.sys.Interest.of(.Readable)) catch { _ => fail Broken.Broken }
+    std.sys.Poll.register(mut poll, fd_of(pipe), std.sys.Token { raw: SOCKET }, std.sys.Interest.of(.Readable)) catch { _ => fail Broken.Broken }
+    let events: Vec<std.sys.PollEvent> = []
+    let came: Vec<http.WsEvent> = []
+    let (last, used): (u32, u64) = (0, 0)
+    let (heard_at, asked_back) = (began, false)
+    let (up, writes) = (false, false)
+    loop {
+        // What is new to ask. The rest of a crowd waits its turn here.
+        if up {
+            let (over, news) = std.sync.Shared.with_mutex(mouth) { mut m =>
+                let news: Vec<peebee.app.Do> = []
+                if m.server == server && m.auth == auth { while open.len() + news.len() < MOST_OPEN && !m.asks.is_empty() { news.push(m.asks.remove(0) ?? break) } }
+                (m.over || m.server != server || m.auth != auth, news)
+            }
+            if over { return }
+            for d in news {
+                let .Fetch { method, url, body, within, .. } = d else { continue }
+                last += 1
+                if open.is_empty() { heard_at = std.sys.Clock.now() }
+                open.push(Open { number: last, what: d.clone(), until: if within == 0 { 0 } else { std.sys.Clock.now() + within * 1000000 }, text: std.bytes.Bytes.new() })
+                ws.send_binary(question(last, number_of(method), url[server.len()..], body).view_of(), mask()?) catch { _ => fail Broken.Broken }
+            }
+        }
+        while ws.has_pending_reply() { let _ = ws.encode_next_reply(mask()?) }
+        let full = send_some(mut pipe, mut ws)?
+        if full != writes {
+            writes = full
+            let what = if full { std.sys.Interest.of(.Readable).with(.Writable) } else { std.sys.Interest.of(.Readable) }
+            std.sys.Poll.modify(mut poll, fd_of(pipe), std.sys.Token { raw: SOCKET }, what) catch { _ => fail Broken.Broken }
+        }
+        // How long until something is late.
+        let now = std.sys.Clock.now()
+        let next: Option<u64> = if !up { .Some(began + OPENING_NS) } else if open.is_empty() { .None } else { .Some(heard_at + QUIET_NS) }
+        for o in open { if o.until > 0 && o.until < (next ?? std.u64.MAX) { next = .Some(o.until) } }
+        let wait: Option<u64> = if next is .Some(t) { .Some(if t > now { t - now } else { 0 }) } else { .None }
+        let _ = std.sys.Poll.wait(mut poll, mut events, wait) catch { _ => fail Broken.Broken }
+        now = std.sys.Clock.now()
+        if events.any({ e => e.token.raw == BELL }) { hush(ear) }
+        if events.any({ e => e.token.raw == SOCKET }) {
+            let alive = read_all(mut pipe, mut ws, mut came)?
+            heard_at = now
+            asked_back = false
+            for e in came {
+                match e {
+                    .Opened { protocol } => if protocol != .Some("peebee.1") { fail Broken.Broken }
+                    .Message(.Binary(b)) => {
+                        // The first word says which version it speaks.
+                        if !up {
+                            if b.len() != 3 || b[0] != 1 || b[1] != 1 || b[2] != 0 { fail Broken.Broken }
+                            up = true
+                            std.sync.Shared.with_mutex(mouth, { mut m => if m.server == server && m.auth == auth { m.up = true; m.wanted = false } })
+                            continue
+                        }
+                        used += hear(b, mut open, mouth, line, desk, ring)?
+                    }
+                    .Message(.Text(_)) => fail Broken.Broken
+                    _ => ()
+                }
+            }
+            came.clear()
+            if !alive || ws.phase() is .Closed | .Closing { return }
+            if used >= ROOM / 2 {
+                ws.send_binary(word(5, used.to_u32()).view_of(), mask()?) catch { _ => fail Broken.Broken }
+                used = 0
+            }
+        }
+        if !up && now >= began + OPENING_NS { fail Broken.Broken }
+        // Too late for this one, as by HTTP.
+        let i: u64 = 0
+        while i < open.len() {
+            if open[i].until == 0 || now < open[i].until { i += 1; continue }
+            let o = open.remove(i) ?? break
+            ws.send_binary(word(4, o.number).view_of(), mask()?) catch { _ => fail Broken.Broken }
+            answered(o.what, 0, "", desk, ring)
+        }
+        // Slow, or is nobody there any more, as after a sleep?
+        if !open.is_empty() && now >= heard_at + QUIET_NS {
+            if asked_back { fail Broken.Broken }
+            asked_back = true
+            heard_at = now
+            ws.send_ping("", mask()?) catch { _ => fail Broken.Broken }
+        }
+    }
+}
+
+priv fn question(number: u32, method: u8, path: str, body: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(16 + path.len() + body.len())
+    out.push_byte(2)
+    out.push_u32_le(number)
+    out.push_byte(1)
+    out.push_byte(method)
+    out.push_u16_le(path.len().to_u16())
+    out.push_str(path)
+    out.push_str(body)
+    out
+}
+
+/// One of the short messages: 4 for an answer that isn't wanted any more, 5 for room for so many bytes more.
+priv fn word(kind: u8, n: u32) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(5)
+    out.push_byte(kind)
+    out.push_u32_le(n)
+    out
+}
+
+/// A part of an answer. How many bytes of the room it used.
+priv fn hear(b: [u8], mut open: Vec<Open>, mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd) -> u64 needs { std.sys.Process, std.sys.Net } fails { Broken } {
+    if b.len() < 6 || b[0] != 3 { fail Broken.Broken }
+    let number = b[1].to_u32() | b[2].to_u32() << 8 | b[3].to_u32() << 16 | b[4].to_u32() << 24
+    let (first, last) = (b[5] & 1 != 0, b[5] & 2 != 0)
+    let at: u64 = 6
+    if first {
+        if b.len() < 9 { fail Broken.Broken }
+        at = 9 + b[8].to_u64()
+        if b.len() < at { fail Broken.Broken }
+    }
+    let size = b.len() - at
+    // One that wasn't wanted any more may still have been on its way.
+    let i = open.find_index({ o => o.number == number }) ?? return size
+    if first { open[i].status = b[6].to_u64() | b[7].to_u64() << 8; open[i].packed = b[5] & 4 != 0 }
+    open[i].text.push_bytes(b[at..])
+    if open[i].text.len() > LONGEST_ANSWER { fail Broken.Broken }
+    if !last { return size }
+    let o = open.remove(i) ?? return size
+    if o.status == 421 {
+        if o.what is .Fetch { id, .. } { std.sync.Shared.with_mutex(mouth, { mut m => m.not_here.push(id) }) }
+        by_http(line, o.what, desk, ring)
+        return size
+    }
+    let text = if o.packed { std.compress.gzip.decompress(o.text.view_of(), LONGEST_ANSWER) catch { _ => { open.push(move o); fail Broken.Broken } } } else { std.bytes.Bytes.into_vec(std.mem.take(mut o.text)) }
+    answered(o.what, o.status, std.text.from_utf8_lossy(text.view_of()), desk, ring)
+    size
+}
+
+/// Numbers that nobody can guess.
+priv fn random(n: u64) -> Vec<u8> needs { std.sys.Random } fails { Broken } { std.sys.Random.bytes(n) catch { _ => fail Broken.Broken } }
+/// Each message is mixed with another four of them, as every socket's rules ask of a client.
+priv fn mask() -> [u8; 4] needs { std.sys.Random } fails { Broken } {
+    let r = random(4)?
+    [r[0], r[1], r[2], r[3]]
+}
+
+/// Connects to the first of the server's addresses that answers.
+priv fn dial(u: http.Url, until: u64) -> Pipe needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Broken } {
+    let all = http.HostLookup.resolve(u.host) catch { _ => fail Broken.Broken }
+    for ip in all {
+        let now = std.sys.Clock.now()
+        if now >= until { break }
+        let left = (until - now) / 2
+        let to = std.sys.SocketAddr.parse_ip(ip, u.port) catch { _ => continue }
+        let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: (left / 1000000000).to_i64(), nsec: (left % 1000000000).to_i64() })) catch { _ => continue }
+        if (try std.sys.Net.set_nonblocking(fd, true)).is_err() { std.sys.Net.close_quiet(move fd); continue }
+        if u.scheme is .Http { return Pipe { way: .Clear { wire: tls.io.Wire.new(move fd) } } }
+        return encrypt(u, move fd, until)?
+    }
+    fail Broken.Broken
+}
+
+priv fn encrypt(u: http.Url, move fd: std.os.Fd, until: u64) -> Pipe needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Broken } {
+    let name = tls.ServerName.parse(u.host) catch { _ => { std.sys.Net.close_quiet(move fd); fail Broken.Broken } }
+    let roots = tls.TrustStore.system() catch { _ => { std.sys.Net.close_quiet(move fd); fail Broken.Broken } }
+    let seed = random(32) catch { _ => { std.sys.Net.close_quiet(move fd); fail Broken.Broken } }
+    let start = tls.io.Handshake.client_manual(tls.ClientConfig { server_name: name, roots, alpn: ["http/1.1"] }, move fd, tls.array32(seed.view_of()), std.sys.Clock.wall())
+    let poll = std.sys.Poll.open() catch { _ => { start.close(); fail Broken.Broken } }
+    defer std.sys.Poll.close(mut poll) ?? ()
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.register_fd(mut poll, start.borrow_fd(), std.sys.Token { raw: SOCKET }, std.sys.Interest.of(.Readable)) catch { _ => { start.close(); fail Broken.Broken } }
+    loop (hs: tls.io.Handshake = start) {
+        match hs.advance() catch { _ => fail Broken.Broken } {
+            .Open { stream } => return Pipe { way: .Safe { stream } }
+            .Waiting { hs: next } => {
+                let now = std.sys.Clock.now()
+                let what = std.sys.Interest.of(if next.wants_write() { .Writable } else { .Readable })
+                let fine = now < until && (try std.sys.Poll.modify_fd(mut poll, next.borrow_fd(), std.sys.Token { raw: SOCKET }, what)).is_ok() && (try std.sys.Poll.wait(mut poll, mut events, .Some(until - now))).is_ok()
+                if !fine { next.close(); fail Broken.Broken }
+                continue(next)
+            }
+        }
+    }
+}
+
+priv fn hang_up(move p: Pipe) needs { std.sys.Net } {
+    let Pipe { way } = move p
+    match move way { .Clear { wire } => wire.close(), .Safe { stream } => stream.close() }
+}
+
+priv fn fd_of(p: Pipe) -> i32 { match p.way { .Clear { wire } => wire.borrow().raw_fd(), .Safe { stream } => stream.borrow_fd().raw_fd() } }
+
+/// Sends what the line takes. Whether something is left that waits for it.
+priv fn send_some(mut p: Pipe, mut ws: http.WsClient) -> bool needs { std.sys.Net } fails { Broken } {
+    let way = move p.way
+    let how = match move way {
+        .Clear { wire } => {
+            if ws.has_tx() {
+                let n = ws.tx_view().len()
+                wire.queue_write(ws.tx_view())
+                ws.consume_tx(n)
+            }
+            let how = wire.flush()
+            p.way = .Clear { wire }
+            how
+        }
+        .Safe { stream } => {
+            let how = stream.flush()
+            while how is .Done && ws.has_tx() {
+                let (s, went) = tls.io.Stream.write(move stream, ws.tx_view())
+                stream = s
+                how = match went { .Moved { n } => { ws.consume_tx(n); stream.flush() }, .Blocked => .Pending, _ => { p.way = .Safe { stream }; fail Broken.Broken } }
+            }
+            p.way = .Safe { stream }
+            how
+        }
+    }
+    match how { .Done => false, .Pending => true, .Failed { .. } => fail Broken.Broken }
+}
+
+/// Reads all that is there. Whether the other side is still open.
+priv fn read_all(mut p: Pipe, mut ws: http.WsClient, mut came: Vec<http.WsEvent>) -> bool needs { std.sys.Net } fails { Broken } {
+    let some = std.bytes.Bytes.new()
+    // To the end, because what was read and not taken wakes nobody. It is never more than there is room for.
+    loop {
+        some.clear()
+        let way = move p.way
+        let how = match move way {
+            .Clear { wire } => {
+                let how = wire.receive()
+                wire.take_read(mut some)
+                p.way = .Clear { wire }
+                how
+            }
+            .Safe { stream } => {
+                let (s, how) = tls.io.Stream.read(move stream, mut some)
+                p.way = .Safe { stream: s }
+                how
+            }
+        }
+        if !some.is_empty() { ws.receive(some.view_of(), mut came) catch { _ => fail Broken.Broken } }
+        match how { .Moved { .. } => (), .Blocked => return true, .Ended => return false, .Failed { .. } => fail Broken.Broken }
+    }
+}
