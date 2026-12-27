@@ -152,6 +152,26 @@ pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
     v.describe(0, HEADING)
 }
 
+/// Where a line that begins at `from` ends if it takes all the words that fit, or `from` if not even one does. It measures each
+/// word once: `ui` measures only so many pieces for a frame and guesses the others, which a film's description letter by letter is
+/// far too much for.
+fn words_in(mut v: ui.View<Msg>, words: str, from: u64, font: ui.Font, gap: f32, room: f32) -> u64 {
+    let end = from
+    let used: f32 = 0.0
+    let at = from
+    while at < words.len() {
+        let stop = at
+        while stop < words.len() && words.byte(stop) != ' ' { stop += 1 }
+        let need = used + width(mut v, words[at..stop], font) + (if end > from { gap } else { 0.0 })
+        if need > room { break }
+        used = need
+        end = stop
+        at = stop
+        while at < words.len() && words.byte(at) == ' ' { at += 1 }
+    }
+    end
+}
+
 /// Breaks `words` into lines no wider than `room`, because `ui` squeezes a long line instead. Breaks at
 /// spaces, or inside a word that is too long by itself. What doesn't fit in `most` lines ends in "…".
 pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64) -> Vec<str> {
@@ -160,8 +180,17 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
         out.push(words.clone())
         return out
     }
+    let gap = width(mut v, "a a", font) - 2.0 * width(mut v, "a", font)
     let from: u64 = 0
     while from < words.len() {
+        // The last line may have to be cut within a word.
+        let whole = if out.len() + 1 < most { words_in(mut v, words, from, font, gap, room) } else { from }
+        if whole > from {
+            out.push(words[from..whole].trim())
+            from = whole
+            while from < words.len() && words.byte(from) == ' ' { from += 1 }
+            continue
+        }
         let end = from
         // Where the last space was, so the line can end there.
         let space: u64 = 0
@@ -198,7 +227,15 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 
 /// The first thing that anybody sees: who we are, in the middle of the window.
 fn brand(a: App, words: str, mut v: ui.View<Msg>) {
-    // A window that is low has to have room for the form.
+    // A short landscape screen can keep the name and icon on the same line.
+    if v.height() < 480.0 {
+        v.row("brand", ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+            logo(a, mut v, "logo", 36.0)
+            say(mut v, "title", words, ui.Style { font: TITLE_FONT, color: .Some(look().text) })
+            v.describe(0, HEADING)
+        }
+        return
+    }
     let big = v.height() >= (if a.screen() is .Welcome { 740.0 } else { 640.0 }) && !a.busy_first()
     v.col("brand", ui.Box { w: .Fill, align: .Center, gap: if big { 14.0 } else { 8.0 }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if big { 14.0 } else { 4.0 }, specified: true } }) { mut v =>
         logo(a, mut v, "logo", if big { 96.0 } else { 56.0 })
@@ -213,8 +250,8 @@ const FORM_W: f32 = 360.0
 
 fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.key(.Enter, ui.Mods {}, .Enter)
-    v.col("sign-in", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
-        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, gap: 8.0 }) { mut v =>
+    v.scroll("sign-in", ui.Box { h: .Fill, style: page }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
+        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 8.0 }) { mut v =>
             brand(a, "Peebee", mut v)
             if a.asks_server() {
                 caption(mut v, "server-is", "Server", t)
@@ -229,7 +266,7 @@ fn sign_in(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
             wide_button(mut v, "go", "Sign in", .SignIn)
             note(a, t, mut v)
         }
-    }
+    } }
 }
 
 /// Servers to choose from: those that a search found, or else those near this computer. The Tab key only goes
@@ -241,7 +278,7 @@ fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let most: u64 = if v.height() >= 860.0 { 4 } else if v.height() >= 680.0 { 2 } else { 1 }
     let from = if a.further < list.len() { a.further } else { 0 }
     v.row("servers-are", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-        quiet(mut v, "words", if a.found.is_empty() { "Servers near you" } else { "Servers there" }, t)
+        quiet(mut v, "words", if a.found.is_empty() { "Nearby servers" } else { "Available servers" }, t)
         if list.len() > most { button(mut v, "more", "More servers", .Further(from + most)) }
     }
     let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND, hover_bg: .Some(ui.Color.over_srgb(t.surface, paint(BREAD), 0.08)) })
@@ -249,14 +286,24 @@ fn servers(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("servers", ui.Box { gap: 8.0 }) { mut v =>
         for n in from..std.num.min(from + most, list.len()) {
             let f = list[n]
-            // Two lines, because the address is what tells two servers apart, however long their names are.
-            v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(54.0) }) { mut v =>
+            // Keep the address visible even when two nearby servers share the same name.
+            let small = ui.Font.sized(13.0, ui.FACE_REGULAR)
+            let label = f.title()
+            let place = f.place()
+            let name_lines = wrap(mut v, label, font, room - 84.0, label.len() + 1)
+            let addresses = wrap(mut v, place, small, room - 84.0, place.len() + 1)
+            let high = 54.0 + (name_lines.len() + addresses.len() - 2).to_f32() * 20.0
+            v.stack(f.address, ui.Box { w: .Fixed(room), h: .Fixed(high) }) { mut v =>
                 v.button_box("open", f.label(), .Fill, .Fill, face, .Choose(f.address.clone()))
                 v.row("front", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0) }) }) { mut v =>
                     if f.name == "Peebee" { logo(a, mut v, "logo", 32.0) } else { machine(mut v, "logo", 32.0, t) }
                     v.col("face", ui.Box { gap: 2.0 }) { mut v =>
-                        for (key, words, ink, size) in [("title", f.title(), t.text, font), ("place", f.place(), t.muted, ui.Font.sized(13.0, ui.FACE_REGULAR))] {
-                            say(mut v, key, wrap(mut v, words, size, room - 84.0, 1)[0], ui.Style { color: .Some(ink), font: size })
+                        for n in 0..name_lines.len() {
+                            say(mut v, "title-$n", name_lines[n], ui.Style { color: .Some(t.text), font })
+                            v.decorative()
+                        }
+                        for n in 0..addresses.len() {
+                            say(mut v, "place-$n", addresses[n], ui.Style { color: .Some(t.muted), font: small })
                             v.decorative()
                         }
                     }

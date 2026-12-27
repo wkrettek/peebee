@@ -147,7 +147,7 @@ test "another server gets nothing" {
         }
     }
     // The place itself, and thirteen others.
-    assert heard.len() == 14 && heard.all({ h => h.is_empty() }) && a.note == "Another server is there now" && a.screen() == .Home
+    assert heard.len() == 14 && heard.all({ h => h.is_empty() }) && a.note == "Server identity changed" && a.screen() == .Home
     press(mut a, .Retry)
     answer(mut a, [("http://nas:8096", "aa", "den")])
     assert sent_by(mut a).any({ q => q.2.contains("tok") }) && a.note == ""

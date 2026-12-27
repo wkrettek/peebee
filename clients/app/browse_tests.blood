@@ -164,7 +164,10 @@ test "long titles break into lines, and none is lost without a sign" {
         assert cut.len() == 2 && cut[1].ends_with("…")
         // By our own letters: here `ui` only counts them, and takes each for as wide as the next.
         for l in cut { assert width(mut v, l, f) <= room }
+        say(mut v, "last", cut[1], ui.Style { font: f })
     })
+    let rendered = seen(w)
+    assert rendered.len() == 1 && rendered[0].name.ends_with("…")
 }
 
 /// Lets the app look at a window, and gives what it asks for: pictures by address, and numbers to drop.
