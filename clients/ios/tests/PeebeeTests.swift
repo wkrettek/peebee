@@ -48,10 +48,11 @@ final class PeebeeTests: XCTestCase {
         picture("3 library")
         tap("Long Drift")
         see("Play")
+        see("Resume from 2:40")
         sleep(1)
         picture("4 film")
 
-        tap("Play")
+        tap("Resume from 2:40")
         see("Pause", 30)
         sleep(4)
         picture("5 playing")
