@@ -22,6 +22,8 @@ git -c user.name=review -c user.email=review@localhost merge -q --no-edit "refs/
 bad=0
 step() { echo "== $*"; "$@" > "$tools/review.log" 2>&1 || { bad=1; echo FAILED; tail -40 "$tools/review.log"; return; }; grep -E '^ℹ (tests|pass|fail)|behaviours|not good' "$tools/review.log" || echo ok; }
 step e2e/run.sh spec
+# Has real Jellyfin passed these tests?
+step e2e/run.sh jellyfin --list
 [ -x build.sh ] && step ./build.sh
 # GitHub only did these when the pull request was opened.
 for one in check lint 'test --all-reaching'; do
