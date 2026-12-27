@@ -26,6 +26,8 @@ struct World {
     /// What may have gone from it since: addresses that were removed, and sign-ins that ended.
     gone: Vec<str> = [], ended: Vec<str> = []
     rude: bool = false
+    /// The app waits to be woken.
+    asleep: bool = false
     /// Goes up when the app lets go of what it asked before. That those questions fail later tells it nothing.
     turn: u64 = 0
     /// Sign-ins from a file that was damaged, which may name the wrong server.
@@ -60,6 +62,7 @@ fn World.info(w: World, who: i64) -> str {
 
 /// Looks at everything that leaves the app, and answers questions as the servers are now. Gives what is wrong.
 fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { std.sys.Stdio } {
+    let woken = false
     for d in a.take() {
         match d {
             .Fetch { id, method, url, auth, body, .. } => {
@@ -74,6 +77,8 @@ fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { 
                 let bad = w.save(text)
                 if !bad.is_empty() { return "$bad: $text" }
             }
+            // The time passes at once.
+            .Wake { .. } => woken = true
             .Forget => {
                 let bad = w.save("")
                 if !bad.is_empty() { return bad }
@@ -81,6 +86,7 @@ fn World.take(mut w: World, mut a: peebee.app.App, mut r: Round) -> str needs { 
             _ => {}
         }
     }
+    if woken && r.one_in(4) { a.hear(.Awake) } else if woken { w.asleep = true }
     ""
 }
 
@@ -224,7 +230,14 @@ fn Round.servers(mut r: Round) -> str needs { std.sys.Stdio } {
                 let n = if r.one_in(4) { r.rng.below(w.coming.len()) } else { 0 }
                 w.deliver(mut a, n, mut r)
             }
-            8 => w.stir(a, mut r)
+            8 => {
+                w.stir(a, mut r)
+                if w.asleep && r.one_in(2) {
+                    w.asleep = false
+                    r.tell("wake")
+                    a.hear(.Awake)
+                }
+            }
             9 => {
                 // Somebody signs in, at a place or only a name.
                 if a.screen() is .SignIn {
@@ -293,6 +306,7 @@ fn Round.servers(mut r: Round) -> str needs { std.sys.Stdio } {
                 if hurt { file = r.damage(file) }
                 r.tell("start${if hurt { ", damaged" } else { "" }}: $file")
                 w.coming = []
+                w.asleep = false
                 w.proof = [-1, -1, -1, -1, -1, -1]
                 a = w.start(file)
                 if hurt {

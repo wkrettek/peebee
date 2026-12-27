@@ -146,6 +146,13 @@ scenario('APP-4 a server that cannot be reached can be tried again', async () =>
   await app.click('Sign in', 'button'); await app.see("Can't reach the server"); await app.check()
   door.mend(); await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
 })
+scenario('APP-2860 a page goes on by itself when the server is back', async () => {
+  await home(); door.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); await app.see('Try again', { role: 'button' })
+  const goes = async words => { door.mend(); await app.see('Red Tide', { role: 'button' }); await until('the note to go', async () => !await app.find(words) && !await app.find('Try again'), 5000) }
+  await goes("Can't reach the server"); await app.click('Back', 'button'); await app.see('Movies', { role: 'button' })
+  // With a proxy in front, somebody answers, but not the server.
+  door.lost = true; await app.click('Movies', 'button'); await app.see('Server error (502)'); await goes('Server error (502)')
+})
 scenario('APP-5 the client remembers you', async () => {
   await home(); app = await person.reopen()
   await app.see('Movies', { role: 'button' }); assert.equal(await app.find('Password'), undefined)

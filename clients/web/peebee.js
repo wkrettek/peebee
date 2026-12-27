@@ -59,6 +59,13 @@ const jobs = {
     } catch { status = 0 }
     hear({ Reply: { id, status, body: text } })
   },
+  Wake({ after }) {
+    setTimeout(() => {
+      if (!document.hidden) return hear('Awake')
+      const seen = () => { if (!document.hidden) { document.removeEventListener('visibilitychange', seen); hear('Awake') } }
+      document.addEventListener('visibilitychange', seen)
+    }, after)
+  },
   Save({ text }) { mine = text; write('peebee.saved', text) },
   // Another tab may have signed in again since, and that isn't ours to forget.
   Keep({ text }) { write('peebee.kept', text) },
