@@ -53,3 +53,19 @@ A list of 45 films, all made for this walk. At 390 × 844 I touched Film 4 at (2
 | ![Film 11 in the list](flick-tablet.png) | ![Film 12 in the list](flick-wide.png) | ![The same position after a wheel and click](flick-linux.png) |
 
 I used the browser's own event times in these recordings. The three web strokes took 45, 63 and 70 ms. In each recording the frame after Back was byte for byte the frame with the list stopped. The Linux app uses a wheel and a click here. I checked 184 frames across those four recordings, aiming at one every 100 ms, and saw no empty frame between the list and the film.
+
+## Give one person just the family library
+
+At 390 × 844 I tapped Settings, Users, Add user. The new person's permissions opened. I had to turn off **All libraries** at (328, 392) to see the individual switches. I turned on **Family** at (61, 442), went Back twice and signed out.
+
+| Which libraries | Signed in as Junior | Searching for a film in Movies |
+| --- | --- | --- |
+| ![Only the Family switch is on](family-choose.png) | ![Moon Boat and Cloud Garden](family-home.png) | ![Blue Reef gives Nothing found](family-search.png) |
+
+I changed the password in Settings, signed out and tried the old one. The name stayed and the password was cleared. With the new one the picture was identical, byte for byte, to the first Home for Junior. I checked that at all four sizes.
+
+| Phone | 1024 × 768 | 1440 × 900 | Linux 1280 × 720 |
+| --- | --- | --- | --- |
+| ![Password changed](family-changed.png) | ![Old password refused](family-old.png) | ![The new password works](family-new.png) | ![The same two films in the app](family-linux.png) |
+
+I recorded the 40 steps again, aiming at ten frames a second. Across the 851 frames I saw [a moment with nothing below the top bar](family-wait.png) on the way back in at 1024. The titles were in the next frame. When I repeated the phone walk without giving Junior any library, [the blank screen stayed](family-none.png). I could not tell whether to keep waiting. This was a local development build with #677, #682 and #686 together. All the accounts, films and passwords were made for this walk.
