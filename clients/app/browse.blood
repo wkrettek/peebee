@@ -288,6 +288,7 @@ const KEPT: u64 = 150
 fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     let size = CARD_W
+    let other = ""
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
         .Home => {
@@ -304,6 +305,7 @@ fn App.want_posters(mut a: App, across: u64) {
         }
         .Page { id } => if a.item(id) is .Some(i) {
             if a.large_cover && (i.kind == "Movie" || i.kind == "Episode") { size = COVER_W }
+            if !i.poster.is_empty() { other = "${i.poster}${a.poster_size(if size == COVER_W { CARD_W } else { COVER_W })}" }
             need.push(i.poster)
         }
     }
@@ -315,7 +317,11 @@ fn App.want_posters(mut a: App, across: u64) {
         a.pictures.insert(path.clone(), .Coming)
         a.todo.push(.Picture { url: "${a.me.server}$path", whole: false })
     }
-    if a.pictures.len() > KEPT { a.keep_pictures(need) }
+    if a.pictures.len() > KEPT {
+        // Keep the other size if it is here, without asking for it.
+        if !other.is_empty() { need.push(other) }
+        a.keep_pictures(need)
+    }
 }
 
 /// Lets go of every picture that isn't in `need`.
@@ -356,8 +362,11 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     if path.is_empty() { return false }
     let size = if w > CARD_W { COVER_W } else { CARD_W }
     let picture = a.pictures.get_cloned("$path${a.poster_size(size)}")
-    // While the full poster arrives keep the card's picture in its place.
-    if size > CARD_W && !(picture is .Some(.Here(_))) { picture = a.pictures.get_cloned("$path${a.poster_size(CARD_W)}") }
+    // Keep showing the poster while the other size arrives, including after a resize.
+    if !(picture is .Some(.Here(_))) {
+        let other = if size == COVER_W { CARD_W } else { COVER_W }
+        picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
+    }
     let .Some(.Here(id)) = picture else { return false }
     if a.host.overlays { v.surface("poster", id, .Fixed(w), .Fixed(h)) } else { v.image("poster", ui.Size { w, h }, ui.ImageId { raw: id }) }
     v.decorative()
