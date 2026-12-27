@@ -71,6 +71,8 @@ const alike = (b, q) => {
   const inOrder = t => /^\/+devices(\?|$)/i.test(q?.path ?? '') ? [...t].sort().join('') + (t.includes('(now)') ? '(now)' : '') : t
   // Drawn by chance: noise to measure a line with, and films that one could watch.
   const chance = /BitrateTest|Suggestions/i.test(q?.path ?? '') && /^HTTP\/1\.1 200/.test(raw)
+  // A task may still be running when one of them is asked.
+  if (/^\/+ScheduledTasks/i.test(q?.path ?? '')) body = body.replace(/"State":"Running","CurrentProgressPercentage":[\d.]+/g, '"State":"Idle"')
   return { head: calm(head.replace(/^date: .*$/im, 'date: (now)')), body: chance ? '(chance)(now)' : inOrder(calm(body)).replace(/"Code":"\d{6}"/, '"Code":"(chance)"').replace(/_\d{14}_[0-9a-f]{32}\.log/, '_(now).log') }
 }
 const answers = []; let spent = 0
