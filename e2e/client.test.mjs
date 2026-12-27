@@ -114,6 +114,7 @@ scenario('APP-1 the sign-in form asks who you are', async () => {
   for (const n of ['Name', 'Password']) await app.see(n, { role: 'textbox' })
   await app.see('Sign in', { role: 'button' })
   assert.equal(!!(await app.find('Server', 'textbox')), CLIENT === 'native')
+  await tabTo('Sign in'); await app.key('enter'); await app.see('Enter your name')
 })
 scenario('APP-2 the password is never shown', async () => {
   await app.fill('Name', USER); await app.fill('Password', PASS)
@@ -416,7 +417,7 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   await out(); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
 unset('APP-1070 someone who already uses Jellyfin is told how to move', async s => {
-  await app.click('Import from Jellyfin', 'button'); await app.see('Import from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin')
+  await tabTo('Import from Jellyfin'); await app.key('enter'); await app.see('Import from Jellyfin', { role: 'heading' }); await app.see('peebee --jellyfin /var/lib/jellyfin')
   assert.match((await app.text()).join(' '), /Jellyfin’s data stays unchanged[.]/)
   await app.click('Check import', 'button'); await app.see('No import found'); await app.click('Back', 'button'); await app.see('Welcome to Peebee', { role: 'heading' }); await app.click('Import from Jellyfin', 'button')
   // It is set up now, as after a move.
@@ -492,7 +493,10 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`); await app.click('shows', 'button'); await app.see(`Folder: ${MEDIA}/shows`); await app.click('Up', 'button'); await app.click('movies', 'button')
   assert.equal((await app.find('Library name', 'textbox')).value, 'Films'); await app.click('Add library', 'button')
   await app.see('Home', { role: 'heading' }); await app.see('Red Tide', { role: 'button', ms: 20000 }); await app.see('Films', { role: 'button' })
-  await settings(); await app.click('Add library', 'button'); await app.click('Shows', 'button')
+  await settings(); await app.click('Add library', 'button')
+  await app.fill('Find a folder', MEDIA); await app.see(`Open ${MEDIA}`, { role: 'button' })
+  await tabTo('Back'); await app.key('enter'); await app.see('Settings', { role: 'heading' })
+  await app.click('Add library', 'button'); await app.click('Shows', 'button')
   // X11 can return from a click before the accessibility tree has published the next frame.
   await until('the library name to change', async () => (await app.find('Library name', 'textbox')).value !== 'Films', 2000)
   assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
