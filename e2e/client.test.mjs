@@ -466,7 +466,12 @@ unset('APP-1230 someone else made the account', async s => {
 })
 scenario('APP-5320 Home begins with what there is to watch', async () => {
   // Whether faults can be reported is known a little later. Nobody may press the wrong button because of it.
-  door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see(FEEDBACK, { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  door.hold(/\/Peebee\/Report$/); await home()
+  const before = await app.see('Settings', { role: 'button' }), search = await app.see('Search', { role: 'textbox' })
+  door.open(); await app.see(FEEDBACK, { role: 'button' })
+  assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  const box = c => [c.x, c.y, c.w, c.h]
+  assert.deepEqual(box(await app.see('Search', { role: 'textbox' })), box(search))
   for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
   await settings(); for (const n of ['Users', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(USER)
   for (const name of ['Account', 'Server']) await app.see(name, { role: 'heading' })
@@ -1022,17 +1027,21 @@ if (CLIENT === 'web') scenario('APP-25 closing one tab saves the jump, and chang
   await until('playback to end on the server', async () => !await playing(), 5000)
   assert.deepEqual(door.log.slice(last).filter(l => l.startsWith('POST /Sessions/Playing/')), ['POST /Sessions/Playing/Stopped'])
 })
-// It takes this many ms to connect to a server that is far away. A browser may end with its last tab, before its last words are over so long a line.
-for (const far of CLIENT === 'native' ? [0, 500] : [0]) {
+// On a slow line keep the browser alive, but close the film's tab without a beforeunload prompt.
+for (const far of [0, 500]) {
   scenario(`APP-25 closing the window keeps your place${far ? ', also far from the server' : ''}`, async () => {
-    const { Id } = await movie('Long Drift'); await home(); await play('Long Drift'); door.far = far
+    const { Id } = await movie('Long Drift'); await home()
+    const other = CLIENT === 'web' && far ? await app.tab() : null
+    if (other) { await other.see('Movies', { role: 'button' }); await app.page.bringToFront() }
+    await play('Long Drift'); door.far = far
     await skipToForty(); const at = await app.position(), n = door.log.length
     // Close the tab first. Killing the whole browser skips pagehide, like a crash.
     if (CLIENT === 'web') await app.page.close()
-    app = await person.reopen()
+    app = other ?? await person.reopen()
     await until(`the server to have the place at ${at} s`, async () => {
       const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
       const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
+      if (other) assert.ok(left, 'closing the tab tells the server to stop')
       assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
       return true
     }, 10000)
@@ -1602,7 +1611,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
     await app.resize(...sizes.at(-1))
   }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
-  const playerSizes = CLIENT === 'web' ? [...sizes, [320, 568], [568, 320]] : sizes
+  const playerSizes = CLIENT === 'web' ? [...sizes, [280, 520], [320, 568], [568, 320]] : sizes
   for (const s of playerSizes) {
     await app.resize(...s)
     await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player')
@@ -1996,13 +2005,33 @@ scenario('APP-56 a finger scrolls a list', manyFilms(async () => {
   // Held still before it lets go, so the list ends where the finger does.
   await app.touch([{ x: 300, y: 600 }, { x: 300, y: 300 }], 200); near(await still(), 300, 2, 'after 300 up')
   await app.touch([{ x: 300, y: 300 }, { x: 300, y: 500 }], 200); near(await still(), 100, 2, 'and 200 down')
+  // The list is still moving while the tap travels to the browser. Take the last card's
+  // position when the finger actually touches down. It must stay there.
+  const stop = async () => {
+    await app.page.evaluate(() => {
+      window.touched = null
+      window.beforeTouch = () => {
+        window.beforeTouch = null
+        const card = [...document.querySelectorAll('button[aria-label^="Film "]')].at(-1)
+        window.touched = [card.getAttribute('aria-label'), card.getBoundingClientRect().y]
+      }
+    })
+    await app.touch([{ x: 300, y: 400 }]); const stopped = await still()
+    await app.see('Documentaries', { role: 'heading' })
+    const [name, y] = await app.page.evaluate(() => window.touched)
+    near((await app.see(name, { role: 'button' })).y, y, 2, name)
+    return stopped
+  }
   // A flick glides on. The touch that stops it opens nothing, and nor did any swipe.
-  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 350 }]); await sleep(100); const gliding = await at(); await app.touch([{ x: 300, y: 400 }]); const stopped = await still()
-  assert.ok(gliding > 360, `a flick of 250 went ${gliding - 100}`); near(stopped, gliding, 150, 'stopped at'); await app.see('Documentaries', { role: 'heading' })
+  await app.touch([{ x: 300, y: 600 }, { x: 300, y: 350 }])
+  await sleep(100) // sleep: how far a flick carries the list in the first tenth of a second
+  const gliding = await at()
+  assert.ok(gliding > 360, `a flick of 250 went ${gliding - 100}`)
+  const stopped = await stop()
   // A finger that rests before moving can still flick, even if the browser reports just one move.
   await app.touch([{ x: 300, y: 600 }, { x: 300, y: 532 }], 0, { steps: 1, before: 140 })
   await until('the list to glide beyond the short flick', async () => await at() > stopped + 78, 5000)
-  await app.touch([{ x: 300, y: 400 }]); await still(); await app.see('Documentaries', { role: 'heading' })
+  await stop()
   for (let i = 0; i < 6; i++) await app.touch([{ x: 300, y: 650 }, { x: 300, y: 150 }])
   await app.see('Film 45', { role: 'button' }); await still(); const c = await app.find('Film 45', 'button'); await app.touch([{ x: c.x + 40, y: c.y + 40 }]); await app.see('Film 45', { role: 'heading' })
 }), 180000)

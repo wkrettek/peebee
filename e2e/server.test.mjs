@@ -1067,17 +1067,18 @@ describe('newer pictures', 120000, ({ test, before, after }) => {
     // One rule of the device's is enough to change that.
     assert.equal((await source('Aurora', device([ts], direct, [{ Type: 'Video', Codec: 'av1', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoBitDepth', Value: '8', IsRequired: true }] }]))).SupportsDirectPlay, false)
   })
-  for (const [name, codec, tag, sound, words] of [['Aurora', 'av1', 'av01', 'opus', /av01\.0\.\d\dM\.10,opus/i], ['Heron', 'hevc', 'hvc1', 'eac3', /hvc1\.2\.4\.L\d+\.B0,ec-3/], ['Vireo', 'vp9', 'vp09', 'opus', /vp09\.00\.\d\d\.08,opus/i]]) {
-    test(`HLS-9 ${codec} is repacked, not encoded`, async () => {
-      // Wherever the device lists it.
-      const s = await follow((await source(name, device([ts, mp4]))).TranscodingUrl), [head, ...pieces] = await load(s.head, ...s.pieces), out = look(`${name}.mp4`, [head, ...pieces])
-      assert.match(head.type, /video\/mp4/); assert.match(pieces[0].type, /video\/mp4/); assert.match(s.list, /#EXT-X-VERSION:7/)
-      const [v, a] = ['video', 'audio'].map(k => out.streams.find(t => t.codec_type === k)); assert.deepEqual([v.codec_name, v.codec_tag_string, a.codec_name], [codec, tag, sound])
-      assert.equal(+v.nb_read_packets, 480, 'every picture, once'); assert.ok(Math.abs(+v.start_time - +a.start_time) < 0.03, `${v.start_time} and ${a.start_time}`)
-      if (codec !== 'av1') assert.match(s.master, words)
-      assert.match(s.master, codec === 'hevc' ? /VIDEO-RANGE=PQ/ : /VIDEO-RANGE=SDR/)
-    })
+  const repacked = (name, codec, tag, sound, words) => async () => {
+    // Wherever the device lists it.
+    const s = await follow((await source(name, device([ts, mp4]))).TranscodingUrl), [head, ...pieces] = await load(s.head, ...s.pieces), out = look(`${name}.mp4`, [head, ...pieces])
+    assert.match(head.type, /video\/mp4/); assert.match(pieces[0].type, /video\/mp4/); assert.match(s.list, /#EXT-X-VERSION:7/)
+    const [v, a] = ['video', 'audio'].map(k => out.streams.find(t => t.codec_type === k)); assert.deepEqual([v.codec_name, v.codec_tag_string, a.codec_name], [codec, tag, sound])
+    assert.equal(+v.nb_read_packets, 480, 'every picture, once'); assert.ok(Math.abs(+v.start_time - +a.start_time) < 0.03, `${v.start_time} and ${a.start_time}`)
+    if (codec !== 'av1') assert.match(s.master, words)
+    assert.match(s.master, codec === 'hevc' ? /VIDEO-RANGE=PQ/ : /VIDEO-RANGE=SDR/)
   }
+  test('HLS-9 av1 is repacked, not encoded', repacked('Aurora', 'av1', 'av01', 'opus'))
+  test('HLS-9 hevc is repacked, not encoded', repacked('Heron', 'hevc', 'hvc1', 'eac3', /hvc1\.2\.4\.L\d+\.B0,ec-3/))
+  test('HLS-9 vp9 is repacked, not encoded', repacked('Vireo', 'vp9', 'vp09', 'opus', /vp09\.00\.\d\d\.08,opus/i))
   test('HLS-9 a 4K film in HDR is repacked', async () => {
     const s = await follow((await source('Egret', device([ts, mp4]))).TranscodingUrl), v = look('egret.mp4', await load(s.head, ...s.pieces)).streams.find(t => t.codec_type === 'video')
     assert.match(s.master, /VIDEO-RANGE=HLG/); assert.match(s.master, /RESOLUTION=3840x2160/); assert.match(s.master, /av01\.0\.(0[89]|1\d)M\.10/)
@@ -3649,8 +3650,7 @@ describe('links that lead back', 180000, ({ test }) => {
   })
 })
 
-describe('plugins', 60000, ({ test: any, before, after }) => {
-  const ours = f => TARGET === 'peebee' ? f : () => {}, test = (name, f) => any(name, ours(f))
+describe('plugins', 60000, ({ test, before, after }) => {
   let own, a, kid, web, at, asked = []; const said = () => asked.filter(x => x.path === '/').map(x => x.body).filter(Boolean)
   const put = (name, toml, lua, kept) => { const d = join(own.dir, 'plugins', name); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'plugin.toml'), toml); writeFileSync(join(d, 'main.lua'), lua); if (kept) writeFileSync(`${d}.json`, JSON.stringify(kept)) }
   const list = async () => (await a.get('/Plugins')).json, one = async name => (await list()).find(p => p.Name === name)
@@ -3658,18 +3658,19 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
   /// Lets somebody watch a film to its end.
   const watched = async (who, title = 'Red Tide') => { const f = await a.movie(title); await who.watched(f.Id, false); await who.report('', f.Id, 0); await who.report('/Stopped', f.Id, f.RunTimeTicks / 1e7) }
   const head = (name, more) => `name = "${name}"\nversion = "1.0"\napi = 1\n${more}`
-  before(ours(async () => {
+  before(async () => {
+    if (TARGET !== 'peebee') return
     web = createHttp((q, r) => { let body = ''; q.on('data', d => { body += d }); q.on('end', () => { asked.push({ method: q.method, path: q.url, headers: q.headers, body }); if (q.url === '/away') { r.writeHead(302, { Location: `http://127.0.0.1:${at}/secret` }); return r.end() } if (q.url === '/slow') return; r.end(q.url === '/huge' ? 'x'.repeat(3e6) : q.url === '/deep' ? '['.repeat(5e5) : q.url === '/wide' ? `[${'[],'.repeat(3e5)}1]` : '{"ok":true,"list":[1,2,3]}') }) })
     await new Promise(ok => web.listen(0, '127.0.0.1', ok)); at = web.address().port; ({ server: own, admin: a } = await readyServer())
     await a.post('/Users/New', { Name: 'kid', Password: 'kid-kid-kid' }); kid = await new Api(own.url).as('kids-tv', 'kid', 'kid-kid-kid')
-  }))
+  })
   after(async () => { await own?.close(); web?.closeAllConnections(); web?.close() })
 
-  any('PLUG-1 the list, as Jellyfin gives its own', async () => {
+  test('PLUG-1 the list, as Jellyfin gives its own', async () => {
     if (TARGET === 'peebee') put('tell-me', head('Tell me', ''), ''); else await signedIn()
     const l = (await (a ?? api).get('/Plugins')).json; assert.ok(l.length); for (const p of l) assert.deepEqual(Object.keys(p).sort(), ['CanUninstall', 'ConfigurationFileName', 'Description', 'HasImage', 'Id', 'Name', 'Status', 'Version'])
   })
-  test('PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished', async () => {
+  test('PLUG-1 PLUG-2 PLUG-5 PLUG-7 DIFF-1290 a message when a film is finished', { skip: TARGET !== 'peebee' }, async () => {
     const example = fileURLToPath(new URL('../docs/plugins/tell-me', import.meta.url)), read = f => readFileSync(join(example, f), 'utf8')
     put('tell-me', read('plugin.toml').replace('"ntfy.sh"', `"127.0.0.1:${at}"`), read('main.lua').replace('https://ntfy.sh', `http://127.0.0.1:${at}`), { enabled: false, home: [`127.0.0.1:${at}`] })
     let p = await one('Tell me'); assert.deepEqual([p.Status, p.CanUninstall, p.HasImage, p.Version], ['Disabled', true, false, '1.0']); assert.match(p.Description, /hears who watches what.*talks to 127\.0\.0\.1/)
@@ -3687,7 +3688,7 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
     await watched(kid, 'Blue Reef'); await until('the new one', () => asked.some(x => x.path === '/new')); assert.equal(asked.length, 2); const got = JSON.parse(asked.at(-1).body); assert.deepEqual([got.who, plain(got.film.name), got.film.year, got.film.kind, got.event], ['kid', 'Blue Reef', 2021, 'Movie', 'film.finished']); assert.ok(!asked.at(-1).body.includes(MEDIA)); await turn('Tell me', 'Disable')
   })
 
-  test('PLUG-3 PLUG-4 it does only what an administrator agreed to', async () => {
+  test('PLUG-3 PLUG-4 it does only what an administrator agreed to', { skip: TARGET !== 'peebee' }, async () => {
     asked = []; const home = { enabled: true, home: [`127.0.0.1:${at}`] }, wants = 'wants = ["film.finished"]\n'
     const tries = ['library.latest(1)', 'library.find("red")', 'web.get("http://127.0.0.1:1/x")', `web.get("http://localhost:${at}/x")`, `web.get("http://x@127.0.0.1:${at}/x")`, `web.get("http://127.0.0.1:${at}@evil.example/x")`, `web.get("http://evil.example/127.0.0.1:${at}")`, `web.get("file:///etc/passwd")`, `web.get("http://127.0.0.1:${at}\\\\@evil.example/")`, `web.get("http://127.0.0.1:${at}/x", { ["X-A"] = "1\\r\\nX-B: 2" })`, `web.get("http://127.0.0.1:${at}/x", { HOST = "other.example" })`, '_web()', 'io.open("/etc/passwd")', 'os.execute("id")', 'require("os")', 'loadstring("return 1")()', `web.get("http://127.0.0.1:${at}/huge")`]
     // Half of them at each event, because ten questions are the most.
@@ -3709,7 +3710,7 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
     for (const n of ['Nosy', 'Homesick', 'By hand']) await turn(n, 'Disable')
   })
 
-  test('PLUG-6 no table and no answer is too deep for it', async () => {
+  test('PLUG-6 no table and no answer is too deep for it', { skip: TARGET !== 'peebee' }, async () => {
     const deep = 'local t = {} for i = 1, 1e5 do t = { t } end ', keys = 'local t = {} for i = 1, 150 do t = { [t] = 1 } end ', twice = 'local t = {1} for i = 1, 19 do t = { t, t } end ', round = 'local t = {} t[1] = t ', uses = { log: 'log(t)', encode: 'json.encode(t)', post: `web.post("http://127.0.0.1:${at}/", t)`, header: `web.get("http://127.0.0.1:${at}/", t)`, item: 'library.find(t)' }, all = { answer: `json.decode(web.get("http://127.0.0.1:${at}/deep").body)`, closed: 'json.decode(string.rep("[", 1e5) .. string.rep("]", 1e5))', objects: `json.decode(string.rep('{"a":', 1e5) .. "1" .. string.rep("}", 1e5))`, often: 'while true do library.find("zzz") end', wide: `json.decode(web.get("http://127.0.0.1:${at}/wide").body)` }
     for (const [k, f] of Object.entries(uses)) { all[`deep_${k}`] = deep + f; all[`round_${k}`] = round + f; all[`keys_${k}`] = keys + f; all[`twice_${k}`] = twice + f }
     for (const [name, lua] of Object.entries(all)) put(name, head(name, `wants = ["film.started"]\nneeds = { read = ["watched", "library"], web = ["127.0.0.1:${at}"] }`), `function on.film_started(e) ${lua} log("came through") end`, { enabled: true, home: [`127.0.0.1:${at}`] })
@@ -3718,7 +3719,7 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
     const kb = +/VmHWM:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))[1]; assert.equal(own.proc.pid, pid); assert.ok(own.running); assert.ok(kb < 150000, `${kb} KB`); for (const p of await list()) if (all[p.Name]) assert.equal((await a.call('DELETE', `/Plugins/${p.Id}`)).status, 204)
   })
 
-  test('PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices', async () => {
+  test('PLUG-6 PLUG-7 one that breaks is stopped, and nobody else notices', { skip: TARGET !== 'peebee' }, async () => {
     asked = []; const wants = 'wants = ["film.started"]\nneeds = { read = ["watched"] }', bad = { Loops: 'while true do end', Deep: 'local function f() return 1 + f() end f()', Greedy: 'local t = {} while true do t[#t + 1] = string.rep("x", 1e5) .. #t end', Caught: 'while true do pcall(function() while true do end end) end', Typo: 'nothing.here = 1', Chatty: 'for i = 1, 1e6 do log("y") end' }
     for (const [name, lua] of Object.entries(bad)) put(name, head(name, wants), `function on.film_started(e) ${lua} end`, { enabled: true }); put('broken', head('Broken', wants), 'function on.film_started(e) if', { enabled: true }); await list()
     const f = await a.movie('Red Tide'); let slowest = 0
@@ -3733,7 +3734,7 @@ describe('plugins', 60000, ({ test: any, before, after }) => {
     for (const p of await list()) await a.call('DELETE', `/Plugins/${p.Id}`); assert.deepEqual([await list(), readdirSync(join(own.dir, 'plugins'))], [[], []])
   })
 
-  test('PLUG-2 what else it hears of', async () => {
+  test('PLUG-2 what else it hears of', { skip: TARGET !== 'peebee' }, async () => {
     asked = []; const example = f => readFileSync(fileURLToPath(new URL(`../docs/plugins/new-films/${f}`, import.meta.url)), 'utf8')
     put('new-films', example('plugin.toml').replace('"discord.com"', `"127.0.0.1:${at}"`), example('main.lua'), { enabled: true, settings: { webhook: `http://127.0.0.1:${at}/api/webhooks/1/x` }, home: [`127.0.0.1:${at}`] })
     const all = ['library.changed', 'user.signed_in', 'user.added', 'server.started']
