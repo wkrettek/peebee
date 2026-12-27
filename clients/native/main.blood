@@ -233,14 +233,21 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
                 .Drop { id } => window.release_image(ui.ImageId { raw: id })
                 .Save { text: saved, clear_posters } => {
-                    if clear_posters { keep.clear_posters() }
+                    if clear_posters {
+                        // Or what still comes of the film that is being got ready would make the folder again.
+                        if film.hidden { film.stop(source) }
+                        keep.clear_posters()
+                    }
                     keep.save(saved) catch { e => {
                         // A sign-out must not leave a usable sign-in behind if the write failed.
                         if clear_posters { keep.forget() }
                         std.sys.Stdio.eprintln("peebee: could not remember the sign-in: ${e.kind}")
                     } }
                 }
-                .Forget => keep.forget()
+                .Forget => {
+                    if film.hidden { film.stop(source) }
+                    keep.forget()
+                }
                 .Keep { text: kept } => keep.keep(kept) catch { e => std.sys.Stdio.eprintln("peebee: could not remember the volume and subtitles: ${e.kind}") }
                 .Speed { rate } => film.hurry(rate)
                 .Volume { level } => std.sync.Shared.with_mutex(ear) { mut e => e.level = level }
