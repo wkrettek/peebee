@@ -22,12 +22,12 @@ const HOPE_NS: u64 = 5_000_000_000
 const HEAD: u64 = 16384
 
 /// Where a block comes from: the file itself, or stretch `stretch` of a recording made of pieces, which begins with `piece`.
-/// `List` asks for the list of them, and for no block.
+/// `List` asks for the list of them, and for no block. `Keep` neither: what came of the film so far is its start, and stays here.
 @derive(Copy, Eq, Show)
-pub enum From { File, List, Pieces { stretch: u64, piece: u64 } }
+pub enum From { File, List, Pieces { stretch: u64, piece: u64 }, Keep }
 
-/// A block that is wanted, and the slot it goes to. `turn` as in `Line`.
-pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64, pub from: From = .File }
+/// A block that is wanted, and the slot it goes to. `turn` as in `Line`. With `keep` it belongs to a start that is to stay here.
+pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64, pub from: From = .File, pub keep: bool = false }
 
 /// Why no more of a film comes.
 @derive(Copy, Eq, Show)
@@ -110,9 +110,10 @@ pub fn news(line: std.sync.Shared<std.sync.Mutex<Line>>, film: u64) -> (Vec<(u64
 fn wants(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order) -> bool { std.sync.Shared.with_mutex(line, { mut l => l.film == o.film && l.turn == o.turn && l.ended is .None && !l.closing }) }
 fn is_busy(line: std.sync.Shared<std.sync.Mutex<Line>>, with: Option<(u64, u64)>) { std.sync.Shared.with_mutex(line, { mut l => l.busy = with }) }
 
-/// Takes orders until `orders` closes. A byte goes to `ring` whenever there is news.
-pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd)
-    needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory }
+/// Takes orders until `orders` closes. A byte goes to `ring` whenever there is news. Starts of films are kept in the folder
+/// `starts`, or nowhere if that is empty.
+pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory }
 {
     let Ok(pair) = try std.sys.Unix.pair_nonblocking() else { return }
     let (inner, outer) = move pair
@@ -124,10 +125,19 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
     provide { http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
         scope {
             let watching = fork { watch(inner, line, nudges) }
+            let shelf = Shelf { dir: starts.clone() }
             let next = try orders.recv()
             while next is .Ok(first) {
                 let last = match first.from {
-                    .File => read_on(move first, orders, line, ring, nudges)
+                    .File => {
+                        shelf.turn(first.film, first.url)
+                        read_on(move first, orders, line, ring, nudges, mut shelf)
+                    }
+                    .Keep => {
+                        let known = std.sync.Shared.with_mutex(line, { mut l => if l.size is .Some((f, n)) && f == first.film && f == l.film { Option<(u64, str)>.Some((n, l.stamp.clone())) } else { Option<(u64, str)>.None } })
+                        if known is .Some((size, stamp)) && first.film == shelf.film { shelf.done(size, stamp) }
+                        Option<Order>.None
+                    }
                     .List => {
                         read_lists(first, line, ring, nudges)
                         Option<Order>.None
@@ -137,6 +147,7 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
                 is_busy(line, .None)
                 next = if last is .Some(o) { .Ok(o) } else { try orders.recv() }
             }
+            shelf.leave()
             // Its line ends, and so does it.
             std.sync.Shared.with_mutex(line, { mut l => l.bell = -1 })
             std.sys.Net.close_quiet(std.os.from_raw(bell))
@@ -221,11 +232,30 @@ fn length_in(range: str, at: u64) -> Option<u64> {
     if n <= at { .None } else { .Some(n) }
 }
 
+/// Gives the player a block that lay here. The first one says how large the film is, and from when. Whoever asks the server
+/// for another one then hears whether it is still that film.
+fn put_kept(o: Order, bytes: [u8], shelf: Shelf, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd) needs { std.sys.Net, peebee.film.JointMemory } {
+    let _ = peebee.film.JointMemory.put(o.joint, o.slot, 0, bytes)
+    let .Some(a) = shelf.about else { return say_done(line, ring, o, true) }
+    std.sync.Shared.with_mutex(line) { mut l =>
+        if l.film == o.film {
+            if l.size is .None {
+                l.size = .Some((o.film, a.size))
+                l.stamp = a.stamp.clone()
+            }
+            if o.block == 0 && l.head.is_empty() { l.head.push_bytes(bytes[0..std.num.min(bytes.len, HEAD)]) }
+        }
+    }
+    say_done(line, ring, o, true)
+}
+
 /// Fetches `first` and what follows it. Gives the order that needs another request, if there is one.
-fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>) -> Option<Order>
-    needs { http.Client, std.sys.Net, std.sys.Clock, peebee.film.JointMemory }
+fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, nudges: std.sync.Channel<()>, mut shelf: Shelf) -> Option<Order>
+    needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Clock, peebee.film.JointMemory }
 {
     let o = move first
+    // All of the block, if it is to stay here.
+    let whole_one: Vec<u8> = []
     let (wait, hush) = (AGAIN_MS, HUSH_MS)
     // How much of the block is here. After a fault it goes on from there.
     let got: u64 = 0
@@ -233,6 +263,11 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Sh
         is_busy(line, .Some((o.film, o.turn)))
         if !wants(line, o) {
             say_done(line, ring, o, false)
+            return .None
+        }
+        if got == 0 && shelf.block(o.block) is .Some(bytes) {
+            put_kept(o, bytes, shelf, line, ring)
+            if o.keep { shelf.note(o.block, bytes, false) }
             return .None
         }
         let known: Option<u64> = .None
@@ -255,6 +290,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Sh
             match judge(status, headers.get("Content-Range") ?? "", stamp, at, known, was, grows) {
                 .Later => {}
                 .Over { how } => {
+                    shelf.forget()
                     let grown: Option<bool> = if how == .Changed && !grows && known is .Some(n) { has_grown(o.url, n, head) } else { .Some(false) }
                     if grown == .Some(false) {
                         std.sync.Shared.with_mutex(line, { mut l => if l.film == o.film { l.ended = .Some((o.film, how)) } })
@@ -287,6 +323,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Sh
                                     if l.film == o.film && l.head.len() == got { l.head.push_bytes(piece.data[0..std.num.min(piece.data.len(), HEAD - got)]) }
                                 }
                             }
+                            if o.keep { whole_one.append_copy(piece.data) }
                             got += piece.data.len()
                             wait = AGAIN_MS
                             hush = HUSH_MS
@@ -295,11 +332,13 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, line: std.sync.Sh
                         if !fine && wants(line, o) { break }
                         say_done(line, ring, o, fine)
                         if !fine { return .None }
+                        if o.keep { shelf.note(o.block, whole_one, true) }
+                        whole_one.clear()
                         got = 0
                         // Nothing is asked for while the film rests, so there is nothing to interrupt.
                         is_busy(line, .None)
                         let next = (try orders.recv()).ok() ?? return .None
-                        if next.film != o.film || next.block != o.block + 1 { return .Some(next) }
+                        if next.film != o.film || next.from != .File || next.block != o.block + 1 || shelf.has(next.block) { return .Some(next) }
                         o = next
                         is_busy(line, .Some((o.film, o.turn)))
                     }

@@ -140,7 +140,7 @@ priv fn run(asked: Options) -> u8
     std.sys.Net.set_nonblocking(desktop, true)?
     scope {
         let tones = fork { voice(ear, rung, ending) }
-        let bytes = fork { peebee.source.fetch_film(orders, source, ring) }
+        let bytes = fork { peebee.source.fetch_film(orders, source, ring, keep.starts) }
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
         let ahead = fork { fetch_ahead(want, nudges, ends, desk, ring) }

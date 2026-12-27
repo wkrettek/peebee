@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } from './lib.mjs'
@@ -151,6 +151,28 @@ test('APP-4730 a film is got ready while its page is open', { timeout: 60000 }, 
     await watching('h264.mp4', async t => { await sleep(3000); const tops = eye.seen.filter(s => s.top >= 0).map(s => s.top); assert.ok(tops.length > 48, 'it plays'); assert.ok(tops.every((v, i) => !i || v > tops[i - 1]), `${tops}`) }) // sleep: until the late piece has come
     assert.ok(door.told.length); assert.equal(films(n).length, 1, 'nothing more was fetched of the first'); assert.deepEqual(door.told.filter(t => t.body.includes(id.Lips)), [], 'the server never hears that it plays')
   } finally { door.always({}) }
+})
+
+test('APP-5870 going on with a film while the server keeps it waiting', { timeout: 90000 }, async () => {
+  const usual = (await api.get('/System/Configuration')).json, it = (await api.movies()).Items.find(i => i.Name === named(LONG)), kept = join(person.home, '.cache/peebee/starts'), t = truth(LONG), seen = () => eye.seen.filter(s => s.top >= 0), f = join(dir, named(LONG), named(LONG) + extname(LONG)), files = () => { try { return readdirSync(kept).filter(f => !f.endsWith('.new')) } catch { return [] } }
+  await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
+  const press = async () => { const { x, y, w, h } = await app.see('Resume from 0:40', { role: 'button' }); eye.seen.length = 0; return eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click') }, back = async () => { await app.click('Back', 'button'); await app.see('Films', { role: 'heading' }) }
+  try {
+    await api.watchTo(it.Id, 40); await app.click(named(LONG), 'button'); await until('its start is kept', () => files().length === 1, 10000); await back()
+    // From now on nothing about a film comes any more.
+    door.always({ late: 60000 }); const n = door.log.length; await app.click(named(LONG), 'button'); await app.see('Resume from 0:40', { role: 'button' }); await sleep(1500) // sleep: a person reads
+    const at = await press(); await until('the first picture', () => seen().length > 0, 3000); assert.ok(seen()[0].t - at < 400, `it came ${(seen()[0].t - at).toFixed(0)} ms after Resume`)
+    const first = t.numbers[due(t.times, 40)]; assert.ok(Math.abs(seen()[0].top - first) < 3, `it goes on with ${seen()[0].top}, not ${first}`); await until('five seconds of it', () => seen().at(-1).top > first + 5 * 24, 8000)
+    assert.ok(door.log.slice(n).every(l => l.given === 0), 'nothing came from the server')
+    // The server is back before what was kept is over, and nobody notices.
+    door.always({}); await door.shut(); await door.open(); eye.seen.length = 0; await until('it plays on past what was kept', () => seen().length && seen().at(-1).top > first + 15 * 24, 15000); const tops = seen().map(s => s.top), gaps = seen().slice(1).map((s, i) => s.t - seen()[i].t); assert.ok(tops.every((v, i) => !i || v > tops[i - 1]), 'in their order'); assert.ok(Math.max(...gaps) < 200, `it stood for ${Math.max(...gaps).toFixed(0)} ms`)
+    await leave()
+    // Another file is there now. Nobody is shown the old one for long, and its start is gone.
+    await api.watchTo(it.Id, 40); rmSync(f); copyFileSync(film('long.mp4'), f); await app.click(named(LONG), 'button'); await press(); await until('pictures of the new one', () => seen().some(s => s.top >= 0), 8000); await leave()
+    // Signing out takes them all along.
+    await api.watchTo(it.Id, 40); await app.click(named(LONG), 'button'); await until('the new one is kept', () => files().length === 1, 10000); await back(); await app.click('Back', 'button'); await app.click('Settings', 'button'); await app.click('Sign out', 'button')
+    await until('nothing is left', () => files().length === 0, 5000)
+  } finally { door.always({}); await door.open(); rmSync(f, { force: true }); symlinkSync(film(LONG), f); await api.watched(it.Id, false); await api.post('/System/Configuration', usual); if (await app.find('Password')) { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) } }
 })
 
 test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {

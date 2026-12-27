@@ -8,6 +8,8 @@ pub struct Supply {
     /// Which film this is, and which place it is fetched from. Both only grow.
     film: u64 = 0, turn: u64 = 0
     url: str = "", joint: u64 = 0
+    /// Whether what is fetched now is the start of a film that stays here.
+    pub keep: bool = false
     /// How many blocks are asked for and aren't here yet.
     pub ordered: u64 = 0
     /// A film in pieces: whether it is one, all of them, and with which each stretch of the recording begins.
@@ -57,18 +59,25 @@ pub fn Supply.lasts(s: Supply) -> i64 {
 pub fn Supply.opened_at(s: Supply) -> i64 { if s.stretches.is_empty() { 0 } else { s.pieces[s.stretches[0]].at_us } }
 
 /// Opens the film at `url`. Its first block says how large it is, and the helper needs that one anyway.
-pub fn Supply.open(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
+pub fn Supply.open(mut s: Supply, url: str, joint: u64, orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, keep: bool = false) needs { std.sys.Net } {
     s.stop(line)
     s.url = url.clone()
     s.joint = joint
     s.ordered = 1
-    let _ = orders.send(Order { film: s.film, turn: s.turn, url: url.clone(), joint, block: 0, slot: 0 })
+    s.keep = keep
+    let _ = orders.send(Order { film: s.film, turn: s.turn, url: url.clone(), joint, block: 0, slot: 0, keep })
+}
+/// What came until now is enough to begin with, and stays here.
+pub fn Supply.kept(mut s: Supply, orders: std.sync.Channel<Order>) {
+    if !std.mem.take(mut s.keep) { return }
+    let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block: 0, slot: 0, from: .Keep })
 }
 pub fn Supply.stop(mut s: Supply, line: std.sync.Shared<std.sync.Mutex<Line>>) needs { std.sys.Net } {
     s.film += 1
     s.turn = 0
     s.ordered = 0
     s.parted = false
+    s.keep = false
     s.pieces.clear()
     s.stretches.clear()
     begin(line, s.film)
@@ -127,6 +136,6 @@ pub fn Supply.order(mut s: Supply, mut core: peebee.film.Core, orders: std.sync.
     }
     while s.ordered < ORDERED && core.want() is .Some((block, slot)) {
         s.ordered += 1
-        let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot, from: s.source(block) })
+        let _ = orders.send(Order { film: s.film, turn: s.turn, url: s.url.clone(), joint: s.joint, block, slot, from: s.source(block), keep: s.keep })
     }
 }

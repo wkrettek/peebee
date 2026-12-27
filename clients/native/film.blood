@@ -73,9 +73,10 @@ fn micros(s: f64) -> i64 { if s > 0.0 && s < 3600000.0 { (s * 1000000.0).to_i64(
 /// The helper lies beside this program.
 fn helper_path() -> str needs { std.sys.Fs } { "${std.path.parent(std.sys.Fs.read_link("/proc/self/exe") ?? "") ?? "."}/peebee-film" }
 
-fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
+fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>, keep: bool = false) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
     if f.hidden && url == f.url && !hls && sound == f.sound {
         f.hidden = false
+        f.supply.keep = false
         f.going = going
         f.core.shape.ahead = .None
         f.seek(at, 0.0, line)
@@ -91,13 +92,14 @@ fn Own.play(mut f: Own, url: str, hls: bool, at: f64, going: bool, sound: i64, o
     f.sound = sound
     f.at = micros(at)
     f.wait()
-    if hls { f.supply.open_list(url, f.joint, orders, line) } else { f.supply.open(url, f.joint, orders, line) }
+    if hls { f.supply.open_list(url, f.joint, orders, line) } else { f.supply.open(url, f.joint, orders, line, keep) }
 }
 /// The film will probably be played from `at`. A [[Own.play]] from elsewhere has the helper and the film's index ready at least.
 fn Own.ready(mut f: Own, url: str, at: f64, sound: i64, orders: std.sync.Channel<peebee.source.Order>, line: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>) needs { std.sys.Net, std.sys.Clock, std.sys.Stdio, peebee.film.JointHost, ui.WindowHost } {
     if f.on && !f.hidden { return }
     f.stop(line)
-    f.play(url, false, at, false, sound, orders, line)
+    // Whoever stopped somewhere will go on there. The start of any other film isn't worth the room.
+    f.play(url, false, at, false, sound, orders, line, at > 0.0)
     f.hidden = true
 }
 fn Own.wait(mut f: Own) needs { std.sys.Clock } {
@@ -500,6 +502,13 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
         }
         let asked = f.supply.ordered
         f.supply.order(mut f.core, orders, line)
+        if f.hidden && f.supply.keep && f.core.state == .Ready {
+            // The first picture is there. Ten seconds more, and it can go on until the server answers.
+            if f.core.shape.ahead is .Some(_) {
+                f.core.shape.ahead = .None
+                busy = true
+            } else if f.supply.ordered == 0 { f.supply.kept(orders) }
+        }
         if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
     }

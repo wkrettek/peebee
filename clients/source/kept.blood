@@ -1,0 +1,154 @@
+/// The start of a film from where somebody stopped, on this computer's disk: just the blocks that the player read until the
+/// first picture stood there, and a few seconds more. So the film goes on at once, whatever the server does meanwhile.
+///
+/// A file holds the blocks one after the other, then a line about them, then how long that line is. It is written beside its
+/// place and put there whole. Anything odd about it, and it is thrown away: the server has the film.
+namespace peebee.source
+
+/// So much may lie there, the oldest goes first, and so much of one film. That is about ten seconds of the largest films.
+const ROOM: u64 = 1_000_000_000
+const MOST: u64 = 384
+const LINE_MAX: u64 = 65536
+
+@derive(std.Json)
+struct About { size: u64, stamp: str, blocks: Vec<u64>, sums: Vec<u32> }
+
+/// Where the pieces lie. `dir` is empty for somebody who keeps nothing.
+struct Shelf {
+    dir: str
+    /// The film that is on, and what is known of it by its piece.
+    film: u64 = 0, name: str = ""
+    about: Option<About> = .None, lies: Map<u64, u64> = Map.new()
+    /// The new piece on its way, and whether anything in it came from the server.
+    draft: bool = false, wrote: Vec<(u64, u32)> = [], fresh: bool = false
+}
+
+/// The film at `url` is on now. The address has a sign-in in it, so only its checksum is ever on the disk.
+fn Shelf.turn(mut s: Shelf, film: u64, url: str) needs { std.sys.Fs } {
+    if s.dir.is_empty() || film == s.film { return }
+    s.leave()
+    s.film = film
+    s.name = "${s.dir}/${std.enc.hex_str(std.crypto.sha256(url))}"
+    if !(std.sys.Fs.exists(s.name) ?? false) { return }
+    let .Some(about) = read_about(s.name) else { return s.forget() }
+    for n in 0..about.blocks.len() { s.lies.insert(about.blocks[n], n) }
+    s.about = .Some(about)
+}
+fn Shelf.leave(mut s: Shelf) needs { std.sys.Fs } {
+    s.drop_draft()
+    s.about = .None
+    s.lies.clear()
+}
+fn Shelf.drop_draft(mut s: Shelf) needs { std.sys.Fs } {
+    if std.mem.take(mut s.draft) { std.sys.Fs.remove("${s.name}.new") ?? () }
+    s.wrote.clear()
+    s.fresh = false
+}
+/// The film isn't that one any more, or its piece is damaged.
+fn Shelf.forget(mut s: Shelf) needs { std.sys.Fs } {
+    if s.name.is_empty() { return }
+    s.leave()
+    std.sys.Fs.remove(s.name) ?? ()
+}
+
+/// Tells a damaged block from a whole one. Nobody has to be kept from forging it: who can write here can do anything as this user.
+fn sum(bytes: [u8]) -> u32 {
+    let (a, b): (u64, u64) = (1, 0)
+    for x in bytes {
+        a += x.to_u64()
+        b += a
+    }
+    ((b ^ b >> 32 ^ a << 7) & 4294967295).to_u32()
+}
+
+/// `long` bytes of a file, from `at` on.
+fn bytes_at(path: str, at: u64, long: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open_os(std.path.OsPath.from_str(path), .Read) ?? return .None
+    let got = (try std.sys.Fs.read_exact_at(fd, at, long)).ok()
+    std.sys.Fs.close_quiet(move fd)
+    got
+}
+fn add(path: str, how: std.sys.OpenHow, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 384) ?? return false
+    let fine = (try std.sys.Fs.write_all(fd, bytes)).is_ok()
+    std.sys.Fs.close_quiet(move fd)
+    fine
+}
+
+fn read_about(path: str) -> Option<About> needs { std.sys.Fs } {
+    let long = (std.sys.Fs.lstat(path) ?? return .None).len
+    if long < 8 { return .None }
+    let tail = bytes_at(path, long - 8, 8) ?? return .None
+    let n: u64 = 0
+    for b in tail { n = n * 256 + b.to_u64() }
+    if n > LINE_MAX || n + 8 > long { return .None }
+    let line = bytes_at(path, long - 8 - n, n) ?? return .None
+    let a = std.json.decode<About>(std.text.from_utf8_slice(line) ?? "") ?? return .None
+    if a.size == 0 || a.stamp.is_empty() || a.blocks.len() > MOST || a.sums.len() != a.blocks.len() || a.blocks.len() * peebee.film.BLOCK + n + 8 != long { .None } else { .Some(a) }
+}
+
+/// Block `block`, if it lies here and is whole. One that isn't costs the film its piece.
+fn Shelf.block(mut s: Shelf, block: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let n = s.lies.get_cloned(block) ?? return .None
+    let (size, right) = if s.about is .Some(a) { (a.size, a.sums[n]) } else { return .None }
+    let bytes = bytes_at(s.name, n * peebee.film.BLOCK, peebee.film.BLOCK)
+    let from = block * peebee.film.BLOCK
+    if bytes is .Some(b) && from < size && sum(b) == right { return .Some(b[..std.num.min(size - from, peebee.film.BLOCK)].to_vec()) }
+    s.forget()
+    .None
+}
+/// Whether block `block` is here to be had.
+fn Shelf.has(s: Shelf, block: u64) -> bool { s.lies.contains(block) }
+
+/// A whole block that the player got, from here or from the server. All of them until [[Shelf.done]] make the new piece.
+fn Shelf.note(mut s: Shelf, block: u64, bytes: [u8], fresh: bool) needs { std.sys.Fs } {
+    if s.dir.is_empty() || s.wrote.any({ w => w.0 == block }) { return }
+    if s.wrote.len() >= MOST { return s.drop_draft() }
+    let first = !s.draft
+    if first {
+        // A piece is written from its first block on, or not at all.
+        if block != 0 { return }
+        std.sys.Fs.make_dir_all(s.dir) ?? return
+        s.draft = true
+    }
+    let whole = bytes.to_vec()
+    while whole.len() < peebee.film.BLOCK { whole.push(0) }
+    // Without room on the disk nothing is kept.
+    if !add("${s.name}.new", if first { .Truncate } else { .Append }, whole) { return s.drop_draft() }
+    s.wrote.push((block, sum(whole)))
+    s.fresh = s.fresh || fresh
+}
+/// The first picture stands, and enough lies after it. What came so far is the piece from now on, unless all of it was here.
+fn Shelf.done(mut s: Shelf, size: u64, stamp: str) needs { std.sys.Fs } {
+    if s.draft && s.fresh && !stamp.is_empty() {
+        let line = std.json.encode<About>(About { size, stamp: stamp.clone(), blocks: s.wrote.map({ w => w.0 }), sums: s.wrote.map({ w => w.1 }) })
+        let end: Vec<u8> = []
+        let words: [u8] = line
+        for b in words { end.push(b) }
+        for i in 0..8 { end.push((line.len() >> (56 - i * 8) & 255).to_u8()) }
+        if add("${s.name}.new", .Append, end) {
+            std.sys.Fs.rename("${s.name}.new", s.name) ?? ()
+            s.draft = false
+        }
+        s.make_room()
+    }
+    s.drop_draft()
+}
+/// The oldest go until the rest fits.
+fn Shelf.make_room(s: Shelf) needs { std.sys.Fs } {
+    let all: Vec<(i64, u64, str)> = []
+    let lies: u64 = 0
+    for e in std.sys.Fs.list(s.dir) ?? [] {
+        let at = "${s.dir}/${e.name}"
+        let st = std.sys.Fs.lstat(at) ?? continue
+        lies += st.len
+        all.push((st.modified.ns, st.len, at))
+    }
+    all.sort_by { x, y => x.0.cmp(y.0) }
+    for (_, long, at) in all {
+        if lies <= ROOM { break }
+        if at == s.name { continue }
+        std.sys.Fs.remove(at) ?? ()
+        lies -= std.num.min(lies, long)
+    }
+}
