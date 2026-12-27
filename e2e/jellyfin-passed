@@ -42,6 +42,7 @@ a67e2f01afdc650b SYS-7407 Radarr says what came and what went
 481212f0c396ff09 LIVE-6 open apps hear about films that come and go
 596daa02cc9f3af7 LIMIT-7 nobody hears of films that they may not see
 91363a998e697fed DIFF-27 a folder that goes away and is made anew
+7cdd69ba699733ec DIFF-27 a linked folder that goes away and is made anew
 e94e496ca9a6d006 DIFF-26 films that came while it was off
 95afe63106903424 AUTH-1 APPS-171 a sign-in returns a token, the user and a session
 661479ede6531e3e AUTH-2 names ignore case and passwords do not
@@ -268,7 +269,7 @@ fb6d85c44f606232 LIB-3 a scan answers at once and finishes later
 f859bbc060d51e05 LIB-4 LIB-5 a rescan adds, removes and keeps
 2960d5f1634709a0 LIB-6 a file that is not a video does not stop the scan
 9bcfd44926b92055 LIB-18 a running time is how long a film plays
-e622b8196383fcd8 DIFF-19 a film replaced by a better copy
+74ce704d0b4c7a50 DIFF-19 a film replaced by a better copy
 39bebf3fa75a635a SHOW-6 SHOW-7 DIFF-20 DIFF-1168 episodes named in other ways
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
@@ -283,6 +284,7 @@ c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 e265fed25a37758a LIB-28 LIB-29 DIFF-1161 DIFF-1162 years in names, and films together without them
 efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 8a478da57acb7787 LIB-5080 DIFF-5080 episodes that lie loose in a folder of shows
+531d5efb5ee35459 LIB-1241 films with rarer endings
 2f40d1cf0405fc58 LIB-31 DIFF-5170 whole discs
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
 9b03cbfba2ad037d LIB-757 LIB-758 DIFF-7503 DIFF-7504 DIFF-7505 DIFF-7506 deleting films and shows

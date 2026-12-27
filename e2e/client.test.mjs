@@ -1106,12 +1106,15 @@ scenario('APP-5300 a report in two presses and a sentence', async () => {
   await app.click(FEEDBACK, 'button'); await feedbackForm('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); const pressed = Date.now(); await until('it is sent', () => door.desk.got.length, 5000); assert.ok(Date.now() - pressed < 1000, `it went out ${Date.now() - pressed} ms after the press`); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
   const [sent] = door.desk.got.map(b => JSON.parse(b)); assert.match(sent.Id, /^[0-9a-f]{32}$/); assert.deepEqual({ ...sent, Id: '' }, { Id: '', Text: 'The picture jumped', Details: false, App: { Build: '0.1.0' } }); assert.equal(door.desk.got.length, 1)
   await app.click('Close', 'button'); await app.see('Pause', { role: 'button' }); await moves(); assert.ok(door.log.slice(0, n).every(l => !/POST .*Report/.test(l)), 'nothing before the press')
+  // Enter on Cancel must leave the draft unsent.
+  await app.key('F8'); await feedbackForm('Never mind'); await tabTo('Cancel'); await app.key('enter')
+  await app.see('Pause', { role: 'button' }); assert.equal(door.desk.got.length, 1)
   // Without the mouse, and with nothing to say.
   await app.key('F8'); await feedbackForm(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); await app.key('Escape'); await app.see('Pause', { role: 'button' }); assert.equal(JSON.parse(door.desk.got[1]).Text, '')
 })
 scenario('APP-5301 what a report has in it', async () => {
   door.desk = { got: [] }; await home(); await play('Red Tide'); await app.click(FEEDBACK, 'button'); await feedbackForm('Look')
-  await app.click('Show what is sent', 'button'); await app.see('This goes out'); assert.deepEqual(door.desk.got, []); const text = async () => (await app.text()).join(''); assert.ok(!/System/.test(await text()))
+  await tabTo('Show what is sent'); await app.key('enter'); await app.see('This goes out'); assert.deepEqual(door.desk.got, []); const text = async () => (await app.text()).join(''); assert.ok(!/System/.test(await text()))
   await app.click('Add anonymous technical details'); await app.click('Show what is sent', 'button'); await until('the details', async () => /System/.test(await text()), 5000); await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
   const [sent] = door.desk.got, { App, ...rest } = JSON.parse(sent); assert.equal(rest.Details, true); assert.equal(rest.ItemId, (await movie('Red Tide')).Id); assert.deepEqual(Object.keys(App), ['Name', 'Build', 'System', 'Screen', 'Driver', 'Page', 'Player', 'Method', 'Crash'])
   assert.equal(App.Page, 'player'); assert.match(App.Player, /^playing at \d+ s of \d+$/); assert.match(App.Screen, /\d+x\d+/); assert.ok(App.System); if (CLIENT === 'native') assert.ok(App.Driver); assert.equal(App.Crash, '')
@@ -1180,7 +1183,10 @@ scenario('APP-5305 a GitHub draft at a Jellyfin stays on the device until Send',
 scenario('APP-5304 the server\'s token', async () => {
   const SET = 'Let the server send reports by itself', other = (await api.post('/Users/New', { Name: 'urchin', Password: 'Urchin-Pass' })).json; door.desk = { got: [] }
   try {
-    await home(); await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
+    await home(); await app.click(FEEDBACK, 'button'); await feedbackForm()
+    await app.click(SET, 'button'); await app.fill('GitHub token', 'sample'); await tabTo('Cancel'); await app.key('enter')
+    await app.see(QUESTION, { role: 'textbox' }); assert.equal(door.desk.token, undefined)
+    await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
     await app.click('Save', 'button'); await app.see('The server sends reports by itself now.'); assert.equal(door.desk.token, 'github_pat_11SECRET')
     await app.click('Change how reports are sent', 'button'); await app.see('Remove the token', { role: 'button' })
     const [w, h] = CLIENT === 'web' ? [320, 568] : [480, 640]
@@ -1701,8 +1707,16 @@ if (CLIENT === 'web') {
   })
   scenario('APP-54 reloading in the player keeps your place', async () => {
     await home(); await play('Long Drift')
-    await skipToForty(); await app.page.reload()
-    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await app.see('Long Drift', { role: 'heading' })
+    // The server got the first jump, but the page goes away before its answer comes.
+    const n = door.log.length; door.holdReply = /Playing.Progress/
+    await skipToForty(); const at = await app.position(); await app.page.reload()
+    await until('the server to hear that the film was left', () => door.log.slice(n).some(l => l.endsWith('/Playing/Stopped')), 3000)
+    // Only the last jump can follow the first. A Jellyfin might save the older one last.
+    assert.ok(door.log.slice(n).filter(l => l.endsWith('/Playing/Progress')).length <= 2)
+    door.open()
+    const button = await until('the resume button', async () => (await app.buttons()).find(b => /^Resume from \d+:\d\d$/.test(b)))
+    const [m, s] = button.match(/\d+/g).map(Number); near(m * 60 + s, at, 2, 'the button says')
+    await app.see('Long Drift', { role: 'heading' })
     await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
   })
   scenario('APP-59 an address opens its page after signing in', async () => {

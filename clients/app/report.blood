@@ -257,13 +257,13 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
         v.col("form", ui.Box { min_h: if writing { 0.0 } else { v.height() - 2.0 * EDGE }, justify: .Center, gap: 12.0 }) { mut v =>
             match r.stage {
                 .Writing | .Sending => {
-                    v.key(.Enter, ui.Mods {}, .SendReport)
                     heading(mut v, "title", BUTTON)
                     if r.crash { lines(mut v, "crash", "Peebee ended by itself the last time. Do you want to tell us?", font, room) }
                     caption(mut v, "words-are", QUESTION, t)
                     v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
+                    v.on_key(.Enter, ui.Mods {}, .SendReport)
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
-                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Whoever can open that page can read it." } else { "Send opens a draft at github.com/${r.to}. You submit it there. Anyone with access can read it." }, small, room)
+                    lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Everybody can read it." } else { "Send opens a draft at github.com/${r.to}. Once you submit it, everybody can read it." }, small, room)
                     // Allow for the longer label so Cancel stays on the same line while sending.
                     let labels: Vec<str> = ["Sending…", "Show what is sent", "Cancel"]
                     let rows = on_lines(mut v, labels, room)
@@ -299,11 +299,11 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     button(mut v, "close", "Close", .CloseReport)
                 }
                 .Token => {
-                    v.key(.Enter, ui.Mods {}, .KeepToken { gone: false })
                     heading(mut v, "title", "Feedback settings")
                     lines(mut v, "why", if r.able { "The server already sends feedback to GitHub. Save a new token to replace the current one." } else { "Let people send feedback without a GitHub account. The guide “When something goes wrong” explains how to set this up." }, font, room)
                     caption(mut v, "token-is", "GitHub token", t)
                     v.text_field("token", "GitHub token", mask(r.token), field(r.token, t, mut v), { move c => .ReportToken(move c) })
+                    v.on_key(.Enter, ui.Mods {}, .KeepToken { gone: false })
                     lines(mut v, "safe", "The server stores the token. You won’t be able to view it again.", small, room)
                     if !r.said.is_empty() {
                         say(mut v, "kept", r.said, ui.Style { font: small })
