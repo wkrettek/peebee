@@ -101,13 +101,15 @@ priv fn run(asked: Options) -> u8
         return 1
     }
     let _ = window.set_min_size(480.0, 480.0)
-    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, kept: keep.kept(), loud: true, peeks: true, readies: true, quick: true, voices: true, scout: true, under: true, reports: true, crashed: keep.crashed() })
+    let app = peebee.app.App.start(peebee.app.Host { server: "", client: "Peebee", device: device_name(), device_id: keep.device()?, version: "0.1.0", saved: keep.saved(), can: CAN, windowed: true, listens: true, kept: keep.kept(), loud: true, peeks: true, readies: true, quick: true, voices: true, scout: true, under: true, reports: true, crashed: keep.crashed() })
     let desk = std.sync.Shared.new_mutex(Desk { answers: [] })
     defer std.sync.Shared.release_mutex(move desk)
     let line: std.sync.Channel<peebee.app.Do> = std.sync.Channel.new(256)
     defer std.sync.Channel.release(move line)
     let lists: std.sync.Channel<Vec<peebee.app.Do>> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move lists)
+    let calls: std.sync.Channel<(str, str)> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move calls)
     let want: std.sync.Shared<std.sync.Mutex<Ahead>> = std.sync.Shared.new_mutex(Ahead {})
     defer std.sync.Shared.release_mutex(move want)
     let nudges: std.sync.Channel<()> = std.sync.Channel.new(1)
@@ -146,12 +148,14 @@ priv fn run(asked: Options) -> u8
         let requests = fork { answer_requests(line, desk, ring, keep.posters) }
         let places = fork { try_places(lists, desk, ring) }
         let ahead = fork { fetch_ahead(want, nudges, ends, desk, ring) }
-        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, ear, chime, want, nudges, ends)
+        let news = fork { listen(calls, desk, ring) }
+        show(mut window, mut app, o, keep, line, lists, desk, hear, signals, desktop, orders, source, ear, chime, want, nudges, ends, calls)
         orders.close()
         peebee.source.close(source)
         line.close()
         lists.close()
         nudges.close()
+        calls.close()
         std.sync.Shared.with_mutex(ending, { mut e => e = true })
         std.sync.Shared.with_mutex(ear, { mut e => e.over = true })
         let _ = try std.sys.Net.send(chime, b"!")
@@ -159,6 +163,7 @@ priv fn run(asked: Options) -> u8
         std.tasks.Task.cancel(move requests)
         std.tasks.Task.cancel(move places)
         std.tasks.Task.cancel(move ahead)
+        std.tasks.Task.cancel(move news)
         std.tasks.Task.cancel(move bytes)
         tones.join()
     }
@@ -204,7 +209,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     signals: std.sys.SignalWatcher, desktop: std.os.Fd,
     orders: std.sync.Channel<peebee.source.Order>, source: std.sync.Shared<std.sync.Mutex<peebee.source.Line>>,
     ear: std.sync.Shared<std.sync.Mutex<peebee.sound.Ear>>, chime: std.os.Fd,
-    want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>)
+    want: std.sync.Shared<std.sync.Mutex<Ahead>>, nudges: std.sync.Channel<()>, ends: std.sync.Channel<()>, calls: std.sync.Channel<(str, str)>)
     needs { std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Clock, std.sys.Stdio, ui.WindowHost, FilmScreen, ScreenMemory, peebee.film.JointHost, peebee.film.JointMemory }
 {
     let scene = ui.Scene.open<peebee.app.Msg>(256, o.width, o.height)
@@ -219,8 +224,8 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
     keys.greet()
     let knock = window.watch_fd(desktop.borrow().raw_fd())
     let stirred: u64 = 0
-    // When the app wants to be woken, or 0.
-    let wake_at: u64 = 0
+    // When the app wants to be woken, or 0, for each `id` of a wake.
+    let wake_at = [0u64; 2]
     let seen = ""
     scene.input_with(mut app, .Tick { now_ns: std.sys.Clock.now() }, peebee.app.draw, peebee.app.on)
     loop {
@@ -233,9 +238,10 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
         let told = false
         for d in app.take() {
             match d {
-                .Wake { after } => wake_at = std.sys.Clock.now() + after * 1000000
+                .Wake { id, after } => wake_at[id] = std.sys.Clock.now() + after * 1000000
                 .LookAround => places.push(d.clone())
-                .Fetch { method: "GET", within, .. } if within > 0 => places.push(d.clone())
+                .Listen { url, auth } => { let _ = calls.try_send((url.clone(), auth.clone())) }
+                .Fetch { method: "GET", within, keep: false, .. } if within > 0 => places.push(d.clone())
                 .Fetch { id, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Reply { id, status: 0, body: "" }) }
                 .Picture { url, whole: true } => look_ahead(want, url, nudges, ends)
                 .Picture { url, .. } => if line.try_send(d.clone()).is_err() { app.hear(.Picture { url: url.clone(), id: 0 }) }
@@ -336,7 +342,7 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
             if at > t { (at - t) / 1000000 + 1 } else { 0 }
         } else { 60000 }
         if film.rest() is .Some(ms) { wait = std.num.min(wait, ms) }
-        if wake_at > 0 { wait = std.num.min(wait, wake_at.saturating_sub(std.sys.Clock.now()) / 1000000 + 1) }
+        for at in wake_at { if at > 0 { wait = std.num.min(wait, at.saturating_sub(std.sys.Clock.now()) / 1000000 + 1) } }
         if hold.rest(std.sys.Clock.now()) is .Some(ms) { wait = ms }
         // What the app just heard may have given it something to ask for.
         if again { wait = 0 }
@@ -364,9 +370,10 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                 }
             }
         }
-        if wake_at > 0 && std.sys.Clock.now() >= wake_at {
-            wake_at = 0
-            app.hear(.Awake)
+        for id in 0..wake_at.len() {
+            if wake_at[id] == 0 || std.sys.Clock.now() < wake_at[id] { continue }
+            wake_at[id] = 0
+            app.hear(.Awake { id })
             scene.invalidate()
         }
         // Answers that came in.
