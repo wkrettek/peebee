@@ -1130,7 +1130,10 @@ fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.space()
         swiftness(a, mut v)
         if !split { options(a, audio, quality, mut v) }
-        if !p.song {
+        // Reserve the place while waiting for the track list. Until then, "no tracks" is unknown.
+        if !p.song && !p.started && p.tracks.is_empty() {
+            v.spacer("tracks-pending", .Fixed(HIT), .Fixed(HIT))
+        } else if !p.song {
             let which = if p.track is .Some(i) && i < p.tracks.len() { p.tracks[i].name.clone() } else { "" }
             player_button(a, mut v, "subtitles", Sign { mark: CAPTIONS, name: "Subtitles", disabled: p.tracks.is_empty(), value: which, on: p.track.is_some() }, .Subtitles)
         }
