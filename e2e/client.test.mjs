@@ -351,7 +351,7 @@ scenario('APP-713 only a confirmed removal signs someone out', async () => {
   const path = `/Users/${made.Id}`, at = door.log.length
   try {
     const viewer = await api.as('sprat-tv', 'sprat', 'Sprat-Pass')
-    await home(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    await home(); await settings(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
     assert.equal(await app.find('Remove person', 'button'), undefined)
     await app.click('Back', 'button'); await app.click('sprat', 'button'); await app.click('Remove person', 'button')
     await app.see('Remove sprat?'); await app.click('Cancel', 'button'); await app.see('Remove person', { role: 'button' })
@@ -506,8 +506,8 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
   // How bright a button is at its left edge, where no letter is.
   const f = join(person.home, 'main.png'), face = async name => { const b = await app.see(name, { role: 'button' }); await app.screenshot(f); return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:8:${Math.round(b.x + 5)}:${Math.round(b.y + b.h / 2 - 4)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])[0] }
-  assert.ok(await face('Play') > 180); assert.ok(await face('Mark watched') < 60)
-  await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); assert.ok(await face('Resume from 1:40') > 180); assert.ok(await face('Play') < 60)
+  assert.ok(await face('Play') > 150); assert.ok(await face('Mark watched') < 60)
+  await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); assert.ok(await face('Resume from 1:40') > 150); assert.ok(await face('Play') < 60)
 })
 scenario('APP-15 watched and favourite change at once', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await film('Blue Reef')

@@ -1054,7 +1054,7 @@ fn tongue(p: Player, mut v: ui.View<Msg>) {
 fn controls(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     let p = a.player
     // Beside the other buttons, or in a narrow window below them.
-    let wide = v.width() >= 720.0
+    let wide = v.width() >= 780.0
     let at = p.drag ?? p.at
     v.row("time", ui.Box { gap: 12.0, align: .Center }) { mut v =>
         time(mut v, "now", clock(ticks(at)), t)

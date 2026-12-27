@@ -231,7 +231,8 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
 pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
     if a.note.is_empty() { return }
     v.row("note", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-        say(mut v, "words", a.note, ui.Style { color: .Some(t.text) })
+        // Something that is still going on isn't a fault.
+        say(mut v, "words", a.note, ui.Style { color: .Some(if a.note.ends_with("…") { t.muted } else { t.accent }) })
         v.describe(0, ALERT)
         if !a.failed.is_empty() { main_button(mut v, "again", "Try again", .Retry) }
     }
@@ -240,7 +241,7 @@ pub fn note(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
 /// The first thing that anybody sees: who we are, in the middle of the window.
 fn brand(a: App, words: str, mut v: ui.View<Msg>) {
     // A window that is low has to have room for the form.
-    let big = v.height() >= 640.0 && !a.busy_first()
+    let big = v.height() >= (if a.screen() is .Welcome { 740.0 } else { 640.0 }) && !a.busy_first()
     v.col("brand", ui.Box { w: .Fill, align: .Center, gap: if big { 14.0 } else { 8.0 }, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: if big { 14.0 } else { 4.0 }, specified: true } }) { mut v =>
         logo(a, mut v, "logo", if big { 96.0 } else { 56.0 })
         say(mut v, "title", words, ui.Style { font: ui.Font.aligned(if big { 34.0 } else { 26.0 }, ui.FACE_BOLD, .Center), color: .Some(look().text) })
