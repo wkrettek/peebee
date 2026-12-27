@@ -52,9 +52,25 @@ final class PeebeeTests: XCTestCase {
         sleep(1)
         picture("4 film")
 
+        let first = thing("Resume from 2:40").frame
+        let second = thing("Play").frame
+        let mark = thing("Mark watched").frame
+        tap("Mark watched")
+        see("Undo")
+        see("Mark unwatched")
+        picture("4b watched")
+        XCTAssertEqual(thing("Play").frame, first)
+        XCTAssertEqual(thing("Undo").frame, second)
+        XCTAssertEqual(thing("Mark unwatched").frame, mark)
+        tap("Undo")
+        see("Resume from 2:40")
+        picture("4c restored")
+
         tap("Resume from 2:40")
         see("Pause", 30)
-        sleep(4)
+        sleep(2)
+        picture("5 controls")
+        sleep(2)
         picture("5 playing")
 
         // The sign-in is remembered.
