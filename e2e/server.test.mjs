@@ -3139,14 +3139,24 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       rmSync(join(root, 'S03E07.mp4')); await scan(api, 'it to go', async () => !(await all()).some(i => i.Name === 'S03E07')); assert.equal((await api.state(one.Id)).Played, true)
     } finally { await api.del('/Library/VirtualFolders?name=Loose%20shows&refreshLibrary=true') }
   })
-  test('LIB-1241 films with rarer endings', async () => {
+  test('LIB-1241 DIFF-6460 films with rarer endings', async () => {
     const root = join(tmp, 'endings'), ends = ['MTS', 'm2t', '3gp', 'vob', 'divx', 'ogm', 'rmvb', 'wtv', 'dvr-ms', 'mk3d']
     for (const e of [...ends, 'txt']) { mkdirSync(join(root, `Ends ${e} (2001)`), { recursive: true }); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), join(root, `Ends ${e} (2001)`, `Ends ${e} (2001).${e}`)) }
+    mkdirSync(join(root, 'Ends dv (2001)')); execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=720x576:r=25:d=3', '-f', 'lavfi', '-i', 'color=blue:s=720x576:r=25:d=3', '-f', 'lavfi', '-i', 'sine=d=6', '-filter_complex', '[0][1]concat[v]', '-map', '[v]', '-map', '2', '-target', 'pal-dv', join(root, 'Ends dv (2001)/Ends dv (2001).dv')])
+    mkdirSync(join(root, 'Whole tape (2001)')); execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=960x720:r=50:d=1', '-pix_fmt', 'yuv422p', '-c:v', 'dvvideo', join(root, 'Whole tape (2001)/Whole tape (2001).dv')])
     assert.equal((await addLibrary(api, 'Endings', 'movies', root)).status, 204)
     try {
       const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root))
-      await scan(api, 'the films', async () => { const l = await here(); return l.length >= ends.length && l.every(i => i.RunTimeTicks > 0) })
-      assert.deepEqual((await here()).map(i => i.Path.split('.').at(-1)).sort(), ends.toSorted())
+      await scan(api, 'the films', async () => { const l = await here(); return l.length > ends.length + 1 && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual((await here()).map(i => i.Path.split('.').at(-1)).sort(), [...ends, 'dv', 'dv'].toSorted())
+      // A tape is really played, from its start and from a later place.
+      const tapes = (await here()).filter(i => i.Path.endsWith('.dv')), tape = tapes.find(i => /Ends dv/.test(i.Path)), p = await open(api, (await pick(api, tape.Id)).TranscodingUrl), f = join(tmp, 'tape.ts')
+      for (const [i, laced] of [[tape, differs({ jellyfin: false, peebee: true })], [tapes.find(i => i !== tape), false]]) {
+        const [video] = (await api.items(`ids=${i.Id}&fields=MediaStreams`)).Items[0].MediaStreams.filter(s => s.Type === 'Video'); assert.deepEqual([video.Codec, video.IsInterlaced], ['dvvideo', laced], i.Name)
+      }
+      assert.ok(Math.abs(tape.RunTimeTicks / 1e7 - 6) < 0.1); for (const [n, want] of [[0, 'red'], [p.segments.length - 1, 'blue']]) {
+        writeFileSync(f, await segment(api, p.segments[n])); const [r, , b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']); assert.equal(r > b ? 'red' : 'blue', want, `piece ${n}`)
+      }
     } finally { await api.del('/Library/VirtualFolders?name=Endings') }
   })
   test('LIB-31 DIFF-5170 whole discs', async () => {
@@ -3756,11 +3766,15 @@ describe('links that lead back', 180000, ({ test }) => {
       add('Set/Round One (2001)'); add('Round Two (2002)'); symlinkSync('..', join(dir, 'Set/back'))
       const found = async () => names(await admin.movies()).filter(n => /^Round/.test(n))
       assert.equal((await addLibrary(admin, 'Round', 'movies', dir)).status, 204); await admin.post('/Library/Refresh')
-      // Jellyfin is given its time, and never gets there.
-      const wait = n => TARGET === 'jellyfin' ? sleep(10000) : until(n, async () => (await found()).includes(n))
+      const wait = async n => {
+        if (TARGET !== 'jellyfin') return until(n, async () => (await found()).includes(n))
+        // sleep: check that the scan is still stuck after ten seconds. Any film can come first.
+        await sleep(10000)
+        assert.equal((await admin.get('/ScheduledTasks')).json.find(t => t.Key === 'RefreshLibrary')?.State, 'Running')
+        assert.equal((await found()).length, 1)
+      }
       await wait('Round Two'); add('Round Three (2003)'); await admin.post('/Library/Refresh'); await wait('Round Three')
-      if (TARGET === 'jellyfin') assert.ok(!(await found()).includes('Round Three'))
-      else assert.deepEqual(await found(), ['Round One', 'Round Three', 'Round Two'])
+      if (TARGET !== 'jellyfin') assert.deepEqual(await found(), ['Round One', 'Round Three', 'Round Two'])
     } finally { await own.close() }
   })
 })
