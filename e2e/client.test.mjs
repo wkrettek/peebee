@@ -1021,17 +1021,21 @@ if (CLIENT === 'web') scenario('APP-25 closing one tab saves the jump, and chang
   await until('playback to end on the server', async () => !await playing(), 5000)
   assert.deepEqual(door.log.slice(last).filter(l => l.startsWith('POST /Sessions/Playing/')), ['POST /Sessions/Playing/Stopped'])
 })
-// It takes this many ms to connect to a server that is far away. A browser may end with its last tab, before its last words are over so long a line.
-for (const far of CLIENT === 'native' ? [0, 500] : [0]) {
+// On a slow line keep the browser alive, but close the film's tab without a beforeunload prompt.
+for (const far of [0, 500]) {
   scenario(`APP-25 closing the window keeps your place${far ? ', also far from the server' : ''}`, async () => {
-    const { Id } = await movie('Long Drift'); await home(); await play('Long Drift'); door.far = far
+    const { Id } = await movie('Long Drift'); await home()
+    const other = CLIENT === 'web' && far ? await app.tab() : null
+    if (other) { await other.see('Movies', { role: 'button' }); await app.page.bringToFront() }
+    await play('Long Drift'); door.far = far
     await skipToForty(); const at = await app.position(), n = door.log.length
     // Close the tab first. Killing the whole browser skips pagehide, like a crash.
     if (CLIENT === 'web') await app.page.close()
-    app = await person.reopen()
+    app = other ?? await person.reopen()
     await until(`the server to have the place at ${at} s`, async () => {
       const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
       const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
+      if (other) assert.ok(left, 'closing the tab tells the server to stop')
       assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
       return true
     }, 10000)
