@@ -42,6 +42,7 @@ fn App.need_more(mut a: App) {
     let .Some(s) = a.shelf("all") else { return }
     if s.items.len() < FIRST || (a.upto + 4) * a.across < FIRST { return }
     a.wholly = true
+    // Whoever went to the end means the end of all.
     a.ask_everything()
 }
 
@@ -300,6 +301,14 @@ fn films_top(scene: ui.Scene<Msg>) -> Option<f32> {
     let .Some(all) = scene.rect_of(in_rows()) else { return .None }
     let .Some(films) = scene.rect_of(all_of_it()) else { return .None }
     .Some(films.y - all.y)
+}
+
+/// Whether all films are in, and the list as long as they need.
+fn App.all_laid_out(a: App, scene: ui.Scene<Msg>) -> bool {
+    if !a.wholly || a.expects(.Shelf { key: "all" }) { return false }
+    let .Some(s) = a.shelf("all") else { return false }
+    let .Some(films) = scene.rect_of(all_of_it()) else { return false }
+    films.h + GAP + 1.0 >= ((s.items.len() + a.across - 1) / a.across).to_f32() * (LINE_H + GAP)
 }
 
 fn App.wide_size(a: App) -> str {
