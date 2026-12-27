@@ -514,10 +514,15 @@ scenario('APP-13 search as you type', async () => {
 })
 scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   const { Id } = await movie('Long Drift'), original = await api.item(Id)
-  const plot = 'A lighthouse keeper sets out to find a lost boat.'
+  // As long as real ones are.
+  const plot = `A lighthouse keeper sets out to find a lost boat, and on the third night the sea gives back more than he had asked it for. What the village makes of it is another matter; some of them have waited eleven years for exactly this, and say so. Only the ferryman keeps quiet, and he is the one who was there. ${'Before the week is out there will be two funerals and a wedding, and somebody will have to explain the bell. '.repeat(5)}`.trim()
   try {
     assert.equal((await api.post(`/Items/${Id}`, { ...original, Overview: plot, People: [{ Name: 'Mira Lane', Type: 'Actor', Role: 'Keeper' }], Genres: ['Mystery'], GenreItems: [{ Name: 'Mystery' }] })).status, 204)
     await home(); await film('Long Drift')
+    await app.see('Play', { role: 'button' }); await sleep(500);
+    // Each line takes all the words that fit: the next one's first would be too much.
+    const lines = (await app.controls()).filter(c => c.name.length > 20 && c.name !== plot && plot.includes(c.name)), most = Math.max(...lines.map(l => l.w))
+    assert.ok(lines.length > 3); lines.slice(1).forEach((next, n) => { const l = lines[n]; assert.ok(l.w * (1 + (next.name.split(' ')[0].length + 1) / l.name.length) > most - 16, `"${l.name}" ends early`) })
     await until('the plot, genre and cast', async () => { const words = (await app.text()).join(' '); return words.includes(plot) && words.includes('Mystery') && words.includes('Mira Lane') }, 5000)
   } finally { await api.post(`/Items/${Id}`, original) }
   for (const b of ['Play', 'Mark watched', 'Favourite', 'Back']) await app.see(b, { role: 'button' })

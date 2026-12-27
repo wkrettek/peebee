@@ -152,6 +152,26 @@ pub fn heading(mut v: ui.View<Msg>, key: str, words: str) {
     v.describe(0, HEADING)
 }
 
+/// Where a line that begins at `from` ends if it takes all the words that fit, or `from` if not even one does. It measures each
+/// word once: `ui` measures only so many pieces for a frame and guesses the others, which a film's description letter by letter is
+/// far too much for.
+fn words_in(mut v: ui.View<Msg>, words: str, from: u64, font: ui.Font, gap: f32, room: f32) -> u64 {
+    let end = from
+    let used: f32 = 0.0
+    let at = from
+    while at < words.len() {
+        let stop = at
+        while stop < words.len() && words.byte(stop) != ' ' { stop += 1 }
+        let need = used + width(mut v, words[at..stop], font) + (if end > from { gap } else { 0.0 })
+        if need > room { break }
+        used = need
+        end = stop
+        at = stop
+        while at < words.len() && words.byte(at) == ' ' { at += 1 }
+    }
+    end
+}
+
 /// Breaks `words` into lines no wider than `room`, because `ui` squeezes a long line instead. Breaks at
 /// spaces, or inside a word that is too long by itself. What doesn't fit in `most` lines ends in "…".
 pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64) -> Vec<str> {
@@ -160,8 +180,17 @@ pub fn wrap(mut v: ui.View<Msg>, words: str, font: ui.Font, room: f32, most: u64
         out.push(words.clone())
         return out
     }
+    let gap = width(mut v, "a a", font) - 2.0 * width(mut v, "a", font)
     let from: u64 = 0
     while from < words.len() {
+        // The last line may have to be cut within a word.
+        let whole = if out.len() + 1 < most { words_in(mut v, words, from, font, gap, room) } else { from }
+        if whole > from {
+            out.push(words[from..whole].trim())
+            from = whole
+            while from < words.len() && words.byte(from) == ' ' { from += 1 }
+            continue
+        }
         let end = from
         // Where the last space was, so the line can end there.
         let space: u64 = 0
