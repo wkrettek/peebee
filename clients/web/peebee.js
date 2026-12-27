@@ -19,8 +19,8 @@ function give(fn, value) {
   try { return ui.exports[fn](ui.handle, at, bytes.length) } finally { ui.exports.blood_free(at, Math.max(bytes.length, 1)) }
 }
 // Takes the JSON that one of them has ready, or null.
-function take(fn) {
-  const size = ui.exports[fn](ui.handle) >>> 0
+function take(fn, ...args) {
+  const size = ui.exports[fn](ui.handle, ...args) >>> 0
   if (!size) return null
   const at = ui.exports.blood_alloc(size, 16) >>> 0
   try {
@@ -95,6 +95,21 @@ pictures.set(2_000_000_001, Object.assign(new Image(), { src: 'favicon.svg' }))
 const drawn = (size, inside) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" preserveAspectRatio="none">${inside}</svg>`)}`
 const signs = [drawn(40, '<circle cx="20" cy="20" r="20" fill="#0f1d1d" opacity=".82"/><path d="M16 12L29 20L16 28Z" fill="#fbebcb"/>'), ...['#0f1d1dd1', '#e0506b'].map(c => drawn(1, `<path d="M0 0H1V1H0Z" fill="${c}"/>`))]
 signs.forEach((src, n) => pictures.set(2_000_000_002 + n, Object.assign(new Image(), { src, className: 'sign' })))
+// The canvas renderer in the browser doesn't draw strokes. Use the same points as the window.
+const mark = 2_000_000_100, dimMark = 2_000_000_150
+function playerMark(slot) {
+  const svg = tag => document.createElementNS('http://www.w3.org/2000/svg', tag)
+  const icon = svg('svg')
+  icon.setAttribute('viewBox', '0 0 24 24')
+  icon.setAttribute('class', 'player-mark')
+  if (slot > dimMark) icon.setAttribute('opacity', '0.45')
+  for (const [width, ...points] of take('app_mark', slot - (slot > dimMark ? dimMark : mark))) {
+    const line = svg('polyline')
+    line.setAttribute('points', points.join(' ')); line.setAttribute('stroke-width', width)
+    icon.append(line)
+  }
+  pictures.set(slot, icon)
+}
 const ahead = new Set()
 function sheet(under, x, y, w, h) {
   const key = (w || h ? `${x} ${y} ${w} ${h}` : '') + under
@@ -110,12 +125,13 @@ function sheet(under, x, y, w, h) {
 function hang(places) {
   const left = new Set(hung.keys()), count = new Map(), used = new Set()
   for (const { slotId, visible, rect: [x, y, w, h], clip } of places) {
+    if (slotId > mark && slotId < mark + 100 && !pictures.has(slotId)) playerMark(slotId)
     const picture = pictures.get(slotId)
     if (!picture || !visible) continue
-    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src.includes('/Images/Backdrop/') && !picture.src.includes('&wide') ? 'behind' : '', ...clip)
+    const n = count.get(slotId) ?? 0, key = `${slotId}/${n}`, on = sheet(picture.src?.includes('/Images/Backdrop/') && !picture.src.includes('&wide') ? 'behind' : '', ...clip)
     count.set(slotId, n + 1); left.delete(key)
     let p = hung.get(key)
-    if (!p) { p = { img: picture.cloneNode() }; hung.set(key, p) }
+    if (!p) { p = { img: picture.cloneNode(true) }; hung.set(key, p) }
     // The first one that was there already tells how far its sheet has moved.
     if (!used.has(on)) {
       used.add(on)
