@@ -499,6 +499,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             busy = true
         }
         let asked = f.supply.ordered
+        f.supply.watched = f.place(std.sys.Clock.now())
         f.supply.order(mut f.core, orders, line)
         if f.supply.ordered > asked { f.note("ask") }
         if !busy { break }
