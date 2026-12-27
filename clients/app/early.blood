@@ -37,6 +37,7 @@ fn App.lay_next(mut a: App) {
         let i = all[n]
         if i.ticks == 0 || a.laid.contains(place_of(i)) { continue }
         a.laying = i.id.clone()
+        a.laying_at = i.position
         a.usual = Usual {}
         return a.ask_how(i.id)
     }
@@ -47,7 +48,7 @@ fn place_of(i: Item) -> str { "${i.id} ${i.position}" }
 /// that has its turn again.
 fn App.laid_one(mut a: App) {
     if a.laying.is_empty() { return }
-    if a.item(a.laying) is .Some(i) { let _ = a.laid.insert(place_of(i)) }
+    let _ = a.laid.insert("${a.laying} ${a.laying_at}")
     if a.ready == a.laying {
         a.ready = ""
         a.todo.push(.Unready)

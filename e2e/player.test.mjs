@@ -182,7 +182,8 @@ test('APP-5871 going on from Home while the server is slow', { timeout: 90000 },
   await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
   try {
     // Nobody opens its page. It is only on Home.
-    await api.watchTo(it.Id, 40); await app.click('Back', 'button'); await app.see('Resume Again', { role: 'button' }); await until('its start is kept', () => files() > was, 15000); await sleep(300) // sleep: it is put away
+    // The other lists come late, so an old one still says that nobody has begun it.
+    door.lag(/Items(\/Latest)?$/i, 2000); await api.watchTo(it.Id, 40); await app.click('Back', 'button'); await app.see('Resume Again', { role: 'button' }); await until('its start is kept', () => files() > was, 15000); await sleep(300) // sleep: it is put away
     door.always({ late: 60000 }); door.lag(/PlaybackInfo/i, 3000); door.told.length = 0; const { x, y, w, h } = await app.see('Resume Again', { role: 'button' }); eye.seen.length = 0
     const at = await eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click'); await until('the first picture', () => seen().length > 0, 3000); assert.ok(seen()[0].t - at < 500, `it came ${(seen()[0].t - at).toFixed(0)} ms after Resume`)
     const first = t.numbers[due(t.times, 40)], full = t.numbers[key(t.keys, due(t.times, 40))]; assert.ok(seen()[0].top >= full && seen()[0].top < first + 3, `it goes on with ${seen()[0].top}, not ${full} to ${first}`); assert.ok(!door.told.some(x => JSON.parse(x.body).PlaySessionId), 'the server has answered already')

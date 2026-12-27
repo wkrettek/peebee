@@ -462,6 +462,8 @@ pub struct App {
     usual: Usual = Usual {}
     /// How films would be played, the starts that are kept since the app began, and the one whose turn it is.
     how: Vec<Known> = [], laid: Set<str> = Set.new(), laying: str = ""
+    /// Where that one goes on. Other lists may still know an older place.
+    laying_at: i64 = 0
 }
 
 pub fn App.start(move host: Host) -> App {
