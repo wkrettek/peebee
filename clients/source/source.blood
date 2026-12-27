@@ -296,7 +296,7 @@ fn pass_kept(orders: std.sync.Channel<Order>, mut queue: Vec<Order>, line: std.s
         let o = queue.remove(0) ?? return
         if o.from == .File && o.film == shelf.film && shelf.has(o.block) && wants(line, o) && shelf.block(o.block) is .Some(bytes) {
             put_kept(o, bytes, shelf, line, ring)
-            if o.keep { shelf.note(o.block, bytes, false) }
+            if o.keep && wants(line, o) { shelf.note(o.block, bytes, false) }
         } else { queue.push(o) }
     }
 }
@@ -333,7 +333,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, mut queue: Vec<Or
         }
         if got == 0 && shelf.block(o.block) is .Some(bytes) {
             put_kept(o, bytes, shelf, line, ring)
-            if o.keep { shelf.note(o.block, bytes, false) }
+            if o.keep && wants(line, o) { shelf.note(o.block, bytes, false) }
             return .None
         }
         pass_kept(orders, mut queue, line, ring, mut shelf)
@@ -401,7 +401,7 @@ fn read_on(move first: Order, orders: std.sync.Channel<Order>, mut queue: Vec<Or
                         if !fine && wants(line, o) { break }
                         say_done(line, ring, o, fine)
                         if !fine { return .None }
-                        if o.keep { shelf.note(o.block, whole_one, true) }
+                        if o.keep && wants(line, o) { shelf.note(o.block, whole_one, true) }
                         whole_one.clear()
                         got = 0
                         // Nothing is asked for while the film rests, so there is nothing to interrupt.

@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, watch, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, talking, until } from './lib.mjs'
@@ -218,7 +218,8 @@ test('APP-5870 going on with a film while the server keeps it waiting', { timeou
     await api.watchTo(it.Id, 40); rmSync(f); copyFileSync(film('long.mp4'), f); await app.click('Again', 'button'); await press(); await until('pictures of the new one', () => seen().some(s => s.top >= 0), 8000); await leave()
     // Signing out takes them all along.
     await api.watchTo(it.Id, 40); await app.click('Again', 'button'); await until('the new one is kept', () => files().length === 1, 10000); await back(); await app.click('Back', 'button'); await app.click('Settings', 'button'); await app.click('Sign out', 'button')
-    await until('nothing is left', () => files().length === 0, 5000)
+    // Not even an unfinished piece.
+    const any = () => { try { return readdirSync(kept) } catch { return [] } }; await until('nothing is left', () => any().length === 0, 5000); await sleep(500); assert.deepEqual(any(), []) // sleep: something may still be on its way
   } finally { door.always({}); await door.open(); rmSync(f, { force: true }); symlinkSync(film(LONG), f); await api.watched(it.Id, false); await api.post('/System/Configuration', usual); if (await app.find('Password')) { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) } }
 })
 
@@ -249,19 +250,19 @@ test('APP-5871 going on from Home while the server is slow', { timeout: 90000 },
 test('APP-5872 little is kept of films, and only of those that are still there', { timeout: 60000 }, async () => {
   const usual = (await api.get('/System/Configuration')).json, me = (await api.get('/Users/Me')).json, all = (await api.movies()).Items, kept = join(person.home, '.cache/peebee/starts'), three = ['line mp4', 'Again', 'Lips'].map(n => all.find(i => i.Name === n))
   const files = () => { try { return readdirSync(kept).filter(f => !f.endsWith('.new')).map(f => ({ f, size: statSync(join(kept, f)).size, at: statSync(join(kept, f)).mtimeMs })).sort((a, b) => a.at - b.at) } catch { return [] } }
-  await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
+  let eyes; await api.post('/System/Configuration', { ...usual, MinResumeDurationSeconds: 0 })
   try {
     // What other tests left goes first, because nothing is begun any more.
     const home = async () => { await app.click('Settings', 'button'); await app.see('Sign out', { role: 'button' }); await app.click('Back', 'button') }
     for (const i of all) await api.watched(i.Id, false); await app.click('Back', 'button'); await home(); await until('nothing is kept', () => files().length === 0, 8000)
-    // All three are got ready, one after the other. The first one has to go for the third.
+    // All three are got ready, one after the other, and the first one has to go for the third. The system tells of each, however short it lies there.
+    const came = []; mkdirSync(kept, { recursive: true }); eyes = watch(kept, (_, f) => { if (!f.endsWith('.new') && !came.includes(f)) came.push(f) })
     for (const i of three) await api.watchTo(i.Id, 10); await home(); for (const i of three) await app.see(`Resume ${i.Name}`, { role: 'button' })
-    const seen = []; await until('all three', () => { for (const { f } of files()) if (!seen.includes(f)) seen.push(f); return seen.length === 3 && files().length === 2 }, 20000)
-    assert.ok(files().reduce((n, f) => n + f.size, 0) <= ROOM, JSON.stringify(files())); assert.deepEqual(files().map(f => f.f), seen.slice(1), 'not the oldest one went')
+    await until('all three', () => came.length === 3 && files().length === 2, 20000); assert.deepEqual(files().map(f => f.f).sort(), came.slice(1).sort(), 'not the oldest one went'); assert.ok(files().reduce((n, f) => n + f.size, 0) <= ROOM, JSON.stringify(files()))
     // The library is taken from them. At the next look at Home nothing of it is left.
     assert.equal((await api.post(`/Users/${me.Id}/Policy`, { ...me.Policy, EnableAllFolders: false, EnabledFolders: [] })).status, 204)
     assert.equal(files().length, 2); await home(); await until('nothing is left', () => files().length === 0, 8000)
-  } finally { await api.post(`/Users/${me.Id}/Policy`, me.Policy); for (const i of three) await api.watched(i.Id, false); await api.watchTo(all.find(i => i.Name === 'Other').Id, 203.3); await api.post('/System/Configuration', usual); await app.click('Settings', 'button'); await app.see('Sign out', { role: 'button' }); await app.click('Back', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) }
+  } finally { eyes?.close(); await api.post(`/Users/${me.Id}/Policy`, me.Policy); for (const i of three) await api.watched(i.Id, false); await api.watchTo(all.find(i => i.Name === 'Other').Id, 203.3); await api.post('/System/Configuration', usual); await app.click('Settings', 'button'); await app.see('Sign out', { role: 'button' }); await app.click('Back', 'button'); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }) }
 })
 
 test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
