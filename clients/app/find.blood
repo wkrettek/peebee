@@ -139,7 +139,9 @@ fn Found.label(f: Found) -> str { "${f.title()}, ${f.place()}" }
 /// Asks who is at an address. This says nothing about who is asking.
 fn App.knock(mut a: App, move want: Want, address: str, within: u64) {
     a.last_id += 1
-    a.todo.push(.Fetch { id: a.last_id, method: "GET", url: "$address$ABOUT", auth: "", body: "", within })
+    // What waits already could hold this up.
+    let keep = want is .Check && a.waiting.is_empty()
+    a.todo.push(.Fetch { id: a.last_id, method: "GET", url: "$address$ABOUT", auth: "", body: "", within, keep })
     a.waiting.push(Waiting { id: a.last_id, want, method: "GET", path: ABOUT.clone(), body: "" })
 }
 
@@ -295,7 +297,7 @@ fn App.doze(mut a: App) {
     a.dozing = true
     let wait = FIRST_WAIT
     for _ in 0..std.num.min(a.tries, 5) { wait = std.num.min(wait * 2, LONGEST_WAIT) }
-    a.todo.push(.Wake { after: wait + a.last_id * 97 % 500 })
+    a.todo.push(.Wake { id: WAKE_BACK, after: wait + a.last_id * 97 % 500 })
 }
 
 /// One small question for all that failed.

@@ -43,6 +43,8 @@ fn App.more_coming(a: App, id: str) -> bool {
 /// Keep the whole list on Back. A second request in random order would shuffle the cards under the viewer.
 fn App.ask_grid(mut a: App, id: str, rest: bool) {
     let key = grid_key(id)
+    // Each answer in random order is another one, and would shuffle the cards of somebody who did nothing.
+    if a.tuned.itself && a.sorts(id) && a.order(id).0 == .Random && a.shelf(key) is .Some(_) { return }
     let whole = rest || a.shelf(key) is .Some(s) && s.items.len() > FIRST
     let some = if !whole && a.sorts(id) && a.order(id).0 != .Random { "&limit=$FIRST" } else { "" }
     a.ask_for(key, "${a.library_path(id)}$some")

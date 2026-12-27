@@ -887,6 +887,8 @@ the name a screen reader gives, and the tests find controls by them.
 | APP-3 | A wrong name or password shows "Wrong name or password" and keeps the name. Editing either field clears that answer. While waiting for the new answer it says "Signing in". The fields and button stay in place. Editing the server address clears the previous server’s error and retry button. |
 | APP-4 | If the server can't be reached, "Can't reach the server" appears with "Try again". The client doesn't freeze or close. |
 | APP-2860 | When the server is back, the page goes on by itself: what couldn't be loaded is loaded, and "Can't reach the server" goes. The same goes for a proxy that answers 502, 503 or 504 in the server's place. Until then one small question asks whether it is back, after a second at first and at most every half a minute, and in a browser never while the page can't be seen. It says nothing about who asks. A change that got no answer isn't sent again by itself, and nobody is signed in by it. |
+| APP-2861 | What comes, changes or goes at the server shows by itself on home, in a library and on a film's page, in the web and Linux app: a second after the server tells of it, and then at most every ten seconds, however much is new. The place in the list stays. A list in random order stays as it is until somebody asks for another. |
+| APP-2862 | When that line to the server breaks, the app opens it again, after a second at first and later at most every half a minute, and then looks whether it missed something. In a browser it ends when nobody has looked at the page for a minute, and comes back with them. It ends when somebody signs out. |
 | APP-5 | After signing in, closing and reopening the client goes straight to the home screen. |
 | APP-6 | "Sign out" returns to the sign-in screen, ends the token on the server, and is remembered after reopening. |
 | APP-7 | If the token stops working, the client returns to the sign-in screen and says "Please sign in again". |
@@ -1000,7 +1002,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-1691 | A jump of 10 seconds, with a key or a button, shows the picture and the time of the place it goes to, for as long as the controls stay. |
 | APP-1692 | Until the server has made the pictures, and for a film that has none, there is the time alone. Pictures around the place where the film starts are asked for once it plays, and the next ones when the pointer comes near them, but not those that it only flies over. |
 | APP-1693 | Subtitles, and the time above the time line, are on a dark box, so they can be read over a white picture too. |
-| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. |
+| APP-60 | A film with AV1, HEVC or VP9 keeps its own picture on a device that can show it, also when only its sound or its kind of file has to be converted. If it can't be shown after all, it is converted. A browser on an ordinary screen needs an HDR picture converted even when it can decode the film (DIFF-779). |
 
 ### Using it
 
@@ -1063,7 +1065,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-12200 | The screen stays on while a film plays, and may go dark again when it is paused, has ended or was left. A browser sees to that itself. |
 | APP-12201 | In a browser, the pointer goes from the film 3 s after it last moved, as the controls do, and comes back when it moves. |
 | APP-12202 | The Linux client's window opens as large as it was when it was closed. Filling the screen for a film doesn't count. Alt and the left arrow go back, and Ctrl+W closes the window, as Ctrl+Q does. |
-| APP-12203 | A library of 100,000 films opens too. A sorted film library shows its first titles without waiting for the rest, which follow as the viewer nears them or presses End. The client takes the list compressed, however long it is. Connections are used again, not opened for each request. |
+| APP-12203 | A library of 100,000 films opens too. A sorted film library shows its first titles without waiting for the rest, which follow as the viewer nears them or presses End. The client takes the list compressed, however long it is. Connections are used again, not opened for each request, from the first question after the start on. |
 | APP-12204 | Posters are kept on the disk, so the next start fetches only what is new. The Linux client throws them away when somebody signs out. |
 | APP-12205 | Previews for seeking that the server takes long to make keep nothing else waiting. When a film is left, they aren't waited for any more. |
 | APP-12206 | The main button stands out on each screen. It is "Sign in", "Create account", "Add library" once a folder is chosen, or a strawberry red "Play" with white letters on a film or episode. For a film or episode already begun, "Resume" is gold, "Play" is secondary and the bar shows progress in red. Each action's words are centered and shown in full. Whole buttons move to the next line when needed. |

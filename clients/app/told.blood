@@ -13,7 +13,9 @@ pub fn event_in(said: str) -> Option<Event> {
     let x = v.get_view(kind) ?? nothing
     match kind {
         "Reply" => .Some(.Reply { id: whole(x, "id"), status: whole(x, "status"), body: text(x, "body") })
-        "Awake" => .Some(.Awake)
+        "Awake" => .Some(.Awake { id: whole(x, "id") })
+        "Told" => .Some(.Told { text: text(x, "text") })
+        "Deaf" => .Some(.Deaf)
         "Nearby" => .Some(.Nearby { addresses: listed(x, "addresses") })
         "Media" => .Some(.Media { now: playback(text(x, "now"))?, at: real(x, "at") })
         "Film" => .Some(.Film { id: whole(x, "id").to_u32(), w: real(x, "w").to_f32(), h: real(x, "h").to_f32() })
@@ -36,7 +38,7 @@ pub fn host_in(said: str) -> Option<Host> {
     .Some(Host {
         server: text(v, "server"), client: text(v, "client"), device: text(v, "device"), device_id: text(v, "device_id"), version: text(v, "version")
         saved: text(v, "saved"), kept: text(v, "kept"), can: text(v, "can"), trail: listed(v, "trail")
-        loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout"), reports: truth(v, "reports")
+        loud: truth(v, "loud"), quick: truth(v, "quick"), overlays: truth(v, "overlays"), under: truth(v, "under"), windowed: truth(v, "windowed"), scout: truth(v, "scout"), listens: truth(v, "listens"), reports: truth(v, "reports")
         sharpness: if v.get_view("sharpness") is .Some(x) { x.as_f64() ?? 2.0 } else { 2.0 }
     })
 }
