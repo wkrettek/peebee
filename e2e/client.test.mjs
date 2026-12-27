@@ -663,6 +663,8 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   await app.key('home'); await app.see('Continue watching', { role: 'heading' })
 })
 const FILMS = ['Blue Reef', 'Deep Trench', 'A Green Sea', 'Long Drift', 'Red Tide']
+// The grid's button covers the poster and the 42 points for the title and year below it.
+const posterBox = card => ({ ...card, h: card.h - 42 })
 scenario('APP-11 a library lists its films by name', async () => {
   await home(); await library('Movies'); await app.see('Red Tide', { role: 'button' })
   await until('all the films in order', async () => (await app.buttons()).filter(b => FILMS.includes(b)).join() === FILMS.join())
@@ -673,7 +675,7 @@ scenario('APP-11 a library lists its films by name', async () => {
     assert.equal(row.length, columns, `posters across at ${width}`)
     near(row[0].x, width - row.at(-1).x - row.at(-1).w, 2, 'equal margins')
     for (const [i, b] of row.entries()) {
-      near(b.h, b.w * 1.5, 1, 'poster shape')
+      near(posterBox(b).h, b.w * 1.5, 1, 'poster shape')
       if (i) assert.ok(b.x > row[i - 1].x + row[i - 1].w, 'gap between posters')
     }
   }
@@ -847,7 +849,7 @@ scenario('APP-10 APP-12207 going on with a show', async () => {
 scenario('APP-17 a poster is shown when there is one', async () => {
   const before = door.log.length; await home(); await library('Movies')
   // The title is under it as well, brighter than the year.
-  const card = await app.see('Red Tide', { role: 'button' }), look = join(person.home, 'card.png'), under = async () => { await app.screenshot(look); return Math.max(...execFileSync('ffmpeg', ['-v', 'error', '-i', look, '-vf', `crop=60:16:${Math.round(card.x)}:${Math.round(card.y + card.h + 4)}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])) }
+  const card = posterBox(await app.see('Red Tide', { role: 'button' })), look = join(person.home, 'card.png'), under = async () => { await app.screenshot(look); return Math.max(...execFileSync('ffmpeg', ['-v', 'error', '-i', look, '-vf', `crop=60:16:${Math.round(card.x)}:${Math.round(card.y + card.h + 4)}`, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])) }
   await until('the title under the poster', async () => await under() > 200, 5000); await app.click('Red Tide', 'button')
   const poster = await app.see('Poster of Red Tide', { role: 'img' }); const f = join(person.home, 'poster.png'); await app.screenshot(f)
   const [r, g, b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=${Math.floor(poster.w / 2)}:${Math.floor(poster.h / 2)}:${Math.floor(poster.x + poster.w / 4)}:${Math.floor(poster.y + poster.h / 4)},scale=1:1:flags=area,format=rgb24`, '-frames:v', '1', '-f', 'rawvideo', '-'])
@@ -862,9 +864,11 @@ scenario('APP-17 a poster is shown when there is one', async () => {
   assert.equal(sizes.filter(s => s === pixels(poster)).length, 1)
   await app.click('Back', 'button'); await app.see('Red Tide', { role: 'button' })
   await app.resize(...CLIENT === 'web' ? [320, 568] : [480, 640])
-  const small = await app.see('Blue Reef', { role: 'button' })
+  const small = posterBox(await app.see('Blue Reef', { role: 'button' }))
   assert.ok(small.w < card.w)
   await until('a poster sized for the narrow grid', () => asked().includes(pixels(small)), 5000)
+  // Press the title below the picture.
+  await app.clickAt(small.x + 24, small.y + small.h + 12); await app.see('Blue Reef', { role: 'heading' })
 })
 scenario('APP-18 Back and Escape return to the previous screen', async () => {
   await home(); await film('Red Tide'); await app.click('Back', 'button'); await app.see('Deep Trench', { role: 'button' })
