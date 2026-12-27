@@ -94,7 +94,13 @@ test "a film that failed can be tried again, from where it was" {
 
 test "a film's own picture is tried in a stream too, before another is made" {
     let repacked = STREAM.replace("\"TranscodingUrl\"", "\"TranscodingContainer\":\"mp4\",\"TranscodingUrl\"")
+    // Jellyfin's can't be jumped in.
+    let there = watching(5.0, FILE)
+    let _ = there.take()
+    there.hear(.Media { now: .Failed, at: 0.0 })
+    assert request(mut there).4.contains("\"AllowVideoStreamCopy\":false")
     let a = watching(5.0, FILE)
+    a.ours = true
     let _ = a.take()
     a.hear(.Media { now: .Failed, at: 0.0 })
     let (id, _, _, _, body) = request(mut a)
