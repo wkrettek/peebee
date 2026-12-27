@@ -226,6 +226,14 @@ pub fn Item.said(i: Item, key: str) -> Option<str> {
     .None
 }
 
+/// The same as a text, or nothing.
+pub fn Item.word(i: Item, key: str) -> str {
+    let v = std.json.Value.parse(i.said(key) ?? "") catch { std.json.Bad { .. } => return "" }
+    v.as_str() ?? ""
+}
+/// All the tags of an item.
+pub fn Item.tags(i: Item) -> Vec<str> { std.json.decode<Vec<str>>(i.said("Tags") ?? return []) ?? [] }
+
 /// A plot beside a film comes before the description inside it.
 pub fn Item.overview(i: Item) -> view str from { i } {
     if i.told is .Some(e) { return e.plot[..] }

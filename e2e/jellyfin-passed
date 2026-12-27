@@ -197,7 +197,7 @@ f058f73467b055a5 WATCH-2 favourites
 af92c82dbba72b22 SHOW-3 shows count what is left to watch
 6e836ed60983ab7c BROWSE-1130 DIFF-1133 suggestions
 907750242cd9c8e6 BROWSE-1131 BROWSE-1132 what an app asks for, and what it doesn't want
-33040e7306d4b80d BROWSE-24 what is new to this user
+79ec559e68269ed8 BROWSE-24 what is new to this user
 dace9f37d7debec2 SHOW-4 next up follows the last episode watched
 2bf7d07bb100b0db SHOW-5 next up skips unstarted and finished shows
 75aae953c4bf1a12 SHOW-1130 DIFF-1134 DIFF-1135 a show that was only begun, and a season marked as a whole
@@ -273,7 +273,7 @@ e622b8196383fcd8 DIFF-19 a film replaced by a better copy
 710c74c33da9fc32 LIB-16 trailers and samples beside films
 d8b8279224fa3c02 SHOW-9 LIB-16 season folders named in other ways
 61929beb6497e970 SHOW-9 SHOW-11 SHOW-12 SHOW-13 SHOW-14 SHOW-15 SHOW-16 DIFF-1160 DIFF-1163 DIFF-1164 DIFF-1166 DIFF-5081 shows kept in other ways
-4bc160cc5e115677 SHOW-18 a show on two drives
+4dab610a6f8b6551 SHOW-18 a show on two drives
 c48fbb9b6de9f8fd SHOW-17 DIFF-1167 a show with a folder for each season
 2c6644ddd0396a6c LIB-15 IMG-4 a rescan sees what changed, and only that
 21e695d92d2e5e74 SYS-5 everything survives a restart
@@ -286,7 +286,7 @@ efb6048865325ac3 LIB-30 DIFF-1165 films inside and beside the folders of others
 2f40d1cf0405fc58 LIB-31 DIFF-5170 whole discs
 613c8e05ffc95c8a LIB-750 LIB-751 LIB-752 DIFF-7500 changing a library
 9b03cbfba2ad037d LIB-757 LIB-758 DIFF-7503 DIFF-7504 DIFF-7505 DIFF-7506 deleting films and shows
-e09dbf049a7b7e19 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 changing what is known about a film
+5db4a1508f49af39 LIB-753 LIB-754 LIB-755 LIB-756 DIFF-7501 DIFF-7502 BROWSE-5310 changing what is known about a film
 18695a638cc10c21 LIB-8 removing a library leaves the files alone
 8cf6757ec9bfd51b SHOW-10 DIFF-1132 shows that were only begun
 8f26b4eb46f30367 APPS-170 dates that leave something out

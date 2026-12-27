@@ -91,9 +91,11 @@ fn App.other_servers(a: App) -> Vec<Found> {
 }
 
 /// A migrated Peebee can run alongside the Jellyfin it came from. They share an ID, but neither
-/// the address nor the name of the other saved server is a new place to send this sign-in.
+/// the address nor the name of the other saved server is a new place to send this sign-in. One that is where
+/// somebody signed in to it, and is called what it was, is itself. It may be saved at an older address too, by the same name.
 fn ServerMenu.matches(m: ServerMenu, p: Saved, f: Found) -> bool {
     if p.id != f.id { return false }
+    if p.server == f.address && m.index(p.server) is .Some(n) && (m.saved[n].title.is_empty() || m.saved[n].title == f.name) { return true }
     !m.saved.any({ s =>
         s.profile.server != p.server && (s.profile.server == f.address ||
             s.profile.id == p.id && !s.title.is_empty() && s.title == f.name)

@@ -121,9 +121,19 @@ scenario('APP-2 the password is never shown', async () => {
   const box = await app.find('Password'); assert.equal(box.secret, true); assert.ok(!JSON.stringify(await app.controls()).includes(PASS))
 })
 scenario('APP-3 a wrong password says so and keeps the name', async () => {
+  const button = () => app.see('Sign in', { role: 'button' }), y = (await button()).y
   await signIn(USER, 'wrong'); await app.see('Wrong name or password')
   assert.equal((await app.find('Name', 'textbox')).value, USER)
-  await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' })
+  near((await button()).y, y, 1, 'Sign in after a mistake')
+  await app.fill('Password', PASS); await app.gone('Wrong name or password', 2000)
+  door.hold(/AuthenticateByName/i)
+  try {
+    await app.click('Sign in', 'button')
+    await app.see('Signing in')
+    assert.ok(!await app.find('Wrong name or password'))
+    near((await button()).y, y, 1, 'Sign in while waiting')
+  } finally { door.open() }
+  await app.see('Movies', { role: 'button' })
 })
 scenario('APP-4 a server that cannot be reached can be tried again', async () => {
   await app.fill('Name', USER); await app.fill('Password', PASS); door.cut()
@@ -262,6 +272,19 @@ if (CLIENT === 'native') {
       await switcher(); await savedAction(d.url); assert.ok(!(await app.buttons()).some(b => b.includes(door.url.slice(7))))
     } finally { await d.close(); await second.server.close() }
   }, 90000)
+  scenario('APP-6071 APP-6 a server with a new address, and signing out right after it was away', async () => {
+    const d = await Door.open(server.url)
+    try {
+      // It is saved at its old address too, with the same name and ID.
+      const { ServerName } = await (await fetch(server.url + '/System/Info/Public')).json()
+      await home(); await switcher(); await until('its name', async () => (await savedAction(door.url)).startsWith(ServerName), 5000); await app.click('Add server', 'button')
+      await app.fill('Server', d.url); await home(); await library('Movies')
+      app = await person.reopen(); await library('Movies'); await app.see('Red Tide', { role: 'button' }); await app.click('Back', 'button')
+      // The app doesn't know yet that the server is back, and ends the sign-in all the same.
+      d.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); d.mend(); const from = d.log.length; await app.click('Back', 'button'); await out()
+      await until('the server to be told', () => d.log.slice(from).some(l => /^POST \/Sessions\/Logout/i.test(l)), 5000)
+    } finally { await d.close() }
+  })
   scenario('APP-6078 saved servers fit a small window', async () => {
     await home(); await settings(); await app.click('Switch server', 'button')
     await app.see('Saved servers')
@@ -900,6 +923,12 @@ scenario('APP-26 the end of a film marks it watched', async () => {
   // Most of it is skipped, but the end is really played.
   await app.key('right')
   await app.see('Mark unwatched', { role: 'button', ms: 25000 }); assert.equal(await app.find('Pause'), undefined); assert.equal((await api.state(Id)).Played, true)
+})
+scenario('APP-26 whoever marks a film as unwatched right at its end is heard', async () => {
+  const { Id } = await movie('Blue Reef'); await home(); await play('Blue Reef'); await shows('Blue Reef')
+  // The server is slow to answer what it hears of the film, so that its end still waits when the button is pressed.
+  door.hold(/Sessions\/Playing/i); await app.key('right'); await app.see('Mark unwatched', { role: 'button', ms: 25000 }); await app.click('Mark unwatched', 'button'); await app.see('Mark watched', { role: 'button' }); await sleep(500); door.open() // sleep: long enough to overtake
+  await sleep(1500); assert.equal((await api.state(Id)).Played, false); await app.see('Mark watched', { role: 'button' }) // sleep: the last of it arrives
 })
 scenario('APP-1110 the next episode starts by itself', async () => {
   const [one, two, three] = await api.episodes(), configuration = (await api.get(`/Users/${api.userId}`)).json.Configuration, auto = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...configuration, EnableNextEpisodeAutoPlay: on })).status, 204)
@@ -1589,7 +1618,7 @@ if (CLIENT === 'web') {
   scenario('APP-53 the browser goes back out of the player', async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
     await skipToForty(); await back()
-    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); assert.ok((await api.state(Id)).PlaybackPositionTicks >= 40e7)
+    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await until('the place on the server', async () => (await api.state(Id)).PlaybackPositionTicks >= 40e7, 3000)
     await forward(); await app.see('Pause', { role: 'button', ms: 20000 }); assert.ok(await app.position() >= 39)
   })
   scenario('APP-53 after signing out, Back and Forward show nothing of the library', async () => {
