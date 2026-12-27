@@ -33,6 +33,8 @@ struct Complaint {
     id: str = "", url: str = "", copy: str = ""
     /// What would go out, once somebody asked to see it.
     preview: str = ""
+    /// Only this request may change the box. A reply to an older Send can still go in the outbox.
+    turn: u64 = 0
     after: After = .Nothing
 }
 
@@ -137,6 +139,11 @@ fn App.token_kept(mut a: App, gone: bool, status: u64) {
     if a.report.stage is .Token { a.report.stage = .Writing }
 }
 
+fn Complaint.edited(mut r: Complaint) {
+    r.preview = ""
+    if r.stage is .Writing { r.turn = 0 }
+}
+
 fn App.gather(mut a: App, after: After) {
     if !a.report.open || a.report.stage != .Writing || a.report.after != .Nothing { return }
     a.report.after = after
@@ -162,11 +169,14 @@ fn App.gathered(mut a: App, move id: str, move name: str, move system: str, move
         if !a.ours { return a.draft(after, words, .Some(facts)) }
         std.json.encode<Long>(Long { id, text: words, details: true, item, app: facts })
     }
+    // Keep the original request number even if the app has to ask again after reconnecting.
+    let turn = a.last_id + 1
+    a.report.turn = turn
     match after {
-        .Show => a.ask(.Preview, "POST", "/Peebee/Report/Preview", body)
+        .Show => a.ask(.Preview { turn }, "POST", "/Peebee/Report/Preview", body)
         .Send => {
             a.report.stage = .Sending
-            a.ask(.Reported { body: body.clone() }, "POST", "/Peebee/Report", body)
+            a.ask(.Reported { turn }, "POST", "/Peebee/Report", body)
         }
         .Nothing => {}
     }
@@ -194,8 +204,8 @@ fn App.draft(mut a: App, after: After, words: str, facts: Option<Facts>) {
     a.report.stage = .Open { words: "Review the draft in your browser and submit it on GitHub.", long }
     a.open_page()
 }
-fn App.got_preview(mut a: App, status: u64, body: str) {
-    if !a.report.open { return }
+fn App.got_preview(mut a: App, turn: u64, status: u64, body: str) {
+    if !a.report.open || a.report.turn != turn { return }
     a.report.preview = "This can't be shown now."
     if status != 200 { return }
     let v = std.json.Value.parse(body) ?? std.json.Value.Null
@@ -208,11 +218,11 @@ fn App.keep_report(mut a: App, body: str) {
     a.keep_likes()
 }
 /// The server's answer about a report. It counts also if the box was closed in the meantime.
-fn App.reported(mut a: App, body: str, status: u64, answer: str) {
+fn App.reported(mut a: App, turn: u64, body: str, status: u64, answer: str) {
     let v = std.json.Value.parse(if status == 200 { answer } else { "{}" }) ?? std.json.Value.Null
     let state = text(v, "State")
     if status == 0 || status >= 500 || state == "Later" { a.keep_report(body) }
-    if !a.report.open { return }
+    if !a.report.open || a.report.turn != turn { return }
     // Nothing else is ever opened in the browser.
     let url = text(v, "Url")
     a.report.url = if url.starts_with("https://github.com/") { url } else { "" }
