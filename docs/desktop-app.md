@@ -30,10 +30,24 @@ cp -r bin lib share ~/.local/
 It is in the menu as Peebee. From a terminal, it is
 `~/.local/bin/peebee-native`.
 
-**Update:** the same again with the new archive. **Remove:** delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
+**Update:** the same again with the new archive. **Remove:** delete `~/.local/bin/peebee-native`, `~/.local/bin/peebee-film`, `~/.local/bin/peebee-film-chip`, `~/.local/lib/peebee`, `~/.local/share/doc/peebee`,
 `~/.local/share/applications/peebee.desktop` and `~/.local/share/icons/hicolor/scalable/apps/peebee.svg`.
 
 If it doesn't open from the menu, start it in a terminal to see why. If it says `could not open a window`, the Vulkan driver is missing. `vulkaninfo --summary` shows which ones there are.
+
+## Films on the graphics chip
+
+Settings → Video decoding → Graphics chip lets the graphics chip decode a film if it can (VA-API, so AMD and Intel). It counts
+from the next film on, and the processor does the rest. If the chip's driver fails, the film goes on with the processor.
+
+It is off at first, for two reasons. **Nobody has tried it on a real chip yet**, so a picture may look wrong. And the part of the
+app that reads films runs in a looser sandbox with it: it may read your files, because graphics drivers do. It still can't
+write, start programs or reach the network.
+
+Most desktops have what it needs. If not: on Debian and Ubuntu `sudo apt install libva2 libva-drm2 va-driver-all`.
+
+To find out what your chip gets right, run `graphics-check/check.sh` in the folder that you unpacked. It plays six short films,
+changes nothing, and writes `chip-report.txt`. Nothing in it says who you are, so please [send it to us](https://github.com/wkrettek/peebee/issues/136).
 
 ## Choose a server
 

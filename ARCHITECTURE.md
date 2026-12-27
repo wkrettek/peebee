@@ -242,7 +242,9 @@ in messages of 128 bytes over a socket, as `film.h` says. `core.blood` decides (
 when a helper has to go) and touches no file, clock or socket. `message.blood` holds every field of a message against its limits
 before anyone counts with it, because a damaged film can take the helper over. `joint.c` has the shared memory and starts and ends
 the helper. `clients/tryout/` makes random jumps with all of it but without a window, and looks at every picture:
-`e2e/run.sh film`. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
+`e2e/run.sh film`. If somebody chose the graphics chip, the app starts `peebee-film-chip` (`chip/`): the same helper, which lets a graphics chip
+decode what it can and goes on without it by itself. Its sandbox is looser, because nobody knows what each driver calls. If it
+dies, that was the driver, and `peebee-film` takes over until the app starts again. With `PEEBEE_TRACE=1` the app says when each step of a jump happens.
 
 `clients/icon/` has the icon. `peebee.svg` is the one to draw in. `favicon.svg` has fewer, thicker layers,
 because the full one blurs at 16 pixels. The PNGs, and the one in `clients/ios/host/Assets.xcassets`, are
