@@ -112,13 +112,17 @@ At 280 × 520 in the browser, the right edge cut 12 pixels off Subtitles and 10 
 
 ### When a film keeps stopping
 
-This [preview for `next-0.2`](https://github.com/wkrettek/peebee/issues/693) uses a sample film. After two interruptions, Try lower quality opens the Quality choices. Original stays selected until you choose a smaller stream. If playback recovers, the shortcut stays in the same spot for three seconds of film, even when a subtitle ends.
+In [this preview for `next-0.2`](https://github.com/wkrettek/peebee/issues/693), the second interruption brings up Try lower quality. Original stays selected until you choose a smaller stream. If the film starts again, the shortcut stays in the same place for three more seconds of playback, even when a subtitle ends.
 
-| Second interruption | Playing again | Choices |
+| Second interruption | Playing again | Quality |
 |---|---|---|
-| ![Loading and the gold Try lower quality button above a caption](693/loading.png) | ![The caption has disappeared and the button has stayed still](693/playing.png) | ![Original is selected and three lower bitrates are available](693/choose.png) |
+| ![Loading and a gold Try lower quality button above a caption](693/loading.png) | ![The caption has disappeared and the button has stayed still](693/playing.png) | ![A higher bitrate film with Original selected and seven smaller options](693/choose.png) |
 
-[Turned sideways](693/wide.png), the shortcut uses the title area so the caption below can still be read.
+At 520 × 300, you can read both lines of subtitles while you change quality. The eight choices fit in two rows of four. On a [280-pixel screen](693/compact.png), the rows hold three, three and two.
+
+| On the second stop | Choosing a rate |
+|---|---|
+| ![The shortcut sits above the captions and timeline](693/wide.png) | ![Two subtitle lines above two rows of quality buttons](693/wide-choices.png) |
 
 ## First launch
 
