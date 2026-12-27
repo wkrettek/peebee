@@ -1183,12 +1183,6 @@ fn player(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
                     }
                 }
                 player_middle(a, t, mut v)
-                // Quiet, but it says whether the graphics chip works. A low window needs the room for other things.
-                if shown && !p.failed && !p.song && p.by != .Unknown && v.height() >= SHORT_PLAYER { v.col("decoder", ui.Box { h: .Fill, justify: .Start, pad: ui.Insets.xy(player_inset(v.width()), 6.0) }) { mut v =>
-                    let (words, font) = (p.by.words(), ui.Font.sized(13.0, ui.FACE_REGULAR))
-                    let fits = width(mut v, words, font) < player_room(v.width())
-                    say(mut v, "by", if fits { words } else { words.split(",")[0].clone() }, ui.Style { font, color: .Some(paint(0xffffff).with_alpha(0.8)) })
-                } }
                 if p.offering() && !offer_in_bar(v.width(), v.height()) {
                     // Leave room for two lines even between cues. A subtitle ending mustn't move the button.
                     let small = v.height() < SHORT_PLAYER
@@ -1372,6 +1366,12 @@ fn qualities(a: App, mut v: ui.View<Msg>) {
                 }
             }
             from = upto
+        }
+        // For the few who want to know whether the graphics chip works. A low window needs the room for other things.
+        if !short && a.player.by != .Unknown {
+            let (words, font) = (a.player.by.words(), ui.Font.sized(13.0, ui.FACE_REGULAR))
+            let fits = width(mut v, words, font) < room
+            say(mut v, "by", if fits { words } else { words.split(",")[0].clone() }, ui.Style { font, color: .Some(paint(0xffffff).with_alpha(0.8)) })
         }
     }
 }

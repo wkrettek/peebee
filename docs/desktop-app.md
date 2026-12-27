@@ -38,8 +38,7 @@ If it doesn't open from the menu, start it in a terminal to see why. If it says 
 ## Films on the graphics chip
 
 This is new, and **nobody has tried it on a real chip yet**. Peebee lets the graphics chip decode a film if it can (VA-API, so
-AMD and Intel), and the processor does the rest. You needn't set anything. While a film plays, the player says which of the two it
-is. If the chip's driver fails, the film goes on with the processor.
+AMD and Intel), and the processor does the rest. You needn't set anything. The player's quality menu says which of the two it is. If the chip's driver fails, the film goes on with the processor.
 
 **If a picture looks wrong, choose Settings → Video decoding → Processor.** It counts from the next film on. Choose it too if you
 want the strictest sandbox: with the chip, the part of the app that reads films may read your files, because graphics drivers do.
