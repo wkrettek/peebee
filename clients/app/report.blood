@@ -238,8 +238,9 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let (font, small) = (ui.Font.sized(15.0, ui.FACE_REGULAR), ui.Font.sized(13.0, ui.FACE_REGULAR))
     let room = std.num.min(v.width() - 2.0 * EDGE, 560.0)
     v.key(.Escape, ui.Mods {}, .CloseReport)
-    v.col("report", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
-        v.col("form", ui.Box { w: .Fill, max_w: 560.0, gap: 12.0 }) { mut v =>
+    let pad = ui.Insets.xy((v.width() - room) / 2.0, EDGE)
+    v.scroll("report", ui.Box { h: .Fill, pad, style: page }) { mut v =>
+        v.col("form", ui.Box { min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 12.0 }) { mut v =>
             match r.stage {
                 .Writing | .Sending => {
                     v.key(.Enter, ui.Mods {}, .SendReport)
@@ -249,19 +250,33 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
                     lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Whoever can open that page can read it." } else { "Send opens a draft at github.com/${r.to}. You submit it there. Anyone with access can read it." }, small, room)
-                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
-                        kind_button(mut v, "send", if r.stage is .Sending { "Sending…" } else { "Send" }, ui.kit.ButtonStyle { kind: .Primary, disabled: r.stage is .Sending }, "", .SendReport)
-                        button(mut v, "show", "Show what is sent", .ShowReport)
-                        button(mut v, "close", "Cancel", .CloseReport)
+                    // Allow for the longer label so Cancel stays on the same line while sending.
+                    let labels: Vec<str> = ["Sending…", "Show what is sent", "Cancel"]
+                    let rows = on_lines(mut v, labels, room)
+                    for n in 0..rows.len() {
+                        v.row_ix(n, ui.Box { gap: BESIDE }) { mut v =>
+                            for i in rows[n].0..rows[n].1 {
+                                match i {
+                                    0 => kind_button(mut v, "send", if r.stage is .Sending { labels[0] } else { "Send" }, ui.kit.ButtonStyle { kind: .Primary, disabled: r.stage is .Sending }, "", .SendReport)
+                                    1 => button(mut v, "show", labels[1], .ShowReport)
+                                    _ => button(mut v, "close", labels[2], .CloseReport)
+                                }
+                            }
+                        }
                     }
-                    if a.ours && a.me.admin { button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, .SetUpReports) }
+                    if a.ours && a.me.admin { named_button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, room, .SetUpReports) }
                     if !r.said.is_empty() {
                         say(mut v, "kept", r.said, ui.Style { font: small })
                         v.describe(0, STATUS)
                     }
-                    if !r.preview.is_empty() { v.scroll("preview", ui.Box { h: .Fixed(std.num.min(v.height() * 0.4, 320.0)), gap: 2.0 }) { mut v =>
+                    if !r.preview.is_empty() { v.col("preview", ui.Box { gap: 2.0 }) { mut v =>
+                        // The preview must include even the end of a long paragraph.
                         let all = r.preview.split("\n")
-                        for n in 0..all.len() { lines(mut v, "said-$n", if all[n].is_empty() { " " } else { all[n] }, small, room) }
+                        for n in 0..all.len() {
+                            let words = if all[n].is_empty() { " " } else { all[n] }
+                            let parts = wrap(mut v, words, small, room, words.len() + 1)
+                            for i in 0..parts.len() { say(mut v, "said-$n-$i", parts[i], ui.Style { font: small }) }
+                        }
                     } }
                 }
                 .Sent { number } => {
