@@ -30,7 +30,9 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     if name == "-1.mp4" { return .Some(.Later(.Head(plan_of(a, st)?))) }
     let number = name.strip_suffix(".ts") ?? name.strip_suffix(".mp4") ?? return .None
     let n = std.num.parse_u64(number) catch { _ => fail peebee.Refuse { status: 400 } }
-    .Some(.Later(.Piece { plan: plan_of(a, st)?, n }))
+    let plan = plan_of(a, st)?
+    plan.joined = a.q_is("Joined", "1")
+    .Some(.Later(.Piece { plan, n }))
 }
 
 /// The film or episode a request is about.
