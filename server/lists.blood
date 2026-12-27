@@ -125,8 +125,7 @@ priv fn create(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> peebee
 /// Changes what the body names, and leaves the rest as it is.
 priv fn change(mut l: List, v: std.json.Value, me: peebee.Id, st: peebee.State, ids: bool = true) fails { peebee.Refuse } {
     if v.get_view("Name") is .Some(x) && !x.is_null() { l.name = x.as_str() ?? fail peebee.Refuse { status: 400 } }
-    // An app that only gives it another name may send no films along. That isn't a wish to lose them.
-    if ids && v.get_view("Ids") is .Some(x) && !x.is_null() && (x.len() > 0 || !x.is_array()) { l.items = films(texts(x)?, me, st, true)? }
+    if ids && v.get_view("Ids") is .Some(x) && !x.is_null() { l.items = films(texts(x)?, me, st, true)? }
     if yes(v, "IsPublic") is .Some(on) { l.open = on }
     if v.get_view("Users") is .Some(x) && !x.is_null() {
         l.shares = []

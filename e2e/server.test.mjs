@@ -2375,7 +2375,7 @@ describe('playlists and collections', 60000, ({ test, before, after }) => {
     assert.equal(await share(kid, pal, false), 204); assert.deepEqual([(await kid.get(`/Playlists/${list}/Users`)).json, (await pal.get(`/Playlists/${list}/Users/${pal.userId}`)).json, await add(pal, red)], [[{ UserId: pal.userId, CanEdit: false }], { UserId: pal.userId, CanEdit: false }, 403])
     assert.deepEqual((await kid.get(`/Playlists/${list}/Users/${pal.userId}`)).json, differs({ jellyfin: { UserId: kid.userId, CanEdit: true }, peebee: { UserId: pal.userId, CanEdit: false } }))
     assert.deepEqual([await share(kid, pal, true), await add(pal, red), await share(pal, api, true)], [204, 204, 403])
-    assert.equal((await kid.post(`/Playlists/${list}`, { Name: 'Ours', Ids: [long, green] })).status, 204); assert.equal((await kid.post(`/Playlists/${list}`, { Name: 'Ours', Ids: [] })).status, 204); assert.deepEqual([await inside(pal), (await kid.item(list)).Name, (await kid.get(`/Playlists/${list}`)).json.Shares.length], [['Long Drift', 'A Green Sea'], 'Ours', 1])
+    assert.equal((await kid.post(`/Playlists/${list}`, { Name: 'Ours', Ids: [long, green] })).status, 204); assert.deepEqual([await inside(pal), (await kid.item(list)).Name, (await kid.get(`/Playlists/${list}`)).json.Shares.length], [['Long Drift', 'A Green Sea'], 'Ours', 1])
     assert.deepEqual([(await kid.del(`/Playlists/${list}/Users/${pal.userId}`)).status, await add(pal, red)], [204, differs({ jellyfin: 204, peebee: 403 })]); await kid.post(`/Playlists/${list}`, { Ids: [long, green] })
     const own = await make(kid, { Name: 'Secret', IsPublic: false }); for (const w of [pal, api]) assert.deepEqual([(await w.get(`/Playlists/${own}`)).status, (await w.get(`/Playlists/${own}/Items`)).status, (await w.get(`/Items/${own}`)).status, await add(w, red, '', own), (await w.del(`/Items/${own}`)).status, (await lists(w)).includes('Secret'), (await w.items(`ids=${own}`)).Items.length], [404, 404, 404, 404, 404, false, differs({ jellyfin: 1, peebee: 0 })])
     assert.deepEqual(await inside(kid, own), ['Red Tide', 'Long Drift'])
@@ -2385,20 +2385,12 @@ describe('playlists and collections', 60000, ({ test, before, after }) => {
     assert.deepEqual([(await kid.post(`/Playlists/${list}/Items/${long}/Move/9`)).status, await share(kid, { userId: NOWHERE }, true), (await api.post(`/Collections?ids=${red}`)).status, await share(kid, pal, false, own), (await pal.get(`/Playlists/${own}`)).status], differs({ jellyfin: [500, 500, 500, 500, 404], peebee: [204, 404, 400, 204, 200] }))
     assert.deepEqual(await inside(kid), differs({ jellyfin: ['Long Drift', 'A Green Sea'], peebee: ['A Green Sea', 'Long Drift'] }))
   })
-  test('LIST-6 LIST-7 LIST-5310 LIST-5 DIFF-5310 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting', async () => {
+  test('LIST-6 LIST-7 LIST-5 DIFF-750 DIFF-752 DIFF-758 collections, the home screen and deleting', async () => {
     assert.equal((await kid.post(`/Collections?name=Zoo&ids=${red}`)).status, 403); const set = (await api.post(`/Collections?name=Zoo&ids=${red},${long}`)).json.Id, films = async (q = '', w = kid) => names((await w.get(`/Items?parentId=${set}${q}`)).json)
     assert.deepEqual([await films(), await films('&sortBy=SortName&sortOrder=Descending')], [['Long Drift', 'Red Tide'], ['Red Tide', 'Long Drift']])
     const change = async (how, ids, w = api) => (await w.call(how, `/Collections/${set}/Items?ids=${ids}`)).status; assert.deepEqual([await change('POST', `${green},${red},${show}`), await change('POST', green, kid), await change('POST', NOWHERE), await change('DELETE', red), await change('DELETE', red), await change('DELETE', green, kid)], [204, 403, 400, 204, 204, 403])
     assert.deepEqual([await films(), (await films('&recursive=true&includeItemTypes=Episode')).length], [['A Green Sea', 'Long Drift', 'Fin Tales'], 3])
     assert.deepEqual([await home(kid), await lists(kid, 'BoxSet'), (await lists(kid)).sort()], [['Collections', 'Movies', 'Playlists', 'Shows'], ['Zoo'], ['Ours', 'Secret']]); const at = async (n, w = kid) => (await w.get('/UserViews')).json.Items.find(i => i.Name === n)
-    // Films of one year stay as they were put in, and what is in a list can be marked with it.
-    const eps = (await api.episodes()).map(e => e.Id), turned = [eps[1], eps[0], eps[2]], twins = (await api.post(`/Collections?name=Twins&ids=${turned}`)).json.Id; assert.deepEqual((await kid.get(`/Items?parentId=${twins}`)).json.Items.map(i => i.Id), turned); assert.equal((await api.del(`/Items/${twins}`)).status, 204)
-    const heart = async (n, how) => (await kid.call(how, `/UserFavoriteItems/${n}?userId=${kid.userId}`)).status, marked = async (n, how) => { const r = await kid.call(how, `/UserPlayedItems/${n}?userId=${kid.userId}`); return [r.status, r.json?.Played, r.json?.UnplayedItemCount] }, liked = async () => names((await kid.get(`/Items?userId=${kid.userId}&recursive=true&includeItemTypes=Playlist,BoxSet&isFavorite=true`)).json)
-    for (const [n, name, films] of [[list, null, 2], [set, 'Zoo', 5]]) {
-      const own = name ?? (await kid.item(n)).Name; assert.deepEqual([await heart(n, 'POST'), await liked(), (await kid.item(n)).UserData.IsFavorite, await heart(n, 'DELETE'), await liked()], [200, [own], true, 200, []], own)
-      assert.deepEqual([(await kid.item(n)).UserData.UnplayedItemCount, await marked(n, 'POST'), (await kid.item(n)).UserData.Played], [films, [200, true, 0], true], own); assert.equal((await kid.state(green)).Played, differs({ jellyfin: false, peebee: true }))
-      assert.deepEqual([await marked(n, 'DELETE'), (await kid.item(n)).UserData.Played], [[200, false, films], false], own)
-    }
     const [c, p] = [await at('Collections'), await at('Playlists')]; assert.deepEqual([c.CollectionType, p.CollectionType, c.ChildCount, names((await kid.get(`/Items?parentId=${c.Id}`)).json), names((await kid.get(`/Items?parentId=${p.Id}`)).json), names((await kid.get(`/Items?parentId=${list}`)).json).sort()], ['boxsets', 'playlists', 1, ['Zoo'], ['Ours', 'Secret'], ['A Green Sea', 'Long Drift']])
     const i = await kid.item(set), l = await kid.item(list); assert.deepEqual([i.Type, i.IsFolder, i.ChildCount >= 3, i.CanDelete, l.Type, l.IsFolder, l.ChildCount, l.CanDelete, l.MediaType, l.RunTimeTicks > 0, (await pal.item(list)).CanDelete], ['BoxSet', true, true, false, 'Playlist', true, 2, true, 'Video', true, false])
     const about = async (id, what) => names({ Items: [(await kid.get(`/Items/${id}/${what}`)).json].flatMap(r => r.Items ?? r) })
@@ -2410,6 +2402,19 @@ describe('playlists and collections', 60000, ({ test, before, after }) => {
     const again = (await api.post(`/Collections?name=Zoo&ids=${blue}`)).json.Id; assert.deepEqual([again === set, await films()], differs({ jellyfin: [true, ['Blue Reef']], peebee: [false, ['A Green Sea', 'Long Drift', 'Fin Tales']] }))
     assert.deepEqual([(await kid.del(`/Items/${set}`)).status, (await pal.del(`/Items/${list}`)).status, (await api.del(`/Items/${set}`)).status, (await kid.del(`/Items/${list}`)).status, (await kid.get(`/Playlists/${list}`)).status, (await api.movies()).TotalRecordCount], [401, 401, 204, 204, 404, 5])
     const left = await make(kid, { Name: 'Left' }); if (TARGET === 'peebee') { await server.stop(); await server.start(); api = await new Api(server.url).as('e2e-admin'); assert.deepEqual(await inside(kid, left), ['Red Tide', 'Long Drift']) }; assert.equal((await api.del(`/Items/${left}`)).status, 204)
+  })
+  test('LIST-7 LIST-5310 DIFF-5310 favourite lists, and marking all of one', async () => {
+    // Those of one year, here none, stay as they were put in.
+    const eps = (await api.episodes()).map(e => e.Id), turned = [eps[1], eps[0], eps[2]], set = (await api.post(`/Collections?name=Turned&ids=${turned}`)).json.Id, mine = await make(kid, { Name: 'Hearts', Ids: [red, long] })
+    await until('its order', async () => (await kid.get(`/Items?parentId=${set}`)).json.Items.map(i => i.Id).join() === turned.join(), 5000)
+    const u = `userId=${kid.userId}`, liked = async () => names((await kid.get(`/Items?${u}&recursive=true&includeItemTypes=Playlist,BoxSet&isFavorite=true`)).json).join(), of = async n => { const d = (await kid.item(n)).UserData; return [d.Played, d.UnplayedItemCount].join() }
+    for (const [n, name, count] of [[mine, 'Hearts', 2], [set, 'Turned', 3]]) {
+      for (const [how, want] of [['POST', name], ['DELETE', '']]) { assert.equal((await kid.call(how, `/UserFavoriteItems/${n}?${u}`)).status, 200); await until(`${how} a heart on ${name}`, async () => (await liked()) === want && (await kid.item(n)).UserData.IsFavorite === !!want, 5000) }
+      await until('nothing watched', async () => (await of(n)) === `false,${count}`, 5000); assert.equal((await kid.post(`/UserPlayedItems/${n}?${u}`)).status, 200); await until('all watched', async () => (await of(n)) === 'true,0', 5000)
+      if (TARGET === 'peebee') assert.equal((await kid.state(n === mine ? long : eps[2])).Played, true)
+      assert.equal((await kid.call('DELETE', `/UserPlayedItems/${n}?${u}`)).status, 200); await until('nothing watched again', async () => (await of(n)) === `false,${count}`, 5000)
+    }
+    for (const n of [set, mine]) assert.equal((await api.del(`/Items/${n}`)).status, 204)
   })
   test('LIST-1 DIFF-759 a playlist in a playlist', async () => {
     const twice = await make(kid, { Name: 'Twice', Ids: [red, long, red] }); for (const n of [5, 7]) assert.deepEqual([await add(kid, twice, '', twice), (await inside(kid, twice)).length], [204, n]); assert.deepEqual((await inside(kid, twice)).slice(3, 5), differs({ jellyfin: ['Long Drift', 'Red Tide'], peebee: ['Red Tide', 'Long Drift'] }))

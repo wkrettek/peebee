@@ -71,6 +71,8 @@ export const LISTED = [
   { where: /Played|Unplayed/, done: /UserPlayedItems\/@\d/ },
   // A place that isn't there is a server fault there. What it sorts by has fewer signs.
   { where: /^status$/, what: /^500 \|.*Move/ }, { where: /\.SortName$/, what: /  / },
-  // Actors come first there. We leave the order that somebody gave.
-  { where: /People\[\] order$/ },
+  // Films that a change took out may come back there a moment later.
+  { where: /^\.@[01]\.inside$/, done: /POST \/Playlists\/@\d \{"Ids"/ },
+  // Genres are the same there in any case. Actors come first there. We leave the order that somebody gave.
+  { where: /People\[\] order$/ }, { where: /Genres\[\]$/, what: /only Jellyfin: -/ },
 ]

@@ -486,7 +486,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | LIST-1 | Anyone can make a playlist, by JSON or by the address. A show, a season or a library stands for all that can be played in it. It keeps its order, and may hold a film twice. Another playlist that is put in, or itself, gives each of its films once. At most 100,000 fit, and more is 400. An ID that isn't there is 400 for a new one, and left out when it is added later. |
 | LIST-2 | More can be put into a playlist at the end or at a position, moved, and taken out. Taking out a film takes it out everywhere. |
 | LIST-3 | Everyone sees a playlist, unless it is private: then it is 404 for all but its owner and those it is shared with, administrators too. Only the owner, and those who may edit it, can change it (403). Only the owner can share it. |
-| LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. No films at all are nothing new. |
+| LIST-4 | A change names what is new, such as the name or the films, and leaves the rest. |
 | LIST-5 | A playlist is deleted by its owner or an administrator, and a collection by an administrator. For others that is 401. The films stay. |
 | LIST-6 | Playlists and collections are on the home screen as soon as there is one to see, and lists of these kinds (`Playlist`, `BoxSet`) have them. A film names the collections that it is in (`/Items/ID/Collections`). |
 | LIST-7 | Administrators can make collections of films and shows, and change them. Others get 403. One is shown by year, those of one year in the order in which they were put in, or in the order that was asked for. With an ID that isn't there it is 400. |
