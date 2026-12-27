@@ -54,7 +54,7 @@ class Door {
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
   }
-  /// Stands in for the part of the server that sends reports. `desk` is `{ on, says, got }`: what it answers, and what it was sent.
+  /// Stands in for the part of the server that sends reports. `desk` is `{ on, says, refuse, got }`: what it answers, and what it was sent.
   async report(req, res) {
     const say = o => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
     if (this.desk.missing) { res.writeHead(404); return res.end() }
@@ -62,7 +62,9 @@ class Door {
     const body = Buffer.concat(await req.toArray()).toString()
     if (/Settings/.test(req.url)) { this.desk.token = JSON.parse(body).Token; res.writeHead(204); return res.end() }
     if (/Preview/.test(req.url)) return say({ Title: 'A report', Text: this.desk.preview ?? `This goes out\n${body}` })
-    this.desk.got.push(body); say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
+    this.desk.got.push(body)
+    if (this.desk.refuse) { res.writeHead(this.desk.refuse); return res.end() }
+    say(this.desk.says ?? { State: 'Sent', Number: 7, Url: 'https://github.com/someone/peebee/issues/7' })
   }
   /// Keeps requests whose address looks like this waiting, until `open`.
   hold(what) { this.held = what }
@@ -1189,6 +1191,17 @@ scenario('APP-5302 a report that can\'t go out now', async () => {
     return JSON.parse(kept).unsent.length === 0
   }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
+  // A refusal leaves the draft where it can be changed and sent again.
+  door.desk = { got: [], refuse: 413 }
+  await app.key('F8'); await feedbackForm('A long sentence'); await app.click('Send', 'button')
+  await app.see('The report is too long. Shorten it and try again.')
+  assert.equal((await app.find(QUESTION, 'textbox')).value, 'A long sentence')
+  door.desk.refuse = 429; await app.fill(QUESTION, 'Shorter'); await app.click('Send', 'button')
+  await app.see('Too many reports this hour. Try again later.')
+  assert.equal((await app.find(QUESTION, 'textbox')).value, 'Shorter')
+  delete door.desk.refuse; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
+  assert.deepEqual(door.desk.got.map(b => JSON.parse(b).Text), ['A long sentence', 'Shorter', 'Shorter'])
+  await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })
   // Only GitHub's page is opened.
   const what = await catchBrowser()
   door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(FEEDBACK, 'button'); await feedbackForm('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
