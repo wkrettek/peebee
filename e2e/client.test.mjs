@@ -785,7 +785,8 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
     const names = ['Play', 'Mark watched', 'Favourite', 'Add to a list'], widths = new Map()
     if (resume) names.unshift('Resume from 1:40')
     await app.see(names[0], { role: 'button' })
-    const sizes = CLIENT === 'web' ? [null, [320, 568], [520, 300], [750, 381]] : [null, [480, 640]]
+    // At 320 × 620 the poster used to grow over the last row. At 280 Play needs a row of its own.
+    const sizes = CLIENT === 'web' ? [null, [320, 568], [320, 620], [280, 520], [520, 300], [750, 381]] : [null, [480, 640]]
     for (const size of sizes) {
       if (size) await app.resize(...size)
       const { width, height } = await app.size(); await app.screenshot(f)
@@ -1682,11 +1683,19 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
 scenario('APP-1226 a lost place comes back', async () => {
   const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }
   await api.watchTo(Id, 100); await home(); await film('Long Drift'); await app.see('Resume from 1:40', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
-  if (CLIENT === 'web') await app.resize(390, 844)
   const box = name => app.see(name, { role: 'button' }).then(b => [b.x, b.y, b.w, b.h].map(Math.round))
+  // At this width the confirmation takes two lines. It must still replace the progress bar in place.
+  const narrow = async (first, second) => {
+    await app.resize(276, 520)
+    const buttons = [await box(first), await box(second), await box('Add to a list')]
+    await app.resize(390, 844)
+    return buttons
+  }
+  const small = CLIENT === 'web' ? await narrow('Resume from 1:40', 'Play') : null
   const resume = await box('Resume from 1:40'), play = await box('Play'), mark = await box('Mark watched')
   await app.click('Mark watched', 'button'); await app.see('Marked as watched. You were at 1:40.'); await until('the server to have it', async () => (await at())[0])
   assert.deepEqual(await box('Play'), resume); assert.deepEqual(await box('Undo'), play); assert.deepEqual(await box('Mark unwatched'), mark)
+  if (small) assert.deepEqual(await narrow('Play', 'Undo'), small)
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
   if (CLIENT === 'web') await app.resize(1280, 720)
   // "Play" where "Resume" was meant.
