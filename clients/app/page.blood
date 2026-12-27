@@ -68,13 +68,14 @@ fn next_of(all: Vec<Item>) -> Option<u64> {
 
 /// Goes on with the show. Its place is kept until the episodes are in.
 fn next(a: App, id: str, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
-    v.row("next", ui.Box { h: .Fixed(TALL), gap: 12.0, align: .Center }) { mut v =>
+    v.row("next", ui.Box { h: .Fixed(FIELD_H), gap: 12.0, align: .Center }) { mut v =>
         let .Some(s) = a.shelf("show/$id") else { return }
         let .Some(n) = next_of(s.items) else { return }
         let e = s.items[n]
         let label = if e.position > 0 { "Resume from ${clock(e.position)}" } else { "Play" }
-        main_button(mut v, "play", label, .Play { id: e.id.clone(), from: e.position })
-        quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - button_width(mut v, label) - 12.0, 1)[0], t)
+        let wide = std.num.max(width(mut v, label, WATCH_FONT).ceil() + AROUND, 120.0)
+        film_button(mut v, "play", label, wide, FIELD_H, true, .Play { id: e.id.clone(), from: e.position })
+        quiet(mut v, "which", wrap(mut v, e.title, ui.Font.sized(13.0, ui.FACE_REGULAR), room - wide - 12.0, 1)[0], t)
     }
 }
 

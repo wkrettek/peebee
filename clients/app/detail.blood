@@ -65,8 +65,9 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
                         about_film(a, i, room - w - gap, t, mut v)
                     }
                 } else {
-                    v.col("film", ui.Box { gap: 18.0, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
-                        jacket(a, i, CARD_W, t, mut v)
+                    let short = v.height() < 620.0
+                    v.col("film", ui.Box { gap: if short { 12.0 } else { 18.0 }, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+                        jacket(a, i, if short { 120.0 } else { CARD_W }, t, mut v)
                         about_film(a, i, room, t, mut v)
                     }
                 }
@@ -171,7 +172,7 @@ fn about_film(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
 fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.View<Msg>) {
     if !c.plot.is_empty() {
         let font = ui.Font.sized(17.0, ui.FACE_REGULAR)
-        let words = wrap(mut v, c.plot, font, room, 5)
+        let words = wrap(mut v, c.plot, font, room, 80)
         v.col("plot", ui.Box { gap: 3.0, align }) { mut v =>
             for n in 0..words.len() { say(mut v, "line-$n", words[n], ui.Style { font, color: .Some(t.text) }) }
         }
@@ -181,54 +182,85 @@ fn description(c: Credits, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vi
         v.col("credits", ui.Box { gap: 5.0, align }) { mut v =>
             for (who, names) in [("Starring", c.cast.clone()), ("Directed by", c.director.clone())] {
                 if names.is_empty() { continue }
-                let words = wrap(mut v, "$who   $names", font, room, 2)
+                let words = wrap(mut v, "$who   $names", font, room, 12)
                 for n in 0..words.len() { say(mut v, "$who-$n", words[n], ui.Style { font, color: .Some(t.muted) }) }
             }
         }
     }
 }
 
-/// Play and Resume always come first. The other actions wrap as a group.
+/// Keep a single button for the keyboard and screen reader. A button that fills its box
+/// can leave the lettering in the corner on Linux, so center its face separately.
+fn film_button(mut v: ui.View<Msg>, key: str, label: str, w: f32, h: f32, main: bool, move msg: Msg) {
+    let t = look()
+    let red = main && key == "play"
+    let face = if red { paint(0xdd2144) } else if main { ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18) } else { t.surface }
+    let ink = if red { paint(0xffffff) } else if main { paint(INK) } else { t.text }
+    let style = v.style(ui.Style {
+        bg: .Some(face), color: .Some(ui.Color.clear()), radius: if main { 14.0 } else { ROUND }
+        border: .Some(if main { face } else { t.border }), border_w: 1.0
+        hover_bg: .Some(ui.Color.over_srgb(face, if red { paint(INK) } else { paint(BREAD) }, 0.09))
+        pressed_bg: .Some(ui.Color.over_srgb(face, if main { paint(INK) } else { paint(BREAD) }, 0.18))
+        focus_for: v.scope_id().child(key).child("open")
+    })
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        v.button_box("open", label, .Fill, .Fill, style, move msg)
+        v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            say(mut v, "words", label, ui.Style { font: if main { WATCH_FONT } else { BUTTON_FONT }, color: .Some(ink) })
+            v.decorative()
+        }
+    }
+}
+
+const WATCH_FONT: ui.Font = ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center)
+
+/// The first line is for watching. A long time can put Play on the next line.
 fn actions(i: Item, room: f32, wide: bool, mut v: ui.View<Msg>) {
-    let labels: Vec<str> = [if i.played { "Mark unwatched" } else { "Mark watched" }, if i.favourite { "Unfavourite" } else { "Favourite" }, "Add to a list"]
-    let compact = !wide && room >= 3.0 * 106.0
-    let lines = on_lines(mut v, labels, if compact { room + 44.0 } else { room })
-    let play = if i.position > 0 { "Resume from ${clock(i.position)}" } else { "Play" }
+    let resume = i.position > 0
+    let title = if resume { "Resume from ${clock(i.position)}" } else { "Play" }
+    let gap: f32 = if wide { BESIDE } else { 8.0 }
+    let play: f32 = 76.0
+    let need = width(mut v, title, WATCH_FONT).ceil() + AROUND
+    let split = resume && need + gap + play > room
+    let available = if resume && !split { room - play - gap } else { room }
+    let first = if wide { std.num.min(available, std.num.max(need, if resume { 212.0 } else { 176.0 })) } else { available }
     v.col("actions", ui.Box { gap: 10.0 }) { mut v =>
-        v.row("watch", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-            let max_w: f32 = if wide { 212.0 } else { 0.0 }
-            let key = if i.position > 0 { "resume" } else { "play" }
-            let ink = paint(INK)
-            let face = ui.Color.over_srgb(paint(PEANUT), paint(BREAD), 0.18)
-            let style = v.style(ui.Style {
-                bg: .Some(face), color: .Some(ui.Color.clear()), radius: ROUND, focus_for: v.scope_id().child(key).child("open")
-                hover_bg: .Some(ui.Color.over_srgb(face, paint(BREAD), 0.18)), pressed_bg: .Some(ui.Color.over_srgb(face, ink, 0.16))
-            })
-            v.stack(key, ui.Box { h: .Fixed(FIELD_H), max_w }) { mut v =>
-                v.button_box("open", play, .Fill, .Fill, style, .Play { id: i.id.clone(), from: i.position })
-                v.row("face", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 9.0 }) { mut v =>
-                    say(mut v, "symbol", "▶", ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(ink) })
-                    v.decorative()
-                    say(mut v, "words", play, ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
-                    v.decorative()
-                }
-            }
-            if i.position > 0 { v.button_box("play", "Play", .Fixed(76.0), .Fixed(FIELD_H), button_look("Play", false, v.scope_id().child("play"), look(), mut v), .Play { id: i.id.clone(), from: 0 }) }
+        v.row("watch", ui.Box { gap }) { mut v =>
+            film_button(mut v, if resume { "resume" } else { "play" }, title, first, FIELD_H, true, .Play { id: i.id.clone(), from: i.position })
+            if resume && !split { film_button(mut v, "play", "Play", play, FIELD_H, false, .Play { id: i.id.clone(), from: 0 }) }
         }
-        for n in 0..lines.len() {
-            v.row_ix(n, ui.Box { gap: if compact { 6.0 } else { BESIDE }, justify: if wide { .Start } else { .Center } }) { mut v =>
-                for b in lines[n].0..lines[n].1 {
-                    let key = if b == 0 { "played" } else if b == 1 { "favourite" } else { "lists" }
-                    let click: Msg = match b {
-                        0 => .Flip { id: i.id.clone(), what: .Played }
-                        1 => .Flip { id: i.id.clone(), what: .Favourite }
-                        _ => .Lists(i.id.clone())
-                    }
-                    let width = button_width(mut v, labels[b]) - (if compact { 11.0 } else { 0.0 })
-                    let face = button_look(labels[b], false, v.scope_id().child(key), look(), mut v)
-                    v.button_box(key, labels[b], .Fixed(width), .Fixed(if wide { TALL } else { 42.0 }), face, move click)
+        if split { film_button(mut v, "play", "Play", room, FIELD_H, false, .Play { id: i.id.clone(), from: 0 }) }
+        library_buttons(i, room, wide, gap, mut v)
+    }
+}
+
+/// Reserve the longer of each pair so toggling a button never moves its neighbours.
+/// On a phone divide the spare room evenly between the buttons on each line.
+fn library_buttons(i: Item, room: f32, wide: bool, gap: f32, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = [if i.played { "Mark unwatched" } else { "Mark watched" }, if i.favourite { "Unfavourite" } else { "Favourite" }, "Add to a list"]
+    let sizes: Vec<f32> = []
+    for label in ["Mark unwatched", "Unfavourite", "Add to a list"] { sizes.push(width(mut v, label, BUTTON_FONT).ceil()) }
+    let around: f32 = if wide { AROUND } else { 16.0 }
+    let start: u64 = 0
+    while start < labels.len() {
+        let end = start + 1
+        let used = sizes[start] + around
+        while end < labels.len() && used + gap + sizes[end] + around <= room {
+            used += gap + sizes[end] + around
+            end += 1
+        }
+        let extra = if wide { 0.0 } else { (room - used) / (end - start).to_f32() }
+        v.row_ix(start, ui.Box { gap }) { mut v =>
+            for b in start..end {
+                let key = if b == 0 { "played" } else if b == 1 { "favourite" } else { "lists" }
+                let click: Msg = match b {
+                    0 => .Flip { id: i.id.clone(), what: .Played }
+                    1 => .Flip { id: i.id.clone(), what: .Favourite }
+                    _ => .Lists(i.id.clone())
                 }
+                film_button(mut v, key, labels[b], sizes[b] + around + extra, if wide { TALL } else { 44.0 }, false, move click)
             }
         }
+        start = end
     }
 }

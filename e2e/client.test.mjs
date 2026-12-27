@@ -510,10 +510,36 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   for (const b of ['Play', 'Mark watched', 'Favourite', 'Back']) await app.see(b, { role: 'button' })
   assert.match((await app.text()).join('\n'), /\b2010\b[\s\S]*\b7 min\b/)
   assert.ok(!(await app.buttons()).some(b => b.startsWith('Resume')))
-  // How bright a button is at its left edge, where no letter is.
-  const f = join(person.home, 'main.png'), face = async name => { const b = await app.see(name, { role: 'button' }); await app.screenshot(f); return execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:8:${Math.round(b.x + 5)}:${Math.round(b.y + b.h / 2 - 4)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])[0] }
-  assert.ok(await face('Play') > 180); assert.ok(await face('Mark watched') < 60)
+  // The left edge, where there are no letters. Play is strawberry red until Resume takes its place.
+  const f = join(person.home, 'main.png'), face = async (name, format = 'gray') => {
+    const b = await app.see(name, { role: 'button' }); await app.screenshot(f)
+    const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', `crop=4:8:${Math.round(b.x + 5)}:${Math.round(b.y + b.h / 2 - 4)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', format, '-'])
+    return format === 'gray' ? pixels[0] : pixels
+  }
+  const [r, g, b] = await face('Play', 'rgb24')
+  assert.ok(r >= 210 && r <= 230 && g < 45 && b > g + 20 && b < 80, `expected strawberry red, got ${r},${g},${b}`)
+  assert.ok(await face('Mark watched') < 60)
   await api.watchTo(Id, 100); await app.click('Back', 'button'); await app.click('Long Drift', 'button'); assert.ok(await face('Resume from 1:40') > 180); assert.ok(await face('Play') < 60)
+  // The button's name stays whole even when the visible words are cut short.
+  // Compare the lettering itself with the wide window, and the space on either side of it.
+  const widths = new Map()
+  for (const size of [null, CLIENT === 'web' ? [320, 568] : [480, 640]]) {
+    if (size) await app.resize(...size)
+    const { width, height } = await app.size(); await app.screenshot(f)
+    const gray = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-f', 'rawvideo', '-pix_fmt', 'gray', '-'], { maxBuffer: width * height * 2 })
+    for (const name of ['Play', 'Mark watched', 'Favourite', 'Add to a list']) {
+      const c = await app.see(name, { role: 'button' })
+      let left = width, right = 0, top = height, bottom = 0
+      for (let y = Math.ceil(c.y + 3); y < c.y + c.h - 3; y++) for (let x = Math.ceil(c.x + 3); x < c.x + c.w - 3; x++) {
+        if (gray[y * width + x] > 150) { left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y) }
+      }
+      assert.ok(right > left, `no lettering on ${name}`)
+      near((left + right + 1) / 2, c.x + c.w / 2, 2, `${name} across`)
+      near((top + bottom + 1) / 2, c.y + c.h / 2, 3, `${name} down`)
+      if (size) near(right - left, widths.get(name), 2, `all of ${name}`)
+      else widths.set(name, right - left)
+    }
+  }
 })
 scenario('APP-15 watched and favourite change at once', async () => {
   const { Id } = await movie('Blue Reef'); await home(); await film('Blue Reef')
@@ -1023,7 +1049,7 @@ scenario('APP-32 nothing is out of reach at any size', async () => {
   await home(); for (const s of sizes) { await app.resize(...s); await check(['Movies', 'Shows', 'Search', 'Settings'], 'home') }
   await settings(); for (const s of sizes) { await app.resize(...s); await check(['Change password', 'Sign out', 'People', 'Add library', 'Plugins'], 'settings') }
   await app.click('Back', 'button')
-  await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite'], 'film') }
+  await film('Long Drift'); for (const s of sizes) { await app.resize(...s); await check(['Back', 'Play', 'Mark watched', 'Favourite', 'Add to a list'], 'film') }
   await app.click('Play', 'button'); await app.see('Pause', { ms: 20000 })
   for (const s of sizes) { await app.resize(...s); await check(['Back', 'Back 10 seconds', 'Forward 10 seconds', 'Subtitles', 'Full screen', 'Position', 'Mute', 'Volume', 'Speed'], 'player') }
 })
