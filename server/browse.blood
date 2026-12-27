@@ -609,6 +609,8 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
     let hides = if st.user(me) is .Some(u) { u.prefers.hide_played } else { true }
     let seen: Option<bool> = if a.q("isPlayed") is .Some(v) && !v.is_empty() { .Some(v.eq_ignore_ascii_case("true")) } else if hides { .Some(false) } else { .None }
     let found: Vec<u64> = []
+    // How many new episodes a show has. Apps write it on the poster.
+    let fresh: Map<peebee.Id, i64> = Map.new()
     for n in st.made.latest() {
         if found.len() >= limit { break }
         let i = st.items[n]
@@ -625,13 +627,17 @@ priv fn latest(a: peebee.Ask, mut st: peebee.State) -> peebee.Answer fails { pee
         if !shows { continue }
         let new: Vec<u64> = []
         for p in st.watch_order(i.id) { if fits(st.items[p].id, seen, me, st) { new.push(p) } }
-        if new.len() > 1 && grouped { found.push(n) } else { found.append_copy(new) }
+        if new.len() > 1 && grouped {
+            found.push(n)
+            fresh.insert(i.id, new.len().to_i64())
+        } else { found.append_copy(new) }
     }
     if found.len() > limit { found = found.slice(0, limit) }
     // By itself an episode may be older than its show's newest.
     if !grouped { found.sort_by { x, y => st.items[y].added.cmp(st.items[x].added) } }
     let user = a.user()?.id
     let d = wanted(a, user, st)
+    d.fresh = fresh
     let j = peebee.J.new()
     j.open("[")
     items(mut j, found, user, mut st, d)

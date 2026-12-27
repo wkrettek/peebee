@@ -1,5 +1,6 @@
 // Asks real Jellyfin and Peebee the same random questions and compares every field of the answers.
 //   e2e/run.sh compare [--for SECONDS] [--seed N] [--only /Items] [--rude] ["/Items?limit=2" ...]
+//   e2e/run.sh compare --kid [--for SECONDS] [--seed N]   as someone with limits, which depend on the seed
 //   e2e/run.sh compare --changes [--for SECONDS] [--seed N]   the same random changes to both, and then what they know
 // Questions are made from Jellyfin's description of its API, for the calls that Peebee answers. Each find is
 // cut down to the shortest question that still differs, and shown once. --rude also sends nonsense.
@@ -14,7 +15,7 @@ import { description } from '../apps/description.mjs'
 import { CHANGED, IGNORED, KNOWN, SKIP } from './known.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url)), args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf(n); return i < 0 ? d : args.splice(i, 2)[1] }
-const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), taken = n => args.includes(n) && !!args.splice(args.indexOf(n), 1), rude = taken('--rude'), changes = taken('--changes')
+const seconds = +flag('--for', 60), seed = +flag('--seed', Date.now() % 1e6), only = flag('--only', ''), taken = n => args.includes(n) && !!args.splice(args.indexOf(n), 1), rude = taken('--rude'), changes = taken('--changes'), kid = taken('--kid')
 let r = seed >>> 0; const random = n => { r = (r + 0x6D2B79F5) >>> 0; let t = r; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) % n }, pick = a => a[random(a.length)]
 const doc = description()
 
@@ -38,6 +39,20 @@ for (const b of both) {
   for (const i of all) { const name = `@${i.Type}:${i.Type === 'Season' ? `${i.SeriesName}/${i.IndexNumber}` : i.Name}`; b.names.set(i.Id, name); b.ids.set(name, i.Id) }
   const s = n => b.ids.get(n); let at = 0
   if (changes) continue
+  // What people write about films, so that there is something to filter and to forbid.
+  let k = 0; for (const n of b.ids.keys()) {
+    if (!/^@(Movie|Series):/.test(n) || k++ % 4 === 3) continue
+    const d = (await b.api.get(`/Items/${s(n)}?userId=${b.api.userId}`)).json, genres = [['Drama'], ['Drama', 'Comedy'], [], ['Sea & Sand']][k % 4], says = { OfficialRating: ['G', 'R', '', 'PG-13', 'Odd'][k % 5], CommunityRating: [7.5, null, 3, 9.1][k % 4], CriticRating: [80, null][k % 2], Overview: k % 3 ? `About ${k}` : '', Tags: k % 5 ? [] : ['wet'], PremiereDate: k % 2 ? `20${10 + k % 9}-0${1 + k % 8}-01T00:00:00.0000000Z` : null }
+    const r = await b.api.post(`/Items/${s(n)}`, { ...d, ...says, Genres: genres, GenreItems: genres.map(Name => ({ Name })), Studios: k % 3 ? [] : [{ Name: 'Reef House' }], People: k % 4 ? [] : [{ Name: 'Ann Eel', Type: 'Actor', Role: 'Cod' }, { Name: 'Bo Ray', Type: 'Director' }] }); if (r.status !== 204) throw Error(`${b.target}: editing ${n}: ${r.status}`)
+  }
+  if (kid) {
+    // Somebody who sees only some of it asks all the questions.
+    const k = (await b.api.post('/Users/New', { Name: 'kid', Password: 'Kid-Pass' })).json, tags = seed % 3 ? [] : ['wet'], views = (await b.api.get(`/UserViews?userId=${b.api.userId}`)).json.Items
+    const r = await b.api.post(`/Users/${k.Id}/Policy`, { ...k.Policy, EnableAllFolders: seed % 2 === 0, EnabledFolders: seed % 2 ? [views.find(v => v.Name === 'Films').Id] : [], MaxParentalRating: 13, BlockedTags: tags, BlockUnratedItems: seed % 4 === 2 ? ['Movie', 'Series'] : [] }); if (r.status !== 204) throw Error(`${b.target}: limits: ${r.status}`)
+    b.api = await b.api.as('kid', 'kid', 'Kid-Pass'); b.names.set(b.api.userId, '@User'); b.ids.set('@User', b.api.userId)
+    const seen = (await b.api.items('recursive=true')).Items; console.log(`${b.target}: ${seen.length} for the kid`)
+    continue
+  }
   for (const n of ['@Movie:The Amber Coast (1984)', '@Movie:Kelp (2020)', '@Episode:Fin Tales S01E01']) await b.api.watched(s(n), true)
   for (const n of ['@Movie:Kelp (2020)', '@Movie:Nameless', '@Series:Abyss']) await b.api.favourite(s(n), true)
   for (const n of ['@Movie:An Early Tide (1999)', '@Episode:Abyss S01E01']) await b.api.watchTo(s(n), 60 + 10 * at++)

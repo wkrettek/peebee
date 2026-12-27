@@ -1913,7 +1913,9 @@ describe('watch state', 60000, ({ test, before }) => {
   })
   T('BROWSE-24 what is new to this user', async () => {
     const latest = async (q = '') => (await api.get(`/Items/Latest?userId=${api.userId}${q}`)).json.map(i => `${i.Type} ${plain(i.Name)}`).sort(), e = await api.episodes(), films = ['Movie A Green Sea', 'Movie Blue Reef', 'Movie Deep Trench', 'Movie Long Drift'], red = (await api.movie('Red Tide')).Id
-    await api.watched(red); await api.watched(e[0].Id); assert.deepEqual(await latest(), [...films, 'Series Fin Tales']); assert.deepEqual(await latest('&isPlayed=true'), ['Episode Fin Tales S01E01', 'Movie Red Tide'])
+    // Apps write on a show's poster how many of its episodes are new, and say nothing of that when they ask for shows.
+    const count = async (q = '') => (await api.get(`/Items/Latest?userId=${api.userId}${q}`)).json.find(i => i.Type === 'Series').ChildCount; assert.deepEqual([await count(), await count('&fields=ChildCount&includeItemTypes=Episode'), await count('&fields=ChildCount&includeItemTypes=Series')], [3, 3, 2])
+    await api.watched(red); await api.watched(e[0].Id); assert.equal(await count(), 2); assert.deepEqual(await latest(), [...films, 'Series Fin Tales']); assert.deepEqual(await latest('&isPlayed=true'), ['Episode Fin Tales S01E01', 'Movie Red Tide'])
     assert.deepEqual(await latest('&groupItems=false'), ['Episode Fin Tales S01E02', 'Episode Fin Tales S02E01', ...films])
     await api.watched(e[1].Id); assert.deepEqual(await latest(), ['Episode Fin Tales S02E01', ...films]); await api.watched(e[2].Id); assert.deepEqual(await latest(), films); assert.deepEqual(await latest('&includeItemTypes=Series'), [])
     const settings = async on => assert.equal((await api.post(`/Users/Configuration?userId=${api.userId}`, { ...(await api.get('/Users/Me')).json.Configuration, HidePlayedInLatest: on })).status, 204)
