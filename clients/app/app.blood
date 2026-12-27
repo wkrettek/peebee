@@ -629,7 +629,7 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
         .Welcome => [("name", a.name.value.is_empty()), ("password", a.pass.value.is_empty()), ("again", a.again.value.is_empty())]
         _ => []
     }
-    let form = ui.key(if a.screen() is .Welcome { "welcome" } else { "sign-in" }).child("form")
+    let form = ui.key(if a.screen() is .Welcome { "welcome" } else { "sign-in" }).child("in").child("form")
     for (key, empty) in boxes { if empty { return .Some(form.child(key)) } }
     .None
 }

@@ -91,7 +91,7 @@ fn App.list(a: App) -> ui.Id {
         .Home => ui.key("home").child("rows")
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => page_list()
-        .AddLibrary => ui.key("add-library").child("folders")
+        .AddLibrary => ui.key("add-library").child("body").child("picker").child("folders")
         .Settings => ui.key("settings").child("list")
         .People => ui.key("people").child("list")
         .Plugins => ui.key("plugins").child("list")
@@ -109,7 +109,12 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let now = if scene.focus_visible() { scene.focused() } else { ui.Id.none() }
     if now == a.going { a.going = ui.Id.none() }
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
-    let list = a.list()
+    // The first forms scroll too, but Home and End still belong to their text fields.
+    let list = match a.screen() {
+        .SignIn => ui.key("sign-in")
+        .Welcome => ui.key("welcome")
+        _ => a.list()
+    }
     let was = a.focus_y
     a.focus = now
     a.focus_y = 0.0
@@ -156,7 +161,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
-    let add = ui.key("add-library")
+    let add = ui.key("add-library").child("body")
     a.searching() || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
 }
 
@@ -176,7 +181,7 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
             for key in ["password", "out"] { out.push([list.child(key).child("open")]) }
             if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
         }
-        .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
+        .AddLibrary => for f in a.adding.shown() { out.push([a.list().child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child("in").child(p.id).child("open")]) }
         .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child("in").child(p.id).child("turn").child("open")]) } }
         .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child("in").child(c.id).child("action")]) } }

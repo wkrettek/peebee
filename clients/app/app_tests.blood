@@ -127,7 +127,7 @@ test "an answer that comes after signing out changes nothing" {
 
 test "Enter goes to the box that is still empty, and signs in when none is" {
     let a = fresh("http://s", "")
-    let form = ui.key("sign-in").child("form")
+    let form = ui.key("sign-in").child("in").child("form")
     assert a.aim == form.child("name")
     a.here = form.child("name")
     type_into(mut a.name, "fin")
@@ -146,7 +146,7 @@ test "after an ended sign-in the same person goes on where they were, and nobody
         let _ = a.take()
         a.ask(.Views, "GET", "/UserViews", "")
         a.hear(.Reply { id: a.last_id, status: 401, body: "" })
-        assert a.screen() is .SignIn && a.aim == ui.key("sign-in").child("form").child("password")
+        assert a.screen() is .SignIn && a.aim == ui.key("sign-in").child("in").child("form").child("password")
         let _ = a.take()
         type_into(mut a.pass, "secret")
         press(mut a, .SignIn)

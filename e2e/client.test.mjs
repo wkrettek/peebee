@@ -257,6 +257,8 @@ const walk = async path => {
 unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal(await app.find('Sign in', 'button'), undefined)
   await app.see('Create an administrator account')
+  // The Linux client already has the name used to reach the new server.
+  await ready(CLIENT === 'native' ? 'Password' : 'Name')
   if (CLIENT === 'web') {
     await app.resize(320, 568)
     for (const name of ['Name', 'Password', 'Confirm password', 'Create account', 'Import from Jellyfin']) {
@@ -347,6 +349,8 @@ unset('APP-42 APP-43 the first library', async s => {
     await app.resize(568, 320); await app.fill('Find a folder', '/films')
     const field = await app.see('Find a folder', { role: 'textbox' }), open = await app.see('Open /films', { role: 'button' })
     assert.ok(open.x >= field.x + field.w && open.x + open.w <= 568 && open.y + open.h <= 320, 'the folders fit beside the fields')
+    await app.key('home'); await app.key('end'); await app.type('2')
+    await app.see('Open /films2', { role: 'button' })
     await app.key('ctrl+a'); await app.key('Backspace'); await app.resize(1280, 720)
   }
   await walk(`${MEDIA}/movies`); await app.see(`Folder: ${MEDIA}/movies`)
@@ -542,9 +546,14 @@ scenario('APP-14 APP-12206 a film page has its facts and actions', async () => {
   try {
     assert.equal((await api.post(`/Items/${Id}`, { ...original, Overview: plot, People: [{ Name: 'Mira Lane', Type: 'Actor', Role: 'Keeper' }], Genres: ['Mystery'], GenreItems: [{ Name: 'Mystery' }] })).status, 204)
     await home(); await film('Long Drift')
-    await app.see('Play', { role: 'button' }); await sleep(500);
+    await app.see('Play', { role: 'button' })
+    // Check the first frame with the plot, before another input can correct the line breaks.
+    const lines = await until('the first lines of the plot', async () => {
+      const text = (await app.controls()).filter(c => c.name.length > 20 && c.name !== plot && plot.includes(c.name))
+      return text.length && text
+    }, 5000)
+    const most = Math.max(...lines.map(l => l.w))
     // Each line takes all the words that fit: the next one's first would be too much.
-    const lines = (await app.controls()).filter(c => c.name.length > 20 && c.name !== plot && plot.includes(c.name)), most = Math.max(...lines.map(l => l.w))
     assert.ok(lines.length > 3); lines.slice(1).forEach((next, n) => { const l = lines[n]; assert.ok(l.w * (1 + (next.name.split(' ')[0].length + 1) / l.name.length) > most - 16, `"${l.name}" ends early`) })
     await until('the plot, genre and cast', async () => { const words = (await app.text()).join(' '); return words.includes(plot) && words.includes('Mystery') && words.includes('Mira Lane') }, 5000)
   } finally { await api.post(`/Items/${Id}`, original) }

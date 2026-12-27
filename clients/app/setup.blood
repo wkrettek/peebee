@@ -274,23 +274,20 @@ fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let room = v.width() - 2.0 * EDGE
     v.col("add-library", ui.Box { h: .Fill, gap: BESIDE, style: page }) { mut v =>
         top(a, "Add a library", mut v)
-        // On a phone turned sideways, the fields alone take the whole height.
+        // Use the same keys side by side and stacked, so turning a phone keeps the caret.
+        let body = ui.Box { h: .Fill, gap: BESIDE }
         if low(mut v) && room >= 512.0 {
             let left = std.num.min(340.0, (room - BESIDE) / 2.0)
-            v.row("beside", ui.Box { h: .Fill, gap: BESIDE }) { mut v =>
-                v.scroll("fields", ui.Box { w: .Fixed(left), h: .Fill }) { mut v => library_fields(a, t, mut v) }
-                v.col("picker", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v => library_folders(a, t, room - left - BESIDE, mut v) }
-            }
+            v.row("body", body) { mut v => library_form(a, t, left, room - left - BESIDE, mut v) }
         } else {
-            library_fields(a, t, mut v)
-            library_folders(a, t, room, mut v)
+            v.col("body", body) { mut v => library_form(a, t, std.num.min(340.0, room), room, mut v) }
         }
     }
 }
 
-fn library_fields(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+fn library_form(a: App, t: ui.Theme, fields: f32, room: f32, mut v: ui.View<Msg>) {
     let d = a.adding
-    v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
+    v.col("form", ui.Box { w: .Fixed(fields), gap: 8.0 }) { mut v =>
         v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
             for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows"), ("music", "Music", "music")] {
                 kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
@@ -300,6 +297,9 @@ fn library_fields(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
         v.text_field("name", "Library name", d.name, field(d.name, t, mut v), { move c => .Called(move c) })
         caption(mut v, "sift-is", "Find a folder", t)
         v.text_field("sift", "Find a folder", d.sift, field(d.sift, t, mut v), { move c => .Sift(move c) })
+    }
+    v.col("picker", ui.Box { w: .Fill, h: .Fill, gap: if low(mut v) { 8.0 } else { BESIDE } }) { mut v =>
+        library_folders(a, t, room, mut v)
     }
 }
 
