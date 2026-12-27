@@ -651,6 +651,7 @@ scenario('APP-10 APP-12208 APP-12209 home shows only rows that have something', 
   const rows = []; for (const n of ['Continue watching', 'Recently added', 'Everything']) rows.push((await app.see(n, { role: 'heading' })).y)
   assert.deepEqual(rows, rows.toSorted((a, b) => a - b))
   // What was begun comes first, then the next episode of the show, which has its own place no more.
+  await app.see('Play Fin Tales S01E02', { role: 'button' })
   const names = await app.buttons(), begun = names.indexOf('Resume Long Drift'), then = names.indexOf('Play Fin Tales S01E02')
   assert.ok(begun >= 0 && then > begun, names.join()); assert.equal(await app.find('Next up'), undefined)
   await app.see('Next episode · S1 E2')
