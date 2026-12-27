@@ -1174,7 +1174,7 @@ scenario('APP-5301 the last line of a long preview is in reach', async () => {
   await app.key('escape'); await app.see('Movies', { role: 'button' })
   assert.deepEqual(door.desk.got, [])
 })
-scenario('APP-5302 a report that can\'t go out now', async () => {
+scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
   const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(FEEDBACK, 'button'); await feedbackForm('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
   app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen()
   // The third request can reach the server before the app has saved its answer.
@@ -1188,6 +1188,20 @@ scenario('APP-5302 a report that can\'t go out now', async () => {
   // Only GitHub's page is opened.
   const what = await catchBrowser()
   door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(FEEDBACK, 'button'); await feedbackForm('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
+  if (CLIENT === 'web') {
+    // A failed copy would leave whatever was on the clipboard before the report.
+    door.desk.says = { ...later, State: 'Open', Copy: true, Text: 'The whole report' }
+    await app.page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => { throw new Error('denied') } } }))
+    await app.click(FEEDBACK, 'button'); await feedbackForm('Keep these words'); await app.click('Send', 'button')
+    await app.see('Could not copy the report. Allow copying or shorten the text.')
+    assert.equal((await app.find(QUESTION, 'textbox')).value, 'Keep these words')
+    assert.equal(await what(), undefined)
+    await app.page.evaluate(() => { navigator.clipboard.writeText = async text => { window.copied = text } })
+    await app.click('Send', 'button'); await until('the draft after copying', async () => await what() === later.Url, 5000)
+    assert.equal(await app.page.evaluate(() => window.copied), 'The whole report')
+    await app.page.evaluate(() => { delete navigator.clipboard; delete window.opened; delete window.copied })
+    await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })
+  }
   door.desk.says = { ...later, State: 'Open' }; await app.click(FEEDBACK, 'button'); await feedbackForm('Two'); await app.click('Send', 'button'); await app.see('Open GitHub', { role: 'button' }); await until('the page', async () => await what() === later.Url, 5000)
 })
 async function catchBrowser() {

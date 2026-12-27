@@ -265,7 +265,11 @@ priv fn show(mut window: ui.Window, mut app: peebee.app.App, o: Options, keep: K
                     told = true
                 }
                 .Browse { url } => browse(url)
-                .Copy { text } => { let _ = window.clipboard_write(text) }
+                .Copy { id, text } => {
+                    app.hear(.Copied { id: id.clone(), ok: window.clipboard_write(text) })
+                    scene.invalidate()
+                    told = true
+                }
                 .FullScreen { on: _ } => ui.engine.Backend.fullscreen(mut window)
                 .Stop => {
                     look_ahead(want, "", nudges, ends)
