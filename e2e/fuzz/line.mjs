@@ -1,13 +1,13 @@
 // A real app and a real server, with a bad line between them: answers that stop half way, come late or never,
 // lie about their length or their place in a film, or are something else altogether.
-//   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only 'half way'] [--film]
+//   e2e/run.sh line web|native [--for SECONDS] [--seed N] [--only 'half way'] [--film]      (TARGET=jellyfin to use real Jellyfin as its server)
 // With --film somebody stays in a converted film with subtitles, and only its pieces, subtitles and pictures are spoilt.
 // Somebody presses whatever is on the screen meanwhile. The app has to stay open and show something, and once
 // the line is good again, it has to work as if nothing had been.
 import http from 'node:http'
 
 const what = process.argv[2] === 'native' ? 'native' : 'web'
-process.env.CLIENT = what; process.env.TARGET = 'peebee'
+process.env.CLIENT = what; process.env.TARGET ||= 'peebee'
 const { PASS, USER, readyServer, sleep } = await import('../lib.mjs')
 const { Person } = await import('../clients.mjs')
 
@@ -86,7 +86,7 @@ while (Date.now() < end && finds < 5) {
     for (let n = 0; !inFilm && n < 25 && Date.now() < until; n++) {
       await app.check()
       const all = await app.controls(); if (!all.length) { wrong('nothing on the screen'); break }
-      const some = all.filter(c => c.role === 'button' && !c.disabled && c.name !== 'Sign out' && c.x >= 0 && c.y >= 0 && c.x + c.w <= 1280 && c.y + c.h <= 720 && c.w > 0)
+      const some = all.filter(c => c.role === 'button' && !c.disabled && c.name !== 'Sign out' && !/feedback|GitHub/i.test(c.name) && c.x >= 0 && c.y >= 0 && c.x + c.w <= 1280 && c.y + c.h <= 720 && c.w > 0)
       const play = some.find(c => c.name === 'Play' || c.name.startsWith('Resume')), playing = all.some(c => c.name === 'Position')
       const c = play && below(3) ? play : some.length ? pick(some) : null
       if (playing && !below(3)) { const k = pick(['right', 'left', 'space']); note(`press ${k}`); await app.key(k) } else if (c) { note(`press "${c.name}"`); await app.clickAt(c.x + c.w / 2, c.y + c.h / 2) }

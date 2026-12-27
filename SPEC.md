@@ -943,7 +943,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place, also of a film that was paused before it began. The film's page then offers to resume, at once, also when the server is slow to answer. |
-| APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. Whoever marks it as unwatched right then is heard, also when the server is slow. |
 | APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |
