@@ -27,6 +27,8 @@ if (front) {
     upstream peebee { server 127.0.0.1:${server.port}; keepalive 4; } server { listen 127.0.0.1:${port}; location / { proxy_pass http://peebee; proxy_http_version 1.1; proxy_set_header Connection ""; proxy_request_buffering off; proxy_ignore_client_abort on; } } }`, ['-c', `${dir}/nginx.conf`, '-e', `${dir}/log`]],
   caddy: ['Caddyfile', `{\n admin off\n auto_https off\n}\nhttp://:${port} {\n bind 127.0.0.1\n reverse_proxy 127.0.0.1:${server.port}\n}\n`, ['run', '--config', `${dir}/Caddyfile`, '--adapter', 'caddyfile']] }[front]
   writeFileSync(join(dir, file), text); before = spawn(front, args, { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, HOME: dir } }); let said = ''; before.stderr.on('data', d => { said = (said + d).slice(-3000) })
+  // Caddy 2.6.2 ends by itself now and then, over `Expect: 100-continue`. That isn't ours, and the run is worth nothing from then on.
+  before.on('exit', code => { if (watching) { console.log(`${front} ended by itself (${code}): ${said.match(/panic: .*/)?.[0] ?? said.slice(-300)}`); process.exit(2) } })
   for (let i = 0; ; i++) { if (await fetch(`http://127.0.0.1:${port}/System/Ping`).then(r => r.ok, () => false)) break; if (i > 50) throw Error(`${front} did not start: ${said}`); await sleep(100) }
 }
 const sign = `Authorization: MediaBrowser Client="f", Device="f", DeviceId="fuzz", Version="1", Token="${api.token}"\r\n`

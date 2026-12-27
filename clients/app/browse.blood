@@ -2,12 +2,33 @@
 namespace peebee.app
 
 const CARD_W: f32 = 150.0
-const CARD_H: f32 = 225.0
 const GAP: f32 = 16.0
-/// A card with the line under it.
-const LINE_H: f32 = 267.0
 /// What the page keeps free on each side.
 const EDGE: f32 = 24.0
+
+/// The drawing, scrolling and arrow keys all need the same distance from row to row.
+@derive(Copy)
+struct PosterGrid { columns: u64, w: f32, h: f32, gap: f32, step: f32 }
+
+/// Aim for the usual poster width. Two 128-point posters and a gap fit on a 320-point screen.
+fn poster_grid(width: f32) -> PosterGrid {
+    let smallest: f32 = 128.0
+    let room = std.num.max(width - 2.0 * EDGE, smallest)
+    // On a desktop vary the gaps so a resize can reuse the same pictures.
+    let columns = ((room + BESIDE) / (CARD_W + BESIDE)).to_u64()
+    let w = CARD_W
+    if columns < 4 {
+        let usual = ((room + GAP) / (CARD_W + GAP) + 0.5).to_u64()
+        columns = std.num.min(usual, ((room + GAP) / (smallest + GAP)).to_u64())
+        w = ((room + GAP) / columns.to_f32() - GAP).floor()
+    }
+    let gap = if columns > 1 { (room - w * columns.to_f32()) / (columns - 1).to_f32() } else { GAP }
+    let h = (w * 1.5).floor()
+    // The title and year take 42 points below the picture.
+    PosterGrid { columns, w, h, gap, step: h + 42.0 + GAP }
+}
+
+fn across(width: f32) -> u64 { poster_grid(width).columns }
 
 fn library(a: App, id: str, name: str, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.col("library", ui.Box { h: .Fill, gap: 20.0, style: page }) { mut v =>
@@ -32,28 +53,30 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let was = a.focus
     let scrolled = a.keep_in_view(mut scene) || a.show_target(mut scene) || a.go_far(mut scene)
     let listed = a.in_list
-    let across = across(scene.vp().w)
+    let grid = poster_grid(scene.vp().w)
     let wide = wide_across(scene.vp().w).0
-    if a.focus != was || across != a.across || wide != a.wide {
-        a.across = across
+    let changed = grid.columns != a.across || grid.w != a.card_w || wide != a.wide
+    if a.focus != was || changed {
+        a.across = grid.columns
+        a.card_w = grid.w
         a.wide = wide
         a.placed()
     }
     let drifted = a.adrift
     a.adrift = a.in_list && a.going.is_none() && a.out_of_sight(scene)
-    let redraw = aimed || scrolled || a.in_list != listed || a.adrift != drifted
+    let redraw = aimed || scrolled || a.in_list != listed || a.adrift != drifted || a.focus != was
     let (at, tall): (f32, f32) = match a.screen() {
-        .Library { id, name: _ } => (scene.scroll_of(ui.key("library").child(id)), LINE_H + GAP)
+        .Library { id, name: _ } => (scene.scroll_of(ui.key("library").child(id)), grid.step)
         .Page { .. } => (scene.scroll_of(page_list()) - ABOVE, EPISODE_H)
-        .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), LINE_H + GAP)
-        _ => (0.0, LINE_H + GAP)
+        .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), grid.step)
+        _ => (0.0, grid.step)
     }
     // In steps of two lines, with two to spare at each end, so most moves change nothing.
     let line = (std.num.max(at, 0.0) / tall).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
     let upto = if a.screen() is .Home { (std.num.max(at + scene.vp().h, 0.0) / tall).to_u64() / 2 * 2 + 4 }
         else { line + (scene.vp().h / tall).to_u64() + 6 }
-    let same = from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
+    let same = !changed && from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
     if same && !a.moved { return redraw }
     a.moved = false
     a.large_cover = large_cover(scene.vp().w, scene.vp().h)
@@ -87,11 +110,12 @@ const PEEK: f32 = 110.0
 
 /// The part of this screen that scrolls.
 fn App.list(a: App) -> ui.Id {
+    if a.servers.open { return ui.key("choose-server").child("list") }
     match a.screen() {
         .Home => ui.key("home").child("rows")
         .Library { id, name: _ } => ui.key("library").child(id)
         .Page { .. } => page_list()
-        .AddLibrary => ui.key("add-library").child("folders")
+        .AddLibrary => ui.key("add-library").child("body").child("picker").child("folders")
         .Settings => ui.key("settings").child("list")
         .People => ui.key("people").child("list")
         .Plugins => ui.key("plugins").child("list")
@@ -109,7 +133,12 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let now = if scene.focus_visible() { scene.focused() } else { ui.Id.none() }
     if now == a.going { a.going = ui.Id.none() }
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
-    let list = a.list()
+    // The first forms scroll too, but Home and End still belong to their text fields.
+    let list = match a.screen() {
+        .SignIn if !a.servers.open => a.sign_in_list()
+        .Welcome => ui.key("welcome")
+        _ => a.list()
+    }
     let was = a.focus_y
     a.focus = now
     a.focus_y = 0.0
@@ -156,7 +185,7 @@ fn list_keys(a: App, mut v: ui.View<Msg>) {
 
 /// Whether the focus is in a box above a list.
 fn App.typing(a: App) -> bool {
-    let add = ui.key("add-library")
+    let add = ui.key("add-library").child("body")
     a.searching() || a.focus == new_list_box() || a.focus == add.child("form").child("name") || a.focus == add.child("form").child("sift")
 }
 
@@ -169,14 +198,29 @@ fn enter_opens(a: App, button: ui.Id, item: str, mut v: ui.View<Msg>) {
 /// The lines of the lists on this screen, drawn or not, each with the controls on it.
 fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
     let out: Vec<Vec<ui.Id>> = []
+    if a.servers.open {
+        let menu = a.list().child("in").child("menu")
+        if !a.servers.removing.is_empty() {
+            return [[menu.child("actions").child("cancel").child("open"), menu.child("actions").child("remove").child("open")]]
+        }
+        out.push([menu.child("head").child("add").child("open")])
+        for s in a.servers.saved {
+            let row = menu.child(s.profile.server)
+            out.push([row.child("choice").child("open"), row.child("remove").child("open")])
+        }
+        for f in a.other_servers() { out.push([menu.child(f.address).child("choice").child("open")]) }
+        return out
+    }
     match a.screen() {
         .SignIn | .Welcome | .Moving | .Player => {}
         .Settings => {
             let list = ui.key("settings").child("list").child("in")
-            for key in ["password", "out"] { out.push([list.child(key).child("open")]) }
+            out.push([list.child("password").child("open")])
+            if a.asks_server() { out.push([list.child("switch").child("open")]) }
+            out.push([list.child("out").child("open")])
             if a.me.admin { for key in ["people", "add", "plugins"] { out.push([list.child(key).child("open")]) } }
         }
-        .AddLibrary => for f in a.adding.shown() { out.push([ui.key("add-library").child("folders").child(f.path).child("open")]) }
+        .AddLibrary => for f in a.adding.shown() { out.push([a.list().child(f.path).child("open")]) }
         .People => for p in a.people { out.push([ui.key("people").child("list").child("in").child(p.id).child("open")]) }
         .Plugins => for p in a.plugins { if !p.action().is_empty() { out.push([ui.key("plugins").child("list").child("in").child(p.id).child("turn").child("open")]) } }
         .InLists { .. } => for c in a.choice { if c.known { out.push([ui.key("in-lists").child("lists").child("in").child(c.id).child("action")]) } }
@@ -245,7 +289,7 @@ fn App.placed(mut a: App) {
 fn App.out_of_sight(a: App, scene: ui.Scene<Msg>) -> bool {
     let .Some(area) = scene.rect_of(a.list()) else { return false }
     let at = scene.scroll_of(a.list())
-    let h = if scene.rect_of(a.focus) is .Some(it) { it.h } else { CARD_H }
+    let h = if scene.rect_of(a.focus) is .Some(it) { it.h } else { poster_grid(scene.vp().w).h }
     a.focus_y + h <= at || a.focus_y >= at + area.h
 }
 
@@ -267,11 +311,12 @@ fn App.show_target(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     let .Some(area) = scene.rect_of(list) else { return false }
     let at = scene.scroll_of(list)
     // A line of a library that isn't drawn has no place yet, but they are all as high.
-    let (y, h) = if a.screen() is .Library { .. } { (a.going_line.to_f32() * (LINE_H + GAP), CARD_H) }
+    let grid = poster_grid(scene.vp().w)
+    let (y, h) = if a.screen() is .Library { .. } { (a.going_line.to_f32() * grid.step, grid.h) }
         else if scene.rect_of(a.going) is .Some(it) { (it.y - area.y + at, it.h) }
         else if a.screen() is .Home && films_top(scene) is .Some(top) {
             let before = a.home_lines().1
-            (top + (a.going_line - std.num.min(before, a.going_line)).to_f32() * (LINE_H + GAP), CARD_H)
+            (top + (a.going_line - std.num.min(before, a.going_line)).to_f32() * grid.step, grid.h)
         } else { return false }
     let spare = std.num.min(std.num.max((area.h - h) / 2.0, 0.0), PEEK)
     let by = if y - spare < at { y - spare - at } else { std.num.max(y + h + spare - area.h - at, 0.0) }
@@ -288,9 +333,6 @@ fn scroll(mut scene: ui.Scene<Msg>, list: ui.Id, by: f32) -> bool {
     true
 }
 
-/// How many cards fit side by side.
-fn across(width: f32) -> u64 { std.num.max(((std.num.max(width - 2.0 * EDGE, CARD_W) + GAP) / (CARD_W + GAP)).to_u64(), 1) }
-
 /// `Here` has the host's number for it.
 @derive(Copy, Eq)
 enum Picture { Coming, Failed, Here(u32) }
@@ -303,7 +345,7 @@ fn App.want_posters(mut a: App, across: u64) {
     let need: Vec<str> = []
     // The full backdrop already has a size.
     let background = ""
-    let size = CARD_W
+    let size = a.card_w
     let other = ""
     match a.screen() {
         .SignIn | .Welcome | .Moving | .AddLibrary | .Settings | .People | .Plugins | .Person { .. } | .Player | .InLists { .. } => {}
@@ -327,8 +369,8 @@ fn App.want_posters(mut a: App, across: u64) {
             }
         }
         .Page { id } => if a.item(id) is .Some(i) {
-            if a.large_cover && i.kind is "Movie" | "Episode" | "Series" { size = COVER_W }
-            if !i.poster.is_empty() { other = "${i.poster}${a.poster_size(if size == COVER_W { CARD_W } else { COVER_W })}" }
+            size = if a.large_cover && i.kind is "Movie" | "Episode" | "Series" { COVER_W } else { CARD_W }
+            if !i.poster.is_empty() { other = "${i.poster}${a.poster_size(a.card_w)}" }
             background = i.background()
             need.push(i.poster)
             if a.shelf("show/$id") is .Some(s) {
@@ -389,11 +431,12 @@ fn App.framed(mut a: App, url: str, id: u32) {
 /// The poster at `path`, if it is here. It is drawn over its place, so a title there shows until then.
 fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
     if path.is_empty() { return false }
-    let size = if w > CARD_W { COVER_W } else { CARD_W }
+    let detail = a.screen() is .Page { .. }
+    let size = if !detail { a.card_w } else if w > CARD_W { COVER_W } else { CARD_W }
     let picture = a.pictures.get_cloned("$path${if path.contains(WIDE_MARK) { a.wide_size() } else { a.poster_size(size) }}")
     // Keep showing the poster while the other size arrives, including after a resize.
     if !(picture is .Some(.Here(_))) && !path.contains(WIDE_MARK) {
-        let other = if size == COVER_W { CARD_W } else { COVER_W }
+        let other = if detail && a.card_w != size { a.card_w } else if size == COVER_W { CARD_W } else { COVER_W }
         picture = a.pictures.get_cloned("$path${a.poster_size(other)}")
     }
     let .Some(.Here(id)) = picture else { return false }
@@ -405,10 +448,18 @@ fn poster(a: App, path: str, w: f32, h: f32, mut v: ui.View<Msg>) -> bool {
 /// A line that isn't a control or a heading.
 fn quiet(mut v: ui.View<Msg>, key: str, words: str, t: ui.Theme) { say(mut v, key, words, ui.Style { color: .Some(t.muted) }) }
 
+/// What is behind a picture that can be pressed. The ring that `ui` draws for the keys is under the picture, so the card has a light
+/// edge itself, FRAME wide, while the keys are on it.
+fn card_face(here: bool, t: ui.Theme, mut v: ui.View<Msg>) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(if here { t.text } else { t.border }), border_w: if here { FRAME } else { 1.0 }, radius: ROUND })
+}
+const FRAME: f32 = 3.0
+
 /// Items side by side, on as many lines as they need. Only the lines `from..upto` are drawn,
 /// and the one with the focus.
 fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, t: ui.Theme, mut v: ui.View<Msg>) {
-    let across = across(v.width())
+    let grid = poster_grid(v.width())
+    let across = grid.columns
     let lines = (items.len() + across - 1) / across
     let last = std.num.min(upto, lines)
     let first = std.num.min(from, last)
@@ -419,44 +470,45 @@ fn cards(a: App, key: str, items: Vec<Item>, from: u64, upto: u64, before: u64, 
     for line in first..last { drawn.push(line) }
     if apart && held >= last { drawn.push(held) }
     // A button's own words don't wrap, so they are left clear and the title is drawn over it.
-    let face = v.style(ui.Style { bg: .Some(t.surface), color: .Some(ui.Color.clear()), border: .Some(t.border), border_w: 1.0, radius: ROUND })
+    let faces = [card_face(false, t, mut v), card_face(true, t, mut v)]
     let font = ui.Font.aligned(15.0, ui.FACE_MEDIUM, .Center)
     let (name_font, small_font) = (ui.Font.sized(13.0, ui.FACE_MEDIUM), ui.Font.sized(12.0, ui.FACE_REGULAR))
     v.col(key, ui.Box { gap: GAP }) { mut v =>
         let next: u64 = 0
         for line in drawn {
-            if line > next { v.spacer("above-$line", .Fill, .Fixed((line - next).to_f32() * (LINE_H + GAP) - GAP)) }
+            if line > next { v.spacer("above-$line", .Fill, .Fixed((line - next).to_f32() * grid.step - GAP)) }
             next = line + 1
-            v.row_ix(line, ui.Box { h: .Fixed(LINE_H), gap: GAP }) { mut v =>
+            v.row_ix(line, ui.Box { h: .Fixed(grid.step - GAP), gap: grid.gap }) { mut v =>
                 for n in line * across..std.num.min((line + 1) * across, items.len()) {
                     let i = items[n]
-                    v.col(i.key(), ui.Box { w: .Fixed(CARD_W), gap: 4.0 }) { mut v =>
-                        v.stack("card", ui.Box { h: .Fixed(CARD_H) }) { mut v =>
-                            v.button_box("open", i.title, .Fill, .Fixed(CARD_H), face, .Show(i.id.clone()))
+                    v.col(i.key(), ui.Box { w: .Fixed(grid.w), gap: 4.0 }) { mut v =>
+                        v.stack("card", ui.Box { h: .Fixed(grid.h) }) { mut v =>
+                            let here = a.focus == v.scope_id().child("open")
+                            v.button_box("open", i.title, .Fill, .Fixed(grid.h), if here { faces[1] } else { faces[0] }, .Show(i.id.clone()))
                             enter_opens(a, v.scope_id().child("open"), i.id, mut v)
-                            face_of(a, i, font, t, mut v)
+                            face_of(a, i, grid, font, t, mut v)
                         }
                         // A film's poster may be a picture out of it, which says nothing of its name.
                         let name = if i.series.is_empty() { i.title.clone() } else { i.series.clone() }
-                        say(mut v, "title", wrap(mut v, name, name_font, CARD_W, 1)[0], ui.Style { color: .Some(t.text), font: lettered(name_font, name) })
+                        say(mut v, "title", wrap(mut v, name, name_font, grid.w, 1)[0], ui.Style { color: .Some(t.text), font: lettered(name_font, name) })
                         // The button says a film's name to a screen reader already.
                         if i.series.is_empty() { v.decorative() }
                         let under = below(i)
-                        if !under.is_empty() { say(mut v, "below", wrap(mut v, under, small_font, CARD_W, 1)[0], ui.Style { color: .Some(t.muted), font: small_font }) }
+                        if !under.is_empty() { say(mut v, "below", wrap(mut v, under, small_font, grid.w, 1)[0], ui.Style { color: .Some(t.muted), font: small_font }) }
                     }
                 }
             }
         }
-        if next < lines { v.spacer("below", .Fill, .Fixed((lines - next).to_f32() * (LINE_H + GAP) - GAP)) }
+        if next < lines { v.spacer("below", .Fill, .Fixed((lines - next).to_f32() * grid.step - GAP)) }
     }
 }
 
 /// What is on a card: the poster, or the title until there is one. The card's edge stays free, because
 /// that is what shows which one has the focus.
-fn face_of(a: App, i: Item, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
+fn face_of(a: App, i: Item, grid: PosterGrid, font: ui.Font, t: ui.Theme, mut v: ui.View<Msg>) {
     v.col("face", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(3.0) }) { mut v =>
-        if poster(a, i.poster, CARD_W - 6.0, CARD_H - 6.0, mut v) { return }
-        let words = wrap(mut v, i.title, font, CARD_W - 24.0, 8)
+        if poster(a, i.poster, grid.w - 6.0, grid.h - 6.0, mut v) { return }
+        let words = wrap(mut v, i.title, font, grid.w - 24.0, 8)
         for w in 0..words.len() {
             v.text_box("words-$w", words[w], .Fill, .Hug, v.style(ui.Style { color: .Some(t.text), font: lettered(font, i.title) }))
             v.decorative()

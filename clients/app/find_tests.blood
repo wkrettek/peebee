@@ -106,6 +106,9 @@ test "servers nearby are asked who they are" {
         if d is .Fetch { id, url, .. } { ids.push((id, url.clone())) }
     }
     assert looked && ids.len() == 10
+    // Opening the form during discovery must neither repeat the round nor lose its answers.
+    press(mut a, .AddServer)
+    assert !a.take().any({ d => d is .LookAround || d is .Fetch { .. } })
     for (id, url) in ids { a.hear(if url.contains(":8097/") { Event.Reply { id, status: 200, body: info("bb", "Peebee") } } else { Event.Reply { id, status: 0, body: "" } }) }
     a.hear(.Nearby { addresses: ["http://10.0.0.2:8097", "http://10.0.0.3:8096", "http://10.0.0.4:8096", ""] })
     answer(mut a, [("http://10.0.0.2:8097", "bb", "Peebee"), ("http://10.0.0.3:8096", "aa", "den")])
@@ -131,7 +134,7 @@ test "a server that moved is found, and the sign-in goes along" {
     let saved = ""
     let went: Vec<str> = []
     for d in a.take() {
-        if d is .Save { text } { saved = text.clone() }
+        if d is .Save { text, .. } { saved = text.clone() }
         if d is .Fetch { url, auth, .. } && auth.contains("tok") { went.push(url.clone()) }
     }
     assert saved.contains("http://nas:8099") && !went.is_empty() && went.all({ u => u.starts_with("http://nas:8099/") })
@@ -147,7 +150,7 @@ test "another server gets nothing" {
         }
     }
     // The place itself, and thirteen others.
-    assert heard.len() == 14 && heard.all({ h => h.is_empty() }) && a.note == "Another server is there now" && a.screen() == .Home
+    assert heard.len() == 14 && heard.all({ h => h.is_empty() }) && a.note == "Server identity changed" && a.screen() == .Home
     press(mut a, .Retry)
     answer(mut a, [("http://nas:8096", "aa", "den")])
     assert sent_by(mut a).any({ q => q.2.contains("tok") }) && a.note == ""

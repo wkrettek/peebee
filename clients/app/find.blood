@@ -118,7 +118,7 @@ fn note_down(mut list: Vec<Found>, f: Found) {
 /// What is at `address`, if its answer is that of a server.
 fn server_in(address: str, status: u64, body: str) -> Option<Found> {
     if status != 200 { return .None }
-    let v = std.json.Value.parse(body) catch { _ => return .None }
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return .None }
     let id = text(v, "Id")
     if id.is_empty() || text(v, "ProductName") != "Jellyfin Server" { return .None }
     .Some(Found { address: address.clone(), id, name: short(text(v, "ServerName")), version: short(text(v, "Version")) })
@@ -169,7 +169,7 @@ fn App.meet(mut a: App, address: str) { a.knock(.Probe { round: 0, address: addr
 
 /// Servers that say they are at these addresses. Anyone on the network can say so, so each is asked.
 fn App.nearby(mut a: App, addresses: Vec<str>) {
-    if !(a.screen() is .SignIn) { return }
+    if !a.servers.open && !(a.screen() is .SignIn) { return }
     for n in 0..std.num.min(addresses.len(), MOST_NEAR) {
         let address = tidy_server(addresses[n])
         if !address.is_empty() { a.meet(address) }
@@ -191,20 +191,25 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
         .SignIn => {
             a.note = ""
             if a.found.len() == 1 { return a.choose(a.found[0].address.clone()) }
-            if a.found.is_empty() { a.nobody_there() } else { a.note = "Several servers answer there. Choose yours." }
+            if a.found.is_empty() { a.nobody_there() } else { a.note = "Choose a server" }
         }
         .Offer => a.nobody_there()
         .Moved => {
             // Wherever it is, it has to be the same one.
-            let same = a.found.find_index({ f => f.id == a.me.id })
+            let same = a.found.find_index({ f => a.servers.matches(a.me, f) })
             if same is .Some(n) {
+                if a.servers.index(a.me.server) is .Some(old) {
+                    a.servers.saved[old].profile.server = a.found[n].address.clone()
+                    a.servers.saved[old].title = a.found[n].name.clone()
+                    a.servers.saved[old].version = a.found[n].version.clone()
+                }
                 a.me.server = a.found[n].address.clone()
                 a.server.set(a.me.server)
                 a.picked = a.me.server.clone()
-                a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
+                a.remember()
                 a.trust()
             } else {
-                a.note = if a.stranger { "Another server is there now" } else { "Can't reach the server" }
+                a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
                 a.failed.push(a.held[0].clone())
             }
             a.found = []
@@ -229,7 +234,7 @@ fn App.choose(mut a: App, address: str) {
 
 /// Whether requests may carry the sign-in: the server has shown that it is the one it was before. The web
 /// client can only reach the server that it came from. Sign-ins saved by older versions have no ID yet.
-fn App.trusts(a: App) -> bool { a.known || !a.asks_server() || a.me.token.is_empty() || a.me.id.is_empty() }
+fn App.trusts(a: App) -> bool { a.known || !a.asks_server() || a.me.id.is_empty() }
 
 /// Sends a request, or keeps it until it is certain who gets it.
 fn App.send(mut a: App, move w: Waiting) {
@@ -251,7 +256,10 @@ fn App.checked(mut a: App, status: u64, body: str) {
     let got = server_in(a.me.server, status, body)
     a.stranger = false
     if got is .Some(f) {
-        if f.id == a.me.id { return a.trust() }
+        if a.servers.matches(a.me, f) {
+            a.inspected(a.me.server.clone(), status, body)
+            return a.trust()
+        }
         a.stranger = true
     }
     a.hunt_for(.Moved, a.me.server, a.me.server)
