@@ -915,7 +915,10 @@ scenario('APP-25 pausing before it begins, jumping and leaving keeps your place'
 })
 scenario('APP-25 closing the window keeps your place', async () => {
   const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-  await skipToForty(); const at = await app.position(); app = await person.reopen()
+  await skipToForty(); const at = await app.position(), n = door.log.length
+  // Whoever closes a tab, reloads it or goes elsewhere leaves the page like this. Closing the whole browser, as below, kills it without a word.
+  if (CLIENT === 'web') { await app.page.goto('about:blank'); await until('the goodbye', () => door.log.slice(n).some(l => l === 'POST /Sessions/Playing/Stopped'), 5000) }
+  app = await person.reopen()
   await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
 })
 scenario('APP-26 the end of a film marks it watched', async () => {
