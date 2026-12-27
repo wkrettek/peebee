@@ -50,4 +50,12 @@ Cancel now fits on a second row at 320 pixels. The preview opens below the butto
 
 [Landscape after scrolling](530/landscape.png) · [Linux at 480 pixels](530/linux-480.png)
 
+### Feedback settings
+
+All three buttons fit inside the form at 320 pixels. At 280 pixels, Cancel gets a row of its own.
+
+| Before | 320 pixels | 280 pixels |
+|---|---|---|
+| ![Cancel extends past the edge](530/settings-before-320.png) | ![Three complete buttons in one row](530/settings-320.png) | ![Cancel moves to the next row](530/settings-280.png) |
+
 The library and accounts are fictional. Phone layouts were captured in the web app and the shared client renderer. Linux views were captured in the desktop app. An iPhone device check is still outstanding.
