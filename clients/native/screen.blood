@@ -21,6 +21,8 @@ struct ScreenPicture {
     shown_w: u32, shown_h: u32
     /// 0 for one picture. In halves of alternate rows, 1 if the first has the uppermost row, and 2 if the second has it.
     field: u32 = 0
+    /// 0 for an ordinary screen. The light of an HDR film: 1 PQ, as in HDR10, 2 HLG.
+    light: u32 = 0
 }
 
 extern service FilmScreen {
