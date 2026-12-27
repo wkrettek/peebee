@@ -933,8 +933,11 @@ scenario('APP-24 resuming starts in the right place', async () => {
 for (const [how, act] of [['Back', () => app.click('Back', 'button')], ['Escape', () => app.key('escape')]]) {
   scenario(`APP-25 leaving with ${how} keeps your place`, async () => {
     const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
+    // A lost answer to the first jump must not keep the last jump from the server.
+    if (how === 'Back') door.holdReply = /Playing.Progress/
     for (let i = 0; i < 4; i++) { await app.key('right'); await sleep(300) }
     await until('the jump', async () => (await app.position()) >= 40, 8000); const at = await app.position()
+    if (how === 'Back') await until('the last jump despite the missing answer', async () => (await api.state(Id)).PlaybackPositionTicks >= 40e7, 2000)
     // The page doesn't wait for the server.
     door.hold(/Playing\/Stopped/i); await act()
     const back = await until('the resume button', async () => (await app.buttons()).find(b => /^Resume from \d+:\d\d$/.test(b)))
@@ -949,8 +952,16 @@ scenario('APP-25 pausing before it begins, jumping and leaving keeps your place'
 })
 scenario('APP-25 closing the window keeps your place', async () => {
   const { Id } = await movie('Long Drift'); await home(); await play('Long Drift')
-  await skipToForty(); const at = await app.position(); app = await person.reopen()
-  await until('the server to have the place', async () => { const t = (await api.state(Id)).PlaybackPositionTicks / 1e7; return t >= at && t <= at + 3 })
+  await skipToForty(); const at = await app.position(), n = door.log.length
+  // Close the tab first. Killing the whole browser skips pagehide, like a crash.
+  if (CLIENT === 'web') await app.page.close()
+  app = await person.reopen()
+  await until(`the server to have the place at ${at} s`, async () => {
+    const t = (await api.state(Id)).PlaybackPositionTicks / 1e7
+    const left = door.log.slice(n).includes('POST /Sessions/Playing/Stopped')
+    assert.ok(t >= at && t <= at + 3, `the server had ${t} s, ${left ? 'with' : 'without'} Stopped`)
+    return true
+  }, 10000)
 })
 for (const [name, button, from] of [['Blue Reef', 'Play', 0], ['Long Drift', 'Resume from 5:50', 350]]) {
   scenario(`APP-26 ${name} is marked watched and Play has focus at the end`, async () => {
@@ -1059,7 +1070,7 @@ scenario('APP-2020 a film that breaks off is over, and not watched', async () =>
   const dir = mkdtempSync(join(tmpdir(), 'broken-')), d = join(dir, 'Half Moon (2004)'), f = join(d, 'Half Moon (2004).mkv'); mkdirSync(d)
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=12:d=400', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=400', '-c:v', 'mpeg4', '-c:a', 'aac', f]); const b = readFileSync(f); writeFileSync(f, b.subarray(0, Math.floor(b.length * 0.45)))
   try {
-    assert.equal((await addLibrary(api, 'Broken', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Half Moon')).TotalRecordCount === 1); const { Id } = (await api.items('recursive=true&searchTerm=Half Moon')).Items[0]
+    assert.equal((await addLibrary(api, 'Broken', 'movies', dir)).status, 204); await scan(api, 'the film', async () => (await api.items('recursive=true&searchTerm=Half Moon')).Items.some(i => i.RunTimeTicks)); const { Id } = (await api.items('recursive=true&searchTerm=Half Moon')).Items[0]
     await api.watchTo(Id, 160); await home(); await app.click('Broken', 'button'); await app.see('Back', { role: 'button' }) // The first page has a Half Moon too.
     await app.click('Half Moon', 'button'); await app.click('Resume from 2:40', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await app.click('Forward 10 seconds', 'button')
     await app.gone('Pause', 25000); await until('the server to know', async () => (await api.state(Id)).PlaybackPositionTicks > 171e7, 5000); const s = await api.state(Id); assert.equal(s.Played, false); assert.ok(s.PlaybackPositionTicks < 200e7, `${s.PlaybackPositionTicks / 1e7} s`)
@@ -1520,6 +1531,11 @@ scenario('APP-1224 subtitles that were on are on again', async () => {
     return first && at === '0:06'
   }, 9000)
   assert.equal(subtitle, undefined)
+  if (CLIENT === 'web') return
+  // Closing the window at once waits a moment for that too.
+  await app.click('Back', 'button'); await app.click('Play', 'button'); await app.see('Subtitles', { role: 'button' }); const m = door.log.length, heard = () => door.log.slice(m).filter(l => l.startsWith('POST /Sessions/Playing')).map(l => l.split('/').at(-1))
+  await moves(); door.holdReply = /Playing.Progress/; await app.click('Subtitles', 'button'); await until('the news', () => heard().at(-1) === 'Progress', 3000)
+  const closed = person.reopen(); await sleep(200); assert.equal(heard().at(-1), 'Progress'); for (const answer of door.queue.splice(0)) answer(); app = await closed; assert.equal(heard().at(-1), 'Stopped') // sleep: nothing may come
 })
 scenario('APP-1225 the desktop knows what plays, and its keys work', async () => {
   await home(); assert.equal(await app.outside(), undefined); await play('Red Tide'); await moves()
@@ -1534,8 +1550,13 @@ scenario('APP-1225 the desktop knows what plays, and its keys work', async () =>
 scenario('APP-1226 a lost place comes back', async () => {
   const { Id } = await movie('Long Drift'), at = async () => { const s = await api.state(Id); return [s.Played, Math.round(s.PlaybackPositionTicks / 1e7)] }
   await api.watchTo(Id, 100); await home(); await film('Long Drift'); await app.see('Resume from 1:40', { role: 'button' }); assert.equal(await app.find('Undo'), undefined)
+  if (CLIENT === 'web') await app.resize(390, 844)
+  const box = name => app.see(name, { role: 'button' }).then(b => [b.x, b.y, b.w, b.h].map(Math.round))
+  const resume = await box('Resume from 1:40'), play = await box('Play'), mark = await box('Mark watched')
   await app.click('Mark watched', 'button'); await app.see('Marked as watched. You were at 1:40.'); await until('the server to have it', async () => (await at())[0])
+  assert.deepEqual(await box('Play'), resume); assert.deepEqual(await box('Undo'), play); assert.deepEqual(await box('Mark unwatched'), mark)
   await app.click('Undo', 'button'); await app.see('Resume from 1:40', { role: 'button', ms: 1500 }); await app.see('Mark watched', { role: 'button' }); await until('the place on the server', async () => (await at()).join() === 'false,100'); assert.equal(await app.find('Undo'), undefined)
+  if (CLIENT === 'web') await app.resize(1280, 720)
   // "Play" where "Resume" was meant.
   await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves(); await app.click('Back', 'button'); await app.see('Started from the beginning. You were at 1:40.')
   if (CLIENT === 'web') {
@@ -1635,7 +1656,14 @@ scenario('APP-12204 posters are kept for the next start', async () => {
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
-  const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => (await app.full()) === on && !!(await app.find(on ? 'Leave full screen' : 'Full screen', 'button')), 5000)
+  const { width } = await app.size()
+  const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => {
+    if ((await app.full()) !== on) return false
+    const button = await app.find(on ? 'Leave full screen' : 'Full screen', 'button')
+    // On Linux the window size and the button's name can change a frame before the button moves.
+    // Wait for it to cross the right edge of the original window.
+    return button && (CLIENT === 'web' || (button.x >= width) === on)
+  }, 5000)
   await app.click('Full screen', 'button'); await goes(true, 'the button'); await app.click('Leave full screen', 'button'); await goes(false, 'the button')
   await app.key('f'); await goes(true, 'F'); await app.key('f'); await goes(false, 'F')
   await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
