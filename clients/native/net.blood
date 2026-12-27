@@ -119,7 +119,14 @@ priv fn fetch_alone(method: str, url: str, auth: str, body: str, within: u64) ->
 
 /// `within` is how many milliseconds it may take, or 0 for as long as usual.
 priv fn fetch(method: str, url: str, auth: str, body: str, within: u64) -> (u64, str) needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
-    let r = if method == "POST" { http.ClientRequest.post(url) } else if method == "DELETE" { http.ClientRequest.delete(url) } else { http.ClientRequest.get(url) }
+    let r = match method {
+        "GET" => http.ClientRequest.get(url)
+        "HEAD" => http.ClientRequest.head(url)
+        "POST" => http.ClientRequest.post(url)
+        "DELETE" => http.ClientRequest.delete(url)
+        // Taken for another, it could do anything, or fetch a whole film.
+        _ => return (0, "")
+    }
     if !body.is_empty() { r = r.with_json_body(body) }
     if !auth.is_empty() { r = r.with_header("Authorization", auth)? }
     if within > 0 { r = r.with_timeout(http.ClientTimeout { connect_ms: within, headers_ms: within, total_ms: within, idle_ms: within }) }
