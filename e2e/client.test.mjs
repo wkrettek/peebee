@@ -435,6 +435,7 @@ unset('APP-40 APP-41 a new server welcomes its first person', async s => {
   assert.equal((await app.find('Confirm password')).secret, true); assert.ok(!JSON.stringify(await app.controls()).includes('Reef-Pa'))
   assert.equal((await (await fetch(`${s.url}/System/Info/Public`)).json()).StartupWizardCompleted, false)
   await create('fin', 'Reef-Pass'); await app.see('Add a library', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
+  await app.see('Add a library in Settings.')
   app = await person.reopen(); await app.see('Home', { role: 'heading' })
   await out(); await app.see('Sign in', { role: 'button' }); assert.equal(await app.find('Create account'), undefined)
 })
@@ -523,7 +524,7 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Add library', 'button'); await chooseKind('Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
-scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
+scenario('APP-710 APP-10 an administrator adds someone and chooses their libraries', async () => {
   await home(); await settings(); await app.click('Users', 'button'); await app.see(USER, { role: 'button' })
   await app.click('Add user', 'button')
   await create('guppy', 'Guppy-Pass', 'wrong'); await app.see("The passwords don't match")
@@ -539,6 +540,15 @@ scenario('APP-710 an administrator adds someone and chooses their libraries', as
     await app.click('Back', 'button'); await app.see('guppy', { role: 'button' }); await app.click('Back', 'button')
     await out(); await signIn('guppy', 'Guppy-Pass'); await app.see('Shows', { role: 'button' })
     assert.equal(await app.find('Movies', 'button'), undefined); await settings(); await app.see('Sign out', { role: 'button' }); assert.equal(await app.find('Users', 'button'), undefined)
+    // With every library off, distinguish waiting for the answer from having nothing to show.
+    await out()
+    await api.post(`/Users/${made.Id}/Policy`, { ...made.Policy, EnableAllFolders: false, EnabledFolders: [] })
+    door.hold(/^\/UserViews/); await signIn('guppy', 'Guppy-Pass')
+    await until('the request for libraries', () => door.queue.length === 1, 5000)
+    await app.see('Loading libraries…'); assert.equal(await app.find('No libraries available'), undefined)
+    door.open(); await app.see('No libraries available'); assert.equal(await app.find('Loading libraries…'), undefined)
+    await app.see('Ask the server administrator for access.')
+    await app.fill('Search', 'Blue Reef'); await app.see('Nothing found'); assert.equal(await app.find('No libraries available'), undefined)
   } finally { await api.del(`/Users/${made.Id}`) }
 })
 scenario('APP-713 only a confirmed removal signs someone out', async () => {
