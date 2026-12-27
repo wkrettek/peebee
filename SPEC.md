@@ -965,6 +965,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-5305 | At a Jellyfin, the app makes the preview and opens a filled-in GitHub ticket itself. The person submits it there. With no message the title is "Feedback". The server gets neither the report nor a token, and only ticking the box adds details about the app. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
+| APP-12213 | An HDR film (HDR10 or HLG) has the light and colours of an ordinary screen, whether our own player shows the file or the server converts it (DIFF-779). |
 | APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
 | APP-4970 | The desktop's menu starts the Linux app from `~/.local/bin`, also where that isn't on the desktop's `PATH`, as on Arch. If the app can't start, or ends with a fault, a notification says how to find out why. |
 | APP-29 | The controls sit over soft dark edges. Each symbol has a name on hover and for screen readers. The controls fade after 3 s without the pointer or a key, and return when it moves. A screen reader still finds them. |
