@@ -1,0 +1,83 @@
+/// The app opens with what it knew. Home and each library are shown at once as the server last described them, and the
+/// server is asked behind that. It works the same with Peebee and with Jellyfin.
+///
+/// What is kept are the server's own answers, one file for each list. An old list is only for looking at: nothing is got
+/// ready or thrown away because of it.
+namespace peebee.app
+
+/// A longer answer isn't kept: reading it would take as long as asking.
+const LONGEST: u64 = 4_000_000
+
+/// The name of a list on the disk, or empty for one that isn't kept.
+fn App.kept_name(a: App, key: str, path: str) -> str {
+    if !a.host.recalls || a.me.user.is_empty() || a.me.token.is_empty() { return "" }
+    if key == "views" || key == "resume" || key == "next" || key == "latest" { return key.clone() }
+    // Another order each time would shuffle the cards under the viewer, and nobody sees more than the first titles at once.
+    if path.contains("sortBy=Random") || !path.ends_with("&limit=$FIRST") { return "" }
+    if key == "all" { return key.clone() }
+    if key.starts_with("library/") { "library${plain_name(key["library/".len()..key.len()])}" } else { "" }
+}
+/// Asks the host for a list as it was, if there is nothing to show yet.
+fn App.recall(mut a: App, key: str, path: str) {
+    let name = a.kept_name(key, path)
+    if name.is_empty() || a.shelf(key) is .Some(_) || key == "views" && !a.views.is_empty() { return }
+    a.todo.push(.Recall { folder: folder_of(a.me), name, key: key.clone(), path: path.clone() })
+}
+/// The first line says what was asked. In another order, or with a filter, it is another list.
+fn App.recalled(mut a: App, folder: str, key: str, path: str, kept: str) {
+    // The server may have been quicker, or somebody else is here by now.
+    if folder != folder_of(a.me) || a.kept_name(key, path).is_empty() || a.shelf(key) is .Some(_) || !kept.starts_with("$path\n") { return }
+    let v = std.json.Value.parse(kept[path.len() + 1..kept.len()]) catch { std.json.Bad { .. } => return }
+    if key == "views" {
+        if a.views.is_empty() { a.views = views_in(v) }
+        return
+    }
+    let items = items_in(v)
+    for c in a.changes { for i in mut items { if i.id == c.id { i.set(c.what, c.to) } } }
+    number_copies(mut items)
+    a.shelves.push(Shelf { key: key.clone(), partial: path.ends_with("&limit=$FIRST") && number(v, "TotalRecordCount") > items.len().to_i64(), items, old: true })
+}
+/// The server's answer, for the next time. The same one isn't written again.
+fn App.keep_list(mut a: App, key: str, path: str, body: str) {
+    let name = a.kept_name(key, path)
+    if name.is_empty() || body.len() > LONGEST { return }
+    let text = "$path\n$body"
+    let sum = std.crypto.sha256(text)
+    if a.kept_sums.get_cloned(name) == .Some(sum) { return }
+    a.kept_sums.insert(name.clone(), sum)
+    a.todo.push(.Shelve { folder: folder_of(a.me), name, text })
+}
+/// The server doesn't give this list any more. Then nobody may see how it was.
+fn App.forget_list(mut a: App, key: str, path: str) {
+    let name = a.kept_name(key, path)
+    if name.is_empty() { return }
+    a.shelves.retain { s => s.key != key || !s.old }
+    let _ = a.kept_sums.remove(name)
+    a.todo.push(.Shelve { folder: folder_of(a.me), name, text: "" })
+}
+/// Only the lists of libraries that this person still has may stay.
+fn App.keep_libraries(mut a: App) {
+    if !a.host.recalls { return }
+    let names: Vec<str> = []
+    for v in a.views { names.push("library${plain_name(v.id)}") }
+    a.todo.push(.Libraries { folder: folder_of(a.me), names })
+}
+
+/// Whether the list `key` is only what was known before.
+fn App.is_old(a: App, key: str) -> bool { a.shelf(key) is .Some(s) && s.old }
+/// Somebody goes on with a film by a list that may be old.
+fn App.guess_place(mut a: App, item: str, from: f64) {
+    if from > 0.0 && a.is_old("resume") && a.item(item) is .Some(i) && (i.position.to_f64() / 10000000.0 - from).abs() < 1.0 { a.player.guess = from }
+}
+/// Now it is known where they were. The film goes there, unless they moved in it themselves.
+fn App.put_place_right(mut a: App) {
+    let from = a.player.guess
+    a.player.guess = -1.0
+    if !a.player.open || from < 0.0 { return }
+    let .Some(s) = a.shelf("resume") else { return }
+    for i in s.items { if i.id == a.player.item {
+        let to = i.position.to_f64() / 10000000.0
+        if (to - from).abs() > 1.0 { a.jump(to) }
+        return
+    } }
+}
