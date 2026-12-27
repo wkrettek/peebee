@@ -1849,7 +1849,13 @@ scenario('APP-12202 a window like any other', async () => {
   await film('Long Drift'); await app.key('alt+Left'); await app.gone('Mark watched'); await app.see('Long Drift', { role: 'button' }); await app.key('ctrl+q'); await gone(); app = await person.reopen()
 })
 scenario('APP-12203 a very large library', async () => {
-  const met = door.met; await home(); const from = door.log.length; door.grows = /[?&]parentId=/; await library('Movies'); await app.see('Red Tide', { role: 'button', ms: 20000 })
+  const met = door.met; await home(); await app.resize(480, 480)
+  // Even End pressed before the first reply should reach the last film.
+  const from = door.log.length; door.grows = /[?&]parentId=/; door.hold(door.grows)
+  await library('Movies'); await until('the list request', () => door.queue.length > 0, 5000)
+  await app.key('end'); door.open()
+  const { height } = await app.size()
+  await until('the last film in view', async () => { const c = await app.find('Red Tide', 'button'); return c && c.y >= 0 && c.y < height / 2 && c.y + c.h <= height + 1 }, 20000)
   const lists = door.log.slice(from).filter(l => door.grows.test(l))
   assert.equal(lists.length, 1)
   assert.match(lists[0], /[?&]limit=[1-9]\d*\b/i)
