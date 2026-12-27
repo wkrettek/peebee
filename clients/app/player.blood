@@ -404,8 +404,8 @@ fn App.media(mut a: App, now: Playback, at: f64) {
             // A player may be a little off at the end. One that stops long before that has come to where the file
             // breaks off, and the rest wasn't seen.
             if a.player.length > 0.0 && a.player.at > a.player.length - NEARLY { a.player.at = a.player.length }
-            if a.player.at < a.player.length { a.stop_playing() } else if !a.queue.is_empty() { a.play_queued() }
-            else if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
+            if a.player.at < a.player.length { a.stop_playing() } else if a.part_after(a.player.item) is .Some(i) { a.play_on(i) }
+            else if !a.queue.is_empty() { a.play_queued() } else if a.item(a.player.next) is .Some(i) { a.play_on(i) } else { a.stop_playing() }
             return
         }
         .Waiting | .Failed => {}
@@ -668,7 +668,11 @@ fn App.ask_previews(mut a: App) {
 
 /// An episode is followed by the next one of its show, also across seasons.
 fn App.ask_next(mut a: App) {
-    if a.player.song || a.player.sought { return }
+    if a.player.song { return }
+    // A list can play a film whose page was never open.
+    let film = a.player.item.clone()
+    if a.item(film) is .Some(i) && i.parts > 1 && a.shelf("parts/$film") is .None && !a.expects(.Shelf { key: "parts/$film" }) { a.ask_parts(film) }
+    if a.player.sought { return }
     a.player.sought = true
     let .Some(i) = a.item(a.player.item) else { return }
     if i.show.is_empty() { return }
