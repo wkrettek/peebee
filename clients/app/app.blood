@@ -13,6 +13,10 @@ pub enum Do {
     Fetch { id: u64, method: str, url: str, auth: str, body: str, within: u64 = 0 }
     /// Answer with [[Event.Awake]] in `after` milliseconds, but not while nobody can see the app: then when they can again.
     Wake { after: u64 }
+    /// Open the socket at `url`, and answer each message with [[Event.Told]] and its end with [[Event.Deaf]]. Say something at least
+    /// every half a minute, as Jellyfin wants it. It replaces the one before, of which nothing more may be told. An empty
+    /// `url` only ends that. Only for hosts that said they can.
+    Listen { url: str, auth: str }
     /// Ask the network which servers there are, and answer with [[Event.Nearby]]. Only for hosts that
     /// said they can.
     LookAround
@@ -72,6 +76,10 @@ pub enum Event {
     Reply { id: u64, status: u64, body: str }
     /// The time of a [[Do.Wake]] is over.
     Awake
+    /// A message that came by the socket of [[Do.Listen]].
+    Told { text: str }
+    /// That socket ended by itself, or didn't open.
+    Deaf
     /// The addresses that servers on the network gave.
     Nearby { addresses: Vec<str> }
     /// What the player is doing and where it is, in seconds. Send it whenever `now` changes, and
@@ -151,6 +159,8 @@ pub struct Host {
     pub windowed: bool = false
     /// Whether it can ask the network for servers.
     pub scout: bool = false
+    /// Whether it can keep a socket open.
+    pub listens: bool = false
     /// Where to go once signed in, as [[App.trail]] names it: where a browser's tab was, or an address leads.
     pub trail: Vec<str> = []
     /// How many of the screen's dots make up one unit of the page, across. Posters are asked for in that size.
@@ -471,6 +481,8 @@ pub struct App {
     ready: str = ""
     /// The sound that a film without a usual one is played with, by a server that has to be told.
     usual: Usual = Usual {}
+    /// The socket by which the server tells what is new.
+    tuned: Tuned = Tuned {}
 }
 
 pub fn App.start(move host: Host) -> App {
@@ -497,6 +509,7 @@ pub fn App.start(move host: Host) -> App {
 /// What the host has to do now. Each is handed out once.
 pub fn App.take(mut a: App) -> Vec<Do> {
     a.doze()
+    a.tune()
     std.mem.take(mut a.todo)
 }
 
@@ -510,6 +523,8 @@ pub fn App.hear(mut a: App, move e: Event) {
     match e {
         .Reply { id, status, body } => a.reply(id, status, body)
         .Awake => a.awake()
+        .Told { text } => a.told(text)
+        .Deaf => a.deaf()
         .Nearby { addresses } => a.nearby(addresses)
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)

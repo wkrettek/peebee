@@ -1,0 +1,74 @@
+/// Keeps Jellyfin's socket open, by which a server says what is new.
+namespace peebee.native
+
+/// A socket has to say something within the time that the server gives it, which is a minute.
+priv const BEAT_NS: u64 = 30_000_000_000
+priv const ALIVE: str = r#"{"MessageType":"KeepAlive"}"#
+
+/// What was asked for last, how often anything was, and which of them is being opened already.
+priv struct Newest { n: u64 = 0, begun: u64 = 0, url: str = "", auth: str = "" }
+
+/// Opens a socket for each [[peebee.app.Do.Listen]] that comes, until `calls` closes. Only what comes by the newest is told.
+fn listen(calls: std.sync.Channel<(str, str)>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks }
+{
+    let newest: std.sync.Shared<std.sync.Mutex<Newest>> = std.sync.Shared.new_mutex(Newest {})
+    defer std.sync.Shared.release_mutex(move newest)
+    scope {
+        let all = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while (try calls.recv()) is .Ok(call) {
+            let (url, auth) = call
+            let some = !url.is_empty()
+            std.sync.Shared.with_mutex(newest) { mut w =>
+                w.n += 1
+                w.url = url.clone()
+                w.auth = auth.clone()
+            }
+            if some { all.push_linear(fork { listen_to(newest, desk, ring) }) }
+        }
+        std.sync.Shared.with_mutex(newest, { mut w => w.n += 1 })
+        Vec.drain_with(move all) { move t => std.tasks.Task.cancel(move t) }
+    }
+}
+
+priv fn listen_to(newest: std.sync.Shared<std.sync.Mutex<Newest>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns }
+{
+    let (n, url, auth) = std.sync.Shared.with_mutex(newest, { mut w =>
+        // Two that come at once would both open the later one.
+        let url = if w.begun == w.n { "" } else { w.url.clone() }
+        w.begun = w.n
+        (w.n, url, w.auth.clone())
+    })
+    if url.is_empty() { return }
+    // The news of a whole library is long.
+    let config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true, client: http.WsClientConfig { max_frame_bytes: 16777216, max_message_bytes: 16777216 } }
+    provide { http.DnsLookup } {
+        let c = http.WsConn.connect(url.replace("http", "ws"), [("Authorization", auth.clone())], .None, config) catch { _ => { let _ = tell(.Deaf, n, newest, desk, ring); return } }
+        let beat = std.sys.Clock.now() + BEAT_NS
+        loop {
+            let got = try c.next_event(beat)
+            let more = match got {
+                .Ok(.Some(.Message(.Text(text)))) => tell(.Told { text }, n, newest, desk, ring)
+                .Ok(.Some(.Closed(_))) | .Ok(.None) => false
+                .Ok(.Some(_)) => true
+                .Err(.Transport(.Timeout {})) => {
+                    beat = std.sys.Clock.now() + BEAT_NS
+                    std.sync.Shared.with_mutex(newest, { mut w => w.n == n }) && (try c.send_text(ALIVE, beat)).is_ok()
+                }
+                .Err(_) => false
+            }
+            if !more { break }
+        }
+        c.abort()
+        let _ = tell(.Deaf, n, newest, desk, ring)
+    }
+}
+
+/// Tells the app, unless there is a newer socket. Whether this one still counts.
+priv fn tell(e: peebee.app.Event, n: u64, newest: std.sync.Shared<std.sync.Mutex<Newest>>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd) -> bool needs { std.sys.Net } {
+    if !std.sync.Shared.with_mutex(newest, { mut w => w.n == n }) { return false }
+    std.sync.Shared.with_mutex(desk, { mut k => k.answers.push(e.clone()) })
+    let _ = try std.sys.Net.send(ring, b"!")
+    true
+}

@@ -51,6 +51,17 @@ class Door {
       else if (d.far && /^\/Sessions\/Playing/.test(req.url)) setTimeout(() => { if (!req.socket.destroyed) pass() }, d.far)
       else pass()
     })
+    // The socket by which a server says what is new passes as it is.
+    d.http.on('upgrade', (req, near, first) => {
+      if (d.shut || d.lost) return near.destroy()
+      const u = new URL(target), up = request({ host: u.hostname, port: u.port, path: req.url, headers: req.headers })
+      up.on('error', () => near.destroy()); up.on('response', r => { near.end(`HTTP/1.1 ${r.statusCode} No\r\nContent-Length: 0\r\n\r\n`); r.resume() })
+      up.on('upgrade', (r, far, rest) => {
+        d.line = near; d.lines = (d.lines ?? 0) + 1
+        near.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`); near.write(rest); far.write(first); far.pipe(near); near.pipe(far)
+        for (const [a, b] of [[near, far], [far, near]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()) }
+      }); up.end()
+    })
     d.http.on('connection', s => { d.met++; d.sockets.add(s); s.on('close', () => d.sockets.delete(s)) })
     await new Promise(r => d.http.listen(port, '127.0.0.1', r)); d.url = `http://127.0.0.1:${d.http.address().port}`
     return d
@@ -100,6 +111,8 @@ const library = async name => { await app.click(name, 'button'); await app.see(n
 const film = async name => { await library('Movies'); await app.click(name, 'button'); await app.see('Play', { role: 'button' }) }
 const play = async (name, button = 'Play') => { await film(name); await app.click(button, 'button'); await app.see('Pause', { role: 'button', ms: 20000 }) }
 const movie = name => api.movie(name)
+// Jellyfin gathers for a minute what is new before it tells anyone.
+const SLOW = TARGET === 'jellyfin' ? 100000 : 15000
 
 const COLOURS = { 'Red Tide': c => c.r > 150 && c.g < 90 && c.b < 90, 'Blue Reef': c => c.b > 150 && c.r < 90 && c.g < 90, 'Deep Trench': c => c.r > 150 && c.b > 150 && c.g < 90, 'Long Drift': c => c.b > 70 && c.r < 60 && c.g < 60 }
 const shows = (name, ms = 20000) => until(`the picture of ${name}`, async () => COLOURS[name](await app.picture()), ms)
@@ -147,6 +160,20 @@ scenario('APP-4 a server that cannot be reached can be tried again', async () =>
   await app.click('Sign in', 'button'); await app.see("Can't reach the server"); await app.check()
   door.mend(); await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
 })
+scenario('APP-2861 APP-2862 what comes or goes at the server shows on the open page', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'news-')), add = n => { const d = join(dir, `${n} (2004)`); mkdirSync(d); copyFileSync(join(MEDIA, 'movies', 'Red Tide (2019)', 'Red Tide (2019).mp4'), join(d, `${n} (2004).mp4`)) }, look = () => api.post('/Library/Refresh'); add('First Wave')
+  assert.equal((await addLibrary(api, 'News', 'movies', dir)).status, 204)
+  try {
+    const known = n => async () => (await api.items(`recursive=true&searchTerm=${n}`)).Items.some(i => i.RunTimeTicks > 0); await scan(api, 'the first film', known('First Wave'))
+    door.lines = 0; await home(); await library('News'); await app.see('First Wave', { role: 'button' }); await until('the socket', () => door.lines, 5000)
+    add('Second Wave'); await look(); await app.see('Second Wave', { role: 'button', ms: SLOW })
+    rmSync(join(dir, 'First Wave (2004)'), { recursive: true }); await look(); await app.gone('First Wave', SLOW)
+    // The line breaks, and something comes meanwhile.
+    const n = door.lines; door.lost = true; door.line.destroy(); add('Third Wave'); await scan(api, 'the third film', known('Third Wave')); door.lost = false; await until('the socket again', () => door.lines > n, 15000); await app.see('Third Wave', { role: 'button', ms: SLOW })
+    // Whoever signs out hears nothing any more.
+    const line = door.line; await app.click('Back', 'button'); await out(); await until('it to end', () => line.destroyed, 5000)
+  } finally { await api.del('/Library/VirtualFolders?name=News'); rmSync(dir, { recursive: true, force: true }) }
+}, 240000)
 scenario('APP-2860 a page goes on by itself when the server is back', async () => {
   await home(); door.cut(); await app.click('Movies', 'button'); await app.see("Can't reach the server"); await app.see('Try again', { role: 'button' })
   const goes = async words => { door.mend(); await app.see('Red Tide', { role: 'button' }); await until('the note to go', async () => !await app.find(words) && !await app.find('Try again'), 5000) }

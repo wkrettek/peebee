@@ -300,8 +300,8 @@ fn App.doze(mut a: App) {
 
 /// One small question for all that failed.
 fn App.awake(mut a: App) {
-    a.dozing = false
-    if !a.misses() { return }
+    a.rested()
+    if !std.mem.replace(mut a.dozing, false) || !a.misses() { return }
     a.tries += 1
     a.knock(.Back, a.me.server, PATIENT)
 }

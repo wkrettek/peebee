@@ -64,6 +64,24 @@ function prepareStop() {
     stop = channel
   } catch { /* If workers are blocked the tab can still try. */ }
 }
+// The socket by which the server says what is new. A browser can send no sign-in with one but in its address, as Jellyfin's own web app does.
+let tuned = null, socket = null, unseen
+function tune() {
+  clearInterval(socket?.beat); if (socket) { socket.onmessage = socket.onclose = null; socket.close() } socket = null
+  if (!tuned || document.hidden) return
+  const token = /Token="([^"]*)"/.exec(tuned.auth)?.[1] ?? '', device = /DeviceId="([^"]*)"/.exec(tuned.auth)?.[1] ?? ''
+  let s; try { s = new WebSocket(`${tuned.url.replace(/^http/, 'ws')}?ApiKey=${encodeURIComponent(token)}&deviceId=${encodeURIComponent(device)}`) } catch { return hear('Deaf') }
+  socket = s
+  s.onmessage = ({ data }) => { if (typeof data === 'string') hear({ Told: { text: data } }) }
+  s.onclose = () => { clearInterval(s.beat); socket = null; hear('Deaf') }
+  s.onopen = () => { s.beat = setInterval(() => s.send('{"MessageType":"KeepAlive"}'), 30000) }
+}
+// Nothing comes and goes for a page that nobody has looked at for a minute. The first message after that has the page look again.
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(unseen)
+  if (document.hidden) unseen = setTimeout(tune, 60000)
+  else if (tuned && !socket) tune()
+})
 const jobs = {
   ...film.jobs,
   Play(data) { prepareStop(); return film.jobs.Play(data) },
@@ -88,6 +106,7 @@ const jobs = {
       document.addEventListener('visibilitychange', seen)
     }, after)
   },
+  Listen({ url, auth }) { tuned = url && { url, auth }; tune() },
   Save({ text }) { mine = text; write('peebee.saved', text) },
   // Another tab may have signed in again since, and that isn't ours to forget.
   Keep({ text }) { write('peebee.kept', text) },
@@ -339,7 +358,7 @@ try {
   // Where this tab was before a reload, or where the address leads.
   let to = history.state?.trail
   if (!to) { to = [location.hash.slice(2)].filter(Boolean); history.replaceState({ trail: [] }, '', page()) }
-  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, reports: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
+  give('app_start', { server: location.origin, client: 'Peebee Web', device: browser(), device_id: deviceId(), version: '0.1.0', saved: mine, kept: read('peebee.kept'), loud: film.loud, quick: true, trail: to, overlays: true, listens: true, reports: true, windowed: !!document.fullscreenEnabled, sharpness: devicePixelRatio, can: JSON.stringify(abilities()) })
   started = true
   send(); settle()
   // The host doesn't pass these on. In the player two of them move the film, and in a list they move the
