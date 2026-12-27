@@ -326,9 +326,21 @@ priv fn begin(mut st: peebee.State, mut out: Haul) -> Option<Job> needs { std.sy
     // A show may be in several folders. When one of them changes, all of them are looked at.
     for o in only.clone() {
         let shows: Vec<peebee.Id> = []
-        for i in st.items { if i.kind is .Episode && peebee.notice.within(i.path, o) && i.series is .Some(s) && !shows.contains(s) { shows.push(s) } }
         for i in st.items {
-            if !(i.kind is .Episode && i.series is .Some(s) && shows.contains(s)) { continue }
+            if !(i.kind is .Episode | .Series) || !peebee.notice.within(i.path, o) { continue }
+            // A folder that goes loses its episodes first, and by then only the show is left there.
+            let s = if i.kind is .Series { i.id } else { i.series ?? continue }
+            if !shows.contains(s) { shows.push(s) }
+        }
+        // A folder that comes or goes on one drive can join shows on the others, or part them.
+        for l in st.libraries {
+            if l.kind != "tvshows" || l.folders.len() < 2 || !l.folders.contains(std.path.parent(o) ?? "") { continue }
+            let key = peebee.names.show_key(peebee.names.show_name(std.path.file_name(o) ?? ""))
+            for i in st.items { if i.kind is .Series && i.library == l.id && peebee.names.show_key(peebee.names.show_name(std.path.file_name(i.path) ?? "")) == key && !shows.contains(i.id) { shows.push(i.id) } }
+        }
+        for i in st.items {
+            // The show itself is listed under one of them, which may have no episodes left.
+            if !(i.kind is .Episode && i.series is .Some(s) && shows.contains(s) || i.kind is .Series && shows.contains(i.id)) { continue }
             let top = top_of(i.path, st.libraries)
             if !top.is_empty() && !peebee.notice.within(top, o) && !peebee.notice.within(o, top) && !only.contains(top) { only.push(top) }
         }

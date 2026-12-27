@@ -2750,11 +2750,11 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
   })
   test('SHOW-18 a show on two drives', async () => {
     const root = join(tmp, 'drives'), clip = file('A Green Sea (2005)'), put = f => { mkdirSync(dirname(join(root, f)), { recursive: true }); copyFileSync(clip, join(root, `${f}.mp4`)) }, inside = d => i => i.Path.startsWith(join(root, d))
-    for (const f of ['a/Newt (2010)/Season 1/Newt S01E01', 'a/Newt (2010)/Season 1/Newt S01E02', 'b/Newt (2010)/Season 1/Newt S01E03', 'b/Newt (2010)/Season 2/Newt S02E01', 'a/Toad (1999)/Season 1/Toad S01E01', 'b/toad/Season 1/Toad S01E02', 'b/Only Here/Season 1/Only Here S01E01']) put(f)
+    for (const f of ['a/Newt (2010)/Season 1/Newt S01E01', 'a/Newt (2010)/Season 1/Newt S01E02', 'b/Newt (2010)/Season 1/Newt S01E03', 'b/Newt (2010)/Season 2/Newt S02E01', 'a/Toad (1999)/Season 1/Toad S01E01', 'b/toad/Season 1/Toad S01E02', 'b/Only Here/Season 1/Only Here S01E01', 'a/Zander/Season 1/Zander S01E01']) put(f)
     assert.equal((await addLibrary(api, 'Drives', 'tvshows', join(root, 'a'))).status, 204); assert.equal((await api.post('/Library/VirtualFolders/Paths?refreshLibrary=false', { Name: 'Drives', PathInfo: { Path: join(root, 'b') } })).status, 204)
     const shows = async () => (await api.items('recursive=true&includeItemTypes=Series&fields=Path&sortBy=SortName')).Items.filter(inside('')), eps = async s => (await api.get(`/Shows/${s.Id}/Episodes?userId=${api.userId}&fields=Path`)).json.Items
     const here = async () => { const out = []; for (const s of await shows()) out.push(`${s.Name.toLowerCase()} ${(await eps(s)).map(e => `${e.ParentIndexNumber}x${e.IndexNumber}`)}`); return out.join('; ') }, is = async (what, want) => { let now; try { await scan(api, what, async () => (now = await here()) === want) } catch { assert.equal(now, want) } }
-    const all = 'newt 1x1,1x2,1x3,2x1; only here 1x1; toad 1x1,1x2'
+    const all = 'newt 1x1,1x2,1x3,2x1; only here 1x1; toad 1x1,1x2; zander 1x1'
     try {
       await is('the shows', all); const newt = (await shows())[0], third = (await eps(newt))[2]
       await api.watched(third.Id); await api.favourite(newt.Id); assert.deepEqual((await api.get(`/Shows/NextUp?userId=${api.userId}&seriesId=${newt.Id}`)).json.Items.map(e => [e.ParentIndexNumber, e.IndexNumber]), [[2, 1]])
@@ -2768,8 +2768,13 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
         await is(`the show without ${away}`, all.replace('2x1', away === 'b' ? '2x1,2x2,3x1' : '2x1,2x2,3x1,3x2')); await same()
         rmSync(join(root, away), { recursive: true }); renameSync(join(root, 'away'), join(root, away)); await is(`${away} again`, all.replace('2x1', away === 'b' ? '2x1,2x2,3x1' : '2x1,2x2,3x1,3x2')); await same()
       }
+      // Its episodes on both drives go, one drive after the other, and only those folders are looked at.
+      const only = async d => { rmSync(join(root, d), { recursive: true }); assert.equal((await api.post('/Library/Media/Updated', { Updates: [{ Path: join(root, d), UpdateType: 'Deleted' }] })).status, 204) }
+      // The first folder goes in two steps, as when somebody deletes it: what is in it, and then the folder.
+      await only('a/Toad (1999)/Season 1'); await until('half of the toad', async () => /toad 1x2;/.test(await here()), 5000); await only('a/Toad (1999)'); await sleep(300); assert.match(await here(), /toad 1x2;/) // sleep: long enough for a scan
+      await only('b/toad'); await until('no toad', async () => !/toad/.test(await here()), 5000)
       // For good, one is a show of its own again.
-      rmSync(join(root, 'a/Newt (2010)'), { recursive: true }); await is('half of it', 'newt 1x3,2x1,2x2,3x2; only here 1x1; toad 1x1,1x2'); const [s] = await shows(); assert.deepEqual([s.UserData.IsFavorite, (await eps(s))[0].UserData.Played], [true, true])
+      rmSync(join(root, 'a/Newt (2010)'), { recursive: true }); await is('half of it', 'newt 1x3,2x1,2x2,3x2; only here 1x1; zander 1x1'); const [s] = await shows(); assert.deepEqual([s.UserData.IsFavorite, (await eps(s))[0].UserData.Played], [true, true])
     } finally { await api.del('/Library/VirtualFolders?name=Drives&refreshLibrary=true') }
   })
   test('SHOW-17 DIFF-1167 a show with a folder for each season', async () => {
