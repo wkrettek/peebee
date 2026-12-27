@@ -798,7 +798,10 @@ scenario('APP-2020 a film that breaks off is over, and not watched', async () =>
   } finally { await api.del('/Library/VirtualFolders?name=Broken'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-27 APP-1693 subtitles can be turned on and off', async () => {
-  await home(); await play('Deep Trench'); await app.click('Subtitles', 'button')
+  await home(); door.hold(/\/PlaybackInfo\?/i); await play('Deep Trench')
+  await until('the request for tracks', () => door.queue.length > 0, 5000)
+  assert.equal(await app.find('Subtitles', 'button'), undefined, 'wait for the tracks before offering the control')
+  door.open(); await app.click('Subtitles', 'button')
   await app.see('Hello from the trench', { ms: 6000 }); let t = await app.position(); await boxed('Hello from the trench'); assert.ok(t >= 1 && t <= 3, `shown at ${t} s`)
   await app.gone('Hello from the trench', 5000); await app.see('Still going down', { ms: 6000 }); t = await app.position(); assert.ok(t >= 5 && t <= 7, `shown at ${t} s`)
   await app.click('Subtitles', 'button'); await app.gone('Still going down', 1000)
