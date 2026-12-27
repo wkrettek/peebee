@@ -1656,7 +1656,14 @@ scenario('APP-12204 posters are kept for the next start', async () => {
 scenario('APP-1221 filling the screen', async () => {
   if (CLIENT === 'native') await app.manage()
   await home(); await play('Long Drift'); await moves(); const twice = async () => { await app.clickAt(640, 300); await app.clickAt(640, 300) }
-  const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => (await app.full()) === on && !!(await app.find(on ? 'Leave full screen' : 'Full screen', 'button')), 5000)
+  const { width } = await app.size()
+  const goes = (on, how) => until(`${on ? 'a full screen' : 'a window'} after ${how}`, async () => {
+    if ((await app.full()) !== on) return false
+    const button = await app.find(on ? 'Leave full screen' : 'Full screen', 'button')
+    // On Linux the window size and the button's name can change a frame before the button moves.
+    // Wait for it to cross the right edge of the original window.
+    return button && (CLIENT === 'web' || (button.x >= width) === on)
+  }, 5000)
   await app.click('Full screen', 'button'); await goes(true, 'the button'); await app.click('Leave full screen', 'button'); await goes(false, 'the button')
   await app.key('f'); await goes(true, 'F'); await app.key('f'); await goes(false, 'F')
   await twice(); await goes(true, 'a double click'); await app.see('Pause', { role: 'button' }); await moves()
