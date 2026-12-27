@@ -2775,6 +2775,11 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       await only('b/toad'); await until('no toad', async () => !/toad/.test(await here()), 5000)
       // For good, one is a show of its own again.
       rmSync(join(root, 'a/Newt (2010)'), { recursive: true }); await is('half of it', 'newt 1x3,2x1,2x2,3x2; only here 1x1; zander 1x1'); const [s] = await shows(); assert.deepEqual([s.UserData.IsFavorite, (await eps(s))[0].UserData.Played], [true, true])
+      // The other drive has two folders of that name, which differ in capitals. The show goes on in the one where its episodes are, and the other is its own.
+      const zebus = async () => (await shows()).filter(s => /zebu/i.test(s.Name)), paths = async () => (await zebus()).map(s => s.Path.slice(root.length + 1)).sort(), zebu = async (what, want) => { let now; try { await scan(api, what, async () => isDeepStrictEqual(now = await paths(), want)) } catch { assert.deepEqual(now, want) } }
+      put('a/zebu/Season 1/zebu S01E01'); put('b/zebu/Season 1/zebu S01E02'); await zebu('the zebu', ['a/zebu']); const [z] = await zebus(); await api.favourite(z.Id)
+      mkdirSync(join(root, 'b/Zebu')); rmSync(join(root, 'a/zebu'), { recursive: true }); await zebu('the zebu on one drive', ['b/zebu']); assert.deepEqual((await zebus()).map(s => [s.Name, s.Id, s.UserData.IsFavorite]), [['zebu', z.Id, true]])
+      put('b/Zebu/Season 1/Zebu S01E03'); await zebu('two of them', ['b/Zebu', 'b/zebu']); assert.deepEqual((await zebus()).map(s => [s.Name, s.UserData.IsFavorite]).sort(), [['Zebu', false], ['zebu', true]])
     } finally { await api.del('/Library/VirtualFolders?name=Drives&refreshLibrary=true') }
   })
   test('SHOW-17 DIFF-1167 a show with a folder for each season', async () => {
