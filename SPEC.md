@@ -460,7 +460,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-11 | Search ignores accents, and finds `ß` by `ss`. Names in any script are found. |
 | BROWSE-12 | Names sort the way people read them: "Film 2" before "Film 10", and "É" with "E". |
 | BROWSE-10 | "Latest" lists films and shows, the newest first, and respects `limit`. |
-| BROWSE-24 | "Recently added" leaves out what this user has watched, unless their settings say otherwise or `isPlayed` asks for it. A show with one new episode shows that episode, and one with more shows itself. `groupItems=false` gives every episode. |
+| BROWSE-24 | "Recently added" leaves out what this user has watched, unless their settings say otherwise or `isPlayed` asks for it. A show with one new episode shows that episode, and one with more shows itself. `groupItems=false` gives every episode. A show says how many new episodes it has (`ChildCount`). |
 | BROWSE-13 | Without a sort, a search gives names that start with the text first. |
 | BROWSE-14 | Items asked for by ID come back in the order asked. An app may repeat a parameter or put commas between its values. |
 | BROWSE-15 | With no parent, a list that isn't recursive gives the libraries. |
@@ -469,6 +469,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | BROWSE-18 | A list can be sorted by how often and how recently something was played, and by whether it was watched. |
 | BROWSE-19 | A parameter with nothing after it, such as `limit=`, or nothing but spaces, counts as not given. |
 | BROWSE-20 | A list asked for something that nothing here has, such as a genre, an actor or a rating, is empty. It never ignores the question. |
+| BROWSE-5310 | Lists can be narrowed by what was said about a film or a show: `tags`, `officialRatings`, `hasOfficialRating`, `minCommunityRating`, `minPremiereDate`, `maxPremiereDate` and `seriesStatus`. Of several tags or ratings, with `\|` between them, any will do. `/Items/Filters` says which tags and ratings there are, only of what this user may see. |
 | BROWSE-21 | A list can be narrowed by a picture's size, by subtitles, sound language and poster, by episode and season number, and to an item with its neighbours. A show or a season has the size, the subtitles and the languages that any of its episodes has. |
 | BROWSE-22 | What a list answers as `StartIndex` is what was asked, also past its end. |
 | BROWSE-23 | Counts can be limited to favourites. |
@@ -859,7 +860,7 @@ the name a screen reader gives, and the tests find controls by them.
 |---|---|
 | APP-1 | The sign-in form centers "Name", "Password" and "Sign in". The native client also has "Server" when adding one. The web client uses the server it came from. |
 | APP-2 | The password is never shown, on screen or to a screen reader. |
-| APP-3 | A wrong name or password shows "Wrong name or password", keeps the name, and stays there. Editing the server address clears the previous server’s error and retry button. |
+| APP-3 | A wrong name or password shows "Wrong name or password" and keeps the name. Editing either field clears that answer. While waiting for the new answer it says "Signing in". The fields and button stay in place. Editing the server address clears the previous server’s error and retry button. |
 | APP-4 | If the server can't be reached, "Can't reach the server" appears with "Try again". The client doesn't freeze or close. |
 | APP-5 | After signing in, closing and reopening the client goes straight to the home screen. |
 | APP-6 | "Sign out" returns to the sign-in screen, ends the token on the server, and is remembered after reopening. |
@@ -880,7 +881,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-1545 | The saved sign-in only goes to the server that it is from, which is known by its ID. Before that is certain, nothing of it is sent, not even your name. If another server is in its place, the client says so, and "Try again" looks again. |
 | APP-1546 | A server that was saved with HTTPS is never tried without it. |
 | APP-6070 | The native client remembers every server used to sign in. Signing out keeps the name and address. It opens on the last server used, even when several are saved. A valid session goes straight to Home. Otherwise the server is named, the last user name is filled in and Password has focus. The web client always uses its own server. |
-| APP-6071 | The native client can switch between saved servers without signing out. Each server keeps its own sign-in, even with Jellyfin and its migrated Peebee copy running together. A saved server that is offline stays available for another try. Removing one clears only its local sign-in and ends its session if the same server can be reached. |
+| APP-6071 | The native client can switch between saved servers without signing out. Each server keeps its own sign-in, even with Jellyfin and its migrated Peebee copy running together. A saved server that is offline stays available for another try. One that got a new address can be signed in to there, whatever the old one was called. Removing one clears only its local sign-in and ends its session if the same server can be reached. |
 | APP-6072 | A previous version’s sign-in still works. An unreadable list leaves the sign-in screen usable. Saved sign-ins are private to this user and contain no passwords. Before restoring a session, check the server’s identity and preserve HTTPS, also after switching. |
 | APP-6073 | With no saved servers the native app starts on nearby servers and "Add server". "Add server" stays in place as nearby servers appear. On sign-in, a back arrow at the top left, named "Back" for screen readers, opens the list. Escape does the same. |
 | APP-6078 | In the native client, "Switch server" in Settings opens the server list. Saved servers come before nearby servers. Each row shows a name and the full address, even in a narrow window. The current server and a server that cannot be reached are identified in words. "Add server" opens the address field. Removing a saved server is separate from choosing it and asks for confirmation. |
@@ -943,7 +944,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-23 | "Forward 10 seconds" and "Back 10 seconds", and the right and left arrow keys, move the time, and it keeps playing from there. |
 | APP-24 | "Resume from 1:40" starts there, within 2 s. |
 | APP-25 | Leaving the player with "Back" or Escape, or closing the window, saves the place, also of a film that was paused before it began. The film's page then offers to resume, at once, also when the server is slow to answer. |
-| APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. |
+| APP-26 | At the end, the player closes, the film's page returns, and the film is marked watched. Whoever marks it as unwatched right then is heard, also when the server is slow. |
 | APP-1110 | At the end of an episode the next one of its show starts by itself, also when it is in the next season, and a full screen stays full. The first is marked watched. After the last one, or if the person turned this off (`EnableNextEpisodeAutoPlay`), the episode's page returns as in APP-26. |
 | APP-2020 | A film that breaks off long before its end isn't marked as watched, and is resumed from there. |
 | APP-27 | "Subtitles" appears once the server has listed the tracks. It turns them on and off. The right line shows at the right time. |
