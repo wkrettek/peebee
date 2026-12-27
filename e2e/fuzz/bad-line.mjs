@@ -6,13 +6,13 @@ import { sleep } from '../lib.mjs'
 
 /// `app` gives the app, `below` and `pick` are the fuzzer's own chance, and `did` is what it wrote down.
 export async function badLine({ server, app, below, pick, did }) {
-  const pairs = new Set(), troubles = {}; let how = ''
+  const pairs = new Set(), troubles = {}; let how = '', sockets = 0
   const line = net.createServer(a => {
     if (how === 'away') return a.destroy()
     const b = net.connect(+new URL(server.url).port, '127.0.0.1'), end = () => { pairs.delete(end); a.destroy(); b.destroy() }; pairs.add(end)
     for (const s of [a, b]) { s.on('error', end); s.on('close', end) }
     const later = []; let flowing = Promise.resolve()
-    a.on('data', d => { if (how !== 'stalls') b.write(d); else later.push(() => b.write(d)) })
+    let first = true; a.on('data', d => { if (first) { first = false; if (d.includes('peebee.1')) sockets++ } if (how !== 'stalls') b.write(d); else later.push(() => b.write(d)) })
     // About 300 KB a second for each connection, or nothing at all until it is good again.
     b.on('data', d => { b.pause(); flowing = flowing.then(async () => { while (how === 'stalls' && pairs.has(end)) await sleep(50); if (how === 'slow') await sleep(d.length / 300); if (!a.destroyed && !a.write(d)) await new Promise(r => { a.once('drain', r); a.once('close', r) }); b.resume() }) }) // sleep: a line
     const push = setInterval(() => { if (how !== 'stalls') while (later.length) later.shift()() }, 50); a.on('close', () => clearInterval(push))
@@ -33,7 +33,7 @@ export async function badLine({ server, app, below, pick, did }) {
       if (what === 'cut' || what === 'away') cut()
     },
     good() { if (how) did.push('(line: good)'); how = '' },
-    said: () => Object.entries(troubles).map(([k, n]) => `${k} ${n}`).join(', '),
+    said: () => Object.entries(troubles).map(([k, n]) => `${k} ${n}`).join(', ') + (sockets ? `, ${sockets} sockets of ours` : ''),
     close() { line.close(); cut() },
   }
 }

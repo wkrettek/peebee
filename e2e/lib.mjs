@@ -99,6 +99,8 @@ export async function finishSetup(url) {
   if (made.status !== 204) throw Error(`naming the first user: ${made.status} ${made.text}`)
   const done = await api.post('/Startup/Complete')
   if (done.status !== 204) throw Error(`finishing setup: ${done.status}`)
+  // The same tests, while our own apps speak our own protocol.
+  if (process.env.TALK && (await (await new Api(url).as('talk')).post('/Peebee/Protocol', { On: true })).status !== 204) throw Error('no protocol of our own')
 }
 export async function fillLibraries(api) {
   for (const [name, kind, dir] of [['Movies', 'movies', 'movies'], ['Shows', 'tvshows', 'shows']]) {
@@ -116,8 +118,6 @@ export async function readyServer() {
   await finishSetup(server.url)
   const admin = await new Api(server.url).as('e2e-admin')
   await fillLibraries(admin)
-  // The same tests, while our own apps speak our own protocol.
-  if (process.env.TALK && (await admin.post('/Peebee/Protocol', { On: true })).status !== 204) throw Error('no protocol of our own')
   return { server, admin }
 }
 /// Does `f` while our own protocol is on, which only an administrator can turn on.
