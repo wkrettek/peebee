@@ -1297,7 +1297,15 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
     return JSON.parse(kept).unsent.length === 0
   }, 10000)
   assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
-  // A refusal leaves the draft where it can be changed and sent again.
+  // A refusal and the draft should be visible together, even on a phone turned sideways.
+  if (CLIENT === 'web') await app.resize(520, 300)
+  const refusal = async (message, words) => {
+    const reason = await app.see(message), field = await app.see(QUESTION, { role: 'textbox' })
+    assert.equal(field.value, words)
+    if (CLIENT === 'web') for (const c of [field, reason]) {
+      assert.ok(c.y >= 0 && c.y + c.h <= 300, `${c.name} at y=${c.y}–${c.y + c.h} must fit without scrolling`)
+    }
+  }
   door.desk = { got: [], refuse: 413 }; door.holdReply = /\/Peebee\/Report$/
   await app.key('F8'); await feedbackForm('A long sentence'); await app.click('Send', 'button')
   try {
@@ -1306,11 +1314,10 @@ scenario('APP-5302 APP-5306 a report that can\'t go out now', async () => {
     assert.equal(await app.find(QUESTION, 'textbox'), undefined)
     assert.deepEqual(await app.buttons(), ['Close'])
   } finally { door.open() }
-  await app.see('The report is too long. Shorten it and try again.')
-  assert.equal((await app.find(QUESTION, 'textbox')).value, 'A long sentence')
+  await refusal('The report is too long. Shorten it and try again.', 'A long sentence')
   door.desk.refuse = 429; await app.fill(QUESTION, 'Shorter'); await app.click('Send', 'button')
-  await app.see('Too many reports this hour. Try again later.')
-  assert.equal((await app.find(QUESTION, 'textbox')).value, 'Shorter')
+  await refusal('Too many reports this hour. Try again later.', 'Shorter')
+  if (CLIENT === 'web') await app.resize(1280, 720)
   delete door.desk.refuse; await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
   assert.deepEqual(door.desk.got.map(b => JSON.parse(b).Text), ['A long sentence', 'Shorter', 'Shorter'])
   await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })

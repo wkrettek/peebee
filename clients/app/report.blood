@@ -286,6 +286,10 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                     caption(mut v, "words-are", QUESTION, t)
                     v.text_field("words", QUESTION, r.words, field(r.words, t, mut v), { move c => .ReportWords(move c) })
                     v.on_key(.Enter, ui.Mods {}, .SendReport)
+                    if !r.said.is_empty() {
+                        say(mut v, "kept", r.said, ui.Style { font: small })
+                        v.describe(0, STATUS)
+                    }
                     tick(mut v, "details", "Add anonymous technical details", a.likes.details, t, .ReportDetails)
                     lines(mut v, "goes", if a.ours { "It goes to github.com/${r.to}. Everybody can read it." } else { "Send opens a draft at github.com/${r.to}. Once you submit it, everybody can read it." }, small, room)
                     let labels: Vec<str> = ["Send", "Show what is sent", "Cancel"]
@@ -302,10 +306,6 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         }
                     }
                     if a.ours && a.me.admin { named_button(mut v, "set-up", if r.able { "Change how reports are sent" } else { "Let the server send reports by itself" }, room, .SetUpReports) }
-                    if !r.said.is_empty() {
-                        say(mut v, "kept", r.said, ui.Style { font: small })
-                        v.describe(0, STATUS)
-                    }
                     if !r.preview.is_empty() { v.col("preview", ui.Box { gap: 2.0 }) { mut v =>
                         // The preview must include even the end of a long paragraph.
                         let all = r.preview.split("\n")
