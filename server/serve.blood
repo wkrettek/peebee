@@ -242,17 +242,12 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
         let _ = std.sys.Poll.wait(mut s.poll, mut events, wait)?
         let began = std.sys.Clock.now()
         s.tell_time()
+        let woken = false
         for e in events {
             match e.token.raw {
                 LISTENER => s.accept()
                 SIGNAL => if (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { s.stop() }
-                WAKE => {
-                    Answers.woken(mut done, mut pieces, mut news)
-                    for p in move std.mem.take(mut pieces) { s.fetched(move p) }
-                    for d in move std.mem.take(mut done) { s.answered(move d) }
-                    for n in move std.mem.take(mut news) { s.tell(n) }
-                    s.look_out(false, false)
-                }
+                WAKE => woken = true
                 CHANGES => s.look_out(true, false)
                 MOUNTS => {
                     s.learn_drives()
@@ -271,6 +266,15 @@ pub fn Loop.run(mut s: Loop, signals: std.sys.SignalWatcher, busy: bool)
             }
         }
         s.send_all(mut ready)
+        // A wake can spend a turn saving part of a large scan. Give the answers that
+        // are ready now before starting that work.
+        if woken {
+            Answers.woken(mut done, mut pieces, mut news)
+            for p in move std.mem.take(mut pieces) { s.fetched(move p) }
+            for d in move std.mem.take(mut done) { s.answered(move d) }
+            for n in move std.mem.take(mut news) { s.tell(n) }
+            s.look_out(false, false)
+        }
         if s.now >= s.next_due { s.sweep() }
         // When we stop, the system closes them.
         for (slot, fd) in std.mem.take(mut s.unused) { if !s.stopping { let _ = Answers.read(peebee.far.Order { line: 0, slot, work: .Close(fd) }, false) } }
