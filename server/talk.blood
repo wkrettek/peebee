@@ -7,8 +7,17 @@ namespace peebee.talk
 pub const VERSION: i64 = 1
 /// How our own apps call themselves begins like this.
 priv const OURS: str = "Peebee"
+/// How a socket is asked for that speaks it, and what the server says when it does.
+pub const NAME: str = "peebee.1"
 
-pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db } fails { peebee.Refuse, sql.Error } {
+/// Opens one socket, once. A browser can send no sign-in with a socket but in its address, where programs in between may write
+/// it down. Whoever reads this there comes too late.
+pub struct Ticket { priv word: str, priv token: peebee.Id, priv at: u64 }
+priv const LASTS_NS: u64 = 30_000_000_000
+/// How many a sign-in can have at a time. The oldest makes room, so nobody takes anyone else's.
+priv const MOST: u64 = 4
+
+pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> needs { sql.Db, std.sys.Clock, std.sys.Random } fails { peebee.Refuse, sql.Error, std.os.Errno } {
     match a.route {
         "GET peebee/protocol" => {
             let _ = a.admin()?
@@ -26,10 +35,58 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
             let on = said.as_bool() ?? fail peebee.Refuse { status: 400 }
             let _ = sql"INSERT OR REPLACE INTO settings(name, value) VALUES('protocol', ${if on { "on" } else { "off" }})".exec()?
             st.settings.talks = on
+            if !on {
+                st.tickets.clear()
+                st.to_say.push(.HushOurs)
+            }
             .Some(peebee.status(204))
+        }
+        // Off, there is no such call.
+        "POST peebee/ticket" if st.settings.talks => {
+            let me = a.user()?
+            let now = std.sys.Clock.now()
+            st.tickets.retain({ t => now - t.at < LASTS_NS })
+            let mine = st.tickets.filter({ t => t.token == me.token }).len()
+            if mine >= MOST { if st.tickets.find_index({ t => t.token == me.token }) is .Some(n) { let _ = try st.tickets.remove(n) } }
+            // Not an ID, or somebody who may only see some films would be told that there is no such film.
+            let word = "t${peebee.Id.random()?.hex()}"
+            st.tickets.push(Ticket { word: word.clone(), token: me.token, at: now })
+            let j = peebee.J.new()
+            j.open("{")
+            j.s("Ticket", word)
+            j.close("}")
+            .Some(j.reply())
         }
         _ => .None
     }
+}
+
+/// Whether this asks for a socket of ours, and may.
+pub fn wanted(a: peebee.Ask, req: http.Request, st: peebee.State) -> bool {
+    st.settings.talks && a.route == "GET socket" && (req.header("Sec-WebSocket-Protocol") ?? "").split(",").any({ p => p.trim() == NAME })
+}
+
+/// Who a ticket is from is who asks. That counts instead of any other sign-in, and only for a socket of ours. It is used up
+/// even if nothing comes of it.
+pub fn show(mut a: peebee.Ask, req: http.Request, mut st: peebee.State) needs { std.sys.Clock } {
+    if !wanted(a, req, st) { return }
+    let word = a.q("ticket") ?? return
+    a.caller.token = use_up(mut st.tickets, word, std.sys.Clock.now())
+}
+
+/// The sign-in that a ticket is from. After this it is worth nothing, whatever came of it.
+priv fn use_up(mut all: Vec<Ticket>, word: str, now: u64) -> Option<peebee.Id> {
+    let n = all.find_index({ t => t.word == word }) ?? return .None
+    let t = all.remove(n) ?? return .None
+    if now - t.at < LASTS_NS { .Some(t.token) } else { .None }
+}
+
+// It guards a sign-in, and an end-to-end test would have to wait for half a minute.
+test "a ticket that comes too late opens nothing, and none does it twice" {
+    let who = peebee.Id.parse("0123456789abcdef0123456789abcdef") ?? return
+    let all: Vec<Ticket> = [Ticket { word: "a", token: who, at: 100 }, Ticket { word: "b", token: who, at: 100 }]
+    assert use_up(mut all, "a", 99 + LASTS_NS) == .Some(who) && use_up(mut all, "a", 101) == .None
+    assert use_up(mut all, "b", 100 + LASTS_NS) == .None && use_up(mut all, "b", 101) == .None && all.is_empty()
 }
 
 /// Tells one of our own apps that it may talk this way.

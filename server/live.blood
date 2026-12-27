@@ -17,6 +17,8 @@ pub enum News {
     One { token: peebee.Id, text: str }
     /// This sign-in is over.
     HangUp { token: peebee.Id }
+    /// Our own protocol was turned off.
+    HushOurs
 }
 
 pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<peebee.Answer> fails { peebee.Refuse } {
@@ -26,7 +28,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     let accept = http.websocket_accept_key(req.header("Sec-WebSocket-Key") ?? "")
     if !wants || accept.is_empty() { return .Some(peebee.status(404)) }
     if !st.ears.contains(me.token) { st.ears.push(me.token) }
-    .Some(.Live { user: me.id, token: me.token, accept })
+    .Some(.Live { user: me.id, token: me.token, accept, ours: peebee.talk.wanted(a, req, st) })
 }
 
 /// A message's own number, from when it is sent and one digit for its kind.
