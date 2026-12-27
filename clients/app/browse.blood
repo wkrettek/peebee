@@ -72,11 +72,13 @@ pub fn App.follow(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
         .Home => (scene.scroll_of(a.list()) - (films_top(scene) ?? 0.0), grid.step)
         _ => (0.0, grid.step)
     }
-    // In steps of two lines, with two to spare at each end, so most moves change nothing.
+    // Keep two lines above, moving the start only every other line.
     let line = (std.num.max(at, 0.0) / tall).to_u64() / 2 * 2
     let from = line - std.num.min(line, 2)
-    let upto = if a.screen() is .Home { (std.num.max(at + scene.vp().h, 0.0) / tall).to_u64() / 2 * 2 + 4 }
-        else { line + (scene.vp().h / tall).to_u64() + 6 }
+    // Posters through the bottom edge of the list and one more row for the first scroll.
+    let upto = if a.screen() is .Home | .Library { .. } && scene.rect_of(a.list()) is .Some(area) {
+        (std.num.max(at + area.h, 0.0) / tall).to_u64() + 2
+    } else { line + (scene.vp().h / tall).to_u64() + 6 }
     let same = !changed && from == a.from && upto == a.upto && a.large_cover == large_cover(scene.vp().w, scene.vp().h)
     if same && !a.moved { return redraw }
     a.moved = false
