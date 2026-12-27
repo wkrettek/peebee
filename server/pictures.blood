@@ -1,5 +1,5 @@
-/// Pictures in the size that an app asks for. One thread makes them, one after another, so that a
-/// screen full of posters leaves the other cores to whoever is watching something.
+/// Pictures in the size that an app asks for. Small worker pools make them — poster resizes apart from
+/// slower ffmpeg stills and trickplay sheets — so browsing stays snappy while leaving cores for playback.
 ///
 /// A size is made once and kept under `pictures` in the data folder. Nobody has to sign in to ask for
 /// one, so each picture keeps only so many.
@@ -327,7 +327,7 @@ priv fn as_it_is(o: Order) -> peebee.Answer { if o.still is .Some(_) || o.sheet 
 
 /// Finds or makes the file for an order.
 priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.State>>, asks: std.sync.Channel<Asked>, worker: u64) -> str needs { std.sys.Fs, std.sys.Process } fails { image.Error, std.sys.IoError } {
-    // The one before it may have asked for the same.
+    // An earlier completed request may already have cached this size.
     let (there, broken) = std.sync.Shared.with_mutex(state) { mut st =>
         (known(st.pictures, o.item, o.tag, o.size), if st.pictures.get_view(o.item) is .Some(s) { s.tag == o.tag && s.broken } else { false })
     }
@@ -356,19 +356,22 @@ priv fn make(data: str, o: Order, state: std.sync.Shared<std.sync.Mutex<peebee.S
             }
         }
     }
+    // Only record `path` if another worker didn't just trim it while making room.
+    let present = std.sys.Fs.exists(path) ?? false
     std.sync.Shared.with_mutex(state) { mut st =>
         let shelf = st.pictures.remove(o.item) ?? Shelf { tag: "", made: [] }
         if afresh || shelf.tag != o.tag || shelf.made.len() >= KEPT { shelf = Shelf { tag: o.tag.clone(), made: [] } }
-        if !shelf.made.any({ m => m.size == s }) { shelf.made.push(Made { size: s, path: path.clone() }) }
+        if present && !shelf.made.any({ m => m.size == s }) { shelf.made.push(Made { size: s, path: path.clone() }) }
         st.pictures.insert(o.item, move shelf)
         st.untidy = true
     }
     path
 }
 
-/// Removes stale files or trims an item's folder when it holds too many, without disturbing in-flight `.part` files.
+/// Removes stale files or trims an item's folder when it holds too many, without disturbing in-flight
+/// `.part` files or the current `-still.jpg` base picture.
 priv fn make_room(dir: str, tag: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { kind, .. } if kind is .Exists => {}, e => fail e }
+    std.sys.Fs.make_dir_all(dir)?
     let there = std.sys.Fs.list(dir) ?? []
     let kept: u64 = 0
     let stale = false
@@ -378,7 +381,8 @@ priv fn make_room(dir: str, tag: str) -> bool needs { std.sys.Fs } fails { std.s
     }
     if stale || kept >= KEPT {
         for e in there {
-            if !e.name.ends_with(".part") && (!e.name.starts_with(tag) || kept >= KEPT) {
+            if e.name.ends_with(".part") { continue }
+            if !e.name.starts_with(tag) || (kept >= KEPT && !e.name.ends_with("-still.jpg")) {
                 std.sys.Fs.remove("$dir/${e.name}") ?? ()
             }
         }

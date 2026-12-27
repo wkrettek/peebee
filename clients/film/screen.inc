@@ -5,7 +5,8 @@
 //   with a graphics chip   the three planes are textures, and a shader makes the colours
 //   without one            the processor makes them, and they are copied into the window's buffer. Painting
 //                          two million points in software takes 30 to 60 ms, copying them 3
-// Both work from the same copy of the picture: upright, 8 bits, one plane for each of Y, U and V.
+// Upright progressive frames on a real graphics chip are uploaded straight from shared memory into
+// GPU textures (native NV12/P010/10-bit); software rendering, rotation and deinterlacing copy through `s->yuv`.
 //
 // Everything here runs on the window's thread.
 
@@ -232,6 +233,8 @@ static bool screen_put(Screen *s, const uint8_t *bytes, uint64_t len, const Scre
                 WGPUExtent3D x = { pw[i], ph[i], 1 };
                 wgpuQueueWriteTexture(g->queue, &to, bytes + p->offset[i], data_size, &l, &x);
             }
+            // Flush staged texture writes immediately so staging memory never piles up if no frame is submitted.
+            wgpuQueueSubmit(g->queue, 0, NULL);
             s->direct = true;
             s->packed = pairs;
             s->sample_scale = p->bits == 8u ? 1.0f : (65535.0f / (255.0f * (float)(1u << (p->bits - 8u))));
@@ -442,19 +445,30 @@ static const char screen_wgsl[] =
     "    cv = min(textureSampleLevel(tv, s, c, 0.0).r * sc, 1.0) - 0.50196078;\n"
     "  }\n"
     "  let c0 = vec4<f32>(y + u.a.y * cv, y + u.a.z * cu + u.a.w * cv, y + u.b.x * cu, 1.0);\n"
-    "  if (u.light.x < 0.5) { return c0; }\n"
+    "  var rgb = c0.rgb;\n"
+    "  if (u.light.x >= 0.5) {\n"
     // An HDR film's colours are looked up, as in screen_light: `d` and `e` are the way over the largest part, and then the next.
-    "  let p = clamp(c0.rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * u.light.y;\n"
-    "  let i = min(floor(p), vec3<f32>(u.light.y - 1.0));\n"
-    "  let f = p - i;\n"
-    "  let g = step(f.yzx, f.xyz);\n"
-    "  let h = 1.0 - g.zxy;\n"
-    "  let d = min(g, h);\n"
-    "  let e = max(g, h);\n"
-    "  let most = max(f.x, max(f.y, f.z));\n"
-    "  let least = min(f.x, min(f.y, f.z));\n"
-    "  let mid = f.x + f.y + f.z - most - least;\n"
-    "  return vec4<f32>(at(i) * (1.0 - most) + at(i + d) * (most - mid) + at(i + e) * (mid - least) + at(i + 1.0) * least, 1.0);\n"
+    "    let p = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * u.light.y;\n"
+    "    let i = min(floor(p), vec3<f32>(u.light.y - 1.0));\n"
+    "    let f = p - i;\n"
+    "    let g = step(f.yzx, f.xyz);\n"
+    "    let h = 1.0 - g.zxy;\n"
+    "    let d = min(g, h);\n"
+    "    let e = max(g, h);\n"
+    "    let most = max(f.x, max(f.y, f.z));\n"
+    "    let least = min(f.x, min(f.y, f.z));\n"
+    "    let mid = f.x + f.y + f.z - most - least;\n"
+    "    rgb = at(i) * (1.0 - most) + at(i + d) * (most - mid) + at(i + e) * (mid - least) + at(i + 1.0) * least;\n"
+    "  }\n"
+    // Ordered 4x4 Bayer dither for >8-bit inputs so skies don't band on 8-bit displays.
+    "  if (sc > 1.001) {\n"
+    "    let bx = u32(o.p.x) & 3u;\n"
+    "    let by = u32(o.p.y) & 3u;\n"
+    "    var bayer = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n"
+    "    let dither = (bayer[by * 4u + bx] / 16.0 - 0.46875) / 255.0;\n"
+    "    rgb = clamp(rgb + vec3<f32>(dither), vec3<f32>(0.0), vec3<f32>(1.0));\n"
+    "  }\n"
+    "  return vec4<f32>(rgb, 1.0);\n"
     "}\n";
 
 static Screen the_screen; // The app has one window.

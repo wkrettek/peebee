@@ -59,7 +59,7 @@ priv fn mp4_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool needs 
         if at >= size { return true }
         let .Some(head) = piece(fd, start, at, std.num.min(at + 16, size))? else { return true }
         let .Some(x) = box_at(head, 0, size - at) else { return true }
-        if named(head, 4, "moof") { return true }
+        if named(head, 4, "moof") || named(head, 4, "meta") { return true }
         if named(head, 4, "moov") {
             let .Some(b) = piece(fd, start, at + x.from, at + x.to)? else { return true }
             return moov_may_have_cover(b)
@@ -69,12 +69,22 @@ priv fn mp4_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool needs 
     true
 }
 
-priv fn moov_may_have_cover(b: [u8]) -> bool {
-    let all = Part { name: 0, from: 0, to: b.len() }
-    if inside(b, all, "udta") is .Some(udta) && inside(b, udta, "meta") is .Some(meta) {
-        let m = Part { name: meta.name, from: meta.from + 4, to: meta.to }
-        if m.from <= m.to && inside(b, m, "ilst") is .Some(ilst) && inside(b, ilst, "covr") is .Some(_) { return true }
+priv fn contains_bytes(haystack: [u8], needle: [u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() { return false }
+    let limit = haystack.len() - needle.len() + 1
+    let first = needle[0]
+    let i: u64 = 0
+    while i < limit {
+        if haystack[i] == first && haystack[i..i + needle.len()] == needle { return true }
+        i += 1
     }
+    false
+}
+
+priv fn moov_may_have_cover(b: [u8]) -> bool {
+    // Catch every MP4/QuickTime artwork layout (moov/udta/meta, moov/meta, QuickTime meta without
+    // version/flags, multiple udta boxes, trak/udta, and mdta com.apple.quicktime.artwork).
+    if contains_bytes(b, b"covr") || contains_bytes(b, b"com.apple.quicktime.artwork") { return true }
     let .Some(trak) = number(b"trak", 0, 4) else { return true }
     let at: u64 = 0
     while at < b.len() {
@@ -99,12 +109,20 @@ priv fn matroska_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool n
     let .Some(segment) = element_at(start, head.to) else { return true }
     if segment.name != SEGMENT { return true }
     let has_seek = false
+    let reached_end = false
     let at = segment.from
     for _ in 0..32 {
-        if at >= size { break }
+        if at >= size {
+            reached_end = true
+            break
+        }
         let .Some(b) = piece(fd, start, at, std.num.min(at + 12, size))? else { return true }
         let .Some(e) = element_at(b, 0) else { return true }
-        if e.name == CLUSTER || e.to > size - at { break }
+        if e.name == CLUSTER {
+            reached_end = true
+            break
+        }
+        if e.to > size - at { return true }
         if e.name == ATTACHMENTS { return true }
         if e.name == SEEK_HEAD {
             let .Some(s) = piece(fd, start, at + e.from, at + e.to)? else { return true }
@@ -116,7 +134,7 @@ priv fn matroska_may_have_cover(fd: std.os.Fd, start: [u8], size: u64) -> bool n
         }
         at += e.to
     }
-    !has_seek
+    !(has_seek && reached_end)
 }
 
 /// The bytes from `from` to `to`, out of `start` if they're in it.
@@ -946,4 +964,12 @@ test "elements that lie about their length are refused" {
     // One that doesn't know its length reaches past everything.
     assert element_at(b"\xa3\xff", 0) is .Some(p) && p.to == std.u64.MAX
     assert element_at(b"\xa3\x00", 0) is .None
+}
+
+test "MP4 cover detection catches artwork layouts and damaged boxes" {
+    assert moov_may_have_cover(b"\x00\x00\x00\x08free") == false
+    assert moov_may_have_cover(b"\x00\x00\x00\x08covr") == true
+    assert moov_may_have_cover(b"\x00\x00\x00\x24meta\x00\x00\x00\x1ccom.apple.quicktime.artwork") == true
+    // Truncated box inside moov must not be treated as proving no cover.
+    assert moov_may_have_cover(b"\x00\x00\x00\x20trak") == true
 }

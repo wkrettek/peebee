@@ -157,6 +157,8 @@ priv struct Media {
     running: u64 = 0
     /// Orders taken since there was last nothing to look after. The server keeps this thread until they are handed back.
     held: u64 = 0
+    /// Remembered when Vulkan HDR tonemapping fails on this chip, so later HDR streams go straight to hybrid VA-API.
+    vulkan_hdr_failed: str = ""
     done: Vec<peebee.serve.Done> = []
 }
 
@@ -490,7 +492,10 @@ priv fn Media.stream(mut m: Media, move plan: Plan) -> u64 needs { std.sys.Clock
     }
     let dir = "${m.data}/transcodes/${plan.key.hex()}"
     let s = Stream.open(move plan, dir, m.now)
-    if !s.copy { s.chip = s.plan.chip.clone() }
+    if !s.copy {
+        s.chip = s.plan.chip.clone()
+        s.hdr_vulkan = m.vulkan_hdr_failed != s.chip
+    }
     m.streams.push(move s)
     m.streams.len() - 1
 }
@@ -788,7 +793,7 @@ priv fn Media.ended(mut m: Media, run: u64, ok: bool, killed: bool, launches: st
             m.streams[i].made[r.next - 1] = false
         }
         if !ok && !m.streams[i].chip.is_empty() {
-            m.streams[i].leave_chip()
+            if m.streams[i].leave_chip() { m.vulkan_hdr_failed = m.streams[i].chip.clone() }
             if !m.streams[i].waiting.is_empty() && !(m.want(i, m.streams[i].waiting[0].n, launches) is .Never) { return }
         }
         if m.streams[i].waiting.is_empty() { return }
@@ -964,14 +969,16 @@ priv fn Media.next_due(m: Media) -> u64 {
     due
 }
 
-/// Goes on in software (or with software HDR colours first). Whatever is wrong with the chip, or the film, the same place is tried again.
-priv fn Stream.leave_chip(mut s: Stream) needs { std.sys.Stdio } {
+/// Goes on in software (or with software HDR colours first). Returns true if it stepped down from Vulkan HDR to hybrid VA-API.
+priv fn Stream.leave_chip(mut s: Stream) -> bool needs { std.sys.Stdio } {
     if s.hdr_vulkan && peebee.light.table(s.plan.range) is .Some(_) {
+        std.sys.Stdio.eprintln("peebee: Vulkan HDR on ${s.chip} failed with ${s.plan.path}, trying VA-API with software colours")
         s.hdr_vulkan = false
-        return
+        return true
     }
     std.sys.Stdio.eprintln("peebee: the graphics chip ${s.chip} failed with ${s.plan.path}, which goes on in software")
     s.chip = ""
+    false
 }
 /// When the chip has kept a viewer waiting for too long, or never.
 priv fn Stream.chip_due(s: Stream) -> u64 {
@@ -986,7 +993,7 @@ priv fn Media.sweep(mut m: Media) needs { std.sys.Fs, std.sys.Process, std.sys.S
         if m.now >= m.streams[i].chip_due() {
             if m.streams[i].run is .Some(r) { kill(r.pid) }
             m.streams[i].run = .None
-            m.streams[i].leave_chip()
+            if m.streams[i].leave_chip() { m.vulkan_hdr_failed = m.streams[i].chip.clone() }
         }
         if m.streams[i].waiting.is_empty() {
             if m.now >= m.streams[i].touched + idle {

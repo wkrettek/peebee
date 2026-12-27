@@ -432,12 +432,23 @@ describe('hard days', { concurrency: false }, () => {
 
   test('HLS-1341 HLS-1342 films are converted on the graphics chip, and in software when it fails', async () => {
     // Nobody here has such a chip: `chip.sh` stands in for it. Each second of the film is brighter than the last, in halves as from television.
-    const chip = mkdtempSync(join(tmpdir(), 'chip-')), films = join(chip, 'films'), says = mode => writeFileSync(join(chip, 'mode'), mode); mkdirSync(join(films, 'Stairs (2001)'), { recursive: true }); mkdirSync(join(chip, 'bin'))
+    const chip = mkdtempSync(join(tmpdir(), 'chip-')), films = join(chip, 'films'), says = mode => writeFileSync(join(chip, 'mode'), mode); mkdirSync(join(films, 'Stairs (2001)'), { recursive: true }); mkdirSync(join(films, 'Subbed (2002)'), { recursive: true }); mkdirSync(join(films, 'Bright (2003)'), { recursive: true }); mkdirSync(join(chip, 'bin'))
     execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', "color=black:s=320x180:r=25:d=12,geq=lum='30+15*floor(N/25)':cb=128:cr=128", '-f', 'lavfi', '-i', 'sine=300:d=12', '-c:v', 'libx264', '-preset', 'ultrafast', '-flags', '+ildct+ilme', '-x264opts', 'tff=1', '-pix_fmt', 'yuv420p', join(films, 'Stairs (2001)/Stairs (2001).mkv')])
+    // Minimal PGS picture subtitle and HDR10 clip to cover overlay_vaapi and Vulkan -> hybrid -> software fallback.
+    const seg = (t, b, p) => { const o = Buffer.alloc(13 + b.length); o.write('PG', 0); o.writeUInt32BE(Math.round(t * 90000), 2); o[10] = p; o.writeUInt16BE(b.length, 11); b.copy(o, 13); return o }
+    const pcs = Buffer.alloc(19); pcs.writeUInt16BE(320, 0); pcs.writeUInt16BE(180, 2); pcs[4] = 0x10; pcs[7] = 0x80; pcs[10] = 1; pcs.writeUInt16BE(80, 15); pcs.writeUInt16BE(120, 17)
+    const wds = Buffer.alloc(10); wds[0] = 1; wds.writeUInt16BE(80, 2); wds.writeUInt16BE(120, 4); wds.writeUInt16BE(80, 6); wds.writeUInt16BE(20, 8)
+    const pds = Buffer.from([0, 0, 1, 235, 128, 128, 255]), line = Buffer.from([0, 0x40, 80, 1, 0, 0]), img = Buffer.concat(Array.from({ length: 20 }, () => line))
+    const ods = Buffer.alloc(11 + img.length); ods[3] = 0xc0; ods.writeUIntBE(img.length + 4, 4, 3); ods.writeUInt16BE(80, 7); ods.writeUInt16BE(20, 9); img.copy(ods, 11)
+    const clr = Buffer.alloc(11); clr.writeUInt16BE(320, 0); clr.writeUInt16BE(180, 2); clr[4] = 0x10
+    writeFileSync(join(chip, 'box.sup'), Buffer.concat([seg(0.5, pcs, 0x16), seg(0.5, wds, 0x17), seg(0.5, pds, 0x14), seg(0.5, ods, 0x15), seg(0.5, Buffer.alloc(0), 0x80), seg(3.5, clr, 0x16), seg(3.5, Buffer.alloc(0), 0x80)]))
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=320x180:r=24:d=4', '-f', 'lavfi', '-i', 'sine=300:d=4', '-i', join(chip, 'box.sup'), '-map', '0:v', '-map', '1:a', '-map', '2:s', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'copy', join(films, 'Subbed (2002)/Subbed (2002).mkv')])
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=4', '-f', 'lavfi', '-i', 'sine=300:d=4', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=none:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc', '-pix_fmt', 'yuv420p10le', '-color_primaries', 'bt2020', '-color_trc', 'smpte2084', '-colorspace', 'bt2020nc', '-c:a', 'aac', join(films, 'Bright (2003)/Bright (2003).mkv')])
     symlinkSync(fileURLToPath(new URL('chip.sh', import.meta.url)), join(chip, 'bin/ffmpeg')); says('works')
     const s = await Server.fresh({ env: { CHIP: chip, PATH: `${join(chip, 'bin')}:${process.env.PATH}` } })
     try {
-      await finishSetup(s.url); const api = await new Api(s.url).as('chip'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the film', async () => (await api.movies()).Items.some(i => i.RunTimeTicks > 0)); const { Id } = (await api.movies()).Items[0]
+      await finishSetup(s.url); const api = await new Api(s.url).as('chip'); await addLibrary(api, 'Films', 'movies', films); await scan(api, 'the films', async () => (await api.movies()).Items.filter(i => i.RunTimeTicks > 0).length === 3)
+      const byName = n => api.movies().then(r => r.Items.find(i => i.Name.startsWith(n)).Id), Id = await byName('Stairs'), subId = await byName('Subbed'), hdrId = await byName('Bright')
       for (const [mode, used] of [['off', ['software']], ['works', ['chip']], ['refuses', ['chip', 'software']], ['stops', ['chip', 'software']], ['hangs', ['chip', 'software']]]) {
         // It is off until somebody turns it on.
         if (mode === 'works') { const at = '/System/Configuration/encoding', now = (await api.get(at)).json; assert.equal((await api.post(at, { ...now, HardwareAccelerationType: 'vaapi', VaapiDevice: join(chip, 'renderD128') })).status, 204) }
@@ -448,6 +459,22 @@ describe('hard days', { concurrency: false }, () => {
         const light = [...execFileSync('ffmpeg', ['-v', 'quiet', '-i', film, '-vf', 'scale=1:1,format=yuv420p,extractplanes=y', '-f', 'rawvideo', '-'])], seconds = light.map(v => Math.round((v - 30) / 15))
         assert.ok(light.length >= 298 && light.length <= 302, `${mode}: ${light.length} pictures`); assert.ok(seconds.every((v, i) => Math.abs(v - Math.floor(i / 25)) <= (i % 25 < 2 || i % 25 > 22 ? 1 : 0)), `${mode}: ${seconds}`)
         assert.deepEqual(readFileSync(join(chip, 'log'), 'utf8').trim().split('\n'), used, mode); assert.equal(/graphics chip .* failed/.test(s.log), !['off', 'works'].includes(mode), `${mode}: ${s.log}`)
+      }
+      // Drawn-in picture subtitles use overlay_vaapi, and fall back to software when the chip refuses.
+      for (const [mode, used] of [['works', ['chip-overlay']], ['refuses', ['chip-overlay', 'software']]]) {
+        says(mode); writeFileSync(join(chip, 'log'), ''); s.log = ''
+        const { json } = await api.post(`/Items/${subId}/PlaybackInfo?userId=${api.userId}`, { AllowVideoStreamCopy: false, SubtitleStreamIndex: 2, DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }], SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }] } })
+        const list = new URL(json.MediaSources[0].TranscodingUrl.replace('master', 'main'), s.url), pieces = (await (await fetch(list)).text()).split('\n').filter(l => l && !l.startsWith('#'))
+        for (const p of pieces) assert.equal((await fetch(new URL(p, list))).status, 200, `sub ${mode}`)
+        assert.deepEqual(readFileSync(join(chip, 'log'), 'utf8').trim().split('\n'), used, `sub ${mode}`)
+      }
+      // HDR tries Vulkan libplacebo, steps down to hybrid VA-API + software LUT when Vulkan fails (and remembers it), then falls back to software.
+      for (const [mode, used] of [['works', ['vulkan']], ['novulkan', ['vulkan', 'hybrid']], ['refuses', ['hybrid', 'software']]]) {
+        says(mode); writeFileSync(join(chip, 'log'), ''); s.log = ''
+        const { json } = await api.post(`/Items/${hdrId}/PlaybackInfo?userId=${api.userId}`, { AllowVideoStreamCopy: false, DeviceProfile: { DirectPlayProfiles: [], TranscodingProfiles: [{ Container: 'ts', Type: 'Video', Protocol: 'hls', Context: 'Streaming', VideoCodec: 'h264', AudioCodec: 'aac' }] } })
+        const list = new URL(json.MediaSources[0].TranscodingUrl.replace('master', 'main'), s.url), pieces = (await (await fetch(list)).text()).split('\n').filter(l => l && !l.startsWith('#'))
+        for (const p of pieces) assert.equal((await fetch(new URL(p, list))).status, 200, `hdr ${mode}`)
+        assert.deepEqual(readFileSync(join(chip, 'log'), 'utf8').trim().split('\n'), used, `hdr ${mode}`)
       }
     } finally { await s.close(); rmSync(chip, { recursive: true, force: true }) }
   })
