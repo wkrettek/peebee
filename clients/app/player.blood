@@ -193,8 +193,13 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
 }
 
 
+/// Said to a Jellyfin for "Original". Without a limit it takes 8 Mbit/s for one, and converts whatever is above.
+const NO_LIMIT: i64 = 1_000_000_000
 /// The quality that somebody chose, for the server.
-fn App.most(a: App) -> str { if !a.player.song && a.likes.quality > 0 { ",\"MaxStreamingBitrate\":${a.likes.quality}" } else { "" } }
+fn App.most(a: App) -> str {
+    if a.player.song || a.likes.quality <= 0 && a.ours { return "" }
+    ",\"MaxStreamingBitrate\":${if a.likes.quality > 0 { a.likes.quality } else { NO_LIMIT }}"
+}
 /// Asks the server how to play the film on this device.
 fn App.ask_stream(mut a: App) {
     if !a.player.open { return }
