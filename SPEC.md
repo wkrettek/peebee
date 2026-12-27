@@ -1028,7 +1028,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-53 | The browser's Back does what "Back" does, on every screen and out of the player, and Forward undoes it. "Back" in the app also goes back in the browser, so the two never disagree. |
 | APP-54 | Reloading stays on the same library or page, with Back as before. In the player it leads to the film's page, which offers to resume at the last jump even if the server has yet to answer the first. |
 | APP-55 | Each library and page has an address of its own, which can be kept as a bookmark. |
-| APP-56 | On a touch screen, a list follows the finger, and glides on after a flick until it is touched again. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
+| APP-56 | On a touch screen, a list follows the finger and glides on after even a short flick until it is touched again. A finger held still before lifting leaves the list where it is. Only a tap opens something: neither a swipe nor the touch that stops a gliding list does. |
 | APP-57 | In the player, a tap brings the controls back. |
 | APP-58 | The first empty box has the focus when a screen that asks who you are opens. After a wrong password the password box has the focus, also on returning to a saved server. In a box, Enter goes on to an empty password, and otherwise signs in. On a button, Enter presses that button, also on the welcome screen. |
 | APP-59 | After signing in you are where you wanted to be: at the page whose address you opened, or where you were when the sign-in ended. Someone else who signs in there starts at Home, and so does everyone after "Sign out". |
