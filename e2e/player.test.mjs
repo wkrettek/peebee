@@ -185,10 +185,14 @@ test('APP-5871 going on from Home while the server is slow', { timeout: 90000 },
     await api.watchTo(it.Id, 40); await app.click('Back', 'button'); await app.see('Resume Again', { role: 'button' }); await until('its start is kept', () => files() > was, 15000); await sleep(300) // sleep: it is put away
     door.always({ late: 60000 }); door.lag(/PlaybackInfo/i, 3000); door.told.length = 0; const { x, y, w, h } = await app.see('Resume Again', { role: 'button' }); eye.seen.length = 0
     const at = await eye.press(`move ${Math.round(x + w / 2)} ${Math.round(y + h / 2)}`, 'click'); await until('the first picture', () => seen().length > 0, 3000); assert.ok(seen()[0].t - at < 500, `it came ${(seen()[0].t - at).toFixed(0)} ms after Resume`)
-    const first = t.numbers[due(t.times, 40)], full = t.numbers[key(t.keys, due(t.times, 40))]; assert.ok(seen()[0].top >= full && seen()[0].top < first + 3, `it goes on with ${seen()[0].top}, not ${full} to ${first}`); assert.equal(door.told.length, 0, 'the server doesn\'t know its number yet')
-    // The answer comes, and nobody sees it. From then on the server hears of it.
-    await until('the server hears of it', () => door.told.some(x => JSON.parse(x.body).PlaySessionId), 8000); door.always({}); await door.shut(); await door.open(); await until('it plays on', () => seen().at(-1).top > first + 13 * 24, 15000)
+    const first = t.numbers[due(t.times, 40)], full = t.numbers[key(t.keys, due(t.times, 40))]; assert.ok(seen()[0].top >= full && seen()[0].top < first + 3, `it goes on with ${seen()[0].top}, not ${full} to ${first}`); assert.ok(!door.told.some(x => JSON.parse(x.body).PlaySessionId), 'the server has answered already')
+    // The answer comes, and nobody sees it.
+    await until('four seconds of it', () => seen().at(-1).top > first + 4 * 24, 8000); door.always({}); await door.shut(); await door.open(); await until('the server hears its number', () => door.told.some(x => JSON.parse(x.body).PlaySessionId), 20000); await until('it plays on', () => seen().at(-1).top > first + 13 * 24, 15000)
     const tops = seen().map(s => s.top), gaps = seen().slice(1).map((s, i) => s.t - seen()[i].t); assert.ok(tops.every((v, i) => !i || v > tops[i - 1]), 'in their order'); assert.ok(Math.max(...gaps.slice(5)) < 200, `it stood for ${Math.max(...gaps).toFixed(0)} ms`)
+    // Closed before the answer, its place is kept all the same.
+    const place = async () => (await api.movies()).Items.find(i => i.Id === it.Id).UserData.PlaybackPositionTicks / 1e7
+    await app.key('Escape'); await app.see('Resume Again', { role: 'button' }); await until('its new place', async () => await place() > 50, 5000); const left = await place(); door.lag(/PlaybackInfo/i, 15000); door.told.length = 0; eye.seen.length = 0
+    await app.click('Resume Again', 'button'); await until('two seconds of it', () => seen().length > 48, 8000); await app.key('Escape'); await until('its last place', async () => await place() > left + 1, 5000); assert.ok(!door.told.some(x => JSON.parse(x.body).PlaySessionId), 'the server had answered')
   } finally { door.lag(null); door.always({}); await door.open(); await app.key('Escape'); await app.see('Resume Again', { role: 'button', ms: 1500 }).catch(() => app.key('Escape')); await app.click('Films', 'button'); await app.see(named(FILMS[0]), { role: 'button' }); await api.watched(it.Id, false); await api.post('/System/Configuration', usual) }
 })
 

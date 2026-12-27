@@ -191,7 +191,7 @@ fn App.open_film(mut a: App, i: Item, from: f64) {
         a.player.source = a.usual.source.clone()
         a.player.wish = a.usual.sound
     }
-    // The server's own answer comes behind it, with the number under which it wants to hear of this.
+    // The server's own answer comes behind it. Until then it hears of this without its number, so that the place is never lost.
     let early = a.host.readies && a.start_known()
     a.ask_stream()
     a.player.early = early
@@ -477,8 +477,6 @@ fn App.media(mut a: App, now: Playback, at: f64) {
 fn App.tell(mut a: App) {
     if !a.player.open { return }
     if a.player.waiting { return }
-    // The server hasn't said yet under which number.
-    if a.player.early { return }
     let path = if !a.player.told {
         // Paused before it began, it isn't playing yet. But someone may jump then, and leave.
         let moved = a.player.at - a.player.told_at
