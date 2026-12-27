@@ -1900,7 +1900,7 @@ const manyFilms = fn => async () => {
 }
 const focused = async () => (await app.controls()).find(c => c.focused && c.role !== 'application')
 scenario('APP-33 the Tab key reaches all of a long list, and Back returns to where you were', manyFilms(async () => {
-  await library('Documentaries'); await tabTo('Film 1')
+  await library('Documentaries'); await app.see('Film 1', { role: 'button' }); await tabTo('Film 1')
   for (let i = 2; i <= 45; i++) {
     await app.key('tab'); const c = await until(`the focus on Film ${i}`, async () => { const c = await focused(); return c?.name === `Film ${i}` && c }, 3000), { height } = await app.size()
     assert.ok(c.y + c.h / 2 > 0 && c.y + c.h / 2 < height, `Film ${i} is at ${c.y}, in a window ${height} high`)
@@ -1944,7 +1944,7 @@ scenario('APP-36 the arrow keys move through a list, and End and Home scroll it'
     await app.key(key); const { height } = await app.size()
     await until(`the focus on ${name}, in the window, after ${key}`, async () => { const c = await focused(); return c?.name === name && c.y + c.h / 2 > 0 && c.y + c.h / 2 < height }, 5000)
   }
-  await library('Documentaries'); await tabTo('Film 1')
+  await library('Documentaries'); await app.see('Film 1', { role: 'button' }); await tabTo('Film 1')
   const at = (await app.controls()).filter(c => /^Film \d/.test(c.name) && c.role === 'button'), across = at.filter(c => Math.abs(c.y - at[0].y) < 5).length
   assert.ok(across > 1 && across < 23, `${across} beside each other`)
   await on('right', 'Film 2'); await on('down', `Film ${2 + across}`); await on('down', `Film ${2 + 2 * across}`); await on('up', `Film ${2 + across}`); await on('left', `Film ${1 + across}`)
