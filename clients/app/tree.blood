@@ -72,7 +72,7 @@ test "the sign-in screen reads out its boxes and never the password" {
     assert first.any({ s => s.role == "heading" && s.name == "Choose a server" })
     assert first.any({ s => s.role == "button" && s.name == "Add server" })
     assert !first.any({ s => s.role == "textbox" })
-    press(mut a, .AddServer)
+    let _ = on(mut a, .AddServer, ui.Cmds.new<Msg>())
     w.invalidate()
     a.pass.set("hunter2")
     let _ = w.step_with(a, mut sh, ui.OutlineText {}, draw)
