@@ -171,7 +171,7 @@ fc307f565f29e31f TRACK-5 what was chosen last
 4dfa5e9990b5520e DIFF-773 remembering one of the two
 2b0c9495920d49a1 TRACK-6 TRACK-7 what an app asks for
 b9c3b584176d7a86 DIFF-771 a subtitle file that comes later
-5798163ec088bed7 AUTH-12 no sign-in or password in the log or in a program's arguments
+2ce82e422076e684 AUTH-12 no sign-in or password in the log or in a program's arguments
 3b0e0c015f67a68c DIFF-1184 who may read the database
 295646307923d0bb WATCH-1 marking watched sticks and clears the resume point
 dd11a39cb946f8fc WATCH-1 marking a show marks its episodes
