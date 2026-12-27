@@ -227,6 +227,7 @@ The clients are a separate workspace. Run `blood` from `clients/`, and build wit
 |---|---|
 | `main.blood` | the options, the window and its loop |
 | `net.blood` | requests, made on four other threads that wake the window when an answer is in, and looking for servers |
+| `talk.blood` (native) | our own protocol: one thread that has the socket, and what goes by HTTP all the same |
 | `poster.blood` | fetching pictures and making them the right size |
 | `keep.blood` | the saved sign-in and device id, in `~/.config/peebee`, readable by this user only |
 | `film.blood` | the player in the window: what the core decides, the helper decodes and the screen shows, by the film's clock |

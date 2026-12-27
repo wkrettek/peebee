@@ -12,7 +12,9 @@ struct Mouth {
     /// Somebody would have used it, or a server just offered it.
     wanted: bool = false,
     /// Open, for `server` and `auth`.
-    up: bool = false, asks: Vec<peebee.app.Do> = [], over: bool = false
+    up: bool = false, asks: Vec<peebee.app.Do> = [], over: bool = false,
+    /// Which requests go by HTTP, because the server wouldn't answer them here.
+    not_here: Vec<u64> = []
 }
 
 /// A server said that it speaks it.
@@ -30,8 +32,9 @@ fn offered(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, bell: std.os.Fd, serve
 
 /// Whether the socket takes this over. If it is closed, it is opened for the next one.
 fn taken_over(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, bell: std.os.Fd, d: peebee.app.Do) -> bool needs { std.sys.Net } {
-    let .Fetch { method, url, auth, body, .. } = d else { return false }
+    let .Fetch { id, method, url, auth, body, .. } = d else { return false }
     let (ring, taken) = std.sync.Shared.with_mutex(mouth) { mut m =>
+        if m.not_here.find_index({ n => n == id }) is .Some(i) { let _ = try m.not_here.remove(i); return (false, false) }
         if m.server.is_empty() || m.auth != auth || !url.starts_with(m.server) || !can_ask(method, url[m.server.len()..], body) { return (false, false) }
         if m.up { m.asks.push(d.clone()) } else { m.wanted = true }
         (true, m.up)
@@ -43,8 +46,13 @@ fn taken_over(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, bell: std.os.Fd, d:
 /// Saves asking in vain. The server has the last word: what it doesn't answer this way goes by HTTP after all.
 priv fn can_ask(method: str, path: str, body: str) -> bool {
     let first = path.split("?")[0].split("/")
-    let known = first.len() > 1 && first[1] is "UserViews" | "Items" | "UserItems" | "Shows" | "Genres" | "Playlists" | "Users" | "UserPlayedItems" | "UserFavoriteItems" | "Sessions"
-    known && number_of(method) > 0 && path.len() <= LONGEST_PATH && body.len() < LONGEST_BODY && !(first[first.len() - 1] is "PlaybackInfo" | "Logout" | "AuthenticateByName")
+    let known = first.len() > 1 && match method {
+        "GET" => first[1] is "UserViews" | "Items" | "UserItems" | "Shows" | "Genres" | "Playlists" | "Users"
+        "POST" => first[1] is "UserItems" | "UserPlayedItems" | "UserFavoriteItems" || path.starts_with("/Sessions/Playing")
+        "DELETE" => first[1] is "UserPlayedItems" | "UserFavoriteItems"
+        _ => false
+    }
+    known && path.len() <= LONGEST_PATH && body.len() < LONGEST_BODY
 }
 priv const LONGEST_PATH: u64 = 8192
 priv const LONGEST_BODY: u64 = 1000000
@@ -192,7 +200,7 @@ priv fn converse(mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, ear: std.os.Fd, 
                             std.sync.Shared.with_mutex(mouth, { mut m => if m.server == server && m.auth == auth { m.up = true; m.wanted = false } })
                             continue
                         }
-                        used += hear(b, mut open, line, desk, ring)?
+                        used += hear(b, mut open, mouth, line, desk, ring)?
                     }
                     .Message(.Text(_)) => fail Broken.Broken
                     _ => ()
@@ -245,7 +253,7 @@ priv fn word(kind: u8, n: u32) -> std.bytes.Bytes {
 }
 
 /// A part of an answer. How many bytes of the room it used.
-priv fn hear(b: [u8], mut open: Vec<Open>, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd) -> u64 needs { std.sys.Process, std.sys.Net } fails { Broken } {
+priv fn hear(b: [u8], mut open: Vec<Open>, mouth: std.sync.Shared<std.sync.Mutex<Mouth>>, line: std.sync.Channel<peebee.app.Do>, desk: std.sync.Shared<std.sync.Mutex<Desk>>, ring: std.os.Fd) -> u64 needs { std.sys.Process, std.sys.Net } fails { Broken } {
     if b.len() < 6 || b[0] != 3 { fail Broken.Broken }
     let number = b[1].to_u32() | b[2].to_u32() << 8 | b[3].to_u32() << 16 | b[4].to_u32() << 24
     let (first, last) = (b[5] & 1 != 0, b[5] & 2 != 0)
@@ -263,7 +271,11 @@ priv fn hear(b: [u8], mut open: Vec<Open>, line: std.sync.Channel<peebee.app.Do>
     if open[i].text.len() > LONGEST_ANSWER { fail Broken.Broken }
     if !last { return size }
     let o = open.remove(i) ?? return size
-    if o.status == 421 { by_http(line, o.what, desk, ring); return size }
+    if o.status == 421 {
+        if o.what is .Fetch { id, .. } { std.sync.Shared.with_mutex(mouth, { mut m => m.not_here.push(id) }) }
+        by_http(line, o.what, desk, ring)
+        return size
+    }
     let text = if o.packed { std.compress.gzip.decompress(o.text.view_of(), LONGEST_ANSWER) catch { _ => { open.push(move o); fail Broken.Broken } } } else { std.bytes.Bytes.into_vec(std.mem.take(mut o.text)) }
     answered(o.what, o.status, std.text.from_utf8_lossy(text.view_of()), desk, ring)
     size

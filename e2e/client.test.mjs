@@ -17,6 +17,14 @@ import { screenSaver } from './saver.mjs'
 let server, api, door, person, app
 /// A proxy between client and server, so tests can cut the connection or see what passes.
 class Door {
+  /// As a proxy whose server is gone. A socket ends with that too.
+  set lost(is) { this.gone = is; if (is) this.line?.destroy() }
+  get lost() { return this.gone }
+  /// Only what goes by HTTP can be held, so what is asked by a socket of ours has to go that way.
+  set held(what) { this.holds = what; if (what) this.line?.destroy() }
+  get held() { return this.holds }
+  set holdReply(what) { this.holdsReply = what; if (what) this.line?.destroy() }
+  get holdReply() { return this.holdsReply }
   static async open(target, port = 0) {
     const d = new Door(); d.shut = false; d.log = []; d.queue = []; d.sockets = new Set(); d.met = d.far = 0
     d.http = createServer((req, res) => {
@@ -52,7 +60,7 @@ class Door {
     })
     // A socket passes as it is. Only our own protocol's are counted.
     d.http.on('upgrade', (req, near, first) => {
-      if (d.shut) return near.destroy()
+      if (d.shut || d.lost) return near.destroy()
       const u = new URL(target), up = request({ host: u.hostname, port: u.port, path: req.url, headers: req.headers }), ours = /peebee/.test(req.headers['sec-websocket-protocol'])
       up.on('error', () => near.destroy()); up.on('response', r => { near.end(`HTTP/1.1 ${r.statusCode} No\r\nContent-Length: 0\r\n\r\n`); r.resume() })
       up.on('upgrade', (r, far, rest) => {
