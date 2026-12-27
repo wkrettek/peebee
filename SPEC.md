@@ -950,6 +950,7 @@ The warning about privacy comes with that choice (see "Who can see what").
 | APP-5302 | Without a line a report is kept, and sent once with the next start, under the same number, so that it can't become two. If the server can't send it itself, GitHub's page opens in the browser with everything filled in. Nothing else is ever opened. |
 | APP-5303 | When the Linux app has ended by itself, it offers a report at the next start, once. |
 | APP-5304 | An administrator can give the server a GitHub token there, change it and take it away, so that it sends reports by itself. The box shows dots, the app forgets the token at once, and nobody else has that button. |
+| APP-5305 | At a Jellyfin, the app makes the preview and opens a filled-in GitHub ticket itself. The person submits it there. The server gets neither the report nor a token, and only ticking the box adds details about the app. |
 | APP-1190 | A recording from television, or a DVD, fills the window as far as its shape allows, and moving things in it have no ragged edges. |
 | APP-1191 | A film that says it has to be turned, as phones save them, is upright in our own player. |
 | APP-4790 | Without a Vulkan driver the Linux app says that it needs one, and ends. It doesn't crash. |
@@ -1032,6 +1033,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-5320 | Home begins with what there is to watch. All that isn't watching is behind one button there, "Settings": changing the password and signing out, and for administrators the people, a new library and the plugins. |
 | APP-1750 | In a browser that refuses to store anything, as with strict settings or in some private windows, everything works until the page is closed or loaded again. Then it asks you to sign in. |
 | APP-1970 | A jump in a recording from television shows the place it went to, though the file has no index to find it by. |
+| APP-5160 | A film in several files (VER-7) plays them one after the other, in one go, also within a list, and a full screen stays full. Its page has a button for each later part, "Play part 2", or "Resume part 2 from 1:00" for whoever stopped in it. |
 | APP-3490 | After a jump, our own player shows exactly the picture that belongs to the new time, in any kind of film. Until it comes, one from the nearest full picture before it may show, and none from anywhere else. |
 | APP-3491 | Of many jumps in a hurry, the last one counts in our own player. Once a picture of it was there, none of an earlier jump comes. |
 | APP-3492 | While an arrow key is held, the picture of our own player moves along, also when each jump takes longer than the key needs to come again. Once it is let go, the picture of the last place comes. |

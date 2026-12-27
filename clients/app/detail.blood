@@ -203,7 +203,25 @@ fn actions(a: App, i: Item, room: f32, wide: bool, t: ui.Theme, mut v: ui.View<M
             } else if room < 440.0 { v.col("lost", ui.Box { gap: 8.0, align: .Center }) { mut v => way_back(l, t, mut v) } }
             else { v.row("lost", ui.Box { gap: BESIDE, align: .Center }) { mut v => way_back(l, t, mut v) } }
         }
+        if a.shelf("parts/${i.id}") is .Some(s) { parts(s.items, room, wide, mut v) }
         library_buttons(i, room, wide, mut v)
+    }
+}
+
+/// The other files of a film that is in several. Each goes on from its own place.
+fn parts(all: Vec<Item>, room: f32, wide: bool, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = []
+    for n in 0..all.len() { labels.push(if all[n].position > 0 { "Resume part ${n + 2} from ${clock(all[n].position)}" } else { "Play part ${n + 2}" }) }
+    let rows = action_rows(mut v, labels, room, !wide)
+    v.col("parts", ui.Box { gap: 8.0 }) { mut v =>
+        for row in rows {
+            v.row_ix(row.first, ui.Box { gap: row.gap }) { mut v =>
+                for n in 0..row.widths.len() {
+                    let i = all[row.first + n]
+                    action_button(mut v, i.id, labels[row.first + n], .Fixed(row.widths[n]), if wide { TALL } else { 44.0 }, .Quiet, .Play { id: i.id.clone(), from: i.position })
+                }
+            }
+        }
     }
 }
 
