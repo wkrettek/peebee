@@ -655,8 +655,13 @@ describe('libraries and browsing', 60000, ({ test, before }) => {
     assert.equal((await api.get(`/Shows/${(await api.movie('Red Tide')).Id}/Episodes?userId=${api.userId}`)).status, 404)
   })
   test('SHOW-2 episodes of one season', async () => {
-    const seasons = (await api.get(`/Shows/${(await api.show()).Id}/Seasons?userId=${api.userId}`)).json.Items
+    const show = (await api.show()).Id, seasons = (await api.get(`/Shows/${show}/Seasons?userId=${api.userId}`)).json.Items
     assert.deepEqual((await api.episodes(`seasonId=${seasons[1].Id}`)).map(e => [e.ParentIndexNumber, e.IndexNumber]), [[2, 1]])
+    const episodes = await api.episodes(), children = async id => (await api.items(`parentId=${id}`)).Items.map(i => i.Id)
+    assert.deepEqual(await children(show), seasons.map(s => s.Id))
+    assert.deepEqual(await children(seasons[0].Id), episodes.slice(0, 2).map(e => e.Id))
+    const page = await api.items(`parentId=${show}&recursive=true&includeItemTypes=Episode&sortBy=ParentIndexNumber,IndexNumber&startIndex=1&limit=1`)
+    assert.deepEqual([page.TotalRecordCount, page.Items.map(i => i.Id)], [3, [episodes[1].Id]])
   })
   test('IMG-1 a poster beside the film is its image, with no sign-in', async () => {
     const m = await api.movie('Red Tide'); assert.ok(m.ImageTags.Primary)

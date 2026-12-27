@@ -498,7 +498,7 @@ An administrator sets them for each user with `/Users/ID/Policy`, as in Jellyfin
 | ID | Behaviour |
 |---|---|
 | SHOW-1 | Seasons and episodes come back in order, numbered from the file names (`S01E02`). |
-| SHOW-2 | Episodes can be limited to one season. |
+| SHOW-2 | A show's direct children are its seasons, and a season's are its episodes. Episodes can be limited to one season. |
 | SHOW-3 | A show and a season count their unwatched episodes, and are watched when that reaches 0. |
 | SHOW-4 | "Next up" gives the episode after the last one watched, across seasons. |
 | SHOW-5 | "Next up" leaves out shows nobody has started and shows that are finished. Asked about one show that nobody has started, it gives the first episode. |
