@@ -1162,7 +1162,10 @@ scenario('APP-30 the keyboard is enough', async () => {
     return !selected.equals(crop(b))
   }, 3000)
   // Home shows it too, so first be sure that this is the library.
-  await tabTo('Movies'); await app.key('enter'); await app.see('Movies', { role: 'heading' }); await app.see('Red Tide', { role: 'button' }); await tabTo('Red Tide'); await app.key('enter')
+  await tabTo('Movies'); await app.key('enter'); await app.see('Movies', { role: 'heading' }); await app.see('Red Tide', { role: 'button' }); const card = await tabTo('Red Tide')
+  // A poster covers what is behind it, so its edge has to light up.
+  await until('a light edge around the poster', async () => { await app.screenshot(b); return execFileSync('ffmpeg', ['-v', 'error', '-i', b, '-vf', `crop=1:40:${Math.round(card.x + 1)}:${Math.round(card.y + card.h / 2)},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])[0] > 200 }, 3000)
+  await app.key('enter')
   await app.see('Play', { role: 'button' }); await tabTo('Play'); await app.key('enter'); await app.see('Pause', { role: 'button', ms: 20000 }); await shows('Red Tide')
 })
 scenario('APP-31 every control has a name and a role', async () => {
