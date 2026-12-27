@@ -1077,7 +1077,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3506 | What the chip can't do, or fails at, the processor does from the same place on, for the rest of the film. No jump is lost, nothing is shown wrong, and a film that plays goes on with the very next picture. |
 | APP-3507 | A driver that crashes or hangs costs one helper, within 2 s. The film goes on at the same place without the chip. |
 | APP-3508 | A driver can't start a program, reach the network or change a file. |
-| APP-150 | If the browser can't get the web client's app, the page says that Peebee could not start, and why, instead of staying empty. |
+| APP-150 | Peebee sends the web client's app with Brotli to a browser that asks for it, or gzip if preferred, or plain. If the browser can't get the app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 For a visible exact jump the Linux film helper may send a clean key picture
 before the requested time, while it decodes the final picture. The key picture

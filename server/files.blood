@@ -93,7 +93,15 @@ pub fn web(a: peebee.Ask, req: http.Request, folder: str) -> Option<peebee.Answe
     let path = "$folder/$name"
     // The names stay the same when the client is updated, so a browser asks each time whether its copy is current.
     let more = "Cache-Control: no-cache\r\nVary: Accept-Encoding\r\n"
-    if wants_gzip(req.header("Accept-Encoding") ?? "") && (std.sys.Fs.exists("$path.gz") ?? false) {
+    let accepted = req.header("Accept-Encoding") ?? ""
+    let gzip = weight(accepted, "gzip")
+    if name.ends_with(".wasm") {
+        let br = weight(accepted, "br")
+        if br > 0.0 && br >= gzip && (std.sys.Fs.exists("$path.br") ?? false) {
+            return .Some(.File(Sending { path: "$path.br", mime: kind_of(name), more: "${more}Content-Encoding: br\r\n", open: true }))
+        }
+    }
+    if gzip > 0.0 && (std.sys.Fs.exists("$path.gz") ?? false) {
         return .Some(.File(Sending { path: "$path.gz", mime: kind_of(name), more: "${more}Content-Encoding: gzip\r\n", open: true }))
     }
     .Some(.File(Sending { path, mime: kind_of(name), more, open: true }))
@@ -110,17 +118,20 @@ pub fn packed(move r: http.Response, req: http.Request) -> http.Response {
     r.with_header("Content-Encoding", "gzip")
 }
 
-pub fn wants_gzip(accepted: str) -> bool {
+pub fn wants_gzip(accepted: str) -> bool { weight(accepted, "gzip") > 0.0 }
+
+/// The browser can give each encoding a weight. No weight means 1, zero means never.
+fn weight(accepted: str, coding: str) -> f64 {
     for one in accepted.split(",") {
         let parts = one.split(";")
-        if !parts[0].trim().eq_ignore_ascii_case("gzip") { continue }
-        if parts.len() == 1 { return true }
-        // `q=0` and `q=0.000` mean "not this one".
-        let weight: [u8] = parts[1].trim()
-        for i in 2..weight.len() { if weight[i] >= '1' && weight[i] <= '9' { return true } }
-        return false
+        if !parts[0].trim().eq_ignore_ascii_case(coding) { continue }
+        if parts.len() == 1 { return 1.0 }
+        let q = parts[1].split("=")
+        if q.len() != 2 || !q[0].trim().eq_ignore_ascii_case("q") { return 0.0 }
+        let n = std.num.parse_f64(q[1].trim()) ?? 0.0
+        return if n <= 1.0 { n } else { 0.0 }
     }
-    false
+    0.0
 }
 
 /// What a file is, by its name.
