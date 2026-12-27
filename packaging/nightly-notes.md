@@ -1,5 +1,5 @@
-The newest Peebee, straight from `main`. It works, and it has bugs that we don't know yet. **Tell us what is wrong:**
-[open an issue](https://github.com/wkrettek/peebee/issues/new) and say which nightly, what you did, what came, and which film it was
+The newest Peebee, straight from `main`. It works, and it has bugs that we don't know yet. Press **F8** or choose
+**Give feedback** to tell us what happened or suggest an idea. You can also [open an issue](https://github.com/wkrettek/peebee/issues/new) and say which nightly, what you did, what came, and which film it was
 (its kind, not its name). If it is the server, add what `sudo /opt/peebee/peebee --report` prints. It names no films,
 folders or people, and sends nothing.
 

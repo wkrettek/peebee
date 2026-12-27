@@ -2508,6 +2508,7 @@ describe('reports from the app', 60000, ({ test, before, after }) => {
 
   test('SYS-5302 SYS-5303 without a token, and giving one', { skip: TARGET !== 'peebee' }, async () => {
     assert.deepEqual((await bob.get(R)).json, { On: true, To: 'wkrettek/peebee', Token: false })
+    assert.equal((await bob.post(`${R}/Preview`, report({ Text: '' }))).json.Title, 'Feedback')
     const a = await send(report({ Text: 'Two lines\nof it & more' })), u = new URL(a.Url); assert.deepEqual([a.State, a.Copy, u.origin + u.pathname, u.searchParams.get('title'), u.searchParams.get('body'), u.searchParams.get('labels')], ['Open', false, 'https://github.com/wkrettek/peebee/issues/new', 'Two lines', a.Text, 'from the app'])
     const long = await send(report({ Text: 'ä'.repeat(3000) })); assert.equal(long.Copy, true); assert.ok(long.Url.length < 8000 && long.Text.includes('ä'.repeat(3000)))
     const give = async (v, who = admin) => (await who.post(`${R}/Settings`, v)).status

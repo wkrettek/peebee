@@ -94,9 +94,10 @@ after the equals sign, it now reads `PEEBEE_OPTIONS=--public`. Keep any other op
 Run `sudo systemctl restart peebee`. On another device at home, use the server's name or IP address and the
 port the installer printed, for example `http://192.168.1.20:8096`. Sign in with the account you made.
 
-## Something is wrong?
+## Give feedback
 
-Please [tell us](https://github.com/wkrettek/peebee/issues/new) what you did and what came. This prints what helps to find it:
+Choose **Give feedback** in Settings or press **F8** to suggest an idea or report a problem.
+You can also [open an issue](https://github.com/wkrettek/peebee/issues/new). For server problems, this prints a diagnostic report.
 
 ```sh
 sudo /opt/peebee/peebee --report

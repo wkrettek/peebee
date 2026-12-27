@@ -286,9 +286,12 @@ unset('APP-1230 someone else made the account', async s => {
 })
 scenario('APP-5320 Home begins with what there is to watch', async () => {
   // Whether faults can be reported is known a little later. Nobody may press the wrong button because of it.
-  door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see('Something is wrong', { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
+  door.hold(/\/Peebee\/Report$/); await home(); const before = await app.see('Settings', { role: 'button' }); door.open(); await app.see(FEEDBACK, { role: 'button' }); assert.equal((await app.see('Settings', { role: 'button' })).x, before.x)
   for (const n of ['People', 'Add library', 'Plugins', 'Change password', 'Sign out']) assert.equal(await app.find(n, 'button'), undefined, n)
   await settings(); for (const n of ['People', 'Add library', 'Plugins', 'Change password', 'Sign out']) await app.see(n, { role: 'button' }); await app.see(`Signed in as ${USER}`)
+  if (CLIENT === 'web') await app.resize(360, 640)
+  await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click('Cancel', 'button')
+  if (CLIENT === 'web') await app.resize(1280, 720)
   // Back leads through it, and not past it.
   await app.click('People', 'button'); await app.see('People', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Settings', { role: 'heading' }); await app.click('Back', 'button'); await app.see('Home', { role: 'heading' })
 })
@@ -815,18 +818,24 @@ scenario('APP-34952 another sound track', async () => {
     if (CLIENT === 'web') await until('the stream with the one from before', () => door.log.slice(n).some(l => /AudioStreamIndex=2/.test(l)), 10000)
   } finally { await api.del('/Library/VirtualFolders?name=Tongues'); rmSync(dir, { recursive: true, force: true }) }
 })
-const WRONG = 'Something is wrong', wrong = async words => { await app.see('What went wrong?', { role: 'textbox' }); await until('the focus', async () => (await app.find('What went wrong?', 'textbox')).focused, 3000); if (words) await app.fill('What went wrong?', words) }
+const FEEDBACK = 'Give feedback', QUESTION = 'What happened, or what would you like?'
+async function feedbackForm(words) {
+  await app.see(FEEDBACK, { role: 'heading' })
+  await app.see(QUESTION, { role: 'textbox' })
+  await until('the focus', async () => (await app.find(QUESTION, 'textbox')).focused, 3000)
+  if (words) await app.fill(QUESTION, words)
+}
 scenario('APP-5300 a report in two presses and a sentence', async () => {
-  door.desk = { on: false, got: [] }; await home(); await app.see('Recently added'); assert.equal(await app.find(WRONG), undefined, 'they are switched off')
-  door.desk.on = true; app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await play('Long Drift'); await moves()
-  await app.click(WRONG, 'button'); await wrong('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); const pressed = Date.now(); await until('it is sent', () => door.desk.got.length, 5000); assert.ok(Date.now() - pressed < 1000, `it went out ${Date.now() - pressed} ms after the press`); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
+  door.desk = { on: false, got: [] }; await home(); await app.see('Recently added'); assert.equal(await app.find(FEEDBACK), undefined, 'they are switched off')
+  door.desk.on = true; app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await play('Long Drift'); await moves()
+  await app.click(FEEDBACK, 'button'); await feedbackForm('The picture jumped'); const n = door.log.length; await app.click('Send', 'button'); const pressed = Date.now(); await until('it is sent', () => door.desk.got.length, 5000); assert.ok(Date.now() - pressed < 1000, `it went out ${Date.now() - pressed} ms after the press`); await app.see('Sent, thank you', { role: 'heading' }); await app.see('It is number 7.')
   const [sent] = door.desk.got.map(b => JSON.parse(b)); assert.match(sent.Id, /^[0-9a-f]{32}$/); assert.deepEqual({ ...sent, Id: '' }, { Id: '', Text: 'The picture jumped', Details: false, App: { Build: '0.1.0' } }); assert.equal(door.desk.got.length, 1)
   await app.click('Close', 'button'); await app.see('Pause', { role: 'button' }); await moves(); assert.ok(door.log.slice(0, n).every(l => !/POST .*Report/.test(l)), 'nothing before the press')
   // Without the mouse, and with nothing to say.
-  await app.key('F8'); await wrong(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); await app.key('Escape'); await app.see('Pause', { role: 'button' }); assert.equal(JSON.parse(door.desk.got[1]).Text, '')
+  await app.key('F8'); await feedbackForm(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); await app.key('Escape'); await app.see('Pause', { role: 'button' }); assert.equal(JSON.parse(door.desk.got[1]).Text, '')
 })
 scenario('APP-5301 what a report has in it', async () => {
-  door.desk = { got: [] }; await home(); await play('Red Tide'); await app.click(WRONG, 'button'); await wrong('Look')
+  door.desk = { got: [] }; await home(); await play('Red Tide'); await app.click(FEEDBACK, 'button'); await feedbackForm('Look')
   await app.click('Show what is sent', 'button'); await app.see('This goes out'); assert.deepEqual(door.desk.got, []); const text = async () => (await app.text()).join(''); assert.ok(!/System/.test(await text()))
   await app.click('Add anonymous technical details'); await app.click('Show what is sent', 'button'); await until('the details', async () => /System/.test(await text()), 5000); await app.click('Send', 'button'); await app.see('Sent, thank you', { role: 'heading' })
   const [sent] = door.desk.got, { App, ...rest } = JSON.parse(sent); assert.equal(rest.Details, true); assert.equal(rest.ItemId, (await movie('Red Tide')).Id); assert.deepEqual(Object.keys(App), ['Name', 'Build', 'System', 'Screen', 'Driver', 'Page', 'Player', 'Method', 'Crash'])
@@ -834,10 +843,10 @@ scenario('APP-5301 what a report has in it', async () => {
   // A short name of a computer can be a part of a chip's.
   for (const secret of ['Red Tide', 'red tide', USER, ...hostname().length > 3 ? [hostname()] : [], door.url, new URL(door.url).host, api.token, person.home]) assert.ok(!sent.includes(secret), `${secret} is in ${sent}`)
   // It stays ticked.
-  await app.click('Close', 'button'); await app.click(WRONG, 'button'); await wrong(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); assert.equal(JSON.parse(door.desk.got[1]).Details, true)
+  await app.click('Close', 'button'); await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.key('enter'); await app.see('Sent, thank you', { role: 'heading' }); assert.equal(JSON.parse(door.desk.got[1]).Details, true)
 })
 scenario('APP-5302 a report that can\'t go out now', async () => {
-  const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(WRONG, 'button'); await wrong('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
+  const later = { State: 'Later', Url: 'https://github.com/someone/peebee/issues/new', Text: '' }; door.desk = { got: [], says: later }; await home(); await app.click(FEEDBACK, 'button'); await feedbackForm('Later then'); await app.click('Send', 'button'); await app.see('Kept, thank you', { role: 'heading' }); await app.click('Close', 'button')
   app = await person.reopen(); await until('the second try', () => door.desk.got.length === 2, 10000); delete door.desk.says; app = await person.reopen()
   // The third request can reach the server before the app has saved its answer.
   // Closing in that gap would correctly cause another try on the next start.
@@ -846,11 +855,11 @@ scenario('APP-5302 a report that can\'t go out now', async () => {
     const kept = CLIENT === 'web' ? await app.page.evaluate(() => localStorage.getItem('peebee.kept')) : readFileSync(join(person.home, 'config/peebee/likes.json'), 'utf8')
     return JSON.parse(kept).unsent.length === 0
   }, 10000)
-  assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
+  assert.equal(new Set(door.desk.got).size, 1, 'the same one'); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); await app.see('Movies', { role: 'button' }); await sleep(500); assert.equal(door.desk.got.length, 3) // sleep: long enough for one more
   // Only GitHub's page is opened.
   const what = await catchBrowser()
-  door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(WRONG, 'button'); await wrong('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
-  door.desk.says = { ...later, State: 'Open' }; await app.click(WRONG, 'button'); await wrong('Two'); await app.click('Send', 'button'); await app.see('Open GitHub', { role: 'button' }); await until('the page', async () => await what() === later.Url, 5000)
+  door.desk.says = { State: 'Open', Url: 'https://elsewhere.example/', Text: 'x' }; await app.click(FEEDBACK, 'button'); await feedbackForm('One'); await app.click('Send', 'button'); await app.see('Almost there', { role: 'heading' }); assert.equal(await app.find('Open GitHub'), undefined); await sleep(300); assert.equal(await what(), undefined); await app.click('Close', 'button') // sleep: long enough to open it
+  door.desk.says = { ...later, State: 'Open' }; await app.click(FEEDBACK, 'button'); await feedbackForm('Two'); await app.click('Send', 'button'); await app.see('Open GitHub', { role: 'button' }); await until('the page', async () => await what() === later.Url, 5000)
 })
 async function catchBrowser() {
   const opened = join(person.home, 'opened'); if (CLIENT === 'web') await app.page.evaluate(() => { window.open = u => { window.opened = u } }); const what = async () => CLIENT === 'web' ? await app.page.evaluate(() => window.opened) : existsSync(opened) ? readFileSync(opened, 'utf8').trim() : undefined
@@ -860,7 +869,7 @@ async function catchBrowser() {
 scenario('APP-5305 a GitHub draft at a Jellyfin stays on the device until Send', async () => {
   door.desk = TARGET === 'jellyfin' ? null : { missing: true }
   const what = await catchBrowser(), start = door.log.length, words = 'Jump & pause #2?'
-  await home(); await app.see(WRONG, { role: 'button' }); await app.key('F8'); await wrong(words)
+  await home(); await app.see(FEEDBACK, { role: 'button' }); await app.key('F8'); await feedbackForm(words)
   assert.equal(await app.find('Let the server send reports by itself'), undefined)
   await app.click('Show what is sent', 'button'); await app.see('Peebee app 0.1.0')
   assert.ok(!(await app.text()).join(' ').includes('Page:'))
@@ -873,20 +882,22 @@ scenario('APP-5305 a GitHub draft at a Jellyfin stays on the device until Send',
   assert.deepEqual([...url.searchParams], [['labels', 'from the app'], ['title', words], ['body', words + '\n\nPeebee app 0.1.0']])
   assert.deepEqual(door.log.slice(start).filter(l => l.includes('/Peebee/Report')), ['GET /Peebee/Report'])
   await app.click('Close', 'button'); await app.see('Movies', { role: 'button' })
+  await app.key('F8'); await feedbackForm(); await app.key('enter')
+  await until('the default title', async () => new URL(await what()).searchParams.get('title') === 'Feedback', 5000)
 })
 scenario('APP-5304 the server\'s token', async () => {
   const SET = 'Let the server send reports by itself', other = (await api.post('/Users/New', { Name: 'urchin', Password: 'Urchin-Pass' })).json; door.desk = { got: [] }
   try {
-    await home(); await app.click(WRONG, 'button'); await wrong(); await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
+    await home(); await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
     await app.click('Save', 'button'); await app.see('The server sends reports by itself now.'); assert.equal(door.desk.token, 'github_pat_11SECRET')
     await app.click('Change how reports are sent', 'button'); await app.click('Remove the token', 'button'); await app.see('The server has no token any more.'); assert.equal(door.desk.token, ''); await app.see(SET, { role: 'button' }); await app.click('Cancel', 'button')
-    await out(); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(WRONG, 'button'); await wrong(); assert.equal(await app.find(SET), undefined)
+    await out(); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(FEEDBACK, 'button'); await feedbackForm(); assert.equal(await app.find(SET), undefined)
   } finally { await api.del(`/Users/${other.Id}`) }
 })
 if (CLIENT === 'native') {
   scenario('APP-5303 after a crash', async () => {
-    door.desk = { got: [] }; await home(); await app.see(WRONG, { role: 'button' }); const gone = new Promise(r => app.proc.on('exit', r)); app.proc.kill('SIGKILL'); await gone; app = await person.reopen()
-    await app.see('Peebee ended by itself the last time. Do you want to tell us?'); await app.click('Cancel', 'button'); await app.see('Movies', { role: 'button' }); app = await person.reopen(); await app.see(WRONG, { role: 'button' }); assert.equal(await app.find('What went wrong?'), undefined, 'only once'); assert.deepEqual(door.desk.got, [])
+    door.desk = { got: [] }; await home(); await app.see(FEEDBACK, { role: 'button' }); const gone = new Promise(r => app.proc.on('exit', r)); app.proc.kill('SIGKILL'); await gone; app = await person.reopen()
+    await feedbackForm(); await app.see('Peebee ended by itself the last time. Do you want to tell us?'); await app.click('Cancel', 'button'); await app.see('Movies', { role: 'button' }); app = await person.reopen(); await app.see(FEEDBACK, { role: 'button' }); assert.equal(await app.find('What went wrong?'), undefined, 'only once'); assert.deepEqual(door.desk.got, [])
   })
 }
 scenario('APP-1112 a smaller quality', async () => {
@@ -951,7 +962,7 @@ scenario('APP-28 APP-5321 a film that cannot be played says so, and why if its f
     await home(); await play('Red Tide'); await shows('Red Tide'); app = await person.reopen(); await app.see('Lost', { role: 'button' })
     await library('Lost'); await app.click('Lost Reel', 'button'); await app.click('Play', 'button')
     // The file is there, and holds nothing that is a film.
-    await app.see("Can't play this", { ms: 20000 }); assert.ok(!(await app.text()).join(' ').includes('missing')); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
+    await app.see("Can't play this", { ms: 20000 }); await app.see(FEEDBACK, { role: 'button' }); assert.ok(!(await app.text()).join(' ').includes('missing')); await app.click('Back', 'button'); await app.see('Play', { role: 'button' })
     // Now it is gone. Nobody waits for one attempt after another to convert it.
     rmSync(f); await app.click('Play', 'button'); await app.see("This film's file is missing", { ms: 4000 }); assert.match((await app.text()).join(' '), /moved or deleted, or its drive isn't connected/); assert.equal(await app.find("Can't play this"), undefined)
     // The drive is back.

@@ -321,7 +321,7 @@ pub enum Msg {
     Volume { to: f64, done: bool }
     /// A step faster, or slower. `around` goes on from the fastest to the slowest.
     Faster { up: bool, around: bool }
-    /// "Something is wrong", there and gone again, and what is on it.
+    /// "Give feedback", there and gone again, and what is on it.
     OpenReport
     WriteReport, CloseReport, ReportWords(ui.FieldChange), ReportDetails, ShowReport, SendReport
     /// An administrator gives the server what it needs to send reports by itself, or takes it back.
