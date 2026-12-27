@@ -351,7 +351,7 @@ scenario('APP-713 only a confirmed removal signs someone out', async () => {
   const path = `/Users/${made.Id}`, at = door.log.length
   try {
     const viewer = await api.as('sprat-tv', 'sprat', 'Sprat-Pass')
-    await home(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
+    await home(); await settings(); await app.click('People', 'button'); await app.click(USER, 'button'); await app.see(USER, { role: 'heading' })
     assert.equal(await app.find('Remove person', 'button'), undefined)
     await app.click('Back', 'button'); await app.click('sprat', 'button'); await app.click('Remove person', 'button')
     await app.see('Remove sprat?'); await app.click('Cancel', 'button'); await app.see('Remove person', { role: 'button' })
