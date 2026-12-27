@@ -2,7 +2,7 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
 import { Api, PASS, USER, addLibrary, finishSetup, scan, sleep, until } from './lib.mjs'
@@ -88,13 +88,50 @@ test('APP-3495 a film that it can\'t show plays converted', { timeout: 30000 }, 
   await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.see('Films', { role: 'heading' })
 })
 
+// Linux counts the time a runnable thread waits for a CPU in nanoseconds. Sample the
+// main threads when we already check the film. A missing counter says nothing about delay.
+function cpuWait(pid) {
+  try { return Number(readFileSync(`/proc/${pid}/schedstat`, 'utf8').trim().split(/\s+/)[1]) / 1e6 }
+  catch { return NaN }
+}
+
+function sampleWait(count) {
+  return { at: Number(process.hrtime.bigint()) / 1e6, count, wait: [app.proc.pid, app.x.pid, eye.kid.pid, process.pid].map(cpuWait) }
+}
+function showWait(ctx, samples, pictures) {
+  // The eye and hrtime both use CLOCK_MONOTONIC. Lines group pictures by when we received them.
+  const start = samples[0].at
+  ctx.diagnostic('ms since test start | CPU wait since previous check in ms (app Xvfb eye test, - unavailable) | picture@ms')
+  for (const [i, sample] of samples.entries()) {
+    const prev = samples[i - 1], wait = sample.wait.map((w, j) => {
+      const ms = w - prev?.wait[j]
+      return Number.isFinite(ms) ? Math.round(ms) : '-'
+    })
+    const frames = pictures.slice(prev?.count ?? 0, sample.count).map(s => `${s.top}@${Math.round(s.t - start)}`)
+    ctx.diagnostic(`${Math.round(sample.at - start)} | ${wait.join(' ')} | ${frames.join(' ')}`)
+  }
+}
+
 for (const name of ['opengop.mkv', 'vfr.mkv']) {
-  test(`APP-3494 a film shows each picture once, whole, and when it is due: ${name}`, { timeout: 30000 }, () => watching(name, async t => {
-    const seen = () => eye.seen.filter((s, i, a) => s.top >= 0 && (s.top !== a[i - 1]?.top || s.bottom !== a[i - 1]?.bottom)); await until('three seconds of film', () => seen().length > 72, 6000)
-    // The first ones may wait for the start.
-    const all = seen().slice(2), from = all[0].top; assert.deepEqual(all.map(s => [s.top, s.bottom]), t.numbers.slice(t.numbers.indexOf(from)).slice(0, all.length).map(n => [n, n]))
-    const late = all.map(s => s.t - t.times[t.numbers.indexOf(s.top)] * 1000), usual = [...late].sort((a, b) => a - b)[late.length >> 1], off = late.map(l => Math.round(l - usual)); assert.ok(off.filter(o => Math.abs(o) > 25).length <= 1, `off by ${off} ms`)
-  }))
+  test(`APP-3494 a film shows each picture once, whole, and when it is due: ${name}`, { timeout: 30000 }, ctx => {
+    const samples = [sampleWait(0)]
+    return watching(name, async t => {
+      const seen = () => eye.seen.filter((s, i, a) => s.top >= 0 && (s.top !== a[i - 1]?.top || s.bottom !== a[i - 1]?.bottom))
+      try {
+        await until('three seconds of film', () => {
+          const pictures = seen()
+          samples.push(sampleWait(pictures.length))
+          return pictures.length > 72
+        }, 6000)
+        // The first ones may wait for the start.
+        const all = seen().slice(2), from = all[0].top; assert.deepEqual(all.map(s => [s.top, s.bottom]), t.numbers.slice(t.numbers.indexOf(from)).slice(0, all.length).map(n => [n, n]))
+        const late = all.map(s => s.t - t.times[t.numbers.indexOf(s.top)] * 1000), usual = [...late].sort((a, b) => a - b)[late.length >> 1], off = late.map(l => Math.round(l - usual)); assert.ok(off.filter(o => Math.abs(o) > 25).length <= 1, `off by ${off} ms`)
+      } catch (error) {
+        showWait(ctx, samples, seen())
+        throw error
+      }
+    })
+  })
 }
 
 test('APP-3491 of many jumps in a hurry the last one counts', { timeout: 30000 }, () => watching('record.ts', async t => {
@@ -215,7 +252,9 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   // The numbers and the spoken seconds begin anew every 20 s. A keyframe may show first, and an encoder can make a number unreadable.
   const all = [], shown = () => eye.seen.filter(s => s.top >= 0), here = async (what, to) => {
     const n = Math.round(to % 20 * 24), right = s => s.t >= at + 100 && Math.abs(s.top - n) < 6; await until(what, () => shown().some(right), 15000); await until('it plays on', () => shown().length > shown().findIndex(right) + 36, 5000)
-    const from = shown().findIndex(right), tops = shown().slice(from).map(s => s.top); assert.ok(shown().slice(0, from).every(s => s.top <= n && s.top > n - 145 || s.t < at + 200), `${what}: ${shown().slice(0, from).map(s => s.top)} before ${n}`)
+    const from = shown().findIndex(right), before = shown().slice(0, from), tops = shown().slice(from).map(s => s.top)
+    assert.ok(before.every(s => s.top <= n && s.top > n - 145 || s.t < at + 200),
+      `${what}: ${before.map(s => at ? `${s.top} at ${Math.round(s.t - at)} ms` : s.top)} before ${n}`)
     assert.ok(tops.slice(1).every((t, i) => t > tops[i] && t < tops[i] + 4), `${what}: ${tops}`); all.push(...shown()); eye.seen.length = 0
     // FFmpeg takes a time that lies over a minute before the first one for a clock that has begun anew.
     const says = await app.position(); assert.ok(says > to - 1 && says < to + 6, `${what}: the app says ${says}`)
@@ -231,7 +270,13 @@ test('APP-3518 a film that the server converts', { timeout: 90000 }, async () =>
   // Two clicks before the first piece is there, the second while the first still has its turn.
   const n = door.log.length, piece = () => door.log.slice(n).find(l => /hls1/.test(l.path)); door.next({ after: 0, hang: 500 }); await app.click('Play', 'button'); const b = await app.see('Position'); while (!piece()?.status) await sleep(5) // sleep: until looks too rarely
   const spot = to => `move ${Math.round(b.x + 7 + (b.w - 14) * to / 320)} ${Math.round(b.y + b.h / 2)}`, x = +spot(65).split(' ')[1]
-  await sleep(300); eye.tell(spot(200.7), 'click'); await sleep(60); eye.seen.length = 0; at = await eye.press(spot(65), 'click'); await here('the second of two clicks', (x - b.x - 7) / (b.w - 14) * 320) // sleep: a hand
+  // The first press may still be on its way to us when we send the second.
+  const first = eye.presses.length
+  await sleep(300); eye.tell(spot(200.7), 'click'); await sleep(60) // sleep: a hand
+  eye.seen.length = 0; eye.tell(spot(65), 'click')
+  await until('both presses', () => eye.presses.length === first + 2, 2000)
+  at = eye.presses[first + 1]
+  await here('the second of two clicks', (x - b.x - 7) / (b.w - 14) * 320)
   // The film breaks here for good, as when the server made a piece anew while it was read. It is opened anew at its place.
   const helper = () => { try { return +execFileSync('pgrep', ['-P', `${app.proc.pid}`, 'peebee-film']) } catch { return 0 } }, was = await app.position()
   for (let i = 0; i < 3; i++) { const p = await until('a helper', () => helper(), 5000); process.kill(p, 'SIGKILL'); await until('another helper', () => helper() && helper() !== p, 5000) }
