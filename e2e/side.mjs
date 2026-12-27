@@ -53,7 +53,7 @@ try {
     try {
       if (kind.CLIENT === 'native') {
         // Both are on this computer, so typing its name isn't enough.
-        await app.fill('Server', 'localhost'); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Several servers answer there. Choose yours.')
+        await app.fill('Server', 'localhost'); await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Choose a server')
         await app.click((await app.buttons()).find(b => name === 'peebee' ? b === 'Peebee, localhost:8097' : b.endsWith(', localhost:8096')), 'button')
       } else { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button') }
       await app.click('Movies', 'button'); await app.see('Movies', { role: 'heading' }); await app.click('Blue Reef', 'button'); await app.click('Mark watched', 'button'); await app.see('Mark unwatched', { role: 'button' }); await app.click('Back', 'button')

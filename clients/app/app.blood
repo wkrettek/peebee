@@ -711,7 +711,7 @@ fn App.sign_in(mut a: App) {
     a.waiting.retain { w => !(w.want is .SignIn) }
     if a.asks_server() && parts_of(a.server.value).port.is_empty() && a.me.server != a.picked {
         a.hunt_for(.SignIn, a.server.value, "")
-        a.note = "Looking for the server…"
+        a.note = "Finding server…"
         return
     }
     a.stop_hunting()
@@ -772,7 +772,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     // Someone else's playlist, which isn't shown.
     if w.want is .MayChange { .. } | .Inside { .. } && (status == 403 || status == 404) { return }
     if w.want is .SignIn && a.asks_server() && (status == 0 || status == 400 || status == 404 || status == 405 || status == 501) {
-        a.note = "Looking for the server…"
+        a.note = "Finding server…"
         return a.hunt_for(.Offer, a.server.value, a.me.server)
     }
     // It may have moved. A question can be asked twice, but nobody knows whether a change was made.
@@ -784,7 +784,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
     }
     if status == 401 && w.want is .Account | .Finish {
         a.screens = [.SignIn]
-        a.note = "This server is set up already. Sign in instead."
+        a.note = "Setup complete. Sign in to continue."
         return
     }
     if status == 401 && !(w.want is .SignIn) {
@@ -818,12 +818,12 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         } else if w.want is .Stream {
             a.cannot_play()
         } else if w.want is .Folder { .. } && status == 404 {
-            a.note = "Can't open that folder. The server may not be allowed to read it."
+            a.note = "Check the server’s access to this folder"
             if w.want is .Folder { path } { a.adding.closed = home_in(path) }
         } else if w.want is .Added && status == 400 {
-            a.note = "The server didn't take that. There may be a library with this name already."
+            a.note = "Couldn’t add the library. Check its name and folder."
         } else {
-            a.note = "The server answered with an error ($status)"
+            a.note = "Server error ($status)"
             a.failed.push(w)
         }
         return
@@ -909,7 +909,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .Readied { id: item } => a.got_ready(item, v)
             .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Previews | .Check | .Probe { .. } | .Reports | .Preview | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
-    } catch { _ => a.note = "The server sent something this app doesn't understand" }
+    } catch { _ => a.note = "Unexpected server response" }
 }
 
 /// A string in a JSON object, or empty.

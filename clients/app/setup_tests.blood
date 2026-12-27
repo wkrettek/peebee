@@ -96,7 +96,7 @@ test "someone who already uses Jellyfin" {
     let (first, method, url, _, _) = request(mut a)
     assert method == "GET" && url == "http://s/System/Info/Public"
     a.hear(.Reply { id: first, status: 200, body: r#"{"StartupWizardCompleted":false}"# })
-    assert a.screen() == .Moving && a.note == "Nothing has moved in yet"
+    assert a.screen() == .Moving && a.note == "No import found"
     press(mut a, .Moved)
     let (down, _, _, _, _) = request(mut a)
     a.hear(.Reply { id: down, status: 0, body: "" })
@@ -104,5 +104,5 @@ test "someone who already uses Jellyfin" {
     press(mut a, .Moved)
     let (done, _, _, _, _) = request(mut a)
     a.hear(.Reply { id: done, status: 200, body: r#"{"StartupWizardCompleted":true}"# })
-    assert a.screen() == .SignIn && a.note == "Sign in as you did in Jellyfin"
+    assert a.screen() == .SignIn && a.note == "Use your Jellyfin name and password"
 }

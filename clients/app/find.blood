@@ -191,7 +191,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
         .SignIn => {
             a.note = ""
             if a.found.len() == 1 { return a.choose(a.found[0].address.clone()) }
-            if a.found.is_empty() { a.nobody_there() } else { a.note = "Several servers answer there. Choose yours." }
+            if a.found.is_empty() { a.nobody_there() } else { a.note = "Choose a server" }
         }
         .Offer => a.nobody_there()
         .Moved => {
@@ -204,7 +204,7 @@ fn App.probed(mut a: App, round: u64, address: str, status: u64, body: str) {
                 a.todo.push(.Save { text: std.json.encode<Saved>(a.me) })
                 a.trust()
             } else {
-                a.note = if a.stranger { "Another server is there now" } else { "Can't reach the server" }
+                a.note = if a.stranger { "Server identity changed" } else { "Can't reach the server" }
                 a.failed.push(a.held[0].clone())
             }
             a.found = []

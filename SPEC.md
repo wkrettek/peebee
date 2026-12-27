@@ -856,7 +856,7 @@ the name a screen reader gives, and the tests find controls by them.
 
 | ID | Behaviour |
 |---|---|
-| APP-1 | With no saved sign-in, the first screen has "Name", "Password" and "Sign in". The native client also has "Server". The web client uses the server it came from. |
+| APP-1 | With no saved sign-in, the first screen has a centered form with "Name", "Password" and "Sign in". The native client also has "Server". The web client uses the server it came from. |
 | APP-2 | The password is never shown, on screen or to a screen reader. |
 | APP-3 | A wrong name or password shows "Wrong name or password", keeps the name, and stays there. |
 | APP-4 | If the server can't be reached, "Can't reach the server" appears with "Try again". The client doesn't freeze or close. |
@@ -883,12 +883,12 @@ For the clients that ask for a server. The web client comes from its own, so it 
 
 | ID | Behaviour |
 |---|---|
-| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Confirm password" and "Create account". The native client shows it once it knows the server's address and "Sign in" is pressed. |
+| APP-40 | A server that nobody has set up shows "Welcome to Peebee" instead of the sign-in screen, with "Name", "Password", "Confirm password" and "Create account". The first account is labelled as an administrator. The form stays centered and scrolls when space is short. The native client shows it once it knows the server's address and "Sign in" is pressed. |
 | APP-41 | An empty name or password, or two passwords that differ, are said in words, and nothing is sent. |
 | APP-1240 | "Find a folder" takes a whole path too, for a folder that the server may read behind one that it may not. If a home folder is closed, the app says how to let Peebee through. |
 | APP-43 | After "Add library" the films appear on the home screen by themselves as they are found. |
 | APP-44 | Administrators have "Add library" in Settings. Nobody else does. |
-| APP-42 | After that you are signed in and asked for your first library: whether it holds films, shows or music, its name, and its folder, which you choose by looking through the server's folders. "Back" leaves it for later. |
+| APP-42 | After that you are signed in and asked for your first library: whether it holds films, shows or music, its name, and its folder, which you choose by looking through the server's folders. On a phone in landscape, the folders fit beside the fields. "Back" leaves it for later. |
 | APP-792 | An administrator can choose Music when adding a library. The library is called Music unless they name it. They can open its albums from Home. An album opened during the scan refreshes when it finishes. |
 | APP-710 | In Users, "Add user" lets an administrator create an account with a name and a password. The new account is not an administrator. Its limits open at once so the administrator can choose the libraries before sharing the password. |
 | APP-713 | In Users, "Remove user" lets an administrator remove another account after confirming whose account will go. Cancel leaves it alone. Nobody can remove themselves or the last administrator who can sign in. Removing a person signs them out and leaves the media files alone. |
@@ -899,7 +899,7 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-802 | If a change wasn't saved, the app says so and shows what the server has. Nobody can switch themselves off, or stop being an administrator. |
 | APP-1310 | Only administrators have "Plugins" in Settings. They can see which plugins are installed, what each may do and whether it is on. They can enable or disable one. The app shows what the server saved, and says if the change failed. |
 | APP-1230 | If setting up stopped after the account was made, "Create account" with the same name and password goes on from there. With others, the sign-in screen follows and says so. |
-| APP-1070 | "I already use Jellyfin" on that first screen says in three steps how to start Peebee with Jellyfin's data folder (see "Moving in from Jellyfin"), and what comes along. "I have done that" goes on to the sign-in screen, or says that nothing has moved in yet. Nobody can start the move from here, because until setup is finished anyone may be looking. |
+| APP-1070 | "Import from Jellyfin" on that first screen shows three steps for starting Peebee with Jellyfin's data folder (see "Moving in from Jellyfin"), and what comes along. "Check import" opens sign-in if setup is complete. Otherwise the screen says "No import found". Nobody can start the move from here, because until setup is finished anyone may be looking. |
 
 Until films can be looked up online, a library added here has all online lookups off, whatever the server.
 The warning about privacy comes with that choice (see "Who can see what").

@@ -50,11 +50,11 @@ fn App.ask_about(mut a: App) {
 }
 fn App.got_about(mut a: App, v: std.json.Value) {
     if a.screen() is .Moving {
-        if v.get_view("StartupWizardCompleted") is .Some(.Bool(false)) { a.note = "Nothing has moved in yet" } else {
+        if v.get_view("StartupWizardCompleted") is .Some(.Bool(false)) { a.note = "No import found" } else {
             a.pass.set("")
             a.again.set("")
             a.screens = [.SignIn]
-            a.note = "Sign in as you did in Jellyfin"
+            a.note = "Use your Jellyfin name and password"
             a.aim = a.empty_box() ?? ui.Id.none()
         }
         return
@@ -145,7 +145,7 @@ fn App.add_library(mut a: App) {
     if a.adding.sent { return }
     a.failed = []
     let name = a.adding.name.value.trim()
-    a.note = if name.is_empty() { "Give the library a name" } else if a.adding.path.is_empty() { "Choose a folder" } else { "" }
+    a.note = if name.is_empty() { "Enter a library name" } else if a.adding.path.is_empty() { "Choose a folder" } else { "" }
     if !a.note.is_empty() { return }
     let part = ""
     std.url.encode_component(mut part, name)
@@ -211,29 +211,29 @@ fn App.got_scanned(mut a: App, v: std.json.Value) {
 
 fn welcome(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     v.key(.Enter, ui.Mods {}, .Enter)
-    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, style: page }) { mut v =>
-        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, gap: 8.0 }) { mut v =>
+    v.scroll("welcome", ui.Box { h: .Fill, style: page }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
+        v.col("form", ui.Box { w: .Fill, max_w: FORM_W, min_h: v.height() - 2.0 * EDGE, justify: .Center, gap: 8.0 }) { mut v =>
             brand(a, "Welcome to Peebee", mut v)
-            v.col("reason", ui.Box { w: .Fill, align: .Center }) { mut v => quiet(mut v, "why", "Make an account to look after this server.", t) }
+            v.col("reason", ui.Box { w: .Fill, align: .Center }) { mut v => quiet(mut v, "why", "Create an administrator account", t) }
             caption(mut v, "name-is", "Name", t)
             v.text_field("name", "Name", a.name, field(a.name, t, mut v), { move c => .Name(move c) })
             caption(mut v, "password-is", "Password", t)
             v.text_field("password", "Password", mask(a.pass), field(a.pass, t, mut v), { move c => .Pass(move c) })
             caption(mut v, "again-is", "Confirm password", t)
             v.text_field("again", "Confirm password", mask(a.again), field(a.again, t, mut v), { move c => .Again(move c) })
-            v.space()
+            v.spacer("before", .Fill, .Fixed(6.0))
             wide_button(mut v, "go", "Create account", .CreateAccount)
             note(a, t, mut v)
-            v.col("other", ui.Box { w: .Fill, align: .Center }) { mut v => button(mut v, "from", "I already use Jellyfin", .FromJellyfin) }
+            v.col("other", ui.Box { w: .Fill, align: .Center }) { mut v => button(mut v, "from", "Import from Jellyfin", .FromJellyfin) }
         }
-    }
+    } }
 }
 
 /// What to do, one line each. Only someone at the server can do it, so no stranger can have it read a folder.
 const STEPS: [(str, str); 3] = [
     ("Stop Jellyfin.", ""),
-    ("Stop Peebee, and start it as you did before, but with Jellyfin's data folder. That is often:", "peebee --jellyfin /var/lib/jellyfin"),
-    ("Wait until it says where it can be reached. If setup fails, it says what to do.", ""),
+    ("Stop Peebee, then start it with the path to Jellyfin’s data folder. Here’s a Linux example.", "peebee --jellyfin /var/lib/jellyfin"),
+    ("When Peebee prints its address, select “Check import”.", ""),
 ]
 
 fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
@@ -241,16 +241,18 @@ fn moving(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
     let plain = ui.Font.sized(15.0, ui.FACE_REGULAR)
     let strong = ui.Font.sized(15.0, ui.FACE_MEDIUM)
     v.col("moving", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
-        top(a, "Move in from Jellyfin", mut v)
-        v.scroll("steps", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
-            lines(mut v, "what", "Your films and shows, everyone's names, passwords and limits, and what each of you has watched come along. Nothing in Jellyfin's folder is changed, so you can go back.", plain, room)
-            for n in 0..STEPS.len() {
-                lines(mut v, "step-$n", "${n + 1}. ${STEPS[n].0}", plain, room)
-                if !STEPS[n].1.is_empty() { lines(mut v, "type-$n", STEPS[n].1, strong, room) }
+        top(a, "Import from Jellyfin", mut v)
+        v.scroll("steps", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { align: .Center }) { mut v =>
+            v.col("guide", ui.Box { max_w: 520.0, gap: 16.0 }) { mut v =>
+                lines(mut v, "what", "Peebee copies your libraries, users, passwords, permissions and watch history. Jellyfin’s data stays unchanged.", plain, room)
+                for n in 0..STEPS.len() {
+                    lines(mut v, "step-$n", "${n + 1}. ${STEPS[n].0}", plain, room)
+                    if !STEPS[n].1.is_empty() { lines(mut v, "type-$n", STEPS[n].1, strong, room) }
+                }
+                wide_button(mut v, "done", "Check import", .Moved)
+                note(a, t, mut v)
             }
-            v.row("actions", ui.Box { gap: BESIDE }) { mut v => main_button(mut v, "done", "I have done that", .Moved) }
-            note(a, t, mut v)
-        }
+        } }
     }
 }
 
@@ -263,50 +265,68 @@ fn lines(mut v: ui.View<Msg>, key: str, words: str, font: ui.Font, room: f32) {
 /// How to let the server through a home folder that is closed to it.
 fn let_through(home: str, room: f32, mut v: ui.View<Msg>) {
     let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
-    lines(mut v, "why", "Home folders are closed to others. To let Peebee through, run this on the server:", font, room)
+    lines(mut v, "why", "To let Peebee enter this home folder, run this command on the server.", font, room)
     lines(mut v, "command", "sudo setfacl -m u:peebee:x ${home}", ui.Font.sized(13.0, ui.FACE_SEMIBOLD), room)
-    lines(mut v, "then", "Then type the whole path under \"Find a folder\", such as ${home}/Videos", font, room)
+    lines(mut v, "then", "In “Find a folder”, enter the full path, such as ${home}/Videos", font, room)
 }
 
 fn add_library(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
-    let d = a.adding
     let room = v.width() - 2.0 * EDGE
-    v.col("add-library", ui.Box { h: .Fill, gap: 12.0, style: page }) { mut v =>
+    v.col("add-library", ui.Box { h: .Fill, gap: BESIDE, style: page }) { mut v =>
         top(a, "Add a library", mut v)
-        v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
-            v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
-                for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows"), ("music", "Music", "music")] {
-                    kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
-                }
+        // On a phone turned sideways, the fields alone take the whole height.
+        if low(mut v) && room >= 512.0 {
+            let left = std.num.min(340.0, (room - BESIDE) / 2.0)
+            v.row("beside", ui.Box { h: .Fill, gap: BESIDE }) { mut v =>
+                v.scroll("fields", ui.Box { w: .Fixed(left), h: .Fill }) { mut v => library_fields(a, t, mut v) }
+                v.col("picker", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v => library_folders(a, t, room - left - BESIDE, mut v) }
             }
-            caption(mut v, "name-is", "Library name", t)
-            v.text_field("name", "Library name", d.name, field(d.name, t, mut v), { move c => .Called(move c) })
-            caption(mut v, "sift-is", "Find a folder", t)
-            v.text_field("sift", "Find a folder", d.sift, field(d.sift, t, mut v), { move c => .Sift(move c) })
+        } else {
+            library_fields(a, t, mut v)
+            library_folders(a, t, room, mut v)
         }
-        let where_to = if d.path.is_empty() { "Choose a folder" } else { "Folder: ${d.path}" }
-        let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
-        let lines = wrap(mut v, where_to, font, room, 3)
-        if lines.len() == 1 { say(mut v, "path", where_to, ui.Style { font }) } else {
-            v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { say(mut v, "line-$n", lines[n], ui.Style { font }) } }
-        }
-        v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
-            if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }
-            if !d.path.is_empty() { main_button(mut v, "add", "Add library", .AddLibrary) }
-        }
-        note(a, t, mut v)
-        if !d.closed.is_empty() { let_through(d.closed, room, mut v) }
-        v.scroll("folders", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
-            // A whole path is taken as it is. The way there may be closed, and only the folder itself open.
-            let typed = d.sift.value.trim().clone()
-            if typed.starts_with("/") {
-                v.key(.Enter, ui.Mods {}, .Into(typed.clone()))
-                named_button(mut v, "typed", "Open $typed", room, .Into(typed))
-                return
+    }
+}
+
+fn library_fields(a: App, t: ui.Theme, mut v: ui.View<Msg>) {
+    let d = a.adding
+    v.col("form", ui.Box { max_w: 340.0, gap: 8.0 }) { mut v =>
+        v.row("kinds", ui.Box { gap: BESIDE, align: .Center }) { mut v =>
+            for (key, label, kind) in [("films", "Films", "movies"), ("shows", "Shows", "tvshows"), ("music", "Music", "music")] {
+                kind_button(mut v, key, label, ui.kit.ButtonStyle { kind: if d.kind == kind { .Primary } else { .Secondary } }, "", .Holds(kind.clone()))
             }
-            let shown = d.shown()
-            for f in shown { named_button(mut v, f.path, f.name, room, .Into(f.path.clone())) }
-            if shown.is_empty() { quiet(mut v, "none", if d.sift.value.trim().is_empty() { "No folders in here" } else { "No folder with that name" }, t) }
         }
+        caption(mut v, "name-is", "Library name", t)
+        v.text_field("name", "Library name", d.name, field(d.name, t, mut v), { move c => .Called(move c) })
+        caption(mut v, "sift-is", "Find a folder", t)
+        v.text_field("sift", "Find a folder", d.sift, field(d.sift, t, mut v), { move c => .Sift(move c) })
+    }
+}
+
+fn library_folders(a: App, t: ui.Theme, room: f32, mut v: ui.View<Msg>) {
+    let d = a.adding
+    let where_to = if d.path.is_empty() { "Choose a folder" } else { "Folder: ${d.path}" }
+    let font = ui.Font.sized(15.0, ui.FACE_MEDIUM)
+    let lines = wrap(mut v, where_to, font, room, 3)
+    if lines.len() == 1 { say(mut v, "path", where_to, ui.Style { font }) } else {
+        v.col("path", ui.Box { w: .Fill }) { mut v => for n in 0..lines.len() { say(mut v, "line-$n", lines[n], ui.Style { font }) } }
+    }
+    v.row("actions", ui.Box { gap: BESIDE }) { mut v =>
+        if !d.path.is_empty() && !(d.drives.len() == 1 && d.drives[0].path == d.path) { button(mut v, "up", "Up", .Up) }
+        if !d.path.is_empty() { main_button(mut v, "add", "Add library", .AddLibrary) }
+    }
+    note(a, t, mut v)
+    if !d.closed.is_empty() { let_through(d.closed, room, mut v) }
+    v.scroll("folders", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        // A whole path is taken as it is. The way there may be closed, and only the folder itself open.
+        let typed = d.sift.value.trim().clone()
+        if typed.starts_with("/") {
+            v.key(.Enter, ui.Mods {}, .Into(typed.clone()))
+            named_button(mut v, "typed", "Open $typed", room, .Into(typed))
+            return
+        }
+        let shown = d.shown()
+        for f in shown { named_button(mut v, f.path, f.name, room, .Into(f.path.clone())) }
+        if shown.is_empty() { quiet(mut v, "none", if d.sift.value.trim().is_empty() { "No subfolders" } else { "No matching folders" }, t) }
     }
 }
