@@ -1704,8 +1704,16 @@ if (CLIENT === 'web') {
   })
   scenario('APP-54 reloading in the player keeps your place', async () => {
     await home(); await play('Long Drift')
-    await skipToForty(); await app.page.reload()
-    await until('the resume button', async () => (await app.buttons()).some(b => /^Resume from/.test(b))); await app.see('Long Drift', { role: 'heading' })
+    // The server got the first jump, but the page goes away before its answer comes.
+    const n = door.log.length; door.holdReply = /Playing.Progress/
+    await skipToForty(); const at = await app.position(); await app.page.reload()
+    await until('the server to hear that the film was left', () => door.log.slice(n).some(l => l.endsWith('/Playing/Stopped')), 3000)
+    // Only the last jump can follow the first. A Jellyfin might save the older one last.
+    assert.ok(door.log.slice(n).filter(l => l.endsWith('/Playing/Progress')).length <= 2)
+    door.open()
+    const button = await until('the resume button', async () => (await app.buttons()).find(b => /^Resume from \d+:\d\d$/.test(b)))
+    const [m, s] = button.match(/\d+/g).map(Number); near(m * 60 + s, at, 2, 'the button says')
+    await app.see('Long Drift', { role: 'heading' })
     await back(); await app.see('Movies', { role: 'heading' }); await back(); await app.see('Home', { role: 'heading' })
   })
   scenario('APP-59 an address opens its page after signing in', async () => {
