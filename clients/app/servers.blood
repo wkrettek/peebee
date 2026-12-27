@@ -48,7 +48,7 @@ fn servers_in(kept: str) -> ServerMenu {
     m
 }
 
-fn App.save_servers(mut a: App) {
+fn App.save_servers(mut a: App, clear_posters: bool) {
     if a.servers.saved.is_empty() { return a.todo.push(.Forget) }
     let s = a.servers.saved[0]
     let p = s.profile
@@ -58,7 +58,7 @@ fn App.save_servers(mut a: App) {
         server: p.server.clone(), token: p.token.clone(), user: p.user.clone(), name: p.name.clone(), admin: p.admin, id: p.id.clone()
         title: s.title.clone(), version: s.version.clone(), others
     }
-    a.todo.push(.Save { text: std.json.encode<ServerFile>(file) })
+    a.todo.push(.Save { text: std.json.encode<ServerFile>(file), clear_posters })
 }
 
 /// Update just this server. A sign-out keeps its name and address.
@@ -75,7 +75,7 @@ fn App.remember(mut a: App) {
         s.version = a.near[n].version.clone()
     }
     a.servers.saved.insert(0, s) ?? ()
-    a.save_servers()
+    a.save_servers(false)
 }
 
 fn App.signed_in(a: App) -> bool { !a.me.token.is_empty() }
@@ -90,6 +90,16 @@ fn App.other_servers(a: App) -> Vec<Found> {
     list
 }
 
+/// A migrated Peebee can run alongside the Jellyfin it came from. They share an ID, but neither
+/// the address nor the name of the other saved server is a new place to send this sign-in.
+fn ServerMenu.matches(m: ServerMenu, p: Saved, f: Found) -> bool {
+    if p.id != f.id { return false }
+    !m.saved.any({ s =>
+        s.profile.server != p.server && (s.profile.server == f.address ||
+            s.profile.id == p.id && !s.title.is_empty() && s.title == f.name)
+    })
+}
+
 /// The public information never needs a sign-in. It also gives a server that was typed in its name.
 fn App.inspect(mut a: App, address: str) {
     a.knock(.Inspect { address: address.clone() }, address, PATIENT)
@@ -98,14 +108,17 @@ fn App.inspect(mut a: App, address: str) {
 fn App.inspected(mut a: App, address: str, status: u64, body: str) {
     let .Some(n) = a.servers.index(address) else { return }
     let s = a.servers.saved[n]
-    if server_in(address, status, body) is .Some(f) && f.id == s.profile.id {
+    if server_in(address, status, body) is .Some(f) && a.servers.matches(s.profile, f) {
         a.servers.offline.retain { x => x != address }
         if s.title != f.name || s.version != f.version {
             a.servers.saved[n].title = f.name.clone()
             a.servers.saved[n].version = f.version.clone()
-            a.save_servers()
+            a.save_servers(false)
         }
-    } else if !a.servers.offline.contains(address) { a.servers.offline.push(address.clone()) }
+    } else {
+        if address == a.me.server { a.known = false }
+        if !a.servers.offline.contains(address) { a.servers.offline.push(address.clone()) }
+    }
 }
 
 fn App.open_servers(mut a: App) {
@@ -113,7 +126,9 @@ fn App.open_servers(mut a: App) {
     a.servers.removing = ""
     a.servers.offline = []
     a.look_around()
-    for s in a.servers.saved { a.inspect(s.profile.server.clone()) }
+    let addresses: Vec<str> = []
+    for s in a.servers.saved { addresses.push(s.profile.server.clone()) }
+    for address in addresses { a.inspect(address) }
 }
 
 /// Leave the account on screen without ending its session. Discard its replies and navigation history.
@@ -164,17 +179,16 @@ fn App.remove_server(mut a: App, address: str) {
     a.servers.removing = ""
     if address == a.me.server {
         a.change_server()
-        if !a.servers.saved.is_empty() { a.open_servers() } else { a.look_around() }
+        a.open_servers()
     }
-    a.todo.push(.Forget)
-    if !a.servers.saved.is_empty() { a.save_servers() }
+    a.save_servers(true)
     if !s.profile.token.is_empty() && !s.profile.id.is_empty() {
         a.knock(.CheckLogout { profile: s.profile.clone() }, address, PATIENT)
     }
 }
 
 fn App.end_session(mut a: App, p: Saved, status: u64, body: str) {
-    if server_in(p.server, status, body) is .Some(f) && f.id == p.id {
+    if server_in(p.server, status, body) is .Some(f) && a.servers.matches(p, f) {
         a.last_id += 1
         a.todo.push(.Fetch { id: a.last_id, method: "POST", url: "${p.server}/Sessions/Logout", auth: a.authorization(p.token), body: "" })
     }

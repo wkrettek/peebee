@@ -539,7 +539,7 @@ tell whether the scanner read the tags. Each track plays a different steady tone
 | IMG-7 | A size is made once and kept, and made again when the picture changes. |
 | IMG-8 | A film or an episode without a picture beside it has one from its own file: the cover inside it, or else a picture from about a tenth of the way in. The library's options can turn that off. |
 | IMG-9 | An administrator can upload a picture for an item, as base64 with the picture's own `Content-Type`, and delete it again. It comes before any other, also when the film was away for a while. Without a picture's `Content-Type` it is 400, and for anyone else 403. |
-| IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
+| IMG-10 | A film's `Trickplay` says which previews there are for seeking: one for every 10 s, 320 wide or as wide as the film, on sheets of 10 by 10. Each shows the film as it is then, or the last picture before that which stands on its own. `/Videos/ID/Trickplay/320/0.jpg` is the first sheet, and `tiles.m3u8` lists them. Any other width or sheet is 404. A film under 10 s has none. |
 | IMG-15 | A picture taken from an HDR film has the light and colours of an ordinary screen. |
 | IMG-760 | A film or a show may have more pictures: backdrops, a logo, a thumb, a banner, clear art and a disc. They are found by the names that Kodi and others give them, such as `fanart.jpg`, `logo.png` and `landscape.jpg`, or with the film's name in front. There can be several backdrops, also in a folder `extrafanart`, and they keep one order. Each has a tag, needs no sign-in and can be had in a size, as the poster can. |
 | IMG-761 | A film's poster may be called like its file, with or without `-poster`, and so may an episode's picture, with or without `-thumb`. That one comes before `poster.jpg`. A season has the pictures called `season01-poster.jpg` and the like in the show's folder, or else those in its own. |
@@ -857,7 +857,7 @@ the name a screen reader gives, and the tests find controls by them.
 
 | ID | Behaviour |
 |---|---|
-| APP-1 | With no saved sign-in, the first screen has a centered form with "Name", "Password" and "Sign in". The native client also has "Server". The web client uses the server it came from. |
+| APP-1 | The sign-in form centers "Name", "Password" and "Sign in". The native client also has "Server" when adding one. The web client uses the server it came from. |
 | APP-2 | The password is never shown, on screen or to a screen reader. |
 | APP-3 | A wrong name or password shows "Wrong name or password", keeps the name, and stays there. Editing the server address clears the previous server’s error and retry button. |
 | APP-4 | If the server can't be reached, "Can't reach the server" appears with "Try again". The client doesn't freeze or close. |
@@ -879,9 +879,10 @@ For the clients that ask for a server. The web client comes from its own, so it 
 | APP-1544 | A server that you are signed in to is found again if it has moved to another port, and you stay signed in. |
 | APP-1545 | The saved sign-in only goes to the server that it is from, which is known by its ID. Before that is certain, nothing of it is sent, not even your name. If another server is in its place, the client says so, and "Try again" looks again. |
 | APP-1546 | A server that was saved with HTTPS is never tried without it. |
-| APP-6070 | The native client remembers every server used to sign in. Signing out keeps the name and address. With only one saved server it opens on that server, with the last name filled in and the password box focused. The web client always uses its own server. |
-| APP-6071 | The native client can switch between saved servers without signing out. Each server keeps its own sign-in. A saved server that is offline stays available for another try. Removing one clears only its local sign-in and ends its session if the same server can be reached. |
+| APP-6070 | The native client remembers every server used to sign in. Signing out keeps the name and address. It opens on the last server used, even when several are saved. A valid session goes straight to Home. Otherwise the server is named, the last user name is filled in and Password has focus. The web client always uses its own server. |
+| APP-6071 | The native client can switch between saved servers without signing out. Each server keeps its own sign-in, even with Jellyfin and its migrated Peebee copy running together. A saved server that is offline stays available for another try. Removing one clears only its local sign-in and ends its session if the same server can be reached. |
 | APP-6072 | A previous version’s sign-in still works. An unreadable list leaves the sign-in screen usable. Saved sign-ins are private to this user and contain no passwords. Before restoring a session, check the server’s identity and preserve HTTPS, also after switching. |
+| APP-6073 | With no saved servers the native app starts on nearby servers and "Add server". "Add server" stays in place as nearby servers appear. On sign-in, a back arrow at the top left, named "Back" for screen readers, opens the list. Escape does the same. |
 | APP-6078 | In the native client, "Switch server" in Settings opens the server list. Saved servers come before nearby servers. Each row shows a name and the full address, even in a narrow window. The current server and a server that cannot be reached are identified in words. "Add server" opens the address field. Removing a saved server is separate from choosing it and asks for confirmation. |
 
 ### Setting up a server

@@ -110,7 +110,7 @@ const skipToForty = async () => {
 const near = (a, b, by, what) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a}, not within ${by} of ${b}`)
 
 // --- starting and signing in ------------------------------------------------------------------
-scenario('APP-1 the first screen asks who you are', async () => {
+scenario('APP-1 the sign-in form asks who you are', async () => {
   for (const n of ['Name', 'Password']) await app.see(n, { role: 'textbox' })
   await app.see('Sign in', { role: 'button' })
   assert.equal(!!(await app.find('Server', 'textbox')), CLIENT === 'native')
@@ -184,6 +184,26 @@ if (CLIENT === 'native') {
   const switcher = async () => { await settings(); await app.click('Switch server', 'button'); await app.see('Choose a server', { role: 'heading' }) }
   const savedAction = async (url, remove = false) => until('the server at ' + url, async () =>
     (await app.buttons()).find(b => b.endsWith(url.replace(/^http:\/\//, '')) && b.startsWith('Remove ') === remove), 5000)
+  const backArrow = async () => {
+    const b = await app.see('Back', { role: 'button' })
+    assert.ok(b.x >= 0 && b.x < 48 && b.y >= 0 && b.y < 48 && b.w >= 40 && b.h >= 40)
+    // Check the arrow itself, not just its accessible name and hit box.
+    app.x11('mousemove', 1918, 1078)
+    const image = join(person.home, 'back.png')
+    await app.screenshot(image)
+    const x = Math.round(b.x + b.w / 2), y = Math.round(b.y + b.h / 2)
+    const ink = execFileSync('ffmpeg', ['-v', 'error', '-i', image, '-vf', `crop=24:24:${x - 12}:${y - 12}`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'])
+    assert.ok(ink.filter(n => n > 155).length > 24, 'the arrow is visible')
+    await app.click('Back', 'button'); await app.see('Choose a server', { role: 'heading' })
+  }
+  scenario('APP-6073 no saved servers and the way back', async () => {
+    await app.close(); person.url = ''; app = await person.open()
+    await app.see('Choose a server', { role: 'heading' }); await app.see('Add server', { role: 'button' })
+    assert.equal(await app.find('Server', 'textbox'), undefined); assert.equal(await app.find('Saved servers'), undefined)
+    await app.click('Add server', 'button'); await ready('Server'); await backArrow()
+    await app.click('Add server', 'button'); await ready('Server'); await app.key('escape')
+    await app.see('Add server', { role: 'button' })
+  })
   scenario('APP-6070 APP-6072 one saved server and an upgrade', async () => {
     await home()
     const file = join(person.home, 'config/peebee/session.json')
@@ -196,9 +216,13 @@ if (CLIENT === 'native') {
     assert.equal((await app.find('Name', 'textbox')).value, USER); assert.equal(await app.find('Server', 'textbox'), undefined)
     app = await person.reopen(); await ready('Password')
     assert.equal((await app.find('Name', 'textbox')).value, USER)
-    assert.ok(!readFileSync(file, 'utf8').includes(token))
-    await app.close(); writeFileSync(file, '{')
-    app = await person.open(); await app.see('Server', { role: 'textbox' })
+    const info = await (await fetch(door.url + '/System/Info/Public')).json()
+    await app.see(info.ServerName); assert.ok(!readFileSync(file, 'utf8').includes(token))
+    await backArrow(); await app.click(await savedAction(door.url), 'button'); await ready('Password')
+    await app.key('escape'); await app.see('Saved servers'); await app.see('Add server', { role: 'button' })
+    await app.close(); writeFileSync(file, '{'); person.url = ''
+    app = await person.open(); await app.see('Add server', { role: 'button' })
+    await app.click('Add server', 'button'); await app.see('Server', { role: 'textbox' })
   })
   scenario('APP-6071 switch and forget one server at a time', async () => {
     const second = await readyServer()
@@ -221,6 +245,11 @@ if (CLIENT === 'native') {
       assert.ok(d.log.length && d.log.every(q => q === 'GET /System/Info/Public')); assert.ok(!d.identified)
       await d.close(); d = await Door.open(second.server.url, port)
       await app.click('Try again', 'button'); await app.see('Movies', { role: 'button' })
+      // The last server still opens directly after signing out, with another one saved.
+      await out(); await ready('Password'); app = await person.reopen(); await ready('Password')
+      await app.see(d.url.slice(7)); assert.equal((await app.find('Name', 'textbox')).value, USER)
+      await backArrow(); await savedAction(door.url); await app.click(await savedAction(d.url), 'button')
+      await ready('Password'); await signIn(); await app.see('Movies', { role: 'button' })
       await switcher(); await app.click(await savedAction(door.url, true), 'button')
       await app.click('Remove server', 'button'); await until('the removed server to disappear', async () => !(await app.buttons()).some(b => b.includes(door.url.slice(7))))
       await until('the removed server to learn of the sign-out', () => door.log.slice(start).some(l => /Sessions\/Logout/.test(l)), 5000)
@@ -272,13 +301,27 @@ if (CLIENT === 'native') {
     await app.close(); const d = await at(8098), far = await other(0, 'attic'), port = await new Promise(r => { const s = createSocket('udp4'); s.on('error', () => r(null)); s.bind(7359, () => r(s)) })
     port?.on('message', (m, r) => { if (/who is JellyfinServer\?/i.test(m)) port.send(JSON.stringify({ Address: door.url, Id: 'x', Name: 'x' }), r.port, r.address) })
     try {
-      // Nothing is saved, so this is a first start. `open` fills in "Server", which leaves the list alone.
-      const at = () => app.buttons().then(all => all.find(b => b.endsWith('localhost:8098'))); app = await person.open(); await until('the server here', at, 8000)
+      // APP-6073. A reply can arrive just as the person is about to press Add server.
+      const at = () => app.buttons().then(all => all.find(b => b.endsWith('localhost:8098')))
+      d.hold(/System\/Info\/Public/); door.hold(/System\/Info\/Public/)
+      person.url = ''; app = await person.open()
+      const add = () => app.see('Add server', { role: 'button' })
+      const { x, y, w, h } = await add()
+      d.open(); door.open(); await until('the server here', at, 8000)
+      assert.deepEqual(await add().then(b => [b.x, b.y, b.w, b.h]), [x, y, w, h])
+      await app.clickAt(x + w / 2, y + h / 2); await ready('Server')
+      await app.fill('Server', door.url); await until('the server here', at, 8000)
       await app.click(await at(), 'button'); await ready('Name')
       assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
       if (!port) return
-      // Now only the network knows of it.
-      await out(); await shut(d); await app.close(); app = await person.open(); await app.click('Switch server', 'button'); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
+      // The same server is saved, local and advertised on the network. It only appears once.
+      await out(); await ready('Password'); await backArrow(); await app.see('Saved servers')
+      const saved = await savedAction('http://localhost:8098', true)
+      assert.ok(!(await app.buttons()).some(b => b.endsWith(door.url.slice(7))))
+      // Forget it, so now only the network knows of it.
+      await shut(d); await app.click(saved, 'button'); await app.click('Remove server', 'button')
+      await app.see('Add server', { role: 'button' }); person.url = ''; app = await person.reopen()
+      await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
     } finally { port?.close() }
   }))
   scenario('APP-1544 a server that moved is found again', alone(async () => {

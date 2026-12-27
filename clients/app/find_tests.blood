@@ -131,7 +131,7 @@ test "a server that moved is found, and the sign-in goes along" {
     let saved = ""
     let went: Vec<str> = []
     for d in a.take() {
-        if d is .Save { text } { saved = text.clone() }
+        if d is .Save { text, .. } { saved = text.clone() }
         if d is .Fetch { url, auth, .. } && auth.contains("tok") { went.push(url.clone()) }
     }
     assert saved.contains("http://nas:8099") && !went.is_empty() && went.all({ u => u.starts_with("http://nas:8099/") })

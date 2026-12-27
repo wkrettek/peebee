@@ -97,8 +97,28 @@ try {
   const same = new Api(moved.url, 'admin', admins.jellyfin.token, admins.jellyfin.userId); await until('the film', async () => (await same.movie('Red Tide')).UserData.Played, 20000); assert.equal((await admins.jellyfin.state((await admins.jellyfin.movie('Red Tide')).Id)).Played, true)
   const id = async s => (await (await fetch(`${s.url}/System/Info/Public`)).json()).Id; assert.equal(await id(moved), await id(jf)); ok('and afterwards both run, with everything in both')
   // They have the same ID now, and are two servers all the same.
-  const person = new native.Person(moved.url), app = await person.open()
-  try { await until('both in the list', async () => { const all = await app.buttons(); return all.includes('Peebee, localhost:8097') && all.some(b => b.endsWith(', localhost:8096')) }, 10000); ok('our Linux client lists them as two') } finally { await person.leave() }
-  await moved.stop()
+  const person = new native.Person(''), app = await person.open()
+  try {
+    await until('both in the list', async () => { const all = await app.buttons(); return all.includes('Peebee, localhost:8097') && all.some(b => b.endsWith(', localhost:8096')) }, 10000)
+    ok('our Linux client lists them as two')
+    const choose = async port => app.click(await until('the server on ' + port, async () => (await app.buttons()).find(b => !b.startsWith('Remove ') && b.endsWith(', localhost:' + port)), 10000), 'button')
+    const signIn = async () => { await app.fill('Name', USER); await app.fill('Password', PASS); await app.click('Sign in', 'button'); await app.see('Movies', { role: 'button' }) }
+    const list = async port => {
+      await app.click('Settings', 'button')
+      await app.see('http://localhost:' + port)
+      await app.click('Switch server', 'button')
+      await app.see('Saved servers')
+    }
+    await choose(8097); await signIn(); await list(8097)
+    await choose(8096); await signIn(); await list(8096)
+    for (const port of [8097, 8096]) {
+      const all = (await app.buttons()).filter(b => b.endsWith(', localhost:' + port))
+      assert.equal(all.length, 2); assert.equal(all.filter(b => b.startsWith('Remove ')).length, 1)
+      await choose(port); await app.see('Movies', { role: 'button' }); await list(port)
+    }
+    ok('both are saved once and switching in either direction needs no password')
+    await moved.stop(); await choose(8097); await app.see("Can't reach the server", { ms: 15000 })
+    ok('when Peebee goes away, its sign-in does not move to the other server with the same ID')
+  } finally { await person.leave() }
 } finally { await browser?.close().catch(() => {}); for (const p of running) p.kill('SIGKILL'); if (jf.proc?.exitCode === null) { jf.proc.kill('SIGTERM'); await jf.exited } rmSync(tmp, { recursive: true, force: true }) }
 process.exit(0)

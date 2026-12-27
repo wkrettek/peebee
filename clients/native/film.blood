@@ -257,7 +257,12 @@ fn Own.go_on(mut f: Own, mut news: Vec<peebee.app.Event>) -> bool needs { std.sy
     }
     if !f.rolling { return false }
     let grid: [u64; 2] = [0, 0]
-    if FilmScreen.grid(mut grid) != 0 { f.pace.grid(grid[0], grid[1]) }
+    if FilmScreen.grid(mut grid) != 0 {
+        f.pace.grid(grid[0], grid[1])
+    } else if f.pace.every != 0 {
+        // The screen may have changed. Until its rate is known again, go by the film alone.
+        f.pace = Pace {}
+    }
     let drawn = false
     f.due = 0
     while !drawn && !f.next.is_empty() {

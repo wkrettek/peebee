@@ -112,7 +112,7 @@ fn App.keep_in_view(mut a: App, mut scene: ui.Scene<Msg>) -> bool {
     if now == a.focus || !a.going.is_none() && now.is_none() { return false }
     // The first forms scroll too, but Home and End still belong to their text fields.
     let list = match a.screen() {
-        .SignIn if !a.servers.open => ui.key("sign-in")
+        .SignIn if !a.servers.open => a.sign_in_list()
         .Welcome => ui.key("welcome")
         _ => a.list()
     }
@@ -180,12 +180,12 @@ fn App.lines(a: App) -> Vec<Vec<ui.Id>> {
         if !a.servers.removing.is_empty() {
             return [[menu.child("actions").child("cancel").child("open"), menu.child("actions").child("remove").child("open")]]
         }
+        out.push([menu.child("head").child("add").child("open")])
         for s in a.servers.saved {
             let row = menu.child(s.profile.server)
             out.push([row.child("choice").child("open"), row.child("remove").child("open")])
         }
         for f in a.other_servers() { out.push([menu.child(f.address).child("choice").child("open")]) }
-        out.push([menu.child("add").child("open")])
         return out
     }
     match a.screen() {
