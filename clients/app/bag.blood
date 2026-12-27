@@ -1,0 +1,225 @@
+/// Films that are taken along, for a train or a plane. The host keeps the files, and what the app knows of them in one text.
+/// Each belongs to one person at one server. It plays from the disk, also while the server is there. A place that the server
+/// didn't hear of is told later, unless it knows a newer one by then.
+namespace peebee.app
+
+/// What is taken along. `film` is what the server said about it, and `source` how it plays here.
+@derive(std.Json)
+pub struct Packed {
+    pub id: str, folder: str, film: str, source: str
+    pub got: u64 = 0, pub size: u64 = 0, pub whole: bool = false
+    /// Why it doesn't come any more, for the person: the disk is full, say.
+    pub note: str = ""
+    /// Where somebody was in it, when that was, and whether the server still has to hear of it.
+    place: i64 = 0, played: bool = false, date: str = "", owed: bool = false
+}
+@derive(std.Json)
+struct Bag { films: Vec<Packed> }
+
+/// How the host is getting on with a film.
+@derive(Copy, Eq, Show)
+pub enum Carried { Coming, Here, Full, Refused { status: u64 } }
+
+fn read_bag(text: str) -> Vec<Packed> {
+    let b = std.json.decode<Bag>(text) ?? return []
+    b.films
+}
+fn App.save_bag(mut a: App) { a.todo.push(.Pack { text: std.json.encode<Bag>(Bag { films: a.bag.clone() }) }) }
+
+/// The folder of this person at this server. Neither can have anything in it that a path understands.
+fn folder_of(who: Saved) -> str {
+    let at: str = if who.id.is_empty() { who.server } else { who.id }
+    "${plain_name(at)}-${plain_name(who.user)}"
+}
+/// Letters and digits only. A server says these names, and they become paths here.
+fn plain_name(s: str) -> str {
+    let bytes: [u8] = s
+    let out = ""
+    for i in 0..bytes.len { let b = bytes[i]; if b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 { out = "$out${s[i..i + 1]}" } }
+    out
+}
+fn Packed.file(p: Packed) -> str { "${p.folder}/${plain_name(p.id)}" }
+fn App.packed(a: App, id: str) -> Option<u64> {
+    if a.bag.is_empty() { return .None }
+    let mine = folder_of(a.me)
+    a.bag.find_index { p => p.id == id && p.folder == mine }
+}
+/// What this person has with them, and what is on its way.
+pub fn App.along(a: App) -> Vec<Packed> {
+    let mine = folder_of(a.me)
+    let out: Vec<Packed> = []
+    for p in a.bag { if p.folder == mine { out.push(p.clone()) } }
+    out
+}
+/// What the server said of a film that is taken along, with the newest place.
+fn App.packed_item(a: App, id: str) -> Option<Item> {
+    let p = a.bag[a.packed(id) ?? return .None]
+    let v = std.json.Value.parse(p.film) catch { std.json.Bad { .. } => return .None }
+    let i = item_in(v)
+    if !p.date.is_empty() {
+        i.position = p.place
+        i.played = p.played
+    }
+    .Some(i)
+}
+/// The address of its file on this device, if all of it is here.
+fn App.own_file(a: App, id: str) -> Option<str> {
+    let p = a.bag[a.packed(id) ?? return .None]
+    if p.whole { .Some("along:${p.file()}") } else { .None }
+}
+
+/// Takes a film along. First the server says whether this person may, and then how it plays here.
+fn App.take_along(mut a: App, id: str) {
+    if !a.host.along || plain_name(id).is_empty() || a.packed(id) is .Some(_) { return }
+    a.ask(.Packs { id: id.clone() }, "GET", "/Users/${a.me.user}/Items/$id", "")
+}
+fn App.got_packs(mut a: App, id: str, v: std.json.Value) {
+    if a.packed(id) is .Some(_) { return }
+    if !truth(v, "CanDownload") {
+        a.note = "You can't download this"
+        return
+    }
+    a.bag.push(Packed { id: id.clone(), folder: folder_of(a.me), film: std.json.encode<std.json.Value>(v.clone()), source: "" })
+    let can = if a.host.can.is_empty() { "{}" } else { a.host.can }
+    a.ask(.PacksHow { id: id.clone() }, "POST", "/Items/$id/PlaybackInfo?userId=${a.me.user}", "{\"UserId\":\"${a.me.user}\",\"EnableTranscoding\":false,\"MaxStreamingBitrate\":1000000000,\"DeviceProfile\":$can}")
+}
+fn App.got_packs_how(mut a: App, id: str, v: std.json.Value) {
+    let n = a.packed(id) ?? return
+    // One that the server would have to convert is of no use on a plane.
+    let plays = false
+    if v.get_view("MediaSources") is .Some(all) && all.at_view(0) is .Some(s) && truth(s, "SupportsDirectPlay") {
+        plays = true
+        a.bag[n].source = std.json.encode<std.json.Value>(s.to_owned())
+        a.bag[n].size = std.num.max(number(s, "Size"), 0).to_u64()
+    }
+    if !plays {
+        a.leave_behind(id)
+        a.note = "This device can't play the original file"
+        return
+    }
+    a.save_bag()
+    a.fetch_next()
+}
+
+/// One film after the other, those of this person.
+fn App.fetch_next(mut a: App) {
+    if !a.carrying.is_empty() || a.me.token.is_empty() || !a.host.along { return }
+    let mine = folder_of(a.me)
+    for p in a.bag {
+        if p.folder != mine || p.whole || !p.note.is_empty() || p.source.is_empty() { continue }
+        a.carrying = p.id.clone()
+        a.todo.push(.Take { url: "${a.me.server}/Items/${p.id}/Download?ApiKey=${a.me.token}", to: p.file() })
+        return
+    }
+}
+/// News of the file that is on its way.
+fn App.carried(mut a: App, to: str, got: u64, size: u64, how: Carried) {
+    let n = a.bag.find_index({ p => p.file() == to }) ?? return
+    let id = a.bag[n].id.clone()
+    if how is .Coming | .Here {
+        a.bag[n].got = got
+        a.bag[n].size = size
+    }
+    if how is .Coming { return }
+    a.carrying = ""
+    match how {
+        .Here => a.bag[n].whole = true
+        .Full => a.bag[n].note = "This device is full"
+        // It is gone, or isn't theirs any more. The sign-in itself is somebody else's to look after.
+        .Refused { status } => if status == 401 { return } else { return a.leave_behind(id) }
+        .Coming => {}
+    }
+    a.save_bag()
+    a.fetch_next()
+}
+/// Tries again what the full disk stopped.
+fn App.carry_on(mut a: App, id: str) {
+    let n = a.packed(id) ?? return
+    a.bag[n].note = ""
+    a.save_bag()
+    a.fetch_next()
+}
+
+/// A film isn't taken along any more, whether all of it is here or not.
+fn App.leave_behind(mut a: App, id: str) {
+    let n = a.packed(id) ?? return
+    if a.carrying == id {
+        a.carrying = ""
+        a.todo.push(.Halt)
+    }
+    a.todo.push(.Leave { to: a.bag[n].file() })
+    let _ = try a.bag.remove(n)
+    a.save_bag()
+    a.fetch_next()
+}
+/// Whoever signs out leaves nothing here. The others' films stay.
+fn App.empty_bag(mut a: App, who: Saved) {
+    if !a.host.along { return }
+    let theirs = folder_of(who)
+    if !a.bag.any({ p => p.folder == theirs }) { return }
+    if !a.carrying.is_empty() {
+        a.carrying = ""
+        a.todo.push(.Halt)
+    }
+    a.bag.retain { p => p.folder != theirs }
+    a.todo.push(.Leave { to: theirs })
+    a.save_bag()
+}
+
+/// Remembers where the film is that plays, until the server has heard of it.
+fn App.note_place(mut a: App) {
+    let n = a.packed(a.player.item) ?? return
+    if a.today.is_empty() { return }
+    // As at the server: from nine tenths on it is watched, and begins anew.
+    let done = a.player.length > 0.0 && a.player.at >= a.player.length * 0.9
+    a.bag[n].played = done || a.bag[n].played && a.player.at < 1.0
+    a.bag[n].place = if done { 0 } else { ticks(a.player.at) }
+    a.bag[n].date = a.today.clone()
+    a.bag[n].owed = true
+    a.save_bag()
+}
+/// The server took a report about a film.
+fn App.place_heard(mut a: App, report: str) {
+    if a.bag.is_empty() { return }
+    let v = std.json.Value.parse(report) catch { std.json.Bad { .. } => return }
+    let n = a.packed(text(v, "ItemId")) ?? return
+    if !a.bag[n].owed { return }
+    a.bag[n].owed = false
+    a.save_bag()
+}
+
+/// The server is there. It says of each film whether it is still theirs, and where they were in it.
+fn App.settle_bag(mut a: App) {
+    for p in a.along() { if p.id != a.player.item && !a.expects(.Settled { id: p.id.clone() }) { a.ask(.Settled { id: p.id.clone() }, "GET", "/Users/${a.me.user}/Items/${p.id}", "") } }
+    a.fetch_next()
+}
+fn App.settled(mut a: App, id: str, status: u64, body: str) {
+    if status == 403 || status == 404 { return a.leave_behind(id) }
+    if status != 200 { return }
+    let v = std.json.Value.parse(body) catch { std.json.Bad { .. } => return }
+    let n = a.packed(id) ?? return
+    if !truth(v, "CanDownload") { return a.leave_behind(id) }
+    let there = item_in(v)
+    let p = a.bag[n].clone()
+    // Both went on. The later one counts.
+    if p.owed && p.date > there.last {
+        let body = "{\"PlaybackPositionTicks\":${p.place},\"Played\":${p.played},\"LastPlayedDate\":\"${p.date}\"}"
+        a.ask(.PlaceTold { id: id.clone(), date: p.date.clone() }, "POST", "/UserItems/$id/UserData?userId=${a.me.user}", body)
+        return
+    }
+    if p.owed || there.position != p.place || there.played != p.played || p.date.is_empty() {
+        a.bag[n].place = there.position
+        a.bag[n].played = there.played
+        a.bag[n].date = there.last.clone()
+        a.bag[n].owed = false
+        a.save_bag()
+    }
+}
+fn App.place_told(mut a: App, id: str, date: str) {
+    let n = a.packed(id) ?? return
+    if a.bag[n].date != date { return }
+    a.bag[n].owed = false
+    a.save_bag()
+    // Home was asked for before the server knew this.
+    if a.screen() is .Home { a.enter() }
+}

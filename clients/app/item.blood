@@ -241,7 +241,8 @@ fn App.stock(mut a: App, key: str, move items: Vec<Item>, asked: u64) {
 pub fn App.item(a: App, id: str) -> Option<Item> {
     if a.shelf("page/$id") is .Some(s) && !s.items.is_empty() { return .Some(s.items[0].clone()) }
     for s in a.shelves { for i in s.items { if i.id == id { return .Some(i.clone()) } } }
-    .None
+    // Without the server, what is known of a film that is taken along.
+    a.packed_item(id)
 }
 
 /// Asks for the other files of a film that is in several.

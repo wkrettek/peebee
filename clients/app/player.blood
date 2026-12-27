@@ -215,7 +215,7 @@ fn App.ask_stream(mut a: App) {
 }
 
 /// The film's file as it is.
-fn App.file_of(a: App, item: str, source: str) -> str { "${a.me.server}/Videos/$item/stream?static=true&mediaSourceId=$source&ApiKey=${a.me.token}" }
+fn App.file_of(a: App, item: str, source: str) -> str { if a.own_file(item) is .Some(own) { return own }; "${a.me.server}/Videos/$item/stream?static=true&mediaSourceId=$source&ApiKey=${a.me.token}" }
 
 fn tongues_in(source: view std.json.Value) -> Vec<Tongue> {
     let all: Vec<Tongue> = []
@@ -489,6 +489,7 @@ fn App.tell(mut a: App) {
     } else if a.player.at - a.player.told_at >= TELL { (.Playing, "/Sessions/Playing/Progress") } else { return }
     a.player.told = true
     a.player.told_at = a.player.at
+    a.note_place()
     let body = a.player.report()
     a.ask(want, "POST", path, body)
 }
@@ -498,6 +499,7 @@ fn App.tell_now(mut a: App, move want: Want) {
     if !a.player.open { return }
     if !a.player.told { return }
     a.player.told_at = a.player.at
+    a.note_place()
     let body = a.player.report()
     a.ask(move want, "POST", "/Sessions/Playing/Progress", body)
 }
@@ -560,6 +562,7 @@ fn App.end_film(mut a: App) -> bool {
     let before = std.mem.take(mut a.player.before)
     // Whoever got further than that has a better place now.
     if told && before is .Some(l) && ticks(a.player.at) < l.position { a.lost = .Some(l.clone()) }
+    if told && a.packed(a.player.item) is .Some(_) { a.note_place() }
     if told { a.left_at(a.player.item.clone(), ticks(a.player.at)) }
     for s in a.player.previews.sheets { if s.picture != 0 { a.todo.push(.Drop { id: s.picture }) } }
     a.player = Player {}
@@ -579,6 +582,7 @@ fn App.closing(mut a: App) {
     if !a.player.told { return }
     a.player.told = false
     a.player.told_at = a.player.at
+    a.note_place()
     a.player.going = false
     let body = a.player.report()
     a.todo.push(.Pause)

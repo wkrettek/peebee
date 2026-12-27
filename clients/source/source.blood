@@ -23,9 +23,9 @@ const HEAD: u64 = 16384
 
 /// Where a block comes from: the file itself, or stretch `stretch` of a recording made of pieces, which begins with `piece`.
 /// `List` asks for the list of them, and for no block. `Keep` neither: what came of the film so far is its start, and stays here.
-/// `Whole` is all of the file, which goes to `to` on the disk.
+/// `Whole` is all of the file, which goes to `to` on the disk, and `Drop` removes it, or a folder, from there.
 @derive(Copy, Eq, Show)
-pub enum From { File, List, Pieces { stretch: u64, piece: u64 }, Keep, Whole }
+pub enum From { File, List, Pieces { stretch: u64, piece: u64 }, Keep, Whole, Drop }
 
 /// A block that is wanted, and the slot it goes to. `turn` as in `Line`. With `keep` it belongs to a start that is to stay here.
 pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64, pub from: From = .File, pub keep: bool = false, pub to: str = "" }
@@ -161,6 +161,11 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
                     .Keep => {
                         let known = std.sync.Shared.with_mutex(line, { mut l => if l.size is .Some((f, n)) && f == first.film && f == l.film { Option<(u64, str)>.Some((n, l.stamp.clone())) } else { Option<(u64, str)>.None } })
                         if known is .Some((size, stamp)) && first.film == shelf.film { shelf.done(size, stamp) }
+                        Option<Order>.None
+                    }
+                    .Drop => {
+                        drop_along(first.to)
+                        std.sys.Fs.remove_tree(first.to) ?? ()
                         Option<Order>.None
                     }
                     .Whole => {
