@@ -1275,15 +1275,20 @@ scenario('APP-1112 a smaller quality', async () => {
     await app.click('Quality', 'button'); await app.click('Original', 'button'); await plays('DirectPlay'); await is('Original')
   } finally { await api.del('/Library/VirtualFolders?name=Heavy'); rmSync(dir, { recursive: true, force: true }) }
 })
-scenario('APP-12210 a film with many bits a second plays as it is', async () => {
+scenario('APP-12210 a film or a song with many bits a second plays as it is', async () => {
   // A Jellyfin that isn't told a limit takes 8 Mbit/s for one.
-  const dir = mkdtempSync(join(tmpdir(), 'rate-')), d = join(dir, 'Full Rate (2004)'); mkdirSync(d)
+  const dir = mkdtempSync(join(tmpdir(), 'rate-')), films = join(dir, 'films'), d = join(films, 'Full Rate (2004)'), album = join(dir, 'music/Band/Wide Album'); mkdirSync(d, { recursive: true }); mkdirSync(album, { recursive: true })
   execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=24:d=12,noise=alls=40:allf=t', '-f', 'lavfi', '-i', 'sine=d=12', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '48', '-b:v', '12M', '-minrate', '12M', '-maxrate', '12M', '-bufsize', '12M', '-c:a', 'aac', join(d, 'Full Rate (2004).mp4')])
   try {
-    assert.equal((await addLibrary(api, 'Full', 'movies', dir)).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Full Rate&fields=MediaSources')).Items.find(i => i.RunTimeTicks); await scan(api, 'the film', film); const { Id, MediaSources: [m] } = await film(); assert.ok(m.Bitrate > 10e6, `it has only ${m.Bitrate}`)
+    // A song in surround, 24 bits at 96 kHz.
+    execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'anoisesrc=r=96000:d=12:a=0.5', '-af', 'pan=5.1|c0=c0|c1=0.9*c0|c2=0.8*c0|c3=0.7*c0|c4=0.6*c0|c5=0.5*c0', '-sample_fmt', 's32', '-c:a', 'flac', '-metadata', 'title=Wide Open', '-metadata', 'album=Wide Album', '-metadata', 'artist=Band', join(album, '01 Wide Open.flac')])
+    assert.equal((await addLibrary(api, 'Loud', 'music', join(dir, 'music'))).status, 204); const song = async () => (await api.items('recursive=true&includeItemTypes=Audio&searchTerm=Wide Open&fields=MediaSources')).Items.find(i => i.RunTimeTicks);
+    assert.equal((await addLibrary(api, 'Full', 'movies', films)).status, 204); const film = async () => (await api.items('recursive=true&searchTerm=Full Rate&fields=MediaSources')).Items.find(i => i.RunTimeTicks); await scan(api, 'both', async () => await film() && await song()); const rate = (await song()).MediaSources[0].Bitrate; assert.ok(rate > 9e6, `the song has only ${rate}`); const { Id, MediaSources: [m] } = await film(); assert.ok(m.Bitrate > 10e6, `it has only ${m.Bitrate}`)
     await home(); await library('Full'); await app.click('Full Rate', 'button'); await app.click('Play', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
     const s = await until('the server knows', async () => (await api.get('/Sessions')).json.find(s => s.NowPlayingItem?.Id === Id && s.PlayState.PlayMethod), 10000); assert.equal(s.PlayState.PlayMethod, 'DirectPlay', JSON.stringify(s.TranscodingInfo?.TranscodeReasons))
-  } finally { await api.del('/Library/VirtualFolders?name=Full'); rmSync(dir, { recursive: true, force: true }) }
+    for (let i = 0; i < 3; i++) await app.click('Back', 'button')
+    await library('Loud'); await app.click('Wide Album', 'button'); await app.click('Play album', 'button'); await app.see('Pause', { role: 'button', ms: 20000 }); await moves()
+  } finally { await api.del('/Library/VirtualFolders?name=Full'); await api.del('/Library/VirtualFolders?name=Loud'); rmSync(dir, { recursive: true, force: true }) }
 })
 scenario('APP-1190 a film from television has its shape and clean edges', async () => {
   // 16 by 9 in 720 by 576 dots, 50 moments a second in 25 pictures, and white bars that move across.
