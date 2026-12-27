@@ -38,6 +38,16 @@ On a small screen, Show all gets its own line. When the choices are open, the ne
 
 [Phone controls](591/after-player-web-390.png) · [Seek preview](591/after-player-web-seek-568.png) · [Captions](591/after-player-web-cc-390.png)
 
+## First launch
+
+On a new install, Add server stays under your finger as servers appear below it. These Linux windows are 390 pixels wide.
+
+| Before discovery | With nearby servers |
+|---|---|
+| ![The Peebee logo and centered Add server button](532/first-linux-390.png) | ![The same button above the Living Room, Library and Cinema servers](532/nearby-linux-390.png) |
+
+[Previous layout in the shared renderer](532/first-before-390.png) · [Landscape](532/nearby-linux-568.png) · [Desktop](532/first-linux-1280.png) · [Add server form](532/add-form-390.png)
+
 ## Sign in
 
 | Choose a saved server | Sign in on Linux |
