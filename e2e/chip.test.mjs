@@ -127,7 +127,8 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       /// Plays the film, and gives what a report says of it.
       const says = async () => {
         await app.click('Films', 'button'); await app.click('Chip', 'button'); await app.click('Play', 'button'); await until('the film', async () => await app.position() > 1.5, 15000)
-        await app.key('Left'); const line = await until('what decodes it', async () => (await app.controls()).map(c => c.name ?? '').find(n => n.startsWith('Decoded by: ')), 5000)
+        await app.key('Left'); const told = async () => (await app.controls()).map(c => c.name ?? '').find(n => n.startsWith('Decoded by: ')); await app.see('Quality', { role: 'button' }); assert.equal(await told(), undefined, 'only in the menu')
+        await app.click('Quality', 'button'); const line = await until('what decodes it', told, 5000); await app.click('Quality', 'button')
         await app.key('F8'); await app.see('Send', { role: 'button' }); if (!ticked) await app.click('Add anonymous technical details'); ticked = true
         await app.click('Show what is sent', 'button'); const l = await until('what is sent', async () => (await app.controls()).map(c => c.name ?? '').join(' ').match(/Decoded by: [^\n]*/)?.[0], 5000)
         await app.click('Cancel', 'button'); await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.click('Back', 'button'); assert.ok(l.startsWith(line), `${line} in the player, ${l} in the report`); return l

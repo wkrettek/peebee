@@ -1118,7 +1118,7 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3508 | A driver can't start a program, reach the network or change a file. |
 | APP-1360 | The Linux app decodes on the graphics chip by itself, without anybody installing or choosing anything, whenever there is one that can. After a driver that crashed, hung or is missing, the processor decodes until the app is started again. |
 | APP-1361 | "Video decoding" in the Linux app's Settings goes from "Automatic" to "Graphics chip" and "Processor" and round again, and counts from the next film on. With "Processor" the chip is never touched. It belongs to the device: it stays after signing out and closing. Where there is no choice, in a browser and on the iPhone, it isn't there. |
-| APP-1362 | While a film plays and the controls are there, the Linux app says quietly what decodes it, and why if it isn't the chip. The technical details of a report say the same. |
+| APP-1362 | The quality menu of the Linux app's player says what decodes the film, and why if it isn't the chip. Nothing says so until that menu is opened. The technical details of a report say the same. |
 | APP-150 | Peebee sends the web client's app with Brotli to a browser that asks for it, or gzip if preferred, or plain. If the browser can't get the app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 For a visible exact jump the Linux film helper may send a clean key picture
