@@ -83,3 +83,16 @@ I repeated the walk with all three library switches off. With the change the app
 | ![Narrow browser](home-help-tablet.png) | ![Wide browser](home-help-wide.png) | ![Linux app](home-help-linux.png) |
 
 I looked through 521 frames at the same four widths as before. No title from the administrator's library showed up for Junior.
+
+## Search while Home is opening
+
+On Linux, four letters meant for Search turned up in the feedback form. I tried the same thing with the reply about feedback held back. I aimed at the centre of Search as soon as the libraries appeared, let the reply through and pressed where I had aimed. Then I typed “tren” for Deep Trench. I never pressed Send.
+
+At 390 × 844, the box dropped a row. The point (182, 42) was now on Feedback. With room kept for the button from the start, the box stays on the second row and its centre (195, 94) stays safe to press.
+
+| At 390 wide | Waiting | When the answer arrives | After typing |
+| --- | --- | --- | --- |
+| Before | ![Search beside the logo](ss-control-waiting.png) | ![Feedback takes that spot](steady-search-ready.png) | ![The words went into the report](ss-control-typed.png) |
+| With room kept for Feedback | ![Search on its own line](steady-search-waiting.png) | ![Search still on its own line](steady-search-ready.png) | ![Deep Trench found](steady-search-typed.png) |
+
+On Chrome, Firefox and Linux the old press hit Feedback at widths 1440, 1024, 520 and 390. At 519 the box moved but its old centre still worked. At 320 it stayed put. With the change, Search kept the same position and size and found the film in all 18 tries. Once Feedback appeared, all 18 screenshots of Home matched the old ones byte for byte.
