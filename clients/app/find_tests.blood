@@ -195,3 +195,36 @@ test "two presses while it makes sure of the server are still one change at a ti
     a.hear(.Reply { id: ask[0].0, status: 200, body: info("aa", "den") })
     assert sent_by(mut a).filter({ q => q.1.contains("/UserPlayedItems/") }).len() == 1
 }
+
+// Only what was read is asked for again. A film marked twice does no harm, but a second person or library would.
+test "a change that got no answer isn't sent again by itself" {
+    let a = signed_in()
+    let sent: u64 = 0
+    a.ask(.Views, "GET", "/Mine", "")
+    a.ask(.MadeList, "POST", "/Playlists", "{}")
+    // Nobody answers for a while, and it is asked less and less often.
+    let waits: Vec<u64> = []
+    for _ in 0..12 {
+        for d in a.take() { match d {
+            .Fetch { id, method, .. } => { a.hear(.Reply { id, status: 0, body: "" }); if method == "POST" { sent += 1 } }
+            .Wake { after } => { waits.push(after); a.hear(.Awake) }
+            _ => {}
+        } }
+    }
+    assert sent == 1 && waits.len() >= 5 && waits.len() <= 7
+    for n in 1..waits.len() { assert waits[n] > waits[n - 1] }
+    // It is back.
+    let read: u64 = 0
+    for _ in 0..8 {
+        for d in a.take() { match d {
+            .Fetch { id, method, url, .. } => {
+                if method == "POST" { sent += 1 }
+                if url.ends_with("/Mine") { read += 1 }
+                a.hear(.Reply { id, status: 200, body: if url.ends_with(ABOUT) { r#"{"Id":"x","ProductName":"Jellyfin Server","ServerName":"s","Version":"1"}"# } else { "{\"Items\":[]}" } })
+            }
+            .Wake { .. } => a.hear(.Awake)
+            _ => {}
+        } }
+    }
+    assert sent == 1 && read == 1 && a.note == "Can't reach the server"
+}

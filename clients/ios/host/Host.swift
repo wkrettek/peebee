@@ -115,6 +115,8 @@ final class Host {
         let url = d["url"] as? String ?? "", at = d["at"] as? Double ?? 0
         switch name {
         case "Fetch": fetch(d, url)
+        // iOS stops the clock while the app is in the background.
+        case "Wake": DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds((d["after"] as? NSNumber)?.intValue ?? 0)) { self.hear("Awake") }
         case "Save": Keep.save(d["text"] as? String ?? "")
         case "Forget": Keep.forget()
         case "Keep": Keep.keep(d["text"] as? String ?? "")
