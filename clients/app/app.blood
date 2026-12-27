@@ -735,6 +735,11 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
 }
 
 fn App.reset_account(mut a: App, note: str, keep_near: bool) {
+    // What was on its way goes on when they are back.
+    if !a.carrying.is_empty() {
+        a.carrying = ""
+        a.todo.push(.Halt)
+    }
     // Nor of anything else that was known for this one.
     a.how = []
     a.laid.clear()

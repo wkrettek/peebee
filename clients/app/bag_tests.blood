@@ -77,3 +77,28 @@ test "the three episodes after the last one that was watched" {
         for (id, comes) in [("e2", true), ("e5", true), ("e6", true), ("e4", false), ("e3", false), ("s0", false)] { assert did.any({ d => d.contains("/Items/$id") }) == comes }
     }
 }
+test "a refusal that says nothing about the film costs nothing, and nobody waits for another person's answer" {
+    for (status, stays) in [(403u64, false), (404, false), (200, true), (400, true)] {
+        let a = traveller()
+        a.bag[0].whole = false
+        a.carrying = "f1"
+        a.carried("s1-u1/f1", 0, 0, .Refused { status })
+        assert (a.packed("f1") is .Some(_)) == stays && a.carrying.is_empty() && does(mut a).contains("leave s1-u1/f1") != stays
+        // It isn't tried again and again, but when somebody asks for it.
+        a.fetch_next()
+        assert does(mut a).is_empty()
+    }
+    // The server is being asked to make one smaller, and somebody else takes over.
+    let a = traveller()
+    for p in mut a.bag {
+        p.whole = false
+        p.most = 1000000
+    }
+    a.fetch_next()
+    assert a.carrying == "f1" && does(mut a).len() == 1
+    a.reset_account("", false)
+    a.me = Saved { server: "http://s", token: "t", user: "u2", name: "nemo", id: "s1" }
+    a.known = true
+    a.fetch_next()
+    assert does(mut a).any({ d => d.contains("/PlaybackInfo?userId=u2") })
+}

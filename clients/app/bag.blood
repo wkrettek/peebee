@@ -215,7 +215,9 @@ fn App.carried(mut a: App, to: str, got: u64, size: u64, how: Carried) {
             if status == 401 { return }
             // The server forgets how it made pieces, which says nothing about the film. Whether it is still theirs is asked for by itself.
             if a.bag[n].most > 0 { return a.ask(.Settled { id: id.clone() }, "GET", "/Users/${a.me.user}/Items/$id", "") }
-            return a.leave_behind(id)
+            if status == 403 || status == 404 { return a.leave_behind(id) }
+            // Something in between may not know how to give part of a file, say.
+            a.bag[n].note = "The server doesn't give this file"
         }
         .Coming => {}
     }
