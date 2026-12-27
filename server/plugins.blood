@@ -41,6 +41,8 @@ pub struct Plugin {
     options: Vec<Choice> = []
     /// Why it can't run at all, or nothing.
     wrong: str = ""
+    /// Some of its files can't be read. What is written then would lose what is in them.
+    blind: bool = false
     /// Whether an administrator enabled it, and what it was allowed then.
     on: bool = false, agreed: Option<str> = .None
     values: std.json.Value = .Null
@@ -90,8 +92,8 @@ priv fn Plugin.new(p: Plugin) -> bool { p.on && p.wrong.is_empty() && p.agreed i
 
 priv fn read(id: peebee.Id, path: str, folder: str) -> Plugin needs { std.sys.Fs } {
     let p = Plugin { id, folder: folder.clone(), name: folder.clone() }
-    let raw = std.sys.Fs.read_regular_bounded("$path/$MANIFEST", LARGEST) catch { e => { p.wrong = "$MANIFEST can't be read (${e.kind})"; return p } }
-    let m = toml.parse_bytes(raw.view_of()) catch { e => { p.wrong = "$MANIFEST isn't right: ${line("$e", 200)}"; return p } }
+    let raw = std.sys.Fs.read_regular_bounded("$path/$MANIFEST", LARGEST) catch { e => { p.blind = true; p.wrong = "$MANIFEST can't be read (${e.kind})"; return p } }
+    let m = toml.parse_bytes(raw.view_of()) catch { e => { p.blind = true; p.wrong = "$MANIFEST isn't right: ${line("$e", 200)}"; return p } }
     p.name = line(m.get_str("name") ?? folder, 80)
     p.version = line(m.get_str("version") ?? "0", 20).replace("/", "-")
     p.about = line(m.get_str("about") ?? "", 300)
@@ -122,8 +124,8 @@ priv fn read(id: peebee.Id, path: str, folder: str) -> Plugin needs { std.sys.Fs
             p.options.push(Choice { key: e.key.clone(), text: line(e.value.get_str("text") ?? "", 200), secret: e.value.get_bool("secret") == .Some(true), usual })
         }
     }
-    let kept = std.sys.Fs.read_regular_bounded("$path.json", LARGEST) catch { std.sys.IoError { kind, .. } => { if kind != .NotFound { p.wrong = "$folder.json can't be read ($kind)" }; return p } }
-    let v = std.json.Value.parse_bytes(kept.view_of()) catch { e => { p.wrong = "$folder.json isn't right: ${line("$e", 200)}"; return p } }
+    let kept = std.sys.Fs.read_regular_bounded("$path.json", LARGEST) catch { std.sys.IoError { kind, .. } => { if kind != .NotFound { p.blind = true; p.wrong = "$folder.json can't be read ($kind)" }; return p } }
+    let v = std.json.Value.parse_bytes(kept.view_of()) catch { e => { p.blind = true; p.wrong = "$folder.json isn't right: ${line("$e", 200)}"; return p } }
     p.on = if v.get_view("enabled") is .Some(x) { x.as_bool() == .Some(true) } else { false }
     if v.get_view("agreed") is .Some(x) { p.agreed = x.as_str() }
     if v.get_view("settings") is .Some(x) { p.values = x.to_owned() }
@@ -208,6 +210,8 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
     let named = a.parts.len() == 4 && a.parts[2] == p.version
     if a.route.starts_with("GET ") {
         if a.route != "GET plugins/*/configuration" { fail peebee.Refuse { status: 404 } }
+        // An app would send back what it was shown.
+        if p.blind { fail peebee.Refuse { status: 500 } }
         let j = peebee.J.new()
         j.open("{")
         for o in p.options { put(mut j, o.key, if o.secret { std.json.Value.Str { value: "" } } else { p.value(o) }) }
@@ -220,6 +224,7 @@ pub fn route(a: peebee.Ask, req: http.Request, mut st: peebee.State) -> Option<p
         std.sys.Stdio.eprintln("peebee: plugin ${p.name} was deleted")
         return .Some(peebee.status(204))
     }
+    if p.blind && a.route != "POST plugins/*/manifest" { fail peebee.Refuse { status: 500 } }
     if a.route == "POST plugins/*/configuration" {
         let v = std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail peebee.Refuse { status: 400 } }
         let now = peebee.J.new()
