@@ -332,7 +332,7 @@ pub fn is_picture(ext: str) -> bool { ext == "jpg" || ext == "jpeg" || ext == "p
 /// The endings that Jellyfin takes for films, but not disc images, not `strm`, which is an address to open, and none
 /// that `CONTAINERS` in probe.blood can't read, such as `dv`.
 pub fn is_video(ext: str) -> bool {
-    for known in ["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv", "mts", "m2t", "tp", "3gp", "3g2", "vob", "divx", "xvid", "asf", "ogm", "f4v", "qt", "mk3d", "mpe", "rm", "rmvb", "dvr-ms", "wtv", "mxf", "rec"] {
+    for known in ["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv", "mts", "m2t", "tp", "3gp", "3g2", "vob", "divx", "xvid", "asf", "ogm", "f4v", "qt", "mk3d", "mpe", "rm", "rmvb", "dvr-ms", "wtv", "mxf", "rec", "dv"] {
         if ext == known { return true }
     }
     false

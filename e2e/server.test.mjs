@@ -3123,14 +3123,21 @@ describe('changing the files', TARGET === 'jellyfin' ? 240000 : 120000, ({ test,
       rmSync(join(root, 'S03E07.mp4')); await scan(api, 'it to go', async () => !(await all()).some(i => i.Name === 'S03E07')); assert.equal((await api.state(one.Id)).Played, true)
     } finally { await api.del('/Library/VirtualFolders?name=Loose%20shows&refreshLibrary=true') }
   })
-  test('LIB-1241 films with rarer endings', async () => {
+  test('LIB-1241 DIFF-6460 films with rarer endings', async () => {
     const root = join(tmp, 'endings'), ends = ['MTS', 'm2t', '3gp', 'vob', 'divx', 'ogm', 'rmvb', 'wtv', 'dvr-ms', 'mk3d']
     for (const e of [...ends, 'txt']) { mkdirSync(join(root, `Ends ${e} (2001)`), { recursive: true }); copyFileSync(join(MEDIA, 'movies/Red Tide (2019)/Red Tide (2019).mp4'), join(root, `Ends ${e} (2001)`, `Ends ${e} (2001).${e}`)) }
+    mkdirSync(join(root, 'Ends dv (2001)')); execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=720x576:r=25:d=3', '-f', 'lavfi', '-i', 'color=blue:s=720x576:r=25:d=3', '-f', 'lavfi', '-i', 'sine=d=6', '-filter_complex', '[0][1]concat[v]', '-map', '[v]', '-map', '2', '-target', 'pal-dv', join(root, 'Ends dv (2001)/Ends dv (2001).dv')])
     assert.equal((await addLibrary(api, 'Endings', 'movies', root)).status, 204)
     try {
       const here = async () => (await api.movies('fields=Path')).Items.filter(i => i.Path.startsWith(root))
-      await scan(api, 'the films', async () => { const l = await here(); return l.length >= ends.length && l.every(i => i.RunTimeTicks > 0) })
-      assert.deepEqual((await here()).map(i => i.Path.split('.').at(-1)).sort(), ends.toSorted())
+      await scan(api, 'the films', async () => { const l = await here(); return l.length > ends.length && l.every(i => i.RunTimeTicks > 0) })
+      assert.deepEqual((await here()).map(i => i.Path.split('.').at(-1)).sort(), [...ends, 'dv'].toSorted())
+      // A tape is really played, from its start and from a later place.
+      const tape = (await here()).find(i => i.Path.endsWith('.dv')), p = await open(api, (await pick(api, tape.Id)).TranscodingUrl), f = join(tmp, 'tape.ts')
+      const [video] = (await api.items(`ids=${tape.Id}&fields=MediaStreams`)).Items[0].MediaStreams.filter(s => s.Type === 'Video'); assert.deepEqual([video.Codec, video.IsInterlaced], ['dvvideo', differs({ jellyfin: false, peebee: true })])
+      assert.ok(Math.abs(tape.RunTimeTicks / 1e7 - 6) < 0.1); for (const [n, want] of [[0, 'red'], [p.segments.length - 1, 'blue']]) {
+        writeFileSync(f, await segment(api, p.segments[n])); const [r, , b] = execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-vf', 'scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']); assert.equal(r > b ? 'red' : 'blue', want, `piece ${n}`)
+      }
     } finally { await api.del('/Library/VirtualFolders?name=Endings') }
   })
   test('LIB-31 DIFF-5170 whole discs', async () => {
