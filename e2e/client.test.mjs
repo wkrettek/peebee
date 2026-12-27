@@ -212,7 +212,8 @@ if (CLIENT === 'native') {
     try {
       // Nothing is saved, so this is a first start. `open` fills in "Server", which leaves the list alone.
       const at = () => app.buttons().then(all => all.find(b => b.endsWith('localhost:8098'))); app = await person.open(); await until('the server here', at, 8000)
-      await app.click(await at(), 'button'); assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
+      await app.click(await at(), 'button'); await ready('Name')
+      assert.equal((await app.find('Server', 'textbox')).value, 'http://localhost:8098'); await signIn(); await app.see('Movies', { role: 'button' })
       if (!port) return
       // Now only the network knows of it.
       await out(); await shut(d); await app.close(); app = await person.open(); await until('the server on the network', async () => (await app.buttons()).some(b => b.endsWith(door.url.slice(7))), 8000)
@@ -358,7 +359,10 @@ unset('APP-42 APP-43 the first library', async s => {
   await app.click('Up', 'button'); await app.see(`Folder: ${MEDIA}`); await app.click('shows', 'button'); await app.see(`Folder: ${MEDIA}/shows`); await app.click('Up', 'button'); await app.click('movies', 'button')
   assert.equal((await app.find('Library name', 'textbox')).value, 'Films'); await app.click('Add library', 'button')
   await app.see('Home', { role: 'heading' }); await app.see('Red Tide', { role: 'button', ms: 20000 }); await app.see('Films', { role: 'button' })
-  await settings(); await app.click('Add library', 'button'); await app.click('Shows', 'button'); assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
+  await settings(); await app.click('Add library', 'button'); await app.click('Shows', 'button')
+  // X11 can return from a click before the accessibility tree has published the next frame.
+  await until('the library name to change', async () => (await app.find('Library name', 'textbox')).value !== 'Films', 2000)
+  assert.equal((await app.find('Library name', 'textbox')).value, 'Shows')
   await walk(`${MEDIA}/shows`); await app.click('Add library', 'button'); await app.see('Home', { role: 'heading', ms: 20000 }); await app.see('Shows', { role: 'button', ms: 20000 }); await app.click('Shows', 'button'); await app.see('Fin Tales', { role: 'button' })
 })
 scenario('APP-710 an administrator adds someone and chooses their libraries', async () => {
