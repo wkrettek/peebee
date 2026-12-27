@@ -18,10 +18,10 @@ things up with `blood guide`, `blood map --sig` and `blood show`.
    it, because we all post from one account.
 2. Never push to `main` directly. If you set up before 25 Dec, run `git config core.hooksPath .githooks`, which
    stops you from doing so by accident. Branch from `main` and stay in the files the issue owns where you can.
-3. Open small pull requests: "Part of #12", then "Closes #12". Run the suites of what you touched, and paste
-   the summary. **When it is green, merge it yourself**, with a merge commit. Green means "CI" on
-   the pull request, which runs everything that the change can reach. It needn't be up to date with `main`, as long as it merges without a conflict.
-   Don't rebase and test again because `main` moved, and don't wait for a review.
+3. Open small pull requests with "Part of #12", then "Closes #12". Run the suites for what you touched and paste the summary.
+   Once a pull request is ready, push only fixes and requested changes to it. Put further work in a new one.
+   **When "CI" on your pull request is green and somebody else has read it, merge it yourself** with a merge commit.
+   If it still merges without a conflict, don't rebase and test again just because the branch moved.
    **Leave these to the maintainer:** sign-in, rights and what is open without one; anything that deletes or moves
    people's files; `AGENTS.md`, `.github/`, `tools/review.sh`, a test or a speed target made weaker.
    The maintainer tests `main` all the time. **If `main` is red, that goes before everything else:** whoever merged

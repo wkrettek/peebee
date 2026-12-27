@@ -51,10 +51,24 @@ pub enum Do {
     /// about `at`. Get as far with it as can be without showing or playing anything, and say nothing of it. After
     /// [[Do.Unready]] it won't come. Only for hosts that said they want to know. With `keep` its start stays on the disk, so
     /// that a later start needs no server. Say [[Event.Laid]] when that is done, or can't be.
-    Ready { url: str, at: f64, sound: i64, keep: bool = false }
+    /// With `hls` the server would have to convert the film: get the list of its pieces, and none of them.
+    Ready { url: str, at: f64, sound: i64, keep: bool = false, hls: bool = false }
     Unready
     /// Of all that [[Do.Ready]] kept on the disk, only the starts of these may stay.
     Only { urls: Vec<str> }
+    /// Fetch all of `url` into the file `to` of the folder for films that are taken along, whatever happens on the way, and
+    /// tell [[Event.Carried]] about four times a second. A later one replaces it. An address `along:FILE` in [[Do.Play]] or
+    /// [[Do.Ready]] is such a file. Only for hosts that said they can.
+    /// With `parts` the address leads to a list of pieces (HLS), and the file is all of them together.
+    Take { url: str, to: str, parts: bool = false }
+    /// Don't fetch it any more. What came stays.
+    Halt
+    /// Remove this file, or folder, from there.
+    Leave { to: str }
+    /// Write `text` into this file there, and read it. Answer with [[Event.Read]].
+    Put { to: str, text: str }, Read { to: str }
+    /// Remember `text` until the next start: what is taken along. It is private.
+    Pack { text: str }
     /// Send an [[Event.Media]] as soon as the film reaches `at`, once. A later one replaces it.
     Alert { at: f64 }
     /// Stop playing and let go of it.
@@ -93,6 +107,10 @@ pub enum Event {
     Media { now: Playback, at: f64 }
     /// The start of the film that [[Do.Ready]] named is on the disk now, or never will be.
     Laid
+    /// How far the file is that [[Do.Take]] fetches.
+    Carried { to: str, got: u64, size: u64, how: Carried }
+    /// What is in the file that [[Do.Read]] named, or nothing.
+    Read { to: str, text: str }
     /// The film is the host's picture number `id`, `w` by `h`. Only from hosts without `overlays`.
     Film { id: u32, w: f32, h: f32 }
     /// The pointer moved or a key was pressed in the player. Twice a second is often enough.
@@ -151,6 +169,8 @@ pub struct Host {
     pub reports: bool = false, pub crashed: bool = false
     /// Whether it gets a film ready while its page is open.
     pub readies: bool = false
+    /// Whether it can keep whole films, and what [[Do.Pack]] last stored, or empty.
+    pub along: bool = false, pub bag: str = ""
     /// Whether it can play faster and slower.
     pub quick: bool = false
     /// Whether it plays any sound that a file has, and can change to another in between. If not, the server makes a
@@ -225,6 +245,8 @@ enum Want {
     There { item: str }
     /// The same, for the item whose page is open.
     Readied { id: str }
+    /// What a film is that is taken along, how it plays here, whether it is still theirs, and the server knowing its place.
+    Packs { id: str, serial: str }, PacksHow { id: str }, PacksSmaller { id: str }, PacksAfter { id: str }, PacksOn, Serial { id: str }, Settled { id: str }, PlaceTold { id: str, date: str }, PacksWords { id: str, index: i64 }
     /// Which previews there are of the film that is playing.
     Previews
     /// The episode after the one that is playing, and whether the person wants it to start by itself.
@@ -301,6 +323,12 @@ pub enum Msg {
     Arrive { trip: u64, tries: u64 }
     /// Opens the page of an item.
     Show(str)
+    /// Takes a film along, tries again, or removes it from this device.
+    TakeAlong(str), CarryOn(str), LeaveBehind(str)
+    /// How many bits a second films may take from now on that are taken along, or 0 for the files as they are.
+    AlongSize(i64)
+    /// The next episodes of a series come along by themselves from now on, or don't any more.
+    Follow(str), Unfollow(str)
     /// Plays everything in a playlist or a collection, one after the other.
     PlayAll(str)
     /// Opens the screen that puts a film into lists.
@@ -491,8 +519,12 @@ pub struct App {
     usual: Usual = Usual {}
     /// The socket by which the server tells what is new.
     tuned: Tuned = Tuned {}
+    /// How the server would convert the film whose page is open. Good for one Play.
+    prepared: Option<Prepared> = .None
     /// How films would be played, the starts that are kept since the app began, and the one whose turn it is.
     how: Vec<Known> = [], laid: Set<str> = Set.new(), laying: str = ""
+    /// What is taken along, by everybody on this device, which of it is on its way, and the time now, as the server writes it.
+    bag: Vec<Packed> = [], serials: Vec<Serial> = [], carrying: str = "", today: str = ""
     /// Where that one goes on. Other lists may still know an older place.
     laying_at: i64 = 0
 }
@@ -500,6 +532,9 @@ pub struct App {
 pub fn App.start(move host: Host) -> App {
     let a = App { host }
     a.music = plays_songs(a.host.can)
+    let bag = read_bag(a.host.bag)
+    a.bag = bag.films.clone()
+    a.serials = bag.serials.clone()
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
     a.server.set(a.host.server)
@@ -525,6 +560,9 @@ pub fn App.take(mut a: App) -> Vec<Do> {
     std.mem.take(mut a.todo)
 }
 
+/// The time, as the server writes it. The host says it before it says anything else.
+pub fn App.at_time(mut a: App, now: str) { a.today = now.clone() }
+
 pub fn App.screen(a: App) -> Screen { a.screens.get(a.screens.len() - 1) ?? .SignIn }
 
 /// Whether the native client's "Server" box is needed.
@@ -541,6 +579,8 @@ pub fn App.hear(mut a: App, move e: Event) {
         .Picture { url, id } => a.framed(url, id)
         .Media { now, at } => a.media(now, at)
         .Laid => a.laid_one()
+        .Read { to, text: words } => if a.player.track is .Some(i) && a.own_words(a.player.tracks[i].index) == .Some(to.clone()) { a.got_cues(words) }
+        .Carried { to, got, size, how } => a.carried(to, got, size, how)
         .Film { id, w, h } => {
             a.player.film = id
             a.player.film_w = w
@@ -716,6 +756,11 @@ fn App.empty_box(a: App) -> Option<ui.Id> {
 }
 
 fn App.reset_account(mut a: App, note: str, keep_near: bool) {
+    // What was on its way goes on when they are back.
+    if !a.carrying.is_empty() {
+        a.carrying = ""
+        a.todo.push(.Halt)
+    }
     // Nor of anything else that was known for this one.
     a.how = []
     a.laid.clear()
@@ -779,6 +824,8 @@ fn App.reset_account(mut a: App, note: str, keep_near: bool) {
 }
 
 fn App.leave(mut a: App, note: str) {
+    let who = a.me.clone()
+    a.empty_bag(who)
     a.reset_account(note, false)
     if a.asks_server() && a.servers.index(a.me.server) is .Some(n) {
         a.servers.saved[n].profile = a.me.clone()
@@ -849,6 +896,19 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         .Token { gone } => return a.token_kept(gone, status)
         _ => {}
     } }
+    let fine = status >= 200 && status <= 299
+    if fine && w.want is .Stopped | .Playing | .Jumped { a.place_heard(w.body) }
+    if w.want is .PacksWords { id: item, index } && status != 401 { return a.got_words(item, index, status, body) }
+    if w.want is .Settled { id: item } && status != 401 { return a.settled(item, status, body) }
+    if w.want is .PlaceTold { id: item, date } && status != 401 { return if fine { a.place_told(item, date) } }
+    if w.want is .PacksSmaller { id: item } && !fine && status != 401 {
+        // The next contact asks again.
+        if a.carrying == item { a.carrying = "" }
+        return
+    }
+    if w.want is .PacksHow { id: item } && !fine && status != 401 { a.leave_behind(item) }
+    // It plays from this device, and goes on without the server.
+    if status == 0 && w.want is .Stream && a.own_file(a.player.item) is .Some(_) { return }
     // Then the film only starts a little later.
     if w.want is .Readied { .. } && status != 200 && status != 401 {
         // Without a line all the others would fail too.
@@ -866,6 +926,9 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
         a.player.unsaid = status == 0 || status >= 500
         return
     }
+    // None of it is what somebody waits for. The next contact asks again.
+    if w.want is .Packs { serial, .. } && !fine && status != 401 && !serial.is_empty() { return }
+    if w.want is .PacksAfter { .. } | .PacksOn | .Serial { .. } && !fine && status != 401 { return }
     if status != 401 { a.give_back() }
     if w.want is .ChangedPassword && status != 401 { return a.changed_password(status) }
     if w.want is .Stopped {
@@ -1014,6 +1077,7 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
                     if items.at_view(i) is .Some(x) { a.views.push(View { id: text(x, "Id"), name: text(x, "Name"), kind: text(x, "CollectionType") }) }
                 }
                 if a.music && a.screen() is .Library { name, .. } && name.is_empty() { a.enter() }
+                a.settle_bag()
                 // One that was opened by its address has no name until now.
                 for v in a.views { for s in mut a.screens { if s is .Library { id: of, name } && of == v.id && name != v.name { s = .Library { id: v.id.clone(), name: v.name.clone() } } } }
             }
@@ -1029,9 +1093,22 @@ fn App.reply(mut a: App, id: u64, status: u64, body: str) {
             .RemovedPerson(_) => {}
             .Stream => a.got_stream(v)
             .Next => a.got_next(items_in(v), id)
-            .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item }
+            .Follows { id: item } => if v.get_view("Configuration") is .Some(c) && truth(c, "EnableNextEpisodeAutoPlay") { a.player.next = item } else { a.player.next = "" }
             .Readied { id: item } => a.got_ready(item, v)
-            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
+            .Packs { id: item, serial } => a.got_packs(item, v, serial)
+            .PacksSmaller { id: item } => a.got_smaller(item, v)
+            .PacksAfter { id: item } => if a.packed(item) is .Some(n) && v.get_view("Items") is .Some(all) && all.at_view(1) is .Some(x) {
+                a.bag[n].after = text(x, "Id")
+                a.save_bag()
+            }
+            .PacksOn => if v.get_view("Configuration") is .Some(c) {
+                let (on, mine) = (truth(c, "EnableNextEpisodeAutoPlay"), folder_of(a.me))
+                for p in mut a.bag { if p.folder == mine { p.goes_on = on } }
+                a.save_bag()
+            }
+            .Serial { id: show } => a.got_serial(show, v)
+            .PacksHow { id: item } => a.got_packs_how(item, v)
+            .Account | .Finish | .Added | .CreatedPerson | .Limited | .Cues | .Stopped | .Ignored | .Playing | .Jumped | .Previews | .Settled { .. } | .PlaceTold { .. } | .PacksWords { .. } | .Check | .Back | .Inspect { .. } | .CheckLogout { .. } | .Probe { .. } | .Reports | .Preview { .. } | .Reported { .. } | .Resent { .. } | .Token { .. } | .FirstPerson | .ChangedPlugin | .Moved { .. } | .DeletedList { .. } | .There { .. } => {}
         }
     } catch {
         std.json.Bad { .. } => a.note = "Unexpected server response"
@@ -1189,6 +1266,15 @@ pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 a.go(.Library { id: v.id.clone(), name: v.name.clone() })
             }
         }
+        .TakeAlong(id) => a.take_along(id)
+        .CarryOn(id) => a.carry_on(id)
+        .LeaveBehind(id) => a.remove_along(id)
+        .Follow(id) => a.follow_serial(id)
+        .AlongSize(most) => {
+            a.likes.along = most
+            a.keep_likes()
+        }
+        .Unfollow(id) => a.unfollow_serial(id)
         .Back if a.player.choosing != .Nothing => a.player.choosing = .Nothing
         .Back => if a.screen() is .Player { a.stop_playing() } else {
             if a.screens.len() > 1 {

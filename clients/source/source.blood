@@ -23,11 +23,13 @@ const HEAD: u64 = 16384
 
 /// Where a block comes from: the file itself, or stretch `stretch` of a recording made of pieces, which begins with `piece`.
 /// `List` asks for the list of them, and for no block. `Keep` neither: what came of the film so far is its start, and stays here.
+/// `Whole` is all of the file, which goes to `to` on the disk, `Parts` all of the pieces in the
+/// list that `url` leads to, and `Drop` removes it, or a folder, from there.
 @derive(Copy, Eq, Show)
-pub enum From { File, List, Pieces { stretch: u64, piece: u64 }, Keep }
+pub enum From { File, List, Pieces { stretch: u64, piece: u64 }, Keep, Whole, Parts, Drop }
 
 /// A block that is wanted, and the slot it goes to. `turn` as in `Line`. With `keep` it belongs to a start that is to stay here.
-pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64, pub from: From = .File, pub keep: bool = false }
+pub struct Order { pub film: u64, pub turn: u64, pub url: str, pub joint: u64, pub block: u64, pub slot: u64, pub from: From = .File, pub keep: bool = false, pub to: str = "" }
 
 /// Why no more of a film comes.
 @derive(Copy, Eq, Show)
@@ -52,6 +54,8 @@ pub struct Line {
     ended: Option<(u64, End)> = .None
     /// Of a film in pieces: all of them, where those lie that came, and from which block to which there is nothing any more.
     pieces: Vec<Piece> = [], marks: Vec<Mark> = [], over: Option<(u64, u64)> = .None
+    /// How far a film is that is taken along.
+    along: Option<(u64, Along)> = .None
     /// Which quality it has while that follows the line, and where the film is being watched.
     rate: Rate = Rate {}, watched: i64 = 0
     closing: bool = false
@@ -124,9 +128,10 @@ fn wants(line: std.sync.Shared<std.sync.Mutex<Line>>, o: Order) -> bool { std.sy
 fn is_busy(line: std.sync.Shared<std.sync.Mutex<Line>>, with: Option<(u64, u64)>) { std.sync.Shared.with_mutex(line, { mut l => l.busy = with }) }
 
 /// Takes orders until `orders` closes. A byte goes to `ring` whenever there is news. Starts of films are kept in the folder
-/// `starts`, up to `room` bytes, or nowhere if that is empty.
-pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str, room: u64 = ROOM)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory }
+/// `starts`, up to `room` bytes, or nowhere if that is empty. A film that is taken along
+/// leaves `spare` bytes of its disk free.
+pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.sync.Mutex<Line>>, ring: std.os.Fd, starts: str, room: u64 = ROOM, spare: u64 = SPARE)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.tasks.Tasks, peebee.film.JointMemory, Drive }
 {
     let Ok(pair) = try std.sys.Unix.pair_nonblocking() else { return }
     let (inner, outer) = move pair
@@ -144,6 +149,10 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
             let next = (try orders.recv()).ok()
             while next is .Some(first) {
                 let last = match first.from {
+                    .File if first.url.starts_with("/") => {
+                        put_own(first, line, ring)
+                        Option<Order>.None
+                    }
                     .File => {
                         if first.film != shelf.film {
                             shelf.turn(first.film, first.url)
@@ -154,6 +163,19 @@ pub fn fetch_film(orders: std.sync.Channel<Order>, line: std.sync.Shared<std.syn
                     .Keep => {
                         let known = std.sync.Shared.with_mutex(line, { mut l => if l.size is .Some((f, n)) && f == first.film && f == l.film { Option<(u64, str)>.Some((n, l.stamp.clone())) } else { Option<(u64, str)>.None } })
                         if known is .Some((size, stamp)) && first.film == shelf.film { shelf.done(size, stamp) }
+                        Option<Order>.None
+                    }
+                    .Parts => {
+                        provide { http.Client.DecompressWith(http.DecompressConfig { max_bytes: PIECE_MAX }) } { take_parts(first, line, ring, nudges, spare) }
+                        Option<Order>.None
+                    }
+                    .Drop => {
+                        drop_along(first.to)
+                        std.sys.Fs.remove_tree(first.to) ?? ()
+                        Option<Order>.None
+                    }
+                    .Whole => {
+                        take_along(first, line, ring, nudges, spare)
                         Option<Order>.None
                     }
                     .List => {
