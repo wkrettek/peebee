@@ -1716,6 +1716,9 @@ describe('watch state', 60000, ({ test, before }) => {
       for (const who of [admin, ann]) assert.equal((await who.post('/Peebee/Ticket')).status, 404); assert.equal((await socket(`?ticket=t${'0'.repeat(32)}`)).status, 401)
       const off = await socket(`?ApiKey=${ann.token}`); assert.equal(off.says, ''); await jellyfins(off)
       assert.equal((await set(true)).status, 204); assert.equal((await admin.anon().post('/Peebee/Ticket')).status, 401)
+      // The key of a script is nobody's, so it gets no ticket, and it doesn't turn this off.
+      assert.equal((await admin.post('/Auth/Keys?app=script')).status, 204); const key = new Api(s.url, 'script', (await admin.get('/Auth/Keys')).json.Items[0].AccessToken)
+      assert.deepEqual([(await key.post('/Peebee/Ticket')).status, (await key.post('/Peebee/Protocol', { On: false })).status, (await admin.get('/Peebee/Protocol')).json.On], [400, 400, true])
       // On: once, and only for this.
       const first = await ticket(ann), a = await socket(first, 'x, peebee.1'); assert.equal(a.says, 'peebee.1'); assert.equal((await socket(first)).status, 401, 'used twice')
       for (const path of ['/Users/Me', '/UserViews', '/Items', '/socket']) { const t = await ticket(ann); assert.equal((await admin.anon().get(path + t)).status, 401, path) }
