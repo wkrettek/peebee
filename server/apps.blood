@@ -121,12 +121,23 @@ priv fn filters(a: peebee.Ask, first: bool, st: peebee.State) -> peebee.Answer f
         j.close("}")
     }
     j.close("]")
-    j.lists(["Tags"])
+    let tags: Vec<str> = []
+    let ratings: Vec<str> = []
+    let years: Vec<i64> = []
+    for i in st.items {
+        if !(parent is .None || parent == .Some(i.library)) || !st.sees(user, i.id) { continue }
+        for t in i.tags() { if !tags.contains(t) { tags.push(t.clone()) } }
+        if !first { continue }
+        if i.year is .Some(y) && !years.contains(y) { years.push(y) }
+        let r = peebee.dto.rating(i, st)
+        if !r.is_empty() && !ratings.contains(r) { ratings.push(r) }
+    }
+    tags.sort_by { x, y => x.cmp(y) }
+    j.raw("Tags", std.json.encode<Vec<str>>(tags))
     if first {
-        let years: Vec<i64> = []
-        for i in st.items { if (parent is .None || parent == .Some(i.library)) && st.sees(user, i.id) && i.year is .Some(y) && !years.contains(y) { years.push(y) } }
         years.sort_by { x, y => x.cmp(y) }
-        j.lists(["OfficialRatings"])
+        ratings.sort_by { x, y => x.cmp(y) }
+        j.raw("OfficialRatings", std.json.encode<Vec<str>>(ratings))
         j.raw("Years", std.json.encode<Vec<i64>>(years))
     } else {
         let films = kinds.any({ k => k.eq_ignore_ascii_case("Movie") })

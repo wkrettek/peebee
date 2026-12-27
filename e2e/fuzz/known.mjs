@@ -39,6 +39,16 @@ export const KNOWN = [
   { where: /^\.Items\[\]$/, ask: /isUnaired|isMissing|is4K=false/ }, { path: /Episodes$/, where: /^\.Items\[\]$/, ask: /seasonId/ },
   // Ours only has the years and languages of what was asked for, but of all of it, not only of the top.
   { path: /Items\/Filters/, where: /(Years|Languages)\[\]$/ },
+  // Of all libraries at once, ours says more.
+  { path: /Items\/Filters|^\/(Genres|Studios)$/, where: /(Genres|Tags|OfficialRatings|Items)\[\]$/, what: /only Jellyfin: -;/ },
+  // The shape of a poster, which apps know from the kind. A library's own page, which no app opens.
+  { where: /PrimaryImageAspectRatio$/, what: /undefined$/ }, { path: /^\/Items\/@CollectionFolder/, where: /^\.(People|Studios)$|^status$/ }, { where: /\.Overview$/, what: /^"" \| undefined$/ },
+  // A studio says less about itself.
+  { path: /^\/Studios$/, where: /^\.Items\[\]\.\w+$/, what: /undefined$/ },
+  // No app asks for these.
+  { path: /^\/Items$/, where: /^\.Items\[\]/, ask: /(min|max)OfficialRating|minCriticRating|albumIds|nameStartsWith=é/ },
+  // Whoever may not see something hears that it isn't there, and not that nothing is in it.
+  { where: /^status$/, what: /^(200|401) \| 404$/, ask: /@/ },
   // Libraries are asked for what only films have.
   { path: /^\/Items$/, where: /^\.Items\[\]$/, what: /CollectionFolder/ }, { path: /UserItems\/@CollectionFolder/, where: /./ },
 ]

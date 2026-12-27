@@ -248,14 +248,17 @@ priv struct Narrow {
     overview: Option<bool> = .None, words: Option<bool> = .None, poster: bool = false, shows: Vec<peebee.Shows> = []
     sounds: Vec<str> = [], tongues: Vec<str> = []
     since: i64 = 0
+    /// What was said about it: any of these tags, ratings and states of a show, and from when to when it came out.
+    tags: Vec<str> = [], rated: Vec<str> = [], states: Vec<str> = []
+    rating: Option<bool> = .None, liked: Option<f64> = .None, out_from: Option<i64> = .None, out_to: Option<i64> = .None
 }
 
 /// Lists can be narrowed by these, and nothing here has any of them yet. Asked for one, a list is empty.
-/// Jellyfin follows some others only in name, so those are left out: `albums`, `personTypes`,
-/// `minCriticRating`, `minOfficialRating`, `maxOfficialRating` and `hasParentalRating`.
-priv const UNKNOWN: [str; 11] = ["tags", "artists", "artistids", "albumartistids", "contributingartistids", "albumids", "officialratings", "mincommunityrating", "minpremieredate", "maxpremieredate", "seriesstatus"]
+/// No app asks for some others, so those are left out: `albums`, `minCriticRating`, `minOfficialRating`,
+/// `maxOfficialRating` and `hasParentalRating`.
+priv const UNKNOWN: [str; 5] = ["artists", "artistids", "albumartistids", "contributingartistids", "albumids"]
 /// The same for questions with yes or no: nothing is, so "no" is everything.
-priv const NEVER: [str; 17] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasofficialrating", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
+priv const NEVER: [str; 16] = ["hasthemesong", "hasthemevideo", "hasspecialfeature", "hastrailer", "hasimdbid", "hastmdbid", "hastvdbid", "isseries", "isnews", "iskids", "issports", "islocked", "isplaceholder", "is3d", "ismissing", "isunaired"]
 priv fn listed_in(names: [str], name: str) -> bool {
     for n in names { if n == name { return true } }
     false
@@ -311,6 +314,13 @@ priv fn Narrow.of(a: peebee.Ask, secret: peebee.Secret) -> Narrow fails { peebee
             "is4k" => w.uhd = .Some(v.eq_ignore_ascii_case("true"))
             "indexnumber" => w.number = .Some(number(v)?)
             "parentindexnumber" => w.season = .Some(number(v)?)
+            "tags" => for t in v.split("|") { w.tags.push(t.trim()) }
+            "officialratings" => for t in v.split("|") { w.rated.push(t.trim()) }
+            "seriesstatus" => w.states = a.q_all(k)
+            "hasofficialrating" => w.rating = .Some(v.eq_ignore_ascii_case("true"))
+            "mincommunityrating" => w.liked = .Some(std.num.parse_f64(v) catch { _ => fail peebee.Refuse { status: 400 } })
+            "minpremieredate" => w.out_from = .Some(peebee.moment(v)?)
+            "maxpremieredate" => w.out_to = .Some(peebee.moment(v)?)
             "hasoverview" => w.overview = .Some(v.eq_ignore_ascii_case("true"))
             "hassubtitles" => w.words = .Some(v.eq_ignore_ascii_case("true"))
             "audiolanguages" => w.sounds = tongues(a.q_all(k))
@@ -384,6 +394,17 @@ priv fn Narrow.has(w: Narrow, n: u64, st: peebee.State) -> bool {
     if !w.sounds.is_empty() && !any_file(i, st, { f => has_track(f, "Audio", w.sounds) }) { return false }
     if !w.tongues.is_empty() && !any_file(i, st, { f => has_track(f, "Subtitle", w.tongues) }) { return false }
     if (w.poster || !w.shows.is_empty()) && !(w.poster && (!i.poster.is_empty() || i.still)) && !i.images.any({ p => w.shows.contains(p.kind) }) { return false }
+    if !w.tags.is_empty() && !i.tags().any({ t => w.tags.any({ x => x.eq_ignore_ascii_case(t) }) }) { return false }
+    if !w.rated.is_empty() || w.rating is .Some(_) {
+        let r = peebee.dto.rating(i, st)
+        if !w.rated.is_empty() && !w.rated.contains(r) || w.rating == .Some(r.is_empty()) { return false }
+    }
+    if !w.states.is_empty() && !w.states.any({ x => x.eq_ignore_ascii_case(i.word("Status")) }) { return false }
+    if w.liked is .Some(least) && !(i.said("CommunityRating") is .Some(n) && (std.num.parse_f64(n) ?? -1.0) >= least) { return false }
+    if w.out_from is .Some(_) || w.out_to is .Some(_) {
+        let day = peebee.moment(i.word("PremiereDate")) ?? return false
+        if day < (w.out_from ?? day) || day > (w.out_to ?? day) { return false }
+    }
     if w.since > 0 && std.num.max(i.added, i.modified) < w.since { return false }
     if !i.sort.starts_with(w.starts) || i.sort < w.from || (!w.below.is_empty() && i.sort >= w.below) { return false }
     !w.but.contains(i.id)
