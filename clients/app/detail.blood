@@ -65,7 +65,7 @@ fn details(a: App, i: Item, t: ui.Theme, mut v: ui.View<Msg>) {
                         about_film(a, i, room - w - gap, t, mut v)
                     }
                 } else {
-                    let short = v.height() < 620.0
+                    let short = v.height() < 700.0
                     v.col("film", ui.Box { gap: if short { 12.0 } else { 18.0 }, align: .Center, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
                         jacket(a, i, if short { 120.0 } else { CARD_W }, t, mut v)
                         about_film(a, i, room, t, mut v)
@@ -131,7 +131,7 @@ fn film_title(title: str, room: f32, align: ui.Align, t: ui.Theme, mut v: ui.Vie
 fn about_film(a: App, i: Item, room: f32, t: ui.Theme, mut v: ui.View<Msg>) {
     let wide = v.width() >= 640.0
     let align: ui.Align = if wide { .Start } else { .Center }
-    let gap: f32 = if v.height() < 620.0 { 10.0 } else { 18.0 }
+    let gap: f32 = if v.height() < (if wide { 620.0 } else { 700.0 }) { 10.0 } else { 18.0 }
     let facts: Vec<str> = []
     let source: Vec<str> = []
     if !i.series.is_empty() { source.push(i.series.clone()) }
