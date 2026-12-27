@@ -1116,9 +1116,9 @@ What people do without thinking about it. APP-50 to 57 are about the web client.
 | APP-3506 | What the chip can't do, or fails at, the processor does from the same place on, for the rest of the film. No jump is lost, nothing is shown wrong, and a film that plays goes on with the very next picture. |
 | APP-3507 | A driver that crashes or hangs costs one helper, within 2 s. The film goes on at the same place without the chip. |
 | APP-3508 | A driver can't start a program, reach the network or change a file. |
-| APP-1360 | The Linux app decodes films on the processor, in the strict sandbox, until somebody chooses the graphics chip. Then the chip decodes what it can, without installing anything, and the processor the rest. After a driver that crashed, hung or is missing, the processor decodes until the app is started again. |
-| APP-1361 | "Video decoding" in the Linux app's Settings is "Processor" or "Graphics chip", and counts from the next film on. With "Processor" the chip is never touched. It belongs to the device: it stays after signing out and closing. Where there is no choice, in a browser and on the iPhone, it isn't there. |
-| APP-1362 | The technical details of a report say what decodes the film, and why if it isn't the chip. |
+| APP-1360 | The Linux app decodes on the graphics chip by itself, without anybody installing or choosing anything, whenever there is one that can. After a driver that crashed, hung or is missing, the processor decodes until the app is started again. |
+| APP-1361 | "Video decoding" in the Linux app's Settings goes from "Automatic" to "Graphics chip" and "Processor" and round again, and counts from the next film on. With "Processor" the chip is never touched. It belongs to the device: it stays after signing out and closing. Where there is no choice, in a browser and on the iPhone, it isn't there. |
+| APP-1362 | While a film plays and the controls are there, the Linux app says quietly what decodes it, and why if it isn't the chip. The technical details of a report say the same. |
 | APP-150 | Peebee sends the web client's app with Brotli to a browser that asks for it, or gzip if preferred, or plain. If the browser can't get the app, the page says that Peebee could not start, and why, instead of staying empty. |
 
 For a visible exact jump the Linux film helper may send a clean key picture

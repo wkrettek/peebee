@@ -37,12 +37,13 @@ If it doesn't open from the menu, start it in a terminal to see why. If it says 
 
 ## Films on the graphics chip
 
-Settings → Video decoding → Graphics chip lets the graphics chip decode a film if it can (VA-API, so AMD and Intel). It counts
-from the next film on, and the processor does the rest. If the chip's driver fails, the film goes on with the processor.
+This is new, and **nobody has tried it on a real chip yet**. Peebee lets the graphics chip decode a film if it can (VA-API, so
+AMD and Intel), and the processor does the rest. You needn't set anything. While a film plays, the player says which of the two it
+is. If the chip's driver fails, the film goes on with the processor.
 
-It is off at first, for two reasons. **Nobody has tried it on a real chip yet**, so a picture may look wrong. And the part of the
-app that reads films runs in a looser sandbox with it: it may read your files, because graphics drivers do. It still can't
-write, start programs or reach the network.
+**If a picture looks wrong, choose Settings → Video decoding → Processor.** It counts from the next film on. Choose it too if you
+want the strictest sandbox: with the chip, the part of the app that reads films may read your files, because graphics drivers do.
+It still can't write, start programs or reach the network. With the processor it can't do any of that.
 
 Most desktops have what it needs. If not: on Debian and Ubuntu `sudo apt install libva2 libva-drm2 va-driver-all`.
 

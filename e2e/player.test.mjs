@@ -301,8 +301,8 @@ test('APP-3515 a film to its last picture', { timeout: 30000 }, async () => {
 })
 
 test('APP-3497 APP-6930 the server goes away while a film plays, and comes back', { timeout: 60000 }, async () => {
-  // Hardly faster than the film, so that little of it is loaded ahead.
-  door.always({ rate: 5e5 })
+  // Hardly faster than the film, so that little of it is loaded ahead. At 5e5 it stops right where a piece ends, and luck decides.
+  door.always({ rate: 5.5e5 })
   try {
     await watching(LONG, async () => {
       const shown = () => eye.seen.filter(s => s.top >= 0).map(s => s.top), stands = async () => { await eye.still(1000, 30000); await app.see('Loading'); return shown() }

@@ -65,7 +65,7 @@ struct Own {
     broken: bool = false
     /// Whether the graphics chip may be tried, and whether the helper with it is the one that runs. `spent` says that it died,
     /// and then nobody asks that driver again until the app starts anew.
-    tries: bool = false, chipped: bool = false, spent: bool = false
+    tries: bool = true, chipped: bool = false, spent: bool = false
     /// What decodes this film, and what the app has heard of that.
     by: peebee.app.Decoder = .Unknown, known: peebee.app.Decoder = .Unknown
     /// With PEEBEE_TRACE=1 it says when each step happens, for finding out where the time goes. Never what film it is.

@@ -556,7 +556,7 @@ pub fn App.start(move host: Host) -> App {
     a.serials = bag.serials.clone()
     a.likes = likes_in(a.host.kept)
     a.likes.volume = std.num.min(std.num.max(a.likes.volume, 0.0), 1.0)
-    if a.host.chips && a.likes.decoding == CHIP { a.todo.push(.Decode { chip: true }) }
+    if a.host.chips && a.likes.decoding == PROCESSOR { a.todo.push(.Decode { chip: false }) }
     a.server.set(a.host.server)
     if a.asks_server() { a.servers = servers_in(a.host.saved) }
     if !a.servers.saved.is_empty() {

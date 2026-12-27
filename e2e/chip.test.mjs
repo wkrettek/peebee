@@ -115,7 +115,7 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
     for (const name of Object.keys(kinds)) for (const mood of ['crashstart', 'crash:0', 'crash:300', 'exit:100', 'hang:100']) { const r = jumps(name, mood); assert.equal(r.code, 0, `${name}, ${mood}: ${r.said}`); assert.match(r.said, /, 2 helpers,/) }
   })
   // The whole app, with the false driver beside it.
-  test('APP-1360 APP-1361 APP-1362 the app takes the chip if somebody wants that, and the processor otherwise or if the driver fails', { timeout: 120000 }, async () => {
+  test('APP-1360 APP-1361 APP-1362 the app takes the chip by itself, and the processor if somebody wants that or the driver fails', { timeout: 120000 }, async () => {
     const own = join(dir, 'app'), at = join(dir, 'of-h264.mp4'), used = join(at, 'used'), films = join(dir, 'films'); mkdirSync(own); mkdirSync(join(films, 'Chip'), { recursive: true }); copyFileSync(join(dir, 'h264.mp4'), join(films, 'Chip/Chip.mp4'))
     for (const f of ['peebee-native', 'peebee-film', 'peebee-sound']) copyFileSync(join(build, f), join(own, f))
     const driven = mood => { rmSync(used, { force: true }); writeFileSync(join(own, 'peebee-film-chip'), mood === 'missing' ? '#!/bin/sh\nexit 127\n' : `#!/bin/sh\nLD_PRELOAD='${driver}' LIBVA_DRIVERS_PATH='${build}' LIBVA_DRIVER_NAME=false FALSE_RAW='${at}' FALSE_KNOWN='${at}/known' FALSE_USED='${used}' FALSE_CHIP='${mood}' PEEBEE_CHIP=/dev/null exec '${build}/peebee-film-chip'\n`); chmodSync(join(own, 'peebee-film-chip'), 0o755) }
@@ -127,20 +127,20 @@ describe('the player with a graphics chip', { concurrency: false }, () => {
       /// Plays the film, and gives what a report says of it.
       const says = async () => {
         await app.click('Films', 'button'); await app.click('Chip', 'button'); await app.click('Play', 'button'); await until('the film', async () => await app.position() > 1.5, 15000)
+        await app.key('Left'); const line = await until('what decodes it', async () => (await app.controls()).map(c => c.name ?? '').find(n => n.startsWith('Decoded by: ')), 5000)
         await app.key('F8'); await app.see('Send', { role: 'button' }); if (!ticked) await app.click('Add anonymous technical details'); ticked = true
         await app.click('Show what is sent', 'button'); const l = await until('what is sent', async () => (await app.controls()).map(c => c.name ?? '').join(' ').match(/Decoded by: [^\n]*/)?.[0], 5000)
-        await app.click('Cancel', 'button'); await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.click('Back', 'button'); return l
+        await app.click('Cancel', 'button'); await app.key('Escape'); await app.see('Play', { role: 'button' }); await app.click('Back', 'button'); await app.click('Back', 'button'); assert.ok(l.startsWith(line), `${line} in the player, ${l} in the report`); return l
       }
       const choose = async to => { await app.click('Settings', 'button'); while (!await app.find(to)) await app.click('Video decoding', 'button'); await app.click('Back', 'button') }
-      // Nobody asked for the chip.
-      assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
-      await choose('Graphics chip'); assert.match(await says(), /^Decoded by: graphics chip/); assert.ok(from() > 20, `${from()} pictures from the chip`)
+      assert.match(await says(), /^Decoded by: graphics chip/); assert.ok(from() > 20, `${from()} pictures from the chip`)
+      await choose('Processor'); rmSync(used); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
       // It is remembered.
-      for (const mood of ['crash:20', 'missing']) { driven(mood); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, the driver .* failed or is missing/, mood) }
+      app = await person.reopen(); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
+      await choose('Automatic'); for (const mood of ['crash:20', 'missing']) { driven(mood); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, the driver .* failed or is missing/, mood) }
       // A driver that failed isn't asked again before the app starts anew, whatever somebody chooses.
       driven('right'); await choose('Processor'); await choose('Graphics chip'); assert.match(await says(), /^Decoded by: processor, the driver/); assert.equal(from(), 0)
       driven('nothing'); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor, no graphics chip here can/)
-      await choose('Processor'); driven('right'); app = await person.reopen(); assert.match(await says(), /^Decoded by: processor(?!,)/); assert.equal(from(), 0)
     } finally { process.env.PEEBEE_NATIVE = was ?? ''; if (was === undefined) delete process.env.PEEBEE_NATIVE; await person.leave(); await server.close() }
   })
   test('APP-3508 a driver can start nothing, reach nothing and change no file', () => { const r = jumps('h264.mp4', 'escape:50'); assert.equal(r.code, 0, r.said); assert.equal(r.fetched.replaceAll('.', ''), '!'); assert.ok(!existsSync(join(dir, 'of-h264.mp4/escaped'))) })
