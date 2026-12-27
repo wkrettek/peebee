@@ -280,7 +280,8 @@ describe('hard days', { concurrency: false }, () => {
       // All of them come at once, and the scan counts as going on until they do.
       assert.equal(first, 20000)
       assert.ok((await api.get('/Library/VirtualFolders')).json.every(l => l.RefreshStatus === 'Idle'))
-      assert.ok(worst < 150, `somebody waited ${Math.round(worst)} ms`)
+      const said = server.log.match(/everybody waited \d+ ms/g) ?? []
+      assert.ok(worst < 150, `somebody waited ${Math.round(worst)} ms (${said.join(', ') || 'no long turn in the server log'})`)
       await server.restart(); assert.equal(await count(), 20000)
     } finally { rmSync(dir, { recursive: true, force: true }) }
   }))
