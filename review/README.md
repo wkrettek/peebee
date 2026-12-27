@@ -32,6 +32,16 @@ These two views show the same film at 320 pixels wide. Once you’ve started wat
 
 Even a long saved time stays readable. [At 300 pixels](532/long-time-300.png), Play moves down a row. [At 320 pixels](532/long-time-320.png) and [in landscape](532/long-time-568.png), both buttons fit side by side.
 
+### A short phone
+
+In this [web preview for `next-0.2`](https://github.com/wkrettek/peebee/commit/76da5fc5bacb17cbd7a44ac6d8c472d9f7ba96baf7c9474fd905a17f61b3621c), a long saved time needs a row of its own. At 295 × 660, Add to a list used to show just 19 pixels. A slightly smaller poster leaves all 44 pixels available to tap. The two sentences above Play fit where the progress bar was.
+
+| Before | Resume | Marked watched |
+|---|---|---|
+| ![Bottom of Add to a list cut off](532/portrait-before.png) | ![Full saved time above a separate Play button and three library actions](532/portrait-saved.png) | ![Red Play and Undo exactly where Resume and Play were](532/portrait-watched.png) |
+
+At 280 × 520, [Resume](532/small-saved.png) and [the watched screen](532/small-watched.png) still leave every label in view. At [320 × 568](532/small-pair.png) the two playback buttons fit side by side again.
+
 ### Turning a phone sideways
 
 This [preview for `next-0.2`](https://github.com/wkrettek/peebee/commit/8848233c49347b8ac2db8f6bc3f7632fdb9f3e9ae9d128f6dd8a1faf5fd6e408) is separate from the 0.1.0 candidate. At 520 × 300, the web app now leaves 44 pixels for each button in the bottom row. It used to show only 28.
