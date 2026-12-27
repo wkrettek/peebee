@@ -129,7 +129,7 @@ fn App.keep_token(mut a: App, gone: bool) {
 }
 fn App.token_kept(mut a: App, gone: bool, status: u64) {
     if status != 204 {
-        a.report.said = if status == 0 { "Can't reach the server" } else { "The server didn't take it. Is all of the token there?" }
+        a.report.said = if status == 0 { "Can't reach the server" } else { "Couldn’t save the token. Check that you copied all of it." }
         return
     }
     a.report.able = !gone
@@ -219,9 +219,9 @@ fn App.reported(mut a: App, body: str, status: u64, answer: str) {
     a.report.copy = text(v, "Text")
     a.report.stage = match state {
         "Sent" => .Sent { number: number(v, "Number") }
-        "Open" => .Open { words: "The rest is in your browser: it opens with everything filled in, and you press the last button there.", long: truth(v, "Copy") }
-        "Token" => .Open { words: "GitHub doesn't take this server's token any more. An administrator can put in a new one. You can still send it in your browser.", long: truth(v, "Copy") }
-        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else if status == 429 { .Open { words: "That were many in one hour. Try again a little later.", long: false } } else { .Open { words: "The server didn't take it ($status).", long: false } }
+        "Open" => .Open { words: "Review the draft in your browser and submit it on GitHub.", long: truth(v, "Copy") }
+        "Token" => .Open { words: "GitHub rejected the server’s token. An administrator can replace it. You can still submit your report in the browser.", long: truth(v, "Copy") }
+        _ => if status == 0 || status >= 500 || state == "Later" { .Later } else if status == 429 { .Open { words: "Too many reports this hour. Try again later.", long: false } } else { .Open { words: "The server didn't take it ($status).", long: false } }
     }
     if state == "Open" { a.open_page() }
 }
@@ -290,24 +290,20 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                 }
                 .Token => {
                     v.key(.Enter, ui.Mods {}, .KeepToken { gone: false })
-                    heading(mut v, "title", "Let the server send reports by itself")
-                    lines(mut v, "why", if r.able { "It has a token from GitHub, so everybody at home can send a report without an account there. A new one takes its place." } else { "With a token from GitHub, everybody at home can send a report without an account there. The guide \"When something goes wrong\" says how to make one that can do nothing else." }, font, room)
+                    heading(mut v, "title", "Feedback settings")
+                    lines(mut v, "why", if r.able { "The server already sends feedback to GitHub. Save a new token to replace the current one." } else { "Let people send feedback without a GitHub account. The guide “When something goes wrong” explains how to set this up." }, font, room)
                     caption(mut v, "token-is", "GitHub token", t)
                     v.text_field("token", "GitHub token", mask(r.token), field(r.token, t, mut v), { move c => .ReportToken(move c) })
-                    lines(mut v, "safe", "Only the server keeps it, and nobody can read it back.", small, room)
+                    lines(mut v, "safe", "The server stores the token. You won’t be able to view it again.", small, room)
                     if !r.said.is_empty() {
                         say(mut v, "kept", r.said, ui.Style { font: small })
                         v.describe(0, ALERT)
                     }
-                    v.row("do", ui.Box { gap: BESIDE }) { mut v =>
-                        kind_button(mut v, "keep", "Save", ui.kit.ButtonStyle { kind: .Primary }, "", .KeepToken { gone: false })
-                        if r.able { button(mut v, "gone", "Remove the token", .KeepToken { gone: true }) }
-                        button(mut v, "back", "Cancel", .SetUpReports)
-                    }
+                    report_settings_buttons(r.able, room, mut v)
                 }
                 .Later => {
                     heading(mut v, "title", "Kept, thank you")
-                    lines(mut v, "why", "There is no line to GitHub right now. It goes out by itself the next time that you open Peebee.", font, room)
+                    lines(mut v, "why", "Your report is saved on this device. Peebee will try sending it again the next time you open the app.", font, room)
                     button(mut v, "close", "Close", .CloseReport)
                 }
                 .Open { words, long } => {
@@ -319,6 +315,24 @@ fn report(a: App, t: ui.Theme, page: ui.StyleId, mut v: ui.View<Msg>) {
                         button(mut v, "close", "Close", .CloseReport)
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Leave room for Cancel even when the server already has a token.
+fn report_settings_buttons(able: bool, room: f32, mut v: ui.View<Msg>) {
+    let labels: Vec<str> = if able { ["Save", "Remove the token", "Cancel"] } else { ["Save", "Cancel"] }
+    let narrow = v.width() < NARROW
+    let rows = action_rows(mut v, labels, room, narrow)
+    for row in rows {
+        v.row_ix(row.first, ui.Box { gap: row.gap }) { mut v =>
+            for n in 0..row.widths.len() {
+                let b = row.first + n
+                let (key, click): (str, Msg) = if b == 0 { ("keep", .KeepToken { gone: false }) }
+                    else if b == 1 && able { ("gone", .KeepToken { gone: true }) }
+                    else { ("back", .SetUpReports) }
+                action_button(mut v, key, labels[b], .Fixed(row.widths[n]), if narrow { 44.0 } else { TALL }, if b == 0 { .Primary } else { .Quiet }, move click)
             }
         }
     }

@@ -1123,6 +1123,16 @@ scenario('APP-5304 the server\'s token', async () => {
   try {
     await home(); await app.click(FEEDBACK, 'button'); await feedbackForm(); await app.click(SET, 'button'); await app.fill('GitHub token', 'github_pat_11SECRET'); await until('dots', async () => !(await app.text()).join('').includes('SECRET') && !((await app.find('GitHub token', 'textbox')).value ?? '').includes('SECRET'), 3000)
     await app.click('Save', 'button'); await app.see('The server sends reports by itself now.'); assert.equal(door.desk.token, 'github_pat_11SECRET')
+    await app.click('Change how reports are sent', 'button'); await app.see('Remove the token', { role: 'button' })
+    const [w, h] = CLIENT === 'web' ? [320, 568] : [480, 640]
+    await app.resize(w, h)
+    // The browser can clip the exposed bounds to the viewport. Check against the form itself.
+    const field = await app.see('GitHub token', { role: 'textbox' })
+    for (const name of ['Save', 'Remove the token', 'Cancel']) {
+      const c = await app.see(name, { role: 'button' })
+      assert.ok(c.x >= field.x - 1 && c.y >= 0 && c.x + c.w <= field.x + field.w + 1 && c.y + c.h <= h, `${name} fits the form at ${w} × ${h}`)
+    }
+    await app.click('Cancel', 'button'); await app.see('Change how reports are sent', { role: 'button' })
     await app.click('Change how reports are sent', 'button'); await app.click('Remove the token', 'button'); await app.see('The server has no token any more.'); assert.equal(door.desk.token, ''); await app.see(SET, { role: 'button' }); await app.click('Cancel', 'button')
     await out(); await app.see('Sign in', { role: 'button' }); await signIn('urchin', 'Urchin-Pass'); await app.click(FEEDBACK, 'button'); await feedbackForm(); assert.equal(await app.find(SET), undefined)
   } finally { await api.del(`/Users/${other.Id}`) }
