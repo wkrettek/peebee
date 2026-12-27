@@ -506,7 +506,7 @@ fn Own.step(mut f: Own, mut window: ui.Window, orders: std.sync.Channel<peebee.s
             if f.core.shape.ahead is .Some(_) {
                 f.core.shape.ahead = .None
                 busy = true
-            } else if f.supply.ordered == 0 {
+            } else if f.supply.rests() {
                 f.supply.kept(orders)
                 news.push(.Laid)
             }
