@@ -1,7 +1,7 @@
 # Installing on Linux
 
-For computers with systemd and an Intel or AMD processor that supports x86-64-v3. Tried on Debian 12 and 13 and on
-Ubuntu 24.04. The program also runs on Fedora 43 and Arch. Ubuntu 22.04 is too old.
+For computers with systemd and an Intel or AMD processor that supports x86-64-v3. Tried on Debian 12 and 13,
+Ubuntu 24.04 and 26.04, Fedora 43 and Arch. Ubuntu 22.04 is too old.
 
 Rather a container? See [Running it in a container](container.md).
 
