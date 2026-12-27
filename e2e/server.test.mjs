@@ -3203,23 +3203,25 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
   const leave = async (name, films, { password = true } = {}) => {
     const { DatabaseSync } = await import('node:sqlite'), { pbkdf2Sync } = await import('node:crypto'), d = join(root, name); mkdirSync(join(d, 'data'), { recursive: true }); mkdirSync(join(d, 'root/default/Films'), { recursive: true })
     writeFileSync(join(d, 'data/device.txt'), `\ufeff${'e'.repeat(32)}`); writeFileSync(join(d, 'root/default/Films/movies.collection'), ''); writeFileSync(join(d, 'root/default/Films/films.mblink'), films); writeFileSync(join(d, 'root/default/Films/options.xml'), '<LibraryOptions><EnableRealtimeMonitor>false</EnableRealtimeMonitor></LibraryOptions>')
-    const db = new DatabaseSync(join(d, 'data/jellyfin.db')), hash = p => `$PBKDF2-SHA512$iterations=210000$${'0A'.repeat(16)}$${pbkdf2Sync(p, Buffer.from('0a'.repeat(16), 'hex'), 210000, 64, 'sha512').toString('hex').toUpperCase()}`
+    const db = new DatabaseSync(join(d, 'data/jellyfin.db')), hash = p => `$PBKDF2-SHA512$iterations=210000$${'0A'.repeat(16)}$${pbkdf2Sync(p, Buffer.from('0a'.repeat(16), 'hex'), 210000, 64, 'sha512').toString('hex').toUpperCase()}`, weak = p => `$PBKDF2$iterations=1000$${'0A'.repeat(16)}$${pbkdf2Sync(p, Buffer.from('0a'.repeat(16), 'hex'), 1000, 32, 'sha1').toString('hex').toUpperCase()}`
     db.exec(`CREATE TABLE "Users" ("Id" TEXT NOT NULL CONSTRAINT "PK_Users" PRIMARY KEY, "InternalId" INTEGER, "Username" TEXT, "Password" TEXT NULL, "AudioLanguagePreference" TEXT NULL, "SubtitleLanguagePreference" TEXT NULL, "SubtitleMode" INTEGER, "CastReceiverId" TEXT NULL, "PlayDefaultAudioTrack" INTEGER, "RememberAudioSelections" INTEGER, "RememberSubtitleSelections" INTEGER, "HidePlayedInLatest" INTEGER, "EnableNextEpisodeAutoPlay" INTEGER, "DisplayMissingEpisodes" INTEGER, "DisplayCollectionsView" INTEGER, "MaxParentalRatingScore" INTEGER NULL, "MaxParentalRatingSubScore" INTEGER NULL, "MaxActiveSessions" INTEGER, "SyncPlayAccess" INTEGER);
       CREATE TABLE "Permissions" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" INTEGER); CREATE TABLE "Preferences" ("Id" INTEGER PRIMARY KEY AUTOINCREMENT, "Kind" INTEGER, "UserId" TEXT, "Value" TEXT); CREATE TABLE "AccessSchedules" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "DayOfWeek" INTEGER, "StartHour" REAL, "EndHour" REAL);
       CREATE TABLE "Devices" ("Id" INTEGER PRIMARY KEY, "UserId" TEXT, "AccessToken" TEXT, "AppName" TEXT, "AppVersion" TEXT, "DeviceName" TEXT, "DeviceId" TEXT, "DateLastActivity" TEXT); CREATE TABLE "Peoples" ("Id" TEXT PRIMARY KEY, "Name" TEXT); CREATE INDEX "IX_Peoples_NameLower" ON "Peoples" (lower("Name"));
       CREATE TABLE "BaseItems" ("Id" TEXT PRIMARY KEY, "Path" TEXT NULL, "Type" TEXT, "Name" TEXT NULL, "InheritedParentalRatingValue" INTEGER NULL, "InheritedParentalRatingSubValue" INTEGER NULL, "Tags" TEXT NULL, "Data" TEXT NULL, "DateCreated" TEXT NULL); CREATE TABLE "LinkedChildren" ("ParentId" TEXT, "SortOrder" INTEGER, "ChildId" TEXT, "ChildType" INTEGER); CREATE TABLE "UserData" ("ItemId" TEXT, "UserId" TEXT, "CustomDataKey" TEXT, "IsFavorite" INTEGER, "LastPlayedDate" TEXT NULL, "PlayCount" INTEGER, "PlaybackPositionTicks" INTEGER, "Played" INTEGER, PRIMARY KEY ("ItemId", "UserId", "CustomDataKey"));`)
     db.exec(`ALTER TABLE BaseItems ADD COLUMN Overview TEXT;
       ALTER TABLE BaseItems ADD COLUMN Genres TEXT;
+      ${['ForcedSortName TEXT', 'ProductionYear INTEGER', 'Studios TEXT', 'OriginalTitle TEXT', 'Tagline TEXT', 'OfficialRating TEXT', 'PremiereDate TEXT', 'CommunityRating REAL', 'CriticRating REAL', 'PrimaryVersionId TEXT'].map(c => `ALTER TABLE BaseItems ADD COLUMN ${c};`).join(' ')}
+      CREATE TABLE BaseItemProviders(ItemId TEXT, ProviderId TEXT, ProviderValue TEXT);
       ALTER TABLE Peoples ADD COLUMN PersonType TEXT;
       CREATE TABLE PeopleBaseItemMap(ItemId TEXT, PeopleId TEXT, Role TEXT, ListOrder INTEGER, SortOrder INTEGER);
       CREATE TABLE BaseItemImageInfos(ItemId TEXT, ImageType INTEGER, Path TEXT);`)
     const add = (t, ...values) => {
-      if (t === 'BaseItems') values.push(null, null)
+      if (t === 'BaseItems') values.push(...Array(12).fill(null))
       if (t === 'Peoples') values.push(null)
       db.prepare(`INSERT INTO "${t}" VALUES (${values.map(() => '?').join()})`).run(...values)
     }
     let n = 0
-    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? hash(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0, name === 'dory' ? 1 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
+    for (const [name, id] of Object.entries(ids)) { add('Users', dashed(id), ++n, name, password ? (name === 'fin' ? weak : hash)(`${name}-Pass`) : null, null, name === 'guppy' ? 'fre' : null, name === 'guppy' ? 1 : 0, null, 1, 1, 1, 1, 1, 0, 0, name === 'nemo' ? 10 : null, null, name === 'dory' ? 3 : 0, name === 'dory' ? 1 : 0); add('Permissions', null, 0, dashed(id), name === 'fin' ? 1 : 0); add('Permissions', null, 16, dashed(id), name === 'dory' ? 0 : 1) }
     // 5 is managing live TV, which nobody may unless told so. 4 is coming from outside.
     for (const u of Object.values(ids)) { add('Permissions', null, 5, dashed(u), 0); add('Permissions', null, 4, dashed(u), u === ids.dory ? 0 : 1) }
     add('Permissions', null, 10, dashed(ids.nemo), 1); add('Permissions', null, 10, dashed(ids.dory), 0); add('Preferences', null, 6, dashed(ids.dory), dashed('9'.repeat(32)));
@@ -3238,7 +3240,7 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
   const stop = async () => { if (proc && proc.exitCode === null) { const gone = new Promise(r => proc.on('exit', r)); proc.kill(); await gone } }
   after(stop)
   const film = (to, name) => { mkdirSync(join(to, name), { recursive: true }); copyFileSync(file('Red Tide (2019)'), join(to, name, `${name}.mp4`)) }
-  test('MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 users, limits, sign-ins, passwords and what was watched', async () => {
+  test('MOVE-1 MOVE-2 MOVE-3 MOVE-1070 MOVE-5310 LIMIT-6 DIFF-1070 users, limits, sign-ins, passwords and what was watched', async () => {
     if (!ours) return
     const films = join(root, 'films'); film(films, 'One (2001)'); film(films, 'Two (2002)')
     // In Jellyfin's container the folder had another name.
@@ -3247,6 +3249,9 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     const me = (await tv.get('/Users/Me')).json; assert.deepEqual([me.Name, me.Id, me.Policy.IsAdministrator, me.Configuration.SubtitleMode, me.Configuration.SubtitleLanguagePreference], ['guppy', ids.guppy.toLowerCase(), false, 'Always', 'fre'])
     await until('the films', async () => /have not been found/.test(log)); const one = await state('One'), two = await state('Two'); assert.deepEqual([one.Played, one.PlayCount, one.LastPlayedDate.slice(0, 19), two.Played, two.IsFavorite], [true, 3, '2026-11-05T20:15:00', false, true])
     const enter = (n, p) => new Api(tv.url, `in-${n}`).signIn(n, p).then(r => r.status); assert.deepEqual([await enter('guppy', 'guppy-Pass'), await enter('nemo', 'nemo-Pass'), await enter('hank', 'hank-Pass')], [200, 200, 403])
+    // Fin, the administrator, hasn't changed the password since a Jellyfin of long ago.
+    const kept = async () => { const { DatabaseSync } = await import('node:sqlite'), db = new DatabaseSync(join(root, 'new/peebee.db'), { readOnly: true }); try { return db.prepare("SELECT hash FROM users WHERE name = 'fin'").get().hash } finally { db.close() } }
+    assert.match(await kept(), /^sha1-1000\./); assert.deepEqual([await enter('fin', 'fin-pass'), await enter('fin', 'fin-Pass')], [401, 200]); await until('it to be kept better', async () => /^210000\./.test(await kept()), 5000); assert.deepEqual([await enter('fin', 'fin-pass'), await enter('fin', 'fin-Pass')], [401, 200])
     // Nemo may see up to 10. Two is 17, and One has no rating. Dory may see nothing sad.
     const sees = async who => (await who.movies()).Items.map(i => plain(i.Name)), nemo = new Api(tv.url, 'nemo', '1'.repeat(32), ids.nemo.toLowerCase()), dory = await new Api(tv.url, 'dory').as('dory', 'dory', 'dory-Pass'), hidden = (await tv.movie('Two')).Id
     assert.deepEqual([await sees(nemo), await sees(dory), await sees(tv)], [['One'], ['One'], ['One', 'Two']]); assert.equal((await nemo.get(`/Videos/${hidden}/stream?static=true`)).status, 404); assert.equal((await new Api(tv.url, 'hank', '2'.repeat(32)).get('/Users/Me')).status, 401)
@@ -3302,6 +3307,10 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     const db = new DatabaseSync(join(old, 'data/jellyfin.db'))
     const previous = db.prepare('SELECT Id FROM BaseItems WHERE Name = ?').get('Late (2003)').Id
     db.prepare('UPDATE BaseItems SET Id=?, Overview=?, Genres=? WHERE Id=?').run(dashed(id), 'A long way home.', 'Sea|Drama', previous)
+    // It has been looked up, and has a second version, whose row only has the name of the file. That is the one we play.
+    db.prepare("UPDATE BaseItems SET Name='Zu spät', OriginalTitle='Late', ForcedSortName='late 2', ProductionYear=2004, Studios='Bay|Sea', Tagline='Run.', OfficialRating='PG-13', PremiereDate='2004-03-04 00:00:00', CommunityRating=7.400000095367432, Path='/media/films/Late (2003)/Late (2003) - 4K.mp4' WHERE Id=?").run(dashed(id))
+    db.prepare("INSERT INTO BaseItemProviders VALUES (?, 'Tmdb', '55')").run(dashed(id))
+    db.prepare("INSERT INTO BaseItems(Id, Path, Type, Name, PrimaryVersionId) VALUES (?, '/media/films/Late (2003)/Late (2003).mp4', 'x.Movie', 'Late', ?)").run(dashed('a1'.repeat(16)), dashed(id))
     db.prepare('UPDATE UserData SET ItemId=? WHERE ItemId=?').run(dashed(id), previous)
     db.prepare('UPDATE LinkedChildren SET ChildId=? WHERE ChildId=?').run(dashed(id), previous)
     db.exec("INSERT INTO Peoples VALUES ('p', 'Faye Vale', 'Actor'), ('d', 'Rio Vale', 'Director')")
@@ -3315,13 +3324,17 @@ describe('moving in from Jellyfin', 60000, ({ test, after }) => {
     assert.deepEqual(readFileSync(join(folder, 'poster.jpg')), poster)
     renameSync(old, old + '-offline')
     film(films, 'Late (2003)')
+    copyFileSync(join(films, 'Late (2003)/Late (2003).mp4'), join(films, 'Late (2003)/Late (2003) - 4K.mp4'))
     const tv = new Api(`http://127.0.0.1:${port}`, 'tv', token, ids.guppy.toLowerCase())
     for (let run = 0; run < 2; run++) {
       assert.equal(await start('catalogue'), null, log)
-      const movie = await until('the late film', () => tv.movie('Late'), 10000)
+      const movie = await until('the late film', async () => (await tv.movies()).Items.find(i => i.Name === 'Zu spät'), 10000)
       const info = await tv.item(movie.Id)
       assert.equal(info.Overview, 'A long way home.')
       assert.deepEqual(info.Genres, ['Sea', 'Drama'])
+      assert.deepEqual([info.OriginalTitle, info.SortName, info.ProductionYear, info.Studios.map(s => s.Name), info.Taglines, info.OfficialRating, info.PremiereDate, info.CommunityRating, info.ProviderIds], ['Late', 'late 0000000002', 2004, ['Bay', 'Sea'], ['Run.'], 'PG-13', '2004-03-04T00:00:00Z', 7.4, { Tmdb: '55' }])
+      assert.ok(await tv.movie('One'), 'the name of a file is no better than ours')
+      assert.equal(info.MediaSources.length, 2); assert.equal((await tv.items('recursive=true&searchTerm=zu sp')).Items.length, 1)
       assert.deepEqual(info.People.map(p => [p.Name, p.Type, p.Role]), [['Faye Vale', 'Actor', 'Mate'], ['Rio Vale', 'Director', '']])
       assert.deepEqual((await tv.get(`/Items/${movie.Id}/Images/Primary`)).buf, poster)
       await stop()

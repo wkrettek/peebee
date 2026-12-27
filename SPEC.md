@@ -129,6 +129,7 @@ on Jellyfin, ours on Peebee. If a later Jellyfin fixes one, its test fails and t
 | DIFF-805 | The same behind a proxy that the server wasn't told about | takes everyone to be at home | sees that they aren't | Nobody notices a setting that is missing |
 | DIFF-806 | Signing in again on a device that is signed in, at the most devices that someone may have | 403 | a new sign-in, and the old one ends | It isn't one more device |
 | DIFF-807 | Wrong passwords, for a user with `LoginAttemptsBeforeLockout` | switches the user off after so many | goes on as in DIFF-29, and the policy says -1 | Otherwise any stranger could lock someone out |
+| DIFF-1070 | A password that was set in a Jellyfin of long ago, and never changed | stays as it was kept then (PBKDF2 with SHA-1, 1,000 rounds), also after signing in | is kept as all others are from the first sign-in on | Whoever gets hold of the database guesses it several hundred times faster |
 | DIFF-1130 | A list asked for films that aren't 4K, with `is4K=false` | gives nothing at all | gives those that aren't | "Not 4K" is most of a library, not none of it |
 | DIFF-1131 | The first libraries, with `limit` | gives all of them | gives as many as were asked for | Every other list does |
 | DIFF-1132 | "Continue watching" without `mediaTypes` | adds whole shows and seasons that were begun | only what can be resumed | A show has no place to go on from. "Next up" is for that |
@@ -229,10 +230,10 @@ set up yet, with the database of Jellyfin 12.4. `e2e/run.sh move` does it with t
 
 | ID | Behaviour |
 |---|---|
-| MOVE-1 | Film, show, music and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, and so do the sign-ins of apps, which take it for the same server. |
+| MOVE-1 | Film, show, music and mixed libraries come along, even when no kind was set. Users keep their settings and the server keeps its ID. Passwords still work, also those that Jellyfin has kept in its old way since long ago, and so do the sign-ins of apps, which take it for the same server. |
 | MOVE-2 | So are what each user watched, how often and when, resume points and favourites. A file that isn't there gets its own back when it turns up, and until then it is in the log. What somebody did here since then wins. |
 | MOVE-3 | So are their limits: which libraries they see, ratings, tags, hours, devices, and whether they may play, download, delete or sign in at all, or tell other people's devices what to do. Films keep the ratings and tags that Jellyfin knew. The log says what stays behind. |
-| MOVE-780 | Films, shows and episodes keep Jellyfin's descriptions, cast, genres and primary pictures from its standard metadata folder. They follow moved paths and apply when media appears in a later scan. Peebee keeps its own copy of the primary pictures. |
+| MOVE-780 | Films, shows and episodes keep what Jellyfin had looked up or somebody had entered there: titles, sort titles, years, dates, descriptions, cast, genres, studios, ratings, and primary pictures from its standard metadata folder. A film in several versions has it for whichever is played. They follow moved paths and apply when media appears in a later scan. An NFO file beside the media takes precedence. Peebee keeps its own copy of the primary pictures. |
 | MOVE-1070 | So are playlists and collections: their names, what is in them and in which order, who owns a playlist, and who else may see or change it. What isn't here comes back when it turns up. |
 | MOVE-4 | Nothing in Jellyfin's folder is changed. If something is wrong, such as Jellyfin still running or a folder that isn't here, the server says what to do and doesn't start. `--folder OLD=NEW` is for a folder with another name here. |
 | MOVE-5 | It goes to Jellyfin's usual port, 8096, even if this server had another while both were running. |

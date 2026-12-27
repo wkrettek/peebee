@@ -219,6 +219,13 @@ pub fn Item.people(i: Item) -> Option<view Vec<nfo.Person>> from { i } {
     .None
 }
 
+/// More that apps show, as JSON: what an administrator said, or else what Jellyfin knew.
+pub fn Item.said(i: Item, key: str) -> Option<str> {
+    if i.told is .Some(e) { return e.said(key) }
+    if i.note is .Some(f) { for k in f.more { if k.key == key { return .Some(k.json.clone()) } } }
+    .None
+}
+
 /// A plot beside a film comes before the description inside it.
 pub fn Item.overview(i: Item) -> view str from { i } {
     if i.told is .Some(e) { return e.plot[..] }
@@ -294,6 +301,8 @@ pub enum Late {
     UserAdded(User)
     /// Every sign-in of the user has ended but `keep`.
     PasswordSet { user: Id, hash: str, keep: Option<Id> }
+    /// The same password, kept in a better way. Nobody is signed out.
+    Strengthened { user: Id, hash: str }
     /// Only this may be lost, if the disk is full.
     Happened(activity.Event)
     /// `unread` are the files and folders that couldn't be read, so nobody knows whether what was in them is still there.
@@ -1209,6 +1218,7 @@ priv fn State.save_late(st: State, l: Late) needs { sql.Db } fails { sql.Error }
                 let _ = tx.exec(sql"DELETE FROM sessions WHERE user = ${user.hex()} AND token <> ${hex_opt(keep) ?? ""}")?
             }?
         }
+        .Strengthened { user, hash } => { let _ = sql"UPDATE users SET hash = $hash WHERE id = ${user.hex()}".exec()? }
         .Scanned { .. } | .Happened(_) => {}
     }
 }
@@ -1266,6 +1276,14 @@ pub fn State.set_password(mut st: State, user: Id, move hash: str, keep: Option<
     st.sessions.retain { token, s => s.user != user || keep == .Some(token) }
     st.late.push(.PasswordSet { user, hash, keep })
     st.happened("UserPasswordChanged", "Password has been changed for user ${st.users[at].name}", .Some(user))
+    true
+}
+
+/// Keeps the password of `user` as `hash`, unless it has been changed since it was `was`.
+pub fn State.strengthen(mut st: State, user: Id, was: str, hash: str) -> bool {
+    let .Some(at) = st.users.find_index({ u => u.id == user && u.hash == was }) else { return false }
+    st.users[at].hash = hash.clone()
+    st.late.push(.Strengthened { user, hash: hash.clone() })
     true
 }
 
@@ -1582,7 +1600,8 @@ priv fn State.save_scan(mut st: State, libraries: Vec<Id>, move found: Vec<Found
         // A season shares the show's folder. Local files and later edits take precedence.
         if !st.imported.is_empty() && item.kind is .Movie | .Series | .Episode && st.imported.get_view(std.path.normalize(item.path)) is .Some(d) {
             if item.note is .None {
-                item.note = .Some(nfo.File { path: "", size: 0, modified: 0, plot: d.plot.clone(), credits: .Some(d.credits.clone()) })
+                item.note = .Some(nfo.File { path: "", size: 0, modified: 0, plot: d.plot.clone(), credits: .Some(d.credits.clone()), more: d.more.clone() })
+                d.name_it(mut item)
             }
             if item.poster.is_empty() && !d.poster.is_empty() {
                 item.poster = "${st.data}/posters/${d.poster}"

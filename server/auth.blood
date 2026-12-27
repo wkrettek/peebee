@@ -46,16 +46,20 @@ pub fn hash_password(password: str) -> str needs { std.sys.Random } fails { std.
     let salt = std.sys.Random.bytes(16)?
     "$ROUNDS.${std.enc.hex_str(salt)}.${std.enc.hex_str(stretch(password, salt, ROUNDS))}"
 }
+/// Before a Jellyfin of long ago changed how it keeps passwords, they were stretched much less, and with SHA-1. It still
+/// takes those and never makes them better. They come along with this in front, and [[sign_in]] replaces them.
+pub const WEAK: str = "sha1-"
 priv fn stretch(password: str, salt: [u8], rounds: u32) -> Vec<u8> { std.crypto.pbkdf2_hmac_sha512(password, salt, rounds, 64) ?? [] }
 
 pub fn check_password(password: str, hash: str) -> bool {
     let parts = hash.split(".")
     if parts.len() != 3 { return false }
     try {
-        let rounds = std.num.parse_u64(parts[0])?.to_u32()
+        let weak = parts[0].starts_with(WEAK)
+        let rounds = std.num.parse_u64(if weak { parts[0][WEAK.len()..].clone() } else { parts[0].clone() })?.to_u32()
         let salt = std.enc.hex_decode_vec(parts[1])?
         let want = std.enc.hex_decode_vec(parts[2])?
-        let got = stretch(password, salt, rounds)
+        let got = if weak { std.crypto.pbkdf2_hmac_sha1(password, salt, rounds, 32) ?? [] } else { stretch(password, salt, rounds) }
         !got.is_empty() && std.crypto.ct_eq(got, want)
     } catch { std.Malformed { .. } | std.Overflow { .. } => false }
 }
@@ -119,11 +123,19 @@ pub fn sign_in(a: peebee.Ask, req: http.Request, state: std.sync.Shared<std.sync
     if a.caller.device_id.is_empty() || a.caller.client.is_empty() { fail peebee.Refuse { status: 400 } }
     let name = peebee.field(body, "Username")
     let hash = std.sync.Shared.with_mutex(state) { mut st => if st.user_named(name) is .Some(u) { u.hash.clone() } else { NOBODY.clone() } }
-    if !check_password(peebee.field(body, "Pw"), hash) { fail peebee.Refuse { status: 401 } }
+    let password = peebee.field(body, "Pw")
+    let weak = hash.starts_with(WEAK)
+    if !check_password(password, hash) {
+        // Or the time would tell whose password is still kept the weak way, and that there is such a user.
+        if weak { let _ = check_password(password, NOBODY) }
+        fail peebee.Refuse { status: 401 }
+    }
+    let better = if weak { hash_password(password)? } else { "" }
     let token = peebee.Id.random()?
     std.sync.Shared.with_mutex(state) { mut st =>
         let user = if st.user_named(name) is .Some(u) { u.id } else { fail peebee.Refuse { status: 401 } }
-        enter(mut st, user, hash, a.caller, a.outside, token)?
+        let now = if weak && st.strengthen(user, hash, better) { better.clone() } else { hash.clone() }
+        enter(mut st, user, now, a.caller, a.outside, token)?
     }
 }
 
@@ -180,5 +192,8 @@ test "a password only matches its own hash" {
         // A damaged hash lets nobody in.
         for bad in ["garbage", "", "..", "1.zz.00", "x.00.00", "99999999999999999999.00.00", "1.00."] { assert !check_password("x", bad) && !check_password("", bad) }
         assert !check_password("x", NOBODY)
+        // What Python's hashlib.pbkdf2_hmac('sha1', ...) says.
+        let weak = "sha1-1000.0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a.be54525b6096db0af15aefa5a2a3ac77cd83e64e9700a4adff451ce25a666ad1"
+        assert check_password("Old-Pass", weak) && !check_password("Old-Pas", weak) && !check_password("Old-Pass", weak[WEAK.len()..].clone())
     }
 }

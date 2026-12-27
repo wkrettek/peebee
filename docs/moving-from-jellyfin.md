@@ -80,6 +80,7 @@ Peebee stays in Peebee's data folder. The two servers don't keep their histories
 | `Jellyfin is still running, or it was killed` | Stop it. If it is stopped already, start it once more and stop it. |
 | `there is no data/jellyfin.db in ...` | It is another folder. See "What you need". |
 | `NAME has no password that Peebee can use` | They can't sign in yet. An administrator has to give them a new password. |
+| `Jellyfin's database can't be read` | Your Jellyfin is older than 12. Update it, start it once, stop it, and run the same command again. |
 
 If the check fails, Peebee stops before moving anything. Try again when it is put right.
 
@@ -90,7 +91,8 @@ So do users, passwords, sign-ins, settings, what was watched and when, resume po
 favourites, and limits: libraries, ages, tags, hours, playing, downloading, only from home, devices, and being
 switched off.
 
-Films, shows and episodes keep descriptions, cast and genres from Jellyfin. Peebee copies primary pictures
+Films, shows and episodes keep their titles, years, dates, ratings, descriptions, cast, genres and studios
+from Jellyfin. Peebee copies primary pictures
 from Jellyfin's standard `metadata/library` folder. Keep that folder with the database when you try the move
 on a copy. A film's own NFO file and pictures beside your media take precedence.
 
@@ -100,6 +102,5 @@ people with an age limit see them, unless you block films without a rating for t
 Jellyfin can switch someone off after a few wrong passwords. Peebee makes whoever guesses wait instead, because
 otherwise a stranger could lock you out.
 
-Not yet: photos and other libraries, pictures and descriptions that Jellyfin looked
-up, and live TV. Jellyfin's plugins are programs for .NET and don't run in Peebee, which has [its own](plugins.md).
+Not yet: photos and other libraries, and live TV. Jellyfin's plugins are programs for .NET and don't run in Peebee, which has [its own](plugins.md).
 Other Jellyfin pictures, plugins and live TV stay behind.

@@ -19,8 +19,28 @@ pub struct Seen { pub user: peebee.Id, pub path: str, pub watch: peebee.Watch }
 /// Saved by media path until the scanner finds the item. The poster is copied into Peebee's data folder.
 @derive(std.Json)
 pub struct Details {
+    /// `sort` is empty if it sorts by its name.
+    pub name: str = "", pub sort: str = "", pub year: Option<i64> = .None
     pub plot: str = "", pub credits: peebee.nfo.Credits = peebee.nfo.Credits {}
+    /// What else it knew, such as when a film came out, as apps get it.
+    pub more: Vec<peebee.edits.Kept> = []
     pub poster: str = "", pub modified: i64 = 0
+}
+
+/// Gives an item the name that Jellyfin had looked up, if it is more than a guess from the file's name. Our own guess
+/// leaves out what is no part of the title.
+pub fn Details.name_it(d: Details, mut i: peebee.Item) {
+    if d.year is .Some(_) { i.year = d.year }
+    if d.name.is_empty() { return }
+    let same = peebee.names.fold(peebee.names.title_in(d.name)) == peebee.names.fold(peebee.names.title_in(i.name))
+    // An episode that is several says so in its name.
+    let several = i.kind is .Episode && i.number is .Some(n) && peebee.names.last_episode(i.name, n) is .Some(_) && peebee.names.last_episode(d.name, n) is .None
+    if !same && !several {
+        i.name = d.name.clone()
+        i.search = peebee.names.fold(i.name)
+        i.sort = peebee.names.sort_name(i.name)
+    }
+    if !d.sort.is_empty() { i.sort = peebee.names.sort_name(d.sort) }
 }
 
 /// All that comes along.
@@ -144,7 +164,9 @@ pub fn forget(copy: str) needs { std.sys.Fs } { for end in ["", "-wal", "-shm"] 
 @derive(sql.Row)
 priv struct CreditRow { item: str, name: str, role: str, kind: str }
 @derive(sql.Row)
-priv struct DetailRow { id: str, path: str, plot: str, genres: str, picture: str }
+priv struct DetailRow { id: str, path: str, main: str, plot: str, genres: str, picture: str, name: str, sort: str, year: Option<i64>, studios: str, original: str, tagline: str, rating: str, premiere: str, stars: Option<f64>, critics: Option<f64> }
+@derive(sql.Row)
+priv struct ElsewhereRow { item: str, name: str, value: str }
 
 /// Construct the source from the item ID and filename. Read only regular images in its metadata directory.
 priv fn poster(home: str, data: str, row: DetailRow, mut details: Details) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -170,18 +192,54 @@ priv fn poster(home: str, data: str, row: DetailRow, mut details: Details) needs
     peebee.pictures.keep("$data/posters/${details.poster}", bytes)?
 }
 
+/// What apps show beside the title, as JSON.
+priv fn also(r: DetailRow, elsewhere: Vec<(str, str)>) -> Vec<peebee.edits.Kept> {
+    let out: Vec<peebee.edits.Kept> = []
+    if !r.original.is_empty() { out.push(peebee.edits.Kept { key: "OriginalTitle", json: std.json.encode<str>(r.original) }) }
+    if !r.rating.is_empty() { out.push(peebee.edits.Kept { key: "OfficialRating", json: std.json.encode<str>(r.rating) }) }
+    if !r.tagline.is_empty() { out.push(peebee.edits.Kept { key: "Taglines", json: std.json.encode<Vec<str>>([r.tagline.clone()]) }) }
+    if time(r.premiere) != 0 { out.push(peebee.edits.Kept { key: "PremiereDate", json: std.json.encode<str>("${r.premiere.replace(" ", "T")}Z") }) }
+    // It keeps 7.4 as 7.400000095367432.
+    if r.stars is .Some(x) { out.push(peebee.edits.Kept { key: "CommunityRating", json: std.json.encode<f64>((x * 10.0 + 0.5).floor() / 10.0) }) }
+    if r.critics is .Some(x) { out.push(peebee.edits.Kept { key: "CriticRating", json: std.json.encode<f64>((x * 10.0 + 0.5).floor() / 10.0) }) }
+    if !elsewhere.is_empty() {
+        let all: Vec<str> = []
+        for (name, value) in elsewhere { all.push("${std.json.encode<str>(name)}:${std.json.encode<str>(value)}") }
+        out.push(peebee.edits.Kept { key: "ProviderIds", json: "{${std.text.join(all, ",")}}" })
+    }
+    out
+}
+
 priv fn descriptions(mut old: Old, renamed: Vec<Renamed>, data: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
     let people: Map<str, Vec<peebee.nfo.Person>> = Map.new()
     for r in move sql"SELECT m.ItemId AS item, p.Name AS name, m.Role AS role, coalesce(p.PersonType, 'Actor') AS kind FROM PeopleBaseItemMap m JOIN Peoples p ON p.Id = m.PeopleId ORDER BY m.ItemId, m.ListOrder, m.SortOrder".query_as<CreditRow>()? {
         people.push_entry(r.item, peebee.nfo.Person { name: r.name, role: r.role, kind: r.kind })
     }
-    for r in move sql"SELECT b.Id AS id, b.Path AS path, coalesce(b.Overview, '') AS plot, coalesce(b.Genres, '') AS genres, coalesce(p.Path, '') AS picture FROM BaseItems b LEFT JOIN BaseItemImageInfos p ON p.ItemId = b.Id AND p.ImageType = 0 WHERE b.Path IS NOT NULL AND (b.Type LIKE '%.Movie' OR b.Type LIKE '%.Series' OR b.Type LIKE '%.Episode')".query_as<DetailRow>()? {
-        let details = Details { plot: r.plot.clone() }
+    // A film in several versions has a row for each file, and only the main one has the name that was looked up. We may play it from another.
+    let mains: Map<str, str> = Map.new()
+    let others: Vec<(str, str)> = []
+    // What it is called at IMDb and the like.
+    let elsewhere: Map<str, Vec<(str, str)>> = Map.new()
+    for r in move sql"SELECT ItemId AS item, ProviderId AS name, ProviderValue AS value FROM BaseItemProviders ORDER BY ItemId, ProviderId".query_as<ElsewhereRow>()? { elsewhere.push_entry(r.item, (r.name, r.value)) }
+    for r in move sql"SELECT b.Id AS id, b.Path AS path, coalesce(b.PrimaryVersionId, '') AS main, coalesce(b.Overview, '') AS plot, coalesce(b.Genres, '') AS genres, coalesce(p.Path, '') AS picture, coalesce(b.Name, '') AS name, coalesce(b.ForcedSortName, '') AS sort, b.ProductionYear AS year, coalesce(b.Studios, '') AS studios, coalesce(b.OriginalTitle, '') AS original, coalesce(b.Tagline, '') AS tagline, coalesce(b.OfficialRating, '') AS rating, coalesce(b.PremiereDate, '') AS premiere, b.CommunityRating AS stars, b.CriticRating AS critics FROM BaseItems b LEFT JOIN BaseItemImageInfos p ON p.ItemId = b.Id AND p.ImageType = 0 WHERE b.Path IS NOT NULL AND (b.Type LIKE '%.Movie' OR b.Type LIKE '%.Series' OR b.Type LIKE '%.Episode')".query_as<DetailRow>()? {
+        let path = std.path.normalize(here(r.path, renamed))
+        if !r.main.is_empty() {
+            others.push((path, plain(r.main)))
+            continue
+        }
+        mains.insert(plain(r.id), path.clone())
+        let details = Details { name: r.name.trim(), sort: r.sort.trim(), year: r.year, plot: r.plot.clone() }
         details.credits.people = people.remove(r.id) ?? []
         for genre in r.genres.split("|") { if !genre.trim_view().is_empty() { details.credits.genres.push(genre.trim()) } }
+        for studio in r.studios.split("|") { if !studio.trim_view().is_empty() { details.credits.studios.push(studio.trim()) } }
+        details.more = also(r, elsewhere.remove(r.id) ?? [])
         if !r.picture.is_empty() { poster(old.source, data, r, mut details)? }
-        if details.plot.is_empty() && details.credits.people.is_empty() && details.credits.genres.is_empty() && details.poster.is_empty() { continue }
-        old.details.insert(std.path.normalize(here(r.path, renamed)), move details)
+        if details.name.is_empty() && details.plot.is_empty() && details.credits.people.is_empty() && details.credits.genres.is_empty() && details.poster.is_empty() { continue }
+        old.details.insert(path, move details)
+    }
+    for (path, id) in others {
+        let .Some(main) = mains.get_view(id) else { continue }
+        if old.details.get_view(main) is .Some(d) { old.details.insert(path.clone(), d.to_owned()) }
     }
 }
 
@@ -320,13 +378,15 @@ priv fn here(path: str, renamed: Vec<Renamed>) -> str {
     path.clone()
 }
 
-/// Jellyfin's `$PBKDF2-SHA512$iterations=210000$SALT$HASH` as we write it, which is the same sum. Empty for any other kind.
+/// Jellyfin's `$PBKDF2-SHA512$iterations=210000$SALT$HASH` as we write it, which is the same sum. A password that hasn't been
+/// changed for years is still kept as `$PBKDF2$iterations=1000$SALT$HASH`, with SHA-1: see [[peebee.auth.WEAK]]. Empty for any other kind.
 priv fn password(text: str) -> str {
     let parts = text.split("$")
-    if parts.len() != 5 || parts[1] != "PBKDF2-SHA512" { return "" }
+    if parts.len() != 5 || parts[1] != "PBKDF2-SHA512" && parts[1] != "PBKDF2" { return "" }
+    let kind = if parts[1] == "PBKDF2" { peebee.auth.WEAK } else { "" }
     let rounds = parts[2].strip_prefix("iterations=") ?? return ""
     if (std.num.parse_u64(rounds) ?? 0) == 0 { return "" }
-    "$rounds.${std.text.ascii_lower_str(parts[3])}.${std.text.ascii_lower_str(parts[4])}"
+    "$kind$rounds.${std.text.ascii_lower_str(parts[3])}.${std.text.ascii_lower_str(parts[4])}"
 }
 
 /// `2026-12-25 06:16:45.8332411`, which is in UTC, in nanoseconds since 1970. 0 if it isn't a time.
