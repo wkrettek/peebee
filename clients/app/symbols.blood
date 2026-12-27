@@ -109,7 +109,8 @@ fn player_button(a: App, mut v: ui.View<Msg>, key: str, sign: Sign, move msg: Ms
             }
             let size: f32 = if primary || icon == REWIND || icon == FORWARD { 26.0 } else { 22.0 }
             v.stack("picture", ui.Box { w: .Fixed(size), h: .Fixed(size) }) { mut v =>
-                if a.host.overlays {
+                // On iOS posters lie on top, but the film is under the canvas. It can draw the same signs as Linux.
+                if a.host.overlays && !a.host.under {
                     v.surface("sign", (if sign.disabled { DIM_MARK } else { MARK }) + icon, .Fill, .Fill)
                 } else {
                     v.canvas_static("sign", ui.Size { w: size, h: size }) { mut c =>
